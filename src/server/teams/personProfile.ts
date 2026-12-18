@@ -63,7 +63,7 @@ async function umpireRole(
 }
 
 /**
- * One person as a team, a season or a league sees them, for the profile its
+ * One person as a team, a division or a league sees them, for the profile its
  * administrators, coaches and assistants open from its people list.
  *
  * - **Who**: their photo, their name as the viewer reads it, and their whole
@@ -71,11 +71,11 @@ async function umpireRole(
  *   change it, and whoever manages the people of a level whose list holds
  *   them, as this one does unless only an open add puts them on it).
  * - **Parent/Guardian of**: the players they guard who play now on a team
- *   this level reaches: the team itself, any team of the season, any team
+ *   this level reaches: the team itself, any team of the division, any team
  *   of the league.
  * - **What they hold**, a section per level: a team's profile has the team,
- *   its seasons taken together as one, and its league; a season's has the
- *   season and its league; a league's the league. Each says the roles given
+ *   its divisions taken together as one, and its league; a division's has the
+ *   division and its league; a league's the league. Each says the roles given
  *   at that level, the membership of it, and whether they follow it. Only
  *   the level the profile was opened from is `editable`, and only for a
  *   viewer who manages its people; the levels above are for reading.
@@ -249,8 +249,8 @@ async function levelName(
   const table =
     ref.kind === 'league'
       ? 'leagues'
-      : ref.kind === 'season'
-        ? 'seasons'
+      : ref.kind === 'division'
+        ? 'divisions'
         : 'teams'
   const row = await db
     .selectFrom(table)
@@ -331,33 +331,33 @@ async function levelsOf(
   ref: GroupRef
 ): Promise<Array<{ level: GroupRef['kind']; ids: string[] }>> {
   if (ref.kind === 'league') return [{ level: 'league', ids: [ref.id] }]
-  if (ref.kind === 'season') {
-    const season = await db
-      .selectFrom('seasons')
+  if (ref.kind === 'division') {
+    const division = await db
+      .selectFrom('divisions')
       .select('league_id')
       .where('id', '=', ref.id)
       .executeTakeFirstOrThrow()
     return [
-      { level: 'season', ids: [ref.id] },
+      { level: 'division', ids: [ref.id] },
       {
         level: 'league',
-        ids: season.league_id == null ? [] : [season.league_id]
+        ids: division.league_id == null ? [] : [division.league_id]
       }
     ]
   }
   const above = await levelsAboveTeam(db, ref.id)
   return [
     { level: 'team', ids: [ref.id] },
-    { level: 'season', ids: above.seasonIds },
+    { level: 'division', ids: above.divisionIds },
     { level: 'league', ids: above.leagueIds }
   ]
 }
 
 /**
  * What the person holds at each level: the roles and membership given there,
- * across every group of the level (a team in two seasons has one Season
+ * across every group of the level (a team in two divisions has one Division
  * section for both), and whether they follow one of them. A level with no
- * group, such as the season of a team in none, has no section.
+ * group, such as the division of a team in none, has no section.
  */
 async function sections(
   db: Kysely<Database>,

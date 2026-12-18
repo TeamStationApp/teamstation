@@ -575,8 +575,8 @@ export async function endClaim(
       .returningAll()
       .executeTakeFirstOrThrow()
     // With the venue no longer the league's, the venue's fields the league's
-    // seasons choose join its list, so their use switches read on while the
-    // seasons use them. Not while another claim of the league still counts.
+    // divisions choose join its list, so their use switches read on while the
+    // divisions use them. Not while another claim of the league still counts.
     const kept = await trx
       .selectFrom('venue_claims')
       .selectAll()

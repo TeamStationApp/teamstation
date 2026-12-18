@@ -38,7 +38,7 @@ describe('practice settings storage', () => {
     for (const saved of [false, true]) {
       await withQueryReplies(
         query => {
-          expect(query.parameters).deep.equals(['season'])
+          expect(query.parameters).deep.equals(['division'])
           expect(query.sql).includes('"blackouts", "timed_blackouts"')
           expect(query.sql).includes('"same_slot", "share_teams"')
           return saved
@@ -57,7 +57,7 @@ describe('practice settings storage', () => {
             : []
         },
         async db => {
-          expect(await practiceSettingsOf(db, 'season')).deep.equals(
+          expect(await practiceSettingsOf(db, 'division')).deep.equals(
             saved ? chosen : asPracticeSettings({})
           )
         }
@@ -74,8 +74,8 @@ describe('practice settings storage', () => {
       const steps: string[] = []
       await withQueryReplies(
         query => {
-          if (query.sql.includes('from "seasons"'))
-            return [{ id: 'season', league_id: 'league' }]
+          if (query.sql.includes('from "divisions"'))
+            return [{ id: 'division', league_id: 'league' }]
           if (query.sql.includes('pg_advisory_xact_lock')) {
             expect(query.parameters).deep.includes(['schedule-setup:league'])
             steps.push('lock')
@@ -101,8 +101,10 @@ describe('practice settings storage', () => {
             steps.push('join')
             return []
           }
-          if (query.sql.startsWith('insert into "season_practice_settings"')) {
-            expect(query.sql).includes('on conflict ("season_id") do update')
+          if (
+            query.sql.startsWith('insert into "division_practice_settings"')
+          ) {
+            expect(query.sql).includes('on conflict ("division_id") do update')
             expect(query.parameters).includes(JSON.stringify(selected.blocks))
             // Both blackout lists and the share are written whole, an empty
             // list and no share too, in a new row and over a stored one alike.
@@ -137,7 +139,7 @@ describe('practice settings storage', () => {
         },
         async db => {
           expect(
-            await savePracticeSettings(db, admin, 'season', selected)
+            await savePracticeSettings(db, admin, 'division', selected)
           ).deep.equals(selected)
           expect(check.mock.calls.at(-1)?.arguments.slice(1)).deep.equals([
             admin,
@@ -165,8 +167,8 @@ describe('practice settings storage', () => {
         })
       await withQueryReplies(
         query => {
-          if (query.sql.includes('from "seasons"'))
-            return [{ id: 'season', league_id: 'league' }]
+          if (query.sql.includes('from "divisions"'))
+            return [{ id: 'division', league_id: 'league' }]
           if (
             query.sql.includes('pg_advisory_xact_lock') ||
             query.sql.includes('from "venue_fields"')
@@ -179,7 +181,7 @@ describe('practice settings storage', () => {
             savePracticeSettings(
               db,
               admin,
-              'season',
+              'division',
               reason === 'invalid' ? { practiceMinutes: 25 } : chosen
             ),
             reason === 'permission'
@@ -208,17 +210,17 @@ describe('practice settings storage', () => {
     ]
     const save = async (
       fieldIds: string[],
-      seasons: number
+      divisions: number
     ): Promise<{ statements: string[]; joined?: unknown[] }> => {
       const statements: string[] = []
       let joined: unknown[] | undefined
       await withQueryReplies(
         query => {
           statements.push(query.sql.split(' where ')[0])
-          if (query.sql.includes('from "seasons"')) {
-            // The league's seasons, of which the save reads its own alone.
-            const all = Array.from({ length: seasons }, (_, i) => ({
-              id: i === 0 ? 'season' : `season_${i}`,
+          if (query.sql.includes('from "divisions"')) {
+            // The league's divisions, of which the save reads its own alone.
+            const all = Array.from({ length: divisions }, (_, i) => ({
+              id: i === 0 ? 'division' : `division_${i}`,
               league_id: 'league'
             }))
             return query.sql.includes('"id" = $1') ? all.slice(0, 1) : all
@@ -251,7 +253,7 @@ describe('practice settings storage', () => {
           await savePracticeSettings(
             db,
             admin,
-            'season',
+            'division',
             { ...chosen, fieldIds },
             clock
           )
@@ -263,7 +265,7 @@ describe('practice settings storage', () => {
     expect(one.joined).deep.equals(['fld_other', 'fld_bay', 'fld_harbor'])
     const ten = await save(['fld_harbor', 'fld_park', 'fld_bay'], 10)
     expect(ten.statements).deep.equals(one.statements)
-    expect(one.statements.filter(sql => sql.includes('"seasons"'))).length(1)
+    expect(one.statements.filter(sql => sql.includes('"divisions"'))).length(1)
     // A field already listed, or one of the league's own venues, leaves the
     // row as it was: nothing more is written.
     const listed = await save(['fld_bay', 'fld_park'], 1)
@@ -278,7 +280,7 @@ describe('practice settings storage', () => {
     const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
     // The screen read before Harbor's field was turned off, and its Add
     // field chose Bayside's since. The league's run chose the cove's; the
-    // season practises on the lake's already; the park is the league's.
+    // division practises on the lake's already; the park is the league's.
     const fields = [
       { id: 'fld_bay', venue_id: 'ven_bay' },
       { id: 'fld_cove', venue_id: 'ven_cove' },
@@ -293,17 +295,17 @@ describe('practice settings storage', () => {
       answer: unknown
       joined?: unknown
       stored?: unknown
-      seasonReads: number
+      divisionReads: number
     }> => {
       let joined: unknown
       let stored: unknown
-      let seasonReads = 0
+      let divisionReads = 0
       let answer: unknown
       await withQueryReplies(
         query => {
           const { sql } = query
-          if (sql.includes('from "seasons"'))
-            return [{ id: 'season', league_id: 'league' }]
+          if (sql.includes('from "divisions"'))
+            return [{ id: 'division', league_id: 'league' }]
           if (sql.includes('from "venue_fields"'))
             return fields.filter(field => query.parameters.includes(field.id))
           if (sql.includes('from "venue_claims"'))
@@ -318,15 +320,17 @@ describe('practice settings storage', () => {
           if (sql.startsWith('select "added_field_ids", "field_ids"'))
             return [{ added_field_ids: [], field_ids: ['fld_cove'] }]
           if (
-            sql.startsWith('select "field_ids" from "season_practice_settings"')
+            sql.startsWith(
+              'select "field_ids" from "division_practice_settings"'
+            )
           ) {
-            expect(query.parameters).deep.equals(['season'])
-            seasonReads++
+            expect(query.parameters).deep.equals(['division'])
+            divisionReads++
             return [{ field_ids: ['fld_lake'] }]
           }
           if (sql.startsWith('insert into "league_schedule_setups"'))
             joined = query.parameters[1]
-          if (sql.startsWith('insert into "season_practice_settings"'))
+          if (sql.startsWith('insert into "division_practice_settings"'))
             stored = query.parameters[1]
           return []
         },
@@ -334,13 +338,13 @@ describe('practice settings storage', () => {
           answer = await savePracticeSettings(
             db,
             admin,
-            'season',
+            'division',
             { ...chosen, fieldIds, ...body },
             clock
           )
         }
       )
-      return { answer, joined, stored, seasonReads }
+      return { answer, joined, stored, divisionReads }
     }
     const all = ['fld_harbor', 'fld_park', 'fld_bay', 'fld_cove', 'fld_lake']
     const kept = ['fld_park', 'fld_bay', 'fld_cove', 'fld_lake']
@@ -348,13 +352,13 @@ describe('practice settings storage', () => {
     expect(named.answer).deep.equals({ ...chosen, fieldIds: kept })
     expect(named.stored).deep.equals(kept)
     expect(named.joined).deep.equals(['fld_bay', 'fld_cove', 'fld_lake'])
-    expect(named.seasonReads).equals(1)
-    // Each field named, listed or chosen: the season is not read.
+    expect(named.divisionReads).equals(1)
+    // Each field named, listed or chosen: the division is not read.
     const listed = await save(['fld_bay', 'fld_cove', 'fld_park'], {
       addedFieldIds: ['fld_bay']
     })
     expect(listed.stored).deep.equals(['fld_bay', 'fld_cove', 'fld_park'])
-    expect(listed.seasonReads).equals(0)
+    expect(listed.divisionReads).equals(0)
     // A direct caller that names nothing lists every chosen field, as before.
     for (const body of [{}, { addedFieldIds: null }]) {
       const direct = await save(all, body)
@@ -365,7 +369,7 @@ describe('practice settings storage', () => {
         'fld_harbor',
         'fld_lake'
       ])
-      expect(direct.seasonReads).equals(0)
+      expect(direct.divisionReads).equals(0)
     }
     for (const addedFieldIds of ['all', [''], [3]])
       await assert.rejects(

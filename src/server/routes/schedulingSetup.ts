@@ -1,12 +1,12 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { badRequest, notFound, unauthorized } from '../../common/errors'
-import { isRecord } from '../../common/groupCreation'
 import {
   asScheduleSettings,
   asScheduleSetupChoice
-} from '../../common/seasonScheduling'
+} from '../../common/divisionScheduling'
+import { badRequest, notFound, unauthorized } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
 import { asVenueUseChoice } from '../../common/venues'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -19,12 +19,12 @@ import {
   savePracticeSettings
 } from '../scheduler/practiceSettings'
 import {
+  divisionLeagueId,
+  divisionScheduleSettings,
+  saveDivisionScheduleSettings,
   saveScheduleSetup,
-  saveSeasonScheduleSettings,
   saveVenueUse,
   scheduleSetup,
-  seasonLeagueId,
-  seasonScheduleSettings,
   setExhibition,
   setupFields
 } from '../scheduler/setup'
@@ -53,10 +53,10 @@ const param = (value: unknown): string => {
 }
 
 /**
- * What the Auto-Scheduler is set up with: a season's exhibition teams and
- * scheduling settings, and the seasons and fields of a league's next run.
- * A season's settings are its league admins' to read and change; the
- * exhibition flag is its season admins'.
+ * What the Auto-Scheduler is set up with: a division's exhibition teams and
+ * scheduling settings, and the divisions and fields of a league's next run.
+ * A division's settings are its league admins' to read and change; the
+ * exhibition flag is its division admins'.
  */
 export function schedulingSetupRoutes(
   db: Kysely<Database>,
@@ -66,41 +66,44 @@ export function schedulingSetupRoutes(
   const clock = options.clock ?? realClock
   const requireLeagueAdminOf = async (
     req: Request,
-    seasonId: string
+    divisionId: string
   ): Promise<string> => {
-    const leagueId = await seasonLeagueId(db, seasonId)
+    const leagueId = await divisionLeagueId(db, divisionId)
     await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
     return leagueId
   }
   router.put(
-    '/seasons/:seasonId/memberships/:teamId',
+    '/divisions/:divisionId/memberships/:teamId',
     requireActor,
     withAsync(async (req, res) => {
-      const seasonId = param(req.params.seasonId)
+      const divisionId = param(req.params.divisionId)
       const teamId = param(req.params.teamId)
-      await requireGroupAdmin(db, actor(req), { kind: 'season', id: seasonId })
+      await requireGroupAdmin(db, actor(req), {
+        kind: 'division',
+        id: divisionId
+      })
       const body: unknown = req.body
       if (!isRecord(body) || typeof body.exhibition !== 'boolean')
         throw badRequest('Choose whether the team is an exhibition team')
-      await setExhibition(db, seasonId, teamId, body.exhibition)
-      res.json({ seasonId, teamId, exhibition: body.exhibition })
+      await setExhibition(db, divisionId, teamId, body.exhibition)
+      res.json({ divisionId, teamId, exhibition: body.exhibition })
     })
   )
   router.get(
-    '/seasons/:seasonId/schedule-settings',
+    '/divisions/:divisionId/schedule-settings',
     requireActor,
     withAsync(async (req, res) => {
-      const seasonId = param(req.params.seasonId)
-      await requireLeagueAdminOf(req, seasonId)
-      res.json(await seasonScheduleSettings(db, seasonId))
+      const divisionId = param(req.params.divisionId)
+      await requireLeagueAdminOf(req, divisionId)
+      res.json(await divisionScheduleSettings(db, divisionId))
     })
   )
   router.put(
-    '/seasons/:seasonId/schedule-settings',
+    '/divisions/:divisionId/schedule-settings',
     requireActor,
     withAsync(async (req, res) => {
-      const seasonId = param(req.params.seasonId)
-      await requireLeagueAdminOf(req, seasonId)
+      const divisionId = param(req.params.divisionId)
+      await requireLeagueAdminOf(req, divisionId)
       const settings = clean(asScheduleSettings, req.body)
       for (const key of [
         'maxGamesOnWeekdays',
@@ -108,7 +111,9 @@ export function schedulingSetupRoutes(
         'preferGameOn'
       ] as const)
         if (req.body[key] === undefined) settings[key] = undefined
-      res.json(await saveSeasonScheduleSettings(db, seasonId, settings, clock))
+      res.json(
+        await saveDivisionScheduleSettings(db, divisionId, settings, clock)
+      )
     })
   )
   router.get(
@@ -144,14 +149,14 @@ export function schedulingSetupRoutes(
       res.json(await saveVenueUse(db, leagueId, venueId, change, clock))
     })
   )
-  const practicePath = '/seasons/:seasonId/practice-settings'
+  const practicePath = '/divisions/:divisionId/practice-settings'
   router.get(
     practicePath,
     requireActor,
     withAsync(async (req, res) => {
-      const seasonId = param(req.params.seasonId)
-      const leagueId = await requireLeagueAdminOf(req, seasonId)
-      const settings = await practiceSettingsOf(db, seasonId)
+      const divisionId = param(req.params.divisionId)
+      const leagueId = await requireLeagueAdminOf(req, divisionId)
+      const settings = await practiceSettingsOf(db, divisionId)
       const selectedFields = await setupFields(
         db,
         leagueId,
@@ -169,7 +174,7 @@ export function schedulingSetupRoutes(
         await savePracticeSettings(
           db,
           actor(req),
-          param(req.params.seasonId),
+          param(req.params.divisionId),
           req.body,
           clock
         )

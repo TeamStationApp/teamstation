@@ -30,7 +30,7 @@ describe('administrator survival across parent batches', () => {
         guard,
         'effectiveAdminIds',
         async (_db: unknown, ref: GroupRef) =>
-          ref.kind === 'season' || covered ? ['admin'] : []
+          ref.kind === 'division' || covered ? ['admin'] : []
       )
       mock.method(
         guard,
@@ -50,7 +50,7 @@ describe('administrator survival across parent batches', () => {
           if (sql.startsWith('select "id", "league_id", "starts_on"'))
             return [
               {
-                id: 'season',
+                id: 'division',
                 league_id: 'old-league',
                 starts_on: null,
                 ends_on: null,
@@ -59,8 +59,8 @@ describe('administrator survival across parent batches', () => {
             ]
           if (sql.startsWith('select "id" from "leagues"'))
             return [{ id: 'old-league' }, { id: 'new-league' }]
-          if (sql.startsWith('select "team_id", "season_id"'))
-            return [{ team_id: 'team', season_id: 'season' }]
+          if (sql.startsWith('select "team_id", "division_id"'))
+            return [{ team_id: 'team', division_id: 'division' }]
           if (sql.startsWith('select "name"')) return [{ name: 'Demo Group' }]
           if (sql.startsWith('update')) changed.push(String(parameters[0]))
           return []
@@ -68,12 +68,12 @@ describe('administrator survival across parent batches', () => {
         async db => {
           const preview = await previewParents(db, [
             {
-              child: { kind: 'season', id: 'season' },
+              child: { kind: 'division', id: 'division' },
               parent: { kind: 'league', id: 'old-league' },
               operation: 'detach'
             },
             {
-              child: { kind: 'season', id: 'season' },
+              child: { kind: 'division', id: 'division' },
               parent: { kind: 'league', id: 'new-league' },
               operation: 'attach'
             }
@@ -86,7 +86,7 @@ describe('administrator survival across parent batches', () => {
         }
       )
       expect(checked.sort()).deep.equals(
-        covered ? ['season', 'team'] : ['season']
+        covered ? ['division', 'team'] : ['division']
       )
     })
 })

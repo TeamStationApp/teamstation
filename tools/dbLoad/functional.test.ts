@@ -62,7 +62,7 @@ const credentials: CredentialsFile = {
     finishedGameId: 'gam_done',
     finishedTeamId: 'tem_done',
     largeGameId: 'gam_large',
-    seasonId: 'sea_one',
+    divisionId: 'sea_one',
     leagueId: 'lea_one',
     mergedPlayerId: 'usr_kept',
     mergedPlayerGames: 5,
@@ -271,7 +271,7 @@ describe('the browser script', function () {
     expect(results.filter(row => row.status !== 'passed')).deep.equals([])
     expect(results.map(row => row.name)).include.members([
       'sign in by password',
-      'create a team, season and game',
+      'create a team, division and game',
       'score a game with viewers on the other node',
       'edit a lineup mid-game',
       'box score and stats after the stats builder',

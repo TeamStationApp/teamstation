@@ -66,7 +66,7 @@ function watched(db: Kysely<Database>): {
  * alone while the in-app notice is listed regardless.
  *
  * A1 (101) and A2 (102) administer League A, whose locality is in New York
- * and whose season counts days in New York; U (103) is an umpire certified
+ * and whose division counts days in New York; U (103) is an umpire certified
  * for Plate and the guardian of an umpire player (104); 106 is an admin, and
  * then not; 105 is a site administrator.
  */
@@ -136,7 +136,7 @@ describe('umpire notices', function () {
         id,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(startAt),
         end_at: new Date(Date.parse(startAt) + 2 * 3600000),
         timezone: 'America/New_York',
@@ -307,12 +307,12 @@ describe('umpire notices', function () {
       .where('id', '=', f.leagueA)
       .execute()
     await db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ timezone: 'America/New_York' })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
     // Plate is required; Field is optional.
-    await seedUmpireCounts(db, f.seasonA, true, 0, 1)
+    await seedUmpireCounts(db, f.divisionA, true, 0, 1)
     await grantAdmin(A2, 'srl_umpire_notices_a2')
     await db
       .insertInto('league_umpires')
@@ -681,9 +681,9 @@ describe('umpire notices', function () {
       await fill('gam_n_sameday')
     })
 
-    it('dates and counts each game in its own zone, as the umpire schedule does, not its season’s', async () => {
+    it('dates and counts each game in its own zone, as the umpire schedule does, not its division’s', async () => {
       // 11:30 pm on the 18th in Honolulu is 5:30 am on the 19th in New York,
-      // the season's zone.
+      // the division's zone.
       await game('gam_n_zone', '2027-04-19T09:30:00Z', {
         home_team_id: f.teamB,
         away_team_id: f.standaloneTeam,
@@ -1079,9 +1079,9 @@ describe('umpire notices', function () {
 
     it('names the slot as the digest does, Plate 2 beside a Plate 1 (2.harness-review.6)', async () => {
       await f.h.db
-        .updateTable('season_umpire_type_requirements')
+        .updateTable('division_umpire_type_requirements')
         .set({ required_count: 2 })
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .where('type_id', '=', 'uty_plate')
         .execute()
       const since = new Date()
@@ -1094,9 +1094,9 @@ describe('umpire notices', function () {
         /^Mike (Trout|T) withdrew from Plate 2 for Demo Eagles vs Demo Visitors, Apr 4 8:00 pm$/
       )
       await f.h.db
-        .updateTable('season_umpire_type_requirements')
+        .updateTable('division_umpire_type_requirements')
         .set({ required_count: 1 })
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .where('type_id', '=', 'uty_plate')
         .execute()
       // Plate alone again, and the first slot is plain Plate.
@@ -1106,7 +1106,7 @@ describe('umpire notices', function () {
       expect((await slotNotices('umpireSignUp', plain))[0].title).match(
         / signed up as Plate for /
       )
-      // A withdrawal from a slot the season no longer lists names its type.
+      // A withdrawal from a slot the division no longer lists names its type.
       await fill('gam_n_slots', 'uty_plate:2')
       const gone = new Date()
       await slot('DELETE', 'gam_n_slots', { slot: 'uty_plate:2' }, 103)
@@ -1270,7 +1270,7 @@ describe('umpire notices', function () {
           })
           .execute()
         await f.h.db
-          .insertInto('seasons')
+          .insertInto('divisions')
           .values({
             id: `sea_n_sweep${n}`,
             league_id: league,
@@ -1281,20 +1281,23 @@ describe('umpire notices', function () {
           })
           .execute()
         await f.h.db
-          .insertInto('season_umpire_requirements')
-          .values({ season_id: `sea_n_sweep${n}`, level_id: `ulv_n_sweep${n}` })
+          .insertInto('division_umpire_requirements')
+          .values({
+            division_id: `sea_n_sweep${n}`,
+            level_id: `ulv_n_sweep${n}`
+          })
           .execute()
         await f.h.db
-          .insertInto('season_umpire_type_requirements')
+          .insertInto('division_umpire_type_requirements')
           .values({
-            season_id: `sea_n_sweep${n}`,
+            division_id: `sea_n_sweep${n}`,
             type_id: `uty_n_sweep${n}`,
             required_count: 1,
             optional_count: 0
           })
           .execute()
         await game(`gam_n_sweep${n}`, '2027-05-11T22:00:00Z', {
-          season_id: `sea_n_sweep${n}`
+          division_id: `sea_n_sweep${n}`
         })
         await f.h.db
           .insertInto('scope_roles')

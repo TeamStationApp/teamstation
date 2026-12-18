@@ -3,9 +3,9 @@
  *
  * A name on the card answers a press only where there is somewhere to go.
  * Two lists say there is: the teams this person belongs to, which they can
- * always open, and the teams of the season the game was played in, which a
- * season they are allowed to watch lets them open as well. An opponent from
- * outside the season is in neither, and its name stays a name.
+ * always open, and the teams of the division the game was played in, which a
+ * division they are allowed to watch lets them open as well. An opponent from
+ * outside the division is in neither, and its name stays a name.
  *
  * Both sides are looked up before either is drawn, so a name either answers a
  * press or never did — rather than answering it a beat later by doing nothing.

@@ -28,7 +28,7 @@ import { manageRoutes } from './manage'
  *
  * The case that matters most is the table: one person holding access at two
  * heights has to show both, and a team's administrator has to be able to
- * remove the team's grant and *not* the season's. Everything else on the page
+ * remove the team's grant and *not* the division's. Everything else on the page
  * is a list; that is a rule, and a rule with a database behind it.
  */
 const adminUrl = testDatabaseUrl
@@ -134,10 +134,10 @@ describe('the manage page', function () {
   })
 
   /**
-   * A league, a season in it, two teams, and three people.
+   * A league, a division in it, two teams, and three people.
    *
    * The parent is the interesting one: on the Hawks *and* a member of the
-   * season, which is the pair of grants the table exists to show.
+   * division, which is the pair of grants the table exists to show.
    */
   async function seed(db: Kysely<Database>): Promise<void> {
     const now = new Date()
@@ -184,7 +184,7 @@ describe('the manage page', function () {
       })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
@@ -211,12 +211,12 @@ describe('the manage page', function () {
         })
         .execute()
       await db
-        .insertInto('season_teams')
-        .values({ season_id: 'sea_spring', team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: 'sea_spring', team_id: id })
         .execute()
       await db
-        .insertInto('season_team_parents')
-        .values({ season_id: 'sea_spring', team_id: id })
+        .insertInto('division_team_parents')
+        .values({ division_id: 'sea_spring', team_id: id })
         .execute()
     }
     await db
@@ -224,7 +224,7 @@ describe('the manage page', function () {
       .values({
         id: 'adm_boss',
         user_id: userIdOfGumbo(bossId),
-        scope_type: 'season',
+        scope_type: 'division',
         scope_id: 'sea_spring'
       })
       .execute()
@@ -257,11 +257,11 @@ describe('the manage page', function () {
       .execute()
     // The same person, again, one level up.
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'smb_parent',
         user_id: userIdOfGumbo(parentId),
-        season_id: 'sea_spring',
+        division_id: 'sea_spring',
         role: 'member',
         source: 'peertube'
       })
@@ -298,7 +298,7 @@ describe('the manage page', function () {
     lastSignInAt: string | null
     lastSeenAt: string | null
     teams: Array<{ id: string; name: string }>
-    seasons: Array<{ id: string; name: string }>
+    divisions: Array<{ id: string; name: string }>
     leagues: Array<{ id: string; name: string }>
     adminOf: Array<{ kind: string; id: string }>
     grants: Array<{ kind: string; id: string; name: string; roles: string[] }>
@@ -308,7 +308,7 @@ describe('the manage page', function () {
     body.people as Person[]
   let invitationNumber = 0
   const join = async (
-    kind: 'team' | 'season' | 'league',
+    kind: 'team' | 'division' | 'league',
     id: string,
     userId: number,
     email: string,
@@ -340,12 +340,12 @@ describe('the manage page', function () {
     expect(parent?.emails).deep.equals([parentEmail])
     // Both grants, not the strongest of the two.
     expect(parent?.teams.map(team => team.name)).deep.equals(['Demo Hawks'])
-    expect(parent?.seasons.map(season => season.name)).deep.equals([
+    expect(parent?.divisions.map(division => division.name)).deep.equals([
       'Demo Spring 2026'
     ])
     // And the levels around this team are named, so a tick can say which.
-    const tree = page.body.tree as { seasons: unknown[]; leagues: unknown[] }
-    expect(tree.seasons.length).equals(1)
+    const tree = page.body.tree as { divisions: unknown[]; leagues: unknown[] }
+    expect(tree.divisions.length).equals(1)
     expect(tree.leagues.length).equals(1)
   })
 
@@ -392,10 +392,10 @@ describe('the manage page', function () {
     const parent = peopleOf(page.body).find(
       person => person.userId === userIdOfGumbo(parentId)
     )
-    // Still there, still able to watch — through the season, which a team's
+    // Still there, still able to watch — through the division, which a team's
     // administrator has no business taking away.
     expect(parent?.teams.length).equals(0)
-    expect(parent?.seasons.length).equals(1)
+    expect(parent?.divisions.length).equals(1)
   })
 
   it('adds an existing account at once, and tells them in their inbox and by mail', async function () {
@@ -479,9 +479,9 @@ describe('the manage page', function () {
 
   it('makes somebody an administrator of this level, and unmakes them', async function () {
     if (db == null) this.skip()
-    await join('season', 'sea_spring', coachId, coachEmail)
+    await join('division', 'sea_spring', coachId, coachEmail)
     const made = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
       BOSS,
       'PUT',
       { role: 'admin' }
@@ -489,36 +489,36 @@ describe('the manage page', function () {
     expect(made.status).equals(200)
     expect(made.body.role).equals('admin')
 
-    // Which is the whole point: the coach can now manage the season.
-    const page = await ask('/manage/season/sea_spring', COACH)
+    // Which is the whole point: the coach can now manage the division.
+    const page = await ask('/manage/division/sea_spring', COACH)
     expect(page.status).equals(200)
     // And can see it. An administrator with no membership administers
     // something they cannot watch, which is nobody's intention.
     const membership = await db
-      .selectFrom('season_members')
+      .selectFrom('division_members')
       .select(['role'])
       .where('user_id', '=', userIdOfGumbo(coachId))
-      .where('season_id', '=', 'sea_spring')
+      .where('division_id', '=', 'sea_spring')
       .executeTakeFirst()
     expect(membership?.role).equals('member')
 
     const back = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
       BOSS,
       'PUT',
       { role: 'member' }
     )
     expect(back.status).equals(200)
-    const after = await ask('/manage/season/sea_spring', COACH)
+    const after = await ask('/manage/division/sea_spring', COACH)
     expect(after.status).equals(404)
   })
 
   it('only ever changes the level whose page it is', async function () {
     if (db == null) this.skip()
     // The coach administers their own team and nothing above it, so the
-    // season's page is the door they might try.
+    // division's page is the door they might try.
     const refused = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(coachId)}/role`,
       COACH,
       'PUT',
       { role: 'admin' }
@@ -546,20 +546,20 @@ describe('the manage page', function () {
   it('will not let an administrator demote themselves', async function () {
     if (db == null) this.skip()
     const refused = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(bossId)}/role`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(bossId)}/role`,
       BOSS,
       'PUT',
       { role: 'member' }
     )
     expect(refused.status).equals(409)
-    const page = await ask('/manage/season/sea_spring', BOSS)
+    const page = await ask('/manage/division/sea_spring', BOSS)
     expect(page.status).equals(200)
   })
 
-  it('sets and clears the fence of a season or a league its administrator runs', async function () {
+  it('sets and clears the fence of a division or a league its administrator runs', async function () {
     if (db == null) this.skip()
     const fenceOf = async (
-      table: 'leagues' | 'seasons',
+      table: 'leagues' | 'divisions',
       id: string
     ): Promise<number | null> =>
       (
@@ -570,16 +570,25 @@ describe('the manage page', function () {
           .executeTakeFirstOrThrow()
       ).fence_distance_ft
 
-    const season = await ask('/manage/season/sea_spring/field', BOSS, 'PUT', {
-      fenceDistanceFt: 250
-    })
-    expect(season).deep.equals({
+    const division = await ask(
+      '/manage/division/sea_spring/field',
+      BOSS,
+      'PUT',
+      {
+        fenceDistanceFt: 250
+      }
+    )
+    expect(division).deep.equals({
       status: 200,
-      body: { scopeType: 'season', scopeId: 'sea_spring', fenceDistanceFt: 250 }
+      body: {
+        scopeType: 'division',
+        scopeId: 'sea_spring',
+        fenceDistanceFt: 250
+      }
     })
-    expect(await fenceOf('seasons', 'sea_spring')).equals(250)
+    expect(await fenceOf('divisions', 'sea_spring')).equals(250)
 
-    // A season's administrator does not run its league.
+    // A division's administrator does not run its league.
     expect(
       (
         await ask('/manage/league/lea_npll/field', BOSS, 'PUT', {
@@ -610,11 +619,16 @@ describe('the manage page', function () {
     })
     expect(await fenceOf('leagues', 'lea_field')).equals(300)
 
-    const cleared = await ask('/manage/season/sea_spring/field', BOSS, 'PUT', {
-      fenceDistanceFt: null
-    })
+    const cleared = await ask(
+      '/manage/division/sea_spring/field',
+      BOSS,
+      'PUT',
+      {
+        fenceDistanceFt: null
+      }
+    )
     expect(cleared.body.fenceDistanceFt).equals(null)
-    expect(await fenceOf('seasons', 'sea_spring')).equals(null)
+    expect(await fenceOf('divisions', 'sea_spring')).equals(null)
 
     let audited: Array<{ before: unknown; after: unknown }> = []
     for (let tries = 0; tries < 50 && audited.length < 2; tries++) {
@@ -622,7 +636,7 @@ describe('the manage page', function () {
       audited = await db
         .selectFrom('audit_log')
         .select(['before', 'after'])
-        .where('entity_type', '=', 'season')
+        .where('entity_type', '=', 'division')
         .where('entity_id', '=', 'sea_spring')
         .orderBy('at')
         .execute()
@@ -641,7 +655,7 @@ describe('the manage page', function () {
       body: unknown
     ): Promise<number> => (await ask(path, token, 'PUT', body)).status
     expect(
-      await put('/manage/season/sea_spring/field', undefined, {
+      await put('/manage/division/sea_spring/field', undefined, {
         fenceDistanceFt: 200
       })
     ).equals(401)
@@ -651,7 +665,7 @@ describe('the manage page', function () {
     ).equals(400)
     for (const token of [COACH, PARENT])
       expect(
-        await put('/manage/season/sea_spring/field', token, {
+        await put('/manage/division/sea_spring/field', token, {
           fenceDistanceFt: 200
         })
       ).equals(404)
@@ -662,7 +676,7 @@ describe('the manage page', function () {
       { fenceDistanceFt: 'far' }
     ])
       expect(
-        await put('/manage/season/sea_spring/field', BOSS, body),
+        await put('/manage/division/sea_spring/field', BOSS, body),
         JSON.stringify(body)
       ).equals(400)
   })
@@ -684,7 +698,7 @@ describe('the manage page', function () {
         .execute()
     ).map(row => row.role)
 
-  it('sets, replaces and clears roles on a league, a season and a team', async function () {
+  it('sets, replaces and clears roles on a league, a division and a team', async function () {
     if (db == null) this.skip()
     // A league's administrator, who runs everything on this page.
     const now = new Date()
@@ -718,7 +732,7 @@ describe('the manage page', function () {
       .execute()
 
     await join('league', 'lea_npll', ghostId, ghostEmail, CHIEF)
-    await join('season', 'sea_spring', ghostId, ghostEmail)
+    await join('division', 'sea_spring', ghostId, ghostEmail)
     const league = await ask(
       `/manage/league/lea_npll/people/${userIdOfGumbo(ghostId)}/roles`,
       CHIEF,
@@ -738,13 +752,13 @@ describe('the manage page', function () {
       .executeTakeFirst()
     expect(joined?.role).equals('member')
 
-    const season = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
+    const division = await ask(
+      `/manage/division/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
       BOSS,
       'PUT',
       { admin: true, flags: ['songkeeper', 'coach', 'coach'] }
     )
-    expect(season.body.roles).deep.equals(['admin', 'coach', 'songkeeper'])
+    expect(division.body.roles).deep.equals(['admin', 'coach', 'songkeeper'])
     const team = await ask(
       `/manage/team/tem_hawks/people/${userIdOfGumbo(ghostId)}/roles`,
       COACH,
@@ -759,7 +773,7 @@ describe('the manage page', function () {
     expect(await rowsOf(ghostId, 'league', 'lea_npll')).deep.equals([
       'scorekeeper'
     ])
-    expect(await rowsOf(ghostId, 'season', 'sea_spring')).deep.equals([
+    expect(await rowsOf(ghostId, 'division', 'sea_spring')).deep.equals([
       'admin',
       'coach',
       'songkeeper'
@@ -775,7 +789,7 @@ describe('the manage page', function () {
       .where('role', '=', 'songkeeper')
       .executeTakeFirstOrThrow()
     const replaced = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
       BOSS,
       'PUT',
       { admin: false, flags: ['songkeeper'] }
@@ -841,15 +855,15 @@ describe('the manage page', function () {
       )
     ).equals(404)
     expect((await ask('/manage/team/tem_hawks', GHOST)).status).equals(404)
-    // A team's manager does not run its season.
+    // A team's manager does not run its division.
     expect(
       await put(
-        `/manage/season/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
+        `/manage/division/sea_spring/people/${userIdOfGumbo(ghostId)}/roles`,
         COACH,
         body
       )
     ).equals(404)
-    // The season's and the league's administrators run the team below them.
+    // The division's and the league's administrators run the team below them.
     expect(
       await put(
         `/manage/team/tem_hawks/people/${userIdOfGumbo(ghostId)}/roles`,
@@ -898,7 +912,7 @@ describe('the manage page', function () {
   it('lets a covered administrator clear their own admin and add flags', async function () {
     if (db == null) this.skip()
     const cleared = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(bossId)}/roles`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(bossId)}/roles`,
       BOSS,
       'PUT',
       { admin: false, flags: ['coach'] }
@@ -906,13 +920,13 @@ describe('the manage page', function () {
     expect(cleared.status).equals(200)
     expect(cleared.body.roles).deep.equals(['coach'])
     const kept = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(bossId)}/roles`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(bossId)}/roles`,
       CHIEF,
       'PUT',
       { admin: true, flags: ['coach'] }
     )
     expect(kept.body.roles).deep.equals(['admin', 'coach'])
-    // A league administrator holds no row on the season, so has none here to
+    // A league administrator holds no row on the division, so has none here to
     // clear, and may set their own flags on it.
     await db
       .insertInto('user_emails')
@@ -924,9 +938,9 @@ describe('the manage page', function () {
         verified_at: new Date()
       })
       .execute()
-    await join('season', 'sea_spring', chiefId, 'chief@example.com')
+    await join('division', 'sea_spring', chiefId, 'chief@example.com')
     const flags = await ask(
-      `/manage/season/sea_spring/people/${userIdOfGumbo(chiefId)}/roles`,
+      `/manage/division/sea_spring/people/${userIdOfGumbo(chiefId)}/roles`,
       CHIEF,
       'PUT',
       { admin: false, flags: ['scorekeeper'] }
@@ -979,7 +993,7 @@ describe('the manage page', function () {
     const ghost = peopleOf(page.body).find(
       person => person.userId === userIdOfGumbo(ghostId)
     )
-    const height = { league: 0, season: 1, team: 2 }
+    const height = { league: 0, division: 1, team: 2 }
     const byHeight = (a: { kind: string }, b: { kind: string }): number =>
       height[a.kind as keyof typeof height] -
       height[b.kind as keyof typeof height]
@@ -991,7 +1005,7 @@ describe('the manage page', function () {
         roles: ['scorekeeper']
       },
       {
-        kind: 'season',
+        kind: 'division',
         id: 'sea_spring',
         name: 'Demo Spring 2026',
         roles: ['songkeeper']
@@ -1009,11 +1023,11 @@ describe('the manage page', function () {
       person => person.userId === userIdOfGumbo(bossId)
     )
     expect(boss?.adminOf).deep.equals([
-      { kind: 'season', id: 'sea_spring', name: 'Demo Spring 2026' }
+      { kind: 'division', id: 'sea_spring', name: 'Demo Spring 2026' }
     ])
     expect(boss?.grants).deep.equals([
       {
-        kind: 'season',
+        kind: 'division',
         id: 'sea_spring',
         name: 'Demo Spring 2026',
         roles: ['admin', 'coach']
@@ -1021,10 +1035,10 @@ describe('the manage page', function () {
     ])
   })
 
-  it('lists a season’s watcher on its team’s page, and gives them a team role at once', async function () {
+  it('lists a division’s watcher on its team’s page, and gives them a team role at once', async function () {
     if (db == null) this.skip()
-    // Somebody who watches the season and holds nothing on the team itself:
-    // the team's page lists them, with their tick under Season.
+    // Somebody who watches the division and holds nothing on the team itself:
+    // the team's page lists them, with their tick under Division.
     const watcherId = mintUser()
     const watcherEmail = exampleEmail()
     const now = new Date()
@@ -1047,11 +1061,11 @@ describe('the manage page', function () {
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'smb_watcher',
         user_id: userIdOfGumbo(watcherId),
-        season_id: 'sea_spring',
+        division_id: 'sea_spring',
         role: 'member',
         source: 'peertube'
       })
@@ -1060,7 +1074,9 @@ describe('the manage page', function () {
     const listed = peopleOf(page.body).find(
       person => person.userId === userIdOfGumbo(watcherId)
     )
-    expect(listed?.seasons.map(season => season.id)).deep.equals(['sea_spring'])
+    expect(listed?.divisions.map(division => division.id)).deep.equals([
+      'sea_spring'
+    ])
     expect(listed?.teams).deep.equals([])
 
     // Nothing to accept: they are the team's coach, and a member of it, now.

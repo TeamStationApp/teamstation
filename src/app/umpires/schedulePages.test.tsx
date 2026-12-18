@@ -29,8 +29,8 @@ function game(index: number): UmpireGameRow {
   const day = String(1 + (index % 28)).padStart(2, '0')
   return {
     id: `game-${index}`,
-    seasonId: 'spring',
-    seasonName: 'Spring',
+    divisionId: 'spring',
+    divisionName: 'Spring',
     levelId: 'majors',
     levelName: 'majors',
     startAt: `${2090 + Math.floor(index / 300)}-${month}-${day}T00:00:00Z`,

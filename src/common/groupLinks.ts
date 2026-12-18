@@ -31,7 +31,7 @@ export function asParentActions(raw: unknown): ParentAction[] {
     if (
       child.kind === 'league' ||
       parent.kind === 'team' ||
-      (child.kind === 'season' && parent.kind !== 'league')
+      (child.kind === 'division' && parent.kind !== 'league')
     )
       throw new TypeError('That parent relationship is not supported')
     return { operation: value.operation, child, parent }

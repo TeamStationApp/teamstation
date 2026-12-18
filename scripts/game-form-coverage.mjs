@@ -87,7 +87,7 @@ const serverSuites = [
   'src/server/openapi.test.ts',
   'src/common/eventInfo.test.ts',
   'src/server/events/eventInfo.integration.test.ts',
-  'src/server/routes/seasonReaders.integration.test.ts',
+  'src/server/routes/divisionReaders.integration.test.ts',
   'src/server/schedule/pendingProjection.integration.test.ts'
 ].filter(existsSync)
 run('node', ['src/migrate/requirePostgres18.js'])

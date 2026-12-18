@@ -1,7 +1,7 @@
 // The phones' engine (native/scheduler, as the NativeScheduler module
 // compiles it: the engine's sources with the pinned HiGHS), built for this
 // Mac and run on the packed league's request, beside the Node addon on the
-// same request. It prints each season's settled count and games per team
+// same request. It prints each division's settled count and games per team
 // from both, with the native build's time, and fails when either is not
 // options, or any count, team total or the number of games differs. Then
 // the native build runs the packed league at a 1 s limit twice, waiting on
@@ -144,17 +144,17 @@ execFileSync(smoke, [requestFile, resultFile], { stdio: 'inherit' })
 const nativeSeconds = (Date.now() - started) / 1000
 const native = readResult(readFileSync(resultFile, 'utf8'), input)
 
-/** Each season's settled count and its teams' regular games, sorted. */
+/** Each division's settled count and its teams' regular games, sorted. */
 function counts(built) {
   if (built.kind !== 'options') return null
   return Object.fromEntries(
     built.targets.map(target => [
-      target.seasonId,
+      target.divisionId,
       {
         settled: target.regular,
         teams: built.options[0].fairness
           .filter(
-            row => row.seasonId === target.seasonId && !row.exhibitionTeam
+            row => row.divisionId === target.divisionId && !row.exhibitionTeam
           )
           .map(row => row.regularGames)
           .sort((a, b) => a - b)
@@ -173,13 +173,13 @@ console.log(
 const fromAddon = counts(addon)
 const fromNative = counts(native)
 let differ = fromAddon == null || fromNative == null
-console.log('season   addon  native')
-for (const season of input.seasons) {
-  const a = fromAddon?.[season.id]
-  const n = fromNative?.[season.id]
+console.log('division   addon  native')
+for (const division of input.divisions) {
+  const a = fromAddon?.[division.id]
+  const n = fromNative?.[division.id]
   if (a?.settled !== n?.settled || a?.teams !== n?.teams) differ = true
   console.log(
-    `${season.id.padEnd(8)} ${String(a?.settled).padStart(5)}  ${String(n?.settled).padStart(6)}`
+    `${division.id.padEnd(8)} ${String(a?.settled).padStart(5)}  ${String(n?.settled).padStart(6)}`
   )
 }
 const games = built =>
@@ -215,7 +215,7 @@ function limited(answer) {
 const continued = limited('continue')
 const settled = counts(continued.result)
 console.log(
-  `limit 1 s, continue: ${continued.limits.length} limits (${continued.limits.map(limit => `${limit.stage} ${limit.solvedMs} ms`).join(', ')}), ${continued.result.kind}, proven ${continued.result.provenOptimal}, ${input.seasons.map(season => settled?.[season.id]?.settled).join('/')} (${continued.seconds.toFixed(1)} s)`
+  `limit 1 s, continue: ${continued.limits.length} limits (${continued.limits.map(limit => `${limit.stage} ${limit.solvedMs} ms`).join(', ')}), ${continued.result.kind}, proven ${continued.result.provenOptimal}, ${input.divisions.map(division => settled?.[division.id]?.settled).join('/')} (${continued.seconds.toFixed(1)} s)`
 )
 const canceled = limited('cancel')
 console.log(
@@ -225,8 +225,9 @@ const proven =
   continued.limits.length > 0 &&
   continued.result.kind === 'options' &&
   continued.result.provenOptimal === true &&
-  input.seasons.every(
-    season => settled?.[season.id]?.settled === fromAddon?.[season.id]?.settled
+  input.divisions.every(
+    division =>
+      settled?.[division.id]?.settled === fromAddon?.[division.id]?.settled
   )
 if (!proven) {
   console.error('Continuing at the limit did not reach the proven counts')

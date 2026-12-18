@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 
-import { seasonZones } from '../../common/autoScheduler/seasonZones'
+import { divisionZones } from '../../common/autoScheduler/divisionZones'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
@@ -56,7 +56,7 @@ export async function refreshPlacementFields(
 }
 
 /**
- * The hard rules' context for a snapshot's fields and seasons. With the
+ * The hard rules' context for a snapshot's fields and divisions. With the
  * run's role, the holdings of other leagues on a field hold it as the run's
  * league reads them.
  */
@@ -82,19 +82,19 @@ export function ruleContext(
         }
       ])
     ),
-    seasons: new Map(
-      snap.engine.seasons.map(season => [
-        season.id,
+    divisions: new Map(
+      snap.engine.divisions.map(division => [
+        division.id,
         {
-          fieldIds: season.settings.fieldIds ?? [],
-          blackouts: new Set(season.settings.blackouts),
-          bufferMinutes: season.settings.bufferMinutes,
-          doubleheaders: season.settings.doubleheaders,
-          maxGamesOnWeekdays: season.settings.maxGamesOnWeekdays,
-          maxGamesOnWeekend: season.settings.maxGamesOnWeekend,
+          fieldIds: division.settings.fieldIds ?? [],
+          blackouts: new Set(division.settings.blackouts),
+          bufferMinutes: division.settings.bufferMinutes,
+          doubleheaders: division.settings.doubleheaders,
+          maxGamesOnWeekdays: division.settings.maxGamesOnWeekdays,
+          maxGamesOnWeekend: division.settings.maxGamesOnWeekend,
           fallback: {
-            size: season.settings.fieldSize,
-            zone: seasonZones(snap.engine.fields, season.settings)[0]
+            size: division.settings.fieldSize,
+            zone: divisionZones(snap.engine.fields, division.settings)[0]
           }
         }
       ])
@@ -106,7 +106,7 @@ export function ruleContext(
           booking =>
             booking.fieldId === null && booking.key.startsWith('blackout:')
         )
-        .map(booking => ({ ...booking, seasonId: null }))
+        .map(booking => ({ ...booking, divisionId: null }))
     ]
   }
 }
@@ -118,7 +118,7 @@ export function holdingOf(game: PlannedGame): Holding {
     fieldId: game.fieldId,
     size: game.size,
     teamIds: [game.homeTeamId, game.awayTeamId],
-    seasonId: game.seasonId,
+    divisionId: game.divisionId,
     start: Date.parse(game.startAt),
     end: Date.parse(game.endAt)
   }
@@ -127,8 +127,8 @@ export function holdingOf(game: PlannedGame): Holding {
 /**
  * Checks an added game against the hard rules the engine places games by,
  * among the given other games, and says what is wrong with it: it is still
- * to come, within its season's dates on its field's local calendar, in the
- * season's field size, and between two of the season's teams.
+ * to come, within its division's dates on its field's local calendar, in the
+ * division's field size, and between two of the division's teams.
  */
 export function requireKeepsRules(
   snap: Snapshot,
@@ -139,8 +139,10 @@ export function requireKeepsRules(
   weeklyOthers?: Holding[],
   role?: RunRole
 ): void {
-  const season = snap.engine.seasons.find(each => each.id === game.seasonId)
-  if (season == null) throw badRequest('Choose a season of this run')
+  const division = snap.engine.divisions.find(
+    each => each.id === game.divisionId
+  )
+  if (division == null) throw badRequest('Choose a division of this run')
   if (Date.parse(game.startAt) <= now.getTime())
     throw badRequest('Choose a time still to come')
   const field = snap.engine.fields.find(each => each.id === game.fieldId)
@@ -148,21 +150,21 @@ export function requireKeepsRules(
     game.startAt,
     field?.availability.timezone ?? 'UTC'
   )
-  if (day < season.settings.startsOn || day > season.settings.endsOn)
-    throw badRequest(`Choose a day within ${season.name}’s dates`)
-  if (game.size !== season.settings.fieldSize)
+  if (day < division.settings.startsOn || day > division.settings.endsOn)
+    throw badRequest(`Choose a day within ${division.name}’s dates`)
+  if (game.size !== division.settings.fieldSize)
     throw badRequest(
-      `${season.name} plays on ${fieldSizeLabel(season.settings.fieldSize)} fields`
+      `${division.name} plays on ${fieldSizeLabel(division.settings.fieldSize)} fields`
     )
-  const teams = new Set([...season.participants, ...season.exhibitionTeams])
+  const teams = new Set([...division.participants, ...division.exhibitionTeams])
   if (!teams.has(game.homeTeamId) || !teams.has(game.awayTeamId))
-    throw badRequest(`Choose two of ${season.name}’s teams`)
+    throw badRequest(`Choose two of ${division.name}’s teams`)
   const problem = ruleProblem(
     {
       ...holdingOf(game),
       fieldId: game.fieldId,
       size: game.size,
-      seasonId: game.seasonId
+      divisionId: game.divisionId
     },
     { ...ruleContext(snap, others, headCoaches, role), weeklyOthers }
   )

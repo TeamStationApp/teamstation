@@ -12,7 +12,7 @@ import {
 } from '../../common/api'
 import type { SpaceSettings } from '../media/spacesHls'
 import { type ChatFixture, openChatFixture } from './chatTestFixture'
-import { scopeIdentities, scopeKey, seasonTitle, titlesOf } from './titles'
+import { divisionTitle, scopeIdentities, scopeKey, titlesOf } from './titles'
 
 const space: SpaceSettings = {
   endpoint: 'https://media.example.test',
@@ -48,9 +48,9 @@ describe('chat identity metadata through authorized routes', function () {
       .where('id', '=', fixture.seed.teams.hawks)
       .execute()
     await fixture.db
-      .updateTable('seasons')
-      .set({ logo_path: 'fixtures/season' })
-      .where('id', '=', fixture.seed.seasonId)
+      .updateTable('divisions')
+      .set({ logo_path: 'fixtures/division' })
+      .where('id', '=', fixture.seed.divisionId)
       .execute()
     await fixture.db
       .updateTable('leagues')
@@ -90,31 +90,33 @@ describe('chat identity metadata through authorized routes', function () {
     const scopes = [
       { type: 'team' as const, id: fixture.seed.teams.hawks },
       { type: 'team' as const, id: fixture.seed.teams.hawks },
-      { type: 'season' as const, id: fixture.seed.seasonId },
+      { type: 'division' as const, id: fixture.seed.divisionId },
       { type: 'league' as const, id: fixture.seed.leagueId }
     ]
     const identities = await scopeIdentities(traced, scopes)
     expect(queries).equals(3)
     expect(identities.size).equals(3)
-    for (const [index, prefix] of ['team', 'season', 'league'].entries()) {
+    for (const [index, prefix] of ['team', 'division', 'league'].entries()) {
       const scope = scopes[index === 0 ? 0 : index + 1]
       const identity = identities.get(scopeKey(scope.type, scope.id))!
       expect(identity.logoPath).equals(`fixtures/${prefix}`)
       expect(identity.name).not.equals('')
     }
     const team = identities.get(scopeKey('team', fixture.seed.teams.hawks))!
-    const season = identities.get(scopeKey('season', fixture.seed.seasonId))!
+    const division = identities.get(
+      scopeKey('division', fixture.seed.divisionId)
+    )!
     const league = identities.get(scopeKey('league', fixture.seed.leagueId))!
     expect(team.scopeName).equals(team.name)
     expect(team.leagueId).equals(null)
     expect(league.scopeName).equals(league.name)
     expect(league.leagueId).equals(null)
-    // A season is titled with its league's name, read in the same query.
-    expect(season.scopeName).equals(seasonTitle(season.name, league.name))
-    expect(season.scopeName).not.equals(season.name)
-    expect(season.leagueId).equals(fixture.seed.leagueId)
-    // A season's league's logo comes from that same read, for its tile.
-    expect(season.leagueLogoPath).equals('fixtures/league')
+    // A division is titled with its league's name, read in the same query.
+    expect(division.scopeName).equals(divisionTitle(division.name, league.name))
+    expect(division.scopeName).not.equals(division.name)
+    expect(division.leagueId).equals(fixture.seed.leagueId)
+    // A division's league's logo comes from that same read, for its tile.
+    expect(division.leagueLogoPath).equals('fixtures/league')
     expect(team.leagueLogoPath).equals(null)
     expect(league.leagueLogoPath).equals(null)
     expect(identities.has(scopeKey('team', fixture.seed.teams.eagles))).equals(
@@ -133,9 +135,9 @@ describe('chat identity metadata through authorized routes', function () {
         },
         {
           id: 'news',
-          kind: 'seasonAnnouncements',
-          scopeType: 'season',
-          scopeId: fixture.seed.seasonId
+          kind: 'divisionAnnouncements',
+          scopeType: 'division',
+          scopeId: fixture.seed.divisionId
         },
         {
           id: 'org',
@@ -156,7 +158,7 @@ describe('chat identity metadata through authorized routes', function () {
     expect(queries).equals(0)
     expect(Object.fromEntries(titles)).deep.equals({
       staff: `${team.scopeName} Staff`,
-      news: `${season.scopeName} Announcements`,
+      news: `${division.scopeName} Announcements`,
       org: `${league.scopeName} Org`,
       gone: 'Chat Fans',
       dm: null
@@ -169,7 +171,7 @@ describe('chat identity metadata through authorized routes', function () {
     expect(absent.has('team:tem_missing')).equals(false)
   })
 
-  it('reads each scope table once for a list, its titles, scope names, pictures and season leagues', async function () {
+  it('reads each scope table once for a list, its titles, scope names, pictures and division leagues', async function () {
     const executor = fixture.db.getExecutor()
     const execute = executor.executeQuery.bind(executor)
     let byId: string[] = []
@@ -178,7 +180,7 @@ describe('chat identity metadata through authorized routes', function () {
       // role checks read child scopes by parent ("league_id" in …), which
       // is not this.
       const table =
-        /\bfrom "(teams|seasons|leagues)"(?: .*)? where (?:"\1"\.)?"id" in /.exec(
+        /\bfrom "(teams|divisions|leagues)"(?: .*)? where (?:"\1"\.)?"id" in /.exec(
           query.sql
         )
       if (table != null) byId.push(table[1])
@@ -187,9 +189,9 @@ describe('chat identity metadata through authorized routes', function () {
     const suffix = / (Staff|All Staff|Members|Fans|Announcements|Org)$/
     try {
       const league = await list('L')
-      expect(league.some(row => row.scope?.type === 'season')).equals(true)
+      expect(league.some(row => row.scope?.type === 'division')).equals(true)
       expect(league.some(row => row.scope?.type === 'league')).equals(true)
-      expect(byId.filter(table => table === 'seasons').length).equals(1)
+      expect(byId.filter(table => table === 'divisions').length).equals(1)
       expect(byId.filter(table => table === 'leagues').length).equals(1)
       // L also plays for Hawks, so its Members chat is on L's list.
       expect(byId.filter(table => table === 'teams').length).equals(1)
@@ -219,14 +221,14 @@ describe('chat identity metadata through authorized routes', function () {
       expect(row.scope!.id).equals(fixture.seed.teams.hawks)
     }
     for (const row of await list('L')) {
-      if (row.scope?.type === 'season') {
-        const season = await fixture.db
-          .selectFrom('seasons')
+      if (row.scope?.type === 'division') {
+        const division = await fixture.db
+          .selectFrom('divisions')
           .select('name')
-          .where('id', '=', fixture.seed.seasonId)
+          .where('id', '=', fixture.seed.divisionId)
           .executeTakeFirstOrThrow()
-        expect(row.avatarName).equals(season.name)
-        expectImage(row.avatarUrl, 'fixtures/season')
+        expect(row.avatarName).equals(division.name)
+        expectImage(row.avatarUrl, 'fixtures/division')
         expect(row.leagueId).equals(fixture.seed.leagueId)
         expectImage(row.leaguePictureUrl, 'fixtures/league')
       } else if (row.scope?.type === 'league') {
@@ -251,14 +253,16 @@ describe('chat identity metadata through authorized routes', function () {
     ).equals(404)
   })
 
-  it('draws a season chat with no picture in its league’s, on its league’s colour', async function () {
+  it('draws a division chat with no picture in its league’s, on its league’s colour', async function () {
     await fixture.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ logo_path: null })
-      .where('id', '=', fixture.seed.seasonId)
+      .where('id', '=', fixture.seed.divisionId)
       .execute()
     try {
-      const rows = (await list('L')).filter(row => row.scope?.type === 'season')
+      const rows = (await list('L')).filter(
+        row => row.scope?.type === 'division'
+      )
       expect(rows.length).greaterThan(0)
       for (const row of rows) {
         expect(row.avatarUrl).equals(null)
@@ -282,9 +286,9 @@ describe('chat identity metadata through authorized routes', function () {
       ).equals(leagueTint(fixture.seed.leagueId))
     } finally {
       await fixture.db
-        .updateTable('seasons')
-        .set({ logo_path: 'fixtures/season' })
-        .where('id', '=', fixture.seed.seasonId)
+        .updateTable('divisions')
+        .set({ logo_path: 'fixtures/division' })
+        .where('id', '=', fixture.seed.divisionId)
         .execute()
     }
   })

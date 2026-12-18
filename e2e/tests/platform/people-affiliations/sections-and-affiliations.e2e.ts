@@ -31,7 +31,7 @@ import {
 } from '../../../rigs/platform/peopleSections'
 
 /**
- * The People sections of a league, a season and a team, with their Add
+ * The People sections of a league, a division and a team, with their Add
  * Staff, Add Spectator and Add Player actions, and the Affiliations section
  * of a person's account (`people-affiliations` world on the group tree).
  * Groups are named `<name> <nonce>`, so each scenario reads its own world.
@@ -109,16 +109,16 @@ export default defineHarness({
       })
     },
 
-    'season-people-staff': async ctx => {
+    'division-people-staff': async ctx => {
       const { world, name } = await seed(ctx)
       const web = await signedInAt(
         ctx,
         'leagueAdmin',
-        peoplePath('season', world.ids.seasonA),
+        peoplePath('division', world.ids.divisionA),
         'ADMINS'
       )
       await waitForText(web, 'Tim Raines')
-      await ctx.checkpoint('season-people', {
+      await ctx.checkpoint('division-people', {
         expect: [{ text: 'Tim Raines' }, { text: 'PLAYERS', absent: true }],
         readBack: async () => {
           expect(await leafCount(web, 'Mookie Betts')).equals(0)
@@ -305,10 +305,10 @@ export default defineHarness({
       await tapNamed(web, `Open ${regular}`)
       await waitForLocation(
         web,
-        at => at.pathname.includes(world.ids.seasonA),
-        'the row opens its season'
+        at => at.pathname.includes(world.ids.divisionA),
+        'the row opens its division'
       )
-      await ctx.checkpoint('season-opened', { expect: [{ text: regular }] })
+      await ctx.checkpoint('division-opened', { expect: [{ text: regular }] })
     },
 
     'guardian-affiliation-opens-player': async ctx => {

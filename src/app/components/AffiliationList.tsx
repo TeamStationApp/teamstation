@@ -24,7 +24,7 @@ import { useConfirmedAction } from './useConfirmedAction'
 
 export interface AffiliationListProps {
   client: TeamStationClient
-  /** A league, season or team, opened on its page. */
+  /** A league, division or team, opened on its page. */
   onOpenGroup?: (group: GroupRef) => void
   /** A player the person guards, opened on their page. */
   onOpenPlayer?: (userId: string, name: string) => void
@@ -48,7 +48,7 @@ export function affiliationPills(group: AccountAffiliationGroup): string[] {
 }
 
 /**
- * The account screen's Affiliations: each league, season and team the person
+ * The account screen's Affiliations: each league, division and team the person
  * belongs to directly, then each player they guard, one row each with a
  * chevron that opens it. A group they only follow carries a Following pill
  * instead of pills, which stops the follow once confirmed.

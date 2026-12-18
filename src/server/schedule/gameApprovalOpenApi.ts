@@ -29,7 +29,7 @@ export function gameApprovalPaths(
         summary: 'Propose a new game or immutable material scheduling revision',
         security: [{ bearer: [] }],
         description:
-          'An edit sender must administer an original or proposed participant. A direct or inherited hosting-season administrator may supply both team approvals when both proposed teams have active participation in that hosting season. Participation grants no general team management rights; visiting teams, inactive memberships and outside-season games keep their existing team approval requirements. Current roles and memberships are rechecked before publication. A hosting season administrator may also initiate a new game between visiting teams, contributing only team approvals they actually hold. Only the proposed home and away teams approve; inherited and placeholder-custodian authority counts. No separate hosting-season consent is required. Host-only authority cannot initiate edits to an accepted game. A submitted replacement of an unmanaged original team cancels the original event and reserves a distinct replacement ID; otherwise approved fields stay unchanged until consent. Retries preserve the same identities. Outside games keep seasonId null. Exhibition classification and timezone are independent of team identity.',
+          'An edit sender must administer an original or proposed participant. A direct or inherited hosting-division administrator may supply both team approvals when both proposed teams have active participation in that hosting division. Participation grants no general team management rights; visiting teams, inactive memberships and outside-division games keep their existing team approval requirements. Current roles and memberships are rechecked before publication. A hosting division administrator may also initiate a new game between visiting teams, contributing only team approvals they actually hold. Only the proposed home and away teams approve; inherited and placeholder-custodian authority counts. No separate hosting-division consent is required. Host-only authority cannot initiate edits to an accepted game. A submitted replacement of an unmanaged original team cancels the original event and reserves a distinct replacement ID; otherwise approved fields stay unchanged until consent. Retries preserve the same identities. Outside games keep divisionId null. Exhibition classification and timezone are independent of team identity.',
         requestBody: jsonBody({
           type: 'object',
           required: ['sender', 'game', 'idempotencyKey'],
@@ -38,18 +38,18 @@ export function gameApprovalPaths(
               type: 'object',
               required: ['kind', 'id'],
               properties: {
-                kind: { type: 'string', enum: ['team', 'season'] },
+                kind: { type: 'string', enum: ['team', 'division'] },
                 id: { type: 'string' }
               }
             },
             game: {
               type: 'object',
-              required: ['homeTeamId', 'awayTeamId', 'seasonId', 'startAt'],
+              required: ['homeTeamId', 'awayTeamId', 'divisionId', 'startAt'],
               properties: {
                 ...eventLocationProperties,
                 homeTeamId: { type: 'string' },
                 awayTeamId: { type: 'string' },
-                seasonId: { type: ['string', 'null'] },
+                divisionId: { type: ['string', 'null'] },
                 startAt: { type: 'string', format: 'date-time' },
                 venue: { type: ['string', 'null'] },
                 outsideTournament: { type: ['string', 'null'] },
@@ -69,7 +69,7 @@ export function gameApprovalPaths(
                 timezone: {
                   type: 'string',
                   description:
-                    'IANA display timezone; defaults to hosting season or UTC on creation.'
+                    'IANA display timezone; defaults to hosting division or UTC on creation.'
                 }
               }
             },
@@ -94,7 +94,7 @@ export function gameApprovalPaths(
             name: 'scopeKind',
             in: 'query',
             required: true,
-            schema: { type: 'string', enum: ['team', 'season'] }
+            schema: { type: 'string', enum: ['team', 'division'] }
           },
           {
             name: 'scopeId',
@@ -117,7 +117,7 @@ export function gameApprovalPaths(
           {
             name: 'scopeKind',
             in: 'query',
-            schema: { type: 'string', enum: ['season', 'team'] },
+            schema: { type: 'string', enum: ['division', 'team'] },
             description:
               'Defaults to the original sending scope when omitted with scopeId.'
           },

@@ -31,8 +31,8 @@ import { inviteRoutes } from './invites'
  *
  * 1. **Who may make one.** A parent on a team is not an administrator of it,
  *    and a team admin has no business inviting people to somebody else's team.
- * 2. **What redeeming is worth.** A season invite must make somebody a member
- *    of the season and therefore able to see every team in it — which is a
+ * 2. **What redeeming is worth.** A division invite must make somebody a member
+ *    of the division and therefore able to see every team in it — which is a
  *    question for `visibleScopes`, not for the row that was written.
  * 3. **That a stranger can come in at all.** The account does not exist when
  *    the link is opened and does exist once the code is typed, and that spans
@@ -125,9 +125,9 @@ describe('invite codes', function () {
   })
 
   /**
-   * A season with two teams, the coach who runs one of them, and a parent.
+   * A division with two teams, the coach who runs one of them, and a parent.
    *
-   * The boss administers the season, which by the ordinary inheritance makes
+   * The boss administers the division, which by the ordinary inheritance makes
    * them an administrator of both teams; the coach administers only theirs.
    */
   async function seed(db: Kysely<Database>): Promise<void> {
@@ -162,7 +162,7 @@ describe('invite codes', function () {
         .execute()
     }
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
@@ -182,12 +182,12 @@ describe('invite codes', function () {
         .values({ id, name, created_at: now, updated_at: now })
         .execute()
       await db
-        .insertInto('season_teams')
-        .values({ season_id: 'sea_spring', team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: 'sea_spring', team_id: id })
         .execute()
       await db
-        .insertInto('season_team_parents')
-        .values({ season_id: 'sea_spring', team_id: id })
+        .insertInto('division_team_parents')
+        .values({ division_id: 'sea_spring', team_id: id })
         .execute()
     }
     await db
@@ -195,7 +195,7 @@ describe('invite codes', function () {
       .values({
         id: 'adm_boss',
         user_id: userIdOfGumbo(bossId),
-        scope_type: 'season',
+        scope_type: 'division',
         scope_id: 'sea_spring'
       })
       .execute()
@@ -273,19 +273,19 @@ describe('invite codes', function () {
     expect(made.status).equals(404)
   })
 
-  it('lets a season administrator invite to the season and its teams', async function () {
+  it('lets a division administrator invite to the division and its teams', async function () {
     if (db == null) this.skip()
-    const season = await ask('/invites', BOSS, 'POST', {
-      scopeType: 'season',
+    const division = await ask('/invites', BOSS, 'POST', {
+      scopeType: 'division',
       scopeId: 'sea_spring',
       code: 'spring26'
     })
-    expect(season.status).equals(201)
+    expect(division.status).equals(201)
     const team = await ask('/invites', BOSS, 'POST', {
       scopeType: 'team',
       scopeId: 'tem_ravens'
     })
-    // Rights inherit downwards: the season's administrator runs its teams.
+    // Rights inherit downwards: the division's administrator runs its teams.
     expect(team.status).equals(201)
     expect(String(team.body.code).length).equals(8)
   })
@@ -293,7 +293,7 @@ describe('invite codes', function () {
   it('refuses a code that is already somebody else’s', async function () {
     if (db == null) this.skip()
     const again = await ask('/invites', BOSS, 'POST', {
-      scopeType: 'season',
+      scopeType: 'division',
       scopeId: 'sea_spring',
       // The same code as the team invite above, in different letters.
       code: 'joinxxx'
@@ -310,16 +310,16 @@ describe('invite codes', function () {
   it('redeems for somebody already signed in, once', async function () {
     if (db == null) this.skip()
     const before = await visibleScopes(db, userIdOfGumbo(parentId), false)
-    expect(before.seasonIds.has('sea_spring')).equals(false)
+    expect(before.divisionIds.has('sea_spring')).equals(false)
 
     const first = await ask('/join/spring26/redeem', PARENT, 'POST', {})
     expect(first.status).equals(200)
     expect(first.body.granted).equals(true)
 
-    // A member of the season is a member of every team in it, as a member
+    // A member of the division is a member of every team in it, as a member
     // of each team is: its games, and the teams' own pages.
     const after = await visibleScopes(db, userIdOfGumbo(parentId), false)
-    expect(after.seasonIds.has('sea_spring')).equals(true)
+    expect(after.divisionIds.has('sea_spring')).equals(true)
     expect(after.teamIds.has('tem_ravens')).equals(true)
 
     // A link sits in a mailbox and gets opened twice. The second time is not
@@ -442,7 +442,7 @@ describe('invite codes', function () {
     expect(membership?.role).equals('member')
   })
 
-  it('lets a league invite carry seasons the league does not have yet', async function () {
+  it('lets a league invite carry divisions the league does not have yet', async function () {
     if (db == null) this.skip()
     const now = new Date()
     await db
@@ -481,15 +481,15 @@ describe('invite codes', function () {
       .executeTakeFirst()
     expect(row?.role).equals('member')
 
-    // Nothing to see yet: the league has no seasons.
+    // Nothing to see yet: the league has no divisions.
     const before = await visibleScopes(db, userIdOfGumbo(coachId), false)
-    expect(before.seasonIds.has('sea_autumn')).equals(false)
+    expect(before.divisionIds.has('sea_autumn')).equals(false)
 
-    // A season created afterwards is in the league from the moment it exists,
+    // A division created afterwards is in the league from the moment it exists,
     // which is the whole reason a league membership is a row of its own
-    // rather than a list of the seasons that happened to be there that day.
+    // rather than a list of the divisions that happened to be there that day.
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
@@ -511,13 +511,13 @@ describe('invite codes', function () {
       })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: 'sea_autumn', team_id: 'tem_badgers' })
+      .insertInto('division_teams')
+      .values({ division_id: 'sea_autumn', team_id: 'tem_badgers' })
       .execute()
 
     // And its teams with it.
     const after = await visibleScopes(db, userIdOfGumbo(coachId), false)
-    expect(after.seasonIds.has('sea_autumn')).equals(true)
+    expect(after.divisionIds.has('sea_autumn')).equals(true)
     expect(after.teamIds.has('tem_badgers')).equals(true)
   })
 

@@ -135,7 +135,7 @@ export interface ConversationListItem {
   /** The scope's chat title, or a DM's members by short name. */
   title: string
   scope: ChatConversation['scope']
-  /** The scope's own name (team, season title, league); null for a DM. */
+  /** The scope's own name (team, division title, league); null for a DM. */
   scopeName: string | null
   lastSeq: number
   /** When the newest message was posted, as last read; null before any. */
@@ -152,7 +152,7 @@ export interface ConversationListItem {
   previewRetrying?: boolean
   avatarUrl?: string | null
   avatarName?: string | null
-  /** A season chat's league, whose colour and picture its tile falls back on. */
+  /** A division chat's league, whose colour and picture its tile falls back on. */
   leagueId?: string | null
   leaguePictureUrl?: string | null
   people?: ChatConversation['people']

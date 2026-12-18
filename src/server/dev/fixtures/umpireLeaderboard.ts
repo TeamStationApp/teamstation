@@ -34,7 +34,7 @@ function personOf(name: string): Person {
  * Babe Ruth is; a second idle umpire (`junior`, as its 104 is); the twelve
  * ranked umpires, the first with twelve games down to the last with one;
  * and `idle`, who has worked none. Fifteen umpires in all. Twelve games of
- * the league's season, the first six final, each umpire assigned to the
+ * the league's division, the first six final, each umpire assigned to the
  * first of them as many as their count. Every umpire signs in with a
  * password; only the admin administers the league.
  */
@@ -64,7 +64,7 @@ export async function runUmpireLeaderboard(
 
   const now = new Date()
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const home = makeId('team')
   const away = makeId('team')
   await db
@@ -101,11 +101,11 @@ export async function runUmpireLeaderboard(
     })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
-      name: `Leaderboard Season ${nonce}`,
+      name: `Leaderboard Division ${nonce}`,
       year: now.getUTCFullYear(),
       starts_on: `${now.getUTCFullYear()}-01-01`,
       ends_on: `${now.getUTCFullYear()}-12-31`
@@ -117,8 +117,8 @@ export async function runUmpireLeaderboard(
   ]) {
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
   }
   // The plate umpire's type, under an id of this world's own.
@@ -144,7 +144,7 @@ export async function runUmpireLeaderboard(
     id: makeId('game'),
     home_team_id: home,
     away_team_id: away,
-    season_id: season,
+    division_id: division,
     start_at: start,
     status: i < LEADERBOARD_FINAL ? ('final' as const) : ('scheduled' as const)
   }))
@@ -172,7 +172,7 @@ export async function runUmpireLeaderboard(
     accounts,
     ids: {
       league,
-      season,
+      division,
       homeTeam: home,
       awayTeam: away,
       plateType: plate,

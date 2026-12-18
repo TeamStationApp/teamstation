@@ -6,11 +6,11 @@ import { createRoot } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
 import {
+  asDivisionGame,
   asGameDetail,
   asPersonProfile,
   asPlayerDetail,
   asRosterEntry,
-  asSeasonGame,
   asSessionUser,
   asTeamSummary,
   TeamStationClient
@@ -28,7 +28,7 @@ const team = asTeamSummary({
   shortName: null,
   logoPath: null
 })
-const game = asSeasonGame({
+const game = asDivisionGame({
   id: 'game_demo',
   homeTeamId: 'tem_hawks',
   awayTeamId: 'tem_owls',
@@ -36,7 +36,7 @@ const game = asSeasonGame({
   awayTeamName: 'Demo Owls',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: 'sea_regular',
+  divisionId: 'sea_regular',
   startAt: '2027-04-10T17:00:00Z',
   venue: null,
   status: 'scheduled',
@@ -52,7 +52,7 @@ const detail = asGameDetail({
   awayTeamId: game.awayTeamId,
   homeTeamName: game.homeTeamName,
   awayTeamName: game.awayTeamName,
-  seasonId: game.seasonId,
+  divisionId: game.divisionId,
   startAt: game.startAt,
   venue: null,
   status: 'scheduled',
@@ -95,10 +95,10 @@ describe('stack transitions in the actual app', () => {
     proto.teams = async () => [team]
     proto.home = async () => ({
       teams: [{ ...team, direct: true, source: 'member' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
-    proto.seasons = async () => []
+    proto.divisions = async () => []
     proto.ownGroups = async () => []
     proto.follows = async () => []
     proto.recentGame = async () => null
@@ -124,7 +124,7 @@ describe('stack transitions in the actual app', () => {
     proto.teamStats = async () => []
     proto.teamPitchingStats = async () => []
     proto.standings = async () => []
-    proto.seasonTeams = async () => [team]
+    proto.divisionTeams = async () => [team]
     proto.player = async () =>
       asPlayerDetail({
         userId: playerId,
@@ -134,9 +134,9 @@ describe('stack transitions in the actual app', () => {
             teamId: team.id,
             teamName: team.name,
             logoUrl: null,
-            seasonId: null,
-            seasonName: null,
-            seasonYear: null,
+            divisionId: null,
+            divisionName: null,
+            divisionYear: null,
             jersey: null,
             positions: [],
             current: true
@@ -155,7 +155,7 @@ describe('stack transitions in the actual app', () => {
         group: hawks,
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -349,8 +349,8 @@ describe('stack transitions in the actual app', () => {
     }
   })
 
-  it('keeps a season when Back undoes a pill, or a game above it (U12)', async () => {
-    proto.seasons = async () => [
+  it('keeps a division when Back undoes a pill, or a game above it (U12)', async () => {
+    proto.divisions = async () => [
       {
         id: 'sea_spring',
         leagueId: null,
@@ -365,13 +365,13 @@ describe('stack transitions in the actual app', () => {
         logoUrl: null
       }
     ]
-    proto.seasonGamesPage = async (_id, query) => pageOfGames([game], query)
-    window.history.replaceState(null, '', '/seasons/sea_spring')
+    proto.divisionGamesPage = async (_id, query) => pageOfGames([game], query)
+    window.history.replaceState(null, '', '/divisions/sea_spring')
     const cleanup = await render()
     try {
       await rest()
       const before = scenes()
-      await pressIn('Season sections', 'Teams')
+      await pressIn('Division sections', 'Teams')
       await rest()
       expect(window.location.search).contains('tab=teams')
       const moves: string[][] = []

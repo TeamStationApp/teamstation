@@ -1,22 +1,27 @@
+import { divisionZones } from './divisionZones'
 import { Occupancy } from './feasibility'
-import { type Matchup, seasonTeams } from './matchups'
-import { seasonZones } from './seasonZones'
+import { divisionTeams, type Matchup } from './matchups'
 import {
   dayNumber,
+  divisionSlotsSteps,
+  type DivisionWindow,
   firstOpenDate,
   type GamePoint,
   LocalClock,
   MINUTE,
-  seasonSlotsSteps,
-  type SeasonWindow,
   type Slot,
   type Supply
 } from './slots'
 import { finishSteps } from './steps'
-import type { EngineField, EngineInput, EngineSeason, FixedGame } from './types'
+import type {
+  EngineDivision,
+  EngineField,
+  EngineInput,
+  FixedGame
+} from './types'
 
 /**
- * A season's slots of one field on one date in one part of the day. Every
+ * A division's slots of one field on one date in one part of the day. Every
  * slot of a group scores the same, so the search compares groups and then
  * takes a group's earliest free slot, which keeps games packed.
  */
@@ -25,29 +30,29 @@ export interface SlotGroup {
   slots: Slot[]
 }
 
-/** A fixed game of a season, with where it falls on its field's calendar. */
+/** A fixed game of a division, with where it falls on its field's calendar. */
 export interface FixedPoint {
   game: FixedGame
   point: GamePoint
 }
 
-/** What the engine knows of one season of the run. */
-export interface SeasonContext {
-  /** Its position in the run's seasons. */
+/** What the engine knows of one division of the run. */
+export interface DivisionContext {
+  /** Its position in the run's divisions. */
   index: number
-  season: EngineSeason
+  division: EngineDivision
   /** Participants, then exhibition teams. */
   teams: string[]
   clock: LocalClock
   /**
    * The zone a game on a field is read in: the field's, or, for a field not
-   * in the run, the zone of the season's first selected field of its required size.
+   * in the run, the zone of the division's first selected field of its required size.
    */
   zoneOf: (fieldId: string | null) => string
   bufferMs: number
   slots: Slot[]
   groups: SlotGroup[]
-  windows: SeasonWindow[]
+  windows: DivisionWindow[]
   supply: Supply
   /** The first and last day it can still get games, on any of its fields. */
   firstDay: number
@@ -63,13 +68,13 @@ export interface SeasonContext {
 /** The whole run, read once from the input and shared by every search. */
 export interface RunContext {
   input: EngineInput
-  seasons: SeasonContext[]
-  seasonById: Map<string, SeasonContext>
+  divisions: DivisionContext[]
+  divisionById: Map<string, DivisionContext>
   fieldById: Map<string, EngineField>
   /** The teams of a partial run; null in a full run. */
   active: ReadonlySet<string> | null
   /**
-   * The exact matchups to place, those of the run's seasons, when the input
+   * The exact matchups to place, those of the run's divisions, when the input
    * names them; null when the engine pairs teams by need.
    */
   required: Matchup[] | null
@@ -101,23 +106,23 @@ export function* buildContextSteps(
     input.fields.map(field => [field.id, field.availability.timezone])
   )
   const clock = new LocalClock()
-  const seasons: SeasonContext[] = []
-  for (const [index, season] of input.seasons.entries()) {
-    const { slots, windows, supply } = yield* seasonSlotsSteps(
+  const divisions: DivisionContext[] = []
+  for (const [index, division] of input.divisions.entries()) {
+    const { slots, windows, supply } = yield* divisionSlotsSteps(
       input,
-      season,
+      division,
       clock
     )
-    const zones = seasonZones(input.fields, season.settings)
+    const zones = divisionZones(input.fields, division.settings)
     const zoneOf = (fieldId: string | null): string =>
       (fieldId == null ? undefined : fieldZones.get(fieldId)) ?? zones[0]
-    seasons.push({
+    divisions.push({
       index,
-      season,
-      teams: seasonTeams(season),
+      division,
+      teams: divisionTeams(division),
       clock,
       zoneOf,
-      bufferMs: season.settings.bufferMinutes * MINUTE,
+      bufferMs: division.settings.bufferMinutes * MINUTE,
       slots,
       groups: groupSlots(slots),
       windows,
@@ -125,12 +130,12 @@ export function* buildContextSteps(
       // The earliest of its fields' first days: today comes sooner east.
       firstDay: Math.min(
         ...zones.map(zone =>
-          dayNumber(firstOpenDate(season, input.notBefore, zone))
+          dayNumber(firstOpenDate(division, input.notBefore, zone))
         )
       ),
-      lastDay: dayNumber(season.settings.endsOn),
+      lastDay: dayNumber(division.settings.endsOn),
       fixed: input.fixed
-        .filter(game => game.seasonId === season.id)
+        .filter(game => game.divisionId === division.id)
         .map(game => ({
           game,
           point: clock.pointOf(game.start, zoneOf(game.fieldId))
@@ -142,7 +147,7 @@ export function* buildContextSteps(
           teamIds: [game.homeTeamId, game.awayTeamId]
         }))
       )
-        .filter(game => game.seasonId === season.id)
+        .filter(game => game.divisionId === division.id)
         .map(game => ({
           teamIds: game.teamIds,
           point: clock.pointOf(game.start, zoneOf(game.fieldId))
@@ -153,35 +158,37 @@ export function* buildContextSteps(
   }
   const context: RunContext = {
     input,
-    seasons,
-    seasonById: new Map(seasons.map(season => [season.season.id, season])),
+    divisions,
+    divisionById: new Map(
+      divisions.map(division => [division.division.id, division])
+    ),
     fieldById: new Map(input.fields.map(field => [field.id, field])),
     active: input.teamIds == null ? null : new Set(input.teamIds),
     required:
       input.required?.filter(matchup =>
-        seasons.some(season => season.season.id === matchup.seasonId)
+        divisions.some(division => division.division.id === matchup.divisionId)
       ) ?? null
   }
   const occupancy = new Occupancy(context)
-  for (const season of seasons) {
-    for (const [i, slot] of season.slots.entries()) {
+  for (const division of divisions) {
+    for (const [i, slot] of division.slots.entries()) {
       if (i % 128 === 0) yield
-      season.fieldFree[i] = occupancy.fieldFits(season, slot) ? 1 : 0
+      division.fieldFree[i] = occupancy.fieldFits(division, slot) ? 1 : 0
     }
-    // A required matchup may name a team outside the season's lists.
-    const teams = new Set(season.teams)
+    // A required matchup may name a team outside the division's lists.
+    const teams = new Set(division.teams)
     for (const matchup of context.required ?? [])
-      if (matchup.seasonId === season.season.id) {
+      if (matchup.divisionId === division.division.id) {
         teams.add(matchup.homeTeamId)
         teams.add(matchup.awayTeamId)
       }
     for (const team of teams) {
-      const free = new Uint8Array(season.slots.length)
-      for (const [i, slot] of season.slots.entries()) {
+      const free = new Uint8Array(division.slots.length)
+      for (const [i, slot] of division.slots.entries()) {
         if (i % 128 === 0) yield
-        free[i] = occupancy.teamAvailability(season, team, slot)
+        free[i] = occupancy.teamAvailability(division, team, slot)
       }
-      season.teamFree.set(team, free)
+      division.teamFree.set(team, free)
     }
   }
   return context
@@ -189,15 +196,15 @@ export function* buildContextSteps(
 
 /** How many slots a game between the two teams could take at the start. */
 export function openSlots(
-  season: SeasonContext,
+  division: DivisionContext,
   homeTeamId: string,
   awayTeamId: string
 ): number {
-  const home = season.teamFree.get(homeTeamId)
-  const away = season.teamFree.get(awayTeamId)
+  const home = division.teamFree.get(homeTeamId)
+  const away = division.teamFree.get(awayTeamId)
   if (home == null || away == null) return 0
   let count = 0
-  for (let i = 0; i < season.slots.length; i++)
-    count += season.fieldFree[i] & home[i] & away[i]
+  for (let i = 0; i < division.slots.length; i++)
+    count += division.fieldFree[i] & home[i] & away[i]
   return count
 }

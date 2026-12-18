@@ -15,16 +15,16 @@ import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { claimCounts } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
-import { seasonLeagueId } from './setup'
+import { divisionLeagueId } from './setup'
 
 type Db = Kysely<Database>
 
 export async function practiceSettingsOf(
   db: Db,
-  seasonId: string
+  divisionId: string
 ): Promise<PracticeSettings> {
   const row = await db
-    .selectFrom('season_practice_settings')
+    .selectFrom('division_practice_settings')
     .select([
       'field_ids',
       'practice_minutes',
@@ -34,7 +34,7 @@ export async function practiceSettingsOf(
       'blackouts',
       'timed_blackouts'
     ])
-    .where('season_id', '=', seasonId)
+    .where('division_id', '=', divisionId)
     .executeTakeFirst()
   return asPracticeSettings(
     row == null
@@ -71,9 +71,9 @@ function addedFieldIdsOf(raw: unknown): string[] | undefined {
 
 /**
  * Adds the fields of venues the league does not own to its list of added
- * fields, where they are not yet, so a field a season practises on is one
+ * fields, where they are not yet, so a field a division practises on is one
  * the setup lists and its use switch reads on. Given the fields the save
- * added, such a field the league lists nowhere, the season does not
+ * added, such a field the league lists nowhere, the division does not
  * practise on and the save did not add is stale, from a screen that read
  * before another admin turned it off: it is not listed, and is answered
  * for the save to leave out. At most four reads by key and one write,
@@ -82,7 +82,7 @@ function addedFieldIdsOf(raw: unknown): string[] | undefined {
 async function listFields(
   db: Db,
   leagueId: string,
-  seasonId: string,
+  divisionId: string,
   fields: Array<{ id: string; venue_id: string }>,
   addedFieldIds: string[] | undefined,
   clock: Clock
@@ -123,9 +123,9 @@ async function listFields(
       ? []
       : ((
           await db
-            .selectFrom('season_practice_settings')
+            .selectFrom('division_practice_settings')
             .select('field_ids')
-            .where('season_id', '=', seasonId)
+            .where('division_id', '=', divisionId)
             .executeTakeFirst()
         )?.field_ids ?? [])
   const stale = unknown.filter(id => !practised.includes(id))
@@ -149,12 +149,12 @@ async function listFields(
 export async function savePracticeSettings(
   db: Db,
   actor: Actor,
-  seasonId: string,
+  divisionId: string,
   raw: unknown,
   clock: Clock = realClock
 ): Promise<PracticeSettings> {
   return await atomic(db, async trx => {
-    const leagueId = await seasonLeagueId(trx, seasonId)
+    const leagueId = await divisionLeagueId(trx, divisionId)
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
     let settings: PracticeSettings
     let addedFieldIds: string[] | undefined
@@ -181,7 +181,7 @@ export async function savePracticeSettings(
       const stale = await listFields(
         trx,
         leagueId,
-        seasonId,
+        divisionId,
         fields,
         addedFieldIds,
         clock
@@ -203,9 +203,9 @@ export async function savePracticeSettings(
       updated_at: clock.now()
     }
     await trx
-      .insertInto('season_practice_settings')
-      .values({ season_id: seasonId, ...values })
-      .onConflict(oc => oc.column('season_id').doUpdateSet(values))
+      .insertInto('division_practice_settings')
+      .values({ division_id: divisionId, ...values })
+      .onConflict(oc => oc.column('division_id').doUpdateSet(values))
       .execute()
     return settings
   })

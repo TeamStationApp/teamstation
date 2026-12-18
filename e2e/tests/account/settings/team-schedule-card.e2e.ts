@@ -34,7 +34,7 @@ async function bluebirds(ctx: HarnessContext): Promise<Opened> {
   for (let index = 0; index < 3; index++)
     await sql(
       ctx,
-      `insert into games (id, home_team_id, away_team_id, season_id, start_at, status)
+      `insert into games (id, home_team_id, away_team_id, division_id, start_at, status)
        values ($1, $2, $3, null, $4, 'scheduled')`,
       [
         makeId('game'),

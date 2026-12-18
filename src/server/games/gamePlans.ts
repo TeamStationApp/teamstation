@@ -15,7 +15,7 @@ import { atomic } from '../db/atomic'
 import type { Database, GamePlansTable, GamesTable } from '../db/database'
 import { atBatInProgress } from '../events/atBatInProgress'
 import {
-  managingSeasonRules,
+  managingDivisionRules,
   storedPlayingTimeRules
 } from '../groups/publicSummary'
 import { notifyGameChange } from '../socket/gameChanges'
@@ -23,7 +23,7 @@ import { notifyGameChange } from '../socket/gameChanges'
 /** The fields of a game its plans are read and judged by. */
 export type PlanGame = Pick<
   Selectable<GamesTable>,
-  'id' | 'season_id' | 'start_at' | 'timezone'
+  'id' | 'division_id' | 'start_at' | 'timezone'
 >
 
 type StoredPlan = Pick<
@@ -40,35 +40,35 @@ const planOf = (row: StoredPlan): GamePlan =>
 
 /**
  * The Playing Time Rules a team's plan in this game is judged by: the team's
- * own set; else the set of the game's own season, so a team in a spring and
- * a fall season judges each game by its season's; else the set of the
- * managing season the team follows on its settings screen; else none.
+ * own set; else the set of the game's own division, so a team in a spring and
+ * a fall division judges each game by its division's; else the set of the
+ * managing division the team follows on its settings screen; else none.
  */
 async function rulesFor(
   db: Kysely<Database>,
   game: PlanGame,
   teamId: string
 ): Promise<PlayingTimeRules | null> {
-  // The team's and the season's together; the managing season's only when
+  // The team's and the division's together; the managing division's only when
   // neither has a set.
-  const [team, season] = await Promise.all([
+  const [team, division] = await Promise.all([
     db
       .selectFrom('teams')
       .select('playing_time_rules')
       .where('id', '=', teamId)
       .executeTakeFirstOrThrow(),
-    game.season_id == null
+    game.division_id == null
       ? undefined
       : db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('playing_time_rules')
-          .where('id', '=', game.season_id)
+          .where('id', '=', game.division_id)
           .executeTakeFirst()
   ])
   return (
     storedPlayingTimeRules(team.playing_time_rules) ??
-    storedPlayingTimeRules(season?.playing_time_rules) ??
-    (await managingSeasonRules(db, teamId))?.rules ??
+    storedPlayingTimeRules(division?.playing_time_rules) ??
+    (await managingDivisionRules(db, teamId))?.rules ??
     null
   )
 }
@@ -100,7 +100,7 @@ const playedPlan = (plan: GamePlan, reached: number | null): GamePlan =>
 
 /**
  * The team's plans in its other games on this game's calendar date, read in
- * this game's time zone, whatever their season, cancelled games aside, each
+ * this game's time zone, whatever their division, cancelled games aside, each
  * cut to the innings its game reached (`playedPlan`). A game starts before
  * this one when its `start_at` is earlier, or, at the same `start_at`, when
  * its id sorts first. Of the games before it: each player's catcher innings

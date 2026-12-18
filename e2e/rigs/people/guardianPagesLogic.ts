@@ -92,19 +92,19 @@ export function teamRowsOf(texts: string[], teams: string[]): string[] {
 
 /**
  * What one Teams tab row reads after its initials: the team, then its
- * season (and the player's positions there), then the number and the
+ * division (and the player's positions there), then the number and the
  * chevron. `initials` is left out, as the app works it out.
  */
 export function teamRowText(row: {
   team: string
-  season: string
+  division: string
   positions?: string[]
   jersey?: string
 }): string {
   const where =
     row.positions == null || row.positions.length === 0
-      ? row.season
-      : `${row.season} · ${row.positions.join(' · ')}`
+      ? row.division
+      : `${row.division} · ${row.positions.join(' · ')}`
   return `${row.team}${where}${row.jersey == null ? '' : `#${row.jersey}`}chevron_right`
 }
 

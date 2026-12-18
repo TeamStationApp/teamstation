@@ -54,7 +54,7 @@ const suites = [
   'src/app/screens/teamSchedule.test.tsx',
   'src/app/screens/PublicTeamContent.test.tsx',
   'src/app/screens/GamesFeedScreen.test.tsx',
-  'src/app/screens/SeasonScreen.test.tsx'
+  'src/app/screens/DivisionScreen.test.tsx'
 ].filter(existsSync)
 mkdirSync('lib', { recursive: true })
 await build({

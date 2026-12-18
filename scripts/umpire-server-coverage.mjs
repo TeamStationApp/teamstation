@@ -33,7 +33,7 @@ const args = [
   'src/server/scoring/mergeConflicts.integration.test.ts',
   'src/server/routes/teams.integration.test.ts',
   'src/server/routes/people.integration.test.ts',
-  'src/server/routes/seasons.integration.test.ts',
+  'src/server/routes/divisions.integration.test.ts',
   'src/migrate/migrations/072seasonDates.integration.test.ts',
   'src/migrate/migrations/073umpireManagement.integration.test.ts',
   'src/migrate/migrations/074optionalUmpires.integration.test.ts',

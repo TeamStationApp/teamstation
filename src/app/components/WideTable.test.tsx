@@ -3,13 +3,13 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
 
-import type { SetupSeason } from '../../common/seasonScheduling'
+import type { SetupDivision } from '../../common/divisionScheduling'
 import { mount, settle, unmount } from '../../test/gameFormDom'
 import { tapLabel } from '../../test/venueDom'
-import { SeasonScheduleGrid } from '../screens/SeasonScheduleGrid'
+import { DivisionScheduleGrid } from '../screens/DivisionScheduleGrid'
 import { HOLD_MS, offsetShowing } from './WideTable'
 
-const SEASON: SetupSeason = {
+const DIVISION: SetupDivision = {
   id: 'sea_a',
   name: 'Demo Regular',
   year: 2027,
@@ -53,7 +53,7 @@ async function lay(node: Laid, x: number, width: number): Promise<void> {
 function table(): Laid {
   return [
     ...document.querySelectorAll<Laid>(
-      '[data-testid="season-schedule-grid"] div'
+      '[data-testid="division-schedule-grid"] div'
     )
   ].find(node => 'scrollResponderScrollNativeHandleToKeyboard' in node)!
 }
@@ -92,12 +92,12 @@ function scrollProps(): Record<string, unknown> {
 
 async function grid(): Promise<void> {
   await mount(
-    <SeasonScheduleGrid
-      seasons={[SEASON]}
+    <DivisionScheduleGrid
+      divisions={[DIVISION]}
       onEdit={() => undefined}
       onSaveNumber={async () => null}
-      onOpenSeason={() => undefined}
-      onOpenSeasonPage={() => undefined}
+      onOpenDivision={() => undefined}
+      onOpenDivisionPage={() => undefined}
       onChooseDays={() => undefined}
     />
   )

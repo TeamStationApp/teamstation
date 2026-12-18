@@ -38,7 +38,7 @@ function scopeOfKey(key: string): ScreenScope {
     const [, kind, ...id] = key.split(':')
     return {
       scope: 'group',
-      kind: kind as 'season' | 'league' | 'node',
+      kind: kind as 'division' | 'league' | 'node',
       id: id.join(':')
     }
   }
@@ -198,7 +198,7 @@ export function ScreenScopeProvider(
 /**
  * Runs one of the visible screen's loads when its scope allows. With
  * `passGameNotices`, a home or schedule notice that names one game alone does
- * not run it: a list of teams and seasons shows no game. Nor does a notice
+ * not run it: a list of teams and divisions shows no game. Nor does a notice
  * `passes` lets go: a game's screen lets its own game's notice from a post
  * (`byPost`) pass, since that post's play frames already read it.
  *

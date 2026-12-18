@@ -13,7 +13,7 @@ import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import type { Reader } from './readerNames'
 
-/** A league, season or team the person belongs to directly, with how. */
+/** A league, division or team the person belongs to directly, with how. */
 export interface AccountAffiliationGroup {
   kind: GroupKind
   id: string
@@ -53,14 +53,14 @@ interface Ties {
 }
 
 const STAFF = new Set<string>(ROLE_FLAGS)
-const ORDER: Record<GroupKind, number> = { league: 0, season: 1, team: 2 }
+const ORDER: Record<GroupKind, number> = { league: 0, division: 1, team: 2 }
 
 /**
- * The account screen's Affiliations: each league, season and team the person
+ * The account screen's Affiliations: each league, division and team the person
  * holds a tie to **on that group itself**, and each player they guard.
  *
  * A tie is a role there (`scope_roles`), a team membership (owner or manager
- * is admin, `is_player` is playing, any other row is membership), a season or
+ * is admin, `is_player` is playing, any other row is membership), a division or
  * league membership, or a follow. Roles and memberships are read for every row
  * the person signs in as; follows for the signed-in row alone, as
  * `GET /me/follows` reads them, so `DELETE /me/follows` can remove each one.
@@ -74,7 +74,7 @@ const ORDER: Record<GroupKind, number> = { league: 0, season: 1, team: 2 }
  * admin and team owner or manager as ties and the guarded players as rows of
  * their own. A change to what a tie is should be weighed in both.
  *
- * Groups come leagues, seasons, then teams, each by name and then id; the
+ * Groups come leagues, divisions, then teams, each by name and then id; the
  * players come after, by name.
  */
 export async function accountAffiliationsOf(
@@ -103,7 +103,7 @@ async function groupsOf(
   userIds: string[],
   space: SpaceSettings
 ): Promise<AccountAffiliationGroup[]> {
-  const [roles, memberships, seasonMembers, leagueMembers, follows] =
+  const [roles, memberships, divisionMembers, leagueMembers, follows] =
     await Promise.all([
       db
         .selectFrom('scope_roles')
@@ -116,8 +116,8 @@ async function groupsOf(
         .where('user_id', 'in', userIds)
         .execute(),
       db
-        .selectFrom('season_members')
-        .select('season_id')
+        .selectFrom('division_members')
+        .select('division_id')
         .where('user_id', 'in', userIds)
         .execute(),
       db
@@ -162,7 +162,8 @@ async function groupsOf(
     else if (!row.is_player) held.member = true
     if (row.is_player) held.player = true
   }
-  for (const row of seasonMembers) at('season', row.season_id).member = true
+  for (const row of divisionMembers)
+    at('division', row.division_id).member = true
   for (const row of leagueMembers) at('league', row.league_id).member = true
   for (const row of follows) at(row.group_type, row.group_id).following = true
 

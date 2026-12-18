@@ -300,7 +300,7 @@ describe('Create API key', () => {
       'Game events',
       'Schedule',
       'League details',
-      'Season details',
+      'Division details',
       'Team details',
       'Umpire management'
     ]) {

@@ -22,7 +22,7 @@ import {
  * `settingsCleanup2.e2e.ts`'s E1): the name saves on its own, Add People is
  * a route of its own that checks its addresses and sends invitations, every
  * player is managed there, spectator links count their uses, a parent is
- * left only after its review, and a league's or season's placeholder team
+ * left only after its review, and a league's or division's placeholder team
  * starts from the shared creation and Location screens.
  */
 
@@ -37,13 +37,13 @@ const TORONTO = {
 interface Harbor extends Opened {
   team: string
   league: string
-  season: string
+  division: string
   invited: string
 }
 
 /**
  * Bluebirds of Harbor League, both in Toronto, playing its Spring 2026
- * season; Mike Trout (with no address) and Ichiro Suzuki play for it, Tim
+ * division; Mike Trout (with no address) and Ichiro Suzuki play for it, Tim
  * Raines is a member, and an invitation is waiting.
  */
 async function harbor(ctx: HarnessContext): Promise<Harbor> {
@@ -51,7 +51,7 @@ async function harbor(ctx: HarnessContext): Promise<Harbor> {
   const { ids, nonce, world, web } = opened
   const team = `Bluebirds ${nonce}`
   const league = `Harbor League ${nonce}`
-  const season = `Spring 2026 ${nonce}`
+  const division = `Spring 2026 ${nonce}`
   await sql(ctx, 'update teams set name = $2, locality = $3 where id = $1', [
     ids.teamA,
     team,
@@ -62,9 +62,9 @@ async function harbor(ctx: HarnessContext): Promise<Harbor> {
     league,
     JSON.stringify(TORONTO)
   ])
-  await sql(ctx, 'update seasons set name = $2 where id = $1', [
-    ids.seasonA,
-    season
+  await sql(ctx, 'update divisions set name = $2 where id = $1', [
+    ids.divisionA,
+    division
   ])
   for (const [role, isPlayer] of [
     ['coach', true],
@@ -89,7 +89,7 @@ async function harbor(ctx: HarnessContext): Promise<Harbor> {
     idempotencyKey: `settings-invitation-${nonce}`
   })
   expect(sent.status, JSON.stringify(sent.body)).lessThan(300)
-  return { ...opened, team, league, season, invited }
+  return { ...opened, team, league, division, invited }
 }
 
 function settingsPath(opened: Opened): string {
@@ -269,7 +269,7 @@ export default defineHarness({
           const copy = document.body.textContent
           return copy === null
             ? false
-            : copy.indexOf('SEASON PARTICIPATION') <
+            : copy.indexOf('DIVISION PARTICIPATION') <
                 copy.indexOf('PARENT ORGANIZATIONS')
         })
       ).equals(true)
@@ -299,12 +299,12 @@ export default defineHarness({
       await go(
         opened,
         web,
-        `/groups/season/${ids.seasonA}/settings`,
-        'SEASON DETAILS'
+        `/groups/division/${ids.divisionA}/settings`,
+        'DIVISION DETAILS'
       )
       expect(await labelled(web, 'Toronto, Ontario, Canada')).equals(false)
-      await ctx.checkpoint('season-settings-details', {
-        expect: [{ text: 'SEASON DETAILS' }]
+      await ctx.checkpoint('division-settings-details', {
+        expect: [{ text: 'DIVISION DETAILS' }]
       })
       await go(
         opened,
@@ -320,7 +320,7 @@ export default defineHarness({
       const opened = await harbor(ctx)
       const { web, ids } = opened
       for (const [kind, id, title] of [
-        ['season', ids.seasonA, opened.season],
+        ['division', ids.divisionA, opened.division],
         ['league', ids.leagueA, opened.league]
       ] as const) {
         await go(opened, web, `/groups/${kind}/${id}?tab=teams`, title)
@@ -331,7 +331,7 @@ export default defineHarness({
         await fill(
           web,
           'Team name',
-          `${kind === 'season' ? 'Season' : 'League'} Placeholder ${opened.nonce}`
+          `${kind === 'division' ? 'Division' : 'League'} Placeholder ${opened.nonce}`
         )
         await tap(web, 'Continue')
         await contains(web, 'Choose this team')

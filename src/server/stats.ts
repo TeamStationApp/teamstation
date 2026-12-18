@@ -6,11 +6,11 @@ import { addStatCount, type StatExtras } from '../common/statExtras'
 // routes, which recomputes a game's rows whenever its plays change. A game it
 // has written no rows for has no box score and adds nothing to a total.
 // Everything here is arithmetic on those rows: a box score is one game's, a
-// season is a season's, a career is all of them. There is no second way of
+// division is a division's, a career is all of them. There is no second way of
 // working a figure out, so a box score and a career total cannot disagree.
 
 /**
- * The innings an ERA divides by where neither the season nor its league says:
+ * The innings an ERA divides by where neither the division nor its league says:
  * six, the length of a game in the leagues TeamStation serves.
  */
 export const DEFAULT_ERA_INNINGS = 6
@@ -20,8 +20,8 @@ export interface StatRow {
   userId: string
   teamId: string | null
   /**
-   * The innings a game in this game's season runs, which is what an ERA
-   * divides by: the season's `era_innings`, else its league's, else
+   * The innings a game in this game's division runs, which is what an ERA
+   * divides by: the division's `era_innings`, else its league's, else
    * `DEFAULT_ERA_INNINGS`. `statRows` fills it in its query.
    */
   eraInnings: number
@@ -234,7 +234,7 @@ export function pitchingLines(rows: StatRow[]): PitchingLine[] {
   const byPlayer = new Map<string, PitchingLine>()
   // The ERA divisor is weighted by the innings thrown under it, so a career
   // across a six-inning league and a nine-inning one lands between the two
-  // rather than on whichever season came last.
+  // rather than on whichever division came last.
   const weighted = new Map<string, { outs: number; product: number }>()
   for (const row of rows) {
     if (
@@ -323,8 +323,8 @@ export interface PitchingRates {
   baa?: number
   sbPct?: number
   /**
-   * Earned runs per game — and a game is the season's `eraInnings`, six unless
-   * the season or league says otherwise, not nine. Undefined with no outs.
+   * Earned runs per game — and a game is the division's `eraInnings`, six unless
+   * the division or league says otherwise, not nine. Undefined with no outs.
    */
   era?: number
   /** Walks and hits per inning. */

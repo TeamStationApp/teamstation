@@ -615,7 +615,7 @@ describe('the box score module (U24)', function () {
       pa: 0,
       ab: 0,
       h: 0,
-      seasonAvg: null
+      divisionAvg: null
     })
     expect(ordered[3]).deep.include({ userId: null, openable: false })
     expect(ordered[2].openable).equals(true)
@@ -877,12 +877,12 @@ describe('the box score module (U24)', function () {
 })
 
 describe('box score totals', function () {
-  /** A batter with a season average that is nothing like the afternoon's. */
+  /** A batter with a division average that is nothing like the afternoon's. */
   const hitter = (
     id: number,
     ab: number,
     h: number,
-    seasonAvg: number
+    divisionAvg: number
   ): BattingRow =>
     asBattingRow({
       userId: userIdOfGumbo(id),
@@ -902,7 +902,7 @@ describe('box score totals', function () {
       rbi: h,
       r: 1,
       rates: {},
-      seasonAvg
+      divisionAvg
     })
   const arm = (id: number, outs: number, ip: string): PitchingRow =>
     asPitchingRow({
@@ -943,7 +943,7 @@ describe('box score totals', function () {
       '0',
       '.429'
     ])
-    // Not the mean of the season averages on the rows.
+    // Not the mean of the division averages on the rows.
     expect(total[9]).not.equals('.167')
     const { names } = tableOf(frozen(container, 'Totals')[0])
     expect(names.at(-1)!.textContent).equals('Totals')

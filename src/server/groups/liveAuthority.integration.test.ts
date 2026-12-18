@@ -67,7 +67,7 @@ describe('live publishing credentials and current filming rights', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date()
       })
       .execute()
@@ -186,8 +186,8 @@ describe('live publishing credentials and current filming rights', function () {
       it(`revokes the key and disconnects after ${loss} authority is lost (${mode})`, async () => {
         await setScopeRoles(
           f.h.db,
-          loss === 'parent' ? 'season' : 'team',
-          loss === 'parent' ? f.seasonA : f.teamA,
+          loss === 'parent' ? 'division' : 'team',
+          loss === 'parent' ? f.divisionA : f.teamA,
           userIdOfGumbo(106),
           { admin: false, flags: ['videographer'] },
           userIdOfGumbo(101)
@@ -207,7 +207,7 @@ describe('live publishing credentials and current filming rights', function () {
           const actions = [
             {
               operation: 'detach',
-              parent: { kind: 'season', id: f.seasonA },
+              parent: { kind: 'division', id: f.divisionA },
               child: { kind: 'team', id: f.teamA }
             }
           ] as const

@@ -8,6 +8,7 @@ import { utf8 } from '../../common/chatCrypto/bytes'
 import { newEpochKey } from '../../common/chatCrypto/keys'
 import { newMessageId } from '../../common/chatCrypto/messageIds'
 import { type EnvelopeKind, sealMessage } from '../../common/chatCrypto/seal'
+import { NEWER_CHAT_KINDS } from '../../common/chatKinds'
 import { makeId } from '../../common/ids'
 import type { ChatRead, ChatWake } from '../../common/push'
 import {
@@ -628,6 +629,40 @@ describe('chat wakes (M3)', function () {
     expect(reached()).deep.equals(['Hc:web'])
     expect(to('Hc', 'web').message).to.include({ urgency: 'high' })
     expect(wakeOf(to('Hc', 'web'))).to.include({ dm: true, c: dm })
+  })
+
+  it('wakes a division chat only on the devices whose app named its kind, which a 1.x app cannot open', async function () {
+    const listed = ok(
+      await fixture.call('Hc', 'GET', '/chat/conversations')
+    ) as Array<{ id: string; kind: string }>
+    const allStaff = listed.find(item => item.kind === 'divisionAllStaff')?.id
+    if (allStaff == null) throw new Error('Hc has no All Staff chat')
+    const allStaffKey = await makeEpoch('Hc', allStaff)
+    // Hk's phone runs a 1.x build, which named no kinds; Hs's runs 2.0,
+    // which named every newer one, as its client sends them.
+    const session = (key: string): string => fixture.sessionOf(key)
+    await register('Hk', 'android', CHROME, session('Hk'), true)
+    const newer = await register('Hs', 'android', CHROME, session('Hs'), true)
+    await fixture.db
+      .updateTable('push_registrations')
+      .set({ chat_kinds: [...NEWER_CHAT_KINDS] })
+      .where('id', '=', newer)
+      .execute()
+    await post(
+      'Hc',
+      allStaff,
+      seal('Hc', allStaff, allStaffKey, 'post', text('x'))
+    )
+    expect(reached()).deep.equals(['Hs:android'])
+
+    // A kind every build reads wakes both.
+    await next('a division chat wakes only the 2.0 phone')
+    await post(
+      'Hc',
+      members,
+      seal('Hc', members, membersKey, 'post', text('y'))
+    )
+    expect(reached().sort()).deep.equals(['Hk:android', 'Hs:android'])
   })
 
   it('sends a group message as a rewritable alert to iOS with iosFiltering', async function () {

@@ -1,10 +1,10 @@
 import { asBoolean } from 'cleaners'
 
+import { MAX_SETUP_DIVISIONS } from './divisionScheduling'
 import { asCalendarDate, isRecord } from './groupCreation'
-import { MAX_SETUP_SEASONS } from './seasonScheduling'
 
 export interface ClearSelection {
-  seasonIds: string[]
+  divisionIds: string[]
   from: string
   until: string
   games: boolean
@@ -23,14 +23,14 @@ export interface ClearReview extends ClearCounts {
 export function asClearSelection(raw: unknown): ClearSelection {
   if (
     !isRecord(raw) ||
-    !Array.isArray(raw.seasonIds) ||
-    raw.seasonIds.length === 0 ||
-    raw.seasonIds.length > MAX_SETUP_SEASONS ||
-    !raw.seasonIds.every(
+    !Array.isArray(raw.divisionIds) ||
+    raw.divisionIds.length === 0 ||
+    raw.divisionIds.length > MAX_SETUP_DIVISIONS ||
+    !raw.divisionIds.every(
       (id: unknown): id is string => typeof id === 'string' && id.length > 0
     )
   )
-    throw new TypeError('Choose the seasons to clear')
+    throw new TypeError('Choose the divisions to clear')
   const from = asCalendarDate(raw.from)
   const until = asCalendarDate(raw.until)
   if (from > until)
@@ -40,7 +40,7 @@ export function asClearSelection(raw: unknown): ClearSelection {
   if (!games && !practices)
     throw new TypeError('Choose games, practices, or both')
   return {
-    seasonIds: [...new Set(raw.seasonIds)],
+    divisionIds: [...new Set(raw.divisionIds)],
     from,
     until,
     games,

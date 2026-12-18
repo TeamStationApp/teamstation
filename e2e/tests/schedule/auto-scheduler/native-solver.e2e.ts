@@ -16,7 +16,7 @@ import {
   phaseTimingsText,
   PREVIEW_OPEN,
   recordedPhaseLines,
-  SHORT_SEASON_LINES
+  SHORT_DIVISION_LINES
 } from '../../../rigs/schedule/autoScheduler'
 import { SIGNED_OUT } from '../../../rigs/streaming/soakSignIn'
 
@@ -156,7 +156,7 @@ async function buildOnPhone(
   await ctx.signIn('admin', phone)
   await open(`groups/league/${encodeURIComponent(world.ids.league)}/scheduler`)
   await ctx.checkpoint(
-    'seasons-chosen',
+    'divisions-chosen',
     {
       expect: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'].map(name => ({
         text: `Auto-schedule ${name}`,
@@ -186,7 +186,7 @@ async function buildOnPhone(
     ? phone.tapOn({ point: '47%,43%' })
     : phone.tapOn({ text: `S1 Team 1 ${world.nonce}`, timeout: 60_000 }))
   await phone.scrollUntilVisible({ element: { text: PREVIEW_OPEN } })
-  await phone.scrollUntilVisible({ element: { text: SHORT_SEASON_LINES[3] } })
+  await phone.scrollUntilVisible({ element: { text: SHORT_DIVISION_LINES[3] } })
   await phone.takeScreenshot(ctx.artifact(`${platform}-day-headers-after.png`))
   // The calendar below the unmet lines heads its days in English.
   await ctx.checkpoint(
@@ -224,7 +224,7 @@ async function buildOnPhone(
       // S1 to S4 get every game they asked for (10, 10, 12 and 14), so only
       // S5 and S6 are short.
       expect: [
-        ...SHORT_SEASON_LINES.map(text => ({ text })),
+        ...SHORT_DIVISION_LINES.map(text => ({ text })),
         { text: '.*S[1-4]: every team gets.*', absent: true }
       ]
     },

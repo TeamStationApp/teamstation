@@ -2,7 +2,7 @@ import { asMaybe, asValue } from 'cleaners'
 
 /**
  * How a player's name is written for anyone who may not read the stored full
- * name. A league, season or team stores one of these, or nothing: Default,
+ * name. A league, division or team stores one of these, or nothing: Default,
  * which is not the same as `firstLastInitial`, because it keeps inheriting.
  */
 export const PLAYER_NAME_PRIVACY = [
@@ -70,7 +70,7 @@ export function spokenFormat(format: PlayerNamePrivacy): PlayerNamePrivacy {
 }
 
 export interface PlayerNamePrivacySource {
-  kind: 'league' | 'season' | 'team'
+  kind: 'league' | 'division' | 'team'
   id: string
   name: string
   value: PlayerNamePrivacy | null
@@ -107,19 +107,19 @@ function winnerOf(
 
 /**
  * A level's effective format. Its own value wins outright. Otherwise the
- * managing seasons vote, and a season on Default does not; only when none of
+ * managing divisions vote, and a division on Default does not; only when none of
  * them has a value do the managing leagues, the same way. A closer explicit
  * value replaces a further one, including a more restrictive one.
  */
 export function resolvePlayerNamePrivacy(sources: {
   self: PlayerNamePrivacySource
-  managingSeasons: readonly PlayerNamePrivacySource[]
+  managingDivisions: readonly PlayerNamePrivacySource[]
   managingLeagues: readonly PlayerNamePrivacySource[]
 }): ResolvedPlayerNamePrivacy {
-  const { self, managingSeasons, managingLeagues } = sources
+  const { self, managingDivisions, managingLeagues } = sources
   const stored = self.value
   if (stored != null) return { format: stored, stored, inheritedFrom: [] }
-  const winner = winnerOf(managingSeasons) ?? winnerOf(managingLeagues)
+  const winner = winnerOf(managingDivisions) ?? winnerOf(managingLeagues)
   return {
     format: winner?.format ?? DEFAULT_PLAYER_NAME_PRIVACY,
     stored: null,

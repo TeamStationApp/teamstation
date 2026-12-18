@@ -95,10 +95,10 @@ describe('jevRank', function () {
       'Is candidate `c2` one of the results this user most likely wants for the search `query`?'
     )
     expect(c2?.criteria?.true).equals(
-      'The name matches the typed words closely (a perfect word match over starts-with over substring, more typed words over fewer, a name the query covers more fully), and the candidate is active recently: a team or season with events this year, a current season, a group inside the chosen location or near it, or a group or person the user is connected to.'
+      'The name matches the typed words closely (a perfect word match over starts-with over substring, more typed words over fewer, a name the query covers more fully), and the candidate is active recently: a team or division with events this year, a current division, a group inside the chosen location or near it, or a group or person the user is connected to.'
     )
     expect(c2?.criteria?.false).equals(
-      'A weak or partial name match, or a team or season whose last event was years ago, a past season, or a place far from the chosen location.'
+      'A weak or partial name match, or a team or division whose last event was years ago, a past division, or a place far from the chosen location.'
     )
     expect(request.body.questions?.l1?.instructions).equals(
       'Is location `l1` the place this user means by the search `query`?'

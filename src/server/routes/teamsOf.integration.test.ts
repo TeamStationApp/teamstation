@@ -22,8 +22,8 @@ const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_teamsof_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-const spring = makeId('season')
-const fall = makeId('season')
+const spring = makeId('division')
+const fall = makeId('division')
 const badgers = makeId('team')
 const comets = makeId('team')
 const closed = makeId('team')
@@ -39,7 +39,7 @@ function mint(): number {
 }
 const child = mint()
 
-describe('the teams and seasons a player has played in', function () {
+describe('the teams and divisions a player has played in', function () {
   this.timeout(60000)
 
   let admin: Pool | undefined
@@ -47,8 +47,11 @@ describe('the teams and seasons a player has played in', function () {
   let db: Kysely<Database> | undefined
   let day = 0
 
-  /** A game on this team in this season, with a stat line for the child. */
-  async function line(teamId: string, seasonId: string | null): Promise<void> {
+  /** A game on this team in this division, with a stat line for the child. */
+  async function line(
+    teamId: string,
+    divisionId: string | null
+  ): Promise<void> {
     const gameId = makeId('game')
     day += 1
     await db!
@@ -57,7 +60,7 @@ describe('the teams and seasons a player has played in', function () {
         id: gameId,
         home_team_id: teamId,
         away_team_id: loose,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: new Date(Date.UTC(2026, 3, day)),
         status: 'final'
       })
@@ -103,7 +106,7 @@ describe('the teams and seasons a player has played in', function () {
       updated_at: now
     })
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
@@ -145,7 +148,7 @@ describe('the teams and seasons a player has played in', function () {
     }
   })
 
-  it('lists every team and season the player has a stat line for, newest first', async function () {
+  it('lists every team and division the player has a stat line for, newest first', async function () {
     await line(badgers, spring)
     await line(badgers, spring)
     await line(comets, fall)
@@ -153,9 +156,9 @@ describe('the teams and seasons a player has played in', function () {
       {
         teamId: badgers,
         teamName: 'Badgers',
-        seasonId: spring,
-        seasonName: 'Spring 2026',
-        seasonYear: 2026,
+        divisionId: spring,
+        divisionName: 'Spring 2026',
+        divisionYear: 2026,
         jersey: null,
         positions: [],
         current: false,
@@ -164,9 +167,9 @@ describe('the teams and seasons a player has played in', function () {
       {
         teamId: comets,
         teamName: 'Comets',
-        seasonId: fall,
-        seasonName: 'Fall 2025',
-        seasonYear: 2025,
+        divisionId: fall,
+        divisionName: 'Fall 2025',
+        divisionYear: 2025,
         jersey: null,
         positions: [],
         current: false,
@@ -181,15 +184,15 @@ describe('the teams and seasons a player has played in', function () {
     expect(teams.map(team => team.teamId)).not.include(closed)
   })
 
-  it('lists a stat line in a game with no season after the seasons', async function () {
+  it('lists a stat line in a game with no division after the divisions', async function () {
     await line(survivor, null)
     const teams = await teamsOf(db!, [userIdOfGumbo(child)])
     expect(teams[teams.length - 1]).deep.equals({
       teamId: survivor,
       teamName: 'Survivor',
-      seasonId: null,
-      seasonName: null,
-      seasonYear: null,
+      divisionId: null,
+      divisionName: null,
+      divisionYear: null,
       jersey: null,
       positions: [],
       current: false,
@@ -202,10 +205,10 @@ describe('the teams and seasons a player has played in', function () {
     const spare = makeId('team')
     await db!.insertInto('teams').values({ id: spare, name: 'Spare' }).execute()
     await db!
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: spring, team_id: spare },
-        { season_id: spring, team_id: badgers }
+        { division_id: spring, team_id: spare },
+        { division_id: spring, team_id: badgers }
       ])
       .execute()
     await db!
@@ -232,11 +235,13 @@ describe('the teams and seasons a player has played in', function () {
     const teams = await teamsOf(db!, [userIdOfGumbo(child)])
     expect(teams.filter(team => team.teamId === spare)).to.have.length(1)
     expect(
-      teams.filter(team => team.teamId === badgers && team.seasonId === spring)
+      teams.filter(
+        team => team.teamId === badgers && team.divisionId === spring
+      )
     ).to.have.length(1)
   })
 
-  it('carries the number and positions of each team’s membership, newest season first', async function () {
+  it('carries the number and positions of each team’s membership, newest division first', async function () {
     const now = new Date()
     // A closed row of the child's, from an earlier import, on two teams.
     const earlier = mint()
@@ -289,7 +294,7 @@ describe('the teams and seasons a player has played in', function () {
     expect(
       teams.map(team => [
         team.teamName,
-        team.seasonYear,
+        team.divisionYear,
         team.jersey,
         team.positions,
         team.current
@@ -304,14 +309,14 @@ describe('the teams and seasons a player has played in', function () {
     ])
   })
 
-  it('lists a team once in the season it belongs to, and not again without one', async function () {
-    // The Owls are a child of the spring season without competing in it, as
-    // a team made inside a season is; the child also played a friendly.
+  it('lists a team once in the division it belongs to, and not again without one', async function () {
+    // The Owls are a child of the spring division without competing in it, as
+    // a team made inside a division is; the child also played a friendly.
     const owls = makeId('team')
     await db!.insertInto('teams').values({ id: owls, name: 'Owls' }).execute()
     await db!
-      .insertInto('season_team_parents')
-      .values({ season_id: spring, team_id: owls })
+      .insertInto('division_team_parents')
+      .values({ division_id: spring, team_id: owls })
       .execute()
     await db!
       .insertInto('memberships')
@@ -328,7 +333,7 @@ describe('the teams and seasons a player has played in', function () {
     const owlsRows = async (): Promise<unknown[]> =>
       (await teamsOf(db!, [userIdOfGumbo(child)]))
         .filter(team => team.teamId === owls)
-        .map(team => [team.seasonName, team.jersey])
+        .map(team => [team.divisionName, team.jersey])
     expect(await owlsRows()).deep.equals([['Spring 2026', '3']])
     await line(owls, spring)
     await line(owls, null)
@@ -367,7 +372,7 @@ describe('a guardian reading their child’s page', function () {
         id: comets,
         home_team_id: f.secondTeam,
         away_team_id: f.standaloneTeam,
-        season_id: f.playoffs,
+        division_id: f.playoffs,
         start_at: startAt,
         venue: 'Demo Field',
         status: 'final',
@@ -474,7 +479,7 @@ describe('a guardian reading their child’s page', function () {
   }
 
   it('lists every team the child has played for to the guardian, and the coach’s team to the coach', async function () {
-    // One entry per team and season, so a team can be there twice.
+    // One entry per team and division, so a team can be there twice.
     const teamIds = (answer: any): string[] =>
       [
         ...new Set(
@@ -592,21 +597,23 @@ describe('a guardian reading their child’s page', function () {
     }
   })
 
-  it('lists the Hawks once, in the season they are a child of, to the guardian and the coach', async function () {
-    const seasons = (answer: any): Array<[string, string | null]> =>
-      (answer.teams as Array<{ teamId: string; seasonId: string | null }>).map(
-        team => [team.teamId, team.seasonId]
-      )
+  it('lists the Hawks once, in the division they are a child of, to the guardian and the coach', async function () {
+    const divisions = (answer: any): Array<[string, string | null]> =>
+      (
+        answer.teams as Array<{ teamId: string; divisionId: string | null }>
+      ).map(team => [team.teamId, team.divisionId])
     expect(
-      seasons(
+      divisions(
         await read(`/players/${userIdOfGumbo(avery)}`, f.people.teamCoach)
       )
-    ).deep.equals([[f.teamA, f.seasonA]])
+    ).deep.equals([[f.teamA, f.divisionA]])
     expect(
-      seasons(await read(`/players/${userIdOfGumbo(avery)}`, f.people.guardian))
+      divisions(
+        await read(`/players/${userIdOfGumbo(avery)}`, f.people.guardian)
+      )
     ).deep.equals([
       [f.secondTeam, f.playoffs],
-      [f.teamA, f.seasonA]
+      [f.teamA, f.divisionA]
     ])
   })
 

@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import { formatDateRange } from '../../../../src/common/seasonTimeFrames'
 import type { VenueDetail } from '../../../../src/common/venues'
 import {
@@ -9,15 +9,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
-import {
-  chooseRange,
-  datesRow,
-  DESKTOP,
-  element,
-  tapUncovered,
-  weekSaved
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   labelCss,
@@ -29,7 +20,16 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
+import {
+  chooseRange,
+  datesRow,
+  DESKTOP,
+  element,
+  tapUncovered,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
 
 const hours = [2, 3, 4].map(weekday => ({
   weekday,
@@ -45,18 +45,18 @@ const longDay = (date: string): string =>
 async function configureRun(
   web: WebSession,
   league: string,
-  season: string,
+  division: string,
   field: string,
   from: string,
   until: string,
   second: boolean
 ): Promise<void> {
   await api(web, 'PUT', `/leagues/${league}/schedule-setup`, {
-    seasonIds: [season],
+    divisionIds: [division],
     fieldIds: [field],
     addedFieldIds: [field]
   })
-  const url = `/seasons/${season}/schedule-settings`
+  const url = `/divisions/${division}/schedule-settings`
   const { settings } = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
@@ -113,7 +113,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   const venue = `/venues/${must(ids.venue, 'venue')}`
   const leagueHours = `/leagues/${ids.league}/fields/${field}/league-hours`
   await api(web, 'PUT', `${venue}/fields/${field}`, { windows: globalWindows })
-  await configureRun(web, ids.league, ids.season, field, from, until, false)
+  await configureRun(web, ids.league, ids.division, field, from, until, false)
   const before = await api<VenueDetail>(web, 'GET', venue)
   await visit(stagePaths(ids).scheduler)
   await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
@@ -201,14 +201,22 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
 
   // A different league that uses this very field schedules on Wednesdays.
   const otherLeague = must(manifest.ids.neighbourLeague, 'neighbour league')
-  const otherSeason = must(
-    manifest.ids.practiceNeighbourSeason,
-    'neighbour season'
+  const otherDivision = must(
+    manifest.ids.practiceNeighbourDivision,
+    'neighbour division'
   )
   const second = await ctx.browser(DESKTOP)
   await second.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('neighbourAdmin', second.m)
-  await configureRun(second, otherLeague, otherSeason, field, from, until, true)
+  await configureRun(
+    second,
+    otherLeague,
+    otherDivision,
+    field,
+    from,
+    until,
+    true
+  )
   const otherGames = (await build(ctx, second, otherLeague)).options[0].games
   await ctx.checkpoint('second-league-uses-field-on-wednesday', {
     readBack: async () => {
@@ -235,7 +243,7 @@ export default defineHarness({
     'src/server/autoScheduler/snapshot.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

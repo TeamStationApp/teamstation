@@ -30,7 +30,7 @@ import {
 interface Rows extends Opened {
   team: string
   league: string
-  season: string
+  division: string
   playoffs: string
   long: string
 }
@@ -48,21 +48,21 @@ async function rows(ctx: HarnessContext): Promise<Rows> {
     kind: 'team',
     name: long,
     external: true,
-    custodian: { kind: 'season', id: ids.seasonA },
+    custodian: { kind: 'division', id: ids.divisionA },
     idempotencyKey: `rows-long-team-${nonce}`
   })
   expect(made.status, JSON.stringify(made.body)).equals(201)
   for (const team of [ids.standaloneTeam, made.body.id as string])
     await sql(
       ctx,
-      'insert into season_teams (season_id, team_id, active) values ($1, $2, true)',
-      [ids.seasonA, team]
+      'insert into division_teams (division_id, team_id, active) values ($1, $2, true)',
+      [ids.divisionA, team]
     )
   return {
     ...opened,
     team: `Winter Wolves ${nonce}`,
     league: `Willow Woods ${nonce}`,
-    season: `Winter Weekends ${nonce}`,
+    division: `Winter Weekends ${nonce}`,
     playoffs: `Spring Playoffs ${nonce}`,
     long
   }
@@ -70,13 +70,13 @@ async function rows(ctx: HarnessContext): Promise<Rows> {
 
 async function active(
   ctx: HarnessContext,
-  season: string,
+  division: string,
   team: string
 ): Promise<boolean> {
   const [row] = await sql(
     ctx,
-    'select active from season_teams where season_id = $1 and team_id = $2',
-    [season, team]
+    'select active from division_teams where division_id = $1 and team_id = $2',
+    [division, team]
   )
   return row.active as boolean
 }
@@ -93,17 +93,17 @@ async function parents(
 export default defineHarness({
   id: 'account/settings/relationships',
   title:
-    'A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing',
+    'A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing',
   kind: 'e2e',
   covers: [
     'src/app/screens/ParticipationList.tsx',
-    'src/app/screens/SeasonParticipations.tsx',
+    'src/app/screens/DivisionParticipations.tsx',
     'src/app/screens/ParentOrganizations.tsx',
     'src/app/screens/LeaguePage.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/useBreakParent.tsx',
     'src/server/routes/groups.ts',
-    'src/server/routes/seasons.ts'
+    'src/server/routes/divisions.ts'
   ],
   stack: 'isolated',
   fixtures: ['settings-league'],
@@ -120,25 +120,25 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
-    'season-ends-participation': async ctx => {
+    'division-ends-participation': async ctx => {
       const opened = await rows(ctx)
       const { web, ids } = opened
       const end = `End participation for ${opened.team}`
       await go(
         opened,
         web,
-        `/groups/season/${ids.seasonA}/settings`,
+        `/groups/division/${ids.divisionA}/settings`,
         'PARTICIPATING TEAMS'
       )
       await near(web, end)
-      await ctx.checkpoint('season-participants', {
+      await ctx.checkpoint('division-participants', {
         expect: [{ text: literal(end) }]
       })
       await tap(web, end)
-      await contains(web, `${end} in ${opened.season}?`)
-      expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
+      await contains(web, `${end} in ${opened.division}?`)
+      expect(await active(ctx, ids.divisionA, ids.teamA)).equals(true)
       await tap(web, 'Cancel')
-      expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
+      expect(await active(ctx, ids.divisionA, ids.teamA)).equals(true)
       await tap(web, end)
       // Escape closes the sheet on show: pressed before it has opened, it
       // reaches no sheet, and the sheet then opens and stays.
@@ -152,22 +152,22 @@ export default defineHarness({
         '[aria-label="Confirm end participation"]',
         { hidden: true }
       )
-      expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
+      expect(await active(ctx, ids.divisionA, ids.teamA)).equals(true)
       await tap(web, end)
       await tap(web, 'Confirm end participation')
       await ctx.checkpoint('participation-ended', {
         expect: [{ text: 'PARTICIPATING TEAMS' }],
         readBack: async () => {
           await eventually(async () => {
-            expect(await active(ctx, ids.seasonA, ids.teamA)).equals(false)
+            expect(await active(ctx, ids.divisionA, ids.teamA)).equals(false)
           })
           // Only the selected team's participation ended.
-          expect(await active(ctx, ids.seasonA, ids.standaloneTeam)).equals(
+          expect(await active(ctx, ids.divisionA, ids.standaloneTeam)).equals(
             true
           )
           expect(await parents(opened, ids.teamA)).lengthOf(2)
-          const season = await api(web, 'GET', `/seasons/${ids.seasonA}`)
-          expect(season.body.games).lengthOf(3)
+          const division = await api(web, 'GET', `/divisions/${ids.divisionA}`)
+          expect(division.body.games).lengthOf(3)
         }
       })
     },
@@ -178,33 +178,33 @@ export default defineHarness({
         opened,
         web,
         `/groups/team/${ids.teamA}/settings`,
-        'SEASON PARTICIPATIONS'
+        'DIVISION PARTICIPATIONS'
       )
-      await near(web, `Leave season ${opened.season}`)
+      await near(web, `Leave division ${opened.division}`)
       await ctx.checkpoint('team-relationships', {
-        expect: [{ text: literal(`Leave season ${opened.season}`) }]
+        expect: [{ text: literal(`Leave division ${opened.division}`) }]
       })
-      await tap(web, `Leave season ${opened.playoffs}`)
+      await tap(web, `Leave division ${opened.playoffs}`)
       await tap(web, 'Cancel')
       expect(await active(ctx, ids.playoffs, ids.teamA)).equals(true)
-      await tap(web, `Leave season ${opened.playoffs}`)
+      await tap(web, `Leave division ${opened.playoffs}`)
       await tap(web, `Leave ${opened.playoffs}`)
       await ctx.checkpoint('left-playoffs', {
         expect: [
-          { text: literal(`Leave season ${opened.playoffs}`), absent: true }
+          { text: literal(`Leave division ${opened.playoffs}`), absent: true }
         ],
         readBack: async () => {
           await eventually(async () => {
             expect(await active(ctx, ids.playoffs, ids.teamA)).equals(false)
           })
-          expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
+          expect(await active(ctx, ids.divisionA, ids.teamA)).equals(true)
         }
       })
     },
-    'team-leaves-season': async ctx => {
+    'team-leaves-division': async ctx => {
       const opened = await rows(ctx)
       const { web, ids } = opened
-      const leave = `Leave season ${opened.season}`
+      const leave = `Leave division ${opened.division}`
       await go(
         opened,
         web,
@@ -212,20 +212,20 @@ export default defineHarness({
         'TEAM DETAILS'
       )
       await near(web, leave)
-      await ctx.checkpoint('season-participations', {
+      await ctx.checkpoint('division-participations', {
         expect: [{ text: literal(leave) }]
       })
       await tap(web, leave)
-      await contains(web, `Leave ${opened.season}?`)
-      await ctx.checkpoint('leave-season', {
-        expect: [{ text: `.*${literal(`Leave ${opened.season}?`)}.*` }]
+      await contains(web, `Leave ${opened.division}?`)
+      await ctx.checkpoint('leave-division', {
+        expect: [{ text: `.*${literal(`Leave ${opened.division}?`)}.*` }]
       })
       await tap(web, 'Cancel')
       const before = await parents(opened, ids.teamA)
-      expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
+      expect(await active(ctx, ids.divisionA, ids.teamA)).equals(true)
       await tap(web, leave)
       await web.m.tapOn({
-        css: '[data-testid="confirm-season-departure"]',
+        css: '[data-testid="confirm-division-departure"]',
         timeout: 15000
       })
       await web.page.waitForFunction(
@@ -234,15 +234,15 @@ export default defineHarness({
         { timeout: 15000 },
         leave
       )
-      await ctx.checkpoint('season-left', {
+      await ctx.checkpoint('division-left', {
         expect: [{ text: literal(leave), absent: true }],
         readBack: async () => {
           const updated = await api(web, 'GET', `/teams/${ids.teamA}`)
-          // Its parents, its other season and its scheduled game stay.
+          // Its parents, its other division and its scheduled game stay.
           expect(updated.body.parents).deep.equals(before)
           expect(
-            (updated.body.participatingSeasons as Array<{ id: string }>).some(
-              season => season.id === ids.playoffs
+            (updated.body.participatingDivisions as Array<{ id: string }>).some(
+              division => division.id === ids.playoffs
             )
           ).equals(true)
           const [game] = await sql(
@@ -260,10 +260,10 @@ export default defineHarness({
       await go(
         opened,
         web,
-        `/groups/league/${ids.leagueA}?tab=seasons`,
+        `/groups/league/${ids.leagueA}?tab=divisions`,
         opened.playoffs
       )
-      await ctx.checkpoint('league-seasons', {
+      await ctx.checkpoint('league-divisions', {
         expect: [{ text: `.*${literal(opened.playoffs)}.*` }]
       })
       await go(
@@ -288,34 +288,34 @@ export default defineHarness({
         }
       )
     },
-    'season-row-break': async ctx => {
+    'division-row-break': async ctx => {
       const opened = await rows(ctx)
       const { web, ids } = opened
-      const leave = `Leave ${opened.team} from ${opened.season}`
+      const leave = `Leave ${opened.team} from ${opened.division}`
       await go(
         opened,
         web,
-        `/groups/season/${ids.seasonA}?tab=teams`,
+        `/groups/division/${ids.divisionA}?tab=teams`,
         opened.team
       )
-      await ctx.checkpoint('season-teams', {
+      await ctx.checkpoint('division-teams', {
         expect: [{ text: `.*${literal(opened.team)}.*` }]
       })
       await tap(web, leave)
       await contains(web, 'Review relationship changes')
       await tap(web, 'Cancel')
       expect(
-        (await parents(opened, ids.teamA)).some(row => row.id === ids.seasonA)
+        (await parents(opened, ids.teamA)).some(row => row.id === ids.divisionA)
       ).equals(true)
       await tap(web, leave)
       await tap(web, 'Break relationship')
-      await ctx.checkpoint('season-parent-broken', {
+      await ctx.checkpoint('division-parent-broken', {
         expect: [{ text: literal(leave), absent: true }],
         readBack: async () => {
           await eventually(async () => {
             expect(
               (await parents(opened, ids.teamA)).some(
-                row => row.id === ids.seasonA
+                row => row.id === ids.divisionA
               )
             ).equals(false)
           })
@@ -328,18 +328,18 @@ export default defineHarness({
       await go(
         opened,
         visitor,
-        `/groups/season/${opened.ids.seasonA}?tab=teams`,
+        `/groups/division/${opened.ids.divisionA}?tab=teams`,
         opened.team
       )
       expect(
-        await labelled(visitor, `Leave ${opened.team} from ${opened.season}`)
+        await labelled(visitor, `Leave ${opened.team} from ${opened.division}`)
       ).equals(false)
       await ctx.checkpoint(
         'visitor-sees-no-leave',
         {
           expect: [
             {
-              text: literal(`Leave ${opened.team} from ${opened.season}`),
+              text: literal(`Leave ${opened.team} from ${opened.division}`),
               absent: true
             }
           ]
@@ -354,7 +354,7 @@ export default defineHarness({
       await go(
         opened,
         web,
-        `/groups/season/${opened.ids.seasonA}/settings`,
+        `/groups/division/${opened.ids.divisionA}/settings`,
         'PARTICIPATING TEAMS'
       )
       await near(web, `End participation for ${opened.long}`)

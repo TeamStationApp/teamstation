@@ -4,10 +4,10 @@ import { describe, it } from 'mocha'
 import { asChatConversation, asChatDmPerson } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  divisionTint,
   groupTile,
   leagueTint,
   personTint,
-  seasonTint,
   teamTint
 } from '../components/teamTile'
 import { lstrings } from '../locales/strings'
@@ -38,7 +38,7 @@ describe('chat identities', function () {
       expect(conversationIdentity({ ...team, kind })).deep.equals(expected)
   })
 
-  it('draws a league on its id’s tint, and a season on its league’s tint and picture, as everywhere else', function () {
+  it('draws a league on its id’s tint, and a division on its league’s tint and picture, as everywhere else', function () {
     const league = conversationIdentity(
       chat({
         kind: 'leagueOrg',
@@ -52,13 +52,13 @@ describe('chat identities', function () {
     expect(league).includes(
       groupTile({ kind: 'league', id: 'lea_harbor', name: 'Harbor League' })
     )
-    const season = (
+    const division = (
       patch: Parameters<typeof chat>[0]
     ): ReturnType<typeof conversationIdentity>['tiles'][number] =>
       conversationIdentity(
         chat({
-          kind: 'seasonStaff',
-          scope: { type: 'season', id: 'sea_harbor' },
+          kind: 'divisionStaff',
+          scope: { type: 'division', id: 'sea_harbor' },
           scopeName: 'Autumn - Harbor League',
           avatarName: 'Autumn',
           leagueId: 'lea_harbor',
@@ -67,24 +67,24 @@ describe('chat identities', function () {
         })
       ).tiles[0]
     // No picture of its own: the league's picture, on the league's colour.
-    expect(season({ avatarUrl: null })).includes({
+    expect(division({ avatarUrl: null })).includes({
       tint: leagueTint('lea_harbor'),
       uri: 'https://media.example.test/league.png'
     })
     // Its own picture wins.
     expect(
-      season({ avatarUrl: 'https://media.example.test/season.png' }).uri
-    ).equals('https://media.example.test/season.png')
+      division({ avatarUrl: 'https://media.example.test/division.png' }).uri
+    ).equals('https://media.example.test/division.png')
     // Neither picture: initials on the league's colour.
-    expect(season({ avatarUrl: null, leaguePictureUrl: null })).includes({
+    expect(division({ avatarUrl: null, leaguePictureUrl: null })).includes({
       initials: 'A',
       tint: leagueTint('lea_harbor'),
       uri: null
     })
-    // A season with no league hashes its own id.
+    // A division with no league hashes its own id.
     expect(
-      season({ avatarUrl: null, leagueId: null, leaguePictureUrl: null }).tint
-    ).equals(seasonTint({ id: 'sea_harbor' }))
+      division({ avatarUrl: null, leagueId: null, leaguePictureUrl: null }).tint
+    ).equals(divisionTint({ id: 'sea_harbor' }))
     // The team tile is the one `TeamEmblem` draws.
     expect(
       conversationIdentity(
@@ -97,15 +97,15 @@ describe('chat identities', function () {
     ).includes(groupTile({ kind: 'team', id: 'tem_harbor', name: 'Harbor' }))
   })
 
-  it('uses a season or league own name and keeps older response fallbacks readable', function () {
-    const season = chat({
-      kind: 'seasonStaff',
-      scope: { type: 'season', id: 'sea_harbor' },
+  it('uses a division or league own name and keeps older response fallbacks readable', function () {
+    const division = chat({
+      kind: 'divisionStaff',
+      scope: { type: 'division', id: 'sea_harbor' },
       scopeName: 'Harbor League Autumn',
       avatarName: 'Autumn',
       avatarUrl: null
     })
-    expect(conversationIdentity(season).tiles[0]).includes({
+    expect(conversationIdentity(division).tiles[0]).includes({
       initials: 'A',
       name: 'Autumn',
       uri: null

@@ -88,7 +88,7 @@ describe('manager identity and booking decisions', () => {
         game_id: 'game',
         game_key: 'slot',
         request_id: null,
-        season_id: 'season',
+        division_id: 'division',
         resolved_at: null,
         rejected_at: rejectedAt
       }
@@ -213,7 +213,7 @@ describe('manager identity and booking decisions', () => {
                 start_at: start(1),
                 end_at: end(1),
                 field_id: 'old',
-                season_id: 'outside'
+                division_id: 'outside'
               }
             ]
           ],

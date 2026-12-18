@@ -23,7 +23,7 @@ type Db = Kysely<Database>
 interface RowFacts {
   preview_id: string
   game_key: string
-  season_id: string
+  division_id: string
   home_team_id: string
   away_team_id: string
   request_id: string | null
@@ -237,7 +237,7 @@ export async function gamesToReschedule(
         previewId: item.row.preview_id,
         gameKey: item.row.game_key,
         gameId: item.row.game_id,
-        seasonId: item.row.season_id,
+        divisionId: item.row.division_id,
         homeTeamId: item.row.home_team_id,
         awayTeamId: item.row.away_team_id,
         homeTeamName: names.get(item.row.home_team_id) ?? '',
@@ -317,7 +317,7 @@ export async function rejectPublished(
     }
   await markSchedulesChanged(
     trx,
-    rows.map(row => row.season_id),
+    rows.map(row => row.division_id),
     clock.now()
   )
 }

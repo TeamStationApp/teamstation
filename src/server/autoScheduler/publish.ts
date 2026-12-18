@@ -61,23 +61,23 @@ async function recheck(
   const snap = snapshotOf(row)
   const stale: Stale[] = []
   const now = clock.now()
-  const seasonIds = snap.seasons.map(season => season.id)
-  const fresh = (await runGames(trx, seasonIds)).filter(
+  const divisionIds = snap.divisions.map(division => division.id)
+  const fresh = (await runGames(trx, divisionIds)).filter(
     game => upcoming(game, now) && !snap.knownGameIds.includes(game.id)
   )
   for (const game of fresh)
     stale.push({
       gameKey: game.id,
       problem:
-        'A game was scheduled in these seasons since this preview was built.'
+        'A game was scheduled in these divisions since this preview was built.'
     })
-  const proposals = await pendingSchedulerProposals(trx, seasonIds, clock)
+  const proposals = await pendingSchedulerProposals(trx, divisionIds, clock)
   for (const proposal of proposals)
     if (!snap.knownGameIds.includes(proposal.key))
       stale.push({
         gameKey: proposal.key,
         problem:
-          'A game was proposed in these seasons since this preview was built.'
+          'A game was proposed in these divisions since this preview was built.'
       })
   // The games it replaces must still be there to replace.
   if (snap.replaceGameIds.length > 0) {
@@ -171,7 +171,7 @@ async function recheck(
         ...holdingOf(game),
         fieldId: game.fieldId,
         size: game.size,
-        seasonId: game.seasonId
+        divisionId: game.divisionId
       },
       context
     )
@@ -264,8 +264,8 @@ export async function resolveListed(
 /**
  * Publishes one option of an open preview, once: it rechecks every game,
  * takes the replaced games off the schedules, proposes the option's games
- * as their seasons, resolves the listed games it placed again, and marks
- * the changed seasons for a separate send to team staff. A preview already
+ * as their divisions, resolves the listed games it placed again, and marks
+ * the changed divisions for a separate send to team staff. A preview already
  * published answers with what it published. `options` choose how the
  * games are proposed (`ProposeOptions`), never what is proposed.
  */
@@ -315,7 +315,7 @@ export async function publishPreview(
       )
     const snap = snapshotOf(row)
     // Every game checks the same people's rights, and reads the same teams,
-    // seasons, fields and accounts, none of which a publication changes: each
+    // divisions, fields and accounts, none of which a publication changes: each
     // is read once.
     await withRolesRead(trx, async () => {
       const tallies: Tallies = new Map()
@@ -337,7 +337,7 @@ export async function publishPreview(
         tallies,
         options
       )
-      // A full build places again every listed game of its seasons that it
+      // A full build places again every listed game of its divisions that it
       // was built with; one listed since stays listed. A partial build
       // resolves the listed games it places again: one listed game for each
       // game of the same two teams, whether the engine placed it or an admin
@@ -349,8 +349,9 @@ export async function publishPreview(
         row.mode === 'full'
           ? (await gamesToReschedule(trx, row.league_id, clock)).filter(
               game =>
-                snap.seasons.some(season => season.id === game.seasonId) &&
-                builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
+                snap.divisions.some(
+                  division => division.id === game.divisionId
+                ) && builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
             )
           : await placedAgain(trx, snap.reschedules, games)
       await resolveListed(trx, resolve, clock)
@@ -366,7 +367,7 @@ export async function publishPreview(
         .execute()
       await markSchedulesChanged(
         trx,
-        [...tallies.values()].flatMap(tally => [...tally.seasonIds]),
+        [...tallies.values()].flatMap(tally => [...tally.divisionIds]),
         clock.now()
       )
     })

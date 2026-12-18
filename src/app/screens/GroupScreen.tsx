@@ -20,10 +20,10 @@ import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { StoredFirst } from '../sync/storedFirst'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { DivisionPresentation } from './DivisionPresentation'
 import type { GameListOpenOptions } from './gameListOptions'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { LeaguePage } from './LeaguePage'
-import { SeasonPresentation } from './SeasonPresentation'
 import { TeamPage } from './TeamPage'
 import type { TeamScreenProps } from './TeamScreen'
 import type { When } from './whenFilter'
@@ -42,7 +42,7 @@ export interface GroupScreenProps {
   onOpen: (group: GroupRef) => void
   onOpenTeam?: (team: TeamSummary) => void
   onOpenPlayer?: TeamScreenProps['onOpenPlayer']
-  /** Somebody on a team's, season's or league's people list, as a profile. */
+  /** Somebody on a team's, division's or league's people list, as a profile. */
   onOpenPerson?: (group: GroupRef, userId: string, name: string) => void
   /** The group's Add People screen, from a people section's Add Staff or Add Spectator. */
   onAddPeople?: (group: GroupRef, role?: 'admin') => void
@@ -244,11 +244,11 @@ function GroupContent({
       direction: 'children'
     })
   }
-  if (group.kind === 'season') {
+  if (group.kind === 'division') {
     return (
-      <SeasonPresentation
+      <DivisionPresentation
         client={client}
-        season={{
+        division={{
           id: group.id,
           name: group.name,
           leagueId:

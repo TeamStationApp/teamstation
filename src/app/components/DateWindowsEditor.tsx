@@ -65,7 +65,7 @@ export interface DateWindowsEditorProps<W extends DateWindow> {
   /** The step a week's typed times round to. */
   minuteStep?: WeekScheduleBlocksProps['minuteStep']
   /**
-   * Every window ends on a date, as a season's do: the calendar offers no
+   * Every window ends on a date, as a division's do: the calendar offers no
    * `No end date`, and a window given without an end gets one at the next
    * change (`withEnds`).
    */
@@ -356,7 +356,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
 ) => React.ReactElement
 
 /**
- * The date windows of a venue, a field, a season or its practices: each one a
+ * The date windows of a venue, a field, a division or its practices: each one a
  * card with its dates, Remove and its week, and a pill that adds another.
  */
 export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({

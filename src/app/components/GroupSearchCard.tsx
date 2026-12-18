@@ -28,7 +28,7 @@ export function GroupSearchCard({
       ? []
       : [`Parents: ${group.parentNames.join(', ')}`]),
     ...(group.locality == null ? [] : [localityLabel(group.locality)]),
-    ...(group.kind === 'season'
+    ...(group.kind === 'division'
       ? [seasonPeriodLabel(group.startsOn, group.endsOn)]
       : []),
     ...(group.external ? ['Placeholder team'] : [])

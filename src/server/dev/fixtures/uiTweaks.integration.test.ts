@@ -87,26 +87,26 @@ describe('the ui-tweaks world', function () {
       expect(names.get(ids.wolves)).equals(`Winter Wolves ${nonce}`)
       expect(names.get(ids.owls)).equals(`Orchard Owls ${nonce}`)
       expect(names.get(ids.standalone)).equals(`Demo Visitors ${nonce}`)
-      const seasons = await the()
-        .selectFrom('seasons')
+      const divisions = await the()
+        .selectFrom('divisions')
         .select(['id', 'name', 'year', 'league_id'])
-        .where('id', 'in', [ids.season, ids.playoffs])
+        .where('id', 'in', [ids.division, ids.playoffs])
         .orderBy('year')
         .execute()
       expect(
-        seasons.map(row => [row.name, row.year, row.league_id])
+        divisions.map(row => [row.name, row.year, row.league_id])
       ).deep.equals([
         ['Winter Weekends', 2027, ids.league],
         ['Spring Playoffs', 2028, ids.league]
       ])
       const held = await the()
-        .selectFrom('season_teams')
-        .select('season_id')
+        .selectFrom('division_teams')
+        .select('division_id')
         .where('team_id', '=', ids.wolves)
         .where('active', '=', true)
         .execute()
-      expect(held.map(row => row.season_id)).to.include.members([
-        ids.season,
+      expect(held.map(row => row.division_id)).to.include.members([
+        ids.division,
         ids.playoffs
       ])
 
@@ -117,7 +117,7 @@ describe('the ui-tweaks world', function () {
         .execute()
       for (const [type, scope] of [
         ['league', ids.league],
-        ['season', ids.season],
+        ['division', ids.division],
         ['team', ids.wolves]
       ])
         expect(

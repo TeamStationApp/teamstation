@@ -32,7 +32,7 @@ const block = {
 }
 const p = {
   key: 'one',
-  seasonId: 's',
+  divisionId: 's',
   teamId: 't',
   fieldId: 'f',
   startAt: '2027-03-01T16:00:00.000Z',
@@ -41,9 +41,9 @@ const p = {
 const result: PracticeResult = { practices: [p], shortfalls: [] }
 const snapshot: calendars.PracticeSnapshot = {
   teamNames: { t: 'Hawks' },
-  seasonNames: { s: 'Spring' },
+  divisionNames: { s: 'Spring' },
   input: {
-    seasons: [
+    divisions: [
       {
         id: 's',
         teamIds: ['t'],
@@ -82,7 +82,7 @@ const snapshot: calendars.PracticeSnapshot = {
 const building = {
   id: 'p',
   league_id: 'l',
-  season_ids: ['s'],
+  division_ids: ['s'],
   created_at: clock.now(),
   status: 'building',
   input: snapshot,
@@ -105,14 +105,14 @@ describe('practice previews and publication', () => {
     mock.restoreAll()
   })
   it('stores the server’s snapshot in a building row and returns a device input without outside team or coach identifiers', async () => {
-    // A published practice of the season's Owls, which the build does not
+    // A published practice of the division's Owls, which the build does not
     // schedule, holds the field.
     const joining: calendars.PracticeSnapshot = {
       ...snapshot,
       input: {
         ...snapshot.input,
         fieldBusy: [
-          { fieldId: 'f', start: 1, end: 2, seasonId: 's', teamId: 'owls' }
+          { fieldId: 'f', start: 1, end: 2, divisionId: 's', teamId: 'owls' }
         ]
       }
     }
@@ -154,7 +154,7 @@ describe('practice previews and publication', () => {
           'team:1': 'coach:1'
         })
         expect(prepared.input.fieldBusy).deep.equals([
-          { fieldId: 'f', start: 1, end: 2, seasonId: 's', teamId: 'team:2' }
+          { fieldId: 'f', start: 1, end: 2, divisionId: 's', teamId: 'team:2' }
         ])
         const sent = JSON.stringify(prepared.input)
         for (const id of ['outside', 'owls', '"coach"'])
@@ -196,7 +196,7 @@ describe('practice previews and publication', () => {
             practices: [],
             shortfalls: [
               {
-                seasonId: 'x',
+                divisionId: 'x',
                 teamId: 'outside',
                 weekOf: '2027-03-01',
                 wanted: 1,
@@ -239,7 +239,7 @@ describe('practice previews and publication', () => {
     )
     expect(writes).deep.equals(['replace', 'save'])
   })
-  it('names the teams of the published practices of its season that a placed practice joins, and never answers the field holds', async () => {
+  it('names the teams of the published practices of its division that a placed practice joins, and never answers the field holds', async () => {
     const start = Date.parse(p.startAt)
     const second = {
       ...p,
@@ -257,11 +257,14 @@ describe('practice previews and publication', () => {
         ...snapshot,
         input: {
           ...snapshot.input,
-          seasons: [
+          divisions: [
             {
-              ...snapshot.input.seasons[0],
+              ...snapshot.input.divisions[0],
               teamIds: ['t', 'u'],
-              settings: { ...snapshot.input.seasons[0].settings, shareTeams: 2 }
+              settings: {
+                ...snapshot.input.divisions[0].settings,
+                shareTeams: 2
+              }
             }
           ],
           fieldBusy
@@ -275,42 +278,42 @@ describe('practice previews and publication', () => {
         throw new Error(q.sql)
       },
       async db => {
-        // The first practice joins two published practices of its season in
-        // its slot, once each, and not the one of another season there.
+        // The first practice joins two published practices of its division in
+        // its slot, once each, and not the one of another division there.
         row = shared([
           {
             fieldId: 'f',
             start,
             end: start + 5_400_000,
-            seasonId: 's',
+            divisionId: 's',
             teamId: 'v'
           },
           {
             fieldId: 'f',
             start,
             end: start + 5_400_000,
-            seasonId: 's',
+            divisionId: 's',
             teamId: 'w'
           },
           {
             fieldId: 'f',
             start,
             end: start + 5_400_000,
-            seasonId: 's',
+            divisionId: 's',
             teamId: 'v'
           },
           {
             fieldId: 'f',
             start,
             end: start + 5_400_000,
-            seasonId: 'x',
+            divisionId: 'x',
             teamId: 'y'
           },
           {
             fieldId: 'g',
             start,
             end: start + 5_400_000,
-            seasonId: 's',
+            divisionId: 's',
             teamId: 'z'
           }
         ])
@@ -318,7 +321,7 @@ describe('practice previews and publication', () => {
         expect(joined.joinedTeamIds).deep.equals({ one: ['v', 'w'] })
         expect(joined).not.have.property('fieldBusy')
         expect(JSON.stringify(joined)).not.includes('"y"')
-        // Games and other seasons' practices hold the field whole: nothing
+        // Games and other divisions' practices hold the field whole: nothing
         // is joined.
         row = shared([
           { fieldId: 'f', start, end: start + 5_400_000 },
@@ -326,7 +329,7 @@ describe('practice previews and publication', () => {
             fieldId: 'f',
             start,
             end: start + 5_400_000,
-            seasonId: 'x',
+            divisionId: 'x',
             teamId: 'y'
           }
         ])
@@ -408,7 +411,7 @@ describe('practice previews and publication', () => {
     const writes: string[] = []
     await withQueryReplies(
       q => {
-        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+        if (q.sql.startsWith('insert into "division_schedule_sends"')) {
           expect(q.parameters).to.have.deep.members([
             clock.now(),
             's',
@@ -467,7 +470,7 @@ describe('practice previews and publication', () => {
         expect(done.status).equals('published')
         expect(writes).length(1)
         expect(writes[0]).includes('"practice_preview_id"')
-        expect(writes[0]).includes('"season_id"')
+        expect(writes[0]).includes('"division_id"')
         expect(writes[0]).includes('"field_id"')
         expect(inserted).includes.members([
           'f',
@@ -542,7 +545,7 @@ describe('practice previews and publication', () => {
           ]
         if (
           q.sql.startsWith('insert into "team_events"') ||
-          q.sql.startsWith('insert into "season_schedule_sends"')
+          q.sql.startsWith('insert into "division_schedule_sends"')
         )
           return []
         throw new Error(q.sql)

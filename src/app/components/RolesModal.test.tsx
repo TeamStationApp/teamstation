@@ -178,9 +178,9 @@ describe('the roles of one person on one level', function () {
     expect(saved).deep.equals([{ admin: true, flags: ['videographer'] }])
   })
 
-  it('names the admin of a season and of a league', async function () {
-    await mount({ scopeKind: 'season', scopeName: 'Spring 2026' })
-    expect(toggle('Season admin').checked).equals(false)
+  it('names the admin of a division and of a league', async function () {
+    await mount({ scopeKind: 'division', scopeName: 'Spring 2026' })
+    expect(toggle('Division admin').checked).equals(false)
     await act(async () => {
       root?.unmount()
     })

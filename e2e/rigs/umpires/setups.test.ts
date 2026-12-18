@@ -75,7 +75,7 @@ describe('the umpire spec setups', function () {
       ['lea_1', 'usr_billy', 'usr_ada']
     ])
     expect(sent.at(-1)).deep.equals([
-      'update season_umpire_type_requirements set optional_count = $1 where type_id = $2 and season_id = $3',
+      'update division_umpire_type_requirements set optional_count = $1 where type_id = $2 and division_id = $3',
       [1, 'uty_f', 'sea_r']
     ])
   })
@@ -100,7 +100,7 @@ describe('the umpire spec setups', function () {
       String(values[1]).includes('2025-11-10T22:00:00Z')
     )
     expect(JSON.parse(String(prior![1][1]))).deep.include({
-      season_id: 'sea_p'
+      division_id: 'sea_p'
     })
     expect(
       sent

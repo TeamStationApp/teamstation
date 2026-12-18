@@ -22,8 +22,8 @@ export function screens(world: FixtureManifest): Record<string, string> {
     leaguePeople: `/groups/league/${ids.leagueA}?tab=people`,
     hawks: `/teams/${ids.teamA}?tab=team`,
     owls: `/teams/${ids.owls}?tab=team`,
-    season: `/groups/season/${ids.seasonA}?tab=teams`,
-    seasonPeople: `/groups/season/${ids.seasonA}?tab=people`,
+    division: `/groups/division/${ids.divisionA}?tab=teams`,
+    divisionPeople: `/groups/division/${ids.divisionA}?tab=people`,
     leagueBTeams: `/groups/league/${ids.leagueB}?tab=teams`,
     practice: `/games/${ids.practice}?tab=info`
   }

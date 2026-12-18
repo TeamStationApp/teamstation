@@ -25,12 +25,12 @@ export interface TeamChoice {
 export interface CustodianPreference {
   sourceTeamId?: string
   participantIds: string[]
-  seasonIds: string[]
+  divisionIds: string[]
 }
 
 /**
  * The groups that may keep a new placeholder, best first: the team the game
- * was started from, a team in the game, the game's season, then any other
+ * was started from, a team in the game, the game's division, then any other
  * group the person administers. Placeholders never keep placeholders.
  */
 export function orderCustodians(
@@ -43,7 +43,7 @@ export function orderCustodians(
       ? 0
       : group.kind === 'team' && prefer.participantIds.includes(group.id)
         ? 1
-        : group.kind === 'season' && prefer.seasonIds.includes(group.id)
+        : group.kind === 'division' && prefer.divisionIds.includes(group.id)
           ? 2
           : 3
   return kept
