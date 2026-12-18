@@ -7,7 +7,7 @@ import { HANDBACK_MS, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
 import { isHandback, markPinned, usePinned } from './pinnedGlass'
-import { glassGrowth } from './pinnedHead'
+import { glassCarried, glassGrowth } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { Screen } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
@@ -36,9 +36,6 @@ export function StickySectionLayout({
   pagedList
 }: StickySectionLayoutProps): React.ReactElement {
   const { headerHeight } = useHeaderSlot()
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const { width } = useWindowDimensions()
   /** Zero tall, where the section's top is when it is not stuck. */
   const marker = useRef<HTMLDivElement>(null)
   const section = useRef<HTMLDivElement>(null)
@@ -50,18 +47,12 @@ export function StickySectionLayout({
   header.current = headerHeight
   /** This layout's key in `pinnedGlass`. */
   const glassKey = useRef({}).current
-  /** Whether the pane has started to grow, as the last update left it. */
+  /** Whether the section carries the glass, as the last update left it. */
   const grown = useRef(false)
   // Only the stack's top hands the header anything: a section pinned beneath
-  // a pushed screen leaves that screen's header as it is.
-  const top = useSceneTop()
-  const topRef = useRef(top)
-  topRef.current = top
-  const carried = usePinned(glassKey)
-  const kept = useKept(carried)
-  // A CSS transition on the two layers' opacity: eased for a handback, at
-  // once for the scroll's swap.
-  const transition = isHandback() ? `opacity ${HANDBACK_MS}ms ease-out` : 'none'
+  // a pushed screen leaves that screen's header as it is. `StickyGlass`
+  // says which it is.
+  const topRef = useRef(true)
 
   /** Places the pane from the scroll and says whether it has grown. */
   const update = useCallback((): void => {
@@ -86,23 +77,29 @@ export function StickySectionLayout({
       scrollTop -
       header.current
     const height = box.offsetHeight
-    const { reach, progress } = glassGrowth(
-      { y: scrollTop, collapse: pinAt },
-      pinAt,
-      height
-    )
-    if (pane.current != null) {
-      pane.current.style.top = `${-(header.current + reach)}px`
-      pane.current.style.height = `${header.current + progress * height}px`
+    const head = { y: scrollTop, collapse: pinAt }
+    const { reach, progress } = glassGrowth(head, pinAt, height)
+    // Written only when they change: before the pane is near, never.
+    const paneTop = `${-(header.current + reach)}px`
+    const paneHeight = `${header.current + progress * height}px`
+    if (pane.current != null && pane.current.style.top !== paneTop) {
+      pane.current.style.top = paneTop
     }
-    grown.current = progress > 0
+    if (pane.current != null && pane.current.style.height !== paneHeight) {
+      pane.current.style.height = paneHeight
+    }
+    grown.current = glassCarried(head, pinAt, height)
     markPinned(glassKey, grown.current && topRef.current)
   }, [glassKey])
 
   // Becoming the top or ceasing to be is a handback, which fades.
-  useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top, true)
-  }, [glassKey, top])
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
   useEffect(
     () => () => {
       markPinned(glassKey, false)
@@ -128,21 +125,26 @@ export function StickySectionLayout({
 
   // The caller's ref still gets the scroller; this layout keeps its node.
   const handleScrollRef = useCallback(
-    (instance: Scroller | null): void => {
+    (instance: Scroller | null): ReturnType<React.RefCallback<Scroller>> => {
       const view = instance as {
         getScrollableNode?: () => unknown
       } | null
       const node = view?.getScrollableNode?.() ?? view
       scroller.current = node instanceof HTMLElement ? node : null
-      if (typeof scrollRef === 'function') scrollRef(instance)
-      else if (scrollRef != null) scrollRef.current = instance
       update()
+      // The caller's ref, and the cleanup it hands back, if it hands one.
+      if (typeof scrollRef === 'function') return scrollRef(instance)
+      if (scrollRef != null) scrollRef.current = instance
+      return undefined
     },
     [scrollRef, update]
   )
+  // The caller's first, which reads the page's layout (the hand-off measures
+  // the card), then this layout's writes: a write before that read would lay
+  // the page out again on every scroll.
   const handleScroll = useCallback((): void => {
-    update()
     onScroll()
+    update()
   }, [onScroll, update])
 
   return (
@@ -164,52 +166,82 @@ export function StickySectionLayout({
           zIndex: 3
         }}
       >
-        {/* The section's opaque page, until the header hands its glass over. */}
-        <div
-          data-testid="sticky-section-backdrop"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: -1,
-            pointerEvents: 'none',
-            backgroundColor: theme.backgroundColor,
-            opacity: carried ? 0 : 1,
-            transition
-          }}
-        />
-        {/*
-          Placed and sized from the scroll on every scroll and layout; the
-          glass itself is drawn only while the header has handed its own
-          over. The section is only as wide as its column, so the pane
-          reaches a window's width past it each way and the scroller clips
-          it to the scene. Behind the section's own content.
-        */}
-        <div
-          ref={pane}
-          data-testid="sticky-section-glass"
-          style={{
-            position: 'absolute',
-            left: -width,
-            right: -width,
-            top: -headerHeight,
-            height: headerHeight,
-            zIndex: -1,
-            pointerEvents: 'none',
-            opacity: carried ? 1 : 0,
-            transition
-          }}
-        >
-          {kept && (
-            <>
-              <GlassView style={styles.fill} />
-              <View style={styles.edge} />
-            </>
-          )}
-        </div>
+        <StickyGlass glassKey={glassKey} setTop={setTop} paneRef={pane} />
         {sections}
       </div>
       {children}
     </Screen>
+  )
+}
+
+/**
+ * The section's two layers: its opaque page, until the header hands its
+ * glass over, and the pane of the header's glass, placed and sized from the
+ * scroll on every scroll and layout (`paneRef`); the glass itself is drawn
+ * only while the header has handed its own over. The section is only as
+ * wide as its column, so the pane reaches a window's width past it each way
+ * and the scroller clips it to the scene. Both behind the section's own
+ * content.
+ *
+ * Its own component: whether the glass is carried, the scene's top and the
+ * window's width re-render these layers, not the layout and its content.
+ */
+function StickyGlass(props: {
+  glassKey: object
+  setTop: (top: boolean) => void
+  paneRef: React.RefObject<HTMLDivElement | null>
+}): React.ReactElement {
+  const { glassKey, setTop, paneRef } = props
+  const { headerHeight } = useHeaderSlot()
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { width } = useWindowDimensions()
+  const top = useSceneTop()
+  useLayoutEffect(() => {
+    setTop(top)
+  }, [setTop, top])
+  const carried = usePinned(glassKey)
+  const kept = useKept(carried)
+  // A CSS transition on the two layers' opacity: eased for a handback, at
+  // once for the scroll's swap.
+  const transition = isHandback() ? `opacity ${HANDBACK_MS}ms ease-out` : 'none'
+  return (
+    <>
+      <div
+        data-testid="sticky-section-backdrop"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: -1,
+          pointerEvents: 'none',
+          backgroundColor: theme.backgroundColor,
+          opacity: carried ? 0 : 1,
+          transition
+        }}
+      />
+      <div
+        ref={paneRef}
+        data-testid="sticky-section-glass"
+        style={{
+          position: 'absolute',
+          left: -width,
+          right: -width,
+          top: -headerHeight,
+          height: headerHeight,
+          zIndex: -1,
+          pointerEvents: 'none',
+          opacity: carried ? 1 : 0,
+          transition
+        }}
+      >
+        {kept && (
+          <>
+            <GlassView style={styles.fill} />
+            <View style={styles.edge} />
+          </>
+        )}
+      </div>
+    </>
   )
 }
 

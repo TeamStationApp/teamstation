@@ -29,6 +29,8 @@ let host: HTMLElement | undefined
 let scrollTop = 0
 let carried: boolean | undefined
 let scrolled = 0
+/** The pane's top as the caller's onScroll saw it, each scroll. */
+let seenByCaller: string[] = []
 
 /** Whether any band carries the header's glass, as the header reads it. */
 function Header(): null {
@@ -52,6 +54,11 @@ function Page(props: Props): React.ReactElement {
             sections={<Text>Season sections</Text>}
             onScroll={() => {
               scrolled++
+              seenByCaller.push(
+                document.querySelector<HTMLElement>(
+                  '[data-testid="sticky-section-glass"]'
+                )?.style.top ?? ''
+              )
             }}
             scrollRef={props.scrollRef}
           >
@@ -108,6 +115,7 @@ function layOut(): void {
 async function render(props: Props = {}): Promise<void> {
   scrollTop = 0
   scrolled = 0
+  seenByCaller = []
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -150,10 +158,16 @@ afterEach(async function () {
 describe('the sticky section layout in a browser', function () {
   it('places the pane from the top of the screen to how far it has grown', async function () {
     await render()
-    // At rest the section is PIN_AT below the header: the pane is the
-    // header's height, from the top of the screen.
+    // At rest, further than it is ever shown from: held still, the header's
+    // height three section-heights above the section.
     expect(pane()).deep.equals({
-      top: `${-(HEADER + PIN_AT)}px`,
+      top: `${-(HEADER + 3 * SECTION)}px`,
+      height: `${HEADER}px`
+    })
+    // Nearer, the header's height, from the top of the screen.
+    await setScroll(PIN_AT - 2 * SECTION)
+    expect(pane()).deep.equals({
+      top: `${-(HEADER + 2 * SECTION)}px`,
       height: `${HEADER}px`
     })
     // A section-height from the header, it has not grown yet.
@@ -215,20 +229,44 @@ describe('the sticky section layout in a browser', function () {
     const before = scrolled
     await setScroll(PIN_AT)
     expect(scrolled).greaterThan(before)
-    // Its own update ran on the same scroll.
+    // Its own update ran on the same scroll, after the caller's, which read
+    // the page before any write.
     expect(pane().height).equals(`${HEADER + SECTION}px`)
+    expect(seenByCaller.at(-1)).equals(`${-(HEADER + 3 * SECTION)}px`)
+    expect(pane().top).equals(`${-HEADER}px`)
   })
 
-  it('reports the glass carried once the pane grows, and not on the way back', async function () {
+  it('runs the cleanup a caller’s ref callback hands back', async function () {
+    const seen: string[] = []
+    await render({
+      scrollRef: (instance: unknown) => {
+        seen.push(instance == null ? 'null' : 'node')
+        return () => {
+          seen.push('cleanup')
+        }
+      }
+    })
+    expect(seen).deep.equals(['node'])
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    // React 19 calls the cleanup in place of calling the ref with null.
+    expect(seen).deep.equals(['node', 'cleanup'])
+  })
+
+  it('reports the glass carried a section-height before the pane grows, and not on the way back', async function () {
     await render()
     expect(carried).equals(false)
-    await setScroll(PIN_AT - SECTION)
+    await setScroll(PIN_AT - 2 * SECTION)
     expect(carried).equals(false)
-    await setScroll(PIN_AT - SECTION + 1)
+    // The pane, the header's height, lies exactly over the header.
+    await setScroll(PIN_AT - 2 * SECTION + 1)
     expect(carried).equals(true)
+    expect(pane().height).equals(`${HEADER}px`)
     await setScroll(PIN_AT + 200)
     expect(carried).equals(true)
-    await setScroll(PIN_AT - SECTION)
+    await setScroll(PIN_AT - 2 * SECTION)
     expect(carried).equals(false)
   })
 
@@ -330,14 +368,15 @@ describe('the sticky section layout in a browser', function () {
         byId('sticky-season-sections'),
         byId('sticky-section-marker').parentElement
       ])
-      // The hero grows by 100 under a pinned section: it is 100 from the pin.
+      // The hero grows by 150 under a pinned section: it is 150 from the
+      // pin, further than the glass is carried from.
       byId('sticky-section-marker').getBoundingClientRect = () =>
-        box(NATURAL + 100 - scrollTop, 0)
+        box(NATURAL + 150 - scrollTop, 0)
       await act(async () => {
         watching.callback()
       })
       expect(pane()).deep.equals({
-        top: `${-(HEADER + 100)}px`,
+        top: `${-(HEADER + 150)}px`,
         height: `${HEADER}px`
       })
       expect(carried).equals(false)

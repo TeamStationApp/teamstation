@@ -177,10 +177,11 @@ export function useColumnSide(): ContentInset {
   const breakpoint = useBreakpoint()
   const insets = useInsets()
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
-  return {
-    left: Math.max(margin, insets.left),
-    right: Math.max(margin, insets.right)
-  }
+  const left = Math.max(margin, insets.left)
+  const right = Math.max(margin, insets.right)
+  // One object while the numbers hold: it is the column's inset context, so
+  // a screen that renders again re-renders no consumer that reads only it.
+  return React.useMemo(() => ({ left, right }), [left, right])
 }
 
 /** The column's padding at its top, and its gap between parts. */

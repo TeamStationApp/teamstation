@@ -154,8 +154,14 @@ describe('the native season layout', () => {
 
     it('animates the pane from the scroll, pinning where the section meets the header', async () => {
       await mount()
+      // Held still three section-heights out, further than it is shown.
       expect(pane()).deep.equals({
-        top: `${-(HEADER + PIN_AT)}px`,
+        top: `${-(HEADER + 3 * SECTION)}px`,
+        height: `${HEADER}px`
+      })
+      await scroll(PIN_AT - 2 * SECTION)
+      expect(pane()).deep.equals({
+        top: `${-(HEADER + 2 * SECTION)}px`,
         height: `${HEADER}px`
       })
       await scroll(PIN_AT - SECTION)
@@ -201,7 +207,7 @@ describe('the native season layout', () => {
       })
     })
 
-    it('reports once the pane grows, clears the section, and draws the glass and its line', async () => {
+    it('reports a section-height before the pane grows, clears the section, and draws the glass and its line', async () => {
       await mount()
       const section = byId('sticky-season-sections')
       const backdrop = byId('sticky-section-backdrop')
@@ -217,10 +223,13 @@ describe('the native season layout', () => {
       expect(shown(backdrop)).equals('1')
       expect(carried).equals(false)
       expect(byId('sticky-section-glass').children).length(0)
-      await scroll(PIN_AT - SECTION)
+      await scroll(PIN_AT - 2 * SECTION)
       expect(carried).equals(false)
-      await scroll(PIN_AT - SECTION + 2)
+      // A section-height before the pane grows, where it lies exactly over
+      // the header.
+      await scroll(PIN_AT - 2 * SECTION + 2)
       expect(carried).equals(true)
+      expect(pane().height).equals(`${HEADER}px`)
       expect(shown(backdrop)).equals('0')
       const glass = byId('sticky-section-glass')
       expect(shown(glass)).equals('1')

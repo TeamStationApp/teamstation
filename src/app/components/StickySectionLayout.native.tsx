@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef
+} from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import Animated, {
   useAnimatedReaction,
@@ -19,7 +25,7 @@ import { useHeaderSlot } from './headerSlot'
 import { useNavAnimatedScroll, useNavCompactScroll } from './navCompact'
 import { pageScroller } from './PageScrollView'
 import { isHandback, markPinned, usePinned } from './pinnedGlass'
-import { glassGrowth } from './pinnedHead'
+import { glassCarried, glassGrowth } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
@@ -44,8 +50,6 @@ export function StickySectionLayout({
   pagedList
 }: StickySectionLayoutProps): React.ReactElement {
   const theme = useTheme()
-  const styles = getStyles(theme)
-  const { width } = useWindowDimensions()
   const { headerHeight } = useHeaderSlot()
   const breakpoint = useBreakpoint()
   const insets = useInsets()
@@ -54,10 +58,14 @@ export function StickySectionLayout({
   const sectionHeight = useSharedValue(0)
   const contentHeight = useSharedValue(0)
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
-  const side = {
-    left: Math.max(margin, insets.left),
-    right: Math.max(margin, insets.right)
-  }
+  const sideLeft = Math.max(margin, insets.left)
+  const sideRight = Math.max(margin, insets.right)
+  // One object while the numbers hold, so the content's inset consumers
+  // re-render only when the inset changes.
+  const side = useMemo(
+    () => ({ left: sideLeft, right: sideRight }),
+    [sideLeft, sideRight]
+  )
   const bottom = useScreenBottom()
   const observeNavScroll = useNavCompactScroll()
   const forNav = useNavAnimatedScroll(observeNavScroll)
@@ -80,22 +88,22 @@ export function StickySectionLayout({
       }
     ]
   }))
-  // Whether the pane has started to grow down from the header
-  // (`pinnedGlass`), reported only while this scene is the stack's top: a
+  // Whether the section carries the header's glass (`glassCarried`,
+  // `pinnedGlass`), reported only while this scene is the stack's top: a
   // section pinned beneath a pushed screen leaves that screen's header alone.
   const glassKey = useRef({}).current
   /** What the reaction last said: it says nothing again after a Back. */
   const grown = useRef(false)
-  const top = useSceneTop()
-  const topRef = useRef(top)
-  topRef.current = top
-  const carried = usePinned(glassKey)
-  const kept = useKept(carried)
-  const fade = isHandback()
+  /** Whether this scene is the stack's top, as `StickyGlass` last said. */
+  const topRef = useRef(true)
   // Becoming the top or ceasing to be is a handback, which fades.
-  useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top, true)
-  }, [glassKey, top])
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
   useEffect(
     () => () => {
       markPinned(glassKey, false)
@@ -113,11 +121,11 @@ export function StickySectionLayout({
   )
   useAnimatedReaction(
     () =>
-      glassGrowth(
+      glassCarried(
         { y: scrollY.value, collapse: sectionTop.value - headerHeight },
         sectionTop.value - headerHeight,
         sectionHeight.value
-      ).progress > 0,
+      ),
     (now, before) => {
       if (now !== before) scheduleOnRN(reportGrown, now)
     }
@@ -182,49 +190,76 @@ export function StickySectionLayout({
               pegStyle
             ]}
           >
-            {/*
-              The section's opaque page, until the header hands its glass
-              over; a handback cross-fades it with the pane's glass.
-            */}
-            <Animated.View
-              testID="sticky-section-backdrop"
-              pointerEvents="none"
-              style={[
-                styles.fill,
-                { backgroundColor: theme.backgroundColor },
-                handbackStyle(!carried, fade)
-              ]}
+            <StickyGlass
+              glassKey={glassKey}
+              setTop={setTop}
+              glassStyle={glassStyle}
             />
-            {/*
-              Placed and sized from the scroll; the glass itself shows only
-              while the header has handed its own over, and once drawn is
-              kept, hidden by its opacity. The section is only as wide as its
-              column, so the pane reaches a window's width past it each way
-              and the scroller clips it.
-            */}
-            <Animated.View
-              testID="sticky-section-glass"
-              pointerEvents="none"
-              style={[
-                styles.pane,
-                { left: -width, right: -width },
-                glassStyle,
-                handbackStyle(carried, fade)
-              ]}
-            >
-              {kept && (
-                <>
-                  <GlassView style={styles.fill} />
-                  <View style={styles.edge} />
-                </>
-              )}
-            </Animated.View>
             {sections}
           </Animated.View>
           {children}
         </ContentInsetContext.Provider>
       </View>
     </Scroller>
+  )
+}
+
+/**
+ * The section's two layers: its opaque page, until the header hands its
+ * glass over, and the pane of the header's glass, placed and sized from the
+ * scroll; a handback cross-fades them. The glass shows only while the header
+ * has handed its own over, and once drawn is kept, hidden by its opacity.
+ * The section is only as wide as its column, so the pane reaches a window's
+ * width past it each way and the scroller clips it.
+ *
+ * Its own component: whether the glass is carried, the scene's top and the
+ * window's width re-render these layers, not the layout and its content.
+ */
+function StickyGlass(props: {
+  glassKey: object
+  setTop: (top: boolean) => void
+  glassStyle: React.ComponentProps<typeof Animated.View>['style']
+}): React.ReactElement {
+  const { glassKey, setTop, glassStyle } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { width } = useWindowDimensions()
+  const top = useSceneTop()
+  useLayoutEffect(() => {
+    setTop(top)
+  }, [setTop, top])
+  const carried = usePinned(glassKey)
+  const kept = useKept(carried)
+  const fade = isHandback()
+  return (
+    <>
+      <Animated.View
+        testID="sticky-section-backdrop"
+        pointerEvents="none"
+        style={[
+          styles.fill,
+          { backgroundColor: theme.backgroundColor },
+          handbackStyle(!carried, fade)
+        ]}
+      />
+      <Animated.View
+        testID="sticky-section-glass"
+        pointerEvents="none"
+        style={[
+          styles.pane,
+          { left: -width, right: -width },
+          glassStyle,
+          handbackStyle(carried, fade)
+        ]}
+      >
+        {kept && (
+          <>
+            <GlassView style={styles.fill} />
+            <View style={styles.edge} />
+          </>
+        )}
+      </Animated.View>
+    </>
   )
 }
 
