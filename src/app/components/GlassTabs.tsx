@@ -793,8 +793,9 @@ function keepHandover(
   handovers.set(key, entry)
 }
 
-/** The handover keys held now: for tests. */
+/** The handover keys a strip mounting now would find held: for tests. */
 export function heldHandovers(): string[] {
+  pruneHandovers(Date.now())
   return [...handovers.keys()]
 }
 

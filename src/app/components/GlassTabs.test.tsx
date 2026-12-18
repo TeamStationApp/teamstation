@@ -139,12 +139,16 @@ function opacity(node: HTMLElement): number {
 
 function onIos(version = '26.0'): void {
   const was = Platform.OS
-  const wasVersion = Platform.Version
+  // The web's Platform answers its version through a getter.
+  const wasVersion = Object.getOwnPropertyDescriptor(Platform, 'Version')!
   Platform.OS = 'ios'
-  ;(Platform as { Version: unknown }).Version = version
+  Object.defineProperty(Platform, 'Version', {
+    configurable: true,
+    get: () => version
+  })
   restore.push(() => {
     Platform.OS = was
-    ;(Platform as { Version: unknown }).Version = wasVersion
+    Object.defineProperty(Platform, 'Version', wasVersion)
   })
 }
 
