@@ -1,6 +1,7 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
+import { MAX_SETUP_DIVISIONS } from '../../common/divisionScheduling'
 import { badRequest, gone, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import { asClearSelection } from '../../common/scheduleClearing'
@@ -9,7 +10,6 @@ import {
   asPreviewRequest,
   asPreviewResult
 } from '../../common/schedulePreviews'
-import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import type { Actor } from '../auth/sessions'
 import { clearSchedule } from '../autoScheduler/clear'
 import {
@@ -100,20 +100,20 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       if (
         !isRecord(req.body) ||
-        !Array.isArray(req.body.seasonIds) ||
-        req.body.seasonIds.length === 0 ||
-        req.body.seasonIds.length > MAX_SETUP_SEASONS ||
-        !req.body.seasonIds.every(
+        !Array.isArray(req.body.divisionIds) ||
+        req.body.divisionIds.length === 0 ||
+        req.body.divisionIds.length > MAX_SETUP_DIVISIONS ||
+        !req.body.divisionIds.every(
           (id: unknown) => typeof id === 'string' && id.length > 0
         )
       )
-        throw badRequest('Choose the seasons to send')
+        throw badRequest('Choose the divisions to send')
       res.json(
         await sendSchedules(
           db,
           actor(req),
           param(req.params.leagueId),
-          req.body.seasonIds,
+          req.body.divisionIds,
           clock
         )
       )

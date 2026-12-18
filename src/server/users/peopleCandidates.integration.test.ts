@@ -185,7 +185,7 @@ describe('account selection privacy and grants', function () {
       { userId: id(106), displayName: 'Tim Raines' }
     ])
     for (const scope of [
-      { kind: 'season', id: f.seasonB },
+      { kind: 'division', id: f.divisionB },
       { kind: 'league', id: f.leagueB }
     ] as const) {
       const grant = makeId('scopeRole')
@@ -632,7 +632,7 @@ describe('account selection privacy and grants', function () {
     ).equals(401)
     for (const group of [
       { kind: 'team', id: f.teamA },
-      { kind: 'season', id: f.seasonA },
+      { kind: 'division', id: f.divisionA },
       { kind: 'league', id: f.leagueA }
     ]) {
       expect(

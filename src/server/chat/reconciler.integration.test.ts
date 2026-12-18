@@ -205,7 +205,7 @@ describe('the chat reconciler (U5)', function () {
       .selectFrom('chat_conversations')
       .select(['kind', 'scope_id'])
       .execute()
-    const { teams, seasonId, leagueId } = fixture.seed
+    const { teams, divisionId, leagueId } = fixture.seed
     const made = rows.map(row => `${row.kind} ${row.scope_id}`).sort()
     expect(made).deep.equals(
       [
@@ -215,9 +215,9 @@ describe('the chat reconciler (U5)', function () {
         `teamStaff ${teams.eagles}`,
         `teamMembers ${teams.eagles}`,
         `teamFans ${teams.eagles}`,
-        `seasonStaff ${seasonId}`,
-        `seasonAllStaff ${seasonId}`,
-        `seasonAnnouncements ${seasonId}`,
+        `divisionStaff ${divisionId}`,
+        `divisionAllStaff ${divisionId}`,
+        `divisionAnnouncements ${divisionId}`,
         `leagueOrg ${leagueId}`
       ].sort()
     )
@@ -397,23 +397,23 @@ describe('the chat reconciler (U5)', function () {
 
   it('two concurrent reconciliations write each join once', async function () {
     const announcements = await conversation(
-      'seasonAnnouncements',
-      fixture.seed.seasonId
+      'divisionAnnouncements',
+      fixture.seed.divisionId
     )
     const j5 = await fixture.person('J5')
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: j5,
-        season_id: fixture.seed.seasonId
+        division_id: fixture.seed.divisionId
       })
       .execute()
     await Promise.all([
       reconcileScope(
         db,
-        'seasonAnnouncements',
-        fixture.seed.seasonId,
+        'divisionAnnouncements',
+        fixture.seed.divisionId,
         fixture.now
       ),
       memberNow(db, announcements.id, j5, fixture.now),
@@ -431,16 +431,16 @@ describe('the chat reconciler (U5)', function () {
     expect(await chainsVerify(db)).equals(true)
   })
 
-  it('expands marks: a team reaches its seasons, a league its seasons, a season its league’s umpire chat, a user their chats', async function () {
-    const { teams, seasonId, leagueId } = fixture.seed
+  it('expands marks: a team reaches its divisions, a league its divisions, a division its league’s umpire chat, a user their chats', async function () {
+    const { teams, divisionId, leagueId } = fixture.seed
     const byTeam = await targetsOf(db, [
       { scope_type: 'team', scope_id: teams.owls }
     ])
     expect(byTeam.scopes.map(s => `${s.kind} ${s.scopeId}`).sort()).deep.equals(
       [
-        `seasonAllStaff ${seasonId}`,
-        `seasonAnnouncements ${seasonId}`,
-        `seasonStaff ${seasonId}`,
+        `divisionAllStaff ${divisionId}`,
+        `divisionAnnouncements ${divisionId}`,
+        `divisionStaff ${divisionId}`,
         `teamFans ${teams.owls}`,
         `teamMembers ${teams.owls}`,
         `teamStaff ${teams.owls}`
@@ -450,22 +450,22 @@ describe('the chat reconciler (U5)', function () {
       { scope_type: 'league', scope_id: leagueId }
     ])
     expect(byLeague.scopes.map(s => s.kind).sort()).deep.equals([
+      'divisionAllStaff',
+      'divisionAnnouncements',
+      'divisionStaff',
       'leagueOrg',
-      'leagueUmpires',
-      'seasonAllStaff',
-      'seasonAnnouncements',
-      'seasonStaff'
+      'leagueUmpires'
     ])
-    const bySeason = await targetsOf(db, [
-      { scope_type: 'season', scope_id: seasonId }
+    const byDivision = await targetsOf(db, [
+      { scope_type: 'division', scope_id: divisionId }
     ])
     expect(
-      bySeason.scopes.map(s => `${s.kind} ${s.scopeId}`).sort()
+      byDivision.scopes.map(s => `${s.kind} ${s.scopeId}`).sort()
     ).deep.equals([
-      `leagueUmpires ${leagueId}`,
-      `seasonAllStaff ${seasonId}`,
-      `seasonAnnouncements ${seasonId}`,
-      `seasonStaff ${seasonId}`
+      `divisionAllStaff ${divisionId}`,
+      `divisionAnnouncements ${divisionId}`,
+      `divisionStaff ${divisionId}`,
+      `leagueUmpires ${leagueId}`
     ])
     const byUser = await targetsOf(db, [
       { scope_type: 'user', scope_id: String(fixture.id('G1')) },
@@ -532,13 +532,13 @@ describe('the chat reconciler (U5)', function () {
     expect(await chainsVerify(db)).equals(true)
   })
 
-  it('closes a DM on the next run when a coach role or the season goes', async function () {
+  it('closes a DM on the next run when a coach role or the division goes', async function () {
     const p = fixture.id('P')
     const hc = fixture.id('Hc')
-    // E, 16, plays for Eagles in P's season: a peer while they share it.
+    // E, 16, plays for Eagles in P's division: a peer while they share it.
     const e = fixture.id('E')
     const coachDm = await createDm(db, hc, [p], fixture.now)
-    const seasonDm = await createDm(db, e, [p], fixture.now)
+    const divisionDm = await createDm(db, e, [p], fixture.now)
     await db
       .deleteFrom('scope_roles')
       .where('user_id', '=', hc)
@@ -559,19 +559,19 @@ describe('the chat reconciler (U5)', function () {
       who: 'P',
       reason: 'pairRule'
     })
-    expect(await closed(seasonDm.conversationId)).equals(false)
+    expect(await closed(divisionDm.conversationId)).equals(false)
 
     await db
-      .deleteFrom('season_teams')
+      .deleteFrom('division_teams')
       .where('team_id', '=', fixture.seed.teams.hawks)
       .execute()
     await fixture.drain()
-    expect(await closed(seasonDm.conversationId)).equals(true)
+    expect(await closed(divisionDm.conversationId)).equals(true)
     // Put things back for the cases below.
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: fixture.seed.seasonId,
+        division_id: fixture.seed.divisionId,
         team_id: fixture.seed.teams.hawks
       })
       .execute()
@@ -787,7 +787,7 @@ describe('the chat reconciler (U5)', function () {
 
     /**
      * Team staff of the Hawks, with a leave owed that Postgres always refuses to
-     * write, and someone else in the season's announcements who should go too.
+     * write, and someone else in the division's announcements who should go too.
      */
     async function breakConversation(): Promise<{
       broken: string
@@ -832,7 +832,7 @@ describe('the chat reconciler (U5)', function () {
       const broken = (await conversation('teamStaff', fixture.seed.teams.hawks))
         .id
       const healthy = (
-        await conversation('seasonAnnouncements', fixture.seed.seasonId)
+        await conversation('divisionAnnouncements', fixture.seed.divisionId)
       ).id
       expect(await members(broken)).includes(fixture.keyOf(staying))
       expect(await members(healthy)).includes(fixture.keyOf(going))
@@ -1078,8 +1078,8 @@ describe('the chat reconciler (U5)', function () {
         (await db.selectFrom('chat_dirty').selectAll().execute()).length
       ).greaterThan(0)
       const announcements = await conversation(
-        'seasonAnnouncements',
-        fixture.seed.seasonId
+        'divisionAnnouncements',
+        fixture.seed.divisionId
       )
       expect(await members(announcements.id)).not.includes('J9')
       starving = false
@@ -1126,8 +1126,8 @@ describe('the chat reconciler (U5)', function () {
     try {
       await reconciler.listening
       const before = await conversation(
-        'seasonAnnouncements',
-        fixture.seed.seasonId
+        'divisionAnnouncements',
+        fixture.seed.divisionId
       )
       expect(await members(before.id)).not.includes('J10')
       await db
@@ -1184,8 +1184,8 @@ describe('the chat reconciler (U5)', function () {
     try {
       await reconciler.listening
       const announcements = await conversation(
-        'seasonAnnouncements',
-        fixture.seed.seasonId
+        'divisionAnnouncements',
+        fixture.seed.divisionId
       )
       expect(await members(announcements.id)).includes('J6')
 
@@ -1271,7 +1271,7 @@ describe('the chat reconciler over data from before 051 (U5)', function () {
     const at = migrations.findIndex(migration => migration.name === '052chat')
     const seed = {
       leagueId: 'lea_legacy',
-      seasonId: 'sea_legacy',
+      divisionId: 'sea_legacy',
       teams: { hawks: 'tem_legacy' }
     }
     await (async () => {
@@ -1315,15 +1315,15 @@ describe('the chat reconciler over data from before 051 (U5)', function () {
         .select(['kind'])
         .where('scope_id', 'in', [
           seed.teams.hawks,
-          seed.seasonId,
+          seed.divisionId,
           seed.leagueId
         ])
         .execute()
       expect(rows.map(row => row.kind).sort()).deep.equals([
+        'divisionAllStaff',
+        'divisionAnnouncements',
+        'divisionStaff',
         'leagueOrg',
-        'seasonAllStaff',
-        'seasonAnnouncements',
-        'seasonStaff',
         'teamFans',
         'teamMembers',
         'teamStaff'

@@ -11,9 +11,16 @@ import type { ChatKindName } from './api'
  */
 export const CHAT_KINDS_HEADER = 'x-teamstation-chat-kinds'
 
-/** The kinds added since the first eight, each named by the clients that read it. */
+/**
+ * The kinds added since the first eight, each named by the clients that read
+ * it. The division kinds are here because 1.x builds knew them by other
+ * names, so no build before 2.0 reads them.
+ */
 export const NEWER_CHAT_KINDS: readonly string[] = [
-  'leagueUmpires'
+  'leagueUmpires',
+  'divisionStaff',
+  'divisionAllStaff',
+  'divisionAnnouncements'
 ] satisfies readonly ChatKindName[]
 
 /** The newer kinds a client named in its header: those it reads. */

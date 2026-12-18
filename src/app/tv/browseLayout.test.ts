@@ -59,7 +59,7 @@ describe('TV browsing layout', () => {
         awayTeamName: 'Visitors',
         homeTeamExternal: false,
         awayTeamExternal: false,
-        seasonId: null,
+        divisionId: null,
         startAt: i < 5 ? '2026-10-01T15:00:00Z' : '2026-09-01T15:00:00Z',
         timezone: 'UTC',
         venue: null,

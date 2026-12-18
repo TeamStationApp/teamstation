@@ -171,7 +171,7 @@ function spanOf(
  *
  * A year either side of now is the sanity bound. Not tighter: a take sitting
  * on an iPad for a fortnight before anybody uploads it is ordinary, and so is
- * a season's archive going up months later.
+ * a division's archive going up months later.
  */
 export function recordingStart(
   text: string | undefined,

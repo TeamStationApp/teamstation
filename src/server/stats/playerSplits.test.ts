@@ -28,7 +28,7 @@ const line = (teamId: string, teamName: string): any => ({
   gameId: 'gam_1',
   teamId,
   teamName,
-  seasonName: 'Spring',
+  divisionName: 'Spring',
   startAt: new Date('2026-05-16T18:00:00Z'),
   pa: 4,
   ab: 4,

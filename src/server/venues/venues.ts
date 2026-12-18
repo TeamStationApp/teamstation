@@ -272,7 +272,7 @@ export async function venueDetail(
  * Each league's use of a venue it does not own, by the league's name: the
  * venue's live fields (`fieldIds`, in the venue's order) listed in its added
  * fields or its run's chosen fields, the two lists its setup takes a field
- * from besides the seasons' own choices.
+ * from besides the divisions' own choices.
  */
 export async function venueUses(
   db: Kysely<Database>,

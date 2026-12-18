@@ -1,6 +1,6 @@
 /**
  * The rows a player's total is split into on their stats tab: one per team
- * for a career, one per game once the page is narrowed to a season, a team or
+ * for a career, one per game once the page is narrowed to a division, a team or
  * a year.
  *
  * The server orders them and the page labels them, and both read this module,
@@ -29,8 +29,8 @@ export const asStatSplit = asObject({
   /** The team the lines were played for; null on lines with no team. */
   teamId: asNullable(asString),
   teamName: asNullable(asString),
-  /** The season of the row's latest game. */
-  seasonName: asNullable(asString),
+  /** The division of the row's latest game. */
+  divisionName: asNullable(asString),
   /** The game, on a game row; null on a team row. */
   gameId: asNullable(asString),
   /** The game's start; on a team row, its latest game's. ISO 8601. */
@@ -44,7 +44,7 @@ export type StatSplit = ReturnType<typeof asStatSplit>
 
 /**
  * What tells two rows with the same start apart: the side and the opponent,
- * then the team and its season. A game row's label is its date and these, and
+ * then the team and its division. A game row's label is its date and these, and
  * two rows with one start have one date, so this orders them as their labels
  * do.
  */
@@ -54,7 +54,7 @@ export function splitTieKey(split: StatSplit): string {
   return [
     `${side}${split.opponentName ?? ''}`,
     split.teamName ?? '',
-    split.seasonName ?? ''
+    split.divisionName ?? ''
   ].join('\u0000')
 }
 
@@ -77,8 +77,8 @@ export function compareSplits(a: StatSplit, b: StatSplit): number {
 /**
  * One label per row, for the column that does not scroll.
  *
- * A team row is the team's name, and its season as well when another row is a
- * team of the same name: a club that keeps its name from one season to the
+ * A team row is the team's name, and its division as well when another row is a
+ * team of the same name: a club that keeps its name from one division to the
  * next is two teams and two rows. A game row is its date and opponent, `vs` at
  * home and `@` away, the team as well when the rows are not all one team's,
  * and the year in the date when they are not all one year's. Rows that still
@@ -109,8 +109,8 @@ export function splitLabels(
       other =>
         other.teamId !== split.teamId && (other.teamName ?? 'No team') === name
     )
-    return shared && split.seasonName != null
-      ? `${name}${mark} · ${split.seasonName}`
+    return shared && split.divisionName != null
+      ? `${name}${mark} · ${split.divisionName}`
       : `${name}${mark}`
   }
   const gameLabel = (split: StatSplit, mark: string): string => {

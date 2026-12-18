@@ -48,7 +48,7 @@ const NO_MEDIA = {
 /**
  * The web maps' world: the owner's league has claimed Demo Park (its claim
  * approved), which has one field with a pin of its own, and the owner's
- * league season has an upcoming game at the park with its address and
+ * league division has an upcoming game at the park with its address and
  * coordinates, so the game's Info tab draws its map without geocoding. The
  * owner administers the league and both teams, so the field's pin drags.
  */
@@ -61,9 +61,9 @@ export async function runMapVenue(
   const actor = { userId: owner.userId, isAdmin: false, scopes: [] }
   let key = 0
   const group = async (
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> =>
     (
       await createGroup(
@@ -83,20 +83,23 @@ export async function runMapVenue(
       )
     ).id
   const league = await group('league', 'Demo Map League')
-  const season = await group('season', 'Demo Spring', {
+  const division = await group('division', 'Demo Spring', {
     kind: 'league',
     id: league
   })
-  const home = await group('team', 'Demo Owls', { kind: 'season', id: season })
+  const home = await group('team', 'Demo Owls', {
+    kind: 'division',
+    id: division
+  })
   const away = await group('team', 'Demo Hawks', {
-    kind: 'season',
-    id: season
+    kind: 'division',
+    id: division
   })
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [home, away].map(team => ({
-        season_id: season,
+        division_id: division,
         team_id: team,
         active: true
       }))
@@ -165,7 +168,7 @@ export async function runMapVenue(
       id: game,
       home_team_id: home,
       away_team_id: away,
-      season_id: season,
+      division_id: division,
       start_at: new Date('2027-04-10T14:00:00.000Z'),
       end_at: new Date('2027-04-10T16:00:00.000Z'),
       timezone: ZONE,
@@ -182,7 +185,7 @@ export async function runMapVenue(
     accounts: { owner },
     ids: {
       league,
-      season,
+      division,
       homeTeam: home,
       awayTeam: away,
       venue,

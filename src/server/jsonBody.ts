@@ -113,12 +113,12 @@ const LARGE_BODIES: ReadonlyArray<{
   },
   {
     method: 'POST',
-    path: /^\/api\/v1\/(leagues|seasons|teams)$/,
+    path: /^\/api\/v1\/(leagues|divisions|teams)$/,
     parser: pictureBody
   },
   {
     method: 'PUT',
-    path: /^\/api\/v1\/groups\/(league|season|team)\/[^/]+$/,
+    path: /^\/api\/v1\/groups\/(league|division|team)\/[^/]+$/,
     parser: pictureBody
   },
   // A venue's or field's photo.

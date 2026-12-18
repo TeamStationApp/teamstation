@@ -11,17 +11,17 @@ import { contains, readGroup } from './groupPages'
  * stores. Every tap and drag goes through maestro-d; the page is only read.
  */
 
-export const SEASON_SUBTITLE =
-  'Configures the playing time rules for this season.'
+export const DIVISION_SUBTITLE =
+  'Configures the playing time rules for this division.'
 export const TEAM_SUBTITLE = 'Configures the playing time rules for this team.'
 
-const DETAILS = { season: 'SEASON DETAILS', team: 'TEAM DETAILS' }
+const DETAILS = { division: 'DIVISION DETAILS', team: 'TEAM DETAILS' }
 
 /** A group's settings, with its Details card on screen. */
 export async function openSettings(
   ctx: HarnessContext,
   web: WebSession,
-  kind: 'season' | 'team',
+  kind: 'division' | 'team',
   id: string
 ): Promise<void> {
   await web.m.openLink({
@@ -37,7 +37,7 @@ export async function openSettings(
 /** How many checkpoints of each name a page has had, so each id is its own. */
 const steps = new WeakMap<WebSession, Map<string, number>>()
 
-/** `name`, numbered from its second use on the page: `season-settings-2`. */
+/** `name`, numbered from its second use on the page: `division-settings-2`. */
 function step(web: WebSession, name: string): string {
   const counts = steps.get(web) ?? new Map<string, number>()
   steps.set(web, counts)
@@ -98,7 +98,7 @@ export async function grayed(web: WebSession): Promise<string[]> {
 export async function save(
   ctx: HarnessContext,
   web: WebSession,
-  kind: 'season' | 'team'
+  kind: 'division' | 'team'
 ): Promise<void> {
   // A screen scrolled down can leave Save under the header or the tab bar:
   // bring it to the middle first.
@@ -123,18 +123,18 @@ export async function save(
 /** What a group's detail says of its rules, to its reader. */
 export interface RulesRead {
   playingTimeRules: PlayingTimeRules | null
-  seasonPlayingTimeRules: { rules: PlayingTimeRules } | null
+  divisionPlayingTimeRules: { rules: PlayingTimeRules } | null
 }
 
 /** A group's rules, as the API stores them, read as the signed-in reader. */
 export async function readRules(
   web: WebSession,
-  kind: 'season' | 'team',
+  kind: 'division' | 'team',
   id: string
 ): Promise<RulesRead> {
   return await readGroup<RulesRead>(
     web,
-    `/${kind === 'season' ? 'seasons' : 'teams'}/${id}`
+    `/${kind === 'division' ? 'divisions' : 'teams'}/${id}`
   )
 }
 

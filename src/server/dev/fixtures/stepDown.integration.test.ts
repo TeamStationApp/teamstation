@@ -65,7 +65,7 @@ describe('step-down world', function () {
   async function rolesOf(
     manifest: FixtureManifest,
     role: string,
-    level: 'league' | 'season' | 'team',
+    level: 'league' | 'division' | 'team',
     key: string
   ): Promise<string[]> {
     return (
@@ -92,16 +92,16 @@ describe('step-down world', function () {
       .executeTakeFirst()
   }
 
-  async function seasonMember(
+  async function divisionMember(
     manifest: FixtureManifest,
     role: string
   ): Promise<boolean> {
     return (
       (await the()
-        .selectFrom('season_members')
+        .selectFrom('division_members')
         .select('id')
         .where('user_id', '=', manifest.accounts[role].userId)
-        .where('season_id', '=', manifest.ids.seasonA)
+        .where('division_id', '=', manifest.ids.divisionA)
         .executeTakeFirst()) != null
     )
   }
@@ -140,10 +140,10 @@ describe('step-down world', function () {
       'songkeeper'
     ])
     expect(
-      await rolesOf(manifest, 'songkeeper', 'season', 'seasonA')
+      await rolesOf(manifest, 'songkeeper', 'division', 'divisionA')
     ).deep.equals(['videographer'])
     expect(
-      await rolesOf(manifest, 'scorekeeper', 'season', 'seasonA')
+      await rolesOf(manifest, 'scorekeeper', 'division', 'divisionA')
     ).deep.equals([])
     expect(
       await rolesOf(manifest, 'videographer', 'league', 'leagueA')
@@ -172,8 +172,8 @@ describe('step-down world', function () {
       team_id: ids.teamA
     })
     for (const role of ['scorekeeper', 'songkeeper', 'playerScorekeeper'])
-      expect(await seasonMember(manifest, role), role).equals(true)
-    expect(ids.seasonAName).equals(`Demo Regular ${nonce}`)
+      expect(await divisionMember(manifest, role), role).equals(true)
+    expect(ids.divisionAName).equals(`Demo Regular ${nonce}`)
   }
 
   function made(manifest: FixtureManifest): {

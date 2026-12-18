@@ -15,9 +15,9 @@ import {
 import { containing } from '../../../rigs/people/creationWebLogic'
 
 /**
- * The corners of who may decide a game or a season place for a team, on the
+ * The corners of who may decide a game or a division place for a team, on the
  * `group-corners` world (`src/server/dev/fixtures/leaguePair.ts`): Demo Hawks
- * sits under Demo League A's two seasons, and each scoped person
+ * sits under Demo League A's two divisions, and each scoped person
  * (`cornerLeagueAdmin`, `cornerRegularAdmin`, `cornerPlayoffAdmin`,
  * `cornerTeamAdmin`, `cornerHostAdmin`, `cornerEaglesAdmin`,
  * `cornerScorekeeper`) holds one role. Demo Tournament's host
@@ -65,11 +65,11 @@ async function sendGame(
   const day = ++c.sent
   const sent = await answer<{ id: string }>(
     await (options.as ?? c.host)('POST', '/game-requests', {
-      sender: { kind: 'season', id: ids.seasonB },
+      sender: { kind: 'division', id: ids.divisionB },
       game: {
         homeTeamId: options.home ?? ids.teamB,
         awayTeamId: options.away ?? ids.teamA,
-        seasonId: ids.seasonB,
+        divisionId: ids.divisionB,
         startAt: new Date(Date.UTC(2029, 6, day, 19)).toISOString(),
         venue: 'Demo Corner Field',
         outsideTournament: null,
@@ -150,7 +150,7 @@ async function closeAll(pages: CreationPage[]): Promise<void> {
 /**
  * E6: league-only, regular-season-only, playoff-only and direct team
  * administrators each accept a raw guest game alone; nothing enrols the team
- * in the host season; a scorekeeper cannot decide.
+ * in the host division; a scorekeeper cannot decide.
  */
 async function inheritedAdminsAccept(ctx: HarnessContext): Promise<void> {
   const c = await cornersOf(ctx)
@@ -179,8 +179,8 @@ async function inheritedAdminsAccept(ctx: HarnessContext): Promise<void> {
             expect(
               await rows(
                 ctx,
-                'SELECT 1 FROM season_teams WHERE season_id = $1 AND team_id = $2',
-                [ids.seasonB, ids.teamA]
+                'SELECT 1 FROM division_teams WHERE division_id = $1 AND team_id = $2',
+                [ids.divisionB, ids.teamA]
               )
             ).length(0)
           }
@@ -223,7 +223,7 @@ async function inheritedAdminsAccept(ctx: HarnessContext): Promise<void> {
 
 /**
  * E19: entering and leaving the host's competition keeps every game and opens
- * no private part of another matchup; the exit ends the season membership
+ * no private part of another matchup; the exit ends the division membership
  * while Teams keeps the historical participant and Schedule its games; a raw
  * guest invitation still works after the exit.
  */
@@ -245,10 +245,10 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
     pages.push(host, direct)
     const join = await answer<{ id: string }>(
       await c.host('POST', '/relationship-requests', {
-        sender: { kind: 'season', id: ids.seasonB },
+        sender: { kind: 'division', id: ids.divisionB },
         kind: 'participation',
         teamId: ids.teamA,
-        seasonId: ids.seasonB,
+        divisionId: ids.divisionB,
         idempotencyKey: `corner-participation-${world.nonce}`
       }),
       201,
@@ -263,16 +263,16 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
     const rosterBefore = await roster()
     await decide(direct, join.id, 'Accepted')
     expect(await roster()).deep.equals(rosterBefore)
-    await host.go(`/groups/season/${ids.seasonB}`)
+    await host.go(`/groups/division/${ids.divisionB}`)
     await host.press('Teams', 'tab')
     await host.text(ids.teamAName)
-    // The host season and league opened to their spectators: nothing the
+    // The host division and league opened to their spectators: nothing the
     // app reads, and nothing in the API sets them, so the stack's own
     // database does, as the legacy check did.
     const control = controlOf(ctx)
     await control.sql(
-      "UPDATE seasons SET spectator_access = 'season' WHERE id = $1",
-      [ids.seasonB]
+      "UPDATE divisions SET spectator_access = 'division' WHERE id = $1",
+      [ids.divisionB]
     )
     await control.sql(
       "UPDATE leagues SET spectator_access = 'league' WHERE id = $1",
@@ -283,7 +283,7 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
       await c.host('POST', '/teams', {
         name: externalName,
         external: true,
-        custodian: { kind: 'season', id: ids.seasonB },
+        custodian: { kind: 'division', id: ids.divisionB },
         locality: LOCALITY,
         idempotencyKey: `corner-external-team-${world.nonce}`
       }),
@@ -302,8 +302,8 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
         'The other matchup, read by Demo Hawks'
       )
     ).deep.include({ nonMemberView: true, canScore: false })
-    await direct.go(`/groups/season/${ids.seasonB}`)
-    // The guest is on the season's schedule; its games are in 2029.
+    await direct.go(`/groups/division/${ids.divisionB}`)
+    // The guest is on the division's schedule; its games are in 2029.
     await direct.press('All', 'tab')
     await direct.text(externalName)
     await ctx.checkpoint(
@@ -317,7 +317,7 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
       (
         await teamAdmin(
           'DELETE',
-          `/seasons/${ids.seasonB}/memberships/${ids.teamA}`
+          `/divisions/${ids.divisionB}/memberships/${ids.teamA}`
         )
       ).status
     ).equals(200)
@@ -333,8 +333,8 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
           expect(
             await rows(
               ctx,
-              'SELECT team_id FROM season_teams WHERE season_id = $1 AND team_id = $2 AND active',
-              [ids.seasonB, ids.teamA]
+              'SELECT team_id FROM division_teams WHERE division_id = $1 AND team_id = $2 AND active',
+              [ids.divisionB, ids.teamA]
             )
           ).deep.equals([])
         }
@@ -363,7 +363,7 @@ async function competitionExit(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E18: a season's custody of an external team stands in for it without
+ * E18: a division's custody of an external team stands in for it without
  * enrolling it; promoting the team to a full one voids the placeholder
  * consent, and its new administrator accepts afresh; the published game stays.
  */
@@ -374,14 +374,14 @@ async function custodyPromotion(ctx: HarnessContext): Promise<void> {
     await c.host('POST', '/teams', {
       name: `Demo Corner External ${world.nonce}`,
       external: true,
-      custodian: { kind: 'season', id: ids.seasonB },
+      custodian: { kind: 'division', id: ids.divisionB },
       locality: LOCALITY,
       idempotencyKey: `corner-external-team-${world.nonce}`
     }),
     201,
     'Creating the external team'
   )
-  // The custodian season's own say publishes the external team's game at once.
+  // The custodian division's own say publishes the external team's game at once.
   const approvedExternal = await sendGame(c, { away: stub.id })
   const otherGame = await gameOf(ctx, approvedExternal)
   expect(otherGame).not.equals(null)
@@ -424,7 +424,7 @@ async function custodyPromotion(ctx: HarnessContext): Promise<void> {
             await rows(ctx, 'SELECT id FROM games WHERE id = $1', [otherGame])
           ).length(1)
           expect(
-            await rows(ctx, 'SELECT 1 FROM season_teams WHERE team_id = $1', [
+            await rows(ctx, 'SELECT 1 FROM division_teams WHERE team_id = $1', [
               stub.id
             ])
           ).length(0)
@@ -438,7 +438,7 @@ async function custodyPromotion(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E10: a season's game that needs two unrelated teams' consent is one shared
+ * E10: a division's game that needs two unrelated teams' consent is one shared
  * proposal; one team's decline closes it in the other team's own browser.
  */
 async function twoTeamDecline(ctx: HarnessContext): Promise<void> {
@@ -532,8 +532,8 @@ async function concurrentApproval(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E7: a regular-season game, a playoff game and an explicitly outside-season
- * game stand side by side on one team; the outside one keeps no season
+ * E7: a regular-season game, a playoff game and an explicitly outside-division
+ * game stand side by side on one team; the outside one keeps no division
  * though the team has two management parents.
  */
 async function coexistingGames(ctx: HarnessContext): Promise<void> {
@@ -544,8 +544,8 @@ async function coexistingGames(ctx: HarnessContext): Promise<void> {
     const direct = await openPage(ctx, 'cornerTeamAdmin', CLOCK)
     const externalAdmin = await openPage(ctx, 'standaloneAdmin', CLOCK)
     pages.push(direct, externalAdmin)
-    for (const [label, seasonId, role, day] of [
-      ['Regular fixture', ids.seasonA, 'cornerRegularAdmin', 20],
+    for (const [label, divisionId, role, day] of [
+      ['Regular fixture', ids.divisionA, 'cornerRegularAdmin', 20],
       ['Playoff fixture', ids.playoffs, 'cornerPlayoffAdmin', 21],
       ['Outside classic', null, 'cornerTeamAdmin', 22]
     ] as const) {
@@ -553,17 +553,17 @@ async function coexistingGames(ctx: HarnessContext): Promise<void> {
       const created = await answer<{ id: string }>(
         await sender('POST', '/game-requests', {
           sender:
-            seasonId == null
+            divisionId == null
               ? { kind: 'team', id: ids.teamA }
-              : { kind: 'season', id: seasonId },
+              : { kind: 'division', id: divisionId },
           game: {
             homeTeamId: ids.teamA,
             awayTeamId: ids.standaloneTeam,
-            seasonId,
+            divisionId,
             startAt: new Date(Date.UTC(2029, 6, day, 19)).toISOString(),
             venue: label,
             outsideTournament:
-              seasonId == null ? 'Demo off-platform classic' : null,
+              divisionId == null ? 'Demo off-platform classic' : null,
             status: 'scheduled'
           },
           idempotencyKey: `corner-combined-${world.nonce}-${day}`
@@ -574,10 +574,10 @@ async function coexistingGames(ctx: HarnessContext): Promise<void> {
       await decide(externalAdmin, created.id, 'Accepted')
       const [stored] = await rows(
         ctx,
-        'SELECT games.season_id FROM group_requests JOIN games ON games.id = group_requests.game_id WHERE group_requests.id = $1',
+        'SELECT games.division_id FROM group_requests JOIN games ON games.id = group_requests.game_id WHERE group_requests.id = $1',
         [created.id]
       )
-      expect(stored?.season_id ?? null).equals(seasonId)
+      expect(stored?.division_id ?? null).equals(divisionId)
     }
     await direct.go(`/teams/${ids.teamA}?tab=schedule`)
     await direct.present('[data-testid="scheduleGame"]')
@@ -586,7 +586,7 @@ async function coexistingGames(ctx: HarnessContext): Promise<void> {
     await direct.text('Playoff fixture')
     await direct.text('Outside classic')
     await ctx.checkpoint(
-      'team-season-and-external-games',
+      'team-division-and-external-games',
       {
         expect: [{ text: containing('Outside classic') }],
         readBack: async () => {
@@ -613,7 +613,7 @@ async function coexistingGames(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E21: a season-only proposer whose authority is taken loses the pending
+ * E21: a division-only proposer whose authority is taken loses the pending
  * details; the stale proposal cannot publish; a current host administrator's
  * fresh proposal publishes with the team's consent.
  */
@@ -631,7 +631,7 @@ async function revokedProposer(ctx: HarnessContext): Promise<void> {
     await answer(
       await site(
         'PUT',
-        `/manage/season/${ids.seasonB}/people/${world.accounts.cornerHostAdmin.userId}/roles`,
+        `/manage/division/${ids.divisionB}/people/${world.accounts.cornerHostAdmin.userId}/roles`,
         { admin: false, flags: [] }
       ),
       200,
@@ -713,10 +713,10 @@ async function directWithdraw(ctx: HarnessContext): Promise<void> {
   // Into the host competition and out again.
   const join = await answer<{ id: string }>(
     await c.host('POST', '/relationship-requests', {
-      sender: { kind: 'season', id: ids.seasonB },
+      sender: { kind: 'division', id: ids.divisionB },
       kind: 'participation',
       teamId: ids.teamA,
-      seasonId: ids.seasonB,
+      divisionId: ids.divisionB,
       idempotencyKey: `corner-participation-${world.nonce}`
     }),
     201,
@@ -725,12 +725,12 @@ async function directWithdraw(ctx: HarnessContext): Promise<void> {
   await answer(
     await teamAdmin('POST', `/relationship-requests/${join.id}/accept`, {}),
     200,
-    "Demo Hawks' acceptance of the season"
+    "Demo Hawks' acceptance of the division"
   )
   await answer(
     await teamAdmin(
       'DELETE',
-      `/seasons/${ids.seasonB}/memberships/${ids.teamA}`
+      `/divisions/${ids.divisionB}/memberships/${ids.teamA}`
     ),
     200,
     'Leaving Demo Tournament'
@@ -786,7 +786,7 @@ async function directWithdraw(ctx: HarnessContext): Promise<void> {
       },
       direct.m
     )
-    await replacementHost.go(`/groups/season/${ids.seasonB}`)
+    await replacementHost.go(`/groups/division/${ids.divisionB}`)
     await replacementHost.press('Schedule', 'tab')
     await replacementHost.press('All', 'tab')
     await replacementHost.present(
@@ -807,7 +807,7 @@ async function directWithdraw(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'people/groups/authority-corners',
   title:
-    'Inherited, direct, custodial and revoked authority each decide games and season places as they may',
+    'Inherited, direct, custodial and revoked authority each decide games and division places as they may',
   kind: 'e2e',
   covers: [
     'src/server/routes/gameApprovals.ts',

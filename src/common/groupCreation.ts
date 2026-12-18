@@ -2,7 +2,7 @@ import { type AccountPicture, asAccountName } from './accountSettings'
 import { asLocality, type Locality } from './locality'
 import { asCatalogId } from './pictureCatalog'
 
-export type GroupKind = 'league' | 'season' | 'team'
+export type GroupKind = 'league' | 'division' | 'team'
 export interface GroupRef {
   kind: GroupKind
   id: string
@@ -30,8 +30,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value)
 }
 export function asGroupKind(value: unknown): GroupKind {
-  if (value !== 'league' && value !== 'season' && value !== 'team')
-    throw new TypeError('Choose league, season or team')
+  if (value !== 'league' && value !== 'division' && value !== 'team')
+    throw new TypeError('Choose league, division or team')
   return value
 }
 export function asGroupRef(value: unknown): GroupRef {
@@ -77,11 +77,11 @@ export function asCreateGroup(raw: unknown): CreateGroup {
   const result: CreateGroup = { kind, name, idempotencyKey: raw.idempotencyKey }
   // A placeholder team may be named before anybody knows where it plays.
   if (
-    kind !== 'season' &&
+    kind !== 'division' &&
     !(kind === 'team' && raw.external === true && raw.locality == null)
   )
     result.locality = asLocality(raw.locality)
-  if (kind === 'season') {
+  if (kind === 'division') {
     result.startsOn = asCalendarDate(raw.startsOn)
     result.endsOn = asCalendarDate(raw.endsOn)
     if (result.endsOn < result.startsOn)
@@ -99,7 +99,7 @@ export function asCreateGroup(raw: unknown): CreateGroup {
     result.parent = asGroupRef(raw.parent)
     if (
       kind === 'league' ||
-      (kind === 'season' && result.parent.kind !== 'league') ||
+      (kind === 'division' && result.parent.kind !== 'league') ||
       result.parent.kind === 'team'
     )
       throw new TypeError('That kind of parent is not supported')

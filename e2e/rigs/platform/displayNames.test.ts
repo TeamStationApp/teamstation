@@ -41,7 +41,7 @@ function fakeWeb(html: string): WebSession {
 /** Rows as the app draws them: the name in a box of its own beside the tile. */
 const LIST =
   '<div data-top="0" data-height="200">' +
-  // A season drawing its league's picture, as React Native Web does: a
+  // A division drawing its league's picture, as React Native Web does: a
   // background and an image.
   '<div data-top="0" data-height="40">' +
   `<div><div style="background-image: url(&quot;${PICTURE}&quot;)"></div>` +

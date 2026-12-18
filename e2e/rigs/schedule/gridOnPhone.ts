@@ -1,7 +1,7 @@
-import { type Node, nodesOf } from './seasonStages'
+import { type Node, nodesOf } from './divisionStages'
 
 /**
- * Moving the season grid on an iPhone, where its later columns start past
+ * Moving the division grid on an iPhone, where its later columns start past
  * the card's right edge: the page scrolled to the grid, and the grid slid
  * sideways until a cell is wholly in view. WebDriverAgent turns a slow drag
  * into a press and a quick one into a fling, so each drag is quick and
@@ -42,7 +42,7 @@ export function gridError(
   from: Node | undefined,
   to: Node | undefined
 ): { error: number; line: number } {
-  const grid = all.find(node => node.id === 'season-schedule-grid')?.bounds
+  const grid = all.find(node => node.id === 'division-schedule-grid')?.bounds
   const screen = all[0].bounds!
   const line = grid == null ? 0.5 : (grid.y + 18) / screen.height
   if (grid == null || from?.bounds == null || to?.bounds == null)
@@ -90,12 +90,12 @@ export async function steer(
 }
 
 /**
- * Scrolls the page to the season grid, then the grid sideways until the cell
+ * Scrolls the page to the division grid, then the grid sideways until the cell
  * with this id is wholly inside it.
  */
 export async function revealCell(m: GridDevice, id: string): Promise<void> {
   await m.scrollUntilVisible({
-    element: { id: 'season-schedule-grid' },
+    element: { id: 'division-schedule-grid' },
     centerElement: true,
     timeout: 20000
   })

@@ -25,7 +25,7 @@ const run = promisify(execFile)
  *
  *   2026-05-19/2026-05-19-16-43-46-1st.mov
  *
- * This walks the games of the named seasons in date order and, for each,
+ * This walks the games of the named divisions in date order and, for each,
  * imports whatever of the four the archive has and the library has not. Then,
  * once every camera on the take is in the library, it takes down the things
  * they replace: the composite, and — where the game has a primary output —
@@ -38,12 +38,12 @@ const run = promisify(execFile)
 
  * `--local` keeps the old behaviour for a machine with no server to hand.
  *
- * Games are walked in the audit's own order — season by season, and by date
- * within a season — so a run that is interrupted has finished whole seasons
+ * Games are walked in the audit's own order — division by division, and by date
+ * within a division — so a run that is interrupted has finished whole divisions
  * rather than a scattering of days.
  *
- *   npm run import-archive -- --seasons "<season>,<season>" --dry-run
- *   npm run import-archive -- --seasons "<season>,<season>"
+ *   npm run import-archive -- --divisions "<division>,<division>" --dry-run
+ *   npm run import-archive -- --divisions "<division>,<division>"
  *
  * **Taking down is hiding, not deleting.** A hidden video is on no page and in
  * no picker, which is what "no longer referenced" means to anybody looking at
@@ -128,7 +128,7 @@ interface Take {
 /**
  * Every take in the archive, by when it started.
  *
- * The 2025 season's earliest dates put a space between the date and the time
+ * The 2025 division's earliest dates put a space between the date and the time
  * where every later file has a dash — `2025-09-14 15-30-31.mov` — so the
  * separator is either. Those dates pre-date the rig and hold no camera angles
  * to find, but a take that is read is a take that can be reasoned about, and
@@ -272,13 +272,15 @@ async function main(): Promise<void> {
   const dryRun = argv.includes('--dry-run')
   const local = argv.includes('--local')
   const host = get('host') ?? 'user@example.com'
-  // Which seasons is the operator's to say, not the source's: a default
-  // would put a real league's season names in a public repository.
-  const seasonList = get('seasons') ?? ''
-  if (seasonList === '') {
-    throw new Error('--seasons needs a comma-separated list of season names')
+  // Which divisions is the operator's to say, not the source's: a default
+  // would put a real league's division names in a public repository.
+  const divisionList = get('divisions') ?? ''
+  if (divisionList === '') {
+    throw new Error(
+      '--divisions needs a comma-separated list of division names'
+    )
   }
-  const seasons = seasonList.split(',')
+  const divisions = divisionList.split(',')
   const databaseUrl = get('database') ?? serverConfig.databaseUrl
   if (!dryRun) takeTheLock()
   const db = makeDatabase(databaseUrl)
@@ -286,19 +288,19 @@ async function main(): Promise<void> {
   try {
     const games = await db
       .selectFrom('games')
-      .innerJoin('seasons', 'seasons.id', 'games.season_id')
+      .innerJoin('divisions', 'divisions.id', 'games.division_id')
       .leftJoin('teams as home', 'home.id', 'games.home_team_id')
       .leftJoin('teams as away', 'away.id', 'games.away_team_id')
       .select([
         'games.id as id',
         'games.start_at as startAt',
-        'seasons.name as season',
+        'divisions.name as division',
         'home.name as home',
         'away.name as away'
       ])
-      .where('seasons.name', 'in', seasons)
-      .orderBy('seasons.year')
-      .orderBy('seasons.name')
+      .where('divisions.name', 'in', divisions)
+      .orderBy('divisions.year')
+      .orderBy('divisions.name')
       .orderBy('games.start_at')
       .execute()
 

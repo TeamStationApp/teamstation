@@ -54,7 +54,7 @@ async function previewRow(
 }
 
 /**
- * For each placed practice that joins a published practice of its season,
+ * For each placed practice that joins a published practice of its division,
  * at the same field and start, the teams of the practices it joins. Those
  * published practices are the input's field holds that name their team.
  */
@@ -63,28 +63,28 @@ function joinedTeamIds(
   result: PracticeResult
 ): Record<string, string[]> {
   const published = new Map<string, string[]>()
-  for (const { seasonId, teamId, fieldId, start } of input.fieldBusy) {
-    if (seasonId === undefined || teamId === undefined) continue
-    const key = JSON.stringify([seasonId, fieldId, start])
+  for (const { divisionId, teamId, fieldId, start } of input.fieldBusy) {
+    if (divisionId === undefined || teamId === undefined) continue
+    const key = JSON.stringify([divisionId, fieldId, start])
     const teams = published.get(key)
     if (teams === undefined) published.set(key, [teamId])
     else if (!teams.includes(teamId)) teams.push(teamId)
   }
   const shares = new Map(
-    input.seasons.map(season => [season.id, season.settings.shareTeams])
+    input.divisions.map(division => [division.id, division.settings.shareTeams])
   )
   const joined: Record<string, string[]> = {}
   for (const practice of result.practices) {
     const teams = published
       .get(
         JSON.stringify([
-          practice.seasonId,
+          practice.divisionId,
           practice.fieldId,
           Date.parse(practice.startAt)
         ])
       )
       ?.filter(team => team !== practice.teamId)
-      .slice(0, shares.get(practice.seasonId) ?? 0)
+      .slice(0, shares.get(practice.divisionId) ?? 0)
     if (teams != null && teams.length > 0) joined[practice.key] = teams
   }
   return joined
@@ -153,12 +153,12 @@ function view(row: Row): PracticePreview {
     status: row.status,
     ...result,
     teamNames: snapshot.teamNames,
-    seasonNames: snapshot.seasonNames,
+    divisionNames: snapshot.divisionNames,
     fieldNames: Object.fromEntries(
       snapshot.input.fields.map(f => [f.id, f.name])
     ),
     timezones: Object.fromEntries(
-      snapshot.input.seasons.map(s => [s.id, s.timezone])
+      snapshot.input.divisions.map(s => [s.id, s.timezone])
     ),
     joinedTeamIds: joinedTeamIds(snapshot.input, result),
     bookedOver: bookedOver(snapshot, result)
@@ -177,7 +177,7 @@ export async function preparePracticePreview(
   db: Db,
   actor: Actor,
   leagueId: string,
-  seasonIds: string[],
+  divisionIds: string[],
   clock: Clock = realClock
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
@@ -186,7 +186,7 @@ export async function preparePracticePreview(
       trx,
       actor,
       leagueId,
-      seasonIds,
+      divisionIds,
       clock,
       'prepare'
     )
@@ -204,7 +204,7 @@ export async function preparePracticePreview(
         league_id: leagueId,
         created_by: actor.userId,
         created_at: clock.now(),
-        season_ids: seasonIds,
+        division_ids: divisionIds,
         // The server's own snapshot, with every team's real id: the preview
         // reads which teams a practice joins from it.
         input: JSON.stringify(snapshot),
@@ -237,17 +237,17 @@ export async function completePracticePreview(
     if (row.created_at.getTime() < clock.now().getTime() - day)
       throw conflict('Prepare the practices again')
     const { input } = row.input as PracticeSnapshot
-    const seasons = new Map(input.seasons.map(s => [s.id, s]))
+    const divisions = new Map(input.divisions.map(s => [s.id, s]))
     if (
       result.practices.some(
         p =>
-          seasons.get(p.seasonId)?.teamIds.includes(p.teamId) !== true ||
-          seasons.get(p.seasonId)?.settings.fieldIds.includes(p.fieldId) !==
+          divisions.get(p.divisionId)?.teamIds.includes(p.teamId) !== true ||
+          divisions.get(p.divisionId)?.settings.fieldIds.includes(p.fieldId) !==
             true
       ) ||
       result.shortfalls.some(
         line =>
-          seasons.get(line.seasonId)?.teamIds.includes(line.teamId) !== true
+          divisions.get(line.divisionId)?.teamIds.includes(line.teamId) !== true
       ) ||
       practiceConflicts(input, result.practices).length > 0
     )
@@ -343,7 +343,7 @@ export async function publishPracticePreview(
       trx,
       actor,
       row.league_id,
-      row.season_ids,
+      row.division_ids,
       clock
     )
     const stale = practiceConflicts(fresh.input, result.practices)
@@ -365,7 +365,7 @@ export async function publishPracticePreview(
       return {
         id: makeId('teamEvent'),
         team_id: p.teamId,
-        season_id: p.seasonId,
+        division_id: p.divisionId,
         practice_preview_id: id,
         field_id: p.fieldId,
         event_type: 'practice' as const,
@@ -399,7 +399,7 @@ export async function publishPracticePreview(
     )
     await markSchedulesChanged(
       trx,
-      values.map(p => p.season_id),
+      values.map(p => p.division_id),
       clock.now()
     )
     const published = await trx

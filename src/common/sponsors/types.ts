@@ -159,13 +159,13 @@ export interface SponsoredRow {
 }
 
 /**
- * Whose Schedule the rows are for: a team's, a season's, or the signed-in
- * person's own combined Schedule. `public` reads a team or season as a
+ * Whose Schedule the rows are for: a team's, a division's, or the signed-in
+ * person's own combined Schedule. `public` reads a team or division as a
  * visitor does.
  */
 export type SponsorRowsQuery =
   | { team: string; public?: boolean }
-  | { season: string; public?: boolean }
+  | { division: string; public?: boolean }
   | { scope: 'me' }
 
 /** A file the administrator dropped or chose, held as an object URL. */

@@ -13,10 +13,10 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../migrate/testDatabase'
-import { SEASON_TIMEZONE } from '../../test/autoSchedulerFixture'
+import { DIVISION_TIMEZONE } from '../../test/autoSchedulerFixture'
 import { type Database, makeDatabase } from '../db/database'
 import { type FixtureManifest, makeNonce } from '../dev/fixtures/accounts'
-import { runAutoSchedulerSeason } from '../dev/fixtures/autoSchedulerSeason'
+import { runAutoSchedulerDivision } from '../dev/fixtures/autoSchedulerDivision'
 import {
   practiceCalendar,
   practiceStartsOn
@@ -33,7 +33,7 @@ const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_shared_practices_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-describe('practices shared by the teams of a season', function () {
+describe('practices shared by the teams of a division', function () {
   this.timeout(120_000)
   let adminPool: Pool | undefined
   let db: Kysely<Database> | undefined
@@ -62,7 +62,7 @@ describe('practices shared by the teams of a season', function () {
       .values({ key: 'creation.hierarchyReady', value: true })
       .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
       .execute()
-    world = await runAutoSchedulerSeason({
+    world = await runAutoSchedulerDivision({
       db,
       mailbox: MAILBOX,
       nonce: makeNonce()
@@ -79,7 +79,7 @@ describe('practices shared by the teams of a season', function () {
 
   it('places three teams in one slot, sends each the other two, and puts a team back beside them after its practice is deleted', async () => {
     const { ids } = world
-    const season = ids.practicePlayoffs
+    const division = ids.practicePlayoffs
     const field = ids.practiceNorth
     const actor = {
       userId: world.accounts.practiceAdmin.userId,
@@ -88,9 +88,9 @@ describe('practices shared by the teams of a season', function () {
     }
     const on = practiceCalendar(practiceStartsOn(new Date()))
     // Three Monday slots, 4:00 to 5:30 PM, on one field, each held by up to
-    // three of the season's teams.
+    // three of the division's teams.
     await the()
-      .updateTable('season_practice_settings')
+      .updateTable('division_practice_settings')
       .set({
         field_ids: [field],
         blocks: JSON.stringify([
@@ -105,7 +105,7 @@ describe('practices shared by the teams of a season', function () {
         blackouts: [],
         share_teams: 2
       })
-      .where('season_id', '=', season)
+      .where('division_id', '=', division)
       .execute()
     const teams = [
       ids.practiceTeamHawks,
@@ -127,7 +127,7 @@ describe('practices shared by the teams of a season', function () {
         .map(other => names.get(other)!)
         .sort((a, b) => a.localeCompare(b))
         .join(', ')
-    /** Builds the season as the device does, and publishes its preview. */
+    /** Builds the division as the device does, and publishes its preview. */
     const build = async (): Promise<{
       result: PracticeResult
       joined: Record<string, string[]>
@@ -136,7 +136,7 @@ describe('practices shared by the teams of a season', function () {
         the(),
         actor,
         ids.practiceLeague,
-        [season]
+        [division]
       )
       const result = buildPractices(preview.input)
       const completed = await completePracticePreview(
@@ -162,7 +162,7 @@ describe('practices shared by the teams of a season', function () {
         .deleteFrom('notification_events')
         .where('source_type', '=', 'schedulePublished')
         .execute()
-      await sendSchedules(the(), actor, ids.practiceLeague, [season])
+      await sendSchedules(the(), actor, ids.practiceLeague, [division])
       const rows = await the()
         .selectFrom('notification_events')
         .select([
@@ -177,7 +177,7 @@ describe('practices shared by the teams of a season', function () {
       const events = await the()
         .selectFrom('team_events')
         .select(['team_id', 'field_id', 'start_at'])
-        .where('season_id', '=', season)
+        .where('division_id', '=', division)
         .where('event_type', '=', 'practice')
         .where('status', '=', 'scheduled')
         .orderBy('start_at')
@@ -214,7 +214,7 @@ describe('practices shared by the teams of a season', function () {
     await the()
       .deleteFrom('team_events')
       .where('team_id', '=', kestrels)
-      .where('season_id', '=', season)
+      .where('division_id', '=', division)
       .where('start_at', '=', new Date(week))
       .execute()
     const again = await build()
@@ -236,7 +236,7 @@ describe('practices shared by the teams of a season', function () {
   it('places a practice over another league’s game, an owner’s with nothing to say of it and another league’s naming it, and publishes both', async () => {
     const { ids } = world
     const db = the()
-    const season = ids.practiceSeason
+    const division = ids.practiceDivision
     const field = ids.practiceSouth
     const actor = {
       userId: world.accounts.practiceAdmin.userId,
@@ -252,9 +252,9 @@ describe('practices shared by the teams of a season', function () {
         .values({ id, name: `Demo Neighbour ${id.slice(-1)}` })
         .execute()
       await db
-        .insertInto('season_teams')
+        .insertInto('division_teams')
         .values({
-          season_id: ids.practiceNeighbourSeason,
+          division_id: ids.practiceNeighbourDivision,
           team_id: id,
           active: true
         })
@@ -283,7 +283,7 @@ describe('practices shared by the teams of a season', function () {
       const start = wallInstant(
         addDays(on(monday), 1),
         '16:00',
-        SEASON_TIMEZONE
+        DIVISION_TIMEZONE
       )
       await db
         .insertInto('games')
@@ -291,17 +291,17 @@ describe('practices shared by the teams of a season', function () {
           id: gameId,
           home_team_id: neighbours[0],
           away_team_id: neighbours[1],
-          season_id: ids.practiceNeighbourSeason,
+          division_id: ids.practiceNeighbourDivision,
           start_at: new Date(start),
           end_at: new Date(start + 90 * 60000),
-          timezone: SEASON_TIMEZONE,
+          timezone: DIVISION_TIMEZONE,
           status: 'scheduled',
           field_id: field,
           field_size: '50/70'
         })
         .execute()
       await db
-        .updateTable('season_practice_settings')
+        .updateTable('division_practice_settings')
         .set({
           field_ids: [field],
           blocks: JSON.stringify([
@@ -315,13 +315,13 @@ describe('practices shared by the teams of a season', function () {
           ]),
           blackouts: []
         })
-        .where('season_id', '=', season)
+        .where('division_id', '=', division)
         .execute()
       const preview = await preparePracticePreview(
         db,
         actor,
         ids.practiceLeague,
-        [season]
+        [division]
       )
       const result = buildPractices(preview.input)
       const completed = await completePracticePreview(

@@ -4,14 +4,14 @@ import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import type {
+  ScheduleSettings,
+  ScheduleSetup
+} from '../../common/divisionScheduling'
+import type {
   ClearCounts,
   ClearReview,
   ClearSelection
 } from '../../common/scheduleClearing'
-import type {
-  ScheduleSettings,
-  ScheduleSetup
-} from '../../common/seasonScheduling'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { find, mount, press, text, unmount } from '../../test/gameFormDom'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
@@ -31,10 +31,10 @@ const SETTINGS: ScheduleSettings = {
 }
 const SETUP: ScheduleSetup = {
   leagueId: 'lea_a',
-  seasonIds: ['sea_a'],
+  divisionIds: ['sea_a'],
   fieldIds: ['fld_one'],
   addedFieldIds: [],
-  seasons: [
+  divisions: [
     {
       id: 'sea_a',
       name: 'Demo Regular',
@@ -95,8 +95,8 @@ describe('the sheet that clears games and practices', function () {
 
   it('swaps its content for the calendar, in the one dialog it keeps', async function () {
     const { asked, cleared } = await open()
-    const season = formatDateRange('2027-03-01', '2027-07-31')
-    expect(row().textContent).includes('Dates').and.includes(season)
+    const division = formatDateRange('2027-03-01', '2027-07-31')
+    expect(row().textContent).includes('Dates').and.includes(division)
     expect(dialogs()).equals(1)
     // The dialog stays mounted through each swap, so no modal is dismissed
     // while another is presented.
@@ -108,12 +108,12 @@ describe('the sheet that clears games and practices', function () {
     expect(dialog()).equals(kept)
     // It opens on the range it is given; Cancel goes back with it unchanged.
     expect(find('2027-03-01')).not.equals(undefined)
-    expect(text()).includes(season)
+    expect(text()).includes(division)
     await press('Cancel')
     expect(sheet()).not.equals(null)
     expect(dialogs()).equals(1)
     expect(dialog()).equals(kept)
-    expect(row().textContent).includes(season)
+    expect(row().textContent).includes(division)
 
     await press(DATES)
     await press('2027-03-02')
@@ -128,7 +128,7 @@ describe('the sheet that clears games and practices', function () {
     await press('Review clearing')
     expect(asked).deep.equals([
       {
-        seasonIds: ['sea_a'],
+        divisionIds: ['sea_a'],
         from: '2027-03-02',
         until: '2027-03-05',
         games: true,

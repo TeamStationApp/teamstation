@@ -11,20 +11,20 @@ import {
 import { runChatLeague } from './chatLeague'
 
 /** The two people the native chat scenarios add to the chat league. */
-const ADDED: Record<'songkeeper' | 'seasonAdmin', Person> = {
+const ADDED: Record<'songkeeper' | 'divisionAdmin', Person> = {
   // Hs: Hawks' songkeeper, an adult the coach shares the Members chat with.
   songkeeper: { first: 'Odell', last: 'Brackwater' },
-  // S: the season's administrator, who posts its announcements.
-  seasonAdmin: { first: 'Sabine', last: 'Thorncastle' }
+  // S: the division's administrator, who posts its announcements.
+  divisionAdmin: { first: 'Sabine', last: 'Thorncastle' }
 }
 
 /**
- * The chat league (`chat-league`) with Hawks' songkeeper and the season's
+ * The chat league (`chat-league`) with Hawks' songkeeper and the division's
  * administrator added, every scope chat brought to its roster again: the
  * people the native chat scenarios name by the legacy chat seed's keys, Hc
  * (the coach, whose phone is under test), Ha, Hs and A (adults the coach
  * may message), P (a player of fifteen), L (the league's administrator) and
- * S (the season's). Nothing is encrypted: each scenario's chat engines and
+ * S (the division's). Nothing is encrypted: each scenario's chat engines and
  * the phone make every message themselves.
  */
 export async function runNativeChat(
@@ -66,9 +66,9 @@ export async function runNativeChat(
       },
       {
         id: makeId('scopeRole'),
-        user_id: added.seasonAdmin.userId,
-        scope_type: 'season',
-        scope_id: league.ids.season,
+        user_id: added.divisionAdmin.userId,
+        scope_type: 'division',
+        scope_id: league.ids.division,
         role: 'admin'
       }
     ])
@@ -77,18 +77,18 @@ export async function runNativeChat(
     ...kindsOf('team').map(
       kind => [kind, league.ids.hawks] as [ScopeKind, string]
     ),
-    ...kindsOf('season').map(
-      kind => [kind, league.ids.season] as [ScopeKind, string]
+    ...kindsOf('division').map(
+      kind => [kind, league.ids.division] as [ScopeKind, string]
     )
   ]
   const ids: Record<string, string> = { ...league.ids }
   for (const [kind, scopeId] of scopes) {
     const { conversationId } = await reconcileScope(db, kind, scopeId)
-    if (kind === 'seasonAnnouncements')
-      ids.seasonAnnouncements = conversationId ?? ''
+    if (kind === 'divisionAnnouncements')
+      ids.divisionAnnouncements = conversationId ?? ''
   }
-  if (ids.seasonAnnouncements === '')
-    throw new Error('The season has no announcements chat')
+  if (ids.divisionAnnouncements === '')
+    throw new Error('The division has no announcements chat')
   const accounts: Record<string, FixtureAccount> = {
     Hc: league.accounts.hawksCoach,
     Ha: league.accounts.hawksAdmin,
@@ -96,7 +96,7 @@ export async function runNativeChat(
     P: league.accounts.player,
     L: league.accounts.leagueAdmin,
     Hs: added.songkeeper,
-    S: added.seasonAdmin
+    S: added.divisionAdmin
   }
   return {
     world,

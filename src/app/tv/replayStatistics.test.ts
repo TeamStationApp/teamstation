@@ -30,7 +30,7 @@ const game = asGameDetail({
   awayLogoUrl: null,
   homeLogoUrl: null,
   nonMemberView: false,
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   homeScore: null,

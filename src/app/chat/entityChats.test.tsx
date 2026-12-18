@@ -58,9 +58,9 @@ describe('entity chat scoped rows', () => {
     for (const [kind, type, label] of [
       ['leagueOrg', 'league', 'Org'],
       ['leagueUmpires', 'league', 'Umpires'],
-      ['seasonStaff', 'season', 'Staff'],
-      ['seasonAllStaff', 'season', 'All Staff'],
-      ['seasonAnnouncements', 'season', 'Announcements'],
+      ['divisionStaff', 'division', 'Staff'],
+      ['divisionAllStaff', 'division', 'All Staff'],
+      ['divisionAnnouncements', 'division', 'Announcements'],
       ['teamStaff', 'team', 'Staff'],
       ['teamMembers', 'team', 'Members'],
       ['teamFans', 'team', 'Fans']
@@ -101,7 +101,7 @@ describe('entity chat scoped rows', () => {
         [
           item({ kind: 'dm', scope: null }),
           item({ scope: { type: 'team', id: 'other' } }),
-          item({ scope: { type: 'season', id: 'group_demo' } })
+          item({ scope: { type: 'division', id: 'group_demo' } })
         ],
         { kind: 'team', id: 'group_demo' }
       )

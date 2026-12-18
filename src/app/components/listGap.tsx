@@ -24,7 +24,7 @@ export function listGap(size: (theme: Theme) => number): ListGap {
 }
 
 /**
- * What a list's footer draws after its rows (an Add card, a season's
+ * What a list's footer draws after its rows (an Add card, a division's
  * actions), the list's own `gap` below what the list shows: its last row,
  * or with none its empty card, spinner or Retry. The footer reads as one
  * more item of the list.

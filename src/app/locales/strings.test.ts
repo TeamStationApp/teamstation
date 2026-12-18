@@ -33,8 +33,8 @@ describe('locales', function () {
       sprintf(enUs.umpire_sort_by_named, 'Date', enUs.umpire_sort_oldest)
     ).equals('Sort by Date, oldest to newest')
     expect(
-      sprintf(enUs.umpire_sort_then_named, 'Season', enUs.umpire_sort_a_z)
-    ).equals('Then by Season, A to Z')
+      sprintf(enUs.umpire_sort_then_named, 'Division', enUs.umpire_sort_a_z)
+    ).equals('Then by Division, A to Z')
     expect(enUs.umpire_sort_add_named).equals('Add a second sort')
     expect(enUs.umpire_sort_remove).equals('Remove sort')
     expect([
@@ -47,24 +47,24 @@ describe('locales', function () {
     )
   })
 
-  it('names the requirements screen’s season order controls', function () {
+  it('names the requirements screen’s division order controls', function () {
     expect([
-      enUs.umpire_season_priority_sort,
-      enUs.umpire_season_priority_cancel,
-      enUs.umpire_season_priority_save
+      enUs.umpire_division_priority_sort,
+      enUs.umpire_division_priority_cancel,
+      enUs.umpire_division_priority_save
     ]).deep.equals(['Sort', 'Cancel', 'Save'])
-    expect(enUs.umpire_season_priority_sort_named).equals('Sort seasons')
-    expect(enUs.umpire_season_priority_cancel_named).equals(
-      'Cancel sorting seasons'
+    expect(enUs.umpire_division_priority_sort_named).equals('Sort divisions')
+    expect(enUs.umpire_division_priority_cancel_named).equals(
+      'Cancel sorting divisions'
     )
-    expect(enUs.umpire_season_priority_save_named).equals(
-      'Save the season order'
+    expect(enUs.umpire_division_priority_save_named).equals(
+      'Save the division order'
     )
     expect(
-      sprintf(enUs.umpire_season_priority_drag_named, 'Fall Minors')
+      sprintf(enUs.umpire_division_priority_drag_named, 'Fall Minors')
     ).equals('Drag Fall Minors')
     expect(
-      sprintf(enUs.umpire_season_priority_move_named, 'Fall Minors')
+      sprintf(enUs.umpire_division_priority_move_named, 'Fall Minors')
     ).equals('Reorder Fall Minors')
   })
 
@@ -144,8 +144,8 @@ describe('locales', function () {
   })
 
   it('fills placeholders named by their place', function () {
-    expect(sprintf('%1$s %2$s', 'Season', 'coach')).equals('Season coach')
-    expect(sprintf('%2$s, %1$s', 'Season', 'coach')).equals('coach, Season')
+    expect(sprintf('%1$s %2$s', 'Division', 'coach')).equals('Division coach')
+    expect(sprintf('%2$s, %1$s', 'Division', 'coach')).equals('coach, Division')
     expect(sprintf('%3$s', 'one')).equals('')
   })
 

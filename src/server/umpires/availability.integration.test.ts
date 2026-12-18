@@ -472,9 +472,9 @@ describe('umpire availability', function () {
     // A league game starting then adds its own zone.
     const game = await f.h.db
       .selectFrom('games')
-      .innerJoin('seasons', 'seasons.id', 'games.season_id')
+      .innerJoin('divisions', 'divisions.id', 'games.division_id')
       .select(['games.id', 'games.start_at', 'games.end_at', 'games.timezone'])
-      .where('seasons.league_id', '=', f.leagueA)
+      .where('divisions.league_id', '=', f.leagueA)
       .executeTakeFirstOrThrow()
     const move = async (values: {
       start_at: Date
@@ -708,7 +708,7 @@ describe('umpire availability', function () {
       const base = {
         home_team_id: f.teamB,
         away_team_id: f.teamA,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         timezone: 'America/Los_Angeles',
         venue: 'Demo Field'
       }
@@ -739,7 +739,7 @@ describe('umpire availability', function () {
           {
             ...base,
             id: 'gam_elsewhere',
-            season_id: f.seasonB,
+            division_id: f.divisionB,
             home_team_id: f.teamB,
             away_team_id: f.teamB,
             start_at: new Date('2027-04-10T01:30:00Z'),
@@ -830,7 +830,7 @@ describe('umpire availability', function () {
 
     it('counts a guest appearance as playing, and not a game the umpire is unrostered from, as the schedule’s conflicts do', async function () {
       const base = {
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         timezone: 'America/Los_Angeles',
         venue: 'Demo Field',
         end_at: null

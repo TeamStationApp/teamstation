@@ -36,7 +36,7 @@ export interface ScheduleGameRow {
   side?: ScheduleSide
   /** ISO 8601 with `Z` or an offset, as sent. */
   startAt: string
-  seasonId?: string
+  divisionId?: string
   /** Undefined or null keeps a held game's venue. */
   venue?: string | null
   /** Undefined means `scheduled` on create and "keep" on update. */
@@ -46,19 +46,19 @@ export interface ScheduleGameRow {
   externalId?: ScheduleExternalId
   /**
    * Feet to this game's fence, whole, 1 to 600. Undefined leaves it to the
-   * season or league on create, and keeps a held game's.
+   * division or league on create, and keeps a held game's.
    */
   fenceDistanceFt?: number
 }
 
 export type ScheduleErrorCode =
-  'invalid' | 'notFound' | 'conflict' | 'noSeason' | 'forbidden'
+  'invalid' | 'notFound' | 'conflict' | 'noDivision' | 'forbidden'
 
 export const SCHEDULE_ERROR_CODES: ScheduleErrorCode[] = [
   'invalid',
   'notFound',
   'conflict',
-  'noSeason',
+  'noDivision',
   'forbidden'
 ]
 
@@ -170,11 +170,11 @@ export function asScheduleGameRow(raw: unknown): ScheduleGameRow {
     }
     row.side = raw.side
   }
-  if (raw.seasonId !== undefined) {
-    if (typeof raw.seasonId !== 'string' || raw.seasonId === '') {
-      fail('seasonId must be a non-empty string')
+  if (raw.divisionId !== undefined) {
+    if (typeof raw.divisionId !== 'string' || raw.divisionId === '') {
+      fail('divisionId must be a non-empty string')
     }
-    row.seasonId = raw.seasonId
+    row.divisionId = raw.divisionId
   }
   if (raw.venue !== undefined && raw.venue !== null) {
     if (typeof raw.venue !== 'string' || raw.venue.length > 200) {

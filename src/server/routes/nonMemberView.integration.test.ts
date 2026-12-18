@@ -10,7 +10,7 @@ import {
 
 /**
  * The non-member view: anybody signed in who holds no private access to a
- * team, following it or not, reads the team's names, schedule, season table
+ * team, following it or not, reads the team's names, schedule, division table
  * and each game's score, line score and highlights, and is answered
  * `membersOnly` for the figures, the box score and the video itself.
  *
@@ -62,14 +62,14 @@ describe('the non-member view', function () {
       })
       .where('id', '=', game)
       .execute()
-    // The Hawks compete in Demo Regular, so the season has a table, and Demo
+    // The Hawks compete in Demo Regular, so the division has a table, and Demo
     // Eagles, whom nobody here follows, compete in Demo Tournament. Demo
     // Playoffs has no team in it.
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: f.seasonA, team_id: f.teamA, joined_at: new Date() },
-        { season_id: f.seasonB, team_id: f.teamB, joined_at: new Date() }
+        { division_id: f.divisionA, team_id: f.teamA, joined_at: new Date() },
+        { division_id: f.divisionB, team_id: f.teamB, joined_at: new Date() }
       ])
       .execute()
     // A face on the roster, so a member sees a picture a non-member does not.
@@ -167,9 +167,9 @@ describe('the non-member view', function () {
         }
       })
 
-      it('shows the standings of a season with a team in it, and not of one without', async function () {
+      it('shows the standings of a division with a team in it, and not of one without', async function () {
         const { status, body } = await call(
-          `/seasons/${f.seasonA}/standings`,
+          `/divisions/${f.divisionA}/standings`,
           viewer()
         )
         expect(status).equals(200)
@@ -178,10 +178,10 @@ describe('the non-member view', function () {
         ).includes(f.teamA)
         // Every team's page is open to them, and shows where it stands.
         expect(
-          (await call(`/seasons/${f.seasonB}/standings`, viewer())).status
+          (await call(`/divisions/${f.divisionB}/standings`, viewer())).status
         ).equals(200)
         expect(
-          (await call(`/seasons/${f.playoffs}/standings`, viewer())).status
+          (await call(`/divisions/${f.playoffs}/standings`, viewer())).status
         ).equals(404)
       })
 
@@ -319,8 +319,11 @@ describe('the non-member view', function () {
         expect(body.nonMemberView).equals(true)
       })
 
-      it('still reads a season page as everybody does', async function () {
-        const { status, body } = await call(`/seasons/${f.seasonA}`, viewer())
+      it('still reads a division page as everybody does', async function () {
+        const { status, body } = await call(
+          `/divisions/${f.divisionA}`,
+          viewer()
+        )
         expect(status).equals(200)
         expect(body.nonMemberView).equals(false)
       })
@@ -357,7 +360,7 @@ describe('the non-member view', function () {
         `/teams/${f.teamA}/roster`,
         `/teams/${f.teamA}/games`,
         `/teams/${f.teamA}/stats`,
-        `/seasons/${f.seasonA}/standings`,
+        `/divisions/${f.divisionA}/standings`,
         `/games/${game}/box-score`,
         `/videos/${video}/playback`,
         `/videos/${video}/still?t=60`
@@ -411,26 +414,26 @@ describe('the non-member view', function () {
     })
   })
 
-  describe('for a member of the team\u2019s season or league', function () {
+  describe('for a member of the team\u2019s division or league', function () {
     // Babe Ruth's counterpart over League B, on nothing of League A's.
     const watcher = 102
 
     const join = async (
-      level: 'season' | 'league',
+      level: 'division' | 'league',
       id: string
     ): Promise<() => Promise<void>> => {
-      if (level === 'season') {
+      if (level === 'division') {
         await f.h.db
-          .insertInto('season_members')
+          .insertInto('division_members')
           .values({
             id: 'smb_watcher',
             user_id: userIdOfGumbo(watcher),
-            season_id: id
+            division_id: id
           })
           .execute()
         return async () => {
           await f.h.db
-            .deleteFrom('season_members')
+            .deleteFrom('division_members')
             .where('id', '=', 'smb_watcher')
             .execute()
         }
@@ -453,7 +456,7 @@ describe('the non-member view', function () {
 
     it('reads the team as a member does, never the non-member view', async function () {
       for (const [level, id] of [
-        ['season', f.seasonA],
+        ['division', f.divisionA],
         ['league', f.leagueA]
       ] as const) {
         const leave = await join(level, id)
@@ -483,8 +486,8 @@ describe('the non-member view', function () {
       }
     })
 
-    it('keeps the non-member view for a member of a season the team is not in', async function () {
-      const leave = await join('season', f.playoffs)
+    it('keeps the non-member view for a member of a division the team is not in', async function () {
+      const leave = await join('division', f.playoffs)
       try {
         const team = await call(`/teams/${f.teamA}`, watcher)
         expect(team.body.nonMemberView).equals(true)

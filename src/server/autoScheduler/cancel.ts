@@ -11,8 +11,8 @@ export interface TeamTally {
   scheduled: number
   awaiting: number
   removed: number
-  /** The seasons the team's changed games are in. */
-  seasonIds: Set<string>
+  /** The divisions the team's changed games are in. */
+  divisionIds: Set<string>
 }
 
 export type Tallies = Map<string, TeamTally>
@@ -20,14 +20,14 @@ export type Tallies = Map<string, TeamTally>
 export function tally(
   tallies: Tallies,
   teamId: string,
-  seasonId: string | null
+  divisionId: string | null
 ): TeamTally {
   let found = tallies.get(teamId)
   if (found == null) {
-    found = { scheduled: 0, awaiting: 0, removed: 0, seasonIds: new Set() }
+    found = { scheduled: 0, awaiting: 0, removed: 0, divisionIds: new Set() }
     tallies.set(teamId, found)
   }
-  if (seasonId != null) found.seasonIds.add(seasonId)
+  if (divisionId != null) found.divisionIds.add(divisionId)
   return found
 }
 
@@ -55,7 +55,13 @@ export async function cancelAsRescheduled(
     })
     .where('id', 'in', gameIds)
     .where('status', '=', 'scheduled')
-    .returning(['id', 'field_id', 'home_team_id', 'away_team_id', 'season_id'])
+    .returning([
+      'id',
+      'field_id',
+      'home_team_id',
+      'away_team_id',
+      'division_id'
+    ])
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
@@ -73,15 +79,15 @@ export async function cancelAsRescheduled(
       .where('status', '=', 'pending')
       .execute()
   for (const game of cancelled) {
-    tally(tallies, game.home_team_id, game.season_id).removed++
-    tally(tallies, game.away_team_id, game.season_id).removed++
-    // Cancelled, it leaves its teams' records and its season's schedule:
+    tally(tallies, game.home_team_id, game.division_id).removed++
+    tally(tallies, game.away_team_id, game.division_id).removed++
+    // Cancelled, it leaves its teams' records and its division's schedule:
     // `noteGameFigures`, of the row as the update left it.
     noteScopeChange(trx, { gameId: game.id })
     noteScopeChange(trx, { teamId: game.home_team_id })
     noteScopeChange(trx, { teamId: game.away_team_id })
-    if (game.season_id != null)
-      noteScopeChange(trx, { seasonId: game.season_id })
+    if (game.division_id != null)
+      noteScopeChange(trx, { divisionId: game.division_id })
   }
   await notifyGameChanges(
     trx,

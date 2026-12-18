@@ -109,7 +109,7 @@ describe('what an API key may call', function () {
       /^\w+ \/invites/,
       /^\w+ \/join\//,
       /^\w+ \/manage\//,
-      /^\w+ \/(teams|seasons|leagues)\/\{id\}\/people/,
+      /^\w+ \/(teams|divisions|leagues)\/\{id\}\/people/,
       /^\w+ \/venues/,
       /^\w+ \/locations?/,
       /^\w+ \/location-suggestions/,
@@ -149,7 +149,7 @@ describe('what an API key may call', function () {
     expect(keyNeeds('HEAD', '/me/account')).equals('account:read')
     expect(keyNeeds('PUT', '/me/account/name')).equals('account:write')
     expect(keyNeeds('GET', '/teams/tem_1/games')).equals('schedule:read')
-    expect(keyNeeds('GET', '/seasons/sea_1/games')).equals('schedule:read')
+    expect(keyNeeds('GET', '/divisions/sea_1/games')).equals('schedule:read')
     expect(keyNeeds('POST', '/teams/tem_1/games')).equals('schedule:write')
     expect(keyNeeds('PUT', '/schedule-previews/preview/result')).equals(
       'schedule:write'
@@ -175,8 +175,8 @@ describe('what an API key may call', function () {
     expect(keyNeeds('GET', '/leagues/lea_1/umpires/usr_1/commitments')).equals(
       'umpire:read'
     )
-    // So is the league's season order.
-    expect(keyNeeds('PUT', '/leagues/lea_1/umpire-season-priority')).equals(
+    // So is the league's division order.
+    expect(keyNeeds('PUT', '/leagues/lea_1/umpire-division-priority')).equals(
       'umpire:write'
     )
     // And an admin's own Umpire Management Notifications.

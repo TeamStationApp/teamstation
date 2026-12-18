@@ -45,7 +45,7 @@ type Db = Kysely<Database>
 type Teams = Record<Side, { id: string; name: string }>
 
 /**
- * What the Plays tab's scenarios read: a league, a season and two teams
+ * What the Plays tab's scenarios read: a league, a division and two teams
  * playing the replay fixture's game stored five ways, and three accounts —
  * `member` on the home team, `scorer` keeping its score, and `outsider`, on
  * neither team.
@@ -86,7 +86,7 @@ export async function runPlaysGame(
   finalStart.setUTCHours(12, 0, 0, 0)
   if (finalStart > start) finalStart.setUTCDate(finalStart.getUTCDate() - 1)
   const leagueId = makeId('league')
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   const teams: Teams = {
     away: { id: makeId('team'), name: REPLAY_TEAMS.away.name },
     home: { id: makeId('team'), name: REPLAY_TEAMS.home.name }
@@ -105,11 +105,11 @@ export async function runPlaysGame(
       .values({ id: leagueId, name: `Plays League ${nonce}` })
       .execute()
     await trx
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: seasonId,
+        id: divisionId,
         league_id: leagueId,
-        name: `Plays Season ${nonce}`,
+        name: `Plays Division ${nonce}`,
         year: start.getUTCFullYear(),
         starts_on: `${start.getUTCFullYear()}-01-01`,
         ends_on: `${start.getUTCFullYear()}-12-31`
@@ -118,8 +118,8 @@ export async function runPlaysGame(
     for (const team of [teams.away, teams.home]) {
       await trx.insertInto('teams').values(team).execute()
       await trx
-        .insertInto('season_teams')
-        .values({ season_id: seasonId, team_id: team.id })
+        .insertInto('division_teams')
+        .values({ division_id: divisionId, team_id: team.id })
         .execute()
     }
     const gumboIds = new Map<Player, number>()
@@ -164,7 +164,7 @@ export async function runPlaysGame(
           id,
           home_team_id: teams.home.id,
           away_team_id: teams.away.id,
-          season_id: seasonId,
+          division_id: divisionId,
           start_at: id === games.final ? finalStart : start,
           venue: 'Plays Field',
           status: 'scheduled' as const
@@ -249,7 +249,7 @@ export async function runPlaysGame(
     accounts: { member, scorer, outsider },
     ids: {
       league: leagueId,
-      season: seasonId,
+      division: divisionId,
       awayTeam: teams.away.id,
       homeTeam: teams.home.id,
       awayTeamName: teams.away.name,

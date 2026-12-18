@@ -35,11 +35,11 @@ const team = asTeamSummary({
 })
 const stats = asPlayerStats({
   userId: userIdOfGumbo(101),
-  filter: { seasonId: null, teamId: null, year: null },
+  filter: { divisionId: null, teamId: null, year: null },
   games: 2,
   batting: battingFixture,
   pitching: pitchingFixture,
-  options: { seasons: [], teams: [], years: [] }
+  options: { divisions: [], teams: [], years: [] }
 })
 function client(over: Record<string, unknown> = {}): TeamStationClient {
   return {
@@ -86,7 +86,7 @@ describe('expanded statistics screens', function () {
     const split = {
       teamId: team.id,
       teamName: team.name,
-      seasonName: null,
+      divisionName: null,
       gameId: null,
       startAt: null,
       opponentName: null,
@@ -130,7 +130,7 @@ describe('expanded statistics screens', function () {
               [
                 asGameSummary({
                   id: 'gam_demo_optional_standing',
-                  seasonId: 'sea_demo_guest',
+                  divisionId: 'sea_demo_guest',
                   startAt: '2027-04-01T19:00:00Z',
                   homeTeamId: team.id,
                   awayTeamId: 'tem_demo_opponent',

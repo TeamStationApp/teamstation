@@ -239,15 +239,15 @@ export async function deleteSponsorRow(
   })
 }
 
-/** Every team a season holds, whether or not it still plays in it. */
-export async function seasonTeamIds(
+/** Every team a division holds, whether or not it still plays in it. */
+export async function divisionTeamIds(
   db: Kysely<Database>,
-  seasonId: string
+  divisionId: string
 ): Promise<string[]> {
   const rows = await db
-    .selectFrom('season_teams')
+    .selectFrom('division_teams')
     .select('team_id')
-    .where('season_id', '=', seasonId)
+    .where('division_id', '=', divisionId)
     .execute()
   return rows.map(row => row.team_id)
 }
@@ -255,23 +255,23 @@ export async function seasonTeamIds(
 /**
  * The teams whose games a person's own Schedule reads, as `GET /events`
  * filters it with `visibleGamesWhere`: their teams, and every team of their
- * seasons. `null` for a site administrator, whose Schedule reads every game.
+ * divisions. `null` for a site administrator, whose Schedule reads every game.
  */
 export async function scheduleTeamIds(
   db: Kysely<Database>,
   scopes: VisibleScopes
 ): Promise<string[] | null> {
   if (scopes.isAdmin) return null
-  const seasonIds = [...scopes.seasonIds]
-  const seasons =
-    seasonIds.length === 0
+  const divisionIds = [...scopes.divisionIds]
+  const divisions =
+    divisionIds.length === 0
       ? []
       : await db
-          .selectFrom('season_teams')
+          .selectFrom('division_teams')
           .select('team_id')
-          .where('season_id', 'in', seasonIds)
+          .where('division_id', 'in', divisionIds)
           .execute()
-  return [...new Set([...scopes.teamIds, ...seasons.map(row => row.team_id)])]
+  return [...new Set([...scopes.teamIds, ...divisions.map(row => row.team_id)])]
 }
 
 /**

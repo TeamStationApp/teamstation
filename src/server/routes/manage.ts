@@ -42,19 +42,19 @@ import { inviteUrl } from './invites'
 /**
  * The page behind the gear: who can see this, and who may change it.
  *
- * One screen for a league, a season or a team, because an administrator's
+ * One screen for a league, a division or a team, because an administrator's
  * question is the same at all three heights — who are these people, how did
  * they get in, and how do I add or remove one. The answer is never a single
  * list: access arrives at three levels and one person often holds two of
  * them, so the table shows every grant rather than the strongest.
  *
  * What an administrator may change is exactly what they administer. A team's
- * manager can drop somebody from the team; the row still shows the season
+ * manager can drop somebody from the team; the row still shows the division
  * membership they cannot touch, rather than a button that appears to do
  * nothing.
  */
 
-const asScopeType = asLiteral('league', 'season', 'team')
+const asScopeType = asLiteral('league', 'division', 'team')
 
 const asPersonAddition = asObject({
   email: asOptional(asString),
@@ -156,7 +156,7 @@ export function manageRoutes(
           name,
           ...(league == null ? {} : { safesportLao: league.safesport_lao })
         },
-        // The columns the table draws, named, so a tick can say which season
+        // The columns the table draws, named, so a tick can say which division
         // or league it stands for rather than only that there is one.
         tree,
         people,
@@ -307,7 +307,7 @@ export function manageRoutes(
    * role flags, set together.
    *
    * Only ever at **this** level. A team's page sets team roles and nothing
-   * else; the season's page is where a season's are set, and they reach its
+   * else; the division's page is where a division's are set, and they reach its
    * teams from there. That is the same rule the rest of this file follows,
    * and it is what stops a team's manager quietly gaining the run of the
    * league by promoting themselves somewhere the page never showed.
@@ -431,7 +431,7 @@ export function manageRoutes(
   )
 
   /**
-   * How far the fence stands on this league's or season's fields, or `null`
+   * How far the fence stands on this league's or division's fields, or `null`
    * to leave it to the level above. A game of its own may still say
    * otherwise. A team plays on whatever field its games are at, so it has no
    * fence of its own.
@@ -450,7 +450,7 @@ export function manageRoutes(
       await mustAdminister(actor.userId, actor.isAdmin, scopeType, scopeId)
       const body = cleanBody(asFenceDistanceBody, req.body)
 
-      const table = scopeType === 'league' ? 'leagues' : 'seasons'
+      const table = scopeType === 'league' ? 'leagues' : 'divisions'
       const before = await db
         .selectFrom(table)
         .select(['fence_distance_ft'])

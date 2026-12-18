@@ -72,7 +72,7 @@ describe('republishing owned pictures', function () {
     h.objects.clear()
     await h.db.updateTable('teams').set({ logo_path: null }).execute()
     await h.db.updateTable('users').set({ avatar_path: null }).execute()
-    await h.db.deleteFrom('seasons').execute()
+    await h.db.deleteFrom('divisions').execute()
     await h.db
       .deleteFrom('system_settings')
       .where('key', 'like', 'pictures.%')
@@ -262,10 +262,10 @@ describe('republishing owned pictures', function () {
     for (const [n, prefix] of olds.entries()) {
       hold(prefix)
       await h.db
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values({
           id: `sea_pool${n}`,
-          name: `Pool Season ${n}`,
+          name: `Pool Division ${n}`,
           year: 2027,
           starts_on: '2027-03-01',
           ends_on: '2027-05-31',
@@ -296,7 +296,7 @@ describe('republishing owned pictures', function () {
     }
     expect(most).equals(2)
     const logos = await h.db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('logo_path')
       .where('id', 'like', 'sea_pool%')
       .execute()
@@ -382,10 +382,10 @@ describe('republishing owned pictures', function () {
       .where('id', '=', userIdOfGumbo(101))
       .execute()
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_republish',
-        name: 'Demo Season',
+        name: 'Demo Division',
         year: 2027,
         starts_on: '2027-03-01',
         ends_on: '2027-05-31',
@@ -403,7 +403,7 @@ describe('republishing owned pictures', function () {
     expect(
       (
         await h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('logo_path')
           .where('id', '=', 'sea_republish')
           .executeTakeFirstOrThrow()

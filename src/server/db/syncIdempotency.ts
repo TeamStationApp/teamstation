@@ -28,7 +28,7 @@ import type { Database } from './database'
  * the phone until it is sent again. A 401 keeps the phone's file and its
  * queue, which drains when the same person signs in again, and that can be
  * after their 30-day session ran out, in the gap between two parts of a
- * season. Ninety days covers a season's breaks. The cost is small: a live
+ * division. Ninety days covers a division's breaks. The cost is small: a live
  * post's key keeps a status and two digests, a roster create's one entry, a
  * lineup save's two lineups. A write first sent more than ninety days
  * before it is sent again is taken as new: a second player or play. That

@@ -133,8 +133,8 @@ describe('node administration: the people directory', function () {
         {
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(107),
-          scope_type: 'season',
-          scope_id: f.standaloneSeason,
+          scope_type: 'division',
+          scope_id: f.standaloneDivision,
           role: 'admin',
           granted_by: null,
           granted_at: now
@@ -155,11 +155,11 @@ describe('node administration: the people directory', function () {
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: raines,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         joined_at: now
       })
       .execute()
@@ -304,8 +304,8 @@ describe('node administration: the people directory', function () {
     ).deep.equals([
       ['team', 'Demo Eagles', ['following']],
       ['team', 'Demo Hawks', ['head coach', 'coach', 'player', 'member']],
-      ['season', 'Demo Regular', ['member']],
-      ['season', 'Demo Standalone', ['admin']],
+      ['division', 'Demo Regular', ['member']],
+      ['division', 'Demo Standalone', ['admin']],
       ['league', 'Demo League A', ['member']],
       ['league', 'Demo League B', ['following']]
     ])

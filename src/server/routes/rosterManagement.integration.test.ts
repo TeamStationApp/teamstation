@@ -28,7 +28,7 @@ describe('scorekeeper roster-management exception', function () {
         }
       )
     try {
-      for (const scope of ['season', 'league'] as const) {
+      for (const scope of ['division', 'league'] as const) {
         await fixture.roles(['scorekeeper'], scope)
         expect((await get('?includeFullNames=true')).status).equals(200)
         expect((await put('away')).status).equals(200)

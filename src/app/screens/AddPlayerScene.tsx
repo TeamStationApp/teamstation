@@ -232,7 +232,7 @@ export function AddPlayerScene({
     )
   else if (list.query === '')
     empty = line(
-      'No players on your teams, season or league yet. Type three letters to search all players.'
+      'No players on your teams, division or league yet. Type three letters to search all players.'
     )
   else empty = line(`No players match “${list.query}”.`)
   const top = searchFieldOnTop()

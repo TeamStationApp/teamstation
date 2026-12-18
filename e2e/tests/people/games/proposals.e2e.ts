@@ -36,11 +36,11 @@ async function publishedGame(
   const team = await apiAs(ctx, world.accounts.leagueAdmin)
   const sent = await answer<{ id: string }>(
     await host('POST', '/game-requests', {
-      sender: { kind: 'season', id: ids.seasonB },
+      sender: { kind: 'division', id: ids.divisionB },
       game: {
         homeTeamId: ids.teamB,
         awayTeamId: ids.teamA,
-        seasonId: ids.seasonB,
+        divisionId: ids.divisionB,
         startAt: '2029-07-01T18:30:00Z',
         venue: 'Demo Field',
         outsideTournament: null,
@@ -77,14 +77,14 @@ async function venueOf(ctx: HarnessContext, game: string): Promise<unknown> {
     ?.venue
 }
 
-/** A guest team's consent publishes the season's game, with one id everywhere. */
-async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
+/** A guest team's consent publishes the division's game, with one id everywhere. */
+async function divisionGuestApproval(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const { ids } = world
   const host = await openPage(ctx, 'hostAdmin', { clock: CREATION_CLOCK })
   const team = await openPage(ctx, 'leagueAdmin', { clock: CREATION_CLOCK })
   try {
-    await host.go(`/groups/season/${ids.seasonB}`)
+    await host.go(`/groups/division/${ids.divisionB}`)
     await host.press('Schedule', 'tab')
     await host.press('Create Game')
     await chooseTeam(host, 'Home', ids.teamBName)
@@ -92,15 +92,15 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
     await host.chooseDate('Date', '2029-07-01')
     await host.chooseTime('Start time', '18:30')
     await host.fill('Venue name (optional)', 'Demo Field')
-    // A date outside the season's own dates warns, and only warns.
-    await host.text('outside the season’s reference')
+    // A date outside the division's own dates warns, and only warns.
+    await host.text('outside the division’s reference')
     await ctx.checkpoint(
-      'season-date-warning',
-      { expect: [{ text: containing('This date is outside the season') }] },
+      'division-date-warning',
+      { expect: [{ text: containing('This date is outside the division') }] },
       host.m
     )
     await host.press('Dismiss date warning')
-    await host.lacks('This date is outside the season')
+    await host.lacks('This date is outside the division')
     // The date row's label carries the date it shows.
     await host.present('[role="button"][aria-label="Date: 2029-07-01"]')
     await ctx.checkpoint(
@@ -108,7 +108,10 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
       {
         expect: [
           { text: 'Date: 2029-07-01' },
-          { text: containing('This date is outside the season'), absent: true }
+          {
+            text: containing('This date is outside the division'),
+            absent: true
+          }
         ]
       },
       host.m
@@ -122,8 +125,8 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
         expect: [{ text: containing('Pending') }],
         readBack: async () => {
           expect(
-            await rows(ctx, 'SELECT id FROM games WHERE season_id = $1', [
-              ids.seasonB
+            await rows(ctx, 'SELECT id FROM games WHERE division_id = $1', [
+              ids.divisionB
             ])
           ).length(0)
         }
@@ -150,13 +153,13 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
       ])
     )[0]?.game_id as string | null
     expect(published).not.equals(null)
-    // All of the season's schedule: the game is dated after the season's own
+    // All of the division's schedule: the game is dated after the division's own
     // dates. A row shows the away team over "@ <home>".
-    await host.go(`/groups/season/${ids.seasonB}?tab=schedule&when=all`)
+    await host.go(`/groups/division/${ids.divisionB}?tab=schedule&when=all`)
     await host.text(`${ids.teamAName}@ ${ids.teamBName}`)
     const anybody = await apiAs(ctx, null)
     await ctx.checkpoint(
-      'season-schedule',
+      'division-schedule',
       {
         expect: [{ text: containing(`@ ${ids.teamBName}`) }],
         readBack: async () => {
@@ -164,7 +167,7 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
           for (const route of [
             `/teams/${ids.teamA}`,
             `/teams/${ids.teamB}`,
-            `/seasons/${ids.seasonB}`
+            `/divisions/${ids.divisionB}`
           ])
             await eventually(async () => {
               const body = await answer<{ games: Array<{ id: string }> }>(
@@ -181,8 +184,8 @@ async function seasonGuestApproval(ctx: HarnessContext): Promise<void> {
           expect(
             await rows(
               ctx,
-              'SELECT team_id FROM season_teams WHERE season_id = $1 AND team_id = $2',
-              [ids.seasonB, ids.teamA]
+              'SELECT team_id FROM division_teams WHERE division_id = $1 AND team_id = $2',
+              [ids.divisionB, ids.teamA]
             )
           ).length(0)
         }
@@ -203,7 +206,7 @@ async function materialChangeConsent(ctx: HarnessContext): Promise<void> {
   const host = await openPage(ctx, 'hostAdmin', { clock: CREATION_CLOCK })
   const team = await openPage(ctx, 'leagueAdmin', { clock: CREATION_CLOCK })
   try {
-    await host.go(`/groups/season/${ids.seasonB}/create-game?game=${game}`)
+    await host.go(`/groups/division/${ids.divisionB}/create-game?game=${game}`)
     await host.text('Game Settings')
     await host.fill('Venue name (optional)', 'Demo Revised Field')
     await host.press('Save')
@@ -313,35 +316,35 @@ async function teamExhibitionDecline(ctx: HarnessContext): Promise<void> {
 
     // A team-origin game keeps the team that sent it.
     await addGame('2029-07-03')
-    await team.fill('Venue name (optional)', 'Demo Team Season Field')
+    await team.fill('Venue name (optional)', 'Demo Team Division Field')
     await team.press('Save')
     await team.text('Pending')
-    const teamSeason = team.pathId()
+    const teamDivision = team.pathId()
     expect(
       (
         await rows(
           ctx,
           'SELECT initiating_team_id FROM group_requests WHERE id = $1',
-          [teamSeason]
+          [teamDivision]
         )
       )[0]?.initiating_team_id
     ).equals(ids.teamA)
-    await decline(teamSeason)
+    await decline(teamDivision)
     await team.go(`/groups/team/${ids.teamA}/settings`)
-    await team.text('Demo Team Season Field')
+    await team.text('Demo Team Division Field')
     await team.text('Declined')
     await ctx.checkpoint(
       'team-origin-declined',
-      { expect: [{ text: containing('Demo Team Season Field') }] },
+      { expect: [{ text: containing('Demo Team Division Field') }] },
       team.m
     )
     await team.press('Delete declined entry')
-    await team.textGone('Demo Team Season Field')
+    await team.textGone('Demo Team Division Field')
     await ctx.checkpoint(
       'team-origin-hidden',
       {
         expect: [
-          { text: containing('Demo Team Season Field'), absent: true },
+          { text: containing('Demo Team Division Field'), absent: true },
           { text: 'Delete declined entry', absent: true }
         ]
       },
@@ -362,12 +365,12 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
   const stale = (
     await answer<{ id: string }>(
       await teamApi('POST', '/game-requests', {
-        sender: { kind: 'season', id: ids.seasonA },
+        sender: { kind: 'division', id: ids.divisionA },
         initiatingTeamId: ids.teamA,
         game: {
           homeTeamId: ids.teamA,
           awayTeamId: ids.standaloneTeam,
-          seasonId: ids.seasonA,
+          divisionId: ids.divisionA,
           startAt: '2029-07-04T19:00:00Z',
           venue: 'Demo Resend Field',
           status: 'scheduled'
@@ -433,11 +436,11 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
     }
     await team.text('Pending')
     const replacement = team.pathId()
-    // The team's settings list its proposals; the season's whole schedule
+    // The team's settings list its proposals; the division's whole schedule
     // shows the pending game.
     for (const path of [
       `/groups/team/${ids.teamA}/settings`,
-      `/groups/season/${ids.seasonA}?tab=schedule&when=all`
+      `/groups/division/${ids.divisionA}?tab=schedule&when=all`
     ]) {
       await team.go(path)
       await team.text('Demo Resend Field')
@@ -516,10 +519,10 @@ async function withdrawFinal(ctx: HarnessContext): Promise<void> {
       },
       team.m
     )
-    await host.go(`/groups/season/${ids.seasonB}?tab=schedule&when=all`)
+    await host.go(`/groups/division/${ids.divisionB}?tab=schedule&when=all`)
     await host.text(withdrew)
     await ctx.checkpoint(
-      'season-schedule-withdrawal',
+      'division-schedule-withdrawal',
       { expect: [{ text: containing(withdrew) }] },
       host.m
     )
@@ -563,7 +566,7 @@ export default defineHarness({
   ],
   manual: false,
   scenarios: {
-    'season-guest-approval': seasonGuestApproval,
+    'division-guest-approval': divisionGuestApproval,
     'material-change-consent': materialChangeConsent,
     'team-exhibition-decline': teamExhibitionDecline,
     'resend-replaces': resendReplaces,

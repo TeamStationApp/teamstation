@@ -5,12 +5,12 @@ import { insertFixtureUsers } from './insertFixtureUsers'
 import { seedUmpireCounts } from './umpireTypes'
 
 /**
- * Two League A seasons of the umpire fixture that no fixture user plays in,
- * neither overlapping `seasonA` (2027-03-01 – 2027-05-31): `ses_umpire_later`
+ * Two League A divisions of the umpire fixture that no fixture user plays in,
+ * neither overlapping `divisionA` (2027-03-01 – 2027-05-31): `ses_umpire_later`
  * with the upcoming `gam_umpire_other`, and `ses_umpire_past` with the past
  * `gam_umpire_past`. Team B is active in both; each requires a majors plate.
  */
-export async function addAcceptanceSeasons(f: GroupFixture): Promise<void> {
+export async function addAcceptanceDivisions(f: GroupFixture): Promise<void> {
   const db = f.h.db
   for (const [id, name, startsOn, endsOn, game, startAt] of [
     [
@@ -31,7 +31,7 @@ export async function addAcceptanceSeasons(f: GroupFixture): Promise<void> {
     ]
   ] as const) {
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         league_id: f.leagueA,
@@ -43,12 +43,12 @@ export async function addAcceptanceSeasons(f: GroupFixture): Promise<void> {
       })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: id, team_id: f.teamB, active: true })
+      .insertInto('division_teams')
+      .values({ division_id: id, team_id: f.teamB, active: true })
       .execute()
     await db
-      .insertInto('season_umpire_requirements')
-      .values({ season_id: id, level_id: 'ulv_majors' })
+      .insertInto('division_umpire_requirements')
+      .values({ division_id: id, level_id: 'ulv_majors' })
       .execute()
     await seedUmpireCounts(db, id)
     const start = new Date(startAt)
@@ -58,7 +58,7 @@ export async function addAcceptanceSeasons(f: GroupFixture): Promise<void> {
         id: game,
         home_team_id: f.teamB,
         away_team_id: f.teamA,
-        season_id: id,
+        division_id: id,
         start_at: start,
         end_at: new Date(start.getTime() + 2 * 3600000),
         timezone: 'America/Los_Angeles',
@@ -113,11 +113,11 @@ export async function freshUmpire(
   return userId
 }
 
-/** A direct role row for `userId` on a league, season or team. */
+/** A direct role row for `userId` on a league, division or team. */
 export async function grantScopeRole(
   f: GroupFixture,
   userId: string,
-  scopeType: 'league' | 'season' | 'team',
+  scopeType: 'league' | 'division' | 'team',
   scopeId: string,
   role: 'admin' | 'coach' = 'coach'
 ): Promise<string> {

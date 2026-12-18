@@ -13,7 +13,7 @@ import { withAsync } from '../middleware/withErrors'
  */
 export function publicGamesRoute(
   db: Kysely<Database>,
-  kind: 'team' | 'season'
+  kind: 'team' | 'division'
 ): RequestHandler {
   return withAsync(async (req, res, next) => {
     if (req.query.public == null) {

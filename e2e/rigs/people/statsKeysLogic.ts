@@ -38,7 +38,7 @@ export function boxDefinitions(kind: BoxKind): string[] {
 }
 
 /**
- * A season's, team's or player's page: a batting and a pitching key, of
+ * A division's, team's or player's page: a batting and a pitching key, of
  * 13 + 13 and 15 + 14 definitions, the pitching one defining #P and S.
  * Scrolls the batting key into view for the checkpoint after.
  */

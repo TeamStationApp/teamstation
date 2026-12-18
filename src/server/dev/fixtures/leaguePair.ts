@@ -14,22 +14,22 @@
  *
  * Accounts (legacy fixture user in brackets):
  * - `leagueAdmin` [101 Babe Ruth]: administers Demo League A, its Demo Regular and
- *   Demo Playoffs seasons, and Demo Hawks (in Demo Regular), each directly.
+ *   Demo Playoffs divisions, and Demo Hawks (in Demo Regular), each directly.
  * - `hostAdmin` [102 Lou Gehrig]: administers Demo League B, its Demo Tournament
- *   season and Demo Eagles (in Demo Tournament), each directly.
- * - `standaloneAdmin` [103 Mike Trout]: administers the standalone season Demo
+ *   division and Demo Eagles (in Demo Tournament), each directly.
+ * - `standaloneAdmin` [103 Mike Trout]: administers the standalone division Demo
  *   Standalone and the standalone team Demo Visitors.
  * - `teamOnly` [104 Ichiro]: administers only the standalone team Demo Only Team.
  * - `siteAdmin` [105 José Alvarez]: the site (node) administrator, and nothing else.
  * - `emptyHome` [106 Tim Raines]: belongs to nothing, so Home offers Create League.
  *
  * Ids (`ids.<key>`, and `ids.<key>Name` for each group's name):
- * - `leagueA`, `seasonA` (Demo Regular), `playoffs` (Demo Playoffs), `teamA`
- *   (Demo Hawks); `leagueB`, `seasonB` (Demo Tournament), `teamB` (Demo Eagles);
- *   `standaloneSeason`, `standaloneTeam` (Demo Visitors); `onlyTeam` (Demo Only Team).
+ * - `leagueA`, `divisionA` (Demo Regular), `playoffs` (Demo Playoffs), `teamA`
+ *   (Demo Hawks); `leagueB`, `divisionB` (Demo Tournament), `teamB` (Demo Eagles);
+ *   `standaloneDivision`, `standaloneTeam` (Demo Visitors); `onlyTeam` (Demo Only Team).
  * - `expiredParticipation`: Demo Tournament's invitation to Demo Visitors, sent by
  *   `hostAdmin` seven days and an hour ago, so `standaloneAdmin` reads it Expired.
- * - `seasonStartsOn`, `seasonEndsOn` (`2027-03-01`, `2027-05-31`): every season's
+ * - `divisionStartsOn`, `divisionEndsOn` (`2027-03-01`, `2027-05-31`): every division's
  *   dates, in UTC.
  *
  * Every group is in Demo City, Demo Region, US (`ids.city`, `ids.region`). A
@@ -39,7 +39,7 @@
  *
  * ## `group-corners` (`runGroupCorners`)
  *
- * `league-pair`, with Demo Hawks also under Demo Playoffs (two parent seasons in
+ * `league-pair`, with Demo Hawks also under Demo Playoffs (two parent divisions in
  * Demo League A), and one person per scoped role [legacy 201–207]:
  * `cornerLeagueAdmin` (Demo League A admin), `cornerRegularAdmin` (Demo Regular),
  * `cornerPlayoffAdmin` (Demo Playoffs), `cornerTeamAdmin` (Demo Hawks),
@@ -50,8 +50,8 @@
  * ## `group-review` and `group-review-catalog` (`runGroupReview`, `runGroupReviewCatalog`)
  *
  * `league-pair`, plus:
- * - 51 more seasons in Demo League A, each administered directly by `leagueAdmin`
- *   (`ids.manySeasonsCount`, `ids.manySeasons` comma-separated), so he owns more
+ * - 51 more divisions in Demo League A, each administered directly by `leagueAdmin`
+ *   (`ids.manyDivisionsCount`, `ids.manyDivisions` comma-separated), so he owns more
  *   than fifty.
  * - 30 pending invitations from Demo Regular to Demo Visitors, sent by
  *   `leagueAdmin`, for `standaloneAdmin`'s inbox (`ids.pendingParticipations`
@@ -127,7 +127,7 @@ const PEOPLE: Record<string, Person> = {
 const CORNERS: Array<{
   role: string
   person: Person
-  scope: 'league' | 'season' | 'team'
+  scope: 'league' | 'division' | 'team'
   of: string
   grant: 'admin' | 'scorekeeper'
 }> = [
@@ -141,14 +141,14 @@ const CORNERS: Array<{
   {
     role: 'cornerRegularAdmin',
     person: { first: 'Eddie', last: 'Murray' },
-    scope: 'season',
-    of: 'seasonA',
+    scope: 'division',
+    of: 'divisionA',
     grant: 'admin'
   },
   {
     role: 'cornerPlayoffAdmin',
     person: { first: 'Hank', last: 'Aaron' },
-    scope: 'season',
+    scope: 'division',
     of: 'playoffs',
     grant: 'admin'
   },
@@ -162,8 +162,8 @@ const CORNERS: Array<{
   {
     role: 'cornerHostAdmin',
     person: { first: 'Jackie', last: 'Robinson' },
-    scope: 'season',
-    of: 'seasonB',
+    scope: 'division',
+    of: 'divisionB',
     grant: 'admin'
   },
   {
@@ -217,11 +217,11 @@ async function person(
   return account
 }
 
-/** The participation invitation the sender's season sends a team. */
-async function inviteToSeason(
+/** The participation invitation the sender's division sends a team. */
+async function inviteToDivision(
   context: WorldContext,
   sender: FixtureAccount,
-  seasonId: string,
+  divisionId: string,
   teamId: string,
   key: string,
   clock: Clock = realClock
@@ -230,10 +230,10 @@ async function inviteToSeason(
     context.db,
     actorOf(sender),
     {
-      sender: { kind: 'season', id: seasonId },
+      sender: { kind: 'division', id: divisionId },
       terms: {
         kind: 'participation',
-        seasonId,
+        divisionId,
         teamId,
         range: { startsOn: STARTS_ON, endsOn: ENDS_ON, timezone: 'UTC' }
       },
@@ -262,16 +262,16 @@ export async function seedLeaguePair(
   const ids: Record<string, string> = {
     city: LOCALITY.city,
     region: LOCALITY.region,
-    seasonStartsOn: STARTS_ON,
-    seasonEndsOn: ENDS_ON
+    divisionStartsOn: STARTS_ON,
+    divisionEndsOn: ENDS_ON
   }
   let key = 0
   const group = async (
     id: string,
     by: FixtureAccount,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     ids[`${id}Name`] = `${name} ${nonce}`
     ids[id] = (
@@ -314,36 +314,41 @@ export async function seedLeaguePair(
   const { leagueAdmin, hostAdmin, standaloneAdmin, teamOnly } = accounts
   const leagueA = await group('leagueA', leagueAdmin, 'league', 'Demo League A')
   const leagueB = await group('leagueB', hostAdmin, 'league', 'Demo League B')
-  const seasonA = await group(
-    'seasonA',
+  const divisionA = await group(
+    'divisionA',
     leagueAdmin,
-    'season',
+    'division',
     'Demo Regular',
     {
       kind: 'league',
       id: leagueA
     }
   )
-  await group('playoffs', leagueAdmin, 'season', 'Demo Playoffs', {
+  await group('playoffs', leagueAdmin, 'division', 'Demo Playoffs', {
     kind: 'league',
     id: leagueA
   })
-  const seasonB = await group(
-    'seasonB',
+  const divisionB = await group(
+    'divisionB',
     hostAdmin,
-    'season',
+    'division',
     'Demo Tournament',
     { kind: 'league', id: leagueB }
   )
   await group('teamA', leagueAdmin, 'team', 'Demo Hawks', {
-    kind: 'season',
-    id: seasonA
+    kind: 'division',
+    id: divisionA
   })
   await group('teamB', hostAdmin, 'team', 'Demo Eagles', {
-    kind: 'season',
-    id: seasonB
+    kind: 'division',
+    id: divisionB
   })
-  await group('standaloneSeason', standaloneAdmin, 'season', 'Demo Standalone')
+  await group(
+    'standaloneDivision',
+    standaloneAdmin,
+    'division',
+    'Demo Standalone'
+  )
   const standaloneTeam = await group(
     'standaloneTeam',
     standaloneAdmin,
@@ -353,10 +358,10 @@ export async function seedLeaguePair(
   await group('onlyTeam', teamOnly, 'team', 'Demo Only Team')
   // Sent a week and an hour ago, so it has expired by the time anybody reads it.
   const sentAt = Date.now() - 7 * DAY - 3600 * 1000
-  ids.expiredParticipation = await inviteToSeason(
+  ids.expiredParticipation = await inviteToDivision(
     context,
     hostAdmin,
-    seasonB,
+    divisionB,
     standaloneTeam,
     `${world}-${nonce}-expired`,
     { now: () => new Date(sentAt) }
@@ -373,7 +378,7 @@ export async function runLeaguePair(
   return { world, nonce: context.nonce, accounts, ids }
 }
 
-/** `group-corners`: `league-pair` with Demo Hawks in both seasons and a person per scoped role. */
+/** `group-corners`: `league-pair` with Demo Hawks in both divisions and a person per scoped role. */
 export async function runGroupCorners(
   context: WorldContext
 ): Promise<FixtureManifest> {
@@ -389,7 +394,7 @@ export async function runGroupCorners(
         {
           operation: 'attach',
           child: { kind: 'team', id: ids.teamA },
-          parent: { kind: 'season', id: ids.playoffs }
+          parent: { kind: 'division', id: ids.playoffs }
         }
       ])
     )
@@ -408,12 +413,12 @@ export async function runGroupCorners(
       })
       .execute()
   }
-  ids.spectatorMembership = makeId('seasonMember')
+  ids.spectatorMembership = makeId('divisionMember')
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
       id: ids.spectatorMembership,
-      season_id: ids.seasonB,
+      division_id: ids.divisionB,
       user_id: accounts.teamOnly.userId,
       joined_at: new Date()
     })
@@ -429,8 +434,8 @@ async function seedGroupReview(
   const { accounts, ids } = await seedLeaguePair(context, world)
   const { leagueAdmin } = accounts
 
-  const seasons = Array.from({ length: 51 }, (_, index) => ({
-    id: makeId('season'),
+  const divisions = Array.from({ length: 51 }, (_, index) => ({
+    id: makeId('division'),
     name: `Demo Future ${index} ${nonce}`,
     year: 2040,
     league_id: ids.leagueA,
@@ -438,30 +443,30 @@ async function seedGroupReview(
     ends_on: '2040-05-31',
     timezone: 'UTC'
   }))
-  await db.insertInto('seasons').values(seasons).execute()
+  await db.insertInto('divisions').values(divisions).execute()
   await db
     .insertInto('scope_roles')
     .values(
-      seasons.map(season => ({
+      divisions.map(division => ({
         id: makeId('scopeRole'),
-        scope_type: 'season' as const,
-        scope_id: season.id,
+        scope_type: 'division' as const,
+        scope_id: division.id,
         user_id: leagueAdmin.userId,
         role: 'admin' as const,
         granted_by: leagueAdmin.userId
       }))
     )
     .execute()
-  ids.manySeasons = seasons.map(season => season.id).join(',')
-  ids.manySeasonsCount = String(seasons.length)
+  ids.manyDivisions = divisions.map(division => division.id).join(',')
+  ids.manyDivisionsCount = String(divisions.length)
 
   const pending: string[] = []
   for (let index = 0; index < 30; index++)
     pending.push(
-      await inviteToSeason(
+      await inviteToDivision(
         context,
         leagueAdmin,
-        ids.seasonA,
+        ids.divisionA,
         ids.standaloneTeam,
         `${world}-${nonce}-page-${index}`
       )

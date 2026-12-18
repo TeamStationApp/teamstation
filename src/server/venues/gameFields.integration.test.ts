@@ -8,7 +8,7 @@ import type { ClearReview } from '../../common/scheduleClearing'
 import type { SchedulePreview } from '../../common/schedulePreviews'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
-import { SEASON_A_SETTINGS } from '../../test/autoSchedulerFixture'
+import { DIVISION_A_SETTINGS } from '../../test/autoSchedulerFixture'
 import {
   demoLocality,
   type GroupFixture,
@@ -59,7 +59,7 @@ describe('games on registry fields', function () {
   const intent = (overrides: Partial<GameIntent> = {}): GameIntent => ({
     homeTeamId: f.teamA,
     awayTeamId: teamC,
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     startAt: AT(10),
     endAt: AT(12),
     venue: 'Typed Venue',
@@ -78,7 +78,7 @@ describe('games on registry fields', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: intent(game),
         idempotencyKey: `fields-${++key}`,
         ...extra
@@ -123,14 +123,14 @@ describe('games on registry fields', function () {
       name: 'Demo Comets',
       idempotencyKey: 'fields-team-c',
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonA }
+      parent: { kind: 'division', id: f.divisionA }
     })
     teamC = created.id
     for (const id of [f.teamA, teamC])
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: id, active: true })
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: id, active: true })
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
     await f.h.db
       .insertInto('venues')
@@ -598,9 +598,9 @@ describe('games on registry fields', function () {
         )
         expect(accepted.status).equals('accepted')
       } else expect(proposed.status).equals('pending')
-      const send = async (seasonId: string): Promise<void> => {
+      const send = async (divisionId: string): Promise<void> => {
         await request('POST', `/leagues/${f.leagueA}/schedule-sends`, {
-          seasonIds: [seasonId]
+          divisionIds: [divisionId]
         })
       }
       const notices = async (): Promise<
@@ -613,7 +613,7 @@ describe('games on registry fields', function () {
           .where(sql<boolean>`metadata->>'teamId' = ${f.teamB}`)
           .orderBy('created_at')
           .execute()
-      await send(f.seasonA)
+      await send(f.divisionA)
       const first = await notices()
       expect(first).length(1)
       if (state === 'pending')
@@ -623,7 +623,7 @@ describe('games on registry fields', function () {
         })
       const path = `/leagues/${f.leagueA}/schedule-clearings`
       const selection = {
-        seasonIds: [f.seasonA],
+        divisionIds: [f.divisionA],
         games: true,
         practices: false,
         from: '2029-07-07',
@@ -645,14 +645,14 @@ describe('games on registry fields', function () {
       })
       await send(f.playoffs)
       expect(await notices()).length(1)
-      await send(f.seasonA)
+      await send(f.divisionA)
       const sent = await notices()
       expect(sent).length(2)
       expect(sent[1].metadata).deep.includes({
         description: 'Demo Regular: 0 games, 0 practices'
       })
       expect(sent[1].recorded_recipients).includes(userIdOfGumbo(102))
-      await send(f.seasonA)
+      await send(f.divisionA)
       expect(await notices()).deep.equals(sent)
     })
 
@@ -705,7 +705,7 @@ describe('games on registry fields', function () {
     const first = await notices()
     const path = `/leagues/${f.leagueA}/schedule-clearings`
     const selection = {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       games: true,
       practices: false,
       from: '2029-07-07',
@@ -824,7 +824,7 @@ describe('games on registry fields', function () {
     const row = {
       opponent: { teamId: teamC },
       side: 'home',
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       startAt: AT(10),
       externalId: { system: 'otherLeague', id: 'field-batch-1' }
     }
@@ -959,16 +959,16 @@ describe('games on registry fields', function () {
           name: 'Demo Herons',
           idempotencyKey: 'fields-team-d',
           locality: demoLocality,
-          parent: { kind: 'season', id: f.seasonB }
+          parent: { kind: 'division', id: f.divisionB }
         },
         102
       )
       teamD = created.id
       for (const id of [f.teamB, teamD])
         await f.h.db
-          .insertInto('season_teams')
-          .values({ season_id: f.seasonB, team_id: id, active: true })
-          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .insertInto('division_teams')
+          .values({ division_id: f.divisionB, team_id: id, active: true })
+          .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
           .execute()
       // Demo Grounds: in the registry, claimed by nobody yet.
       await f.h.db
@@ -995,17 +995,17 @@ describe('games on registry fields', function () {
         })
         .execute()
     })
-    /** A game of leagueB's season between its two teams, as its admin. */
+    /** A game of leagueB's division between its two teams, as its admin. */
     const proposeB = async (game: Partial<GameIntent>): Promise<any> =>
       await request(
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: intent({
             homeTeamId: f.teamB,
             awayTeamId: teamD,
-            seasonId: f.seasonB,
+            divisionId: f.divisionB,
             fieldId: DIAMOND,
             fieldSize: '50/70',
             ...game
@@ -1379,8 +1379,8 @@ describe('games on registry fields', function () {
           .values({ id, name: `Demo Grounds ${i}` })
           .execute()
         await db
-          .insertInto('season_teams')
-          .values({ season_id: f.seasonB, team_id: id, active: true })
+          .insertInto('division_teams')
+          .values({ division_id: f.divisionB, team_id: id, active: true })
           .execute()
         teams.push(id)
       }
@@ -1409,14 +1409,14 @@ describe('games on registry fields', function () {
         for (let i = 0; i < count; i++) {
           const start = new Date(Date.parse(AT(9)) + i * 7 * 86400000)
           const end = new Date(+start + 2 * 3600000)
-          for (const [id, season, home, away] of [
+          for (const [id, division, home, away] of [
             [
               `gam_groundsB${field}_${i}`,
-              f.seasonB,
+              f.divisionB,
               teams[(2 * i) % teamCount],
               teams[(2 * i + 1) % teamCount]
             ],
-            [`gam_groundsA${field}_${i}`, f.seasonA, f.teamA, teamC]
+            [`gam_groundsA${field}_${i}`, f.divisionA, f.teamA, teamC]
           ])
             await db
               .insertInto('games')
@@ -1424,7 +1424,7 @@ describe('games on registry fields', function () {
                 id,
                 home_team_id: home,
                 away_team_id: away,
-                season_id: season,
+                division_id: division,
                 start_at: start,
                 end_at: end,
                 timezone: 'America/New_York',
@@ -1449,22 +1449,22 @@ describe('games on registry fields', function () {
         const stored = await db
           .selectFrom('game_field_warnings')
           .innerJoin('games', 'games.id', 'game_field_warnings.game_id')
-          .select(['game_field_warnings.kind', 'games.season_id'])
+          .select(['game_field_warnings.kind', 'games.division_id'])
           .where('games.field_id', '=', fieldId)
           .execute()
         expect(stored).length(count)
         for (const row of stored)
-          expect([row.kind, row.season_id]).deep.equals([
+          expect([row.kind, row.division_id]).deep.equals([
             'bookedOver',
-            f.seasonB
+            f.divisionB
           ])
         return sent.length
       }
       for (const mode of ['record', 'notify'] as const)
         expect(await sent(50, 20, mode), mode).equals(await sent(5, 2, mode))
       // Other fields' games holding 5,000 told warnings.
-      await sql`insert into games (id, home_team_id, away_team_id, season_id, start_at, end_at, timezone, status, field_id, field_size)
-        select 'gam_groundsBulk' || i, ${f.teamA}, ${teamC}, ${f.seasonA},
+      await sql`insert into games (id, home_team_id, away_team_id, division_id, start_at, end_at, timezone, status, field_id, field_size)
+        select 'gam_groundsBulk' || i, ${f.teamA}, ${teamC}, ${f.divisionA},
           ${AT(9)}::timestamptz - make_interval(days => i), ${AT(11)}::timestamptz - make_interval(days => i),
           'America/New_York', 'scheduled', ${FIELD}, '50/70'
         from generate_series(1, 5000) as i`.execute(db)
@@ -1517,10 +1517,10 @@ describe('an owner’s and another league’s builds on one field', function () 
   const TEN = (date: string): string => `${date}T14:00:00.000Z`
   const NOON_THIRTY = (date: string): string => `${date}T15:30:00.000Z`
   let leagueC = ''
-  let seasonC = ''
+  let divisionC = ''
   /**
-   * The scheduler world, with leagueB's season holding the Owls, who play in
-   * both leagues, and Demo League C, whose season holds two teams of its own.
+   * The scheduler world, with leagueB's division holding the Owls, who play in
+   * both leagues, and Demo League C, whose division holds two teams of its own.
    * The Visitors no longer compete, so every game leagueA builds is its own.
    */
   const world = async (): Promise<SchedulerWorld> => {
@@ -1528,22 +1528,22 @@ describe('an owner’s and another league’s builds on one field', function () 
     const { f, teams } = w.fx
     const db = f.h.db
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonB, team_id: teams.Owls, active: true })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionB, team_id: teams.Owls, active: true })
       .execute()
     await db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .where('team_id', '=', teams.Visitors)
       .execute()
     leagueC = 'lea_ownersFirstC'
-    seasonC = 'sea_ownersFirstC'
+    divisionC = 'sea_ownersFirstC'
     await sql`insert into leagues (id, name) values (${leagueC}, 'Demo League C')`.execute(
       db
     )
-    await sql`insert into seasons (id, league_id, name, year, starts_on, ends_on)
-      values (${seasonC}, ${leagueC}, 'Demo Spring', 2027, '2027-03-01', '2027-07-31')`.execute(
+    await sql`insert into divisions (id, league_id, name, year, starts_on, ends_on)
+      values (${divisionC}, ${leagueC}, 'Demo Spring', 2027, '2027-03-01', '2027-07-31')`.execute(
       db
     )
     for (const team of ['tem_ownersFirstC1', 'tem_ownersFirstC2']) {
@@ -1552,8 +1552,8 @@ describe('an owner’s and another league’s builds on one field', function () 
         .values({ id: team, name: `Demo ${team.slice(-2)}` })
         .execute()
       await db
-        .insertInto('season_teams')
-        .values({ season_id: seasonC, team_id: team, active: true })
+        .insertInto('division_teams')
+        .values({ division_id: divisionC, team_id: team, active: true })
         .execute()
     }
     return w
@@ -1561,7 +1561,7 @@ describe('an owner’s and another league’s builds on one field', function () 
   /** A game of another league on Field 1, written as its league wrote it. */
   const otherGame = async (
     id: string,
-    season: string,
+    division: string,
     home: string,
     away: string,
     date: string
@@ -1572,7 +1572,7 @@ describe('an owner’s and another league’s builds on one field', function () 
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(TEN(date)),
         end_at: new Date(NOON_THIRTY(date)),
         timezone: 'America/New_York',
@@ -1599,7 +1599,7 @@ describe('an owner’s and another league’s builds on one field', function () 
       })
       .execute()
   }
-  /** seasonA's Saturdays from `startsOn` to `endsOn`, `start` to `end`. */
+  /** divisionA's Saturdays from `startsOn` to `endsOn`, `start` to `end`. */
   const saturdays = async (
     startsOn: string,
     endsOn: string,
@@ -1609,9 +1609,9 @@ describe('an owner’s and another league’s builds on one field', function () 
     const set = await w!.call(
       101,
       'PUT',
-      `/seasons/${w!.fx.f.seasonA}/schedule-settings`,
+      `/divisions/${w!.fx.f.divisionA}/schedule-settings`,
       {
-        ...SEASON_A_SETTINGS,
+        ...DIVISION_A_SETTINGS,
         startsOn,
         endsOn,
         windows: [{ from: startsOn, hours: [{ weekday: 6, start, end }] }],
@@ -1678,7 +1678,7 @@ describe('an owner’s and another league’s builds on one field', function () 
       await w!.fx.f.h.db
         .selectFrom('games')
         .select('id')
-        .where('season_id', '=', w!.fx.f.seasonA)
+        .where('division_id', '=', w!.fx.f.divisionA)
         .where('field_id', '=', w!.fieldId)
         .where('start_at', '=', new Date(TEN(date)))
         .execute()
@@ -1690,7 +1690,7 @@ describe('an owner’s and another league’s builds on one field', function () 
     // co-owner leagueC's in the second.
     const b = await otherGame(
       'gam_ownersFirstB',
-      f.seasonB,
+      f.divisionB,
       teams.Owls,
       f.teamB,
       '2027-04-17'
@@ -1698,7 +1698,7 @@ describe('an owner’s and another league’s builds on one field', function () 
     await coOwnedByC()
     await otherGame(
       'gam_ownersFirstC',
-      seasonC,
+      divisionC,
       'tem_ownersFirstC1',
       'tem_ownersFirstC2',
       '2027-04-24'
@@ -1712,7 +1712,7 @@ describe('an owner’s and another league’s builds on one field', function () 
     // A co-owner's game booked into that hour since: the publish is refused.
     const late = await otherGame(
       'gam_ownersFirstLateC',
-      seasonC,
+      divisionC,
       'tem_ownersFirstC1',
       'tem_ownersFirstC2',
       '2027-04-17'
@@ -1765,7 +1765,7 @@ describe('an owner’s and another league’s builds on one field', function () 
     await coOwnedByC()
     const c = await otherGame(
       'gam_ownersFirstC',
-      seasonC,
+      divisionC,
       'tem_ownersFirstC1',
       'tem_ownersFirstC2',
       '2027-04-17'
@@ -1870,7 +1870,7 @@ describe('an owner’s and another league’s builds on one field', function () 
             id: `gam_ownersFirstCount${games}`,
             home_team_id: f.teamB,
             away_team_id: w!.fx.teams.Owls,
-            season_id: f.seasonB,
+            division_id: f.divisionB,
             start_at: start,
             end_at: new Date(+start + 90 * 60000),
             timezone: 'America/New_York',
@@ -1884,20 +1884,20 @@ describe('an owner’s and another league’s builds on one field', function () 
         101,
         'PUT',
         `/leagues/${f.leagueA}/schedule-setup`,
-        { seasonIds: [f.seasonA], fieldIds: fields }
+        { divisionIds: [f.divisionA], fieldIds: fields }
       )
       expect(setup.status, JSON.stringify(setup.body)).lessThan(300)
       const settings = await w!.call(
         101,
         'PUT',
-        `/seasons/${f.seasonA}/schedule-settings`,
-        { ...SEASON_A_SETTINGS, fieldIds: fields }
+        `/divisions/${f.divisionA}/schedule-settings`,
+        { ...DIVISION_A_SETTINGS, fieldIds: fields }
       )
       expect(settings.status, JSON.stringify(settings.body)).lessThan(300)
       await db
-        .insertInto('season_practice_settings')
+        .insertInto('division_practice_settings')
         .values({
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           field_ids: fields,
           practice_minutes: 90,
           same_slot: true,
@@ -1917,7 +1917,7 @@ describe('an owner’s and another league’s builds on one field', function () 
           blackouts: []
         })
         .onConflict(oc =>
-          oc.column('season_id').doUpdateSet({ field_ids: fields })
+          oc.column('division_id').doUpdateSet({ field_ids: fields })
         )
         .execute()
     }
@@ -1949,7 +1949,7 @@ describe('an owner’s and another league’s builds on one field', function () 
             db,
             actor,
             f.leagueA,
-            [f.seasonA],
+            [f.divisionA],
             f.clock
           )
       )

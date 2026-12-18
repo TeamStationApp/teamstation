@@ -82,8 +82,8 @@ async function player(ctx: HarnessContext): Promise<void> {
   const world = await guardiansWorld(ctx)
   const { ids, nonce } = world
   const { makeId } = await import('../../../../src/common/ids')
-  // A Hawks game outside any season, with one highlight of Alfonso's, so a
-  // season narrows the Hawks' videos; and a stat line for Alfonso in all
+  // A Hawks game outside any division, with one highlight of Alfonso's, so a
+  // division narrows the Hawks' videos; and a stat line for Alfonso in all
   // three games, so the filter has Demo Regular to offer.
   const extra = {
     id: makeId('game'),
@@ -92,7 +92,7 @@ async function player(ctx: HarnessContext): Promise<void> {
   }
   await sqlRows(
     ctx,
-    `INSERT INTO games (id, home_team_id, away_team_id, season_id, start_at, venue, status, home_score, away_score, timezone)
+    `INSERT INTO games (id, home_team_id, away_team_id, division_id, start_at, venue, status, home_score, away_score, timezone)
      VALUES ($1, $2, $3, NULL, $4, 'Demo Field', 'final', 4, 1, 'UTC')`,
     [extra.id, ids.teamA, ids.standaloneTeam, extra.startAt.toISOString()]
   )
@@ -159,7 +159,7 @@ async function player(ctx: HarnessContext): Promise<void> {
   expect(opened.search).equals(`?onTeam=${ids.teamA}`)
   expect(await tabNames(coach)).deep.equals(['Videos', 'Stats', 'Teams'])
   // Narrowed to the Hawks: the pill says so, and every row is a Hawks play,
-  // the season's four and the game outside it.
+  // the division's four and the game outside it.
   expect(await pill(coach)).includes(ids.teamAName)
   const hawks = await highlightRows(coach, ids.teamAName)
   expect(hawks).has.length(5)
@@ -175,14 +175,14 @@ async function player(ctx: HarnessContext): Promise<void> {
     coach.m
   )
 
-  // A season narrows the list to its games.
+  // A division narrows the list to its games.
   await coach.m.tapOn({ css: '[aria-label="Filter videos"]', timeout: 15000 })
   await shown(coach, 'Which games?')
-  // The choice reads the season's name over its year (the world's Demo
+  // The choice reads the division's name over its year (the world's Demo
   // Regular is 2026's), and a radio is found by its whole accessible name:
   // maestro-d matches text with a role exactly, never as a pattern.
   await coach.m.tapOn({
-    text: `${ids.seasonAName} 2026`,
+    text: `${ids.divisionAName} 2026`,
     role: 'radio',
     timeout: 15000
   })
@@ -197,13 +197,13 @@ async function player(ctx: HarnessContext): Promise<void> {
   const regular = await highlightRows(coach, ids.teamAName)
   expect(regular).has.length(4)
   expect(regular.filter(label => label.includes('Oct 3, 2026'))).deep.equals([])
-  expect(await pill(coach)).includes(ids.seasonAName)
-  expect(where(coach).searchParams.get('vseason')).equals(ids.seasonA)
+  expect(await pill(coach)).includes(ids.divisionAName)
+  expect(where(coach).searchParams.get('vdivision')).equals(ids.divisionA)
 
   // Teams: only the teams the coach can see, each once with Alfonso's number
-  // there; the game outside any season adds no second Hawks row.
+  // there; the game outside any division adds no second Hawks row.
   await tap(coach, 'Teams', 'tab')
-  // The season's name is already on the Videos pane's pill: the tab is
+  // The division's name is already on the Videos pane's pill: the tab is
   // there once a team row is.
   await teamRowShown(coach, ids.teamAName)
   const coachRows = teamRowsOf(await topButtons(coach), [
@@ -215,7 +215,7 @@ async function player(ctx: HarnessContext): Promise<void> {
     coachRows[0].endsWith(
       teamRowText({
         team: ids.teamAName,
-        season: ids.seasonAName,
+        division: ids.divisionAName,
         positions: ['SS', '2B'],
         jersey: '7'
       })
@@ -284,7 +284,7 @@ async function player(ctx: HarnessContext): Promise<void> {
     coach.m
   )
 
-  // The guardian sees every team Alfonso plays on, newest season first.
+  // The guardian sees every team Alfonso plays on, newest division first.
   const guardian = await signedIn(ctx, 'guardian')
   await visit(
     ctx,
@@ -308,7 +308,7 @@ async function player(ctx: HarnessContext): Promise<void> {
     guardianRows[0].endsWith(
       teamRowText({
         team: ids.secondTeamName,
-        season: ids.playoffsName,
+        division: ids.playoffsName,
         positions: ['P'],
         jersey: '9'
       })
@@ -318,7 +318,7 @@ async function player(ctx: HarnessContext): Promise<void> {
     guardianRows[1].endsWith(
       teamRowText({
         team: ids.teamAName,
-        season: ids.seasonAName,
+        division: ids.divisionAName,
         positions: ['SS', '2B'],
         jersey: '7'
       })

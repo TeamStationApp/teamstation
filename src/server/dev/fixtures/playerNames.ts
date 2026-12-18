@@ -6,7 +6,7 @@ import { testAddress } from './address'
 
 /**
  * The player-name scenarios' data (`src/server/dev/namesFixture.ts`) as a
- * world: two teams of major leaguers in a season, a scored game, the
+ * world: two teams of major leaguers in a division, a scored game, the
  * visitors run by two administrators who score their games and sign in
  * with a password of this world's own. Its people's addresses are `+`
  * addresses on the stack's test mailbox, stamped by the world's nonce.
@@ -41,7 +41,7 @@ export async function runPlayerNames(
     nonce: context.nonce,
     accounts: { admin: account('admin'), secondAdmin: account('secondAdmin') },
     ids: {
-      season: fixture.seasonId,
+      division: fixture.divisionId,
       homeTeam: fixture.teams.home,
       awayTeam: fixture.teams.away,
       game: fixture.gameId,

@@ -66,7 +66,7 @@ function profile(fields: Partial<PersonProfile> = {}): PersonProfile {
     ],
     sections: [
       section('team', { editable: true, member: true, roles: ['coach'] }),
-      section('season', {
+      section('division', {
         groups: [
           { id: 'sea_a', name: 'Demo Playoffs' },
           { id: 'sea_b', name: 'Demo Regular' }
@@ -92,7 +92,7 @@ interface Calls {
 async function render(
   answers: Array<PersonProfile | Error>,
   options: {
-    kind?: 'team' | 'season' | 'league'
+    kind?: 'team' | 'division' | 'league'
     failChange?: boolean
     staleManager?: boolean
     /** Gives the screen a DM opener, the person being one the reader can message. */
@@ -248,12 +248,12 @@ describe('the person profile', function () {
   it('gives an administrator a toggle on every team row, Admin included, and none above', async function () {
     const calls = await render([profile()])
     expect(text().indexOf('TEAM ROLES')).lessThan(
-      text().indexOf('SEASON ROLES')
+      text().indexOf('DIVISION ROLES')
     )
-    expect(text().indexOf('SEASON ROLES')).lessThan(
+    expect(text().indexOf('DIVISION ROLES')).lessThan(
       text().indexOf('LEAGUE ROLES')
     )
-    // One Season section for both of the team's seasons, read-only.
+    // One Division section for both of the team's divisions, read-only.
     expect(text()).includes('Demo Playoffs · Demo Regular')
     expect(text()).includes(
       'Change these on Demo Playoffs, Demo Regular’s page.'
@@ -276,11 +276,11 @@ describe('the person profile', function () {
     ).equals('false')
     expect(buttonIn(rowOf('team', 'follower'))).equals(null)
     expect(rowOf('team', 'follower').textContent).includes('Not following')
-    for (const level of ['season', 'league'])
+    for (const level of ['division', 'league'])
       for (const role of ['admin', 'coach', 'member'])
         expect(buttonIn(rowOf(level, role)), `${level} ${role}`).equals(null)
-    expect(rowOf('season', 'scorekeeper').textContent).includes('Yes')
-    expect(rowOf('season', 'follower').textContent).includes('Following')
+    expect(rowOf('division', 'scorekeeper').textContent).includes('Yes')
+    expect(rowOf('division', 'follower').textContent).includes('Following')
     expect(rowOf('league', 'member').textContent).includes('Yes')
 
     await click(buttonIn(rowOf('team', 'admin'))!)
@@ -369,7 +369,7 @@ describe('the person profile', function () {
             member: true,
             roles: ['scorekeeper']
           }),
-          section('season', { roles: ['admin'] })
+          section('division', { roles: ['admin'] })
         ],
         viewer: { manages: true, admin: false, self: false }
       }),
@@ -388,8 +388,8 @@ describe('the person profile', function () {
       buttonIn(rowOf('team', 'coach'))?.getAttribute('aria-checked')
     ).equals('false')
     // A level above reads the same way: Admin there brings the rest there.
-    expect(rowOf('season', 'coach').textContent).includes('With Admin')
-    expect(rowOf('season', 'admin').textContent).includes('Yes')
+    expect(rowOf('division', 'coach').textContent).includes('With Admin')
+    expect(rowOf('division', 'admin').textContent).includes('Yes')
 
     await click(buttonIn(rowOf('team', 'scorekeeper'))!)
     await click(
@@ -486,25 +486,25 @@ describe('the person profile', function () {
     ).equals('true')
   })
 
-  it('edits only a season’s own roles from the season, and the league’s are for reading', async function () {
+  it('edits only a division’s own roles from the division, and the league’s are for reading', async function () {
     const calls = await render(
       [
         profile({
-          context: { kind: 'season', id: 'grp_one', name: 'Demo Regular' },
+          context: { kind: 'division', id: 'grp_one', name: 'Demo Regular' },
           sections: [
-            section('season', { editable: true }),
+            section('division', { editable: true }),
             section('league', { roles: ['coach'] })
           ]
         })
       ],
-      { kind: 'season', failChange: true }
+      { kind: 'division', failChange: true }
     )
-    expect(text()).includes('Season · Demo Regular')
+    expect(text()).includes('Division · Demo Regular')
     expect(text()).not.includes('TEAM ROLES')
     expect(buttonIn(rowOf('league', 'coach'))).equals(null)
-    await click(buttonIn(rowOf('season', 'videographer'))!)
+    await click(buttonIn(rowOf('division', 'videographer'))!)
     expect(calls.changes).deep.equals([
-      ['add', 'season', 'grp_one', userIdOfGumbo(203), 'videographer']
+      ['add', 'division', 'grp_one', userIdOfGumbo(203), 'videographer']
     ])
     // The server's refusal is said on the page.
     expect(document.querySelector('[role="alert"]')?.textContent).includes(
@@ -544,7 +544,7 @@ describe('the person profile', function () {
               roles: ['scorekeeper', 'coach'],
               member: true
             }),
-            section('season', { roles: ['videographer'] })
+            section('division', { roles: ['videographer'] })
           ]
         })
       ],
@@ -569,7 +569,9 @@ describe('the person profile', function () {
       rowOf('team', 'songkeeper').querySelector('[aria-label^="Step down"]')
     ).equals(null)
     expect(
-      rowOf('season', 'videographer').querySelector('[aria-label^="Step down"]')
+      rowOf('division', 'videographer').querySelector(
+        '[aria-label^="Step down"]'
+      )
     ).equals(null)
     await click(step!)
     expect(text()).includes('Step down as Scorekeeper?')

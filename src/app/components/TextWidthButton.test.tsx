@@ -65,7 +65,7 @@ it('keeps long action text, custom colors and busy/disabled actions inert', asyn
   await mount(
     <>
       <TextWidthButton
-        label="Apply umpire requirements to the below seasons"
+        label="Apply umpire requirements to the below divisions"
         color="#EEEEEE"
         textColor="#616161"
         busy
@@ -92,7 +92,7 @@ it('keeps long action text, custom colors and busy/disabled actions inert', asyn
   expect(presses).equals(0)
   expect(buttons[0].getAttribute('aria-busy')).equals('true')
   expect(buttons[0].textContent).contains(
-    'Apply umpire requirements to the below seasons'
+    'Apply umpire requirements to the below divisions'
   )
   expect(
     getComputedStyle(buttons[0].firstElementChild!).backgroundColor

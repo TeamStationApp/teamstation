@@ -94,11 +94,11 @@ describe('the home-cards world', function () {
       const followed = direct.find(row => row.id === ids.followed)
       expect(followed?.source).equals('follow')
       const comets = direct.find(row => row.id === ids.comets) as
-        { record?: { w: number; l: number; seasonName?: string } } | undefined
+        { record?: { w: number; l: number; divisionName?: string } } | undefined
       expect(comets?.record).to.deep.include({
         w: 3,
         l: 2,
-        seasonName: ids.seasonName
+        divisionName: ids.divisionName
       })
       const [record] = await teamRecords(the(), { teamIds: [ids.comets] })
       expect([record.w, record.l, record.t]).deep.equals([3, 2, 0])
@@ -161,7 +161,7 @@ describe('the home-cards world', function () {
       seed.ids.rivals,
       seed.ids.followed,
       seed.ids.league,
-      seed.ids.season,
+      seed.ids.division,
       ...seed.ids.memberTeams.split(',')
     ]
     expect(users(first)).to.not.include.any.members(users(second))

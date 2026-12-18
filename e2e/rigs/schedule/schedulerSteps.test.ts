@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import { clockLabel, parseClock } from '../../../src/common/clockText'
-import * as world from '../../../src/server/dev/fixtures/autoSchedulerSeason'
+import * as world from '../../../src/server/dev/fixtures/autoSchedulerDivision'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { scriptLiteral } from '../pageScript'
@@ -25,6 +25,10 @@ import {
   cssString,
   datesRow,
   disabled,
+  DIVISION_A_SETTINGS,
+  DIVISION_A_WINDOWS,
+  DIVISION_ENDS_ON,
+  DIVISION_STARTS_ON,
   element,
   FIELD_ONE_HOURS,
   fill,
@@ -46,10 +50,6 @@ import {
   prepareAndBuild,
   readAnswer,
   scrollTo,
-  SEASON_A_SETTINGS,
-  SEASON_A_WINDOWS,
-  SEASON_ENDS_ON,
-  SEASON_STARTS_ON,
   setDay,
   setNumber,
   shown,
@@ -311,13 +311,13 @@ describe('scheduler steps: the world', function () {
     expect(WORLD).equals(world.WORLD)
   })
 
-  it('holds the world’s field hours and season settings', function () {
+  it('holds the world’s field hours and division settings', function () {
     expect(FIELD_ONE_HOURS).deep.equals(world.FIELD_ONE_HOURS)
-    expect(SEASON_A_WINDOWS).deep.equals(world.SEASON_A_WINDOWS)
-    expect(SEASON_A_SETTINGS).deep.equals(world.SEASON_A_SETTINGS)
-    expect([SEASON_STARTS_ON, SEASON_ENDS_ON]).deep.equals([
-      world.SEASON_STARTS_ON,
-      world.SEASON_ENDS_ON
+    expect(DIVISION_A_WINDOWS).deep.equals(world.DIVISION_A_WINDOWS)
+    expect(DIVISION_A_SETTINGS).deep.equals(world.DIVISION_A_SETTINGS)
+    expect([DIVISION_STARTS_ON, DIVISION_ENDS_ON]).deep.equals([
+      world.DIVISION_STARTS_ON,
+      world.DIVISION_ENDS_ON
     ])
   })
 })

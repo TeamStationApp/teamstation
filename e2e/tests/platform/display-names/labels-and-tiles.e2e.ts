@@ -40,9 +40,9 @@ import {
  * full on the people list and in the new-message picker, while the league's
  * plain member reads `Cal R`; Josh Smith and Josh Staumont both read
  * `Josh S` to the member, told apart by their affiliation lines; every
- * person, team and league tile sits on its tint; the season, which has no
+ * person, team and league tile sits on its tint; the division, which has no
  * picture, draws the league's; a Demo Hawks practice names its coach in full
- * for the administrator and short for the member; and the season's coach
+ * for the administrator and short for the member; and the division's coach
  * reads a player Demo Owls holds only by an open add short, with no guardian
  * of his. Each scenario seeds its own world and signs in as its reader.
  */
@@ -158,22 +158,22 @@ export default defineHarness({
       })
     },
 
-    'season-draws-league-picture': async ctx => {
+    'division-draws-league-picture': async ctx => {
       const world = await ctx.fixture('display-names')
       // The league's picture, stored as its administrator uploads one.
       const picture = await giveLeaguePicture(ctx, world)
       const web = await signedInPage(ctx, 'leagueAdmin', PHONE, STILL)
-      const season = named(world, 'Demo Regular')
+      const division = named(world, 'Demo Regular')
       await openSettled(
         ctx,
         web,
-        screens(world).season,
+        screens(world).division,
         named(world, 'Demo Hawks')
       )
-      await ctx.checkpoint('season-picture', {
+      await ctx.checkpoint('division-picture', {
         readBack: async () => {
           await eventually(async () => {
-            const tile = await tileBeside(web, season, picture)
+            const tile = await tileBeside(web, division, picture)
             expect(tile.pictures.length, 'the league’s picture').greaterThan(0)
             expect(tile.letters, 'no initials').deep.equals([])
           }, 15000)
@@ -181,19 +181,19 @@ export default defineHarness({
         golden: await stableGolden(web, world.nonce)
       })
       // And its chats, in the chat list.
-      await openChat(ctx, web, '/chat', season)
-      const chatRows = `[aria-label*="${season}"]`
-      await ctx.checkpoint('season-chat', {
+      await openChat(ctx, web, '/chat', division)
+      const chatRows = `[aria-label*="${division}"]`
+      await ctx.checkpoint('division-chat', {
         readBack: async () => {
           expect(await web.page.$$(chatRows)).length.greaterThan(0)
           await eventually(async () => {
             expect(
               (await picturesOf(web, picture, chatRows)).length,
-              'the season’s chats draw the league’s picture'
+              'the division’s chats draw the league’s picture'
             ).greaterThan(0)
           }, 15000)
         },
-        // The season's, league's and teams' chats are listed in an order
+        // The division's, league's and teams' chats are listed in an order
         // their ids set: each row of this world's is masked whole.
         golden: await stableGolden(web, world.nonce, [
           `[aria-label*="${world.nonce}"]`
@@ -208,7 +208,7 @@ export default defineHarness({
       await openSettled(
         ctx,
         web,
-        screens(world).season,
+        screens(world).division,
         named(world, 'Demo Owls')
       )
       await ctx.checkpoint('team-tile', {
@@ -217,7 +217,7 @@ export default defineHarness({
             tileTint(
               await tilesOf(web, 'DH', `[aria-label="Open ${hawks}"]`),
               teamTint(ids.teamA),
-              'Demo Hawks on the season’s teams'
+              'Demo Hawks on the division’s teams'
             )
           )
         }
@@ -342,13 +342,13 @@ export default defineHarness({
       })
     },
 
-    'season-coach-reads-held-player': async ctx => {
-      const { world, web } = await reader(ctx, 'seasonCoach')
+    'division-coach-reads-held-player': async ctx => {
+      const { world, web } = await reader(ctx, 'divisionCoach')
       const pages = screens(world)
-      // The season's list holds no players, only Ken Griffey, Josh Smith's
+      // The division's list holds no players, only Ken Griffey, Josh Smith's
       // guardian, in full.
-      await openSettled(ctx, web, pages.seasonPeople, 'Ken Griffey')
-      await ctx.checkpoint('season-people', {
+      await openSettled(ctx, web, pages.divisionPeople, 'Ken Griffey')
+      await ctx.checkpoint('division-people', {
         expect: [{ text: 'Ken Griffey' }],
         readBack: async () => {
           for (const name of [

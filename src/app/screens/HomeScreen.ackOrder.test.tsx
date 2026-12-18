@@ -26,7 +26,7 @@ const hawks: TeamSummary = asTeamSummary({
   logoUrl: null,
   record: null,
   kind: 'full',
-  seasonCategory: 'inSeason'
+  divisionCategory: 'inSeason'
 })
 
 const settle = async (ms = 10): Promise<void> => {
@@ -71,7 +71,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
     const client = Object.assign(state, {
       home: call('home', {
         teams: [{ ...hawks, direct: true, source: 'member' }],
-        seasons: [],
+        divisions: [],
         leagues: []
       }),
       recentGame: call('recentGame', null),
@@ -100,7 +100,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
             <HomeScreen
               client={client}
               onOpenTeam={() => undefined}
-              onOpenSeason={() => undefined}
+              onOpenDivision={() => undefined}
               onOpenGame={() => undefined}
             />
           </ScreenScopeProvider>
@@ -177,7 +177,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
     expect([count('home'), count('recentGame'), count('liveNow')]).deep.equals([
       1, 1, 1
     ])
-    // A play: the game's score moved, and no team or season did.
+    // A play: the game's score moved, and no team or division did.
     clock.advance(COALESCE_MS)
     await act(async () => {
       socket.changed('g1')
@@ -206,7 +206,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
         await Promise.resolve()
         return {
           teams: [{ ...hawks, record, direct: true, source: 'member' }],
-          seasons: [],
+          divisions: [],
           leagues: []
         }
       }
@@ -219,9 +219,9 @@ describe('S3: Home waits for the home scope before it reads', function () {
     await settle()
     expect(homeCalls(log)).equals(1)
     expect(document.body.textContent).not.include('1–0')
-    // Going final, the server tells the game, and its teams and season: the
+    // Going final, the server tells the game, and its teams and division: the
     // lists pass the first and read on the second.
-    record = { w: 1, l: 0, t: 0, seasonName: null }
+    record = { w: 1, l: 0, t: 0, divisionName: null }
     clock.advance(COALESCE_MS)
     await act(async () => {
       socket.changed('g1')
@@ -242,7 +242,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
         teams: [
           { ...hawks, name: 'Stored Hawks', direct: true, source: 'member' }
         ],
-        seasons: [],
+        divisions: [],
         leagues: []
       },
       'home.recent': []
@@ -264,7 +264,7 @@ describe('S3: Home waits for the home scope before it reads', function () {
             <HomeScreen
               client={client}
               onOpenTeam={() => undefined}
-              onOpenSeason={() => undefined}
+              onOpenDivision={() => undefined}
               onOpenGame={() => undefined}
               onLoaded={() => {
                 loaded++

@@ -14,14 +14,14 @@ export interface Amounts {
   /** Publishers: each may hold four cameras on the game of their team. */
   videographers: number
   leagues: number
-  seasons: number
+  divisions: number
   /**
-   * The most games one season holds. A real season is about 20 teams playing
-   * 20 games each, 200 in all, and this is double that: a season that fills
+   * The most games one division holds. A real division is about 20 teams playing
+   * 20 games each, 200 in all, and this is double that: a division that fills
    * goes on in another of its league, so the history is all there however it
    * is spread.
    */
-  seasonGames: number
+  divisionGames: number
   teams: number
   liveGames: number
   /** Finished games written play by play, which the rest are cloned from. */
@@ -41,9 +41,9 @@ export interface Amounts {
   guardianChildren: number
   guardianChildDepth: number
   roleTeams: number
-  roleSeasons: number
+  roleDivisions: number
   roleLeagues: number
-  largeLeagueSeasons: number
+  largeLeagueDivisions: number
   largeLeagueTeams: number
   duplicateTeams: number
   teamChainDepth: number
@@ -67,8 +67,8 @@ export const SCALES = {
     accounts: 5000,
     videographers: 5,
     leagues: 2,
-    seasons: 6,
-    seasonGames: 400,
+    divisions: 6,
+    divisionGames: 400,
     teams: 100,
     liveGames: 50,
     writtenFinishedGames: 10,
@@ -83,9 +83,9 @@ export const SCALES = {
     guardianChildren: 8,
     guardianChildDepth: 5,
     roleTeams: 80,
-    roleSeasons: 30,
+    roleDivisions: 30,
     roleLeagues: 6,
-    largeLeagueSeasons: 20,
+    largeLeagueDivisions: 20,
     largeLeagueTeams: 300,
     duplicateTeams: 24,
     teamChainDepth: 4,
@@ -106,8 +106,8 @@ export const SCALES = {
     accounts: 500,
     videographers: 5,
     leagues: 2,
-    seasons: 2,
-    seasonGames: 400,
+    divisions: 2,
+    divisionGames: 400,
     teams: 10,
     liveGames: 5,
     writtenFinishedGames: 3,
@@ -122,9 +122,9 @@ export const SCALES = {
     guardianChildren: 8,
     guardianChildDepth: 5,
     roleTeams: 8,
-    roleSeasons: 3,
+    roleDivisions: 3,
     roleLeagues: 2,
-    largeLeagueSeasons: 2,
+    largeLeagueDivisions: 2,
     largeLeagueTeams: 30,
     duplicateTeams: 24,
     teamChainDepth: 4,
@@ -153,9 +153,9 @@ export function amountsFor(
       `Unknown --scale ${scale}. Scales: ${Object.keys(SCALES).join(', ')}`
     )
   const amounts = { ...SCALES[scale as Scale], ...overrides }
-  if (!(amounts.seasonGames >= 1))
+  if (!(amounts.divisionGames >= 1))
     throw new Error(
-      `A season holds at least one game, not ${amounts.seasonGames}`
+      `A division holds at least one game, not ${amounts.divisionGames}`
     )
   // A smaller population than the table has in mind still seeds every shape.
   return {

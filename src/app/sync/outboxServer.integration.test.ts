@@ -1703,7 +1703,7 @@ describe('the outbox against the server', function () {
           id: gameId,
           home_team_id: f.teamA,
           away_team_id: f.teamB,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date()
         })
         .execute()
@@ -1781,7 +1781,7 @@ describe('the outbox against the server', function () {
           id: gameId,
           home_team_id: f.teamA,
           away_team_id: f.teamB,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date()
         })
         .execute()
@@ -1943,7 +1943,7 @@ describe('the outbox against the server', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(Date.now() + 3_600_000)
       })
       .execute()
