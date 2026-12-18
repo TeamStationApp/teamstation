@@ -121,8 +121,10 @@ of a run on round gating, whose gate runs once on the round's combined tree.
 Without a pass it refuses the commit and names the gate to run.
 
 The commit gate is a maintainers' tool and is not in this repository. Without
-it, commit with `git commit --no-verify`: the tests workflow runs
-`npm run precommit` on every pull request.
+it, commit with `TS_NO_COMMIT_GATE=1 git commit`: the hook skips the pass check,
+the commit-msg hook still drops a `Co-authored-by:` trailer, and the tests
+workflow runs `npm run precommit` on every pull request. Do not use
+`git commit --no-verify`, which skips the commit-msg hook too.
 
 `npm run precommit`, which the gate and CI run, runs lint, typecheck, `npm run e2e.ready`, `npm test` and
 the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the

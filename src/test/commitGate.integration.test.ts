@@ -20,17 +20,21 @@ interface Commit {
   status: number | null
   stderr: string
   committed: boolean
+  /** The commit's message, as the hooks left it. */
+  message: string
   ranChecks: boolean
 }
 
 /**
- * Commits a fixture through Husky and the real .husky/pre-commit in a fresh
- * repository. `npm` on the PATH is a stub that records any call, so a hook that
- * ran a check would leave checks.log. `prepare` runs before the commit, with
- * the repository, the staged tree and the hook's environment.
+ * Commits a fixture through Husky and the real .husky/pre-commit and
+ * .husky/commit-msg in a fresh repository. `npm` on the PATH is a stub that
+ * records any call, so a hook that ran a check would leave checks.log.
+ * `prepare` runs before the commit, with the repository, the staged tree and
+ * the hook's environment; `args` are the commit's.
  */
 function commitThroughHook(
-  prepare: (root: string, tree: string, env: NodeJS.ProcessEnv) => void
+  prepare: (root: string, tree: string, env: NodeJS.ProcessEnv) => void,
+  args: string[] = ['-m', 'Exercise the gate']
 ): Commit {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ts-commit-gate-')))
   const source = resolve('.')
@@ -46,6 +50,8 @@ function commitThroughHook(
     LOOP_KIT: join(root, 'no-loop-kit.mjs'),
     COMMIT_GATE_STATE: join(root, 'gate-state')
   })
+  delete env.LOOP_KIT_GATE_PASSES
+  delete env.TS_NO_COMMIT_GATE
   const git = (...args: string[]): string =>
     execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
   try {
@@ -64,10 +70,11 @@ function commitThroughHook(
         env
       }
     )
-    writeFileSync(
-      join(root, '.husky/pre-commit'),
-      readFileSync(join(source, '.husky/pre-commit'))
-    )
+    for (const hook of ['pre-commit', 'commit-msg'])
+      writeFileSync(
+        join(root, '.husky', hook),
+        readFileSync(join(source, '.husky', hook))
+      )
     writeFileSync(
       join(root, 'npm'),
       `#!${process.execPath}
@@ -82,7 +89,7 @@ process.exit(0)
     prepare(root, tree, env)
     env.GIT_DIR = join(root, '.git')
     env.GIT_WORK_TREE = root
-    const result = spawnSync('git', ['commit', '-m', 'Exercise the gate'], {
+    const result = spawnSync('git', ['commit', ...args], {
       cwd: root,
       env,
       encoding: 'utf8'
@@ -97,12 +104,35 @@ process.exit(0)
       status: result.status,
       stderr: result.stderr,
       committed: head.status === 0,
+      message: head.status === 0 ? git('log', '-1', '--format=%B') : '',
       ranChecks: existsSync(join(root, 'checks.log'))
     }
   } catch (error) {
     rmSync(root, { recursive: true, force: true })
     throw error
   }
+}
+
+/**
+ * The tree of `paths` as they stand in the working tree, alone: what a
+ * `git commit -a` or `git commit -- <paths>` of them writes.
+ */
+function treeOf(root: string, env: NodeJS.ProcessEnv, paths: string[]): string {
+  const index = join(root, '.git', 'scratch-index')
+  const scratch = { ...env, GIT_INDEX_FILE: index }
+  execFileSync('git', ['add', '--', ...paths], { cwd: root, env: scratch })
+  const tree = execFileSync('git', ['write-tree'], {
+    cwd: root,
+    env: scratch,
+    encoding: 'utf8'
+  }).trim()
+  rmSync(index, { force: true })
+  return tree
+}
+
+function recordPass(root: string, tree: string): void {
+  mkdirSync(join(root, 'gate-state/passed'), { recursive: true })
+  writeFileSync(join(root, 'gate-state/passed', tree), 'pass\n')
 }
 
 describe('the installed commit gate', function () {
@@ -115,7 +145,8 @@ describe('the installed commit gate', function () {
       expect(commit.status).equals(1)
       expect(commit.stderr).includes(`tree ${commit.tree} has no gate pass`)
       // A contributor without the gate is told the way out, and CI's check.
-      expect(commit.stderr).includes('git commit --no-verify')
+      expect(commit.stderr).includes('TS_NO_COMMIT_GATE=1 git commit')
+      expect(commit.stderr).not.includes('--no-verify')
       expect(commit.stderr).includes('CI runs npm run precommit')
       expect(commit.committed).equals(false)
     } finally {
@@ -125,8 +156,7 @@ describe('the installed commit gate', function () {
 
   it('commits a tree the gate has passed, still running no check', () => {
     const commit = commitThroughHook((root, tree) => {
-      mkdirSync(join(root, 'gate-state/passed'), { recursive: true })
-      writeFileSync(join(root, 'gate-state/passed', tree), 'pass\n')
+      recordPass(root, tree)
     })
     try {
       expect(commit.ranChecks).equals(false)
@@ -145,6 +175,7 @@ describe('the installed commit gate', function () {
           kit,
           `import { writeFileSync } from 'node:fs'
 writeFileSync(${JSON.stringify(join(root, 'kit-args.json'))}, JSON.stringify(process.argv.slice(2)))
+writeFileSync(${JSON.stringify(join(root, 'kit-passes.txt'))}, process.env.LOOP_KIT_GATE_PASSES ?? '')
 process.exit(${kitExit})
 `
         )
@@ -165,8 +196,81 @@ process.exit(${kitExit})
           '--cwd',
           commit.root
         ])
+        // Kit reads the same record the hook would, whatever the remote is named.
+        expect(
+          readFileSync(join(commit.root, 'kit-passes.txt'), 'utf8')
+        ).equals(join(commit.root, 'gate-state/passed'))
         expect(commit.status, commit.stderr).equals(kitExit)
         expect(commit.committed).equals(kitExit === 0)
+      } finally {
+        rmSync(commit.root, { recursive: true, force: true })
+      }
+    })
+  }
+  it('commits without a pass under TS_NO_COMMIT_GATE=1, still dropping a Co-authored-by trailer', () => {
+    const commit = commitThroughHook(
+      (_root, _tree, env) => {
+        env.TS_NO_COMMIT_GATE = '1'
+      },
+      ['-m', 'Exercise the gate\n\nCo-authored-by: A Tool <tool@example.com>']
+    )
+    try {
+      expect(commit.ranChecks).equals(false)
+      expect(commit.status, commit.stderr).equals(0)
+      expect(commit.committed).equals(true)
+      expect(commit.stderr).includes('TS_NO_COMMIT_GATE=1')
+      expect(commit.message).equals('Exercise the gate')
+    } finally {
+      rmSync(commit.root, { recursive: true, force: true })
+    }
+  })
+
+  for (const passed of ['committed', 'staged'] as const) {
+    it(`checks the tree a git commit -a writes, not the staged one (pass for the ${passed} tree)`, () => {
+      const commit = commitThroughHook(
+        (root, tree, env) => {
+          writeFileSync(join(root, 'fixture.txt'), 'changed, not staged\n')
+          recordPass(
+            root,
+            passed === 'committed' ? treeOf(root, env, ['fixture.txt']) : tree
+          )
+        },
+        ['-a', '-m', 'Exercise the gate']
+      )
+      try {
+        expect(commit.ranChecks).equals(false)
+        expect(commit.status, commit.stderr).equals(
+          passed === 'committed' ? 0 : 1
+        )
+        expect(commit.committed).equals(passed === 'committed')
+      } finally {
+        rmSync(commit.root, { recursive: true, force: true })
+      }
+    })
+
+    it(`checks the tree a partial commit writes, not the staged one (pass for the ${passed} tree)`, () => {
+      const commit = commitThroughHook(
+        (root, _tree, env) => {
+          writeFileSync(join(root, 'other.txt'), 'staged, not committed\n')
+          execFileSync('git', ['add', 'other.txt'], { cwd: root, env })
+          const staged = execFileSync('git', ['write-tree'], {
+            cwd: root,
+            env,
+            encoding: 'utf8'
+          }).trim()
+          recordPass(
+            root,
+            passed === 'committed' ? treeOf(root, env, ['fixture.txt']) : staged
+          )
+        },
+        ['-m', 'Exercise the gate', '--', 'fixture.txt']
+      )
+      try {
+        expect(commit.ranChecks).equals(false)
+        expect(commit.status, commit.stderr).equals(
+          passed === 'committed' ? 0 : 1
+        )
+        expect(commit.committed).equals(passed === 'committed')
       } finally {
         rmSync(commit.root, { recursive: true, force: true })
       }

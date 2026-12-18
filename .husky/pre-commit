@@ -5,19 +5,31 @@
 # or, for a run on round gating, that the commit is inside a round (the gate
 # then runs once on the round's combined tree). It runs no test.
 #
+# A contributor without the commit gate sets TS_NO_COMMIT_GATE=1: this check is
+# skipped, the other hooks (commit-msg's trailer check) still run, and CI runs
+# npm run precommit on the pull request.
+if [ "${TS_NO_COMMIT_GATE:-}" = 1 ]; then
+  echo "TS_NO_COMMIT_GATE=1: no gate pass checked; CI runs npm run precommit on the pull request" >&2
+  exit 0
+fi
+#
 # The check is loop-kit's (`kit gate commit`, the one place it lives). Without
 # loop-kit, the gate's own record decides: passed/<tree> in its state directory.
+# Kit is handed that same record (LOOP_KIT_GATE_PASSES), so it gates this
+# checkout whatever its remote is named.
 # The tree is the one this commit writes, from the index git hands the hook
 # (GIT_INDEX_FILE), so a `git commit -a` or a partial commit is checked as made.
 tree=$(git write-tree) || exit 1
+state=${COMMIT_GATE_STATE:-$HOME/.local/state/teamstation-commit-gate}
 kit=${LOOP_KIT:-$HOME/.cursor/skills/loop-kit/kit.mjs}
 if [ -f "$kit" ]; then
+  LOOP_KIT_GATE_PASSES=${LOOP_KIT_GATE_PASSES:-$state/passed}
+  export LOOP_KIT_GATE_PASSES
   exec node "$kit" gate commit --tree "$tree" --cwd "$PWD"
 fi
-state=${COMMIT_GATE_STATE:-$HOME/.local/state/teamstation-commit-gate}
 if [ -f "$state/passed/$tree" ]; then
   echo "tree $tree has a gate pass ($state/passed/$tree)"
   exit 0
 fi
-echo "not committed: tree $tree has no gate pass. Run the commit gate (remotePrecommit.sh <worktree>) on the staged tree, then commit again. This hook never runs the tests on this computer. Without the commit gate (a maintainers' tool, not in this repository), commit with git commit --no-verify: CI runs npm run precommit on the pull request." >&2
+echo "not committed: tree $tree has no gate pass. Run the commit gate (remotePrecommit.sh <worktree>) on the staged tree, then commit again. This hook never runs the tests on this computer. Without the commit gate (a maintainers' tool, not in this repository), commit with TS_NO_COMMIT_GATE=1 git commit: CI runs npm run precommit on the pull request." >&2
 exit 1
