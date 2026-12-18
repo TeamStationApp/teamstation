@@ -135,7 +135,12 @@ const statIdentity = {
       'Whether the line opens its player\u2019s page for this viewer. Absent from team tables, which is true.'
   },
   shortName: { type: 'string', description: PUBLIC_NAME },
-  teamId: { type: ['string', 'null'] }
+  teamId: { type: ['string', 'null'] },
+  countedDivisionId: {
+    type: ['string', 'null'],
+    description:
+      "On a box score, the division the line counts in: its team's division in the game's season, else the game's own; null for a game in no division. A batting line's `divisionAvg` is its average there."
+  }
 }
 const battingSchema = {
   type: 'object',

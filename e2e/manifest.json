@@ -53398,6 +53398,49 @@
       "file": "e2e/tests/schedule/divisions/counts-in.e2e.ts"
     },
     {
+      "id": "schedule/divisions/cross-division#box-score-player-agree",
+      "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/rows.ts",
+        "src/server/routes/stats.ts",
+        "src/server/routes/divisions.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/teams.ts",
+        "src/app/screens/BoxScore.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/divisions/cross-division",
+      "file": "e2e/tests/schedule/divisions/cross-division.e2e.ts"
+    },
+    {
       "id": "schedule/divisions/cross-division#listed-both-sides",
       "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
       "kind": "e2e",
@@ -53406,7 +53449,9 @@
         "src/server/stats/rows.ts",
         "src/server/routes/stats.ts",
         "src/server/routes/divisions.ts",
-        "src/server/groups/publicSummary.ts"
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/teams.ts",
+        "src/app/screens/BoxScore.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
