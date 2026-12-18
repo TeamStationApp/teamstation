@@ -412,9 +412,32 @@ export function analyzeMotion(
         // The run's first frame, then each frame in which the edge moved.
         let run: number[] = []
         let still = 0
-        for (let i = 0; i <= series.length; i++) {
+        // Flags the run when it is a slide; true once it has flagged one.
+        const slid = (): boolean => {
+          const moved =
+            run.length >= 3
+              ? Math.abs(
+                  edgeOf(box(run[run.length - 1]), edge) -
+                    edgeOf(box(run[0]), edge)
+                )
+              : 0
+          if (moved <= 40) return false
+          const frames = run[run.length - 1] - run[0] + 1
+          flags.push({
+            kind: 'reduced-slide',
+            elements: [name],
+            frames: [run[0], run[run.length - 1]],
+            times: [ts[run[0]], ts[run[run.length - 1]]],
+            edge,
+            px: round(moved),
+            detail: `${name} slid ${round(moved)} px at full opacity over ${frames} frames with Reduce Motion on`
+          })
+          return true
+        }
+        let flagged = false
+        for (let i = 0; i < series.length; i++) {
           const b = series[i]
-          const on = b !== undefined && full(b, v)
+          const on = full(b, v)
           if (on && run.length > 0) {
             if (edgeOf(b, edge) !== edgeOf(box(i - 1), edge)) {
               run.push(i)
@@ -423,29 +446,12 @@ export function analyzeMotion(
             }
             if (++still <= HOLD) continue
           }
-          const moved =
-            run.length >= 3
-              ? Math.abs(
-                  edgeOf(box(run[run.length - 1]), edge) -
-                    edgeOf(box(run[0]), edge)
-                )
-              : 0
-          if (moved > 40) {
-            const frames = run[run.length - 1] - run[0] + 1
-            flags.push({
-              kind: 'reduced-slide',
-              elements: [name],
-              frames: [run[0], run[run.length - 1]],
-              times: [ts[run[0]], ts[run[run.length - 1]]],
-              edge,
-              px: round(moved),
-              detail: `${name} slid ${round(moved)} px at full opacity over ${frames} frames with Reduce Motion on`
-            })
-            break
-          }
+          if ((flagged = slid())) break
           run = on ? [i] : []
           still = 0
         }
+        // The run still open at the last frame.
+        if (!flagged) slid()
       }
     }
   }
