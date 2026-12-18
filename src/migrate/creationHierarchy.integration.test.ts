@@ -15,7 +15,7 @@ describe('independent creation relations', function () {
       .values({ id: 'l', name: 'Demo League' })
       .execute()
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2027-03-01`,
@@ -66,12 +66,12 @@ describe('independent creation relations', function () {
   })
   it('allows one standalone parent but refuses two or a conflicting league', async () => {
     await h.db
-      .insertInto('season_team_parents')
-      .values({ team_id: 'tem_account', season_id: 's1' })
+      .insertInto('division_team_parents')
+      .values({ team_id: 'tem_account', division_id: 's1' })
       .execute()
     const refused = await h.db
-      .insertInto('season_team_parents')
-      .values({ team_id: 'tem_account', season_id: 's2' })
+      .insertInto('division_team_parents')
+      .values({ team_id: 'tem_account', division_id: 's2' })
       .execute()
       .then(
         () => null,
@@ -79,7 +79,7 @@ describe('independent creation relations', function () {
       )
     expect(refused).property('code', '23514')
     expect(
-      await h.db.selectFrom('season_team_parents').selectAll().execute()
+      await h.db.selectFrom('division_team_parents').selectAll().execute()
     ).length(1)
     const mismatch = await h.db
       .updateTable('teams')
@@ -94,12 +94,12 @@ describe('independent creation relations', function () {
   })
   it('commits a consistent multi-parent transition and preserves participation on unlink', async () => {
     await h.db
-      .insertInto('season_teams')
-      .values({ team_id: 'tem_account', season_id: 's1' })
+      .insertInto('division_teams')
+      .values({ team_id: 'tem_account', division_id: 's1' })
       .execute()
     await h.db.transaction().execute(async trx => {
       await trx
-        .deleteFrom('season_team_parents')
+        .deleteFrom('division_team_parents')
         .where('team_id', '=', 'tem_account')
         .execute()
       await trx
@@ -108,31 +108,31 @@ describe('independent creation relations', function () {
         .where('id', '=', 'tem_account')
         .execute()
       await trx
-        .insertInto('season_team_parents')
+        .insertInto('division_team_parents')
         .values([
-          { team_id: 'tem_account', season_id: 'sl1' },
-          { team_id: 'tem_account', season_id: 'sl2' }
+          { team_id: 'tem_account', division_id: 'sl1' },
+          { team_id: 'tem_account', division_id: 'sl2' }
         ])
         .execute()
     })
     expect(
-      await h.db.selectFrom('season_team_parents').selectAll().execute()
+      await h.db.selectFrom('division_team_parents').selectAll().execute()
     ).length(2)
     await h.db
-      .deleteFrom('season_team_parents')
+      .deleteFrom('division_team_parents')
       .where('team_id', '=', 'tem_account')
       .execute()
-    expect(await h.db.selectFrom('season_teams').selectAll().execute()).length(
-      1
-    )
+    expect(
+      await h.db.selectFrom('division_teams').selectAll().execute()
+    ).length(1)
   })
   it('enforces all parent writers, source uniqueness and receipt ownership', async () => {
     await h.db
-      .insertInto('season_team_parents')
-      .values({ team_id: 'tem_account', season_id: 'sl1' })
+      .insertInto('division_team_parents')
+      .values({ team_id: 'tem_account', division_id: 'sl1' })
       .execute()
     const bad = await h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ league_id: null })
       .where('id', '=', 'sl1')
       .execute()
@@ -191,11 +191,11 @@ describe('independent creation relations', function () {
       .values({ id: 'concurrent', name: 'Demo Visitors' })
       .execute()
     const results = await Promise.allSettled(
-      ['s1', 's2'].map(async seasonId => {
+      ['s1', 's2'].map(async divisionId => {
         await h.db.transaction().execute(async trx => {
           await trx
-            .insertInto('season_team_parents')
-            .values({ team_id: 'concurrent', season_id: seasonId })
+            .insertInto('division_team_parents')
+            .values({ team_id: 'concurrent', division_id: divisionId })
             .execute()
         })
       })
@@ -204,7 +204,7 @@ describe('independent creation relations', function () {
     expect(results.filter(result => result.status === 'rejected')).length(1)
     expect(
       await h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', 'concurrent')
         .execute()

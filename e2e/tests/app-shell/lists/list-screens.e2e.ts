@@ -43,7 +43,7 @@ const GAME = {
   awayTeamName: 'Badgers',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: 'sea_1',
+  divisionId: 'sea_1',
   startAt: '2026-10-04T23:45:00.000Z',
   venue: 'Field 2',
   status: 'final',
@@ -236,7 +236,7 @@ async function open(run: ListRun, path: string): Promise<Page> {
         awayTeamId: 'away',
         homeTeamName: 'Hawks',
         awayTeamName: 'Owls',
-        seasonId: null,
+        divisionId: null,
         startAt: null,
         venue: null,
         status: 'final',
@@ -282,7 +282,7 @@ async function open(run: ListRun, path: string): Promise<Page> {
         awayTeamId: 'tem_away',
         homeTeamName: 'Sox',
         awayTeamName: 'Badgers',
-        seasonId: null,
+        divisionId: null,
         startAt: '2026-10-04T23:45:00.000Z',
         venue: null,
         status: 'final',
@@ -295,7 +295,7 @@ async function open(run: ListRun, path: string): Promise<Page> {
       }
     ],
     [
-      '*/api/v1/seasons',
+      '*/api/v1/divisions',
       200,
       [
         {
@@ -807,15 +807,15 @@ for (const size of SIZES) {
     })
     expect(back.selected).equals('Past')
 
-    const season = await open(run, '/seasons/sea_1?tab=schedule')
-    const seasonStrip = await until('the season filter', async () => {
-      const read = await whenStrip(season)
+    const division = await open(run, '/divisions/sea_1?tab=schedule')
+    const divisionStrip = await until('the division filter', async () => {
+      const read = await whenStrip(division)
       if (read == null) return undefined
       if (read.selected !== 'Past') return undefined
       return read
     })
-    expect(seasonStrip.past).lessThan(seasonStrip.upcoming)
-    await season.close()
+    expect(divisionStrip.past).lessThan(divisionStrip.upcoming)
+    await division.close()
   })
 
   scenario('box-score', size, async function (_ctx, run) {

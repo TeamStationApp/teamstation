@@ -439,8 +439,8 @@ describe('scheduleUi.test.tsx', () => {
       games: [
         {
           id: 'game',
-          seasonId: 'spring',
-          seasonName: 'Spring',
+          divisionId: 'spring',
+          divisionName: 'Spring',
           levelId: 'majors',
           levelName: 'majors',
           startAt: '2099-04-03T00:00:00Z',
@@ -670,7 +670,7 @@ describe('scheduleUi.test.tsx', () => {
         name: 'umpireSchedule',
         id: 'demo',
         view: 'league',
-        priorSeasons: 'true',
+        priorDivisions: 'true',
         days: '0',
         levels: 'majors',
         from: '08:00',
@@ -691,14 +691,14 @@ describe('scheduleUi.test.tsx', () => {
     expect(target('Monday').getAttribute('aria-pressed')).equals('true')
     expect(target('Monday').getAttribute('aria-selected')).equals('true')
     expect(target('majors').getAttribute('aria-selected')).equals('true')
-    expect((target('Prior seasons') as HTMLInputElement).checked).equals(true)
-    await press('Prior seasons')
+    expect((target('Prior divisions') as HTMLInputElement).checked).equals(true)
+    await press('Prior divisions')
     await press('Monday')
     await press('Sunday')
     await press('majors')
     await press('AA')
     await press('Cancel')
-    expect(current!.priorSeasons).equals('true')
+    expect(current!.priorDivisions).equals('true')
     expect(current!.days).equals('0')
     expect(current!.levels).equals('majors')
     await press('Schedule filters')
@@ -734,7 +734,7 @@ describe('scheduleUi.test.tsx', () => {
     expect(target('Monday').getAttribute('aria-selected')).equals('false')
     expect(target('majors').getAttribute('aria-selected')).equals('false')
     await press('Apply filters')
-    expect(current!.priorSeasons).equals(undefined)
+    expect(current!.priorDivisions).equals(undefined)
     expect(current!.days).equals(undefined)
     expect(current!.from).equals(undefined)
     expect(target('Schedule filters').textContent).equals('filter_altFilter')
@@ -1289,7 +1289,7 @@ describe('scheduleUi.test.tsx', () => {
       await press(option)
     }
 
-    it('heads a Division column after Date and fills it with each game’s season, in both views', async () => {
+    it('heads a Division column after Date and fills it with each game’s division, in both views', async () => {
       for (const view of ['umpire', 'league'] as const) {
         const f = fixture()
         f.schedule.view = view
@@ -1346,7 +1346,9 @@ describe('scheduleUi.test.tsx', () => {
           '[data-testid="sort-icon"]'
         )!.textContent
       ).equals('19')
-      expect(target('Then by Season, A to Z').textContent).contains('Season')
+      expect(target('Then by Division, A to Z').textContent).contains(
+        'Division'
+      )
       // A filter and one sort: Save filter, then the sort and + Sort, then
       // Save sort, last.
       await pick('umpire-sort-2', 'Remove sort')
@@ -1378,13 +1380,13 @@ describe('scheduleUi.test.tsx', () => {
       const plain = await harness(f)
       expect(sent(plain.queries[0]).has('sort')).equals(false)
       const cases: Array<[string, string | null, string[]]> = [
-        ['date,-season', 'date,-season', ['Date', 'Season']],
+        ['date,-division', 'date,-division', ['Date', 'Division']],
         [
-          'bogus,season,-season,certification',
-          'season,certification',
-          ['Season', 'Certification']
+          'bogus,division,-division,certification',
+          'division,certification',
+          ['Division', 'Certification']
         ],
-        ['bogus', null, ['Date', 'Season']],
+        ['bogus', null, ['Date', 'Division']],
         ['none', 'none', ['Sort']]
       ]
       for (const [link, query, labels] of cases) {
@@ -1407,13 +1409,13 @@ describe('scheduleUi.test.tsx', () => {
 
     it('shows the sort the server applied when the route has none', async () => {
       const f = fixture()
-      f.schedule.sort = ['-certification', 'seasonPriority']
-      f.schedule.settings.sort = ['-certification', 'seasonPriority']
+      f.schedule.sort = ['-certification', 'divisionPriority']
+      f.schedule.settings.sort = ['-certification', 'divisionPriority']
       await harness(f)
       expect(target('Sort by Certification, Z to A')).not.equals(undefined)
-      expect(target('Then by Season, league order, first to last')).not.equals(
-        undefined
-      )
+      expect(
+        target('Then by Division, league order, first to last')
+      ).not.equals(undefined)
       expect(saveSort()).equals(null)
     })
 
@@ -1421,8 +1423,8 @@ describe('scheduleUi.test.tsx', () => {
       const f = fixture()
       const h = await harness(f, { filter: 'none' })
       await pick('umpire-sort-1', 'Date, newest to oldest')
-      expect(h.route()).includes({ sort: '-date,season', filter: 'none' })
-      expect(sent(h.queries.at(-1)!).get('sort')).equals('-date,season')
+      expect(h.route()).includes({ sort: '-date,division', filter: 'none' })
+      expect(sent(h.queries.at(-1)!).get('sort')).equals('-date,division')
       await pick('umpire-sort-1', 'Remove sort')
       await pick('umpire-sort-1', 'Remove sort')
       expect(h.route().sort).equals('none')
@@ -1460,7 +1462,7 @@ describe('scheduleUi.test.tsx', () => {
       await harness(f)
       expect(saveSort()).equals(null)
       // The built-in default in the route, with none saved: none.
-      await harness(fixture(), { sort: 'date,season' })
+      await harness(fixture(), { sort: 'date,division' })
       expect(saveSort()).equals(null)
       // The saved default in the route: none.
       const g = fixture()
@@ -1473,7 +1475,7 @@ describe('scheduleUi.test.tsx', () => {
         saves.push([league, settings])
         return { management: true, credits: true, sort: settings.sort }
       }
-      const h = await harness(g, { sort: 'seasonPriority' })
+      const h = await harness(g, { sort: 'divisionPriority' })
       expect(saveSort()).not.equals(null)
       expect(saveSort()!.getAttribute('aria-label')).equals(
         'Save this sort as the league default'
@@ -1485,18 +1487,18 @@ describe('scheduleUi.test.tsx', () => {
         ).backgroundColor
       ).not.equals(
         getComputedStyle(
-          target('Sort by Season, league order, first to last').querySelector(
+          target('Sort by Division, league order, first to last').querySelector(
             '[data-testid="settings-pill-tab"]'
           )!
         ).backgroundColor
       )
       const reads = h.queries.length
       await press('Save this sort as the league default')
-      expect(saves).deep.equals([['demo', { sort: ['seasonPriority'] }]])
+      expect(saves).deep.equals([['demo', { sort: ['divisionPriority'] }]])
       expect(saveSort()).equals(null)
       // The rows are already in this sort: nothing is read again.
       expect(h.queries).length(reads)
-      expect(h.route().sort).equals('seasonPriority')
+      expect(h.route().sort).equals('divisionPriority')
     })
 
     it('shows the screen’s error when Save sort fails, and keeps the button', async () => {
@@ -1526,7 +1528,7 @@ describe('scheduleUi.test.tsx', () => {
         credits: true,
         sort: settings.sort
       })
-      await harness(f, { sort: 'seasonPriority' })
+      await harness(f, { sort: 'divisionPriority' })
       expect(saveSort()).not.equals(null)
       // The later page's read waits on the test, and answers with the
       // default as the server held it when the read began.
@@ -1648,16 +1650,18 @@ describe('scheduleUi.test.tsx', () => {
           { ...levelsOnly, levels: ['aa'] }
         )
       ).equals(true)
-      expect(routeNamesFilter({ ...route, priorSeasons: 'true' })).equals(false)
+      expect(routeNamesFilter({ ...route, priorDivisions: 'true' })).equals(
+        false
+      )
       expect(routeNamesFilter({ ...route, to: '18:00' })).equals(true)
       expect(
         withAvailability(
-          { ...route, priorSeasons: 'true', levels: 'aa' },
+          { ...route, priorDivisions: 'true', levels: 'aa' },
           { ...weeknights, levels: [], days: [] }
         )
       ).deep.equals({
         ...route,
-        priorSeasons: 'true',
+        priorDivisions: 'true',
         levels: undefined,
         days: undefined,
         from: '17:00',
@@ -1692,7 +1696,7 @@ describe('scheduleUi.test.tsx', () => {
       await press('Cancel')
       expect(h.route().to).equals(undefined)
     })
-    it('waits for the saved filter, then applies it with its zone and keeps prior seasons', async () => {
+    it('waits for the saved filter, then applies it with its zone and keeps prior divisions', async () => {
       const f = fixture()
       const read = deferred<UmpireAvailability | null>()
       const leagues: string[] = []
@@ -1700,7 +1704,7 @@ describe('scheduleUi.test.tsx', () => {
         leagues.push(league)
         return await read.promise
       }
-      const h = await harness(f, { priorSeasons: 'true' })
+      const h = await harness(f, { priorDivisions: 'true' })
       expect(leagues).deep.equals(['demo'])
       // No schedule request before the saved filter is known.
       expect(h.queries).deep.equals([])
@@ -1714,7 +1718,7 @@ describe('scheduleUi.test.tsx', () => {
         from: '17:00',
         to: '23:00',
         timezone: other,
-        priorSeasons: 'true'
+        priorDivisions: 'true'
       })
       expect(h.route().levels).equals(undefined)
       const first = new URLSearchParams(h.queries[0].split('?')[1])

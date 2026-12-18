@@ -16,7 +16,7 @@ const ref = {
   type: 'object',
   required: ['kind', 'id'],
   properties: {
-    kind: { type: 'string', enum: ['league', 'season', 'team'] },
+    kind: { type: 'string', enum: ['league', 'division', 'team'] },
     id: { type: 'string' }
   }
 }
@@ -41,7 +41,7 @@ const action = {
   }
 }
 const retryKey = { type: 'string', minLength: 8, maxLength: 120 }
-/** A season's or team's Playing Time Rules, each rule with its default. */
+/** A division's or team's Playing Time Rules, each rule with its default. */
 export const playingTimeRulesSchema = (() => {
   // By the rule's name, a large roster's block's the same as the main one's.
   const choices: Record<string, readonly unknown[]> = {
@@ -95,7 +95,7 @@ export const playingTimeRulesSchema = (() => {
     type: 'object',
     nullable: true,
     description:
-      "The whole set. A missing rule takes its default, and a missing block its defaults; a value out of range or not one of its choices is a 400 naming the rule. Null is none on a season, and on a team follows its managing season again. A team stores a full copy, so a later change to the season never reaches it. A league answers 400. A set in the first version's shape (no `measuredIn`, and one of that version's keys such as `mandatoryPlay`) is read into this one. 'none' is no deadline, no catcher limit, or (`catcherBlocksPitching`) no block on pitching.",
+      "The whole set. A missing rule takes its default, and a missing block its defaults; a value out of range or not one of its choices is a 400 naming the rule. Null is none on a division, and on a team follows its managing division again. A team stores a full copy, so a later change to the division never reaches it. A league answers 400. A set in the first version's shape (no `measuredIn`, and one of that version's keys such as `mandatoryPlay`) is read into this one. 'none' is no deadline, no catcher limit, or (`catcherBlocksPitching`) no block on pitching.",
     properties: properties(DEFAULT_PLAYING_TIME_RULES)
   }
 })()
@@ -118,7 +118,7 @@ const relationship = {
     },
     actions: { type: 'array', items: action },
     teamId: { type: 'string' },
-    seasonId: { type: 'string' },
+    divisionId: { type: 'string' },
     recipientUserId: userIdSchema,
     recipientEmail: {
       type: 'string',
@@ -223,7 +223,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/me/groups': {
       get: {
         summary:
-          'Your explicitly accessible groups, ordered by season date range',
+          'Your explicitly accessible groups, ordered by division date range',
         security: [{ bearer: [] }],
         parameters: [
           {
@@ -240,35 +240,35 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     '/me/follows': {
       get: {
         summary:
-          'The leagues, seasons and teams you follow as a fan, oldest first; following grants no access',
+          'The leagues, divisions and teams you follow as a fan, oldest first; following grants no access',
         security: [{ bearer: [] }],
         responses
       }
     },
     '/me/follows/{kind}/{id}': {
       put: {
-        summary: 'Follow a league, season or team; repeating it is harmless',
+        summary: 'Follow a league, division or team; repeating it is harmless',
         security: [{ bearer: [] }],
         parameters: [
           {
             name: 'kind',
             in: 'path',
             required: true,
-            schema: { type: 'string', enum: ['league', 'season', 'team'] }
+            schema: { type: 'string', enum: ['league', 'division', 'team'] }
           },
           parameter('id')
         ],
         responses
       },
       delete: {
-        summary: 'Stop following a league, season or team',
+        summary: 'Stop following a league, division or team',
         security: [{ bearer: [] }],
         parameters: [
           {
             name: 'kind',
             in: 'path',
             required: true,
-            schema: { type: 'string', enum: ['league', 'season', 'team'] }
+            schema: { type: 'string', enum: ['league', 'division', 'team'] }
           },
           parameter('id')
         ],
@@ -394,20 +394,20 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         }
       }
     },
-    '/seasons/{seasonId}/memberships/{teamId}': {
+    '/divisions/{divisionId}/memberships/{teamId}': {
       delete: {
         summary:
           'Either endpoint admin ends competition membership, preserving all games and parent permissions',
         security: [{ bearer: [] }],
-        parameters: [parameter('seasonId'), parameter('teamId')],
+        parameters: [parameter('divisionId'), parameter('teamId')],
         responses
       },
       put: {
-        summary: 'Flag a team in a season as an exhibition team, or not',
+        summary: 'Flag a team in a division as an exhibition team, or not',
         security: [{ bearer: [] }],
         description:
-          'For a season admin. The team must be an active or parent-managed team of the season. A flagged team is listed under Exhibition Teams, and the Auto-Scheduler gives it exhibition games only.',
-        parameters: [parameter('seasonId'), parameter('teamId')],
+          'For a division admin. The team must be an active or parent-managed team of the division. A flagged team is listed under Exhibition Teams, and the Auto-Scheduler gives it exhibition games only.',
+        parameters: [parameter('divisionId'), parameter('teamId')],
         requestBody: body({
           type: 'object',
           required: ['exhibition'],
@@ -415,7 +415,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         }),
         responses: {
           ...responses,
-          200: { description: '{ seasonId, teamId, exhibition }' }
+          200: { description: '{ divisionId, teamId, exhibition }' }
         }
       }
     },
@@ -426,7 +426,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         security: [{ bearer: [] }],
         parameters: [parameter('kind'), parameter('id')],
         description:
-          'Changing season dates or timezone never moves a game; affected pending competition invitations are superseded.',
+          'Changing division dates or timezone never moves a game; affected pending competition invitations are superseded.',
         requestBody: body({
           type: 'object',
           properties: {
@@ -441,7 +441,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
               nullable: true,
               enum: [...PLAYER_NAME_PRIVACY, null],
               description:
-                "How the public reads this level's player names. Null is Default, which inherits from the seasons and leagues that manage it. Group detail answers the stored value, the resolved format and the levels it was inherited from."
+                "How the public reads this level's player names. Null is Default, which inherits from the divisions and leagues that manage it. Group detail answers the stored value, the resolved format and the levels it was inherited from."
             },
             playingTimeRules: playingTimeRulesSchema
           }
@@ -483,10 +483,13 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
               type: 'array',
               items: {
                 type: 'object',
-                required: ['teamId', 'parentSeasonIds'],
+                required: ['teamId', 'parentDivisionIds'],
                 properties: {
                   teamId: { type: 'string' },
-                  parentSeasonIds: { type: 'array', items: { type: 'string' } }
+                  parentDivisionIds: {
+                    type: 'array',
+                    items: { type: 'string' }
+                  }
                 }
               }
             }
@@ -521,7 +524,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           }
         ],
         description:
-          'hasPending counts the rows with `canAct` across every page: requests this person can answer, and `recordingUpload` reminders and `localCopyExpiring` warnings not yet dismissed. It also counts an `umpireMissingSlots` digest (games of a league still missing umpires, for an admin who turned it on) until it is dismissed or the next day’s replaces it: the default list holds it too, `accepted` without `canAct`. The default list is those rows, reminders first; a reminder is `pending` with `canAct` and carries `gameId` and `liveStreamId`. history holds every other status: decided requests, and every piece of information, grants (somebody added you to a team, season or league), scheduling notices and `umpireSignUp` and `umpireWithdraw` notices included, which are recorded `accepted` and so are history from the start. An umpire notice carries `leagueId` and `gameId`, the game its league’s umpire schedule opens on. A grant carries `leave`, the level it gave, while you are still in it. Viewing an item does not resolve it. Eligibility is recomputed from current roles.',
+          'hasPending counts the rows with `canAct` across every page: requests this person can answer, and `recordingUpload` reminders and `localCopyExpiring` warnings not yet dismissed. It also counts an `umpireMissingSlots` digest (games of a league still missing umpires, for an admin who turned it on) until it is dismissed or the next day’s replaces it: the default list holds it too, `accepted` without `canAct`. The default list is those rows, reminders first; a reminder is `pending` with `canAct` and carries `gameId` and `liveStreamId`. history holds every other status: decided requests, and every piece of information, grants (somebody added you to a team, division or league), scheduling notices and `umpireSignUp` and `umpireWithdraw` notices included, which are recorded `accepted` and so are history from the start. An umpire notice carries `leagueId` and `gameId`, the game its league’s umpire schedule opens on. A grant carries `leave`, the level it gave, while you are still in it. Viewing an item does not resolve it. Eligibility is recomputed from current roles.',
         responses
       }
     },
@@ -564,21 +567,21 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
       }
     }
   }
-  for (const collection of ['leagues', 'seasons', 'teams'])
+  for (const collection of ['leagues', 'divisions', 'teams'])
     paths[`/${collection}/{id}`] = {
       get: {
         summary:
           'Public minimal group profile with optional current management capability',
         parameters: [parameter('id')],
         description:
-          'Only group identity, locality, true parents, competition membership, shortened staff names, published schedule and aggregate results. Each of a team\u2019s `staff` carries its account `userId`, which alone picks their tile\u2019s colour, and nothing else of theirs. No roster, statistics, other user IDs, contacts, full staff surname, events or media. `nonMemberView` is true on a team for anybody signed in who is not a member of it, following it or not, whose private team reads are the non-member view; false for members, for nobody signed in, and on every season and league. `canManagePeople` is true for its administrators, coaches and assistants, who open anybody on its people list and give or take away every role there but Admin; `canSeePeople` for its members and role holders, who read that list; `canManageRoster`, on a team only, for its administrators, coaches, assistants and scorekeepers, who add and create its players. For an administrator of a season or team, `playingTimeRules` is its own Playing Time Rules or null; a team\u2019s also has `seasonPlayingTimeRules`, `{ season: { id, name }, rules }` from the latest-starting managing season with rules, or null. Nobody else is sent either field. A season\u2019s `group` carries `leagueId` and `leaguePictureUrl`, its league\u2019s signed picture (null without one), which the season is drawn with when its own `imageUrl` is null; `leaguePictureUrl` is null on a team or a league.',
+          'Only group identity, locality, true parents, competition membership, shortened staff names, published schedule and aggregate results. Each of a team\u2019s `staff` carries its account `userId`, which alone picks their tile\u2019s colour, and nothing else of theirs. No roster, statistics, other user IDs, contacts, full staff surname, events or media. `nonMemberView` is true on a team for anybody signed in who is not a member of it, following it or not, whose private team reads are the non-member view; false for members, for nobody signed in, and on every division and league. `canManagePeople` is true for its administrators, coaches and assistants, who open anybody on its people list and give or take away every role there but Admin; `canSeePeople` for its members and role holders, who read that list; `canManageRoster`, on a team only, for its administrators, coaches, assistants and scorekeepers, who add and create its players. For an administrator of a division or team, `playingTimeRules` is its own Playing Time Rules or null; a team\u2019s also has `divisionPlayingTimeRules`, `{ division: { id, name }, rules }` from the latest-starting managing division with rules, or null. Nobody else is sent either field. A division\u2019s `group` carries `leagueId` and `leaguePictureUrl`, its league\u2019s signed picture (null without one), which the division is drawn with when its own `imageUrl` is null; `leaguePictureUrl` is null on a team or a league.',
         responses
       }
     }
-  paths['/seasons'] = {
+  paths['/divisions'] = {
     post: {
       summary:
-        'Create a reference date range season; optional parent league requires its admin',
+        'Create a reference date range division; optional parent league requires its admin',
       security: [{ bearer: [] }],
       requestBody: body({
         type: 'object',
@@ -592,7 +595,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           idempotencyKey: retryKey
         }
       }),
-      responses: { ...responses, 201: { description: 'Created season' } }
+      responses: { ...responses, 201: { description: 'Created division' } }
     }
   }
   for (const decision of ['accept', 'decline', 'withdraw', 'resend'])

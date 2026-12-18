@@ -4,7 +4,11 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { field, input, season } from '../../common/autoScheduler/fixtures.test'
+import {
+  division as divisionFixture,
+  field,
+  input
+} from '../../common/autoScheduler/fixtures.test'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { HttpError } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
@@ -25,11 +29,11 @@ import * as snapshotModule from './snapshot'
 
 const clock = { now: () => new Date('2027-01-01') }
 const venue = field()
-const division = season()
+const division = divisionFixture()
 const [home, away] = division.participants
 const game: PlannedGame = {
   key: 'planned',
-  seasonId: division.id,
+  divisionId: division.id,
   homeTeamId: home,
   awayTeamId: away,
   exhibition: false,
@@ -47,7 +51,7 @@ const outside = {
   size: null,
   homeTeamId: 'external',
   awayTeamId: 'visitor',
-  seasonId: 'elsewhere',
+  divisionId: 'elsewhere',
   start: Date.parse(game.startAt),
   end: Date.parse(game.endAt)
 }
@@ -61,7 +65,7 @@ const snap: Snapshot = {
   replaceGameIds: [],
   reschedules: [],
   teams: [],
-  seasons: [{ id: division.id, name: division.name, timezone: 'UTC' }],
+  divisions: [{ id: division.id, name: division.name, timezone: 'UTC' }],
   fields: [venue]
 }
 const sharedFieldRow = {
@@ -99,9 +103,9 @@ describe('manager-aware preview decisions without a database', () => {
   })
   it('discovers the required replacement manager and checks a kept game against all live intervals', async () => {
     mock.method(setup, 'scheduleSetup', async () => ({
-      seasonIds: [division.id],
+      divisionIds: [division.id],
       fieldIds: [venue.id],
-      seasons: [
+      divisions: [
         {
           ...division,
           settings: {
@@ -191,7 +195,7 @@ describe('manager-aware preview decisions without a database', () => {
     }))
     const scheduled = {
       id: 'old',
-      season_id: division.id,
+      division_id: division.id,
       home_team_id: home,
       away_team_id: away,
       status: 'scheduled',
@@ -214,7 +218,7 @@ describe('manager-aware preview decisions without a database', () => {
         [
           ['from "venue_claims"', []],
           ['from "teams"', [{ id: home }, { id: away }]],
-          ['from "season_team_parents"', []],
+          ['from "division_team_parents"', []],
           ['from "games"', [scheduled]],
           ['from "group_requests"', []],
           ['from "scope_roles"', teamRows.slice(0, 1)],
@@ -302,7 +306,7 @@ describe('manager-aware preview decisions without a database', () => {
             })
             expect(result.engine.weeklyGames).deep.equals([
               {
-                seasonId: keep.seasonId,
+                divisionId: keep.divisionId,
                 fieldId: keep.fieldId,
                 teamIds: [keep.homeTeamId, keep.awayTeamId],
                 start: Date.parse(keep.startAt)
@@ -326,7 +330,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []],
+        ['from "division_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
         ['from "league_field_windows"', []],
         ['from "venue_claims"', []]
@@ -344,12 +348,12 @@ describe('manager-aware preview decisions without a database', () => {
       }
     )
   })
-  it('rechecks new league hours and season or field blackouts when publishing an older preview', async () => {
+  it('rechecks new league hours and division or field blackouts when publishing an older preview', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(snapshotModule, 'headCoachesOf', async () => ({}))
     mock.method(calendar, 'occupancy', async () => [])
     const spans = [{ date: '2027-03-06', start: '10:00', end: '11:30' }]
-    for (const owner of ['season', 'field', 'league']) {
+    for (const owner of ['division', 'field', 'league']) {
       const legacy = { ...row, input: { ...snap, engine: input() } }
       await withQueryReplies(
         [
@@ -361,11 +365,11 @@ describe('manager-aware preview decisions without a database', () => {
           ['from "group_requests"', []],
           ['from "teams"', []],
           [
-            'from "season_schedule_settings"',
+            'from "division_schedule_settings"',
             [
               {
-                season_id: division.id,
-                timed_blackouts: owner === 'season' ? spans : []
+                division_id: division.id,
+                timed_blackouts: owner === 'division' ? spans : []
               }
             ]
           ],
@@ -403,7 +407,7 @@ describe('manager-aware preview decisions without a database', () => {
               assert(err instanceof HttpError)
               expect(err.status).equals(409)
               expect(JSON.stringify(err.details)).includes(
-                owner === 'season'
+                owner === 'division'
                   ? 'A team already plays at this time.'
                   : 'is not open for all of this game'
               )
@@ -451,7 +455,7 @@ describe('manager-aware preview decisions without a database', () => {
       }
       const expected = kind === 'field' ? 'is too close' : 'already plays'
       const availability: Array<[string, unknown[]]> = [
-        ['from "season_schedule_settings"', []],
+        ['from "division_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
         ['from "league_field_windows"', []],
         ['from "venue_claims"', []]
@@ -516,7 +520,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []],
+        ['from "division_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
         ['from "league_field_windows"', []],
         ['from "venue_claims"', []]
@@ -564,7 +568,7 @@ describe('manager-aware preview decisions without a database', () => {
       await withQueryReplies(
         [
           ['from "schedule_previews"', [preview]],
-          ['from "season_schedule_settings"', []],
+          ['from "division_schedule_settings"', []],
           [
             'from "venue_fields"',
             [{ ...sharedFieldRow, default_blackouts: ['2027-03-06'] }]
@@ -598,15 +602,15 @@ describe('manager-aware preview decisions without a database', () => {
   })
   it('a recalculation retains its saved manager setting and kept matchups', async () => {
     const old = { ...row, input: { ...snap, avoidHeadCoachConflicts: false } }
-    // The kept game's season still selects its field.
-    mock.method(setup, 'seasonRows', async () => [])
+    // The kept game's division still selects its field.
+    mock.method(setup, 'divisionRows', async () => [])
     mock.method(
       setup,
       'settingsOf',
       async () =>
         new Map([
           [
-            game.seasonId,
+            game.divisionId,
             { saved: true, settings: { fieldIds: [game.fieldId] } }
           ]
         ])
@@ -640,7 +644,7 @@ describe('manager-aware preview decisions without a database', () => {
     )
   })
 
-  it('marks an added game’s season and updates its published preview without a schedule notice', async () => {
+  it('marks an added game’s division and updates its published preview without a schedule notice', async () => {
     const published = { ...row, status: 'published', published_option: 0 }
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(rescheduling, 'publishedStates', async () => [])
@@ -659,13 +663,13 @@ describe('manager-aware preview decisions without a database', () => {
         if (q.sql.includes('from "schedule_previews"')) return [published]
         if (q.sql.includes('pg_advisory_xact_lock')) return []
         if (
-          q.sql.includes('from "season_schedule_settings"') ||
+          q.sql.includes('from "division_schedule_settings"') ||
           q.sql.includes('from "league_field_windows"') ||
           q.sql.includes('from "venue_claims"')
         )
           return []
         if (q.sql.includes('from "venue_fields"')) return [sharedFieldRow]
-        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+        if (q.sql.startsWith('insert into "division_schedule_sends"')) {
           expect(q.parameters).to.have.deep.members([
             division.id,
             clock.now(),
@@ -732,7 +736,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "schedule_previews"', [published]],
         ['pg_advisory_xact_lock', []],
         ...closureLocks,
-        ['from "season_schedule_settings"', []],
+        ['from "division_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
         ['from "league_field_windows"', []],
         ['from "venue_claims"', []]

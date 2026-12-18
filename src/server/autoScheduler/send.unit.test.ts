@@ -22,11 +22,11 @@ describe('sending schedule changes', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('marks seasons with or without game settings and leaves the most recent send in place', async () => {
+  it('marks divisions with or without game settings and leaves the most recent send in place', async () => {
     await withQueryReplies(
       [
         [
-          'insert into "season_schedule_sends"',
+          'insert into "division_schedule_sends"',
           [],
           q => {
             expect(q.parameters).to.have.deep.members([
@@ -40,7 +40,7 @@ describe('sending schedule changes', () => {
               q.parameters.filter(value => typeof value === 'string')
             ).deep.equals(['playoffs', 'regular'])
             expect(q.sql).includes(
-              'on conflict ("season_id") do update set "changed_at"'
+              'on conflict ("division_id") do update set "changed_at"'
             )
             expect(q.sql).not.includes('sent_at')
           }
@@ -54,7 +54,7 @@ describe('sending schedule changes', () => {
   })
   it('releases each held request once, with a fresh expiry, and repeats the current team summaries on every send', async () => {
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
-    mock.method(setup, 'seasonRows', async () => [
+    mock.method(setup, 'divisionRows', async () => [
       { id: 'regular', league_id: 'league' },
       { id: 'playoffs', league_id: 'league' }
     ])
@@ -84,7 +84,7 @@ describe('sending schedule changes', () => {
           expect(q.parameters).includes.members([
             'pending',
             'game',
-            'season',
+            'division',
             'regular',
             'playoffs'
           ])
@@ -95,11 +95,11 @@ describe('sending schedule changes', () => {
                 {
                   id: 'request',
                   sender_id: 'original',
-                  sender_scope_type: 'season',
+                  sender_scope_type: 'division',
                   sender_scope_id: 'regular',
                   terms: {
                     game: {
-                      seasonId: 'regular',
+                      divisionId: 'regular',
                       homeTeamId: 'a',
                       awayTeamId: 'b'
                     }
@@ -123,19 +123,19 @@ describe('sending schedule changes', () => {
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
-          // Shared practice slots come from the same query: the season's
+          // Shared practice slots come from the same query: the division's
           // practices joined to each other on field and start.
           expect(q.sql).includes('shared as')
           expect(q.sql).includes(
             'o.field_id = e.field_id and o.start_at = e.start_at'
           )
-          expect(q.sql).includes('o.season_id = e.season_id')
+          expect(q.sql).includes('o.division_id = e.division_id')
           return [
             {
               team_id: 'a',
               team_name: 'Owls',
-              season_id: 'regular',
-              season_name: 'Spring',
+              division_id: 'regular',
+              division_name: 'Spring',
               games: 3,
               awaiting: 1,
               practices: 2,
@@ -146,8 +146,8 @@ describe('sending schedule changes', () => {
             {
               team_id: 'a',
               team_name: 'Owls',
-              season_id: 'playoffs',
-              season_name: 'Playoffs',
+              division_id: 'playoffs',
+              division_name: 'Playoffs',
               games: 1,
               awaiting: 0,
               practices: 1,
@@ -158,8 +158,8 @@ describe('sending schedule changes', () => {
             {
               team_id: 'b',
               team_name: 'Bears',
-              season_id: 'regular',
-              season_name: 'Spring',
+              division_id: 'regular',
+              division_name: 'Spring',
               games: 0,
               awaiting: 0,
               practices: 0,
@@ -169,8 +169,8 @@ describe('sending schedule changes', () => {
             {
               team_id: 'no-staff',
               team_name: 'New team',
-              season_id: 'regular',
-              season_name: 'Spring',
+              division_id: 'regular',
+              division_name: 'Spring',
               games: 0,
               awaiting: 0,
               practices: 0,
@@ -183,7 +183,7 @@ describe('sending schedule changes', () => {
           expect(q.parameters).deep.equals(['playoffs', 'regular'])
           return []
         }
-        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+        if (q.sql.startsWith('insert into "division_schedule_sends"')) {
           expect(q.sql).includes('do update set "sent_at"')
           expect(q.sql).not.includes('changed_at')
           stamped++
@@ -215,7 +215,7 @@ describe('sending schedule changes', () => {
     expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
       { teamId: 'a' },
       { teamId: 'b' },
-      { seasonId: 'regular' }
+      { divisionId: 'regular' }
     ])
     expect(frozen.mock.callCount()).equals(1)
     expect(stamped).equals(2)
@@ -232,18 +232,18 @@ describe('sending schedule changes', () => {
     )
     expect(messages[0][1]).deep.includes({
       description: 'Spring: 0 games, 0 practices',
-      metadata: { teamId: 'b', seasonId: 'regular' }
+      metadata: { teamId: 'b', divisionId: 'regular' }
     })
   })
-  it('checks that every season belongs to the administered league before releasing anything', async () => {
+  it('checks that every division belongs to the administered league before releasing anything', async () => {
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
-    mock.method(setup, 'seasonRows', async () => [
+    mock.method(setup, 'divisionRows', async () => [
       { id: 'wrong', league_id: 'neighbour' }
     ])
     await withQueryReplies([], async db => {
-      for (const seasons of [[], ['wrong'], ['missing', 'wrong']])
+      for (const divisions of [[], ['wrong'], ['missing', 'wrong']])
         await assert.rejects(
-          sendSchedules(db, actor, 'league', seasons, clock),
+          sendSchedules(db, actor, 'league', divisions, clock),
           { code: 'badRequest' }
         )
     })

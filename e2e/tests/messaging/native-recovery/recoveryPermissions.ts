@@ -100,17 +100,17 @@ export async function nativeRecoveryPermissions(options: {
     row => row.id === input.readOnlyId
   )
   assert(
-    readOnly?.kind === 'seasonAnnouncements' &&
+    readOnly?.kind === 'divisionAnnouncements' &&
       !readOnly.canPost &&
       !readOnly.closed,
     'Actual native actor must have a read-only announcement scope'
   )
   await options.openScope(
     readOnly.id,
-    'Only season staff post here. You can react.'
+    'Only division staff post here. You can react.'
   )
   await blocked(
-    'Only season staff post here. You can react.',
+    'Only division staff post here. You can react.',
     'read-only-blocked'
   )
 

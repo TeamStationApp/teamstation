@@ -27,8 +27,8 @@ export {
  *
  * Membership at any level, genuine management roles and a guardian's child's
  * current teams grant team visibility. A member is the same at every level:
- * a season's member is a member of every team in the season, and a league's
- * of every team in the league and in its seasons, as roles flow down.
+ * a division's member is a member of every team in the division, and a league's
+ * of every team in the league and in its divisions, as roles flow down.
  * Competition membership and raw game invitations grant no private scope.
  * Public summaries are separate from these private permissions.
  */
@@ -36,13 +36,13 @@ export interface VisibleScopes {
   /** Membership and guardian teams before management roles broaden visibility. */
   memberTeamIds?: ReadonlySet<string>
   /**
-   * Teams the user is a member of — directly, or through a season or league
+   * Teams the user is a member of — directly, or through a division or league
    * they are a member of — or holds a role on, or their guarded child plays
    * on now.
    */
   teamIds: Set<string>
-  /** The seasons they are a member of or hold a role on, and their leagues'. */
-  seasonIds: Set<string>
+  /** The divisions they are a member of or hold a role on, and their leagues'. */
+  divisionIds: Set<string>
   /** True for a site administrator, who sees everything. */
   isAdmin: boolean
   /**
@@ -328,7 +328,7 @@ export async function teamsPlayedOnNowByRow(
 
 export interface AdminScopes {
   leagueIds: Set<string>
-  seasonIds: Set<string>
+  divisionIds: Set<string>
   teamIds: Set<string>
   isAdmin: boolean
 }
@@ -356,7 +356,7 @@ export async function visibleScopesForUsers(
   for (const userId of userIds)
     answers.set(userId, {
       teamIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       isAdmin: false,
       guardedIds: new Set()
     })
@@ -378,19 +378,19 @@ export async function visibleScopesForUsers(
     .where('user_id', '=', anyOf(openIds))
     .execute()
 
-  // A member of a season or a league is the same member a team has, of every
-  // team below it, carried down as a role is: a league's seasons and teams,
-  // each season's teams. Read as the teams there now rather than stored, so a
-  // season created next spring is in the league the moment it exists. Read
+  // A member of a division or a league is the same member a team has, of every
+  // team below it, carried down as a role is: a league's divisions and teams,
+  // each division's teams. Read as the teams there now rather than stored, so a
+  // division created next spring is in the league the moment it exists. Read
   // across every row of the person, because a merge moves team memberships
   // onto the row kept but leaves these where they were written.
   const actors = await onePeople(db, openIds)
   const everyRow = [
     ...new Set([...actors.values()].flatMap(actor => actor.userIds))
   ]
-  const seasonMemberships = await db
-    .selectFrom('season_members')
-    .select(['user_id', 'season_id'])
+  const divisionMemberships = await db
+    .selectFrom('division_members')
+    .select(['user_id', 'division_id'])
     .where('user_id', '=', anyOf(everyRow))
     .execute()
   const leagueMemberships = await db
@@ -407,15 +407,15 @@ export async function visibleScopesForUsers(
   const leaguesOfRow = new Map<string, string[]>()
   for (const row of leagueMemberships)
     listUnder(leaguesOfRow, row.user_id, row.league_id)
-  const seasonsOfRow = new Map<string, string[]>()
-  for (const row of seasonMemberships)
-    listUnder(seasonsOfRow, row.user_id, row.season_id)
+  const divisionsOfRow = new Map<string, string[]>()
+  for (const row of divisionMemberships)
+    listUnder(divisionsOfRow, row.user_id, row.division_id)
   const members = new Map<string, ScopeSet>()
   for (const userId of openIds) {
     const rows = actors.get(userId)!.userIds
     members.set(userId, {
       leagueIds: new Set(rows.flatMap(row => leaguesOfRow.get(row) ?? [])),
-      seasonIds: new Set(rows.flatMap(row => seasonsOfRow.get(row) ?? [])),
+      divisionIds: new Set(rows.flatMap(row => divisionsOfRow.get(row) ?? [])),
       teamIds: new Set()
     })
   }
@@ -452,15 +452,16 @@ export async function visibleScopesForUsers(
     const memberTeamIds = new Set(teamIds)
     // Every role's sets, unioned. The implied roles are not added first: they
     // only copy their givers' sets, which this union already holds.
-    const seasonIds = new Set(member.seasonIds)
+    const divisionIds = new Set(member.divisionIds)
     for (const role of ROLES) {
       for (const teamId of direct[role].teamIds) teamIds.add(teamId)
-      for (const seasonId of direct[role].seasonIds) seasonIds.add(seasonId)
+      for (const divisionId of direct[role].divisionIds)
+        divisionIds.add(divisionId)
     }
     answers.set(user.id, {
       teamIds,
       memberTeamIds,
-      seasonIds,
+      divisionIds,
       isAdmin: user.is_admin,
       guardedIds: new Set(children.map(child => child.userId))
     })
@@ -468,10 +469,10 @@ export async function visibleScopesForUsers(
   return answers
 }
 
-/** The leagues, seasons and teams one role reaches, inherited downwards. */
+/** The leagues, divisions and teams one role reaches, inherited downwards. */
 export interface ScopeSet {
   leagueIds: Set<string>
-  seasonIds: Set<string>
+  divisionIds: Set<string>
   teamIds: Set<string>
 }
 
@@ -486,7 +487,7 @@ export interface ScopeSet {
 export type RoleScopes = Record<Role, ScopeSet> & { isAdmin: boolean }
 
 function emptyScopes(): ScopeSet {
-  return { leagueIds: new Set(), seasonIds: new Set(), teamIds: new Set() }
+  return { leagueIds: new Set(), divisionIds: new Set(), teamIds: new Set() }
 }
 
 /** Whether the ownership cutover has fixed every team's permission parents. */
@@ -500,7 +501,7 @@ export async function hierarchyReady(db: Kysely<Database>): Promise<boolean> {
 }
 
 /**
- * Which seasons a team's roles come down from, as `season_id`/`team_id` rows.
+ * Which divisions a team's roles come down from, as `division_id`/`team_id` rows.
  *
  * The flag and selected edges use one statement snapshot: schema upgrade
  * preserves legacy access until explicit ownership classification commits.
@@ -509,7 +510,7 @@ export async function hierarchyReady(db: Kysely<Database>): Promise<boolean> {
 function permissionParents(
   db: Kysely<Database>
 ): AliasedSelectQueryBuilder<
-  { season_id: string; team_id: string },
+  { division_id: string; team_id: string },
   'permission_parents'
 > {
   const ready = db
@@ -518,25 +519,25 @@ function permissionParents(
     .where('key', '=', 'creation.hierarchyReady')
     .where(sql<boolean>`value = 'true'::jsonb`)
   return db
-    .selectFrom('season_team_parents')
-    .select(['season_id', 'team_id'])
+    .selectFrom('division_team_parents')
+    .select(['division_id', 'team_id'])
     .where(eb => eb.exists(ready))
     .unionAll(
       db
-        .selectFrom('season_teams')
-        .select(['season_id', 'team_id'])
+        .selectFrom('division_teams')
+        .select(['division_id', 'team_id'])
         .where(eb => eb.not(eb.exists(ready)))
     )
     .as('permission_parents')
 }
 
 /**
- * Each role's rows, carried down: a league's to its seasons and their teams,
- * a season's to its teams. Never upwards.
+ * Each role's rows, carried down: a league's to its divisions and their teams,
+ * a division's to its teams. Never upwards.
  *
  * One query per level for every role at once, whatever the number of roles:
- * the seasons of every league anybody holds anything on, then the teams of
- * every season. The sets are filled in place, and returned.
+ * the divisions of every league anybody holds anything on, then the teams of
+ * every division. The sets are filled in place, and returned.
  */
 export async function inheritScopes<K extends string>(
   db: Kysely<Database>,
@@ -568,8 +569,8 @@ async function inheritSets(
 ): Promise<void> {
   const leagueIds = new Set(sets.flatMap(set => [...set.leagueIds]))
   if (leagueIds.size > 0) {
-    const seasons = await db
-      .selectFrom('seasons')
+    const divisions = await db
+      .selectFrom('divisions')
       .select(['id', 'league_id'])
       .where('league_id', '=', anyOf([...leagueIds]))
       .execute()
@@ -578,45 +579,46 @@ async function inheritSets(
       .select(['id', 'league_id'])
       .where('league_id', '=', anyOf([...leagueIds]))
       .execute()
-    const seasonsOf = new Map<string, string[]>()
+    const divisionsOf = new Map<string, string[]>()
     const teamsOf = new Map<string, string[]>()
-    for (const row of seasons) listUnder(seasonsOf, row.league_id!, row.id)
+    for (const row of divisions) listUnder(divisionsOf, row.league_id!, row.id)
     for (const row of leagueTeams) listUnder(teamsOf, row.league_id!, row.id)
     for (const set of sets)
       for (const leagueId of set.leagueIds) {
-        for (const id of seasonsOf.get(leagueId) ?? []) set.seasonIds.add(id)
+        for (const id of divisionsOf.get(leagueId) ?? [])
+          set.divisionIds.add(id)
         for (const id of teamsOf.get(leagueId) ?? []) set.teamIds.add(id)
       }
   }
-  const seasonIds = new Set(sets.flatMap(set => [...set.seasonIds]))
-  if (seasonIds.size > 0) {
+  const divisionIds = new Set(sets.flatMap(set => [...set.divisionIds]))
+  if (divisionIds.size > 0) {
     const links = await db
       .selectFrom(permissionParents(db))
-      .select(['season_id', 'team_id'])
-      .where('season_id', '=', anyOf([...seasonIds]))
+      .select(['division_id', 'team_id'])
+      .where('division_id', '=', anyOf([...divisionIds]))
       .execute()
     const teamsOf = new Map<string, string[]>()
-    for (const row of links) listUnder(teamsOf, row.season_id, row.team_id)
+    for (const row of links) listUnder(teamsOf, row.division_id, row.team_id)
     for (const set of sets)
-      for (const seasonId of set.seasonIds)
-        for (const id of teamsOf.get(seasonId) ?? []) set.teamIds.add(id)
+      for (const divisionId of set.divisionIds)
+        for (const id of teamsOf.get(divisionId) ?? []) set.teamIds.add(id)
   }
 }
 
 /**
- * The teams a season or league reaches, as membership and roles flow down to
- * them: a season's teams through its parent links, a league's seasons' teams
+ * The teams a division or league reaches, as membership and roles flow down to
+ * them: a division's teams through its parent links, a league's divisions' teams
  * and the teams in the league. A team reaches itself.
  */
 export async function teamsUnder(
   db: Kysely<Database>,
-  ref: { kind: 'league' | 'season' | 'team'; id: string }
+  ref: { kind: 'league' | 'division' | 'team'; id: string }
 ): Promise<Set<string>> {
   if (ref.kind === 'team') return new Set([ref.id])
   const { under } = await inheritScopes(db, {
     under: {
       leagueIds: new Set(ref.kind === 'league' ? [ref.id] : []),
-      seasonIds: new Set(ref.kind === 'season' ? [ref.id] : []),
+      divisionIds: new Set(ref.kind === 'division' ? [ref.id] : []),
       teamIds: new Set<string>()
     }
   })
@@ -723,7 +725,7 @@ async function directRolesOfEach(
   for (const row of rows) {
     const set = directs.get(row.user_id)![row.role]
     if (row.scope_type === 'league') set.leagueIds.add(row.scope_id)
-    if (row.scope_type === 'season') set.seasonIds.add(row.scope_id)
+    if (row.scope_type === 'division') set.divisionIds.add(row.scope_id)
     if (row.scope_type === 'team') set.teamIds.add(row.scope_id)
   }
 
@@ -746,7 +748,7 @@ function addImpliedRoles(inherited: Record<Role, ScopeSet>): void {
   for (const [flag, giver] of ROLES.flatMap(giver =>
     IMPLIED_ROLES[giver].map(flag => [flag, giver] as const)
   )) {
-    for (const key of ['leagueIds', 'seasonIds', 'teamIds'] as const) {
+    for (const key of ['leagueIds', 'divisionIds', 'teamIds'] as const) {
       for (const id of inherited[giver][key]) inherited[flag][key].add(id)
     }
   }
@@ -816,7 +818,7 @@ export function lineupTeams(
 /**
  * The teams of a game whose coaching plans this person may read and save:
  * each one they were given the coach or the assistant flag on, on the team,
- * a season it belongs to or its league, head coach or not.
+ * a division it belongs to or its league, head coach or not.
  *
  * Unlike `roleScopes`, nothing an administrator holds counts: not the flags
  * `admin` implies, not a team's owner or manager, and not a site
@@ -850,7 +852,7 @@ export async function planTeams(
 
 /**
  * The teams where this person was given `role` as such: on the team, on a
- * season it belongs to or on its league, carried down. As `planTeams` reads
+ * division it belongs to or on its league, carried down. As `planTeams` reads
  * the coach flag, nothing an administrator holds counts: not the flags
  * `admin` implies, not a team's owner or manager, and not a site
  * administrator. The rows merged into this person count as theirs; a
@@ -902,7 +904,7 @@ export function rolesOnTeam(scopes: RoleScopes, teamId: string): Role[] {
 
 /**
  * The roles each person was **given** on one team, keyed by user id, each
- * list in `ROLES` order: their `scope_roles` rows on the team, on the seasons
+ * list in `ROLES` order: their `scope_roles` rows on the team, on the divisions
  * it belongs to and on its league, and `admin` for its owner or manager.
  *
  * Unlike `rolesOnTeam`, nothing is implied: an administrator is listed as
@@ -924,7 +926,7 @@ export async function givenRolesOnTeam(
 /**
  * `givenRolesOnTeam` for many teams in a fixed handful of queries, for a
  * list that names each team's staff: the roles given on each team (with its
- * owner's or manager's `admin`), its seasons and their leagues.
+ * owner's or manager's `admin`), its divisions and their leagues.
  */
 export async function givenRolesOnTeams(
   db: Kysely<Database>,
@@ -934,13 +936,13 @@ export async function givenRolesOnTeams(
     teamIds.map(id => [id, new Map()])
   )
   if (teamIds.length === 0) return result
-  const seasons = await db
+  const divisions = await db
     .selectFrom(permissionParents(db))
-    .innerJoin('seasons', 'seasons.id', 'permission_parents.season_id')
+    .innerJoin('divisions', 'divisions.id', 'permission_parents.division_id')
     .select([
       'permission_parents.team_id as teamId',
-      'seasons.id as seasonId',
-      'seasons.league_id as leagueId'
+      'divisions.id as divisionId',
+      'divisions.league_id as leagueId'
     ])
     .where('permission_parents.team_id', 'in', teamIds)
     .execute()
@@ -952,18 +954,18 @@ export async function givenRolesOnTeams(
   const levels = new Map(
     teamIds.map(id => [
       id,
-      { seasonIds: new Set<string>(), leagueIds: new Set<string>() }
+      { divisionIds: new Set<string>(), leagueIds: new Set<string>() }
     ])
   )
   for (const team of teams)
     if (team.league_id != null)
       levels.get(team.id)!.leagueIds.add(team.league_id)
-  for (const row of seasons) {
+  for (const row of divisions) {
     const level = levels.get(row.teamId)!
-    level.seasonIds.add(row.seasonId)
+    level.divisionIds.add(row.divisionId)
     if (row.leagueId != null) level.leagueIds.add(row.leagueId)
   }
-  const seasonIds = [...new Set(seasons.map(row => row.seasonId))]
+  const divisionIds = [...new Set(divisions.map(row => row.divisionId))]
   const leagueIds = [
     ...new Set([...levels.values()].flatMap(level => [...level.leagueIds]))
   ]
@@ -984,12 +986,12 @@ export async function givenRolesOnTeams(
           eb('scope_roles.scope_type', '=', 'team'),
           eb('scope_roles.scope_id', 'in', teamIds)
         ]),
-        ...(seasonIds.length === 0
+        ...(divisionIds.length === 0
           ? []
           : [
               eb.and([
-                eb('scope_roles.scope_type', '=', 'season'),
-                eb('scope_roles.scope_id', 'in', seasonIds)
+                eb('scope_roles.scope_type', '=', 'division'),
+                eb('scope_roles.scope_id', 'in', divisionIds)
               ])
             ]),
         ...(leagueIds.length === 0
@@ -1021,7 +1023,8 @@ export async function givenRolesOnTeams(
     for (const row of rows)
       if (
         (row.scope_type === 'team' && row.scope_id === teamId) ||
-        (row.scope_type === 'season' && level.seasonIds.has(row.scope_id)) ||
+        (row.scope_type === 'division' &&
+          level.divisionIds.has(row.scope_id)) ||
         (row.scope_type === 'league' && level.leagueIds.has(row.scope_id))
       )
         give(row.user_id, row.role)
@@ -1041,20 +1044,20 @@ export async function givenRolesOnTeams(
 }
 
 /** Where a role was given, from the team up. */
-export type RoleLevel = 'team' | 'season' | 'league'
+export type RoleLevel = 'team' | 'division' | 'league'
 
 /**
- * The seasons a team's roles and members come down from, and their leagues
+ * The divisions a team's roles and members come down from, and their leagues
  * with the team's own: the other side of what `inheritScopes` carries down.
  */
 export async function levelsAboveTeam(
   db: Kysely<Database>,
   teamId: string
-): Promise<{ seasonIds: string[]; leagueIds: string[] }> {
-  const seasons = await db
+): Promise<{ divisionIds: string[]; leagueIds: string[] }> {
+  const divisions = await db
     .selectFrom(permissionParents(db))
-    .innerJoin('seasons', 'seasons.id', 'permission_parents.season_id')
-    .select(['seasons.id', 'seasons.league_id'])
+    .innerJoin('divisions', 'divisions.id', 'permission_parents.division_id')
+    .select(['divisions.id', 'divisions.league_id'])
     .where('permission_parents.team_id', '=', teamId)
     .execute()
   const team = await db
@@ -1064,36 +1067,36 @@ export async function levelsAboveTeam(
     .executeTakeFirst()
   const leagueIds = new Set<string>()
   if (team?.league_id != null) leagueIds.add(team.league_id)
-  for (const season of seasons)
-    if (season.league_id != null) leagueIds.add(season.league_id)
+  for (const division of divisions)
+    if (division.league_id != null) leagueIds.add(division.league_id)
   return {
-    seasonIds: seasons.map(season => season.id),
+    divisionIds: divisions.map(division => division.id),
     leagueIds: [...leagueIds]
   }
 }
 
 /**
- * The members of these seasons and leagues: for a team, those above it
+ * The members of these divisions and leagues: for a team, those above it
  * (`levelsAboveTeam`), everybody `visibleScopes` makes a member of it from
  * their side. Keyed by the row each signs in as, with the highest level that
- * holds them: a member of both the season and its league is a league member.
+ * holds them: a member of both the division and its league is a league member.
  * A membership written under a row since closed into another is the open
  * row's; a disabled account is left out.
  */
 export async function membersOfLevels(
   db: Kysely<Database>,
-  { seasonIds, leagueIds }: { seasonIds: string[]; leagueIds: string[] }
+  { divisionIds, leagueIds }: { divisionIds: string[]; leagueIds: string[] }
 ): Promise<Map<string, Exclude<RoleLevel, 'team'>>> {
   const rows = [
-    ...(seasonIds.length === 0
+    ...(divisionIds.length === 0
       ? []
       : (
           await db
-            .selectFrom('season_members')
+            .selectFrom('division_members')
             .select('user_id')
-            .where('season_id', 'in', seasonIds)
+            .where('division_id', 'in', divisionIds)
             .execute()
-        ).map(row => ({ userId: row.user_id, level: 'season' as const }))),
+        ).map(row => ({ userId: row.user_id, level: 'division' as const }))),
     ...(leagueIds.length === 0
       ? []
       : (
@@ -1132,7 +1135,11 @@ export async function membersOfLevels(
   return members
 }
 
-const LEVEL_RANK: Record<RoleLevel, number> = { team: 0, season: 1, league: 2 }
+const LEVEL_RANK: Record<RoleLevel, number> = {
+  team: 0,
+  division: 1,
+  league: 2
+}
 
 /**
  * `givenRolesOnTeam` with, for each role, the highest level that gives it:
@@ -1152,17 +1159,17 @@ export async function givenRoleLevelsOnTeam(
 
 /**
  * `givenRoleLevelsOnTeam` for any set of levels: the roles given on this
- * team (with its owner's or manager's `admin`), these seasons and these
- * leagues, each at the highest level that gives it. A season's people list
- * asks for the season and its league, with no team.
+ * team (with its owner's or manager's `admin`), these divisions and these
+ * leagues, each at the highest level that gives it. A division's people list
+ * asks for the division and its league, with no team.
  */
 export async function givenRoleLevelsAt(
   db: Kysely<Database>,
   {
     teamId,
-    seasonIds,
+    divisionIds,
     leagueIds
-  }: { teamId?: string; seasonIds: string[]; leagueIds: string[] }
+  }: { teamId?: string; divisionIds: string[]; leagueIds: string[] }
 ): Promise<Map<string, Map<Role, RoleLevel>>> {
   const rows = await db
     .selectFrom('scope_roles')
@@ -1184,12 +1191,12 @@ export async function givenRoleLevelsAt(
                 eb('scope_roles.scope_id', '=', teamId)
               ])
             ]),
-        ...(seasonIds.length === 0
+        ...(divisionIds.length === 0
           ? []
           : [
               eb.and([
-                eb('scope_roles.scope_type', '=', 'season'),
-                eb('scope_roles.scope_id', 'in', seasonIds)
+                eb('scope_roles.scope_type', '=', 'division'),
+                eb('scope_roles.scope_id', 'in', divisionIds)
               ])
             ]),
         ...(leagueIds.length === 0
@@ -1242,7 +1249,7 @@ export async function givenRoleLevelsAt(
 export interface GameScope {
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
 }
 
 /** Whether a game, and so its videos, events and stats, may be seen. */
@@ -1250,14 +1257,15 @@ export function canSeeGame(scopes: VisibleScopes, game: GameScope): boolean {
   if (scopes.isAdmin) return true
   if (scopes.teamIds.has(game.homeTeamId)) return true
   if (scopes.teamIds.has(game.awayTeamId)) return true
-  if (game.seasonId != null && scopes.seasonIds.has(game.seasonId)) return true
+  if (game.divisionId != null && scopes.divisionIds.has(game.divisionId))
+    return true
   return false
 }
 
 /**
  * `canSeeGame` as a condition on `games`, for a query that lists games rather
  * than checking one. Undefined for an administrator, who sees every game, and
- * a condition that matches nothing for somebody with no team and no season.
+ * a condition that matches nothing for somebody with no team and no division.
  */
 export function visibleGamesWhere(
   scopes: VisibleScopes
@@ -1266,7 +1274,7 @@ export function visibleGamesWhere(
   | undefined {
   if (scopes.isAdmin) return undefined
   const teamIds = [...scopes.teamIds]
-  const seasonIds = [...scopes.seasonIds]
+  const divisionIds = [...scopes.divisionIds]
   return eb =>
     eb.or([
       ...(teamIds.length === 0
@@ -1275,9 +1283,9 @@ export function visibleGamesWhere(
             eb('games.home_team_id', 'in', teamIds),
             eb('games.away_team_id', 'in', teamIds)
           ]),
-      ...(seasonIds.length === 0
+      ...(divisionIds.length === 0
         ? []
-        : [eb('games.season_id', 'in', seasonIds)])
+        : [eb('games.division_id', 'in', divisionIds)])
     ])
 }
 
@@ -1307,17 +1315,17 @@ export async function nonMemberTeam(
   return team != null
 }
 
-/** A team a person played for, in the season they played for it. */
+/** A team a person played for, in the division they played for it. */
 export interface PlayedFor {
   teamId: string
-  seasonId: string | null
+  divisionId: string | null
   /** A team they played for only as a pool player: it opens nobody's page. */
   viaPool?: boolean
 }
 
 /**
  * Which of these people this viewer could open the page of, as `GET
- * /players/:id` answers it, for a whole box score or season table at once:
+ * /players/:id` answers it, for a whole box score or division table at once:
  * themselves, anybody they guard, and anybody on a team they can see, by
  * membership or by a stat line that is neither a pool game's nor a
  * withdrawn game's.
@@ -1409,9 +1417,9 @@ export function canSeePlayedFor(
 /**
  * Whether a person may be seen: by themselves, and by anybody who can see a
  * private team they have played for. Membership at any level reaches the
- * player pages of the teams below it: a member of a season or a league sees
+ * player pages of the teams below it: a member of a division or a league sees
  * the players of its teams as a member of the team does, as does a guardian
- * of a player on it. A season a team only competes in reaches none of its
+ * of a player on it. A division a team only competes in reaches none of its
  * players.
  */
 export function canSeePerson(
@@ -1428,18 +1436,18 @@ export function canSeePerson(
 
 /**
  * Whether somebody reads a level's people list with its photos: a team's
- * members (`canSeeTeam`), a season's (and so its league's) members and role
+ * members (`canSeeTeam`), a division's (and so its league's) members and role
  * holders, a league's members and role holders, and a site administrator.
  */
 export async function seesPeopleOf(
   db: Kysely<Database>,
   actor: { userId: string; isAdmin: boolean },
-  ref: { kind: 'league' | 'season' | 'team'; id: string }
+  ref: { kind: 'league' | 'division' | 'team'; id: string }
 ): Promise<boolean> {
   const visible = await visibleScopes(db, actor.userId, actor.isAdmin)
   if (visible.isAdmin) return true
   if (ref.kind === 'team') return visible.teamIds.has(ref.id)
-  if (ref.kind === 'season') return visible.seasonIds.has(ref.id)
+  if (ref.kind === 'division') return visible.divisionIds.has(ref.id)
   const roles = await roleScopes(db, actor.userId, actor.isAdmin)
   if (ROLES.some(role => roles[role].leagueIds.has(ref.id))) return true
   const member = await db
@@ -1462,7 +1470,7 @@ export function canManageTeam(scopes: AdminScopes, teamId: string): boolean {
  * `family` — the player themselves, whose own name is their own business,
  * and whoever manages the roster of a team the person plays for: an
  * administrator, coach, assistant or scorekeeper of it, set on the team or
- * carried down from its season or league, and its owner or manager. A
+ * carried down from its division or league, and its owner or manager. A
  * scorekeeper may be the only person keeping the roster, so keeps this
  * (`canManageRoster`). A songkeeper or videographer holds a role on the team
  * but does not read its players' whole names.
@@ -1723,17 +1731,17 @@ export async function mayViewFullName(
  * `mayEditName(s)`.
  *
  * The level rule is the person profile's: a level's administrators, coaches
- * and assistants (`roleScopes`, carried down from league to season to team)
+ * and assistants (`roleScopes`, carried down from league to division to team)
  * read in full everybody they may open as a person from it (`onPeopleList`:
- * its people list, and on a season or league also the players of its teams,
+ * its people list, and on a division or league also the players of its teams,
  * whom that list leaves out):
  *
- * - its members (a team's memberships, player or not; `season_members`;
+ * - its members (a team's memberships, player or not; `division_members`;
  *   `league_members`), its role holders (`scope_roles`) and its followers;
  * - the players of its teams and their guardians and family (a `guardian` or
  *   `family` link), through the teams the players play on now;
- * - on a team's list, the members and role holders of the seasons and league
- *   above it, and on a season's, its league's;
+ * - on a team's list, the members and role holders of the divisions and league
+ *   above it, and on a division's, its league's;
  * - for a league administrator, the league's umpires, whose profile they open.
  *
  * A team that holds a person, or the player they guard, only by an open add
@@ -1804,13 +1812,15 @@ export async function mayViewFullNames(
   const administers = (custodian: Custodian): boolean =>
     custodian.type === 'league'
       ? roles.admin.leagueIds.has(custodian.id)
-      : custodian.type === 'season'
-        ? roles.admin.seasonIds.has(custodian.id)
+      : custodian.type === 'division'
+        ? roles.admin.divisionIds.has(custodian.id)
         : roles.admin.teamIds.has(custodian.id)
   for (const [id, level] of levels) {
     const managed =
       [...level.leagueIds].some(league => manages.leagueIds.has(league)) ||
-      [...level.seasonIds].some(season => manages.seasonIds.has(season)) ||
+      [...level.divisionIds].some(division =>
+        manages.divisionIds.has(division)
+      ) ||
       [...level.teamIds].some(team => {
         if (manages.teamIds.has(team)) return true
         const custodian = external.get(team)
@@ -1824,11 +1834,11 @@ export async function mayViewFullNames(
   return allowed
 }
 
-/** The leagues, seasons and teams a reader manages people on. */
+/** The leagues, divisions and teams a reader manages people on. */
 function managedScopes(roles: RoleScopes): ScopeSet {
   const manages = emptyScopes()
   for (const role of ['admin', 'coach', 'assistant'] as const)
-    for (const key of ['leagueIds', 'seasonIds', 'teamIds'] as const)
+    for (const key of ['leagueIds', 'divisionIds', 'teamIds'] as const)
       for (const id of roles[role][key]) manages[key].add(id)
   return manages
 }
@@ -1838,7 +1848,7 @@ function managesAny(roles: RoleScopes): boolean {
   const manages = managedScopes(roles)
   return (
     manages.leagueIds.size > 0 ||
-    manages.seasonIds.size > 0 ||
+    manages.divisionIds.size > 0 ||
     manages.teamIds.size > 0
   )
 }
@@ -1934,11 +1944,11 @@ export async function mayViewFullNameOf(
     if (!standing.has(id)) continue
     const scopes = emptyScopes()
     for (const role of ['admin', 'coach', 'assistant'] as const)
-      for (const key of ['leagueIds', 'seasonIds', 'teamIds'] as const)
+      for (const key of ['leagueIds', 'divisionIds', 'teamIds'] as const)
         for (const level of roles.get(id)![role][key]) scopes[key].add(level)
     if (
       scopes.leagueIds.size > 0 ||
-      scopes.seasonIds.size > 0 ||
+      scopes.divisionIds.size > 0 ||
       scopes.teamIds.size > 0
     )
       manages.set(id, scopes)
@@ -1953,12 +1963,14 @@ export async function mayViewFullNameOf(
     const administers = (custodian: Custodian): boolean =>
       custodian.type === 'league'
         ? admin.leagueIds.has(custodian.id)
-        : custodian.type === 'season'
-          ? admin.seasonIds.has(custodian.id)
+        : custodian.type === 'division'
+          ? admin.divisionIds.has(custodian.id)
           : admin.teamIds.has(custodian.id)
     if (
       [...level.leagueIds].some(league => scopes.leagueIds.has(league)) ||
-      [...level.seasonIds].some(season => scopes.seasonIds.has(season)) ||
+      [...level.divisionIds].some(division =>
+        scopes.divisionIds.has(division)
+      ) ||
       [...level.teamIds].some(team => {
         if (scopes.teamIds.has(team)) return true
         const custodian = external.get(team)
@@ -1980,9 +1992,9 @@ export async function mayViewFullNameOf(
  * Read after the reader's roles in one query: the reader and the people they
  * are a guardian or family of; and on every level any role of theirs reaches
  * (carried down, as `roleScopes` carries it, with the external teams such a
- * level keeps, the teams closed into those, and the seasons and leagues above
+ * level keeps, the teams closed into those, and the divisions and leagues above
  * them), the members,
- * season and league members, role holders, followers and umpires, with
+ * division and league members, role holders, followers and umpires, with
  * anybody a guardian or family link joins to one of them, through every row
  * closed into another, each by the open row.
  *
@@ -2004,26 +2016,26 @@ export async function fullNameReach(
     ...new Set(ROLES.flatMap(role => [...roles[role][key]]))
   ]
   const leagues = ids('leagueIds')
-  const seasons = ids('seasonIds')
+  const divisions = ids('divisionIds')
   const teams = ids('teamIds')
-  const levels = [...leagues, ...seasons, ...teams]
+  const levels = [...leagues, ...divisions, ...teams]
   const { rows } = await sql<{ id: string }>`
     with recursive
     parents as (
-      select season_id, team_id from season_teams
+      select division_id, team_id from division_teams
       union
-      select season_id, team_id from season_team_parents
+      select division_id, team_id from division_team_parents
     ),
-    role_seasons as (
-      select unnest(${seasons}::text[]) as id
+    role_divisions as (
+      select unnest(${divisions}::text[]) as id
       union
-      select id from seasons where league_id = any(${leagues}::text[])
+      select id from divisions where league_id = any(${leagues}::text[])
     ),
     role_teams as (
       select unnest(${teams}::text[]) as id
       union
       select team_id from parents
-        where season_id in (select id from role_seasons)
+        where division_id in (select id from role_divisions)
       union
       select id from teams where league_id = any(${leagues}::text[])
       union
@@ -2036,10 +2048,10 @@ export async function fullNameReach(
       union
       select t.id from teams t join level_teams l on t.merged_into = l.id
     ),
-    level_seasons as (
-      select id from role_seasons
+    level_divisions as (
+      select id from role_divisions
       union
-      select season_id from parents
+      select division_id from parents
         where team_id in (select id from level_teams)
     ),
     level_leagues as (
@@ -2048,12 +2060,12 @@ export async function fullNameReach(
       select league_id from teams
         where id in (select id from level_teams) and league_id is not null
       union
-      select league_id from seasons
-        where id in (select id from level_seasons) and league_id is not null
+      select league_id from divisions
+        where id in (select id from level_divisions) and league_id is not null
     ),
     level_ids as (
       select id from level_teams
-      union select id from level_seasons
+      union select id from level_divisions
       union select id from level_leagues
     ),
     seed as (
@@ -2062,8 +2074,8 @@ export async function fullNameReach(
       select user_id from memberships
         where team_id in (select id from level_teams)
       union
-      select user_id from season_members
-        where season_id in (select id from level_seasons)
+      select user_id from division_members
+        where division_id in (select id from level_divisions)
       union
       select user_id from league_members
         where league_id in (select id from level_leagues)
@@ -2116,15 +2128,15 @@ interface ListLevels extends ScopeSet {
 
 /**
  * Every level each of these people may be opened from (`onPeopleList`: its
- * people list, or for a season or league, playing on a team it reaches),
+ * people list, or for a division or league, playing on a team it reaches),
  * keyed by the id asked about, in a fixed number of reads however many there
  * are: each person's rows (`onePeople`), the players they guard
- * (`guardedPeopleOfEach`), their memberships and those players', their season
+ * (`guardedPeopleOfEach`), their memberships and those players', their division
  * and league memberships, roles, follows and umpiring, which of them are
  * disabled, the open adds of the teams they and their players are members
  * of or follow, and the levels above the teams they and their players play
  * on and below the levels they belong to. A team an open add brought a person
- * to (`openArrivalsOf`) is on none of their levels, however a season or league
+ * to (`openArrivalsOf`) is on none of their levels, however a division or league
  * above it would carry them down, unless something the add did not bring put
  * them on it: a role on it, or a settled player of it they guard. Somebody
  * the add found on the team already stays where they were.
@@ -2159,7 +2171,7 @@ async function peopleListLevels(
   )
   const [
     memberships,
-    seasonMembers,
+    divisionMembers,
     leagueMembers,
     roleRows,
     followRows,
@@ -2172,8 +2184,8 @@ async function peopleListLevels(
       .where('user_id', '=', anyOf([...ownRows, ...childRows]))
       .execute(),
     db
-      .selectFrom('season_members')
-      .select(['user_id', 'season_id'])
+      .selectFrom('division_members')
+      .select(['user_id', 'division_id'])
       .where('user_id', '=', anyOf(ownRows))
       .execute(),
     db
@@ -2220,7 +2232,7 @@ async function peopleListLevels(
     return map
   }
   const membershipsOf = byRow(memberships)
-  const seasonMembersOf = byRow(seasonMembers)
+  const divisionMembersOf = byRow(divisionMembers)
   const leagueMembersOf = byRow(leagueMembers)
   const rolesOf = byRow(roleRows)
   const followsOf = byRow(followRows)
@@ -2228,20 +2240,20 @@ async function peopleListLevels(
   const of = <T>(map: Map<string, T[]>, rows: readonly string[]): T[] =>
     rows.flatMap(row => map.get(row) ?? [])
 
-  // What the levels a person belongs to carry down: a season's members and
-  // role holders are on its teams' lists, a league's on its seasons' and
+  // What the levels a person belongs to carry down: a division's members and
+  // role holders are on its teams' lists, a league's on its divisions' and
   // teams' too.
   const belongs = new Map<string, ScopeSet>()
   for (const [id, person] of people) {
     const set = emptyScopes()
     if (!disabled.has(person.userId)) {
-      for (const row of of(seasonMembersOf, person.userIds))
-        set.seasonIds.add(row.season_id)
+      for (const row of of(divisionMembersOf, person.userIds))
+        set.divisionIds.add(row.division_id)
       for (const row of of(leagueMembersOf, person.userIds))
         set.leagueIds.add(row.league_id)
       for (const row of of(rolesOf, person.userIds)) {
         if (row.scope_type === 'league') set.leagueIds.add(row.scope_id)
-        if (row.scope_type === 'season') set.seasonIds.add(row.scope_id)
+        if (row.scope_type === 'division') set.divisionIds.add(row.scope_id)
         if (row.scope_type === 'team') set.teamIds.add(row.scope_id)
       }
     }
@@ -2256,7 +2268,7 @@ async function peopleListLevels(
     .filter(row => row.group_type === 'team')
     .map(row => row.group_id)
   // Only the teams memberships settle people on and the teams they follow are
-  // read, with their open adds; the teams a season or league carries down
+  // read, with their open adds; the teams a division or league carries down
   // count for the comparison alone.
   const teamIds = [
     ...new Set([...memberships.map(row => row.team_id), ...followedTeams])
@@ -2274,11 +2286,15 @@ async function peopleListLevels(
             .execute(),
           db
             .selectFrom(permissionParents(db))
-            .innerJoin('seasons', 'seasons.id', 'permission_parents.season_id')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'permission_parents.division_id'
+            )
             .select([
               'permission_parents.team_id',
-              'permission_parents.season_id',
-              'seasons.league_id'
+              'permission_parents.division_id',
+              'divisions.league_id'
             ])
             .where('permission_parents.team_id', '=', anyOf(teamIds))
             .execute()
@@ -2356,14 +2372,14 @@ async function peopleListLevels(
       const league = teamOf.get(team)?.league_id
       if (league != null) level.leagueIds.add(league)
       for (const row of above.get(team) ?? []) {
-        level.seasonIds.add(row.season_id)
+        level.divisionIds.add(row.division_id)
         if (row.league_id != null) level.leagueIds.add(row.league_id)
       }
     }
     if (!disabled.has(person.userId))
       for (const row of of(followsOf, person.userIds)) {
         if (row.group_type === 'league') level.leagueIds.add(row.group_id)
-        if (row.group_type === 'season') level.seasonIds.add(row.group_id)
+        if (row.group_type === 'division') level.divisionIds.add(row.group_id)
         if (row.group_type === 'team') {
           // A follow of a team since merged follows the team it became.
           const team = teamOf.get(row.group_id)
@@ -2373,7 +2389,7 @@ async function peopleListLevels(
     for (const row of of(umpiresOf, person.userIds))
       level.umpireLeagueIds.add(row.league_id)
     // A team an open add brought them to is on none of their levels by that
-    // add, by a follow of it, or by a season or league carried down to it.
+    // add, by a follow of it, or by a division or league carried down to it.
     // It stays when something the add did not bring put them there: a role
     // on it, or a settled player of it they guard.
     const kept = new Set([
@@ -2393,13 +2409,13 @@ async function peopleListLevels(
 
 /** Whose administrators manage an external team's people. */
 interface Custodian {
-  type: 'league' | 'season' | 'team'
+  type: 'league' | 'division' | 'team'
   id: string
 }
 
 /**
  * The custodian of each external team among these, as `canAdminister` reads
- * it: a season, a league, or a full team; a placeholder kept by another
+ * it: a division, a league, or a full team; a placeholder kept by another
  * placeholder, or by nobody, has none. Two reads however many teams.
  */
 async function externalCustodians(

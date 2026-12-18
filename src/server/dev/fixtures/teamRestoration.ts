@@ -15,7 +15,7 @@ import {
 } from './accounts'
 
 /**
- * The restored team page's world, as `src/test/seasonGameRefinementsFixture.ts`
+ * The restored team page's world, as `src/test/divisionGameRefinementsFixture.ts`
  * (`refinementsFixture`) built it on `src/test/groupFixtures.ts`. Those
  * producers start an in-process server and a loopback proxy, so this world
  * writes what they wrote, with their values, through the server's own
@@ -26,17 +26,17 @@ import {
  *
  * Accounts (legacy fixture user in brackets):
  * - `admin` [101]: administers Demo League A, its Demo Regular and Demo
- *   Playoffs seasons, Demo Hawks and the season's other teams; the one who
+ *   Playoffs divisions, Demo Hawks and the division's other teams; the one who
  *   signs in.
  * - `opponentAdmin` [102]: administers Demo League B, its Demo Tournament
- *   season and Demo Eagles.
+ *   division and Demo Eagles.
  * - `visitorsAdmin` [103]: administers Demo Standalone and Demo Visitors,
  *   the team the pending proposal asks; declines it where a scenario says.
  * - `childPlayer` [104]: a player on Demo Comets only, with a batting and
  *   pitching line for Demo Hawks in their first result.
  *
- * Demo Regular (`seasonA`) holds six teams: `teamA` (Demo Hawks), `teamB`
- * (Demo Eagles), `comets`, `owls`, `foxes` (a placeholder the season keeps,
+ * Demo Regular (`divisionA`) holds six teams: `teamA` (Demo Hawks), `teamB`
+ * (Demo Eagles), `comets`, `owls`, `foxes` (a placeholder the division keeps,
  * shown PH) and `unscheduled` (no game at all). Five finals between them and
  * an exhibition final of Demo Hawks over Demo Visitors (`visitors`) give the
  * standings; Demo Hawks read 2–1–1. `settingsGame` (Demo Hawks against Demo
@@ -109,9 +109,9 @@ export async function runTeamRestoration(
   const group = async (
     name: string,
     by: FixtureAccount,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     label: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     const shown = `${label} ${nonce}`
     const { id } = await createGroup(
@@ -151,17 +151,23 @@ export async function runTeamRestoration(
   }
 
   const leagueA = await group('leagueA', admin, 'league', 'Demo League A')
-  const seasonA = await group('seasonA', admin, 'season', 'Demo Regular', {
-    kind: 'league',
-    id: leagueA
-  })
-  await group('playoffs', admin, 'season', 'Demo Playoffs', {
+  const divisionA = await group(
+    'divisionA',
+    admin,
+    'division',
+    'Demo Regular',
+    {
+      kind: 'league',
+      id: leagueA
+    }
+  )
+  await group('playoffs', admin, 'division', 'Demo Playoffs', {
     kind: 'league',
     id: leagueA
   })
   const teamA = await group('teamA', admin, 'team', 'Demo Hawks', {
-    kind: 'season',
-    id: seasonA
+    kind: 'division',
+    id: divisionA
   })
   const leagueB = await group(
     'leagueB',
@@ -169,18 +175,23 @@ export async function runTeamRestoration(
     'league',
     'Demo League B'
   )
-  const seasonB = await group(
-    'seasonB',
+  const divisionB = await group(
+    'divisionB',
     opponentAdmin,
-    'season',
+    'division',
     'Demo Tournament',
     { kind: 'league', id: leagueB }
   )
   const teamB = await group('teamB', opponentAdmin, 'team', 'Demo Eagles', {
-    kind: 'season',
-    id: seasonB
+    kind: 'division',
+    id: divisionB
   })
-  await group('standaloneSeason', visitorsAdmin, 'season', 'Demo Standalone')
+  await group(
+    'standaloneDivision',
+    visitorsAdmin,
+    'division',
+    'Demo Standalone'
+  )
   const visitors = await group(
     'visitors',
     visitorsAdmin,
@@ -189,19 +200,19 @@ export async function runTeamRestoration(
   )
   for (const name of ['Comets', 'Owls', 'Foxes', 'Unscheduled'])
     await group(name.toLowerCase(), admin, 'team', `Demo ${name}`, {
-      kind: 'season',
-      id: seasonA
+      kind: 'division',
+      id: divisionA
     })
   for (const team of [teamA, teamB, ids.comets, ids.owls, ids.foxes])
     await db
-      .insertInto('season_teams')
-      .values({ season_id: seasonA, team_id: team, active: true })
-      .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+      .insertInto('division_teams')
+      .values({ division_id: divisionA, team_id: team, active: true })
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
       .execute()
   await db
-    .insertInto('season_teams')
-    .values({ season_id: seasonA, team_id: ids.unscheduled, active: true })
-    .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+    .insertInto('division_teams')
+    .values({ division_id: divisionA, team_id: ids.unscheduled, active: true })
+    .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
     .execute()
   await db
     .insertInto('memberships')
@@ -213,10 +224,14 @@ export async function runTeamRestoration(
       is_player: true
     })
     .execute()
-  // Demo Foxes stays the same opponent, now a placeholder the season keeps.
+  // Demo Foxes stays the same opponent, now a placeholder the division keeps.
   await db
     .updateTable('teams')
-    .set({ kind: 'external', custodian_type: 'season', custodian_id: seasonA })
+    .set({
+      kind: 'external',
+      custodian_type: 'division',
+      custodian_id: divisionA
+    })
     .where('id', '=', ids.foxes)
     .execute()
 
@@ -237,7 +252,7 @@ export async function runTeamRestoration(
         id,
         home_team_id: ids[home],
         away_team_id: ids[away],
-        season_id: seasonA,
+        division_id: divisionA,
         start_at: dateOf(startAt),
         venue: 'Demo Field',
         status: 'final',
@@ -257,7 +272,7 @@ export async function runTeamRestoration(
         id: settingsGame,
         home_team_id: teamA,
         away_team_id: teamB,
-        season_id: seasonA,
+        division_id: divisionA,
         start_at: dateOf('2026-10-15T18:30:00Z'),
         venue: 'Demo Field',
         status: 'scheduled'
@@ -266,7 +281,7 @@ export async function runTeamRestoration(
         id: managedGame,
         home_team_id: teamA,
         away_team_id: ids.comets,
-        season_id: seasonA,
+        division_id: divisionA,
         start_at: dateOf('2026-10-16T18:30:00Z'),
         venue: 'Demo Managed Field',
         status: 'scheduled'
@@ -302,7 +317,7 @@ export async function runTeamRestoration(
       game: {
         homeTeamId: teamA,
         awayTeamId: visitors,
-        seasonId: seasonA,
+        divisionId: divisionA,
         startAt: dateOf('2026-10-18T18:00:00Z').toISOString(),
         venue: 'Demo Practice Field',
         outsideTournament: null,

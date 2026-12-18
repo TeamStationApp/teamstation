@@ -144,7 +144,7 @@ async function nonMemberRoster(
 /**
  * The non-member view in the app. Grant Hartwig follows the Hawks and
  * belongs to neither team: he reads every name on the roster without a
- * photo, the season's performance, the schedule with its thumbnails, and on
+ * photo, the division's performance, the schedule with its thumbnails, and on
  * a game the score, the records, the line score and the highlights'
  * pictures. The rest says it is for members, in the page's own text colour
  * on the page, with no empty player box, and the app never asks for what
@@ -185,9 +185,9 @@ async function follower(ctx: HarnessContext): Promise<void> {
     brokenWords: []
   })
 
-  // Stats: the season's performance, and the players' figures kept back.
+  // Stats: the division's performance, and the players' figures kept back.
   await topTab(grant, 'Stats')
-  await shown(grant, 'SEASON PERFORMANCE')
+  await shown(grant, 'DIVISION PERFORMANCE')
   await shown(grant, STATS_MEMBERS_ONLY)
   await readable(grant, STATS_MEMBERS_ONLY)
   const stats = await topText(grant)
@@ -373,7 +373,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
   // page Grant reads, bar the Follow button.
   const hank = await signedIn(ctx, 'oneTeam')
   await visit(ctx, hank, '/discover')
-  await fill(hank, 'Search leagues, seasons, teams and people', ids.teamAName)
+  await fill(hank, 'Search leagues, divisions, teams and people', ids.teamAName)
   // The Hawks' row is named by the team, and by its city as well only when
   // another row shares the name (`openLabel` in SearchScreen.tsx): this
   // world's nonce-named team usually has its name to itself.
@@ -414,7 +414,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
     hank.m
   )
   await tap(hank, 'Stats', 'tab')
-  await shown(hank, 'SEASON PERFORMANCE')
+  await shown(hank, 'DIVISION PERFORMANCE')
   await shown(hank, STATS_MEMBERS_ONLY)
   await readable(hank, STATS_MEMBERS_ONLY)
 
@@ -424,9 +424,9 @@ async function follower(ctx: HarnessContext): Promise<void> {
   const unrecorded = makeId('game')
   await sqlRows(
     ctx,
-    `INSERT INTO games (id, home_team_id, away_team_id, season_id, start_at, venue, status, home_score, away_score, timezone)
+    `INSERT INTO games (id, home_team_id, away_team_id, division_id, start_at, venue, status, home_score, away_score, timezone)
      VALUES ($1, $2, $3, $4, '2026-09-27T18:00:00Z', 'Demo Field', 'final', 4, 4, 'UTC')`,
-    [unrecorded, ids.teamA, ids.standaloneTeam, ids.seasonA]
+    [unrecorded, ids.teamA, ids.standaloneTeam, ids.divisionA]
   )
   await visit(ctx, grant, `/games/${unrecorded}?tab=watch`)
   await shown(grant, 'No videos')

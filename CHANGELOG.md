@@ -50,6 +50,8 @@
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
 - fixed: Safari on iPhone: after a seek, the one-angle player starts again as soon as its picture is ready, instead of staying on "Waiting for the pictures to catch up…" (#242)
 - fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
+- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
+- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 
 ## 1.6.0 (2026-12-11)
 

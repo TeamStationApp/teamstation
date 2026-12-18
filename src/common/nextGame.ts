@@ -29,7 +29,7 @@ export function endsAt(game: {
  * its end, which would otherwise be scrolled past. Live never takes the
  * schedule past something still to come, and a game scored ahead of its date
  * or a scoring session nobody finished does not hold it. With nothing to
- * come, a season that is over opens on the last one played. A cancelled one
+ * come, a division that is over opens on the last one played. A cancelled one
  * is never it. -1 for none.
  */
 export function nextGameIndex<

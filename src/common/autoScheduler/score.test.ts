@@ -2,15 +2,15 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { buildContext } from './context'
-import { fixedGame, input, season } from './fixtures.test'
+import { division, fixedGame, input } from './fixtures.test'
 import {
   addScores,
   compareScores,
+  DivisionLedger,
   DOUBLEHEADERS,
   mixDeviation,
   PREFERENCE,
   SCARCITY,
-  SeasonLedger,
   SPACING,
   TeamTally,
   TIME_OF_DAY,
@@ -93,7 +93,7 @@ describe('TeamTally', () => {
     expect(tally.games).equals(2)
   })
 
-  it('scores back-to-back days and games bunched in part of the season', () => {
+  it('scores back-to-back days and games bunched in part of the division', () => {
     // Sixty days in five slices of twelve.
     const tally = new TeamTally(5, 0, 59)
     for (const day of [10, 11, 12, 30, 50]) tally.add(point(day))
@@ -118,7 +118,7 @@ describe('TeamTally', () => {
     const tally = new TeamTally(2, 10, 29)
     expect(tally.gaps()).deep.equals([])
     expect(tally.spacing()).equals(2)
-    // A game already played before the season's open days doesn't count.
+    // A game already played before the division's open days doesn't count.
     tally.add(point(3))
     tally.add(point(9))
     tally.add(point(15))
@@ -148,18 +148,18 @@ describe('TeamTally', () => {
   })
 })
 
-describe('SeasonLedger', () => {
+describe('DivisionLedger', () => {
   const context = buildContext(
     input({
-      seasons: [season({ endsOn: '2027-03-31' })],
+      divisions: [division({ endsOn: '2027-03-31' })],
       fixed: [fixedGame('g1', 'tem_hawks', 'tem_owls', '2027-03-06T14:00:00Z')]
     })
   )
-  const [demo] = context.seasons
+  const [demo] = context.divisions
   const planned = new Map(demo.teams.map(team => [team, 3]))
 
   it('counts fixed games from the start and unplaced games first', () => {
-    const ledger = new SeasonLedger(demo, 2, planned)
+    const ledger = new DivisionLedger(demo, 2, planned)
     expect(ledger.tallies.get('tem_hawks')?.games).equals(1)
     expect(ledger.score()[UNPLACED]).equals(2)
     const saturday = demo.slots.find(
@@ -173,34 +173,36 @@ describe('SeasonLedger', () => {
     expect(score[SCARCITY]).equals(2)
     ledger.remove('tem_hawks', 'tem_bears', saturday, 2)
     expect(ledger.score()).deep.equals(
-      new SeasonLedger(demo, 2, planned).score()
+      new DivisionLedger(demo, 2, planned).score()
     )
   })
 
   it('counts doubleheaders only where they are a last resort', () => {
     const allowed = buildContext(
       input({
-        seasons: [season({ endsOn: '2027-03-31', doubleheaders: 'allowed' })],
+        divisions: [
+          division({ endsOn: '2027-03-31', doubleheaders: 'allowed' })
+        ],
         fixed: [
           fixedGame('g1', 'tem_hawks', 'tem_owls', '2027-03-06T14:00:00Z'),
           fixedGame('g2', 'tem_hawks', 'tem_owls', '2027-03-06T18:00:00Z')
         ]
       })
-    ).seasons[0]
-    const ledger = new SeasonLedger(allowed, 0, planned)
+    ).divisions[0]
+    const ledger = new DivisionLedger(allowed, 0, planned)
     expect(ledger.tallies.get('tem_hawks')?.doubleheaders).equals(1)
     expect(ledger.score()[DOUBLEHEADERS]).equals(0)
   })
 
-  it('ignores fixed games of teams outside the season', () => {
+  it('ignores fixed games of teams outside the division', () => {
     const outside = buildContext(
       input({
         fixed: [
           fixedGame('g1', 'tem_hawks', 'tem_outside', '2027-03-06T14:00:00Z')
         ]
       })
-    ).seasons[0]
-    const ledger = new SeasonLedger(outside, 0, new Map())
+    ).divisions[0]
+    const ledger = new DivisionLedger(outside, 0, new Map())
     expect(ledger.tallies.has('tem_outside')).equals(false)
     expect(ledger.tallies.get('tem_hawks')?.games).equals(1)
   })

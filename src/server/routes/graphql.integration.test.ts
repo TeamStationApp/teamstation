@@ -229,11 +229,11 @@ describe('the GraphQL route', function () {
           )
         : Response.json([{ id: 'sea_1', name: 'Spring' }])
     )
-    const answer = await post(url, '{ teams { id } seasons { id name } }')
+    const answer = await post(url, '{ teams { id } divisions { id name } }')
     expect(answer.status).equals(200)
     expect(answer.body.data).deep.equals({
       teams: null,
-      seasons: [{ id: 'sea_1', name: 'Spring' }]
+      divisions: [{ id: 'sea_1', name: 'Spring' }]
     })
     expect(answer.body.errors[0]).deep.include({
       message: 'This API key cannot do that',
@@ -253,14 +253,14 @@ describe('the GraphQL route', function () {
     }
     let answer
     try {
-      answer = await post(url, '{ seasons { id year } }')
+      answer = await post(url, '{ divisions { id year } }')
     } finally {
       console.error = original
     }
     expect(answer.status).equals(200)
     expect(answer.body.errors[0].message).equals('This field could not be read')
     expect(
-      logged.some(line => line.startsWith('graphql: seasons.0.year:'))
+      logged.some(line => line.startsWith('graphql: divisions.0.year:'))
     ).equals(true)
   })
 

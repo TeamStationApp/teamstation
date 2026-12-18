@@ -23,7 +23,7 @@ function day(offset: number): string {
 /**
  * A game going live under Home (`app-shell/refresh/home-coalesce`).
  *
- * - Two teams in a season, made by an administrator. The game between them
+ * - Two teams in a division, made by an administrator. The game between them
  *   is scheduled to start at the seed time and to end two hours later, and
  *   has no plays yet.
  * - The scorer is a scorekeeper of the home team, and posts the plays
@@ -44,7 +44,7 @@ export async function runHomeLiveGame(
   const reader = await createAccount(context, world, 'reader', PEOPLE.reader)
   const ids: Record<string, string> = {
     league: makeId('league'),
-    season: makeId('season'),
+    division: makeId('division'),
     game: makeId('game')
   }
   await db
@@ -52,9 +52,9 @@ export async function runHomeLiveGame(
     .values({ id: ids.league, name: named('Demo League') })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: ids.season,
+      id: ids.division,
       league_id: ids.league,
       name: named('Demo Regular'),
       year: Number(day(0).slice(0, 4)),
@@ -73,8 +73,8 @@ export async function runHomeLiveGame(
     )
     ids[key] = team.id
     await db
-      .insertInto('season_teams')
-      .values({ season_id: ids.season, team_id: team.id })
+      .insertInto('division_teams')
+      .values({ division_id: ids.division, team_id: team.id })
       .execute()
   }
   await db
@@ -105,7 +105,7 @@ export async function runHomeLiveGame(
       id: ids.game,
       home_team_id: ids.homeTeam,
       away_team_id: ids.awayTeam,
-      season_id: ids.season,
+      division_id: ids.division,
       start_at: new Date(start),
       end_at: new Date(start + 2 * HOUR_MS),
       status: 'scheduled'

@@ -2,12 +2,12 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  divisionPicture,
+  divisionTint,
   groupTile,
   leagueTint,
   personTile,
   personTint,
-  seasonPicture,
-  seasonTint,
   TEAM_TINTS,
   teamInitialsOf,
   teamTint
@@ -89,55 +89,57 @@ describe('a team’s tile colour', function () {
   })
 })
 
-describe('a league’s and a season’s tile colour', function () {
+describe('a league’s and a division’s tile colour', function () {
   it('gives a league one colour for its id, always one of the 32', function () {
     expect(leagueTint('lea_demo')).equals(leagueTint('lea_demo'))
     for (let i = 0; i < 200; i++)
       expect(TEAM_TINTS).includes(leagueTint(`lea_${i}`))
   })
 
-  it('gives a season its league’s colour, or its own id’s without a league', function () {
+  it('gives a division its league’s colour, or its own id’s without a league', function () {
     for (let i = 0; i < 64; i++) {
-      expect(seasonTint({ id: `sea_${i}`, leagueId: 'lea_demo' })).equals(
+      expect(divisionTint({ id: `sea_${i}`, leagueId: 'lea_demo' })).equals(
         leagueTint('lea_demo')
       )
     }
-    const own = seasonTint({ id: 'sea_alone' })
-    expect(seasonTint({ id: 'sea_alone', leagueId: null })).equals(own)
-    expect(seasonTint({ id: 'sea_alone', leagueId: '' })).equals(own)
+    const own = divisionTint({ id: 'sea_alone' })
+    expect(divisionTint({ id: 'sea_alone', leagueId: null })).equals(own)
+    expect(divisionTint({ id: 'sea_alone', leagueId: '' })).equals(own)
     expect(TEAM_TINTS).includes(own)
     const spread = new Set(
-      Array.from({ length: 64 }, (_, i) => seasonTint({ id: `sea_alone${i}` }))
+      Array.from({ length: 64 }, (_, i) =>
+        divisionTint({ id: `sea_alone${i}` })
+      )
     )
     expect(spread.size).greaterThan(1)
   })
 
-  it('draws a season in its own picture, else its league’s, else initials', function () {
+  it('draws a division in its own picture, else its league’s, else initials', function () {
     expect(
-      seasonPicture({
-        pictureUrl: 'https://images.example.test/season.png',
+      divisionPicture({
+        pictureUrl: 'https://images.example.test/division.png',
         leaguePictureUrl: 'https://images.example.test/league.png'
       })
-    ).equals('https://images.example.test/season.png')
+    ).equals('https://images.example.test/division.png')
     expect(
-      seasonPicture({
+      divisionPicture({
         pictureUrl: null,
         leaguePictureUrl: 'https://images.example.test/league.png'
       })
     ).equals('https://images.example.test/league.png')
     expect(
-      seasonPicture({
+      divisionPicture({
         pictureUrl: '',
         leaguePictureUrl: 'https://images.example.test/league.png'
       })
     ).equals('https://images.example.test/league.png')
-    expect(seasonPicture({ pictureUrl: null, leaguePictureUrl: '' })).equals(
+    expect(divisionPicture({ pictureUrl: null, leaguePictureUrl: '' })).equals(
       null
     )
-    expect(seasonPicture({})).equals(null)
+    expect(divisionPicture({})).equals(null)
     expect(
       groupTile({
-        kind: 'season',
+        kind: 'division',
         id: 'sea_demo',
         leagueId: 'lea_demo',
         name: 'Demo Spring'
@@ -209,8 +211,8 @@ describe('a person’s tile colour', function () {
 describe('every tile’s colour is its id’s alone', function () {
   const named = (name: string): string[] => [`Demo ${name}`, `${name} Renamed`]
 
-  it('keeps a team’s, a league’s, a season’s and a person’s colour through a rename', function () {
-    for (const kind of ['team', 'league', 'season'] as const) {
+  it('keeps a team’s, a league’s, a division’s and a person’s colour through a rename', function () {
+    for (const kind of ['team', 'league', 'division'] as const) {
       const [before, after] = named(kind).map(
         name => groupTile({ kind, id: `${kind}_one`, name }).tint
       )
@@ -224,7 +226,7 @@ describe('every tile’s colour is its id’s alone', function () {
   })
 
   it('gives two of one name and different ids their ids’ colours', function () {
-    for (const kind of ['team', 'league', 'season'] as const) {
+    for (const kind of ['team', 'league', 'division'] as const) {
       const [one, two] = [`${kind}_one`, `${kind}_two`].map(
         id => groupTile({ kind, id, name: 'Demo Hawks' }).tint
       )
@@ -242,7 +244,7 @@ describe('every tile’s colour is its id’s alone', function () {
 })
 
 describe('a group’s tile', function () {
-  it('reads a team’s, a league’s and a season’s initials, with a letter for an empty name', function () {
+  it('reads a team’s, a league’s and a division’s initials, with a letter for an empty name', function () {
     expect(
       groupTile({ kind: 'team', id: 'tem_a', name: ' Badgers ' })
     ).includes({ initials: 'BA', uri: null })
@@ -253,7 +255,7 @@ describe('a group’s tile', function () {
       groupTile({ kind: 'league', id: 'lea_a', name: '' }).initials
     ).equals('L')
     expect(
-      groupTile({ kind: 'season', id: 'sea_a', name: '' }).initials
+      groupTile({ kind: 'division', id: 'sea_a', name: '' }).initials
     ).equals('S')
     expect(
       groupTile({
@@ -270,7 +272,7 @@ describe('a group’s tile', function () {
   })
 
   it('has no colour before the group has an id', function () {
-    for (const kind of ['team', 'league', 'season'] as const)
+    for (const kind of ['team', 'league', 'division'] as const)
       expect(groupTile({ kind, id: null, name: 'Draft' }).tint).equals(
         undefined
       )

@@ -62,7 +62,7 @@ export interface RosterEditFixture {
   trace: string[]
   roles: (
     roles: readonly Role[],
-    scope?: 'team' | 'season' | 'league',
+    scope?: 'team' | 'division' | 'league',
     teams?: readonly string[]
   ) => Promise<void>
   rosterFailure: (enabled: boolean) => void
@@ -149,12 +149,12 @@ export async function rosterEditFixture(
       .values({ id: 'league_fixture', name: 'Fixture league' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: 'season_fixture',
-        name: 'Fixture season',
+        id: 'division_fixture',
+        name: 'Fixture division',
         year: 2026,
         league_id: 'league_fixture'
       })
@@ -167,19 +167,19 @@ export async function rosterEditFixture(
       ])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values(
         ['away', 'home'].map(teamId => ({
-          season_id: 'season_fixture',
+          division_id: 'division_fixture',
           team_id: teamId
         }))
       )
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         ['away', 'home'].map(teamId => ({
-          season_id: 'season_fixture',
+          division_id: 'division_fixture',
           team_id: teamId
         }))
       )
@@ -218,7 +218,7 @@ export async function rosterEditFixture(
     }
     const roles = async (
       values: readonly Role[],
-      scope: 'team' | 'season' | 'league' = 'team',
+      scope: 'team' | 'division' | 'league' = 'team',
       teams: readonly string[] = ['away', 'home']
     ): Promise<void> => {
       await db
@@ -231,7 +231,7 @@ export async function rosterEditFixture(
           .values(
             (scope === 'team'
               ? teams
-              : [scope === 'season' ? 'season_fixture' : 'league_fixture']
+              : [scope === 'division' ? 'division_fixture' : 'league_fixture']
             ).flatMap(side =>
               values.map(role => ({
                 id: makeId('scopeRole'),
@@ -508,7 +508,7 @@ export async function rosterEditFixture(
             homeTeamId: 'home',
             awayTeamName: 'Owls',
             homeTeamName: 'Hawks',
-            seasonId: null,
+            divisionId: null,
             startAt: null,
             venue: null,
             status: 'scheduled',

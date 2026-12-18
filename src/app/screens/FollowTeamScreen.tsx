@@ -143,9 +143,11 @@ export function FollowTeamScreen(
                     <ListRow
                       title={team.name}
                       subtitle={
-                        team.seasons.length === 0
+                        team.divisions.length === 0
                           ? undefined
-                          : team.seasons.map(season => season.title).join(' · ')
+                          : team.divisions
+                              .map(division => division.title)
+                              .join(' · ')
                       }
                       group={{
                         kind: 'team',

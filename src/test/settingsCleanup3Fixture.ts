@@ -38,12 +38,12 @@ export async function seedSettingsCleanup3(f: GroupFixture): Promise<void> {
     .where('id', '=', f.leagueA)
     .execute()
   await f.h.db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ name: 'Winter Weekends', year: 2027 })
-    .where('id', '=', f.seasonA)
+    .where('id', '=', f.divisionA)
     .execute()
   await f.h.db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({
       name: 'Spring Playoffs',
       year: 2028,
@@ -52,17 +52,17 @@ export async function seedSettingsCleanup3(f: GroupFixture): Promise<void> {
     })
     .where('id', '=', f.playoffs)
     .execute()
-  for (const season of [f.seasonA, f.playoffs])
+  for (const division of [f.divisionA, f.playoffs])
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: season,
+        division_id: division,
         team_id: f.teamA,
         joined_at: new Date('2027-01-01T00:00:00Z'),
         active: true
       })
       .onConflict(oc =>
-        oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
       )
       .execute()
   await f.h.db
@@ -85,7 +85,7 @@ export async function seedSettingsCleanup3(f: GroupFixture): Promise<void> {
         id,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-04-10T19:00:00Z'),
         end_at: new Date('2027-04-10T21:00:00Z'),
         timezone: 'UTC',

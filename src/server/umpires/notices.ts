@@ -322,7 +322,7 @@ export interface DigestGame {
   home: string
   away: string
   startAt: Date
-  seasonName: string
+  divisionName: string
   /**
    * The game's own zone (`games.timezone`), which it is dated and counted in,
    * as the umpire schedule the notice opens dates it.
@@ -346,7 +346,7 @@ export function digestLine(game: DigestGame): string {
   const head = [
     `${game.home} vs ${game.away}`,
     umpireDate(game.startAt.toISOString(), game.zone),
-    game.seasonName,
+    game.divisionName,
     ...(place === '' ? [] : [place])
   ].join(' · ')
   return `${head} — ${joinWords(game.open)} (${daysOutText(game.daysOut)})`
@@ -424,7 +424,7 @@ export function noticeUrl(leagueId: string, gameId: string): string {
 /**
  * The games of a league the digest lists for a window of `daysBefore`
  * calendar days at `now`, by start: not withdrawn, cancelled or final, not
- * started, of a season with an umpire requirement, from today to
+ * started, of a division with an umpire requirement, from today to
  * `daysBefore` days out in the game's own zone, and with a required position
  * nobody holds. Optional positions never count.
  */
@@ -438,8 +438,12 @@ export async function digestGames(
   const until = new Date(now.getTime() + (daysBefore + 2) * 86_400_000)
   const games = await db
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
-    .innerJoin('season_umpire_requirements as r', 'r.season_id', 'seasons.id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
+    .innerJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
     .innerJoin('teams as home', 'home.id', 'games.home_team_id')
     .innerJoin('teams as away', 'away.id', 'games.away_team_id')
     .leftJoin('venue_fields as f', 'f.id', 'games.field_id')
@@ -450,11 +454,11 @@ export async function digestGames(
       'f.name as field',
       'home.name as home',
       'away.name as away',
-      'seasons.id as seasonId',
-      'seasons.name as seasonName',
+      'divisions.id as divisionId',
+      'divisions.name as divisionName',
       'games.timezone as zone'
     ])
-    .where('seasons.league_id', '=', leagueId)
+    .where('divisions.league_id', '=', leagueId)
     .where('games.withdrawn_at', 'is', null)
     .where('games.status', 'not in', ['cancelled', 'final'])
     .where('games.start_at', '>', now)
@@ -465,9 +469,9 @@ export async function digestGames(
   if (games.length === 0) return []
   const catalog = await types(db, leagueId)
   const counts = await db
-    .selectFrom('season_umpire_type_requirements')
+    .selectFrom('division_umpire_type_requirements')
     .selectAll()
-    .where('season_id', 'in', [...new Set(games.map(g => g.seasonId))])
+    .where('division_id', 'in', [...new Set(games.map(g => g.divisionId))])
     .execute()
   const held = await db
     .selectFrom('umpire_assignments')
@@ -487,7 +491,7 @@ export async function digestGames(
     const positions = umpirePositions(
       catalog,
       counts
-        .filter(c => c.season_id === game.seasonId)
+        .filter(c => c.division_id === game.divisionId)
         .map(c => ({
           typeId: c.type_id,
           required: c.required_count,
@@ -503,7 +507,7 @@ export async function digestGames(
       home: game.home,
       away: game.away,
       startAt,
-      seasonName: game.seasonName,
+      divisionName: game.divisionName,
       zone: game.zone,
       venue: game.venue ?? '',
       field: game.field ?? '',
@@ -540,23 +544,23 @@ export interface SlotNotice {
 
 /**
  * A slot's name as the schedule and the digest give it (`Base 2` beside a
- * `Base 1`); its type's bare name once the season no longer lists it, else
+ * `Base 1`); its type's bare name once the division no longer lists it, else
  * `Umpire`.
  */
 async function slotName(
   db: Kysely<Database>,
   leagueId: string,
-  seasonId: string | null,
+  divisionId: string | null,
   slot: string
 ): Promise<string> {
   const catalog = await types(db, leagueId)
   const counts =
-    seasonId == null
+    divisionId == null
       ? []
       : await db
-          .selectFrom('season_umpire_type_requirements')
+          .selectFrom('division_umpire_type_requirements')
           .select(['type_id', 'required_count', 'optional_count'])
-          .where('season_id', '=', seasonId)
+          .where('division_id', '=', divisionId)
           .execute()
   const positions = umpirePositions(
     catalog,
@@ -595,7 +599,7 @@ async function recordSlotNotice(
       'home.name as home',
       'away.name as away',
       'games.timezone as zone',
-      'games.season_id as seasonId'
+      'games.division_id as divisionId'
     ])
     .where('games.id', '=', notice.gameId)
     .executeTakeFirstOrThrow()
@@ -605,7 +609,7 @@ async function recordSlotNotice(
     leagueId: notice.leagueId,
     gameId: notice.gameId,
     umpireId,
-    slotName: await slotName(db, notice.leagueId, game.seasonId, notice.slot),
+    slotName: await slotName(db, notice.leagueId, game.divisionId, notice.slot),
     home: game.home,
     away: game.away,
     startAt: new Date(game.startAt).toISOString(),

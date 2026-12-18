@@ -29,13 +29,13 @@ type SharedPractice = PracticePreview['practices'][number] & {
 
 /**
  * The names of the other teams in each practice's slot, by its key: the
- * preview's practices of the same season, field and start, and the published
+ * preview's practices of the same division, field and start, and the published
  * ones it joins. Grouped once, so each row and the slot it names agree.
  */
 function sharedNames(preview: PracticePreview): Map<string, string[]> {
   const slots = new Map<string, string[]>()
   const slotOf = (practice: PracticePreview['practices'][number]): string =>
-    JSON.stringify([practice.seasonId, practice.fieldId, practice.startAt])
+    JSON.stringify([practice.divisionId, practice.fieldId, practice.startAt])
   for (const practice of preview.practices) {
     const slot = slotOf(practice)
     const teams = slots.get(slot)
@@ -79,7 +79,7 @@ function practicesByWeek(
   for (const practice of preview.practices) {
     const day = gameCalendarDay(
       practice.startAt,
-      preview.timezones[practice.seasonId]
+      preview.timezones[practice.divisionId]
     )
     const monday = addDays(day, -((weekdayOf(day) + 6) % 7))
     let week = groups.get(monday)
@@ -231,7 +231,7 @@ export function PracticePreviewScreen({
                     {preview.shortfalls.map((line, index) => (
                       <ListRow
                         key={JSON.stringify([
-                          line.seasonId,
+                          line.divisionId,
                           line.teamId,
                           line.weekOf,
                           line.part,
@@ -244,7 +244,7 @@ export function PracticePreviewScreen({
                           preview.teamNames[line.teamId]
                         }
                         subtitle={
-                          preview.seasonNames[line.seasonId] +
+                          preview.divisionNames[line.divisionId] +
                           ' · ' +
                           line.placed +
                           ' of ' +
@@ -274,10 +274,13 @@ export function PracticePreviewScreen({
                             eventLocalRange(
                               p.startAt,
                               p.endAt,
-                              preview.timezones[p.seasonId]
+                              preview.timezones[p.divisionId]
                             ) +
                             ' ' +
-                            zoneName(p.startAt, preview.timezones[p.seasonId]) +
+                            zoneName(
+                              p.startAt,
+                              preview.timezones[p.divisionId]
+                            ) +
                             ' · ' +
                             preview.fieldNames[p.fieldId] +
                             (p.sharedWith.length === 0
@@ -286,7 +289,7 @@ export function PracticePreviewScreen({
                             bookedOverText(preview.bookedOver?.[p.key])
                           }
                           subtitleNumberOfLines={0}
-                          detail={preview.seasonNames[p.seasonId]}
+                          detail={preview.divisionNames[p.divisionId]}
                         />
                       ))}
                     </ListCard>

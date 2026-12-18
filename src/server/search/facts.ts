@@ -47,7 +47,7 @@ async function lastActivity(
   groups: Array<{ kind: SearchGroupKind; id: string }>
 ): Promise<Map<string, Date>> {
   const out = new Map<string, Date>()
-  const kinds = (['league', 'season', 'team'] as const).flatMap(kind => {
+  const kinds = (['league', 'division', 'team'] as const).flatMap(kind => {
     const ids = groups.filter(group => group.kind === kind).map(g => g.id)
     return ids.length === 0 ? [] : [{ kind, ids }]
   })
@@ -85,28 +85,28 @@ async function personTies(
     id: string
     shares: boolean
     guardian: boolean
-    season: boolean
+    division: boolean
     league: boolean
   }>`
-    with target_seasons as (
+    with target_divisions as (
       ${
         target == null
-          ? sql`select null::text as season_id where false`
-          : target.gameSeasonId != null
-            ? sql`select ${target.gameSeasonId}::text as season_id`
-            : sql`select season_id from season_team_parents
+          ? sql`select null::text as division_id where false`
+          : target.gameDivisionId != null
+            ? sql`select ${target.gameDivisionId}::text as division_id`
+            : sql`select division_id from division_team_parents
                     where team_id = ${target.teamId}
                   union
-                  select season_id from season_teams
+                  select division_id from division_teams
                     where active and team_id = ${target.teamId}`
       }
     ),
     target_teams as (
-      select team_id from season_team_parents
-        where season_id in (select season_id from target_seasons)
+      select team_id from division_team_parents
+        where division_id in (select division_id from target_divisions)
       union
-      select team_id from season_teams
-        where active and season_id in (select season_id from target_seasons)
+      select team_id from division_teams
+        where active and division_id in (select division_id from target_divisions)
     )
     select x.id,
       exists (select 1 from memberships m
@@ -116,7 +116,7 @@ async function personTies(
           and l.kind = 'guardian') as guardian,
       exists (select 1 from memberships m
         where m.user_id = x.id
-          and m.team_id in (select team_id from target_teams)) as season,
+          and m.team_id in (select team_id from target_teams)) as division,
       exists (select 1 from memberships m join teams t on t.id = m.team_id
         where m.user_id = x.id and t.league_id = ${target?.leagueId ?? null}::text)
         as league
@@ -128,7 +128,7 @@ async function personTies(
       guardian: row.guardian,
       ...(target == null
         ? {}
-        : { inTargetSeason: row.season, inTargetLeague: row.league })
+        : { inTargetDivision: row.division, inTargetLeague: row.league })
     })
   return out
 }

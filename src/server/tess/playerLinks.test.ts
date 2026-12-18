@@ -115,12 +115,12 @@ describe("Tess's player links", function () {
       })
     })
 
-    it('takes a season’s or a league’s players, filed by their other tie with their teams', function () {
+    it('takes a division’s or a league’s players, filed by their other tie with their teams', function () {
       const member = userIdOfGumbo(115)
       const parent = userIdOfGumbo(116)
       const names = playerNamesOf([
         message(1, 'user', [
-          // `GET /seasons/:id/people`: no Players section. Tony plays and is
+          // `GET /divisions/:id/people`: no Players section. Tony plays and is
           // a member, so he is a spectator who plays; the parent is family.
           answered({
             people: [

@@ -4273,7 +4273,7 @@ describe('the phone outbox', function () {
     expect(p.rows()).deep.equals([])
   })
 
-  it('refuses a new team, season, event or game offline, and queues nothing (Refuse creates)', async function () {
+  it('refuses a new team, division, event or game offline, and queues nothing (Refuse creates)', async function () {
     // Only whether they are sent matters: what they carry is not read.
     const blank: unknown = {}
     const team: CreateGroup = {

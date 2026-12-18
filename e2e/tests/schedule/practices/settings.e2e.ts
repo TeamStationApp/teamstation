@@ -2,33 +2,16 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import {
-  buildPracticeRun,
-  openPracticeWorld,
-  publishPracticeRun,
-  selectSeasons
-} from '../../../rigs/schedule/practiceRuns'
-import {
-  calendarTo,
-  DESKTOP,
-  element,
-  scrollTo,
-  setDay,
-  tapUncovered,
-  toPageEnd,
-  weekKey,
-  weekSaved
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   labelCss,
@@ -42,7 +25,24 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  buildPracticeRun,
+  openPracticeWorld,
+  publishPracticeRun,
+  selectDivisions
+} from '../../../rigs/schedule/practiceRuns'
+import {
+  calendarTo,
+  DESKTOP,
+  element,
+  scrollTo,
+  setDay,
+  tapUncovered,
+  toPageEnd,
+  weekKey,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
 
 async function date(web: WebSession, day: string): Promise<void> {
   const first = await web.page.evaluate(() =>
@@ -108,21 +108,21 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
     venue.fields.find(field => field.name === 'Practice area')?.id,
     'practice field'
   )
-  const path = '/seasons/' + ids.season + '/practice-settings'
-  const gamePath = '/seasons/' + ids.season + '/schedule-settings'
+  const path = '/divisions/' + ids.division + '/practice-settings'
+  const gamePath = '/divisions/' + ids.division + '/schedule-settings'
   const game = await api<{ settings: ScheduleSettings }>(web, 'GET', gamePath)
   await api(web, 'PUT', gamePath, {
     ...game.settings,
     timedBlackouts: [{ date: '2027-04-14', start: '16:00', end: '17:30' }]
   })
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
   await web.m.scrollUntilVisible({
     element: { text: 'Apr 14, 4:00 PM – 5:30 PM' },
     centerElement: true
   })
-  await web.m.takeScreenshot(ctx.artifact('season-constraints-after.png'))
+  await web.m.takeScreenshot(ctx.artifact('division-constraints-after.png'))
   await openPractices(web)
   await tapLabel(web, `${names.park}/Field 1`)
   await tapLabel(web, `${names.park}/Practice area`)
@@ -160,7 +160,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Mar 7, 2027 – May 15, 2027')
   await setCount(web, 2, 'Weekday practices per week', 1)
   await setCount(web, 2, 'Weekend practices per week', 0)
-  // The season's one list of practice blackouts, after its windows.
+  // The division's one list of practice blackouts, after its windows.
   await pageHolds(web, PRACTICE_BLACKOUTS)
   await tapText(web, 'Add blackout dates')
   await range(web, '2027-03-30', '2027-04-03')
@@ -222,7 +222,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
       ])
     }
   })
-  await web.m.takeScreenshot(ctx.artifact('season-practices.png'))
+  await web.m.takeScreenshot(ctx.artifact('division-practices.png'))
   // The page's foot at the desktop size: its last card and the space below.
   await toPageEnd(web)
   await ctx.checkpoint('practices-page-end', {
@@ -254,7 +254,7 @@ async function setCount(
 }
 
 /**
- * A week closed in the season's one list of practice blackouts, from the
+ * A week closed in the division's one list of practice blackouts, from the
  * `practice` stage: listed once, after both date windows and in neither, and
  * a build places no practice on its days.
  */
@@ -263,8 +263,8 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
     size: { width: 1280, height: 1200 }
   })
   const { web, ids, manifest, visit, on } = world
-  const season = ids.playoffs
-  const path = '/seasons/' + season + '/practice-settings'
+  const division = ids.playoffs
+  const path = '/divisions/' + division + '/practice-settings'
   const week = {
     hours: [1, 2, 3, 4, 5].map(weekday => ({
       weekday,
@@ -294,7 +294,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
     '2027-04-15',
     '2027-04-16'
   ].map(on)
-  await visit(stagePaths(ids).season(season))
+  await visit(stagePaths(ids).division(division))
   await openPractices(web)
   await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
   await pageHolds(web, PRACTICE_BLACKOUTS)
@@ -359,7 +359,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('practice-blackouts-after.png'))
 
-  await selectSeasons(world, [season])
+  await selectDivisions(world, [division])
   const { id } = await buildPracticeRun(world)
   await ctx.checkpoint('blackout-shortfall', {
     readBack: async () => {
@@ -369,9 +369,9 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
         '/practice-previews/' + id
       )
       const days = run.practices
-        .filter(practice => practice.seasonId === season)
+        .filter(practice => practice.divisionId === division)
         .map(practice =>
-          gameCalendarDay(practice.startAt, run.timezones[season])
+          gameCalendarDay(practice.startAt, run.timezones[division])
         )
       expect(days.filter(day => closed.includes(day))).deep.equals([])
       // The second window's other weeks still have theirs.
@@ -382,7 +382,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
       )
       for (const line of short)
         expect(line).includes({
-          seasonId: season,
+          divisionId: division,
           weekOf: closed[0],
           part: 'weekdays',
           wanted: 1,
@@ -464,7 +464,7 @@ async function disabled(web: WebSession, label: string): Promise<boolean> {
   }, labelCss(label))
 }
 
-/** Waits until the season's saved practice settings share with `count` teams. */
+/** Waits until the division's saved practice settings share with `count` teams. */
 async function sharesSaved(
   web: WebSession,
   path: string,
@@ -481,14 +481,14 @@ async function sharesSaved(
 }
 
 /**
- * The season's Step 6 opens the practices screen titled Schedule Practices,
+ * The division's Step 6 opens the practices screen titled Schedule Practices,
  * whose Step 2 steps how many other teams share a slot, under the same day
  * switch, from 0 to 4; each press is saved.
  */
 async function titleAndOrder(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'setup')
-  const path = '/seasons/' + ids.season + '/practice-settings'
-  await visit(stagePaths(ids).season(ids.season))
+  const path = '/divisions/' + ids.division + '/practice-settings'
+  await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
   await topHolds(web, 'Practice settings')
@@ -543,7 +543,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The Playoffs season's three teams over one slot that holds two: the
+ * The Playoffs division's three teams over one slot that holds two: the
  * preview names each sharing team's partner, publishing books both at one
  * field and time, Step 6 says how many teams a slot holds, and each team's
  * summary on Send names the team it shares with.
@@ -551,9 +551,9 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
 async function shareTeams(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx, { size: PHONE })
   const { web, ids, manifest, names, on, visit } = world
-  const season = ids.playoffs
-  await selectSeasons(world, [season])
-  await api(web, 'PUT', '/seasons/' + season + '/practice-settings', {
+  const division = ids.playoffs
+  await selectDivisions(world, [division])
+  await api(web, 'PUT', '/divisions/' + division + '/practice-settings', {
     fieldIds: [must(manifest.ids.practiceNorth, 'practiceNorth')],
     practiceMinutes: 90,
     sameSlot: true,
@@ -656,7 +656,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   )
   expect(fields).deep.equals([{ field_id: first.fieldId }])
 
-  await visit(stagePaths(ids).season(season))
+  await visit(stagePaths(ids).division(division))
   const step6 = async (): Promise<string> =>
     await web.page.evaluate(() => {
       const row = document.querySelector(
@@ -676,7 +676,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     },
     { timeout: 15000 }
   )
-  await ctx.checkpoint('season-step6', {
+  await ctx.checkpoint('division-step6', {
     readBack: async () => {
       expect(await step6()).equals(
         'Schedule practices, 1 date window · 2 teams per slot'
@@ -684,9 +684,9 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     }
   })
   await toTop(web, 'Schedule practices')
-  await shot(ctx, web, 'season-step6-after')
+  await shot(ctx, web, 'division-step6-after')
 
-  // Send for the Playoffs season alone.
+  // Send for the Playoffs division alone.
   await visit(stagePaths(ids).scheduler)
   await tapText(web, 'Send notifications…')
   for (const [label, wanted] of [
@@ -708,7 +708,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
       new URL(r.url()).pathname === endpoint && r.request().method() === 'POST',
     { timeout: 30000 }
   )
-  await tapLabel(web, 'Send seasonal notifications')
+  await tapLabel(web, 'Send divisional notifications')
   expect((await sent).status()).equals(200)
   log.push('$ POST ' + endpoint, 'HTTP 200')
   const notices = await sqlRows(
@@ -743,13 +743,13 @@ export default defineHarness({
     'Practice date windows and blackouts persist and overlapping dates are refused',
   kind: 'e2e',
   covers: [
-    'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/screens/DivisionPracticesScreen.tsx',
     'src/app/components/DateWindowsEditor.tsx',
     'src/app/components/BlackoutDatesEditor.tsx',
     'src/server/scheduler/practiceSettings.ts',
     'src/common/practiceSettings.ts',
     'src/common/practiceScheduler/practiceCandidates.ts',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
     'src/app/screens/PracticePreviewScreen.tsx',
     'src/common/practicePreviews.ts',
     'src/common/practiceScheduler/buildPractices.ts',
@@ -759,7 +759,7 @@ export default defineHarness({
     'src/server/venues/occupancy.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

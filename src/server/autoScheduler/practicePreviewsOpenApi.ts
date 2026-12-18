@@ -4,7 +4,7 @@ import {
 } from '../scheduler/schedulingSetupOpenApi'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
-/** The device builds the selected seasons' practices and the league admin reviews and publishes them. */
+/** The device builds the selected divisions' practices and the league admin reviews and publishes them. */
 export function practicePreviewPaths(
   errorResponse: unknown
 ): Record<string, unknown> {
@@ -66,7 +66,7 @@ export function practicePreviewPaths(
   )
   const input = object(
     {
-      seasons: array(
+      divisions: array(
         object(
           {
             id: string,
@@ -89,10 +89,10 @@ export function practicePreviewPaths(
             fieldId: string,
             start: integer,
             end: integer,
-            seasonId: string,
+            divisionId: string,
             teamId: string
           },
-          ['seasonId', 'teamId']
+          ['divisionId', 'teamId']
         )
       ),
       softFieldBusy: {
@@ -124,9 +124,9 @@ export function practicePreviewPaths(
             end: integer,
             game: { type: 'boolean' },
             fieldId: string,
-            seasonId: string
+            divisionId: string
           },
-          ['game', 'fieldId', 'seasonId']
+          ['game', 'fieldId', 'divisionId']
         )
       ),
       headCoaches: dictionary(string),
@@ -136,10 +136,10 @@ export function practicePreviewPaths(
   )
   const practice = {
     type: 'object',
-    required: ['key', 'seasonId', 'teamId', 'fieldId', 'startAt', 'endAt'],
+    required: ['key', 'divisionId', 'teamId', 'fieldId', 'startAt', 'endAt'],
     properties: {
       key: string,
-      seasonId: string,
+      divisionId: string,
       teamId: string,
       fieldId: string,
       startAt: dateTime,
@@ -149,7 +149,7 @@ export function practicePreviewPaths(
   const shortfall = {
     type: 'object',
     required: [
-      'seasonId',
+      'divisionId',
       'teamId',
       'weekOf',
       'part',
@@ -158,7 +158,7 @@ export function practicePreviewPaths(
       'cause'
     ],
     properties: {
-      seasonId: string,
+      divisionId: string,
       teamId: string,
       weekOf: { type: 'string', format: 'date' },
       part: { enum: ['weekdays', 'weekend'] },
@@ -184,7 +184,7 @@ export function practicePreviewPaths(
       'leagueId',
       'status',
       'teamNames',
-      'seasonNames',
+      'divisionNames',
       'fieldNames',
       'timezones',
       'joinedTeamIds'
@@ -195,13 +195,13 @@ export function practicePreviewPaths(
       leagueId: string,
       status: { enum: ['open', 'published', 'discarded'] },
       teamNames: names,
-      seasonNames: names,
+      divisionNames: names,
       fieldNames: names,
       timezones: names,
       joinedTeamIds: {
         type: 'object',
         description:
-          'For each placed practice, by its key, that joins a published practice of its season at the same field and start: the teams of those practices.',
+          'For each placed practice, by its key, that joins a published practice of its division at the same field and start: the teams of those practices.',
         additionalProperties: array(string)
       },
       bookedOver: {
@@ -218,7 +218,7 @@ export function practicePreviewPaths(
   const success = {
     200: {
       description:
-        'The saved practice preview and the names of its fields, seasons and teams. Each field is named by its place label: its venue and name, as <venue>/<field>, or its venue’s name alone for a venue’s only field still named Main field.',
+        'The saved practice preview and the names of its fields, divisions and teams. Each field is named by its place label: its venue and name, as <venue>/<field>, or its venue’s name alone for a venue’s only field still named Main field.',
       content: { 'application/json': { schema: view } }
     },
     ...errors
@@ -231,14 +231,14 @@ export function practicePreviewPaths(
   return {
     '/leagues/{leagueId}/practice-previews/preparations': {
       post: {
-        summary: 'Prepare selected seasons for a practice build',
+        summary: 'Prepare selected divisions for a practice build',
         security,
         parameters: [path('leagueId')],
         requestBody: body({
           type: 'object',
-          required: ['seasonIds'],
+          required: ['divisionIds'],
           properties: {
-            seasonIds: {
+            divisionIds: {
               type: 'array',
               items: string,
               minItems: 1,

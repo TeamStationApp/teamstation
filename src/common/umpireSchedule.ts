@@ -31,8 +31,8 @@ export interface UmpireChoice {
 }
 export interface UmpireGameRow {
   id: string
-  seasonId: string
-  seasonName: string
+  divisionId: string
+  divisionName: string
   levelId: string
   levelName: string
   startAt: string

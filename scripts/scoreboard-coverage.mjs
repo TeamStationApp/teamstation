@@ -87,7 +87,7 @@ const failingOnMaster = [
   'scoped pending schedules and request-local authority annotates retained rows for their published teams but never projects a replacement for its removed opponent',
   'app titles hands the game card up as the card itself goes under',
   'team identity composition boundaries screens/LeaguePage.tsx uses its explicit team identity boundary',
-  'team identity composition boundaries screens/SeasonPresentation.tsx uses its explicit team identity boundary',
+  'team identity composition boundaries screens/DivisionPresentation.tsx uses its explicit team identity boundary',
   'api client retains reserved and replacement identities across game proposal responses',
   'game approval readiness matches Express route semantics preserves case-insensitive routing after cutover, requires the true guest administrator and shares the resulting game'
 ]

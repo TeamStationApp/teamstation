@@ -11,23 +11,27 @@ export interface OwnershipInput {
     kind: 'full' | 'external'
     leagueId?: string | null
     custodianId?: string | null
-    custodianType?: 'league' | 'season' | 'team' | null
+    custodianType?: 'league' | 'division' | 'team' | null
   }>
-  seasons: Array<{ id: string; leagueId: string | null }>
+  divisions: Array<{ id: string; leagueId: string | null }>
   leagues: Array<{ id: string }>
-  memberships: Array<{ teamId: string; seasonId: string }>
-  directAdmins: Array<{ kind: 'team' | 'season' | 'league'; id: string }>
+  memberships: Array<{ teamId: string; divisionId: string }>
+  directAdmins: Array<{ kind: 'team' | 'division' | 'league'; id: string }>
 }
 
 export interface OwnershipChoice {
   teamId: string
-  parentSeasonIds: string[]
+  parentDivisionIds: string[]
 }
 
 export interface OwnershipReport {
   ready: boolean
   conflicts: Array<{ kind: string; id: string; reason: string }>
-  parents: Array<{ teamId: string; seasonId: string; leagueId: string | null }>
+  parents: Array<{
+    teamId: string
+    divisionId: string
+    leagueId: string | null
+  }>
   alreadyApplied?: boolean
 }
 
@@ -39,13 +43,15 @@ export function analyzeOwnership(
   const conflicts: Array<{ kind: string; id: string; reason: string }> = []
   const parents: Array<{
     teamId: string
-    seasonId: string
+    divisionId: string
     leagueId: string | null
   }> = []
   const selected = new Map(
-    choices.map(choice => [choice.teamId, choice.parentSeasonIds])
+    choices.map(choice => [choice.teamId, choice.parentDivisionIds])
   )
-  const seasons = new Map(input.seasons.map(season => [season.id, season]))
+  const divisions = new Map(
+    input.divisions.map(division => [division.id, division])
+  )
   for (const choice of choices) {
     if (!input.teams.some(team => team.id === choice.teamId))
       conflicts.push({
@@ -59,8 +65,8 @@ export function analyzeOwnership(
       const scopes =
         team.custodianType === 'league'
           ? input.leagues
-          : team.custodianType === 'season'
-            ? input.seasons
+          : team.custodianType === 'division'
+            ? input.divisions
             : team.custodianType === 'team'
               ? input.teams.filter(row => row.kind === 'full')
               : []
@@ -76,7 +82,8 @@ export function analyzeOwnership(
       continue
     }
     const candidates = input.memberships.filter(row => row.teamId === team.id)
-    const wanted = selected.get(team.id) ?? candidates.map(row => row.seasonId)
+    const wanted =
+      selected.get(team.id) ?? candidates.map(row => row.divisionId)
     if (new Set(wanted).size !== wanted.length) {
       conflicts.push({
         kind: 'team',
@@ -87,17 +94,18 @@ export function analyzeOwnership(
     }
     if (
       wanted.some(
-        id => !candidates.some(row => row.seasonId === id) || !seasons.has(id)
+        id =>
+          !candidates.some(row => row.divisionId === id) || !divisions.has(id)
       )
     ) {
       conflicts.push({
         kind: 'team',
         id: team.id,
-        reason: 'Parent decision is not an existing season membership'
+        reason: 'Parent decision is not an existing division membership'
       })
       continue
     }
-    const leagues = wanted.map(id => seasons.get(id)!.leagueId)
+    const leagues = wanted.map(id => divisions.get(id)!.leagueId)
     if (
       new Set(leagues).size > 1 ||
       (wanted.length > 1 && leagues.includes(null))
@@ -110,21 +118,21 @@ export function analyzeOwnership(
       })
       continue
     }
-    for (const seasonId of wanted)
+    for (const divisionId of wanted)
       parents.push({
         teamId: team.id,
-        seasonId,
-        leagueId: seasons.get(seasonId)!.leagueId
+        divisionId,
+        leagueId: divisions.get(divisionId)!.leagueId
       })
   }
-  const direct = (kind: 'league' | 'season' | 'team', id: string): boolean =>
+  const direct = (kind: 'league' | 'division' | 'team', id: string): boolean =>
     input.directAdmins.some(admin => admin.kind === kind && admin.id === id)
   const leagueAdmin = (id: string | null | undefined): boolean =>
     id != null && direct('league', id)
-  const seasonAdmin = (id: string): boolean =>
-    direct('season', id) || leagueAdmin(seasons.get(id)?.leagueId)
+  const divisionAdmin = (id: string): boolean =>
+    direct('division', id) || leagueAdmin(divisions.get(id)?.leagueId)
   const requireAdmin = (
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     covered: boolean
   ): void => {
@@ -133,8 +141,8 @@ export function analyzeOwnership(
   }
   for (const league of input.leagues)
     requireAdmin('league', league.id, direct('league', league.id))
-  for (const season of input.seasons)
-    requireAdmin('season', season.id, seasonAdmin(season.id))
+  for (const division of input.divisions)
+    requireAdmin('division', division.id, divisionAdmin(division.id))
   for (const team of input.teams) {
     // A rejected parent decision has no chosen parents to judge coverage by.
     if (
@@ -151,7 +159,7 @@ export function analyzeOwnership(
       team.id,
       direct('team', team.id) ||
         leagueAdmin(leagueId) ||
-        chosen.some(parent => seasonAdmin(parent.seasonId))
+        chosen.some(parent => divisionAdmin(parent.divisionId))
     )
   }
   return { ready: conflicts.length === 0, conflicts, parents }
@@ -169,15 +177,15 @@ export async function ownershipPreflight(
       .select(['id', 'kind', 'league_id', 'custodian_id', 'custodian_type'])
       .where('merged_into', 'is', null)
       .execute()
-    const seasons = await trx
-      .selectFrom('seasons')
+    const divisions = await trx
+      .selectFrom('divisions')
       .select(['id', 'league_id'])
       .execute()
     const leagues = await trx.selectFrom('leagues').select(['id']).execute()
     const alreadyReady = await hierarchyReady(trx)
     const memberships = await trx
-      .selectFrom(alreadyReady ? 'season_team_parents' : 'season_teams')
-      .select(['team_id', 'season_id'])
+      .selectFrom(alreadyReady ? 'division_team_parents' : 'division_teams')
+      .select(['team_id', 'division_id'])
       .execute()
     const admins = await trx
       .selectFrom('scope_roles')
@@ -206,14 +214,14 @@ export async function ownershipPreflight(
           custodianId: team.custodian_id,
           custodianType: team.custodian_type
         })),
-        seasons: seasons.map(season => ({
-          id: season.id,
-          leagueId: season.league_id
+        divisions: divisions.map(division => ({
+          id: division.id,
+          leagueId: division.league_id
         })),
         leagues,
         memberships: memberships.map(row => ({
           teamId: row.team_id,
-          seasonId: row.season_id
+          divisionId: row.division_id
         })),
         directAdmins: [
           ...admins.map(row => ({ kind: row.scope_type, id: row.scope_id })),
@@ -237,14 +245,14 @@ export async function ownershipPreflight(
         .where('id', '=', team.id)
         .execute()
       await trx
-        .insertInto('season_team_parents')
+        .insertInto('division_team_parents')
         .values(
           chosen.map(parent => ({
-            season_id: parent.seasonId,
+            division_id: parent.divisionId,
             team_id: parent.teamId
           }))
         )
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
     }
     await trx

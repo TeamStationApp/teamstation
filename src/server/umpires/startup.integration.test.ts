@@ -14,7 +14,7 @@ import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { accountHarness } from '../../test/accountHarness'
 import { createScoringGame, userMinter } from '../dev/scoringGame'
 const execute = promisify(execFile)
-it('starts the production router and keeps development season creators compatible with required dates', async function () {
+it('starts the production router and keeps development division creators compatible with required dates', async function () {
   this.timeout(60000)
   const h = await accountHarness()
   const folder = await mkdtemp(join(tmpdir(), 'umpire-startup-'))
@@ -75,10 +75,10 @@ it('starts the production router and keeps development season creators compatibl
         register,
         '-r',
         preload,
-        resolve('src/server/dev/makeSeasonFromVideos.ts'),
+        resolve('src/server/dev/makeDivisionFromVideos.ts'),
         '--team',
         'Demo Import Team',
-        '--season',
+        '--division',
         'Demo Imported Spring',
         '--year',
         '2027'
@@ -88,13 +88,13 @@ it('starts the production router and keeps development season creators compatibl
     await h.db
       .transaction()
       .execute(async trx => await createScoringGame(trx, await userMinter(trx)))
-    const seasons = await h.db
-      .selectFrom('seasons')
+    const divisions = await h.db
+      .selectFrom('divisions')
       .select(['starts_on', 'ends_on'])
       .execute()
-    expect(seasons.length).greaterThan(3)
+    expect(divisions.length).greaterThan(3)
     expect(
-      seasons.every(s => s.starts_on != null && s.ends_on >= s.starts_on)
+      divisions.every(s => s.starts_on != null && s.ends_on >= s.starts_on)
     ).equals(true)
     const child = spawn(
       process.execPath,

@@ -1,8 +1,12 @@
 import type { RequestHandler } from 'express'
 
-import { forbidden } from '../../common/errors'
+import { forbidden, updateRequired } from '../../common/errors'
 import { belowApiPrefix, keyNeeds } from '../auth/apiKeyFamilies'
 import { keyAllows } from '../auth/sessions'
+import {
+  isLegacySeasonAddress,
+  LEGACY_SEASON_MESSAGE
+} from '../routes/legacySeasons'
 
 /**
  * The ceiling on a user API key: the families of `API_KEY_FAMILIES`, and
@@ -12,7 +16,8 @@ import { keyAllows } from '../auth/sessions'
  *
  * Health, the time and the API document ignore the key: they answer as they
  * would anybody. Every other request a key makes outside its families, under
- * `/api/v1` or not, is refused.
+ * `/api/v1` or not, is refused: as `updateRequired` when it is a 1.x address
+ * (`isLegacySeasonAddress`), else as `forbidden`.
  */
 export function withApiKeyCeiling(): RequestHandler {
   return (req, res, next) => {
@@ -33,7 +38,19 @@ export function withApiKeyCeiling(): RequestHandler {
         ? [...actor.apiKey.permissions].some(held => held.endsWith(':read'))
         : needs != null && keyAllows(actor, needs)
     if (!allowed) {
-      next(forbidden('This API key cannot do that'))
+      // A 1.x address no family lists, as a key written before divisions
+      // still asks for, is told to update as anybody else asking for it is.
+      // That only refuses, so it grants the key nothing.
+      next(
+        below != null &&
+          isLegacySeasonAddress({
+            method: req.method,
+            path: below,
+            query: req.query
+          })
+          ? updateRequired(LEGACY_SEASON_MESSAGE)
+          : forbidden('This API key cannot do that')
+      )
       return
     }
     next()

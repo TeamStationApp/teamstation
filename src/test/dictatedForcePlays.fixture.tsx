@@ -147,7 +147,7 @@ function fresh(scenario?: Scenario): ScoringState {
         homeTeamId: 'home',
         awayTeamName: 'Silver Rockets',
         homeTeamName: 'Copper Comets',
-        seasonId: null,
+        divisionId: null,
         startAt: null,
         venue: null,
         status: 'scheduled',

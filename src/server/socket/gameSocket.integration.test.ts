@@ -14,6 +14,7 @@ import { asPostedEdits } from '../../common/api'
 import {
   GAME_SOCKET_PROTOCOL,
   type GameSocketReply,
+  MINIMUM_SAVE_PROTOCOL,
   type PlayEditsData,
   PROTOCOL_HEADER
 } from '../../common/gameSocket'
@@ -1009,7 +1010,7 @@ describe('the game socket (U14)', function () {
     it('subscribes protocol 3 and 5, refuses none, 1 or 2 with updateRequired, and sends the refused nothing later', async function () {
       // Only a save of plays and a replay need 7: an app of protocol 3
       // still follows.
-      expect(GAME_SOCKET_PROTOCOL).equals(7)
+      expect(GAME_SOCKET_PROTOCOL).equals(8)
       const watcher = await listen(VIEWER)
       watcher.send({ type: 'subscribe', gameId: scored, id: 'w1', protocol: 3 })
       expect(
@@ -1219,7 +1220,7 @@ describe('the game socket (U14)', function () {
           type: 'subscribe',
           gameId: scored,
           id: 'old',
-          protocol: [3, GAME_SOCKET_PROTOCOL - 1][i]
+          protocol: [3, MINIMUM_SAVE_PROTOCOL - 1][i]
         })
         await legacy[i].next(frame => frame.type === 'subscribed')
       }

@@ -16,7 +16,7 @@ export function RoleSwitches({
   spectator,
   onChange
 }: {
-  scopeKind: 'team' | 'season' | 'league'
+  scopeKind: 'team' | 'division' | 'league'
   scopeName: string
   admin: boolean
   flags: RoleFlag[]

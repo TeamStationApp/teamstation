@@ -54,11 +54,11 @@ export async function placeRow(
   const homeAt = new Date(String(rows[0].start_at)).getTime()
   for (let i = 1; i <= 20; i++) {
     await control.sql(
-      `insert into games (id, season_id, home_team_id, away_team_id, start_at, venue, status)
+      `insert into games (id, division_id, home_team_id, away_team_id, start_at, venue, status)
        values ($1, $2, $3, $4, $5, 'Sponsor Field', 'scheduled')`,
       [
         makeId('game'),
-        world.ids.season,
+        world.ids.division,
         world.ids.yankees,
         world.ids.redSox,
         new Date(homeAt + i * 24 * HOUR).toISOString()

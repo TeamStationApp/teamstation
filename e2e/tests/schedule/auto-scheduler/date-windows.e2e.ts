@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import {
   openAllDay,
   wallInstant,
@@ -10,7 +11,6 @@ import {
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -19,12 +19,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import {
-  chooseRange,
-  DESKTOP,
-  scrollTo,
-  tapUncovered
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   labelCss,
@@ -40,7 +34,13 @@ import {
   type StageWeb,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  chooseRange,
+  DESKTOP,
+  scrollTo,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Tall enough for a window's card and the first blackout under it. A
@@ -365,21 +365,21 @@ async function datesEverywhere(stage: StageWeb): Promise<void> {
     blackouts: ['2027-04-17'],
     timedBlackouts: []
   })
-  const games = `/seasons/${ids.season}/schedule-settings`
+  const games = `/divisions/${ids.division}/schedule-settings`
   const { settings } = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
     games
   )
   await api(web, 'PUT', games, { ...settings, blackouts })
-  // A second season with windows, so the first offers to copy them.
-  const other = `/seasons/${ids.playoffs}/schedule-settings`
+  // A second division with windows, so the first offers to copy them.
+  const other = `/divisions/${ids.playoffs}/schedule-settings`
   const playoffs = await api<{ settings: ScheduleSettings }>(web, 'GET', other)
   await api(web, 'PUT', other, {
     ...playoffs.settings,
     windows: [{ from: '2027-03-01', until: '2027-05-31', hours: WEEKDAYS }]
   })
-  const practices = `/seasons/${ids.season}/practice-settings`
+  const practices = `/divisions/${ids.division}/practice-settings`
   const saved = await api<PracticeSettings>(web, 'GET', practices)
   await api(web, 'PUT', practices, {
     ...saved,
@@ -428,15 +428,15 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   const blackout = async (from: string): Promise<string> =>
     (await buttons(web, `^${from}`))[0]?.name ?? `no ${from}`
 
-  await visit(paths.season(ids.season))
-  await pageHolds(web, 'Copy from another season')
+  await visit(paths.division(ids.division))
+  await pageHolds(web, 'Copy from another division')
   await labelled(web, await blackout(april))
   const windows = await buttons(web, '^Remove Windows from ')
-  expect(windows.length, 'the season’s windows').greaterThan(0)
+  expect(windows.length, 'the division’s windows').greaterThan(0)
   await shot(
     ctx,
     web,
-    'season-dates',
+    'division-dates',
     labelCss(windows[windows.length - 1].name),
     async () => {
       await sameSections(web, {
@@ -445,11 +445,11 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
       })
       const [add, copy, dark] = await buttons(
         web,
-        '^(Add date window|Copy from another season|Add blackout dates)$'
+        '^(Add date window|Copy from another division|Add blackout dates)$'
       )
       expect([add.name, copy.name, dark.name]).deep.equals([
         'Add date window',
-        'Copy from another season',
+        'Copy from another division',
         'Add blackout dates'
       ])
       expect((copy.left + copy.right) / 2, 'copy centred').closeTo(
@@ -458,9 +458,10 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
       )
     }
   )
-  expect(await openEnded(web, 'Windows from '), 'a season window ends').equals(
-    false
-  )
+  expect(
+    await openEnded(web, 'Windows from '),
+    'a division window ends'
+  ).equals(false)
 
   await visit(paths.scheduler)
   await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
@@ -504,7 +505,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
     }
   )
 
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await openPractices(web)
   await labelled(web, `Remove Date window from ${march}`)
   await shot(
@@ -620,13 +621,16 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Review clearing')
   await pageHolds(web, 'Apr 1')
 
-  // A new season's dates.
+  // A new division's dates.
   await visit(paths.league)
-  await tapText(web, 'Create season')
-  await web.m.tapOn({ css: 'input[aria-label="Season name"]', timeout: 15000 })
+  await tapText(web, 'Create division')
+  await web.m.tapOn({
+    css: 'input[aria-label="Division name"]',
+    timeout: 15000
+  })
   await web.m.inputText({
     text: 'Demo Summer',
-    css: 'input[aria-label="Season name"]'
+    css: 'input[aria-label="Division name"]'
   })
   await tapText(web, 'Continue')
   await labelled(web, 'Dates: Not set')
@@ -641,19 +645,19 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await mondayFirst(web, '')
   await tapText(web, 'Cancel')
 
-  // A season's time frame, whose dates are exactly a season's.
-  const settings = `/groups/season/${encodeURIComponent(ids.playoffs)}/settings`
-  const seasonDates = async (): Promise<Array<string | null | undefined>> => {
+  // A division's time frame, whose dates are exactly a division's.
+  const settings = `/groups/division/${encodeURIComponent(ids.playoffs)}/settings`
+  const divisionDates = async (): Promise<Array<string | null | undefined>> => {
     const { group } = await api<{
       group: { startsOn?: string | null; endsOn?: string | null }
-    }>(web, 'GET', `/seasons/${ids.playoffs}`)
+    }>(web, 'GET', `/divisions/${ids.playoffs}`)
     return [group.startsOn, group.endsOn]
   }
   await visit(settings)
   await labelled(web, 'Time frame: Spring 2027')
   await ctx.checkpoint('time-frame-dates-row', {
     readBack: async () => {
-      expect(await seasonDates()).deep.equals(['2027-03-01', '2027-05-31'])
+      expect(await divisionDates()).deep.equals(['2027-03-01', '2027-05-31'])
     }
   })
   await web.m.takeScreenshot(ctx.artifact('time-frame-dates-row-after.png'))
@@ -661,9 +665,9 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Use this range')
   await ctx.checkpoint('time-frame-picker', {
     readBack: async () => {
-      for (const season of ['Winter', 'Spring', 'Summer', 'Fall'])
-        await labelled(web, `${season} 2027`)
-      // The season the dates are reads as the calendar's chosen tab, and
+      for (const division of ['Winter', 'Spring', 'Summer', 'Fall'])
+        await labelled(web, `${division} 2027`)
+      // The division the dates are reads as the calendar's chosen tab, and
       // only it; the page behind the dialog has tabs of its own.
       const chosen = await web.page.evaluate(() =>
         [...document.querySelectorAll('[aria-modal="true"] [role="tab"]')]
@@ -683,13 +687,13 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Use this range')
   await labelled(web, 'Time frame: Summer 2027')
   await eventually(async () => {
-    expect(await seasonDates()).deep.equals(['2027-06-01', '2027-08-31'])
+    expect(await divisionDates()).deep.equals(['2027-06-01', '2027-08-31'])
   })
   await tapLabel(web, 'Time frame: Summer 2027')
   await chooseRange(web.m, web.page, '2027-06-05', '2027-08-15')
   await labelled(web, 'Time frame: Jun 5, 2027 – Aug 15, 2027')
   await eventually(async () => {
-    expect(await seasonDates()).deep.equals(['2027-06-05', '2027-08-15'])
+    expect(await divisionDates()).deep.equals(['2027-06-05', '2027-08-15'])
   })
   // The address of the screen the row replaced.
   await visit(`${settings}/time-frame`)
@@ -854,8 +858,8 @@ interface OpenWorld {
  * The open-by-default world: a new venue made through the API from a
  * scripted place, claimed by the `setup` league and approved by a site
  * administrator, its one field (the `Main field` every venue is made with)
- * given the season's size and nothing else; the Regular season on that
- * field with no game windows. The `setup` stage's seasons have no practice
+ * given the division's size and nothing else; the Regular division on that
+ * field with no game windows. The `setup` stage's divisions have no practice
  * settings.
  */
 async function openWorld(ctx: HarnessContext): Promise<OpenWorld> {
@@ -903,7 +907,7 @@ async function openWorld(ctx: HarnessContext): Promise<OpenWorld> {
     `/venues/${encodeURIComponent(venueId)}/fields/${encodeURIComponent(fieldId)}`,
     { sizes: ['50/70'] }
   )
-  const settingsPath = `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
   const read = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
@@ -920,7 +924,7 @@ async function openWorld(ctx: HarnessContext): Promise<OpenWorld> {
 /**
  * A venue and field nobody gave date windows or hours are open all
  * day, every day, and every date windows section says what its empty list
- * means; a season on that field builds games at hours its old empty
+ * means; a division on that field builds games at hours its old empty
  * availability closed, and none is warned of being outside the field's
  * hours.
  */
@@ -930,7 +934,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   const venuePath = `/venues/${encodeURIComponent(venueId)}`
   const venue = async (): Promise<VenueDetail> =>
     await api<VenueDetail>(web, 'GET', venuePath)
-  const settingsPath = `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
 
   // The venue: no date windows, which is open every day, all day.
   await visit(venuePath)
@@ -965,10 +969,10 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   await toTop(web, 'Date windows')
   await keepScreen(ctx, web, 'field-dates-empty-after')
 
-  // The season with no game windows schedules no games.
-  await visit(stagePaths(ids).season(ids.season))
+  // The division with no game windows schedules no games.
+  await visit(stagePaths(ids).division(ids.division))
   await topHolds(web, NO_GAMES)
-  await ctx.checkpoint('season-dates-empty', {
+  await ctx.checkpoint('division-dates-empty', {
     readBack: async () => {
       const read = await api<{ settings: ScheduleSettings }>(
         web,
@@ -979,15 +983,15 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
       await drawnAlike(
         web,
         NO_GAMES,
-        'No blackout days. Games may be played any day of the season.'
+        'No blackout days. Games may be played any day of the division.'
       )
     }
   })
   await toTop(web, 'Date windows')
-  await keepScreen(ctx, web, 'season-dates-empty-after')
+  await keepScreen(ctx, web, 'division-dates-empty-after')
 
   // Its practices, with no practice settings, schedule none.
-  await visit(stagePaths(ids).season(ids.season))
+  await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
   await topHolds(web, 'Practice settings')
@@ -996,7 +1000,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
       const settings = await api<PracticeSettings>(
         web,
         'GET',
-        `/seasons/${encodeURIComponent(ids.season)}/practice-settings`
+        `/divisions/${encodeURIComponent(ids.division)}/practice-settings`
       )
       expect(settings.blocks).deep.equals([])
       await topHolds(web, NO_PRACTICES)
@@ -1045,7 +1049,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     timedBlackouts: []
   })
 
-  // Games on Sunday mornings alone, every Sunday of the season: hours the
+  // Games on Sunday mornings alone, every Sunday of the division: hours the
   // field's old empty availability closed. Hour-long games with no buffer
   // and two a team keep the build small, three to a Sunday morning.
   const { timezone } = await venue()
@@ -1055,14 +1059,14 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     'GET',
     settingsPath
   )
-  const from = must(settings.startsOn ?? undefined, 'the season’s start')
-  const until = must(settings.endsOn ?? undefined, 'the season’s end')
+  const from = must(settings.startsOn ?? undefined, 'the division’s start')
+  const until = must(settings.endsOn ?? undefined, 'the division’s end')
   await api(
     web,
     'PUT',
     `/leagues/${encodeURIComponent(ids.league)}/schedule-setup`,
     {
-      seasonIds: [ids.season],
+      divisionIds: [ids.division],
       fieldIds: [fieldId]
     }
   )
@@ -1160,7 +1164,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
       `$ GET /api/v1${venuePath}`,
       `${venueName}: date windows ${JSON.stringify((await venue()).defaultWindows)}; Main field windows ${JSON.stringify(field?.windows ?? null)} (the venue’s), read as ${JSON.stringify(openAllDay())}`,
       `$ GET /api/v1${settingsPath}`,
-      `season windows: Sunday 6:00–9:00 AM, ${from} to ${until} (${zone})`,
+      `division windows: Sunday 6:00–9:00 AM, ${from} to ${until} (${zone})`,
       `$ GET /api/v1${previewPath}`,
       `${placed.length} games placed, ${gameIds.length} published:`,
       ...placed.map(
@@ -1194,13 +1198,13 @@ export default defineHarness({
     'src/app/screens/LeagueFieldTimesScreen.tsx',
     'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/ScheduleClearSheet.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
-    'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
+    'src/app/screens/DivisionPracticesScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/common/fieldAvailability.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

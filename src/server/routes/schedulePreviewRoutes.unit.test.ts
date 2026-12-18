@@ -67,28 +67,28 @@ describe('league schedule administration routes', () => {
       ])
     })
   })
-  it('sends the listed seasons under the signed-in actor and rejects invalid selections', async () => {
+  it('sends the listed divisions under the signed-in actor and rejects invalid selections', async () => {
     const result = { teams: 4, released: 1 }
     const service = mock.method(sends, 'sendSchedules', async () => result)
     await withQueryReplies([], async db => {
       const router = schedulePreviewRoutes(db, { clock })
       const path = '/leagues/league/schedule-sends'
       await assert.rejects(
-        post(router, path, { seasonIds: ['regular'] }, {}, false),
+        post(router, path, { divisionIds: ['regular'] }, {}, false),
         { code: 'unauthorized' }
       )
       for (const body of [
         null,
         {},
-        { seasonIds: [] },
-        { seasonIds: [''] },
-        { seasonIds: [4] },
-        { seasonIds: Array(401).fill('regular') }
+        { divisionIds: [] },
+        { divisionIds: [''] },
+        { divisionIds: [4] },
+        { divisionIds: Array(401).fill('regular') }
       ]) {
         await assert.rejects(post(router, path, body), { code: 'badRequest' })
       }
       expect(
-        await post(router, path, { seasonIds: ['regular', 'playoffs'] })
+        await post(router, path, { divisionIds: ['regular', 'playoffs'] })
       ).deep.equals(result)
       expect(service.mock.callCount()).equals(1)
       expect(service.mock.calls[0].arguments.slice(1)).deep.equals([
@@ -102,7 +102,7 @@ describe('league schedule administration routes', () => {
   it('validates a clearing and only previews it for dryRun=1', async () => {
     const counts = { games: { cleared: 3, kept: 1 }, practices: { deleted: 4 } }
     const selection = {
-      seasonIds: ['one'],
+      divisionIds: ['one'],
       from: '2027-03-01',
       until: '2027-04-30',
       games: true,
@@ -137,8 +137,8 @@ describe('league schedule administration routes', () => {
         code: 'badRequest'
       })
       for (const change of [
-        { seasonIds: [] },
-        { seasonIds: [4] },
+        { divisionIds: [] },
+        { divisionIds: [4] },
         { from: '2027-05-01' },
         { until: '2027-02-31' },
         { games: false, practices: false }

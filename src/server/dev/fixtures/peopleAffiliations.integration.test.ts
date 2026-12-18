@@ -96,7 +96,7 @@ describe('the people-affiliations world', function () {
         .executeTakeFirstOrThrow()
       expect(readPasswordRecord(row.password_hash), role).not.equals(null)
     }
-    for (const key of ['leagueA', 'seasonA', 'playoffs', 'teamA', 'teamB'])
+    for (const key of ['leagueA', 'divisionA', 'playoffs', 'teamA', 'teamB'])
       expect(world.ids[key], key).to.be.a('string')
   })
 
@@ -154,14 +154,14 @@ describe('the people-affiliations world', function () {
       },
       {
         user_id: user('outsider'),
-        scope_type: 'season',
-        scope_id: ids.seasonA,
+        scope_type: 'division',
+        scope_id: ids.divisionA,
         role: 'coach'
       },
       {
         user_id: user('outsider'),
-        scope_type: 'season',
-        scope_id: ids.seasonA,
+        scope_type: 'division',
+        scope_id: ids.divisionA,
         role: 'scorekeeper'
       }
     ])
@@ -176,7 +176,7 @@ describe('the people-affiliations world', function () {
     // The newcomer is on nothing: Add People finds him only by his address.
     for (const table of [
       'memberships',
-      'season_members',
+      'division_members',
       'league_members',
       'scope_roles'
     ] as const) {

@@ -94,13 +94,13 @@ describe('U29 sponsor eligibility', function () {
       .execute()
     return id
   }
-  const season = async (
+  const division = async (
     leagueId: string,
     teamIds: string[]
   ): Promise<string> => {
     const id = `sea_elig_${key()}`
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name: id,
@@ -111,10 +111,10 @@ describe('U29 sponsor eligibility', function () {
       })
       .execute()
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         teamIds.map(teamId => ({
-          season_id: id,
+          division_id: id,
           team_id: teamId,
           active: true
         }))
@@ -129,7 +129,7 @@ describe('U29 sponsor eligibility', function () {
   const game = async (
     home: string,
     away: string,
-    seasonId: string | null = null
+    divisionId: string | null = null
   ): Promise<string> => {
     const id = makeId('game')
     await f.h.db
@@ -138,7 +138,7 @@ describe('U29 sponsor eligibility', function () {
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: NOW
       })
       .execute()
@@ -162,10 +162,10 @@ describe('U29 sponsor eligibility', function () {
     side: SponsorSide,
     home: string,
     away: string,
-    seasonId: string | null = null
+    divisionId: string | null = null
   ): Promise<string> => {
     for (;;) {
-      const id = await game(home, away, seasonId)
+      const id = await game(home, away, divisionId)
       if (pickSide(id, viewer.userId) === side) return id
     }
   }
@@ -197,7 +197,7 @@ describe('U29 sponsor eligibility', function () {
   }
   const role = async (
     who: Viewer,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string
   ): Promise<void> => {
     await f.h.db
@@ -297,12 +297,12 @@ describe('U29 sponsor eligibility', function () {
       }
     })
 
-    it('gives an admin of the season’s league its own team in an interleague game of its season', async function () {
+    it('gives an admin of the division’s league its own team in an interleague game of its division', async function () {
       const american = await league()
       const national = await league()
       const yankees = await team(american)
       const dodgers = await team(national)
-      const seasonId = await season(american, [yankees, dodgers])
+      const divisionId = await division(american, [yankees, dodgers])
       const admin = await viewer()
       await role(admin, 'league', american)
       const gameId = await gameWherePick(
@@ -310,41 +310,41 @@ describe('U29 sponsor eligibility', function () {
         'away',
         yankees,
         dodgers,
-        seasonId
+        divisionId
       )
       expect(await leagueSeen(gameId, admin)).equals(american)
     })
   })
 
   describe('neutral viewers', function () {
-    it('gives an admin of the game’s season, a member of it and a viewer on both teams the hash’s side on every read', async function () {
+    it('gives an admin of the game’s division, a member of it and a viewer on both teams the hash’s side on every read', async function () {
       const american = await league()
       const national = await league()
       const yankees = await team(american)
       const dodgers = await team(national)
-      const seasonId = await season(american, [yankees, dodgers])
-      const seasonAdmin = await viewer()
-      await role(seasonAdmin, 'season', seasonId)
-      const seasonMember = await viewer()
+      const divisionId = await division(american, [yankees, dodgers])
+      const divisionAdmin = await viewer()
+      await role(divisionAdmin, 'division', divisionId)
+      const divisionMember = await viewer()
       await f.h.db
-        .insertInto('season_members')
+        .insertInto('division_members')
         .values({
-          id: makeId('seasonMember'),
-          user_id: seasonMember.userId,
-          season_id: seasonId
+          id: makeId('divisionMember'),
+          user_id: divisionMember.userId,
+          division_id: divisionId
         })
         .execute()
       const both = await viewer()
       await member(both, yankees)
       await member(both, dodgers)
-      for (const who of [seasonAdmin, seasonMember, both])
+      for (const who of [divisionAdmin, divisionMember, both])
         for (const side of ['home', 'away'] as const) {
           const gameId = await gameWherePick(
             who,
             side,
             yankees,
             dodgers,
-            seasonId
+            divisionId
           )
           const expected = side === 'home' ? american : national
           for (let i = 0; i < 3; i++)
@@ -352,12 +352,12 @@ describe('U29 sponsor eligibility', function () {
         }
     })
 
-    it('leaves an admin of league A neutral for its team in another league’s season', async function () {
+    it('leaves an admin of league A neutral for its team in another league’s division', async function () {
       const american = await league()
       const national = await league()
       const yankees = await team(american)
       const dodgers = await team(national)
-      const nlSeason = await season(national, [yankees, dodgers])
+      const nlDivision = await division(national, [yankees, dodgers])
       const alAdmin = await viewer()
       await role(alAdmin, 'league', american)
       // Seen through the Yankees, the AL's own team, and still neutral: the
@@ -367,10 +367,10 @@ describe('U29 sponsor eligibility', function () {
         'away',
         yankees,
         dodgers,
-        nlSeason
+        nlDivision
       )
       expect(await leagueSeen(gameId, alAdmin)).equals(national)
-      // In no season, as well.
+      // In no division, as well.
       const loose = await gameWherePick(alAdmin, 'away', yankees, dodgers)
       expect(await leagueSeen(loose, alAdmin)).equals(national)
     })

@@ -55,7 +55,7 @@ describe('practice preview HTTP routes', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('prepares selected seasons, completes, reads, publishes and discards by preview id', async () => {
+  it('prepares selected divisions, completes, reads, publishes and discards by preview id', async () => {
     const clock = { now: () => new Date('2026-12-01T00:00:00Z') }
     const answers = { id: 'p', status: 'open' }
     const prepare = mock.method(
@@ -104,7 +104,7 @@ describe('practice preview HTTP routes', () => {
             router,
             'POST',
             '/leagues/league/practice-previews/preparations',
-            { seasonIds: ['a', 'b', 'a'] }
+            { divisionIds: ['a', 'b', 'a'] }
           )
         ).deep.equals({ status: 201, body: { id: 'p', input: {} } })
         expect(prepare.mock.calls[0].arguments.slice(1)).deep.equals([
@@ -156,7 +156,7 @@ describe('practice preview HTTP routes', () => {
       }
     )
   })
-  it('requires sign-in, rejects bad season lists and checks the league before reading a result', async () => {
+  it('requires sign-in, rejects bad division lists and checks the league before reading a result', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => {
       throw forbidden()
     })
@@ -171,10 +171,10 @@ describe('practice preview HTTP routes', () => {
         for (const bad of [
           null,
           {},
-          { seasonIds: [] },
-          { seasonIds: [''] },
-          { seasonIds: [3] },
-          { seasonIds: Array(21).fill('a') }
+          { divisionIds: [] },
+          { divisionIds: [''] },
+          { divisionIds: [3] },
+          { divisionIds: Array(21).fill('a') }
         ]) {
           await assert.rejects(request(route, 'POST', start, bad), {
             code: 'badRequest'

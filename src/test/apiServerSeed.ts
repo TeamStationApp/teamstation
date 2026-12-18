@@ -9,7 +9,7 @@ import { apiFixture } from './apiFixture'
  * Leaves a scratch database seeded with `apiFixture` for the real server to
  * run against, and writes what the end-to-end runs need to the JSON file
  * named: the database's address, each person's session token, and the ids
- * of the teams, seasons and games.
+ * of the teams, divisions and games.
  *
  *   node -r sucrase/register src/test/apiServerSeed.ts <out.json>
  *
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
         teamB: f.teamB,
         rookies: f.rookies,
         secondTeam: f.secondTeam,
-        seasonA: f.seasonA,
+        divisionA: f.divisionA,
         games: f.games.map(g => g.id),
         cometsGame: f.cometsGame
       },

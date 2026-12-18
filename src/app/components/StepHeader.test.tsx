@@ -14,8 +14,8 @@ describe('a step’s header', function () {
   afterEach(unmount)
 
   it('reads its number and its title as written', async function () {
-    await mount(<StepHeader step={2} title="Select season constraints" />)
-    const drawn = title('Step 2: Select season constraints')
+    await mount(<StepHeader step={2} title="Select division constraints" />)
+    const drawn = title('Step 2: Select division constraints')
     expect(drawn).not.equals(undefined)
     expect(getComputedStyle(drawn!).letterSpacing).equals('0px')
   })

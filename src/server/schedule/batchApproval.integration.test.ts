@@ -31,13 +31,13 @@ describe('legacy batch scheduling approval boundary', function () {
   ): object => ({
     opponent,
     side: 'home',
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     startAt: '2029-07-01T19:00:00Z',
     externalId: { system: 'fixture', id: 'batch-game' }
   })
   async function grant(
     userId: number,
-    kind: 'team' | 'season',
+    kind: 'team' | 'division',
     id: string
   ): Promise<void> {
     await f.h.db
@@ -63,12 +63,12 @@ describe('legacy batch scheduling approval boundary', function () {
           .values({ key: 'creation.hierarchyReady', value: ready })
           .execute()
       await f.h.db
-        .insertInto('season_teams')
+        .insertInto('division_teams')
         .values([
-          { season_id: f.seasonA, team_id: f.teamA },
-          { season_id: f.seasonA, team_id: f.teamB }
+          { division_id: f.divisionA, team_id: f.teamA },
+          { division_id: f.divisionA, team_id: f.teamB }
         ])
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
       expect(
         (await roleScopes(f.h.db, userIdOfGumbo(101), false)).admin.teamIds.has(
@@ -131,7 +131,7 @@ describe('legacy batch scheduling approval boundary', function () {
         rows: [row(f)],
         actor: actor(101)
       })
-      // Active participation now delegates consent to the hosting season's admin.
+      // Active participation now delegates consent to the hosting division's admin.
       expect(admitted.results[0].result).equals('created')
       await grant(101, 'team', f.teamB)
       expect(
@@ -208,8 +208,8 @@ describe('legacy batch scheduling approval boundary', function () {
         id: stub,
         name: 'Demo Batch Stub',
         kind: 'external',
-        custodian_type: 'season',
-        custodian_id: f.seasonA
+        custodian_type: 'division',
+        custodian_id: f.divisionA
       })
       .execute()
     const fixtureRow = row(f, { teamId: stub })
@@ -330,15 +330,15 @@ describe('legacy batch scheduling approval boundary', function () {
     await grant(101, 'team', f.teamB)
     const result = await scheduleGames(f.h.db, {
       teamId: f.teamA,
-      rows: [{ ...row(f), seasonId: f.seasonB }],
+      rows: [{ ...row(f), divisionId: f.divisionB }],
       actor: actor(101)
     })
     expect(result.results[0]).deep.include({ result: 'error' })
     expect(await f.h.db.selectFrom('games').selectAll().execute()).length(0)
-    await grant(101, 'season', f.seasonB)
+    await grant(101, 'division', f.divisionB)
     const permitted = await scheduleGames(f.h.db, {
       teamId: f.teamA,
-      rows: [{ ...row(f), seasonId: f.seasonB }],
+      rows: [{ ...row(f), divisionId: f.divisionB }],
       actor: actor(101)
     })
     expect(permitted.results[0]).deep.include({ result: 'created' })
@@ -355,7 +355,7 @@ describe('legacy batch scheduling approval boundary', function () {
     const rights = {
       siteAdmin: true,
       teamAdminIds: new Set<string>(),
-      seasonIds: new Set<string>()
+      divisionIds: new Set<string>()
     }
     for (const caller of [
       undefined,
@@ -386,13 +386,13 @@ describe('legacy batch scheduling approval boundary', function () {
       .executeTakeFirstOrThrow()
     expect(stub).deep.include({
       kind: 'external',
-      custodian_type: 'season',
-      custodian_id: f.seasonA,
+      custodian_type: 'division',
+      custodian_id: f.divisionA,
       league_id: null
     })
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', stub.id)
         .execute()
@@ -406,8 +406,8 @@ describe('legacy batch scheduling approval boundary', function () {
         id: stub,
         name: 'Demo Foreign Opponent',
         kind: 'external',
-        custodian_type: 'season',
-        custodian_id: f.seasonB
+        custodian_type: 'division',
+        custodian_id: f.divisionB
       })
       .execute()
     for (const opponent of [
@@ -435,7 +435,7 @@ describe('legacy batch scheduling approval boundary', function () {
           .where('id', '=', stub)
           .executeTakeFirstOrThrow()
       ).custodian_id
-    ).equals(f.seasonB)
+    ).equals(f.divisionB)
   })
   it('cannot resurrect a withdrawn game or attach a fresh game alias without consent', async () => {
     await grant(101, 'team', f.teamB)

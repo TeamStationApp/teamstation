@@ -19,13 +19,13 @@ import {
   umpirePageOfHeld
 } from './scheduleOrder'
 
-const seasons = [
-  { seasonId: 'sea_a', seasonName: 'Demo Alpha', seasonPriority: 2 },
-  { seasonId: 'sea_b', seasonName: 'Demo Bravo', seasonPriority: null },
-  { seasonId: 'sea_c', seasonName: 'Demo Charlie', seasonPriority: 1 }
+const divisions = [
+  { divisionId: 'sea_a', divisionName: 'Demo Alpha', divisionPriority: 2 },
+  { divisionId: 'sea_b', divisionName: 'Demo Bravo', divisionPriority: null },
+  { divisionId: 'sea_c', divisionName: 'Demo Charlie', divisionPriority: 1 }
 ]
 const levels = ['majors', 'minors', 'AAA']
-// Twelve rows over four days, three seasons, with tied starts.
+// Twelve rows over four days, three divisions, with tied starts.
 const rows: UmpireSortRow[] = Array.from({ length: 12 }, (_, i) => {
   const startAt = new Date(
     Date.UTC(2027, 3, 3 + Math.floor(i / 3), 15 + (i % 2))
@@ -34,7 +34,7 @@ const rows: UmpireSortRow[] = Array.from({ length: 12 }, (_, i) => {
     id: `gam_${String(i).padStart(2, '0')}`,
     start: Date.parse(startAt),
     day: startAt.slice(0, 10),
-    ...seasons[i % 3],
+    ...divisions[i % 3],
     levelName: levels[(i + 1) % 3]
   }
 })
@@ -60,7 +60,7 @@ const encoded = (value: unknown): string =>
 describe('umpire schedule cursors', () => {
   it('round-trips a cursor with its sort and the boundary row', () => {
     for (const cursor of [
-      { sort: ['-date', 'seasonPriority'], row: rows[4], direction: 'next' },
+      { sort: ['-date', 'divisionPriority'], row: rows[4], direction: 'next' },
       { sort: [], row: rows[1], direction: 'prev' }
     ] as UmpireCursor[])
       expect(decodeUmpireCursor(encodeUmpireCursor(cursor))).deep.equals(cursor)
@@ -134,8 +134,8 @@ describe('umpire schedule pages', () => {
     const sorts: UmpireSortKey[][] = [
       [],
       ...UMPIRE_SORT_KEYS.map(key => [key]),
-      ['season', 'certification'],
-      ['-date', 'seasonPriority']
+      ['division', 'certification'],
+      ['-date', 'divisionPriority']
     ]
     for (const sort of sorts)
       for (const limit of [1, 4, 5]) {
@@ -172,7 +172,7 @@ describe('umpire schedule pages', () => {
   })
 
   it('places the next page when the boundary row is gone', () => {
-    const sort: UmpireSortKey[] = ['seasonPriority', '-certification']
+    const sort: UmpireSortKey[] = ['divisionPriority', '-certification']
     const list = inSort(sort)
     const first = umpirePageOfHeld(list, 4, sort, keys)
     const boundary = first.items.at(-1)!
@@ -217,7 +217,7 @@ describe('umpire schedule pages', () => {
   })
 
   it('cuts a page around a row, with cursors that carry the sort', () => {
-    const sort: UmpireSortKey[] = ['season', 'certification']
+    const sort: UmpireSortKey[] = ['division', 'certification']
     const list = inSort(sort)
     const page = umpirePageAround(list, 5, 4, sort, keys)
     expect(ids(page.items)).deep.equals(ids(list.slice(3, 9)))
@@ -243,7 +243,7 @@ describe('umpire schedule pages', () => {
   })
 
   it('gives a first page with a cursor only when more rows follow', () => {
-    const sort: UmpireSortKey[] = ['-seasonPriority']
+    const sort: UmpireSortKey[] = ['-divisionPriority']
     const list = inSort(sort)
     const first = umpireFirstPage(list, 5, sort, keys)
     expect(first.prevCursor).equals(null)

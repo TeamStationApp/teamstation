@@ -130,7 +130,7 @@ function migrated(): UserIdSnapshot {
 describe('user identity comparison', function () {
   it('checks collection completeness and merge-chain play identities against SQL', function () {
     const s = sample()
-    s.tables.seasons = table([{ id: 'sea_one' }])
+    s.tables.divisions = table([{ id: 'sea_one' }])
     s.tables.users.rows.push({ id: 2, merged_into: 1 })
     s.tables.events = table([
       { id: 'evt_one', hidden: false },
@@ -140,22 +140,22 @@ describe('user identity comparison', function () {
       { id: 'ep_one', event_id: 'evt_one', user_id: 2, role: 'batter' },
       { id: 'ep_hidden', event_id: 'evt_hidden', user_id: 1, role: 'batter' }
     ])
-    s.api['/seasons'] = [{ id: 'sea_one' }]
+    s.api['/divisions'] = [{ id: 'sea_one' }]
     s.api['/players/1/plays'] = [{ eventId: 'evt_one', role: 'batter' }]
     s.api['/players/2/plays'] = [{ eventId: 'evt_one', role: 'batter' }]
     verifyCollections(s)
     for (const change of [
       (v: UserIdSnapshot) => {
-        v.api['/seasons'] = []
+        v.api['/divisions'] = []
       },
       (v: UserIdSnapshot) => {
-        v.api['/seasons'] = [{ id: 'sea_one' }, { id: 'sea_one' }]
+        v.api['/divisions'] = [{ id: 'sea_one' }, { id: 'sea_one' }]
       },
       (v: UserIdSnapshot) => {
-        v.api['/seasons'] = null
+        v.api['/divisions'] = null
       },
       (v: UserIdSnapshot) => {
-        v.api['/seasons'] = [1]
+        v.api['/divisions'] = [1]
       },
       (v: UserIdSnapshot) => {
         v.tables.users.rows[0].merged_into = 2
@@ -295,12 +295,12 @@ describe('user identity comparison', function () {
       ['/teams/tem_one/stats', [{ userId: 1 }], [{ userId: id }]],
       ['/teams/tem_one/stats?kind=pitching', [{ userId: 1 }], [{ userId: id }]],
       [
-        '/seasons/sea_one/stats',
+        '/divisions/sea_one/stats',
         { batting: [{ userId: 1 }], pitching: [{ userId: 1 }] },
         { batting: [{ userId: id }], pitching: [{ userId: id }] }
       ],
       [
-        '/seasons/sea_one/stats?kind=pitching',
+        '/divisions/sea_one/stats?kind=pitching',
         { batting: [], pitching: [{ userId: 1 }] },
         { batting: [], pitching: [{ userId: id }] }
       ],

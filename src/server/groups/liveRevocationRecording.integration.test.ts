@@ -73,7 +73,7 @@ describe('revoked streams retain and finalize actual recordings', function () {
         id: 'gam_demo_recorded_revocation',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date()
       })
       .execute()

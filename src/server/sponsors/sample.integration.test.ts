@@ -61,7 +61,7 @@ describe('U6 the sponsor sample video', function () {
   const game = async (
     home: string,
     away: string,
-    seasonId: string | null
+    divisionId: string | null
   ): Promise<string> => {
     const id = makeId('game')
     await f.h.db
@@ -70,7 +70,7 @@ describe('U6 the sponsor sample video', function () {
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: new Date(NOW - 7 * DAY)
       })
       .execute()
@@ -132,34 +132,34 @@ describe('U6 the sponsor sample video', function () {
         })
       )
     })
-    // League A: in its season, a "Home Plate" recording and a newer "First
+    // League A: in its division, a "Home Plate" recording and a newer "First
     // Base", a newer hidden "Home" and a newer stub with no length.
-    const seasonGame = await game(f.teamA, f.standaloneTeam, f.seasonA)
-    ids.homePlate = await video(seasonGame, 'Home Plate', {
+    const divisionGame = await game(f.teamA, f.standaloneTeam, f.divisionA)
+    ids.homePlate = await video(divisionGame, 'Home Plate', {
       kind: 'live',
       startAt: new Date(NOW - 2 * DAY)
     })
-    ids.firstBase = await video(seasonGame, 'First Base', {
+    ids.firstBase = await video(divisionGame, 'First Base', {
       startAt: new Date(NOW - DAY)
     })
-    await video(seasonGame, 'Home', {
+    await video(divisionGame, 'Home', {
       hidden: true,
       startAt: new Date(NOW - 1000)
     })
-    await video(seasonGame, 'Home stub', {
+    await video(divisionGame, 'Home stub', {
       status: 'unavailable',
       durationSec: null,
       startAt: new Date(NOW - 1000)
     })
     // League B: no home title, an older "First Base" and a newer 20-minute
     // "Outfield".
-    const leagueBGame = await game(f.teamB, f.standaloneTeam, f.seasonB)
+    const leagueBGame = await game(f.teamB, f.standaloneTeam, f.divisionB)
     await video(leagueBGame, 'First Base', { startAt: new Date(NOW - 3 * DAY) })
     ids.outfield = await video(leagueBGame, 'Outfield', {
       durationSec: 1200,
       startAt: new Date(NOW - 2 * DAY)
     })
-    // League C: a game in no season, of one of its teams, with the newest
+    // League C: a game in no division, of one of its teams, with the newest
     // "Home Plate" anywhere, ready on this server's disk.
     ids.leagueC = await league('C')
     const teamGame = await game(f.standaloneTeam, 'tem_sample_C', null)

@@ -30,12 +30,12 @@ import type { ReaderReads } from './readerCache'
 
 /**
  * What a search can answer, before any ranking but its own: in mode `all`,
- * at most `PER_KIND` leagues, seasons, teams and people; in mode `people`,
+ * at most `PER_KIND` leagues, divisions, teams and people; in mode `people`,
  * at most `PEOPLE_ONLY_MAX` people. Either way up to 80 candidates.
  *
  * Every query narrows in SQL first. An organization is kept when any typed
  * word is in its folded name (`ts_name_fold`) or its locality's folded city,
- * region or country (a season's is its league's), the best
+ * region or country (a division's is its league's), the best
  * `PREFILTER_ROWS` of each kind by words found, then words found at a word's
  * start, then a shorter name; `lexicographicTop`'s key then picks the
  * `PER_KIND`. A city pill keeps the organizations in that city first and
@@ -71,17 +71,17 @@ export const TYPED_WORDS_MAX = 8
 
 const EARTH_MILES = 3958.8
 
-/** A league, season or team a search may answer. */
+/** A league, division or team a search may answer. */
 export interface GroupCandidate extends Matchable {
   kind: SearchGroupKind
-  /** Its city, region and country: a season's are its league's. */
+  /** Its city, region and country: a division's are its league's. */
   place: [string | null, string | null, string | null]
   logoPath: string | null
-  /** A season's league's picture, which it is drawn with when it has none. */
+  /** A division's league's picture, which it is drawn with when it has none. */
   leagueLogoPath: string | null
-  /** A team's or season's league. */
+  /** A team's or division's league. */
   leagueId: string | null
-  /** A season's dates, `YYYY-MM-DD`. */
+  /** A division's dates, `YYYY-MM-DD`. */
   startsOn: string | null
   endsOn: string | null
   /** Inside the chosen location, or true when there is none. */
@@ -106,7 +106,7 @@ export interface PersonCandidate extends Matchable {
    * Mode `people` with `forTeam`: how near the person is to the reader and
    * the target, as Add Existing Player orders an empty field. `mine` plays
    * on, or holds a place on, one of the reader's teams, or is one the reader
-   * guards; `season` is on a team of the target's season (the game's, or any
+   * guards; `division` is on a team of the target's division (the game's, or any
    * the team is in); `league` is anybody else in the reach. Null otherwise.
    */
   tier: PersonTier | null
@@ -119,7 +119,7 @@ export interface PersonCandidate extends Matchable {
 }
 
 /** How near a person found for Add Existing Player is, nearest first. */
-export const PERSON_TIERS = ['mine', 'season', 'league'] as const
+export const PERSON_TIERS = ['mine', 'division', 'league'] as const
 export type PersonTier = (typeof PERSON_TIERS)[number]
 
 export type Candidate = GroupCandidate | PersonCandidate
@@ -199,8 +199,8 @@ function personOrder(a: PersonCandidate, b: PersonCandidate): number {
 
 /**
  * The SQL of a group's most recent game or team event, by its id
- * (`idRef`): a team's own, a season's games and its teams' events, a
- * league's seasons' games and its teams' events.
+ * (`idRef`): a team's own, a division's games and its teams' events, a
+ * league's divisions' games and its teams' events.
  */
 export function lastActivitySql(
   kind: SearchGroupKind,
@@ -211,17 +211,17 @@ export function lastActivitySql(
       (select max(g.start_at) from games g
         where g.home_team_id = ${idRef} or g.away_team_id = ${idRef}),
       (select max(e.start_at) from team_events e where e.team_id = ${idRef}))`
-  if (kind === 'season')
+  if (kind === 'division')
     return sql<Date | null>`greatest(
-      (select max(g.start_at) from games g where g.season_id = ${idRef}),
+      (select max(g.start_at) from games g where g.division_id = ${idRef}),
       (select max(e.start_at) from team_events e
         where e.team_id in (
-          select team_id from season_team_parents where season_id = ${idRef}
+          select team_id from division_team_parents where division_id = ${idRef}
           union
-          select team_id from season_teams where season_id = ${idRef} and active)))`
+          select team_id from division_teams where division_id = ${idRef} and active)))`
   return sql<Date | null>`greatest(
     (select max(g.start_at) from games g
-      where g.season_id in (select id from seasons where league_id = ${idRef})),
+      where g.division_id in (select id from divisions where league_id = ${idRef})),
     (select max(e.start_at) from team_events e
       where e.team_id in (select id from teams where league_id = ${idRef})))`
 }
@@ -245,11 +245,11 @@ function sourceOf(kind: SearchGroupKind): RawBuilder<unknown> {
         l.logo_path, null::text as league_logo_path, null::text as league_id,
         null::text as starts_on, null::text as ends_on
       from leagues l`
-  if (kind === 'season')
+  if (kind === 'division')
     return sql`select s.id, s.name, l.locality, l.latitude, l.longitude,
         s.logo_path, l.logo_path as league_logo_path, s.league_id,
         s.starts_on::text as starts_on, s.ends_on::text as ends_on
-      from seasons s left join leagues l on l.id = s.league_id`
+      from divisions s left join leagues l on l.id = s.league_id`
   return sql`select t.id, t.name, t.locality, t.latitude, t.longitude,
       t.logo_path, null::text as league_logo_path, t.league_id,
       null::text as starts_on, null::text as ends_on
@@ -481,7 +481,7 @@ export function storedHits(
  * holds already.
  *
  * Inside the reach is a membership or a role on a reach team, on a team of
- * a reach season or league, or on a reach season or league itself; or a
+ * a reach division or league, or on a reach division or league itself; or a
  * guardian link to a player found so; or one of `guarded`, the reader's own
  * wards. For a target (Add Existing Player) only players are found: a
  * player membership on a team inside the reach, or one of `guarded`. A
@@ -498,24 +498,24 @@ async function peopleRows(
   offset: number
 ): Promise<PersonRow[]> {
   const teams = [...reach.teamIds]
-  const seasons = [...reach.seasonIds]
+  const divisions = [...reach.divisionIds]
   const leagues = [...reach.leagueIds]
-  if (teams.length + seasons.length + leagues.length + guarded.length === 0)
+  if (teams.length + divisions.length + leagues.length + guarded.length === 0)
     return []
   const hits = storedHits(typed, target != null)
   const tiers =
     target == null
       ? sql``
       : sql`,
-    team_seasons as (
-      select season_id, team_id from season_teams where active
+    team_divisions as (
+      select division_id, team_id from division_teams where active
       union
-      select season_id, team_id from season_team_parents
+      select division_id, team_id from division_team_parents
     ),
-    target_seasons as (${
-      target.gameSeasonId != null
-        ? sql`select ${target.gameSeasonId}::text as season_id`
-        : sql`select season_id from team_seasons where team_id = ${target.teamId}`
+    target_divisions as (${
+      target.gameDivisionId != null
+        ? sql`select ${target.gameDivisionId}::text as division_id`
+        : sql`select division_id from team_divisions where team_id = ${target.teamId}`
     }),
     caller_teams as (
       select team_id from memberships where user_id = ${actor.userId}
@@ -523,7 +523,7 @@ async function peopleRows(
       select scope_id from scope_roles
         where user_id = ${actor.userId} and scope_type = 'team'
     ),
-    -- Who plays on one of the caller's teams, or the target's seasons: a
+    -- Who plays on one of the caller's teams, or the target's divisions: a
     -- membership of the person or of an account merged into them. Read once
     -- here, for every person, not once per person in the tier: per person
     -- it scanned resolved for each of thousands of people, for minutes.
@@ -532,11 +532,11 @@ async function peopleRows(
         join memberships m on m.user_id = r.origin
         where m.team_id in (select team_id from caller_teams)
     ),
-    season_held as (
+    division_held as (
       select r.id from resolved r
         join memberships m on m.user_id = r.origin
-        where m.team_id in (select team_id from team_seasons
-          where season_id in (select season_id from target_seasons))
+        where m.team_id in (select team_id from team_divisions
+          where division_id in (select division_id from target_divisions))
     )`
   const tier =
     target == null
@@ -544,7 +544,7 @@ async function peopleRows(
       : sql<number>`(case
           when u.id in (select unnest(${guarded}::text[]))
             or u.id in (select id from caller_held) then 0
-          when u.id in (select id from season_held) then 1
+          when u.id in (select id from division_held) then 1
           else 2
         end)`
   // Add Existing Player (a target) offers players only: whoever plays on a
@@ -554,21 +554,21 @@ async function peopleRows(
   const { rows } = await sql<PersonRow>`
     with recursive
     reach_teams as (select unnest(${teams}::text[]) as id),
-    reach_seasons as (select unnest(${seasons}::text[]) as id),
+    reach_divisions as (select unnest(${divisions}::text[]) as id),
     reach_leagues as (select unnest(${leagues}::text[]) as id),
     inside_teams as (
       select id from reach_teams
       union
-      select team_id from season_team_parents
-        where season_id in (select id from reach_seasons)
+      select team_id from division_team_parents
+        where division_id in (select id from reach_divisions)
       union
-      select team_id from season_teams
-        where active and season_id in (select id from reach_seasons)
+      select team_id from division_teams
+        where active and division_id in (select id from reach_divisions)
       union
       select id from teams where league_id in (select id from reach_leagues)
       union
-      select st.team_id from season_team_parents st
-        join seasons s on s.id = st.season_id
+      select st.team_id from division_team_parents st
+        join divisions s on s.id = st.division_id
         where s.league_id in (select id from reach_leagues)
     ),
     found as (
@@ -582,11 +582,11 @@ async function peopleRows(
           : sql`union
       select user_id from scope_roles
         where (scope_type = 'team' and scope_id in (select id from inside_teams))
-          or (scope_type = 'season' and scope_id in (select id from reach_seasons))
+          or (scope_type = 'division' and scope_id in (select id from reach_divisions))
           or (scope_type = 'league' and scope_id in (select id from reach_leagues))
       union
-      select user_id from season_members
-        where season_id in (select id from reach_seasons)
+      select user_id from division_members
+        where division_id in (select id from reach_divisions)
       union
       select user_id from league_members
         where league_id in (select id from reach_leagues)`
@@ -914,7 +914,7 @@ export async function gather(
       ask.mode === 'all' && (typed.length > 0 || ask.location != null)
         ? (
             await Promise.all(
-              (['league', 'season', 'team'] as const).map(
+              (['league', 'division', 'team'] as const).map(
                 async kind => await gatherKind(db, kind, ask, typed)
               )
             )
@@ -941,8 +941,8 @@ export async function gather(
     const grants = findsPeople ? kept?.grants() : undefined
     grants?.catch(() => undefined)
     const [reach, guarded] = await Promise.all([
-      kept?.reach(target?.teamId, target?.gameSeasonId) ??
-        searchReach(db, actor, target?.teamId, target?.gameSeasonId),
+      kept?.reach(target?.teamId, target?.gameDivisionId) ??
+        searchReach(db, actor, target?.teamId, target?.gameDivisionId),
       findsPeople ? (kept?.guarded() ?? guardedRows(db, actor.userId)) : []
     ])
     const { people, naming } = findsPeople

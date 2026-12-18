@@ -17,7 +17,7 @@ import { refuseDeleted } from '../users/deleted'
  * Each player's walk-up song on a team.
  *
  * A songkeeper or scorekeeper of the team — the flag set on the team, its
- * season or its league — an admin of any of those, a site admin, and a
+ * division or its league — an admin of any of those, a site admin, and a
  * guardian of the player, for their own child alone, may set or remove one.
  * Anybody else, and a target who is not a player on the team, is answered
  * 404. Both writes are audited, and both announce the change on the game

@@ -23,7 +23,7 @@ import {
 } from '../../../rigs/umpires/web'
 
 /**
- * A season's umpires counted as optional: Field's optional count starts at
+ * A division's umpires counted as optional: Field's optional count starts at
  * 0; required counts set to none and two optional Field umpires saved, the
  * long Apply action fitting 390 and 320 points; then an umpire signs up for
  * the first optional Field slot, a filter by a level the game needs finds
@@ -45,7 +45,7 @@ async function refined(ctx: HarnessContext): Promise<FixtureManifest> {
 export default defineHarness({
   id: 'umpires/requirements/optional-counts',
   title:
-    'A season’s umpires counted as optional are saved, offered and signed up for',
+    'A division’s umpires counted as optional are saved, offered and signed up for',
   kind: 'e2e',
   covers: [
     'src/app/umpires/UmpireRequirementsScreen.tsx',
@@ -89,7 +89,7 @@ export default defineHarness({
       await tap(web, 'Optional Field 2')
       await tap(web, 'Done')
       const action =
-        '[aria-label="Apply umpire requirements to the below seasons"]'
+        '[aria-label="Apply umpire requirements to the below divisions"]'
       for (const size of [NARROW, SMALLEST]) {
         await web.resize(size)
         const geometry = await web.page.$eval(action, n => ({
@@ -101,7 +101,7 @@ export default defineHarness({
         expect(geometry.width).at.most(geometry.parent)
         expect(geometry.overflow).equals(false)
         expect(geometry.text).equals(
-          'Apply umpire requirements to the below seasons'
+          'Apply umpire requirements to the below divisions'
         )
       }
       const applied = web.page.waitForResponse(
@@ -109,17 +109,17 @@ export default defineHarness({
           r.request().method() === 'PUT' &&
           r.url().endsWith('/umpire-requirements')
       )
-      await tap(web, 'Apply umpire requirements to the below seasons')
+      await tap(web, 'Apply umpire requirements to the below divisions')
       expect((await applied).status()).equals(200)
-      await contains(web, 'Select seasons to apply umpire needs.')
+      await contains(web, 'Select divisions to apply umpire needs.')
       await ctx.checkpoint(
         'saved',
         {
-          expect: [{ text: '.*Select seasons to apply umpire needs.*' }],
+          expect: [{ text: '.*Select divisions to apply umpire needs.*' }],
           readBack: async () => {
             const [field] = await rows(
               stackSql(ctx),
-              'select required_count, optional_count from season_umpire_type_requirements where type_id = $1 and season_id = $2',
+              'select required_count, optional_count from division_umpire_type_requirements where type_id = $1 and division_id = $2',
               [world.ids.field, world.ids.regular]
             )
             expect(field).deep.include({ required_count: 0, optional_count: 2 })

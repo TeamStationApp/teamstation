@@ -3,7 +3,10 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { field, season } from '../../common/autoScheduler/fixtures.test'
+import {
+  division as makeDivision,
+  field
+} from '../../common/autoScheduler/fixtures.test'
 import type { EngineBooking } from '../../common/autoScheduler/types'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as setup from '../scheduler/setup'
@@ -15,7 +18,7 @@ import { deviceInput, snapshot } from './snapshot'
 
 const clock = { now: () => new Date('2027-01-01') }
 const venue = field()
-const division = season()
+const division = makeDivision()
 const [home, away] = division.participants
 const start = Date.parse('2027-03-06T16:00:00Z')
 const end = Date.parse('2027-03-06T17:30:00Z')
@@ -32,7 +35,7 @@ const booked = (
   size: '50/70',
   homeTeamId,
   awayTeamId: `${key}-away`,
-  seasonId: null,
+  divisionId: null,
   ...(leagueId != null && { leagueId }),
   start,
   end
@@ -46,9 +49,9 @@ async function build(
   practiceLeague?: string
 ): Promise<Map<string, EngineBooking>> {
   mock.method(setup, 'scheduleSetup', async () => ({
-    seasonIds: [division.id],
+    divisionIds: [division.id],
     fieldIds: [venue.id],
-    seasons: [
+    divisions: [
       {
         ...division,
         teams: division.participants.map(id => ({

@@ -3,13 +3,17 @@ import { it } from 'mocha'
 
 import { buildContext } from '../../common/autoScheduler/context'
 import { TeamAvailability } from '../../common/autoScheduler/feasibility'
-import { field, input, season } from '../../common/autoScheduler/fixtures.test'
+import {
+  division as makeDivision,
+  field,
+  input
+} from '../../common/autoScheduler/fixtures.test'
 import { blackoutBookings } from './blackoutBookings'
 import { ruleContext } from './placementChecks'
 import { ruleProblem } from './rules'
 import { deviceInput, type Snapshot } from './snapshot'
 
-it('sends field and participant holds for in-range spans and rechecks a season closure', () => {
+it('sends field and participant holds for in-range spans and rechecks a division closure', () => {
   const date = '2027-03-06'
   const when = { date, start: '09:00', end: '11:00' }
   const diamond = field()
@@ -19,7 +23,7 @@ it('sends field and participant holds for in-range spans and rechecks a season c
     { ...when, date: '2027-03-14', start: '02:00', end: '03:00' },
     { ...when, date: '2027-09-01' }
   ]
-  const division = season({ timedBlackouts: [when] })
+  const division = makeDivision({ timedBlackouts: [when] })
   const bookings = blackoutBookings([diamond], [division], date, '2027-03-31')
   expect(bookings).length(2)
   expect(bookings[0]).deep.equals({
@@ -38,7 +42,7 @@ it('sends field and participant holds for in-range spans and rechecks a season c
   const engine = {
     ...input(),
     fields: [diamond],
-    seasons: [division],
+    divisions: [division],
     bookings
   }
   const sent = deviceInput(engine)
@@ -52,7 +56,7 @@ it('sends field and participant holds for in-range spans and rechecks a season c
     replaceGameIds: [],
     knownGameIds: [],
     reschedules: [],
-    seasons: [],
+    divisions: [],
     fields: [],
     teams: []
   }
@@ -62,7 +66,7 @@ it('sends field and participant holds for in-range spans and rechecks a season c
     fieldId: diamond.id,
     size: division.settings.fieldSize,
     teamIds: division.participants.slice(0, 2),
-    seasonId: division.id,
+    divisionId: division.id,
     start: bookings[1].start,
     end: bookings[1].end
   }
@@ -71,19 +75,19 @@ it('sends field and participant holds for in-range spans and rechecks a season c
   )
 })
 
-it('checks the season’s wall-clock closure only in the field’s time zone', () => {
+it('checks the division’s wall-clock closure only in the field’s time zone', () => {
   const date = '2027-03-06'
   const fields = [field({ id: 'east' }), field({ id: 'west' })]
   fields[0].availability.timezone = 'America/New_York'
   fields[1].availability.timezone = 'America/Los_Angeles'
-  const division = season({
+  const division = makeDivision({
     fieldIds: fields.map(f => f.id),
     timedBlackouts: [{ date, start: '09:00', end: '10:00' }],
     startsOn: date,
     endsOn: date
   })
   const bookings = blackoutBookings(fields, [division])
-  const engine = { ...input(), seasons: [division], fields, bookings }
+  const engine = { ...input(), divisions: [division], fields, bookings }
   const snap: Snapshot = {
     engine,
     existing: 'workAround',
@@ -91,23 +95,23 @@ it('checks the season’s wall-clock closure only in the field’s time zone', (
     replaceGameIds: [],
     knownGameIds: [],
     reschedules: [],
-    seasons: [],
+    divisions: [],
     fields: [],
     teams: []
   }
   const run = buildContext(deviceInput(engine))
-  const seasonRun = run.seasons[0]
+  const divisionRun = run.divisions[0]
   for (const [fieldId, time, closed] of [
     ['east', '14:00', true],
     ['east', '17:00', false],
     ['west', '17:00', true]
   ] as const) {
     const start = Date.parse(date + 'T' + time + 'Z')
-    const slot = seasonRun.slots.findIndex(
+    const slot = divisionRun.slots.findIndex(
       s => s.fieldId === fieldId && s.start === start
     )
     expect(slot).greaterThan(-1)
-    expect(seasonRun.teamFree.get(division.participants[0])![slot]).equals(
+    expect(divisionRun.teamFree.get(division.participants[0])![slot]).equals(
       closed ? TeamAvailability.Busy : TeamAvailability.Free
     )
     expect(
@@ -117,7 +121,7 @@ it('checks the season’s wall-clock closure only in the field’s time zone', (
           fieldId,
           size: division.settings.fieldSize,
           teamIds: division.participants.slice(0, 2),
-          seasonId: division.id,
+          divisionId: division.id,
           start,
           end: start + division.settings.gameMinutes * 60_000
         },

@@ -474,6 +474,6 @@ describe('conversation information', function () {
       }
       engine.emit({ type: 'conversation', conversationId: 'cnv_new' })
     })
-    expect(node.textContent).contains('Only season staff post here.')
+    expect(node.textContent).contains('Only division staff post here.')
   })
 })

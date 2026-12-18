@@ -68,7 +68,7 @@ export async function runCoachPlan(
   })
   const ids: Record<string, string> = {
     game: game.gameId,
-    season: game.seasonId,
+    division: game.divisionId,
     homeTeam: game.teams.home,
     awayTeam: game.teams.away
   }
