@@ -144,13 +144,27 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
       side.teamId
     )
     const pitching = box.pitching.filter(row => row.teamId === side.teamId)
+    // The division the line counts in, as the server named it beside its
+    // average: the Player screen it opens reads the same one. A server older
+    // than that names none, and the game's own stands in.
+    const countedDivision = (userId: string): string | null => {
+      const named = [...batting, ...pitching].find(
+        row => row.userId === userId && row.countedDivisionId != null
+      )
+      return named?.countedDivisionId ?? game.divisionId
+    }
     const open =
       onOpenPlayer == null
         ? undefined
         : (userId: string, name: string) => {
+            // The division alone, not the side's team as well: the average
+            // beside the name is the player's in that division, on whichever
+            // of its teams he batted for. A game in no division narrows to
+            // the side's team instead.
+            const divisionId = countedDivision(userId) ?? undefined
             onOpenPlayer(userId, name, {
-              divisionId: game.divisionId ?? undefined,
-              teamId: side.teamId,
+              divisionId,
+              teamId: divisionId == null ? side.teamId : undefined,
               onTeam: side.teamId
             })
           }
@@ -274,6 +288,7 @@ function emptyLine(batter: LineupBatter, teamId: string | null): BattingLine {
     openable: batter.userId != null,
     shortName: batter.shortName,
     teamId,
+    countedDivisionId: null,
     g: 0,
     pa: 0,
     ab: 0,
