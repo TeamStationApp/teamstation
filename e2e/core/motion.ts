@@ -128,6 +128,26 @@ function full(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
   )
 }
 
+/**
+ * Drawn at full strength with 90% of its part in the viewport showing: whole,
+ * for a box mounted or unmounted in one frame, which did not ease in from off
+ * the viewport whatever it hangs past the fold. The sampler's clip share
+ * counts the viewport too, so its in-viewport part's share is the quotient.
+ */
+function wholeInView(
+  b: Box | undefined,
+  v: MotionSamples['viewport']
+): b is Box {
+  if (!seen(b, v) || b[4] < OPAQUE) return false
+  return Math.min(1, b[5] / inViewShare(b, v)) >= 0.9
+}
+
+/** Not on the page, or drawn at no size (a scale from zero). */
+const absent = (b: Box | undefined): boolean =>
+  b === undefined || b[2] * b[3] === 0
+
+const area = (b: Box | undefined): number => (b === undefined ? 0 : b[2] * b[3])
+
 const round = (n: number): number => Math.round(n * 10) / 10
 
 /** A track as a person reads it: its label, and a named element's own text. */
@@ -195,6 +215,26 @@ export function analyzeMotion(
 
     // Appearing or leaving whole, at full strength, between two frames.
     let fadedIn = 0
+    const peak = Math.max(...present.map(k => area(box(k))))
+    // Frame i's box goes on with frames, after it (step 1) or before it
+    // (step -1), within the frames a slow animation may hold: drawn at under
+    // half its largest size and larger in one of them (a scale from or to
+    // zero), or partly past the viewport and moved in one of them (a slide on
+    // or off at the edge). The size and jump checks judge those frames.
+    const continues = (i: number, step: 1 | -1): boolean => {
+      const x = series[i]
+      if (x === undefined) return false
+      const small = area(x) > 0 && area(x) < peak / 2
+      const edge = inViewShare(x, v) < 0.9
+      for (let k = i + step, n = 0; n <= HOLD; k += step, n++) {
+        const y = series[k]
+        if (y === undefined) return false
+        if (small && area(y) > area(x)) return true
+        if (edge && Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) > jump)
+          return true
+      }
+      return false
+    }
     for (let i = 1; i < series.length; i++) {
       const a = series[i - 1]
       const b = series[i]
@@ -206,6 +246,11 @@ export function analyzeMotion(
         (x[5] === 0 || !inViewport(x, v)) &&
         Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) > jump
       const wasOff = hidden(a, b)
+      // Mounted (or drawn from zero size) since the frame before: whole by
+      // what of it the viewport holds. It enters with frames when it then
+      // grows from small, or slides on from the edge.
+      const mounted = absent(a)
+      const entering = mounted && continues(i, 1)
       const swapped =
         track.swapOf !== undefined && swaps.get(track.swapOf) === i
       if (swapped) {
@@ -217,7 +262,12 @@ export function analyzeMotion(
           times: [ts[i - 1], ts[i]],
           detail: `"${shown(was)}" became "${shown(track)}" at full opacity in one frame`
         })
-      } else if (!seen(a, v) && full(b, v) && !wasOff) {
+      } else if (
+        !seen(a, v) &&
+        (mounted ? wholeInView(b, v) : full(b, v)) &&
+        !wasOff &&
+        !entering
+      ) {
         flags.push({
           kind: 'pop-in',
           elements: [name],
@@ -227,8 +277,17 @@ export function analyzeMotion(
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
       const goesOff = hidden(b, a)
+      // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
+      const unmounted = absent(b)
+      const leaving = unmounted && continues(i - 1, -1)
       // A swap is flagged once, on the track that replaced this one.
-      if (full(a, v) && !seen(b, v) && !goesOff && swaps.get(id) !== i) {
+      if (
+        (unmounted ? wholeInView(a, v) : full(a, v)) &&
+        !seen(b, v) &&
+        !goesOff &&
+        !leaving &&
+        swaps.get(id) !== i
+      ) {
         const kind = opts.entered?.has(name) === true ? 'exit-snap' : 'pop-out'
         flags.push({
           kind,
