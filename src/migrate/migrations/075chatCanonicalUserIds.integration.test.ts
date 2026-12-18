@@ -58,7 +58,7 @@ const chatNames = new Set([
  * Every migration before 156, which renames the season tables that the chat
  * migrations and the bridge's trigger inventory name.
  */
-const beforeDivisions = migrations.filter(m => m.name < '143')
+const beforeDivisions = migrations.filter(m => m.name < '156')
 
 async function scratch(
   label: string,

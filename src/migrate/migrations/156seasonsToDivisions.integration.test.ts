@@ -474,7 +474,7 @@ const HISTORICAL = [
 ]
 
 /**
- * The firing mode of each chat trigger 143 drops and makes again: two were
+ * The firing mode of each chat trigger 156 drops and makes again: two were
  * set to another mode than the default before it ran.
  */
 const modesOf = (w: Words): object => ({
@@ -521,9 +521,12 @@ const valuesOf = (w: Words): object => ({
   ]
 })
 
-describe('143: seasons become divisions', function () {
+describe('156: seasons become divisions', function () {
   this.timeout(240000)
-  const through133 = migrations.slice(0, migrations.indexOf(migration))
+  const through155 = migrations.slice(0, migrations.indexOf(migration))
+  // 134 is checked on a database that stops at it; 135's thin seasons come
+  // after, before any 2.0 code reads the database.
+  const through156 = migrations.slice(0, migrations.indexOf(migration) + 1)
   const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
   let h: AccountHarness | undefined
   let pool: Pool | undefined
@@ -932,7 +935,7 @@ describe('143: seasons become divisions', function () {
       },
       undefined,
       undefined,
-      through133
+      through155
     )
     const { rows: named } = await sql<{
       name: string
@@ -957,9 +960,12 @@ describe('143: seasons become divisions', function () {
     await h?.close()
   })
 
-  it('is the last migration, right after 142', () => {
-    expect(migrations.at(-1)).equals(migration)
-    expect(through133.at(-1)?.name).equals('142openByDefault')
+  it('comes right after 155, and 157 right after it', () => {
+    expect(through156.at(-1)).equals(migration)
+    expect(through155.at(-1)?.name).equals('155leaguePoolIdentitiesLeague')
+    expect(migrations[migrations.indexOf(migration) + 1]?.name).equals(
+      '157thinSeasons'
+    )
   })
 
   it('renames every season table, column, constraint, index, trigger and function', async () => {
@@ -967,7 +973,7 @@ describe('143: seasons become divisions', function () {
     expect(await storedModes(OLD)).deep.equals(modesOf(OLD))
     // 2.0 drops the 1.x sort keys it does not know.
     expect(storedUmpireSort(['-seasonPriority', 'date'])).deep.equals(['date'])
-    expect((await migrateUp(live(), migrations)).applied).deep.equals([
+    expect((await migrateUp(live(), through156)).applied).deep.equals([
       migration.name
     ])
     expect(sortedSchema(await schemaSnapshot(live()))).deep.equals(
@@ -1048,6 +1054,13 @@ describe('143: seasons become divisions', function () {
       { id: TESS_OTHER, status: 'pending' },
       { id: TESS_DONE, status: 'done' },
       { id: TESS_TIME_SPAN, status: 'pending' }
+    ])
+  })
+
+  it('applies 157 before the 2.0 cases', async () => {
+    // Every 2.0 case below reads a database with seasons, as 2.0 does.
+    expect((await migrateUp(live(), migrations)).applied).deep.equals([
+      '157thinSeasons'
     ])
   })
 
@@ -1226,7 +1239,8 @@ describe('143: seasons become divisions', function () {
 
   it('goes back down to the old names, values and JSON text', async () => {
     await afterCommitsSettled()
-    expect(await migrateDown(live(), migrations, 1)).deep.equals([
+    expect(await migrateDown(live(), migrations, 2)).deep.equals([
+      '157thinSeasons',
       migration.name
     ])
     expect(sortedSchema(await schemaSnapshot(live()))).deep.equals(

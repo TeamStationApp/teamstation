@@ -19,6 +19,7 @@ import type { Database, UmpireLevelsTable } from '../db/database'
 import { publicNames, type PublicPerson } from '../groups/playerNamePrivacy'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
+import { orderDivisions, reorderDivisions } from '../seasons/order'
 import { personAffiliations } from '../users/personAffiliations'
 import { fullNamesFor, type Reader } from '../users/readerNames'
 import { requireType, types } from './types'
@@ -168,13 +169,9 @@ export async function requirements(
       'divisions.timezone',
       'r.level_id',
       'l.name as level_name',
-      'p.position as priority'
+      'p.position'
     ])
     .where('divisions.league_id', '=', leagueId)
-    // The league's division order first; divisions with none after, as before.
-    .orderBy('p.position', ob => ob.asc().nullsLast())
-    .orderBy('divisions.starts_on')
-    .orderBy('divisions.name')
     .execute()
   const counts = await db
     .selectFrom('division_umpire_type_requirements as c')
@@ -189,7 +186,8 @@ export async function requirements(
     .orderBy('t.position')
     .orderBy('t.id')
     .execute()
-  return rows
+  // The league's division order, which every season's divisions follow too.
+  return orderDivisions(rows)
     .filter(row => divisionCurrent(row, now))
     .map(row => ({
       id: row.id,
@@ -198,7 +196,7 @@ export async function requirements(
       leagueId,
       leaguePictureUrl:
         media == null ? null : imageUrl(media.space, row.league_logo_path),
-      priority: row.priority,
+      priority: row.position,
       requirement:
         row.level_id == null
           ? null
@@ -216,26 +214,17 @@ export async function requirements(
     }))
 }
 /**
- * Writes the league's division order, positions 1…N for `divisionIds`, and
- * clears the position of the league's other divisions.
+ * Writes the league's division order for `divisionIds`, the current and
+ * upcoming divisions first to last: they take the positions they already
+ * held, plus new ones after the league's last for those with none. Every
+ * other division keeps its position, so an ended season keeps its order.
  */
 export async function savePriority(
   db: Transaction<Database>,
   leagueId: string,
   divisionIds: string[]
 ): Promise<void> {
-  await db
-    .deleteFrom('division_umpire_priorities')
-    .where(
-      'division_id',
-      'in',
-      db.selectFrom('divisions').select('id').where('league_id', '=', leagueId)
-    )
-    .execute()
-  await db
-    .insertInto('division_umpire_priorities')
-    .values(divisionIds.map((id, i) => ({ division_id: id, position: i + 1 })))
-    .execute()
+  await reorderDivisions(db, leagueId, divisionIds)
 }
 export async function applyRequirements(
   db: Transaction<Database>,

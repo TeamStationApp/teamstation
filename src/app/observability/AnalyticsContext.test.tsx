@@ -167,7 +167,7 @@ describe('Analytics app lifecycle and funnel', () => {
     expect(analytics).equals(undefined)
     for (const name of ['signIn', 'signInLink', 'oauthApprove', 'oauthNative'])
       expect(analyticsPage(name)).equals('login')
-    for (const name of ['createGame', 'createGroup'])
+    for (const name of ['createGame', 'createGroup', 'createSeason'])
       expect(analyticsPage(name)).equals('create')
     expect(analyticsPage('scoreGame')).equals('scoring')
     expect(analyticsPage('scoreOptions')).equals('scoring')
