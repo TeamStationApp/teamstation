@@ -57,15 +57,65 @@ async function waitFor(
   }
 }
 
-async function tapVideo(web: WebSession): Promise<void> {
-  const centre = await web.page.$eval('video', node => {
-    const r = node.getBoundingClientRect()
-    return {
-      x: Math.round(r.x + r.width / 2),
-      y: Math.round(r.y + r.height / 2)
+async function tapVideo(web: WebSession, width: number): Promise<void> {
+  // After a resize the page lays out again for the new width: the video's
+  // centre is read once it has and stands still for two frames. The tap
+  // goes to the window's own pixels, and the page is not scrolled, which
+  // the pinned-pills check after the tap starts from.
+  await web.page.waitForFunction(
+    (wanted: number) => {
+      const video = document.querySelector('video')
+      return (
+        innerWidth === wanted &&
+        video !== null &&
+        video.getBoundingClientRect().right <= innerWidth
+      )
+    },
+    {},
+    width
+  )
+  const centre = await web.page.$eval('video', async node => {
+    let last = ''
+    for (let i = 0; i < 60; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const r = node.getBoundingClientRect()
+      const now = [r.x, r.y, r.width, r.height].join(',')
+      if (now === last) break
+      last = now
     }
+    const r = node.getBoundingClientRect()
+    const x = Math.round(r.x + r.width / 2)
+    const y = Math.round(r.y + r.height / 2)
+    const hit = document.elementFromPoint(x, y)
+    const layer =
+      hit === null ? null : hit.closest('[data-testid="gameVideoZones"]')
+    return { x, y, onPlayer: layer !== null }
   })
-  await web.m.tapOnPoint(centre)
+  if (!centre.onPlayer) {
+    throw new Error(
+      `The video's centre (${centre.x}, ${centre.y}) is not on the player's tap layer`
+    )
+  }
+  // The centre plays or pauses, whether the controls show or not.
+  await web.m.tapOnPoint({ point: `${centre.x},${centre.y}` })
+}
+
+/**
+ * Scrolls the page down by half its height, as a finger's swipe would. The
+ * driver's own scroll acts at the window's middle, which on a desktop
+ * browser narrowed to a phone's width lies beside the page, so the page's
+ * own scroll container (the video's nearest scrolling ancestor, else the
+ * document) is scrolled from inside it.
+ */
+async function scrollPageDown(web: WebSession): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: [
+      "let box = document.querySelector('video')",
+      'while (box !== null && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement',
+      'const target = box === null ? document.scrollingElement : box',
+      "target.scrollBy({ top: Math.round(innerHeight / 2), behavior: 'instant' })"
+    ].join('\n')
+  })
 }
 
 export default defineHarness({
@@ -101,7 +151,8 @@ export default defineHarness({
       const world = await ctx.fixture('settings-league')
       const { ids, nonce } = world
       const media = stackMedia(control(ctx))
-      for (const camera of ['Left field', 'Right field']) {
+      // Each camera's play has its own at-bat: a game holds one play per at-bat.
+      for (const [index, camera] of ['Left field', 'Right field'].entries()) {
         const videoId = await media
           .singleFile({
             videoId: `vid_settings_${camera === 'Left field' ? 'left' : 'right'}_${nonce}`,
@@ -116,7 +167,7 @@ export default defineHarness({
           battingTeamId: ids.owls,
           videoId,
           secondsIn: 10,
-          atBatIndex: 0
+          atBatIndex: index
         })
       }
       const opened = await openSettings(ctx, {
@@ -130,9 +181,9 @@ export default defineHarness({
       await web.m.startRecording({ path: ctx.artifact('watch-pinning.mp4') })
       try {
         await web.resize(PHONE)
-        await tapVideo(web)
+        await tapVideo(web, PHONE.width)
         await waitFor(web, state => state.time > 0.5, 'started')
-        await web.m.scroll({ direction: 'DOWN' })
+        await scrollPageDown(web)
         await web.m.waitForAnimationToEnd().catch(() => undefined)
         const playingAt = (await videoState(web)).time
         await waitFor(
@@ -192,7 +243,8 @@ export default defineHarness({
         await tap(web, 'Box score', 'tab')
         await tap(web, 'Videos', 'tab')
         await waitFor(web, state => state.ready >= 2, 'loaded again')
-        if ((await videoState(web)).paused) await tapVideo(web)
+        // Turned: the window is the phone's height wide.
+        if ((await videoState(web)).paused) await tapVideo(web, PHONE.height)
         const returnedAt = (await videoState(web)).time
         await waitFor(
           web,

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, it } from 'mocha'
 
 import {
+  barTotal,
   centre,
   chipFor,
+  chipRowOf,
+  chromePageBottom,
   clockSeconds,
   dragAlong,
   findExact,
@@ -16,13 +19,38 @@ import {
   type HierarchyNode,
   knobFraction,
   passwordField,
+  playerRect,
+  playerZones,
   pngHeight,
   pngWidth,
   sampleScreens,
   scrollToFit,
   statusBarBottomOf,
+  takeLength,
   toPixels
 } from './device'
+
+/**
+ * An iPhone's game page from a real run, the inline player playing: the
+ * app's raw tree, with every text and id but the player's own replaced by
+ * invented strings.
+ */
+function gamePage(): HierarchyNode {
+  return JSON.parse(
+    readFileSync(join(__dirname, 'fixtures', 'gamePageIos.json'), 'utf8')
+  ) as HierarchyNode
+}
+
+/** A copy of `node` with the player's picture layer no longer named, as Safari's tree has it. */
+function withoutZones(node: HierarchyNode): HierarchyNode {
+  return {
+    ...node,
+    ...(node.id === 'gameVideoZones' ? { id: 'node 0' } : {}),
+    ...(node.children == null
+      ? {}
+      : { children: node.children.map(withoutZones) })
+  }
+}
 
 /** The first 24 bytes of a PNG of this width. */
 function png(width: number): Uint8Array {
@@ -153,6 +181,21 @@ describe('playback probe: device', function () {
         duration: 900
       }
     )
+    // A landscape track measured against the portrait screen: refused before
+    // Mason sees a percentage over 100.
+    assert.throws(
+      () =>
+        dragAlong({ x: 160, y: 349, w: 450, h: 17 }, 0, 1, {
+          width: 393,
+          height: 852
+        }),
+      /drag point 610 is off a screen 393x852/
+    )
+    assert.throws(
+      () =>
+        dragAlong({ x: 0, y: 0, w: 10, h: 10 }, 0, 1, { width: 0, height: 0 }),
+      /off a screen 0x0/
+    )
   })
 
   it('finds the password field only under its label, secure on iOS or focused on Android', function () {
@@ -249,6 +292,83 @@ describe('playback probe: device', function () {
     assert.equal(chipFor(level, 'Home'), null)
   })
 
+  it('finds a chip in a row recorded before a swipe carried Primary away', function () {
+    const before = flatten({
+      children: [
+        {
+          type: 'View',
+          text: 'Primary',
+          bounds: { x: 65, y: 1368, width: 234, height: 129 }
+        }
+      ]
+    })
+    const row = chipRowOf(before)
+    assert.deepEqual(row, { rowY: 1432.5, rowH: 129 })
+    assert.equal(chipRowOf([]), null)
+    // Swiped: Primary has left the tree, All angles has come on.
+    const after = flatten({
+      children: [
+        {
+          type: 'View',
+          text: 'All angles',
+          bounds: { x: 700, y: 1368, width: 290, height: 129 }
+        },
+        {
+          type: 'Button',
+          text: 'All angles',
+          bounds: { x: 700, y: 2100, width: 290, height: 129 }
+        }
+      ]
+    })
+    assert.deepEqual(chipFor(after, 'All angles', row ?? undefined)?.rect, {
+      x: 700,
+      y: 1368,
+      w: 290,
+      h: 129
+    })
+    // Without the recorded row, no Primary is no chip.
+    assert.equal(chipFor(after, 'All angles'), null)
+  })
+
+  it("measures the inline player's picture, not its corner button", function () {
+    const root = gamePage()
+    const button = findExact(flatten(root), 'Watch full screen')[0]
+    // The button is the picture's top-right quarter.
+    assert.deepEqual(button.rect, { x: 288, y: 393, w: 92, h: 52 })
+    // The app's tree names the picture's own layer.
+    const zones = { x: 13, y: 393, w: 367, h: 206 }
+    assert.deepEqual(playerZones(root), zones)
+    assert.deepEqual(playerRect(root, button), zones)
+    assert.deepEqual(playerRect(root, undefined), zones)
+    // Safari's tree has no such layer: four times the button.
+    const safari = withoutZones(root)
+    assert.equal(playerZones(safari), null)
+    assert.deepEqual(playerRect(safari, button), {
+      x: 12,
+      y: 393,
+      w: 368,
+      h: 208
+    })
+    // Chrome's page has no raw tree at all: the button alone.
+    assert.deepEqual(playerRect(undefined, button), {
+      x: 12,
+      y: 393,
+      w: 368,
+      h: 208
+    })
+    // Neither the layer nor the button: no player.
+    assert.equal(playerRect(safari, undefined), null)
+    assert.equal(playerRect(undefined, undefined), null)
+    // A layer with no size is not the picture.
+    assert.equal(
+      playerZones({
+        id: 'gameVideoZones',
+        bounds: { x: 0, y: 0, width: 0, height: 0 }
+      }),
+      null
+    )
+  })
+
   it('scrolls just enough to lift the chips clear without sticking the player', function () {
     // Pixel 8: player at 1444, chips end 2176, of 2400.
     assert.deepEqual(scrollToFit(1444, 2176, 2400), {
@@ -317,6 +437,41 @@ describe('playback probe: device', function () {
       ),
       null
     )
+    // The take's length comes from the right-hand clock, and a missing or
+    // 0:00 clock is a reason, never a length of 0.
+    assert.deepEqual(barTotal(nodes, track), { seconds: 5630 })
+    assert.deepEqual(barTotal(nodes.slice(0, 1), track), {
+      reason: "no clock beside the scrub bar's right end"
+    })
+    assert.deepEqual(
+      barTotal([...nodes.slice(0, 1), { ...nodes[1], text: '0:00' }], track),
+      { reason: "the scrub bar's length reads 0:00" }
+    )
+    assert.deepEqual(barTotal([nodes[2]], track), {
+      reason: "no clock beside the scrub bar's right end"
+    })
+    // Safari's bar can keep 0:00 while the take plays: the player's own
+    // readout gives the length then, and with neither the reason names both.
+    const zero = [...nodes.slice(0, 1), { ...nodes[1], text: '0:00' }]
+    assert.deepEqual(takeLength(nodes, track), { seconds: 5630, from: 'bar' })
+    assert.deepEqual(
+      takeLength(
+        [
+          ...zero,
+          {
+            type: 'StaticText',
+            text: 'Home  buf 55.5s  ready 4  at 142.5  to 142.5  end 5630.3  net 2  playing  ok',
+            rect: { x: 0, y: 0, w: 10, h: 10 }
+          }
+        ],
+        track
+      ),
+      { seconds: 5630.3, from: 'readout' }
+    )
+    assert.deepEqual(takeLength(zero, track), {
+      reason:
+        "the scrub bar's length reads 0:00, and no player readout gives an end"
+    })
   })
 
   it('samples screenshots until the deadline, stamped halfway through each call', async function () {
@@ -384,6 +539,39 @@ describe('playback probe: device', function () {
       height: 1900
     })
     assert.equal(findWebView({ type: 'WebView' }), null)
+    assert.equal(chromePageBottom(root), 2200)
+    assert.equal(chromePageBottom({ type: 'FrameLayout' }), null)
+    // Chrome 158 on a Pixel 10: the page's view is a FrameLayout labelled
+    // "Web View", with Chrome's bottom toolbar drawn over its foot.
+    const pixel10: HierarchyNode = {
+      type: 'FrameLayout',
+      children: [
+        {
+          type: 'FrameLayout',
+          id: 'com.android.chrome:id/compositor_view_holder',
+          bounds: { x: 0, y: 173, width: 1080, height: 2251 },
+          children: [
+            {
+              type: 'FrameLayout',
+              text: 'Web View',
+              bounds: { x: 0, y: 173, width: 1080, height: 2251 }
+            }
+          ]
+        },
+        {
+          type: 'FrameLayout',
+          id: 'com.android.chrome:id/bottom_container_slot',
+          bounds: { x: 0, y: 2214, width: 1080, height: 147 }
+        }
+      ]
+    }
+    assert.deepEqual(findWebView(pixel10), {
+      x: 0,
+      y: 173,
+      width: 1080,
+      height: 2251
+    })
+    assert.equal(chromePageBottom(pixel10), 2214)
     assert.equal(statusBarBottomOf(root), 128)
     assert.equal(statusBarBottomOf({ children: [{ id: 'other' }] }), 0)
   })

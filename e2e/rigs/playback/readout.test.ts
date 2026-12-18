@@ -2,7 +2,17 @@ import assert from 'node:assert/strict'
 
 import { describe, it } from 'mocha'
 
-import { judgeReadout, parseReadout, type Readout } from './readout'
+import {
+  judgeReadout,
+  parseReadout,
+  type Readout,
+  READOUT_REFRESH_MS,
+  readoutEnd,
+  readoutLines,
+  readoutStart,
+  SINGLE_PLAYER
+} from './readout'
+import { judgeStep } from './verdict'
 
 function tile(name: string, atSec: number, playing = true): string {
   return `${name.padEnd(9)} buf 3.2s  ready 4  at ${atSec.toFixed(1)}  to ${atSec.toFixed(1)}  ${playing ? 'playing' : 'paused'}  ok`
@@ -57,6 +67,52 @@ describe('playback probe: readout', function () {
       null
     )
     assert.equal(parseReadout([], 0).clock, null)
+  })
+
+  it("parses the player's current tile line, with end, net and seeking before playing or paused", function () {
+    // As `useMultiCam`'s `showReadout` builds it: the name padded to 9, then
+    // buf, ready, at, to, end, net (when known), seeking (while it is), then
+    // playing or paused and the stall, then the named fields.
+    const appLine = (
+      name: string,
+      fields: { end: string; net?: number; seeking?: boolean; paused: boolean }
+    ): string =>
+      `${name.padEnd(9)} ` +
+      'buf 3.2s  ' +
+      'ready 4  ' +
+      `at ${(2729.31).toFixed(1)}  ` +
+      `to ${(2731.04).toFixed(1)}  ` +
+      `end ${fields.end}  ` +
+      (fields.net == null ? '' : `net ${fields.net}  `) +
+      (fields.seeking === true ? 'seeking  ' : '') +
+      `${fields.paused ? 'paused' : 'playing'}  ok` +
+      '  parked notYet' +
+      '  short 4.1s' +
+      '  sent 2731.0' +
+      '  map hls'
+    const readout = parseReadout(
+      [
+        appLine('Primary', { end: '5630.3', net: 2, paused: false }),
+        appLine('Home', { end: '—', net: 1, seeking: true, paused: true }),
+        appLine('1st', { end: '5630.3', paused: false })
+      ],
+      0
+    )
+    assert.deepEqual(readout.tiles[0], {
+      name: 'Primary',
+      bufSec: 3.2,
+      ready: 4,
+      atSec: 2729.3,
+      toSec: 2731,
+      playing: true,
+      stalledSec: null,
+      parked: 'notYet',
+      leftOut: false
+    })
+    assert.equal(readout.tiles[1].name, 'Home')
+    assert.equal(readout.tiles[1].playing, false)
+    assert.equal(readout.tiles[2].playing, true)
+    assert.equal(readout.tiles.length, 3)
   })
 
   it('passes a tile moving at real speed with the grid playing', function () {
@@ -153,5 +209,139 @@ describe('playback probe: readout', function () {
     assert.equal(verdict.pass, false)
     assert.deepEqual(verdict.reasons, ['no readout lines'])
     assert.equal(judgeReadout(snapshots([100])).rates['1st'], null)
+  })
+
+  it("reads the game page's own player's position, as Safari on an iPhone draws it over the counter", function () {
+    const texts = [
+      'Harbor Hawks',
+      'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0',
+      'recovering false wants true suspended false',
+      'play@0 waiting@0 seeking@0 seeked@1 canplay@1 playing@1'
+    ]
+    const lines = readoutLines(texts)
+    assert.deepEqual(lines, [texts[1]])
+    const readout = parseReadout(lines, 1000)
+    assert.deepEqual(readout.tiles, [
+      {
+        name: SINGLE_PLAYER,
+        bufSec: 96.0 - 29.1,
+        ready: 4,
+        atSec: 29.1,
+        toSec: null,
+        playing: true,
+        stalledSec: null,
+        parked: null,
+        leftOut: false
+      }
+    ])
+    assert.equal(readout.clock, null)
+    const seeking = parseReadout(
+      ['paused ready 1 net 2 seeking at 0.0 seekable — buf — error 4'],
+      0
+    ).tiles[0]
+    assert.equal(seeking.playing, false)
+    assert.equal(seeking.bufSec, 0)
+    assert.equal(seeking.atSec, 0)
+  })
+
+  it("judges the page's own player from its position, and leaves it out under a grid", function () {
+    const at = (sec: number, playing = 'playing'): string =>
+      `${playing} ready 4 net 2 at ${sec.toFixed(1)} seekable 0.0–5630.3 buf 0.0–90.0`
+    const steady = [0, 1, 2, 3, 4, 5].map(index =>
+      parseReadout([at(29 + index * 2)], index * 2000)
+    )
+    assert.equal(judgeReadout(steady).pass, true)
+    const stuck = [0, 1, 2, 3, 4, 5].map(index =>
+      parseReadout([at(index < 2 ? 29 + index * 2 : 31)], index * 2000)
+    )
+    const verdict = judgeReadout(stuck)
+    assert.equal(verdict.pass, false)
+    assert.match(verdict.reasons.join(), /player stood still for 8000 ms/)
+    // Under the grid, the page's player waits paused: only the grid counts.
+    const under = parseReadout([at(31, 'paused'), tile('1st', 12)], 0)
+    assert.deepEqual(
+      under.tiles.map(one => one.name),
+      ['1st']
+    )
+  })
+
+  it("reads the take's length from a tile's end or the single player's seekable range, never a zero", function () {
+    assert.equal(
+      readoutEnd([
+        'Home  buf 55.5s  ready 4  at 142.5  to 142.5  end 5630.3  net 2  playing  ok  map timeline',
+        'clock 142.5s  playing  ahead ≤ 30s  heard Home'
+      ]),
+      5630.3
+    )
+    assert.equal(
+      readoutEnd([
+        'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 29.1–60.0'
+      ]),
+      5630.3
+    )
+    assert.equal(
+      readoutEnd([
+        '1st  buf 3.2s  ready 4  at 0.0  to 1.0  end 0  net 2  paused  ok',
+        'clock 1.0s  playing'
+      ]),
+      null
+    )
+    assert.equal(readoutEnd(['Position in the game', '0:00']), null)
+  })
+  it('dates the last paused read no later than its ask less the refresh, sparing a player that started in time', function () {
+    const single = (playing: boolean): string =>
+      `${playing ? 'playing' : 'paused'} ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0`
+    // Safari on an iPhone: a read asked at 1.8 s returns at 6.4 s, stamped
+    // 4.1 s, with a line sampled before the play; the next read says playing.
+    const reads: Readout[] = [
+      { ...parseReadout([single(false)], 4100), askedMs: 1800 },
+      { ...parseReadout([single(true)], 8000), askedMs: 6400 }
+    ]
+    const start = readoutStart(reads, 0, 6000)
+    assert.equal(READOUT_REFRESH_MS, 1000)
+    assert.equal(start.startMs, 800)
+    assert.equal(start.heldUntilMs, 800)
+    assert.equal(start.playingByMs, 8000)
+    // With the pictures starting at 2.2 s, the step passes.
+    const step = judgeStep({
+      step: 'Watch',
+      content: 'tp',
+      tiles: [
+        {
+          tile: 'player',
+          motion: { startMs: 2200, freezes: [], longestFreezeMs: 0 }
+        }
+      ],
+      readoutStartMs: start.startMs
+    })
+    assert.deepEqual(step.reasons, [])
+    // Paused even as dated earliest past the budget: late.
+    const late = readoutStart(
+      [
+        { ...parseReadout([single(false)], 7000), askedMs: 6000 },
+        { ...parseReadout([single(true)], 9000), askedMs: 8000 }
+      ],
+      0,
+      6000
+    )
+    assert.equal(late.startMs, 5000)
+    // A read with no ask time is dated by its stamp; none said playing, null;
+    // no snapshots, undefined.
+    assert.equal(
+      readoutStart(
+        [
+          parseReadout([single(false)], 3000),
+          parseReadout([single(true)], 3500)
+        ],
+        0,
+        6000
+      ).startMs,
+      3000
+    )
+    assert.equal(
+      readoutStart([parseReadout([single(false)], 3000)], 0, 6000).startMs,
+      null
+    )
+    assert.equal(readoutStart([], 0, 6000).startMs, undefined)
   })
 })

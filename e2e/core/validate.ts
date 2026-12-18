@@ -208,9 +208,19 @@ export function needProblems(
 ): string[] {
   const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
   // A misspelt entry would leave its scenario running.
-  for (const name of Object.keys(spec.disabled ?? {})) {
+  for (const [name, off] of Object.entries(spec.disabled ?? {})) {
     if (!(name in (spec.scenarios ?? {})))
       problems.push(`disabled: "${name}" names no scenario`)
+    if (off.surfaces?.length === 0)
+      problems.push(
+        `disabled: "${name}" lists no surfaces; leave \`surfaces\` out to switch it off everywhere`
+      )
+    for (const surface of off.surfaces ?? []) {
+      if (!(surface in spec.surfaces))
+        problems.push(
+          `disabled: "${name}" names ${surface}, which it does not run on`
+        )
+    }
   }
   const known: readonly string[] = [...SERVICES, ...OLD_SERVICES]
   for (const service of spec.services) {

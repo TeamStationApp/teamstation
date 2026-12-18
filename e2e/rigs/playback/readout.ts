@@ -3,11 +3,12 @@
  * (`useMultiCam`'s `showReadout`), as the suite reads it off the screen's
  * accessibility text:
  *
- *   1st       buf 3.2s  ready 4  at 2729.3  to 2731.0  paused  ok  waits short 4.1s
+ *   1st       buf 3.2s  ready 4  at 2729.3  to 2731.0  end 5630.3  net 2  paused  ok  map hls
  *   clock 812.4s  held  ahead ≤ 30s  heard 1st  gate all-short 4.1s
  *
- * Fields after the fixed ones are read by name, so a line that grows keeps
- * parsing.
+ * Fields between `to` and `playing`/`paused` (`end`, `net`, `seeking`, and
+ * whatever the player adds there next) are skipped, and fields after the
+ * stall are read by name, so a line that grows keeps parsing.
  */
 export interface TileReadout {
   name: string
@@ -31,18 +32,154 @@ export interface Readout {
   atMs: number
   tiles: TileReadout[]
   clock: ClockReadout | null
+  /**
+   * When the read was asked for, where it took long (an iPhone's tree):
+   * `atMs` is the middle of the read, and the lines it carries can be
+   * older than either (`READOUT_REFRESH_MS`).
+   */
+  askedMs?: number
+}
+
+/**
+ * How old a readout's lines can be when read: the game page's own player
+ * samples its readout once a second (`SinglePlayerReadout`).
+ */
+export const READOUT_REFRESH_MS = 1000
+
+/** The player says it is playing, not held, on every tile it shows. */
+function saysPlaying(snapshot: Readout): boolean {
+  return (
+    snapshot.clock?.held !== true &&
+    snapshot.tiles.length > 0 &&
+    snapshot.tiles.every(tile => tile.playing)
+  )
+}
+
+/**
+ * When the player itself first said it was playing after a release at
+ * `releaseAtMs`, from its readout's snapshots: between the last read that
+ * said it was not (within `earlyWithinMs` of the release: the first reads
+ * can still show the old place playing, before the grid holds for the new
+ * one) and the first after it that said it was. `startMs` is the earliest
+ * that last held read can date its lines: no later than its stamp, nor
+ * than when it was asked less `READOUT_REFRESH_MS`, so the probe's own
+ * pace is never blamed on the player; undefined with no snapshots, null
+ * when none said playing. `heldUntilMs` and `playingByMs` are the span,
+ * for the notes.
+ */
+export function readoutStart(
+  snapshots: readonly Readout[],
+  releaseAtMs: number,
+  earlyWithinMs: number
+): {
+  startMs: number | null | undefined
+  heldUntilMs: number
+  playingByMs: number | null
+} {
+  let lastNot = -1
+  snapshots.forEach((snapshot, index) => {
+    if (!saysPlaying(snapshot) && snapshot.atMs <= releaseAtMs + earlyWithinMs)
+      lastNot = index
+  })
+  const firstPlaying = snapshots.findIndex(
+    (snapshot, index) => index > lastNot && saysPlaying(snapshot)
+  )
+  const held = firstPlaying <= 0 ? null : snapshots[firstPlaying - 1]
+  const heldUntilMs =
+    held == null
+      ? 0
+      : Math.min(
+          held.atMs,
+          held.askedMs == null ? held.atMs : held.askedMs - READOUT_REFRESH_MS
+        ) - releaseAtMs
+  const playingByMs =
+    firstPlaying < 0 ? null : snapshots[firstPlaying].atMs - releaseAtMs
+  return {
+    startMs:
+      snapshots.length === 0
+        ? undefined
+        : firstPlaying < 0
+          ? null
+          : Math.max(0, Math.round(heldUntilMs)),
+    heldUntilMs,
+    playingByMs
+  }
 }
 
 const TILE =
-  /^(.*?)\s+buf (-?[0-9.]+)s\s+ready (\d)\s+at (-?[0-9.]+)\s+to (-?[0-9.]+|—)\s+(playing|paused)\s+(ok|stalled (-?[0-9.]+)s)(.*)$/
+  /^(.*?)\s+buf (-?[0-9.]+)s\s+ready (\d)\s+at (-?[0-9.]+)\s+to (-?[0-9.]+|—)(?:\s+(?!playing\b|paused\b)\S+)*\s+(playing|paused)\s+(ok|stalled (-?[0-9.]+)s)(.*)$/
 const CLOCK = /^clock (-?[0-9.]+)s\s+(playing|held)(.*)$/
+/**
+ * The game page's own player's first line (`SinglePlayerReadout`'s
+ * `describeMedia`): `playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf
+ * 24.3–96.0`, the element's own position after `at`.
+ */
+const SINGLE =
+  /^(playing|paused) ready (\d+) net \S+(?: seeking)? at (-?[0-9.]+) seekable \S+ buf (?:-?[0-9.]+–(-?[0-9.]+)|—)/
 
-/** One snapshot of the readout's lines; lines that are not readout lines are ignored. */
+/** The name a single player's readout is judged under. */
+export const SINGLE_PLAYER = 'player'
+
+/**
+ * The readout's lines among the screen's text: the grid's tiles and clock,
+ * and the game page's own player's first line, which says where its element
+ * is. Safari on an iPhone draws that player's readout over its counter, so
+ * there the element's position is what can be judged.
+ */
+export function readoutLines(texts: string[]): string[] {
+  return texts.filter(
+    text =>
+      / buf -?[0-9.]+s {2}ready /.test(text) ||
+      /^clock -?[0-9.]+s /.test(text) ||
+      SINGLE.test(text.trim())
+  )
+}
+
+/**
+ * The take's length as the player itself reports it: a tile's `end` field,
+ * or the end of the single player's seekable range. The longest one shown;
+ * null when no readout line gives a length above zero.
+ */
+export function readoutEnd(texts: string[]): number | null {
+  let longest: number | null = null
+  for (const line of readoutLines(texts).map(text => text.trim())) {
+    const found = TILE.test(line)
+      ? /\send (\d+(?:\.\d+)?)\b/.exec(line)
+      : /\bseekable -?[0-9.]+–(\d+(?:\.\d+)?)\b/.exec(line)
+    const sec = found == null ? 0 : Number(found[1])
+    if (sec > 0 && (longest == null || sec > longest)) longest = sec
+  }
+  return longest
+}
+
+/**
+ * One snapshot of the readout's lines; lines that are not readout lines are
+ * ignored. The game page's own player is a tile of its own, `SINGLE_PLAYER`,
+ * only where no grid tile is on screen: under a full-screen grid it is the
+ * page's player, waiting, not what is playing.
+ */
 export function parseReadout(lines: string[], atMs: number): Readout {
   const tiles: TileReadout[] = []
+  const single: TileReadout[] = []
   let clock: ClockReadout | null = null
   for (const raw of lines) {
     const line = raw.trim()
+    const own = SINGLE.exec(line)
+    if (own != null) {
+      const atSec = Number(own[3])
+      single.push({
+        name: SINGLE_PLAYER,
+        bufSec: own[4] == null ? 0 : Math.max(0, Number(own[4]) - atSec),
+        ready: Number(own[2]),
+        atSec,
+        toSec: null,
+        playing: own[1] === 'playing',
+        stalledSec: null,
+        parked: null,
+        leftOut: false
+      })
+      continue
+    }
     const tile = TILE.exec(line)
     if (tile != null) {
       const rest = tile[9]
@@ -68,7 +205,7 @@ export function parseReadout(lines: string[], atMs: number): Readout {
       }
     }
   }
-  return { atMs, tiles, clock }
+  return { atMs, tiles: tiles.length > 0 ? tiles : single.slice(0, 1), clock }
 }
 
 export interface ReadoutRules {

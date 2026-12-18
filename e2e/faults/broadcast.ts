@@ -386,8 +386,8 @@ export function lateMemberMessage(member: {
   )
 }
 
-/** The most cameras a group publishes. */
-const MAX_GROUP = 16
+/** The most cameras a group publishes; the rig refuses a bigger one before asking (`broadcastTogether`). */
+export const MAX_GROUP = 16
 
 /** The broadcaster's own default lead: ten seconds and a quarter of the length. */
 export function defaultLead(duration: number): number {

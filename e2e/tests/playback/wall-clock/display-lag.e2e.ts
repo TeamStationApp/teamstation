@@ -14,16 +14,18 @@ import {
 } from '../../../core/video'
 import { markerGeometry, unwrapMarker } from '../../../rigs/media/readMarker'
 import {
+  blockIfStarved,
   boardBrowser,
   type BoardStack,
   boardStack,
   broadcast,
+  broadcastTogether,
   camera,
+  changeChecks,
   clock,
   dashboard,
   endCamera,
   type Frame,
-  FRAME_MS,
   frameLogger,
   GRID_VIDEOS,
   gridReady,
@@ -38,6 +40,7 @@ import {
   ready,
   scorer,
   segmentMs,
+  starvedPage,
   until,
   videoTimeline
 } from '../../../rigs/overlayRig'
@@ -396,7 +399,12 @@ async function measure(
   file: string,
   startedAt: number,
   log: (line: string) => void
-): Promise<{ results: LagResult[]; readable: number; frames: number }> {
+): Promise<{
+  results: LagResult[]
+  readable: number
+  /** When each recorded frame was taken, in ms from the recording's start. */
+  frameMs: number[]
+}> {
   const size = videoSize(file)
   const times = frameTimes(file)
   const geometryAt = (wall: number): Geometry => {
@@ -596,28 +604,38 @@ async function measure(
           : `frame ${chosen} at ${reads[chosen].t.toFixed(3)} s on "${one.page}", marker before ${before == null ? '-' : iso(before)}, at the change ${atChange == null ? '-' : iso(atChange)}, lag ${one.lagMs} ms${byRecording ? ' (found by the recording, not the marker)' : ''}`)
     )
   }
-  return { results, readable, frames: count }
+  return { results, readable, frameMs: times.map(t => t * 1000) }
 }
 
-/** The measurement's verdict: every step's change seen, and each in step. */
+/**
+ * The measurement's verdict: every step's change seen, and each in step.
+ * `firm` are the failures a starved recording cannot cause: a picture
+ * recorded too seldom is late or unseen, never early, and the marker and
+ * the steps the recording spans do not depend on its rate.
+ */
 function judge(
   part: Part,
   steps: BoardStep[],
   measured: { results: LagResult[]; readable: number },
   log: (line: string) => void
-): string[] {
+): { failures: string[]; firm: string[] } {
   const failures: string[] = []
-  const check = (ok: boolean, what: string): void => {
+  const firm: string[] = []
+  const check = (ok: boolean, what: string, starvable = true): void => {
     log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`)
-    if (!ok) failures.push(what)
+    if (ok) return
+    failures.push(what)
+    if (!starvable) firm.push(what)
   }
   check(
     measured.readable > 0,
-    `the marker was read in ${measured.readable} recorded frames`
+    `the marker was read in ${measured.readable} recorded frames`,
+    false
   )
   check(
     measured.results.length > 0,
-    `${measured.results.length} of the ${steps.length} board steps fell inside the recording`
+    `${measured.results.length} of the ${steps.length} board steps fell inside the recording`,
+    false
   )
   for (const one of measured.results) {
     check(
@@ -625,32 +643,25 @@ function judge(
       `${one.step}: the recording shows the board change`
     )
     if (one.changeFrame == null || one.byRecording) continue
-    const stepAt = Date.parse(one.step)
-    if (one.page != null && part.unstampedPages.includes(one.page)) {
-      const latency = Math.abs(part.unstamped?.latencyMs ?? 0)
-      const segment = part.unstamped?.segmentMs ?? 0
-      const slack = latency + segment
-      check(
-        one.markerAtChange != null &&
-          one.markerBefore != null &&
-          one.markerAtChange >= stepAt - slack &&
-          one.markerBefore < stepAt + slack,
-        `${one.step}: unstamped, in step to within ${latency} ms latency and a ${segment} ms segment (the change's picture is ${one.lagMs} ms after the step)`
-      )
-      continue
+    const unstamped =
+      one.page != null && part.unstampedPages.includes(one.page)
+        ? {
+            latencyMs: part.unstamped?.latencyMs ?? 0,
+            segmentMs: part.unstamped?.segmentMs ?? 0
+          }
+        : null
+    for (const { ok, what, starvable } of changeChecks(
+      one.step,
+      Date.parse(one.step),
+      one,
+      unstamped,
+      LATE_PICTURES
+    )) {
+      check(ok, what, starvable)
     }
-    check(
-      one.markerAtChange != null && one.markerAtChange >= stepAt,
-      `${one.step}: never early (the change's picture is ${one.lagMs} ms after the step)`
-    )
-    check(
-      one.markerBefore != null &&
-        one.markerBefore < stepAt + LATE_PICTURES * FRAME_MS,
-      `${one.step}: at most ${LATE_PICTURES} pictures late (the frame before it shows ${one.markerBefore == null ? '-' : one.markerBefore - stepAt} ms from the step)`
-    )
   }
   note(part, `${failures.length} of the checks failed`)
-  return failures
+  return { failures, firm }
 }
 
 /** Records the page around `run`, then measures and judges the recording. */
@@ -673,7 +684,7 @@ async function recordAndMeasure(
     recording.startedAtMs,
     log
   )
-  const failures = judge(part, part.steps, measured, log)
+  const { failures, firm } = judge(part, part.steps, measured, log)
   writeFileSync(
     ctx.artifact(`${name}.json`),
     JSON.stringify({
@@ -683,6 +694,11 @@ async function recordAndMeasure(
     })
   )
   writeFileSync(ctx.artifact(`${name}.log`), `${lines.join('\n')}\n`)
+  // Blocked only when nothing a starved recording cannot cause failed.
+  blockIfStarved(
+    firm,
+    starvedPage(`page recording (${name})`, measured.frameMs)
+  )
   expect(failures, failures.join('\n')).deep.equals([])
 }
 
@@ -835,10 +851,11 @@ async function grid(ctx: HarnessContext): Promise<void> {
   const stamped = await camera(stack, gameId, 'F1 stamped')
   const duration = 280
   const lead = 240
-  const shows = [
-    await broadcast(stack, unstamped, { duration, lead }),
-    await broadcast(stack, stamped, { stamped: true, duration, lead })
-  ]
+  // One group: the grid waits for both tiles, so they share a T0.
+  const shows = await broadcastTogether(stack, [
+    { into: unstamped, options: { duration, lead } },
+    { into: stamped, options: { stamped: true, duration, lead } }
+  ])
   const t0 = shows[0].t0
   part.t0 = t0
   part.unstampedPages = [

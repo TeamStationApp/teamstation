@@ -8,15 +8,18 @@ import { baseline } from '../../../core/baselines'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   angleTiles,
+  blockIfStarved,
   boardBrowser,
   boardInStep,
   type BoardStack,
   boardStack,
   broadcast,
+  broadcastTogether,
   type Camera,
   camera,
   clock,
   dashboard,
+  earlyFrames,
   endCamera,
   type Frame,
   FRAME_MS,
@@ -39,6 +42,7 @@ import {
   scorer,
   seekReads,
   segmentMs,
+  starvedLog,
   until,
   type VideoTimeline,
   videoTimeline
@@ -141,9 +145,12 @@ function outOfStep(label: string, wrong: Frame[], steps: BoardStep[]): void {
 function checks(): {
   check: (ok: boolean, what: string) => void
   done: () => void
+  /** The checks failed so far. */
+  failed: () => string[]
 } {
   const failures: string[] = []
   return {
+    failed: () => [...failures],
     check: (ok, what) => {
       console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`)
       if (!ok) failures.push(what)
@@ -228,6 +235,10 @@ async function liveStamped(ctx: HarnessContext): Promise<void> {
   print('the live player after the outage', stalled)
   const beforeBreak = await readFrames(m, t0)
   await m.openLink({ link: url })
+  // Room for every request until the end is judged: Chrome keeps 250
+  // resource timings by default and drops the rest, and the page polls the
+  // wall timeline every 4 s for the remaining minutes.
+  await probe(m, 'performance.setResourceTimingBufferSize(100000); return true')
   await until(m, PICTURE_READY, 'the programme showed a picture again')
   // A moment for the player to settle where it starts.
   await pause(6000)
@@ -367,7 +378,7 @@ async function liveStamped(ctx: HarnessContext): Promise<void> {
 
 /** 5 and 6. Live, unstamped, and a live grid of a stamped and an unstamped angle. */
 async function liveUnstampedAndGrid(ctx: HarnessContext): Promise<void> {
-  const { check, done } = checks()
+  const { check, done, failed } = checks()
   const { stack, games } = await boardStack(ctx)
   const [gameG, gameH] = games
   const unstamped = await camera(stack, gameG, 'E8 unstamped')
@@ -376,12 +387,13 @@ async function liveUnstampedAndGrid(ctx: HarnessContext): Promise<void> {
   const h2 = await camera(stack, gameH, 'E8 H two')
   const duration = 100
   const lead = 240
-  const shows = [
-    await broadcast(stack, unstamped, { duration, lead }),
-    await broadcast(stack, stamped, { stamped: true, duration, lead }),
-    await broadcast(stack, h1, { duration: 40, size: '640x360', lead }),
-    await broadcast(stack, h2, { duration: 40, size: '640x360', lead })
-  ]
+  // One group: the grid waits for both of G's tiles, so they share a T0.
+  const shows = await broadcastTogether(stack, [
+    { into: unstamped, options: { duration, lead } },
+    { into: stamped, options: { stamped: true, duration, lead } },
+    { into: h1, options: { duration: 40, size: '640x360', lead } },
+    { into: h2, options: { duration: 40, size: '640x360', lead } }
+  ])
   const t0 = shows[0].t0
   print('T0', iso(t0))
   const session = await scorer(stack, gameG)
@@ -442,6 +454,8 @@ async function liveUnstampedAndGrid(ctx: HarnessContext): Promise<void> {
   print('unstamped: the timeline is behind the marker by (median)', {
     ms: latency
   })
+  // Both logs are judged before the page's rate is: a frame whose board is
+  // ahead of its marker is early at any rate, and fails the row.
   const unstampedJudged = judgeLive(
     'unstamped',
     singleLog,
@@ -450,12 +464,29 @@ async function liveUnstampedAndGrid(ctx: HarnessContext): Promise<void> {
     Math.abs(latency) + segment
   )
   outOfStep('unstamped', unstampedJudged.wrong, steps)
+  const gridJudged = judgeLive('live grid (master)', gridLog, steps, [])
+  outOfStep('live grid', gridJudged.wrong, steps)
+  for (const [label, judged] of [
+    ['unstamped live', unstampedJudged],
+    ['live grid', gridJudged]
+  ] as const) {
+    const early = earlyFrames(steps, judged.wrong).length
+    check(
+      early === 0,
+      `${label}: no frame shows a later board than its marker (${early} early)`
+    )
+  }
+  // The checks so far do not depend on the page's rate: when one failed,
+  // the row fails on it rather than blocking.
+  blockIfStarved(
+    failed(),
+    starvedLog('page (unstamped player)', singleLog),
+    starvedLog('page (live grid)', gridLog)
+  )
   check(
     unstampedJudged.checked > 500 && unstampedJudged.wrong.length === 0,
     `unstamped live: in step to within ${Math.abs(latency)} ms latency and a ${segment} ms segment (${unstampedJudged.checked} frames, ${unstampedJudged.wrong.length} out)`
   )
-  const gridJudged = judgeLive('live grid (master)', gridLog, steps, [])
-  outOfStep('live grid', gridJudged.wrong, steps)
   check(
     gridJudged.checked > 500 && gridJudged.wrong.length === 0,
     `live grid: the one board follows the master tile (${gridJudged.checked} frames, ${gridJudged.wrong.length} out)`
@@ -778,10 +809,10 @@ async function noScoring(ctx: HarnessContext): Promise<void> {
   const gameH = games[1]
   const h1 = await camera(stack, gameH, 'E8 H one')
   const h2 = await camera(stack, gameH, 'E8 H two')
-  const shows = [
-    await broadcast(stack, h1, { duration: 40, size: '640x360' }),
-    await broadcast(stack, h2, { duration: 40, size: '640x360' })
-  ]
+  const shows = await broadcastTogether(stack, [
+    { into: h1, options: { duration: 40, size: '640x360' } },
+    { into: h2, options: { duration: 40, size: '640x360' } }
+  ])
   const codes = await Promise.all(shows.map(async show => await show.done()))
   expect(codes, 'both streams published').deep.equals([0, 0])
   for (const one of [h1, h2]) await endCamera(stack, one)

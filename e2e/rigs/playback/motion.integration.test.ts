@@ -152,7 +152,17 @@ describe('playback probe: motion', function () {
     assert.deepEqual(verdict, {
       startMs: null,
       freezes: [],
-      longestFreezeMs: 0
+      longestFreezeMs: 0,
+      // Four pictures after the release, none further apart than the rules allow.
+      coverage: {
+        shots: 4,
+        shotsMs: [0, 500, 1000, 1500],
+        tooFew: false,
+        gaps: [],
+        // None of them changed.
+        movedMs: [],
+        stillMs: [500, 1000, 1500]
+      }
     })
   })
 

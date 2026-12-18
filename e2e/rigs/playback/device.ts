@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Rect } from './motion'
+import { readoutEnd } from './readout'
 
 /** The slice of maestro-d's `MaestroDevice` the suite drives a phone with. */
 export interface DeviceDriver {
@@ -97,26 +98,90 @@ export function passwordField(root: HierarchyNode, label: Rect): Rect | null {
   return focused?.rect ?? null
 }
 
+/** Where the chips' row was: its centre and its height, in screen points. */
+export interface ChipRow {
+  rowY: number
+  rowH: number
+}
+
+/** The `Primary` chip's row, read before the row is swiped sideways. */
+export function chipRowOf(nodes: Found[]): ChipRow | null {
+  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
+  if (primary == null) return null
+  return { rowY: primary.rect.y + primary.rect.h / 2, rowH: primary.rect.h }
+}
+
 /**
  * An angle chip on the game page: the node with this exact text in the same
  * row as the `Primary` chip — never the navigation bar's `Home` — and the
  * largest of them, which is the control rather than its label.
+ *
+ * With `row` given, the row recorded before a sideways swipe is used instead
+ * of looking for `Primary`: the swipe can carry `Primary` off the screen,
+ * and Android's tree drops what is off the screen.
  */
-export function chipFor(nodes: Found[], label: string): Found | null {
-  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
-  if (primary == null) return null
-  const row = primary.rect.y + primary.rect.h / 2
+export function chipFor(
+  nodes: Found[],
+  label: string,
+  row?: ChipRow
+): Found | null {
+  const at = row ?? chipRowOf(nodes)
+  if (at == null) return null
   // A chip is a pill, wider than tall: the floating navigation's square Home
   // button can sit level with the chips, and is not one.
   const inRow = nodes.filter(
     node =>
       node.text === label &&
       node.rect.w > node.rect.h &&
-      Math.abs(node.rect.y + node.rect.h / 2 - row) <= primary.rect.h / 2
+      Math.abs(node.rect.y + node.rect.h / 2 - at.rowY) <= at.rowH / 2
   )
   return (
     inRow.sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0] ?? null
   )
+}
+
+/** The rig's rectangle for a tree node's bounds. */
+function rectOf(bounds: NonNullable<HierarchyNode['bounds']>): Rect {
+  return { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height }
+}
+
+/**
+ * The inline player's picture layer (`gameVideoZones`), where the tree has
+ * it: the app's tree on either phone does; Safari's need not.
+ */
+export function playerZones(root: HierarchyNode): Rect | null {
+  if (
+    root.id === 'gameVideoZones' &&
+    root.bounds != null &&
+    root.bounds.width > 0 &&
+    root.bounds.height > 0
+  ) {
+    return rectOf(root.bounds)
+  }
+  for (const child of root.children ?? []) {
+    const found = playerZones(child)
+    if (found != null) return found
+  }
+  return null
+}
+
+/**
+ * The inline player's picture. The node named "Watch full screen" is the
+ * player's corner button (`gameVideoOpen`), its top-right quarter, so the
+ * picture is never that node: it is the `gameVideoZones` layer in the raw
+ * tree, or, where the tree has no such layer (Safari) or there is no raw
+ * tree (Chrome's page), four times the button, leftwards and down. Null with
+ * neither.
+ */
+export function playerRect(
+  root: HierarchyNode | undefined,
+  button: Found | undefined
+): Rect | null {
+  const zones = root == null ? null : playerZones(root)
+  if (zones != null) return zones
+  if (button == null) return null
+  const b = button.rect
+  return { x: b.x - 3 * b.w, y: b.y, w: 4 * b.w, h: 4 * b.h }
 }
 
 /**
@@ -284,6 +349,48 @@ export function knobFraction(nodes: Found[], track: Rect): number | null {
 }
 
 /**
+ * The take's length, from the clock beside the scrub bar's right end, in
+ * seconds. A reason instead when there is no such clock or it reads 0 (the
+ * player has not loaded the length yet): never a stand-in 0, which would
+ * judge every scrub against the start.
+ */
+export function barTotal(
+  nodes: Found[],
+  track: Rect
+): { seconds: number } | { reason: string } {
+  const right = nodes.filter(
+    node =>
+      clockSeconds(node.text) != null &&
+      node.rect.x >= track.x + track.w - 1 &&
+      node.rect.y < track.y + track.h &&
+      node.rect.y + node.rect.h > track.y
+  )
+  if (right.length === 0)
+    return { reason: "no clock beside the scrub bar's right end" }
+  const seconds = clockSeconds(right[0].text)
+  if (seconds == null || seconds <= 0)
+    return { reason: `the scrub bar's length reads ${right[0].text}` }
+  return { seconds }
+}
+
+/**
+ * The take's length for judging a scrub: the scrub bar's own clock, else the
+ * player's readout when the bar shows none or 0:00 (Safari's bar can keep
+ * 0:00 in its tree while the take plays). A reason naming both when neither
+ * gives one: never a stand-in length.
+ */
+export function takeLength(
+  nodes: Found[],
+  track: Rect
+): { seconds: number; from: 'bar' | 'readout' } | { reason: string } {
+  const bar = barTotal(nodes, track)
+  if (!('reason' in bar)) return { seconds: bar.seconds, from: 'bar' }
+  const end = readoutEnd(nodes.map(node => node.text))
+  if (end != null) return { seconds: end, from: 'readout' }
+  return { reason: `${bar.reason}, and no player readout gives an end` }
+}
+
+/**
  * A finger dragged along a track from one fraction of it to another, held
  * long enough to be a drag rather than a flick. The track is in the screen's
  * points; the swipe is given as percentages of the screen, because maestro-d
@@ -300,8 +407,17 @@ export function dragAlong(
   const y = track.y + track.h / 2
   const x = (fraction: number): number =>
     track.x + track.w * Math.min(1, Math.max(0, fraction))
-  const percent = (value: number, of: number): string =>
-    `${((value / of) * 100).toFixed(2)}%`
+  // Mason refuses a point off the screen; a track beyond the screen means
+  // the screen's size is stale (Safari's full screen turns the phone's
+  // page to landscape), so it is refused here with both sizes named.
+  const percent = (value: number, of: number): string => {
+    const share = (value / of) * 100
+    if (!(of > 0) || share < 0 || share > 100)
+      throw new Error(
+        `drag point ${Math.round(value)} is off a screen ${screen.width}x${screen.height} (track ${JSON.stringify(track)})`
+      )
+    return `${share.toFixed(2)}%`
+  }
   return {
     start: `${percent(x(from), screen.width)},${percent(y, screen.height)}`,
     end: `${percent(x(to), screen.width)},${percent(y, screen.height)}`,
@@ -319,9 +435,41 @@ export function pngHeight(png: Uint8Array): number {
 export function findWebView(
   node: HierarchyNode
 ): HierarchyNode['bounds'] | null {
-  if (node.type === 'WebView' && node.bounds != null) return node.bounds
+  // Chrome 158 names its page's view by its label, on a FrameLayout.
+  if (
+    (node.type === 'WebView' || node.text === 'Web View') &&
+    node.bounds != null
+  )
+    return node.bounds
   for (const child of node.children ?? []) {
     const found = findWebView(child)
+    if (found != null) return found
+  }
+  return null
+}
+
+/**
+ * Where Chrome's page ends on an Android phone, from the system tree: the
+ * bottom of its web view, or the top of Chrome's bottom toolbar when that
+ * toolbar is drawn over the web view (Chrome 158 on a Pixel 10). Null when
+ * the tree has no web view.
+ */
+export function chromePageBottom(root: HierarchyNode): number | null {
+  const web = findWebView(root)
+  if (web == null) return null
+  const bottom = web.y + web.height
+  const bar = findById(root, /^com\.android\.chrome:id\/bottom_container_slot$/)
+  return bar != null && bar.y > web.y && bar.y < bottom ? bar.y : bottom
+}
+
+function findById(
+  node: HierarchyNode,
+  id: RegExp
+): HierarchyNode['bounds'] | null {
+  if (id.test(node.id ?? '') && node.bounds != null && node.bounds.height > 0)
+    return node.bounds
+  for (const child of node.children ?? []) {
+    const found = findById(child, id)
     if (found != null) return found
   }
   return null

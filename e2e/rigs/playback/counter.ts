@@ -88,21 +88,19 @@ export function parseCounter(text: string): number | null {
 }
 
 /**
- * Judges a play window from its counter readings: the frame number must keep
- * moving, and move at real speed.
- *
- * A repeat — two readable samples in a row showing the same frame — is a
- * picture that stood still for at least the time between them. The rate is
- * measured from the first readable sample to the last, so the screenshot's
- * own jitter of a frame or two averages out over the window.
- */
-/**
  * Readings that are plainly misread: where the readings either side agree
  * with each other — the frame number between them moving at about real speed
- * — one more than `toleranceFrames` off the line between them is a digit the
- * OCR got wrong (0003872 read as 0003372), not the picture jumping back. The
- * first and last readings, with a neighbour on one side only, are held to the
- * line through the two next to them.
+ * — one that breaks that run is a digit the OCR got wrong (0003872 read as
+ * 0003372, 0006683 as 0006633), not the picture jumping back. It breaks the
+ * run when it lies more than `toleranceFrames` off the line between them, or
+ * out of order with them (where the intervals either side are alike,
+ * `MAX_INTERVAL_RATIO`): behind the reading before it or past the one after.
+ * A real jump back is sustained, so the readings after it carry on from
+ * where it landed, and the two either side no longer agree on real speed:
+ * it is kept, and counted as going backwards. The first and last readings,
+ * with a neighbour on one side only, are held to the line through the two
+ * next to them, no further out than those two are apart: a line drawn
+ * through readings seconds apart says little about one seconds beyond.
  */
 export function withoutMisreads(
   readings: Array<{ atMs: number; frame: number }>,
@@ -120,12 +118,168 @@ export function withoutMisreads(
     const rate =
       (after.frame - before.frame) / (((after.atMs - before.atMs) / 1000) * fps)
     if (rate < 0.5 || rate > 1.5) return true
+    const between = before.atMs < reading.atMs && reading.atMs < after.atMs
+    if (!between) {
+      const nearest = Math.min(
+        Math.abs(reading.atMs - before.atMs),
+        Math.abs(reading.atMs - after.atMs)
+      )
+      if (nearest > Math.abs(after.atMs - before.atMs)) return true
+    }
     const expected =
       before.frame +
       ((after.frame - before.frame) * (reading.atMs - before.atMs)) /
         (after.atMs - before.atMs)
-    return Math.abs(reading.frame - expected) <= toleranceFrames
+    if (Math.abs(reading.frame - expected) > toleranceFrames) return false
+    if (!between) return true
+    // Out of order is a misread only where the intervals either side are
+    // alike: across a short one then a long one, the two neighbours still
+    // agree on real speed after a real step back (1000, then 964 0.4 s on,
+    // then 1144 3 s after that), and the step back is kept.
+    const shorter = Math.min(
+      reading.atMs - before.atMs,
+      after.atMs - reading.atMs
+    )
+    const longer = Math.max(
+      reading.atMs - before.atMs,
+      after.atMs - reading.atMs
+    )
+    if (shorter * MAX_INTERVAL_RATIO < longer) return true
+    return reading.frame >= before.frame && reading.frame <= after.frame
   })
+}
+
+/**
+ * How unlike the intervals either side of a reading may be for its order
+ * against its neighbours to say it is misread (`withoutMisreads`).
+ */
+export const MAX_INTERVAL_RATIO = 2
+
+/**
+ * The readings with every misread (`withoutMisreads`) turned unread, the
+ * rest as they were, one for each picture: what the start, the freeze check
+ * and the counter's judge all go by, so that none of them takes a misread
+ * digit for a jump the others threw out.
+ */
+export function cleanReadings(
+  readings: readonly CounterReading[],
+  fps: number = PATTERN_FPS
+): CounterReading[] {
+  const kept = new Set(
+    withoutMisreads(
+      readings.filter(
+        (reading): reading is { atMs: number; frame: number } =>
+          reading.frame != null
+      ),
+      fps
+    )
+  )
+  return readings.map(reading =>
+    reading.frame == null ||
+    kept.has(reading as { atMs: number; frame: number })
+      ? reading
+      : { atMs: reading.atMs, frame: null }
+  )
+}
+
+/**
+ * Which angle's name the pictures showed first that is `want`: the time of
+ * the first read that names it, or null when none did. On a filmed angle
+ * switch, the old angle plays on until the new one arrives; a picture still
+ * showing the old name is not the new angle starting.
+ */
+export function firstShowing(
+  seen: ReadonlyArray<{ atMs: number; angle: string | null }>,
+  want: string
+): number | null {
+  return seen.find(one => one.angle === want)?.atMs ?? null
+}
+
+/**
+ * How long before the take's last frame the player is let stop: the app
+ * stops a quarter second short of its end (`END_SLACK_SEC`, `isFinished` in
+ * `src/app/player/multiCam/align.ts`), and a picture is read a little after
+ * it is shown.
+ */
+export const TAKE_END_SLACK_MS = 250
+
+/**
+ * When a play that began at `startAtMs` reaches the take's end, whose last
+ * frame is `lastFrame`: from the first reading at or after the start, at
+ * real speed, less `TAKE_END_SLACK_MS`. Null when no reading after the start
+ * was read.
+ */
+export function takeEndAt(
+  readings: readonly CounterReading[],
+  startAtMs: number,
+  lastFrame: number,
+  fps: number = PATTERN_FPS
+): number | null {
+  const landed = readings.find(
+    reading => reading.atMs >= startAtMs && reading.frame != null
+  )
+  if (landed?.frame == null) return null
+  return (
+    landed.atMs + ((lastFrame - landed.frame) / fps) * 1000 - TAKE_END_SLACK_MS
+  )
+}
+
+/**
+ * Whether a play reaches the take's end (`takeEndAt`) at `endAtMs` while
+ * its pictures are still being judged: a reading comes after it. Those
+ * pictures show the player stopped on the last frame, as it should be,
+ * which only `stoppedAtEnd` judges; the play is judged to the end alone.
+ * The end can fall past the play window and still inside the step, whose
+ * pictures run to the start budget's end plus the window.
+ */
+export function endsWithinReadings(
+  readings: readonly CounterReading[],
+  endAtMs: number | null
+): endAtMs is number {
+  return endAtMs != null && readings.some(reading => reading.atMs > endAtMs)
+}
+
+/**
+ * The counter's rules for a play that reached the take's end at `endAtMs`,
+ * judged from `fromMs` to there alone: it asks no more readable samples
+ * than pictures were taken in that stretch (`readings`, one a picture). An
+ * end a few seconds after the start leaves room for two or three pictures
+ * at a phone's cadence, which is no fault of the app.
+ */
+export function takeEndRules(
+  readings: readonly CounterReading[],
+  fromMs: number,
+  endAtMs: number,
+  rules: CounterRules = COUNTER_RULES
+): CounterRules {
+  const taken = readings.filter(
+    reading => reading.atMs >= fromMs && reading.atMs <= endAtMs
+  ).length
+  return { ...rules, minReadable: Math.min(rules.minReadable, taken) }
+}
+
+/**
+ * Whether a player that reached the take's end at `endAtMs` stopped there:
+ * every reading a second or more after it shows the last frame, give or
+ * take a second's frames. One that shows elsewhere — looped to the start,
+ * or stopped short — says why not; null when it stopped, or nothing was
+ * read after the end.
+ */
+export function stoppedAtEnd(
+  readings: readonly CounterReading[],
+  endAtMs: number,
+  lastFrame: number,
+  fps: number = PATTERN_FPS
+): string | null {
+  const wrong = readings.find(
+    reading =>
+      reading.atMs >= endAtMs + 1000 &&
+      reading.frame != null &&
+      Math.abs(reading.frame - lastFrame) > fps
+  )
+  return wrong == null
+    ? null
+    : `did not stop at the take's end (frame ${lastFrame}): showed frame ${String(wrong.frame)} ${Math.round(wrong.atMs - endAtMs)} ms after it`
 }
 
 /**
@@ -155,17 +309,37 @@ export function steadyFrom(
   return 0
 }
 
+/**
+ * Judges a play window from its counter readings: the frame number must keep
+ * moving, and move at real speed.
+ *
+ * A repeat — two readable samples in a row showing the same frame — is a
+ * picture that stood still for at least the time between them. The rate is
+ * measured from the first readable sample to the last, so the screenshot's
+ * own jitter of a frame or two averages out over the window.
+ *
+ * `options.cleaned`: the readings went through `cleanReadings` already, as
+ * the start and freeze checks took them; they are judged as they are, not
+ * cleaned again. `options.rateUntilMs`: the rate is measured only up to
+ * then, the play window's end, while the repeats, the steps
+ * back and the readable count take every reading given: a screenshot that
+ * took seconds to come back after the window says nothing of the play's
+ * speed, but a frame standing still there is still a freeze. The rate's
+ * steady start (`steadyFrom`) is looked for among the window's readings
+ * alone; with no run there, the window is timed from its first reading.
+ */
 export function judgeCounter(
   readings: CounterReading[],
   rules: CounterRules = COUNTER_RULES,
-  fps: number = PATTERN_FPS
+  fps: number = PATTERN_FPS,
+  options: { cleaned?: boolean; rateUntilMs?: number } = {}
 ): CounterVerdict {
-  const read = withoutMisreads(
-    readings.filter(
-      (reading): reading is { atMs: number; frame: number } =>
-        reading.frame != null
-    )
+  const cleaned = options.cleaned === true
+  const numbered = readings.filter(
+    (reading): reading is { atMs: number; frame: number } =>
+      reading.frame != null
   )
+  const read = cleaned ? numbered : withoutMisreads(numbered, fps)
   const readable = read.slice(steadyFrom(read))
   const repeats: CounterVerdict['repeats'] = []
   let backwards = 0
@@ -183,10 +357,17 @@ export function judgeCounter(
       backwards++
     }
   }
-  const first = readable[0]
-  const last = readable[readable.length - 1]
+  // The rate is timed from where steady play begins among the window's own
+  // readings: a run that only finishes after the window says nothing of
+  // the play in it, and a crawl through the window is timed whole.
+  const windowed = read.filter(
+    reading => reading.atMs <= (options.rateUntilMs ?? Infinity)
+  )
+  const timed = windowed.slice(steadyFrom(windowed))
+  const first = timed[0]
+  const last = timed[timed.length - 1]
   const rate =
-    readable.length >= 2 && last.atMs > first.atMs
+    timed.length >= 2 && last.atMs > first.atMs
       ? (last.frame - first.frame) / (((last.atMs - first.atMs) / 1000) * fps)
       : null
   const reasons: string[] = []

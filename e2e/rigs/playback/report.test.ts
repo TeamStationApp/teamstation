@@ -52,4 +52,54 @@ describe('playback probe: report', function () {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("escapes a backslash and a pipe in a step's reasons, so the cell keeps its column", function () {
+    const text = markdownOf({
+      target: 'android-app',
+      content: 'tp+',
+      command: 'npm run e2e',
+      startedAt: '2026-10-27T05:00:00Z',
+      finishedAt: '2026-10-27T05:10:00Z',
+      steps: [
+        {
+          step: 'Watch',
+          pass: false,
+          startMs: null,
+          reasons: ['read C:\\ then a | b'],
+          notes: ['ends in \\']
+        }
+      ]
+    })
+    const row = text.split('\n').find(line => line.startsWith('| Watch |'))
+    assert.equal(
+      row,
+      '| Watch | **FAIL** | — | read C:\\\\ then a \\| b; note: ends in \\\\ |'
+    )
+  })
+
+  it('shows a step the screenshots could not measure as not measured, not passed', function () {
+    const text = markdownOf({
+      target: 'android-app',
+      content: 'tp+',
+      command: 'npm run e2e',
+      startedAt: 'a',
+      finishedAt: 'b',
+      steps: [
+        { step: 'Watch', pass: true, startMs: 1200, reasons: [], notes: [] },
+        {
+          step: 'scrub 1',
+          pass: false,
+          startMs: null,
+          reasons: [],
+          notes: [],
+          unmeasured: ['Home not measured: screenshots took 6.8 s']
+        }
+      ]
+    })
+    assert.match(text, /1 of 2 steps passed, 1 not measured\./)
+    assert.match(
+      text,
+      /\| scrub 1 \| not measured \| — \| Home not measured: screenshots took 6\.8 s \|/
+    )
+  })
 })

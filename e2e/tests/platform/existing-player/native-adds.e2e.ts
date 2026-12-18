@@ -67,6 +67,14 @@ async function golden(
 const SENT_AT = /[A-Z][a-z]{2} \d{1,2}, \d{4}(,| at) \d{1,2}:\d{2}.?[AP]M/
 const REJECT_UNTIL = /You can reject this until .+/
 
+/** `options` with each notice card on the screen masked whole, by its id. */
+function withNoticeMasked(options: GoldenOptions): GoldenOptions {
+  return {
+    ...options,
+    mask: [...(options.mask ?? []), { id: 'notification-row-.*' }]
+  }
+}
+
 /** The Falcons' roster as their coach reads it through the API. */
 async function falconsRoster(
   ctx: HarnessContext,
@@ -370,8 +378,14 @@ export default defineHarness({
           { text: `.*${teamName(world, 'falcons')}.*` },
           { text: 'You can reject this until .*' }
         ],
-        // Its time stamp and the until line follow the run's clock.
-        golden: await golden(m, world, [SENT_AT, REJECT_UNTIL])
+        // Its time stamp and the until line follow the run's clock, and
+        // the until line's length with it: on an iPhone it wraps at some
+        // hours and not others, which moves the buttons and the card's
+        // edge, so the whole notice card is masked; the expect above reads
+        // what it says.
+        golden: withNoticeMasked(
+          await golden(m, world, [SENT_AT, REJECT_UNTIL])
+        )
       })
       await tap(m, 'Reject .*')
       await settle(m, 3000)
