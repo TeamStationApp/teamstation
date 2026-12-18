@@ -4,8 +4,11 @@ import { describe, it } from 'mocha'
 import {
   atTop,
   expectedPaneBottom,
+  expectFrame,
   type GlassFrame,
+  glassFrameOf,
   grownOf,
+  type Node,
   phoneToTop,
   pinAtOf,
   readHierarchy
@@ -37,6 +40,49 @@ describe('glassGrowth', () => {
     expect(expectedPaneBottom(at(120), pinAt)).equals(120)
     expect(expectedPaneBottom(at(100), pinAt)).equals(140)
     expect(grownOf({ ...at(100), paneBottom: 140 })).equals(1)
+  })
+
+  it('reads a band whose pane XCUITest left out, hidden, as not grown', () => {
+    const page = (
+      bandY: number,
+      pane?: { y: number; height: number }
+    ): Node => ({
+      children: [
+        { id: 'app-header', bounds: { x: 0, y: 0, width: 393, height: 100 } },
+        {
+          id: 'pill-band',
+          bounds: { x: 0, y: bandY, width: 393, height: 40 },
+          children:
+            pane == null
+              ? []
+              : [
+                  {
+                    id: 'pill-band-glass',
+                    bounds: { x: 0, ...pane, width: 393 }
+                  }
+                ]
+        }
+      ]
+    })
+    const rest = glassFrameOf(page(200), 852)!
+    expect(rest).deep.equals({
+      headerBottom: 100,
+      paneTop: 0,
+      paneBottom: 100,
+      bandTop: 200,
+      bandBottom: 240
+    })
+    expect(grownOf(rest)).equals(0)
+    expectFrame(rest, pinAtOf(rest), 'at rest')
+    // A band whose pane should have grown, with none drawn, still fails.
+    expect(() => {
+      expectFrame(glassFrameOf(page(100), 852)!, 100, 'pinned')
+    }).throws(/follows the scroll/)
+    // A pane that is drawn is read as it is.
+    const grown = glassFrameOf(page(100, { y: 0, height: 140 }), 852)!
+    expect(grownOf(grown)).equals(1)
+    // No band on screen is still none.
+    expect(glassFrameOf(page(900), 852)).equals(undefined)
   })
 
   it('reads the hierarchy again when a read fails, up to its limit', async () => {

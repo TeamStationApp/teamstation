@@ -109,7 +109,11 @@ export interface Node {
 /**
  * The frame in a phone's hierarchy: the header (`app-header`), and the
  * band on screen (`GLASS_IDS[kind]`) with its pane, the one inside the band
- * the screen shows.
+ * the screen shows. Until the header hands its glass over, the pane is
+ * hidden by its opacity, and XCUITest leaves a view drawn at alpha 0 out of
+ * the hierarchy: a band without its pane reads as not grown, a pane from
+ * the top of the screen to the header's lower edge, so a band whose pane
+ * should have grown still fails `expectFrame`.
  */
 export function glassFrameOf(
   root: Node,
@@ -139,10 +143,16 @@ export function glassFrameOf(
       }
     }
     collect(band)
-    const pane = inside.find(node => node.id === ids.pane)?.bounds
-    if (pane == null || band.bounds == null) continue
+    if (band.bounds == null) continue
+    const headerBottom = header.y + header.height
+    const pane = inside.find(node => node.id === ids.pane)?.bounds ?? {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: headerBottom
+    }
     return {
-      headerBottom: header.y + header.height,
+      headerBottom,
       paneTop: pane.y,
       paneBottom: pane.y + pane.height,
       bandTop: band.bounds.y,
