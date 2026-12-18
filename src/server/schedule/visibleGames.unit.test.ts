@@ -29,7 +29,9 @@ describe('schedule readers hide games removed by the scheduler', () => {
         if (q.sql.includes('from "users"'))
           return [{ disabled_at: null, merged_into: null }]
         if (
-          q.sql.startsWith('select "id", "league_id", "name"') &&
+          q.sql.startsWith(
+            'select "divisions"."id", "divisions"."league_id", "divisions"."name"'
+          ) &&
           q.sql.includes('from "divisions"')
         )
           return [
@@ -38,7 +40,10 @@ describe('schedule readers hide games removed by the scheduler', () => {
               league_id: null,
               name: 'Spring',
               year: 2027,
-              logo_path: null
+              logo_path: null,
+              endsOn: null,
+              seasonId: null,
+              seasonName: null
             }
           ]
         if (

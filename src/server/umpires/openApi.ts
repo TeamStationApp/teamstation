@@ -458,20 +458,22 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
     'Each of `divisions` is `{ id, name, logoUrl, leagueId, leaguePictureUrl, ' +
     'requirement, priority }`. `leaguePictureUrl` is the league\u2019s signed picture, ' +
     'or null, which a division with no `logoUrl` is drawn with. `priority` is ' +
-    'the division\u2019s position in the league division order, 1 first, or null ' +
-    'for none; divisions run in that order, those with none after by start ' +
-    'date and name.'
+    'the division\u2019s position in the league division order, lower first, or ' +
+    'null for none; divisions run in that order, those with none after, by ' +
+    'name, then id. Each season\u2019s divisions run in the same order.'
   paths['/leagues/{leagueId}/umpire-division-priority'] = {
     put: {
       summary:
         'Save the league division order the umpire schedule’s divisionPriority sort follows',
       description:
-        'Writes the order whole, as an administrator: `divisionIds` are ' +
-        'current and upcoming divisions of the league, as ' +
+        'As an administrator: `divisionIds` are current and upcoming ' +
+        'divisions of the league, as ' +
         '`GET /leagues/{leagueId}/umpire-requirements` lists them, first to ' +
-        'last, and take positions 1…N. The league\u2019s other divisions lose ' +
-        'their position, and a division created later has none, so it sorts ' +
-        'last. Answers `divisions` as the requirements read does.',
+        'last. They take the positions they already held, plus new ones after ' +
+        'the league\u2019s last for those with none, in the order sent. Every ' +
+        'other division of the league keeps its position, an ended ' +
+        'season\u2019s included, and a division created later has none, so it ' +
+        'sorts last. Answers `divisions` as the requirements read does.',
       security: [{ bearer: [] }],
       parameters,
       requestBody: {
