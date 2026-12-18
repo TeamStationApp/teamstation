@@ -4,10 +4,10 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
   View
 } from 'react-native'
 import Animated, {
+  interpolateColor,
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
@@ -98,6 +98,19 @@ export function GlassTabs<Id extends string = string>(
   // Lifted while it travels or is held: larger, and on iOS clearer glass,
   // as the system's own glass controls do under a finger.
   const [lifted, setLifted] = React.useState(false)
+  /**
+   * How far the selected label has turned to its colour on clear glass: 1
+   * while the iOS pill is lifted, eased with the glass's own tint change.
+   */
+  const clear = useSharedValue(0)
+  const clearGlass = lifted && isGlassPill()
+  React.useEffect(() => {
+    clear.value = withTiming(clearGlass ? 1 : 0, {
+      ...CAPSULE_TIMING,
+      duration: CLEAR_MS,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [clearGlass])
   const settle = React.useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
   )
@@ -343,6 +356,7 @@ export function GlassTabs<Id extends string = string>(
                   tab={tab}
                   selected={isSelected}
                   follows={isSelected || tab.id === trail.leaving}
+                  reduced={reduced}
                   small={small}
                   label={
                     frames[tab.id] == null
@@ -355,7 +369,7 @@ export function GlassTabs<Id extends string = string>(
                             geometry.side
                         }
                   }
-                  pill={{ left, right, shown }}
+                  pill={{ left, right, shown, clear }}
                 />
               </View>
             </Pressable>
@@ -374,8 +388,14 @@ export function GlassTabs<Id extends string = string>(
  * far as the pill covers them, times the pill's own opacity: the new label
  * turns active as the pill's leading edge crosses it, however far the pill
  * travels, and the old one idle as the trailing edge leaves it; under Reduce
- * Motion both fade with the pill. Until the pill or the label is laid out,
- * the selected label is simply active. The active face is the label's text;
+ * Motion both fade with the pill. A label starts or stops following the pill
+ * over a short ease, so one the pill already covers when it is chosen (a
+ * second tap while the pill crosses it) or still covers when it is let go
+ * eases to its share rather than jumping to it. Until the pill or the label
+ * is laid out, the selected label is simply active. While the iOS pill is
+ * lifted to clear glass, the active face turns from the filled pill's label
+ * colour to the tab bar's on clear glass (`navTabActiveColor`), so it stays
+ * legible. The active face is the label's text;
  * on the web the idle face draws its text from an attribute, as the sizers
  * do, so a tab's text is still its label once.
  */
@@ -384,6 +404,7 @@ function GlassTabFaces(props: {
   selected: boolean
   /** The selected tab, or the one the pill is leaving. */
   follows: boolean
+  reduced: boolean
   small: boolean
   /** Where the label's box spans in the row, once laid out. */
   label: { from: number; to: number } | undefined
@@ -391,19 +412,32 @@ function GlassTabFaces(props: {
     left: SharedValue<number>
     right: SharedValue<number>
     shown: SharedValue<number>
+    clear: SharedValue<number>
   }
 }): React.ReactElement {
-  const { tab, selected, follows, small, label } = props
-  const { left, right, shown } = props.pill
-  const styles = getStyles(useTheme())
+  const { tab, selected, follows, reduced, small, label } = props
+  const { left, right, shown, clear } = props.pill
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const from = label?.from
   const to = label?.to
-  const deps = [selected, follows, from, to]
+  // How far this label follows the pill: eased in and out, never flipped.
+  const follow = useSharedValue(follows ? 1 : 0)
+  React.useEffect(() => {
+    const target = follows ? 1 : 0
+    if (follow.value === target) return
+    follow.value = withTiming(target, {
+      ...CAPSULE_TIMING,
+      duration: reduced ? FADE_MS / 2 : follows ? FOLLOW_IN_MS : FOLLOW_OUT_MS,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [follows, reduced])
+  const deps = [selected, from, to]
   const activeStyle = useAnimatedStyle(
     () => ({
       opacity: faceActive(
         selected,
-        follows,
+        follow.value,
         from,
         to,
         left.value,
@@ -419,7 +453,7 @@ function GlassTabFaces(props: {
         1 -
         faceActive(
           selected,
-          follows,
+          follow.value,
           from,
           to,
           left.value,
@@ -428,6 +462,17 @@ function GlassTabFaces(props: {
         )
     }),
     deps
+  )
+  const { pillActiveTextColor, navTabActiveColor } = theme
+  const activeColor = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(
+        clear.value,
+        [0, 1],
+        [pillActiveTextColor, navTabActiveColor]
+      )
+    }),
+    [pillActiveTextColor, navTabActiveColor]
   )
   return (
     <View style={styles.shown}>
@@ -455,15 +500,24 @@ function GlassTabFaces(props: {
         {tab.live === true && (
           <View testID="pill-live-dot" style={styles.liveDot} />
         )}
-        <Text
+        <Animated.Text
           selectable={false}
           numberOfLines={1}
-          style={[styles.label, small && styles.labelSmall, styles.labelActive]}
+          style={[
+            styles.label,
+            small && styles.labelSmall,
+            styles.labelActive,
+            activeColor
+          ]}
         >
           {tab.label}
-        </Text>
+        </Animated.Text>
         {tab.badge != null && (
-          <Text style={[styles.badge, styles.labelActive]}>{tab.badge}</Text>
+          <Animated.Text
+            style={[styles.badge, styles.labelActive, activeColor]}
+          >
+            {tab.badge}
+          </Animated.Text>
         )}
       </Animated.View>
     </View>
@@ -507,6 +561,18 @@ function isGlassPill(): boolean {
  */
 const GLASS_TINT_ALPHA = '8C'
 const GLASS_TINT_LIFTED = '33'
+/**
+ * The selected label's turn to its clear-glass colour and back: the glass's
+ * own tint change (`TSGlassView` animates it over 0.25s).
+ */
+const CLEAR_MS = 250
+
+/**
+ * A label starting to follow the pill, and stopping: the label cross-fade's
+ * 160ms in and 120ms out.
+ */
+const FOLLOW_IN_MS = 160
+const FOLLOW_OUT_MS = 120
 
 /** How far, and for how long, the pill lifts as it travels to a tab. */
 const LIFT_SCALE = 1.12
@@ -523,14 +589,15 @@ const LEAD_MS = CAPSULE_TIMING.duration
 const TRAIL_MS = 350
 
 /**
- * How far a label shows its active face: none unless it is selected or the
- * pill is leaving it; otherwise the share of its box the pill covers, times
- * the pill's opacity. A pill or label not yet laid out leaves the selected
- * label active.
+ * How far a label shows its active face: the share of its box the pill
+ * covers, times the pill's opacity, times how far the label follows the pill
+ * (`follow`: 1 for the selected tab and the one the pill is leaving, 0 for
+ * the rest, eased between). A pill or label not yet laid out leaves the
+ * selected label as active as it follows.
  */
 export function faceActive(
   selected: boolean,
-  follows: boolean,
+  follow: number,
   from: number | undefined,
   to: number | undefined,
   left: number,
@@ -538,8 +605,8 @@ export function faceActive(
   shown: number
 ): number {
   'worklet'
-  if (!follows) return 0
-  if (from == null || to == null || right <= left) return selected ? 1 : 0
+  if (follow <= 0) return 0
+  if (from == null || to == null || right <= left) return selected ? follow : 0
   const width = to - from
   const covered =
     width <= 0
@@ -550,7 +617,7 @@ export function faceActive(
           1,
           Math.max(0, (Math.min(right, to) - Math.max(left, from)) / width)
         )
-  return covered * shown
+  return covered * shown * follow
 }
 
 /** Under Reduce Motion: the pill's fade out and back in, in all. */

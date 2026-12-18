@@ -108,6 +108,16 @@ function face(label: string, which: 'active' | 'idle'): HTMLElement {
   )!
 }
 
+/** A colour the DOM wrote back, as `rgb(r, g, b)`, whatever its alpha. */
+function rgbOf(color: string): string {
+  const parts = /rgba?\(([^)]*)\)/.exec(color)
+  if (parts == null) return color
+  const [r, g, b] = parts[1]
+    .split(',')
+    .map(part => Math.round(parseFloat(part)))
+  return `rgb(${r}, ${g}, ${b})`
+}
+
 /** The opacity a face is drawn at right now. */
 function opacity(node: HTMLElement): number {
   const { opacity } = getComputedStyle(node)
@@ -549,6 +559,96 @@ describe('the glass tab strip', function () {
       press('onPressIn', 'All')
     })
     expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
+  })
+
+  it('turns the selected label to the tab bar’s clear-glass colour while the iOS pill is lifted, and back as it settles', async function () {
+    const activeColor = (label: string): string =>
+      rgbOf(
+        getComputedStyle(face(label, 'active').querySelector('div[dir]')!).color
+      )
+    const press = (key: 'onPressIn' | 'onPressOut', label: string): void => {
+      ;(propsWith(tab(label), key)[key] as () => void)()
+    }
+    // A filled pill never clears: its label keeps the filled pill's colour.
+    await render(<Harness />)
+    await layOut()
+    await act(async () => {
+      press('onPressIn', 'Past')
+    })
+    await settle(300)
+    expect(activeColor('Past')).equals(hexToRgb(tsBallpark.pillActiveTextColor))
+    await act(async () => {
+      root?.unmount()
+    })
+    onIos()
+    await render(<Harness />)
+    await layOut()
+    expect(activeColor('Past')).equals(hexToRgb(tsBallpark.pillActiveTextColor))
+    await act(async () => {
+      press('onPressIn', 'Past')
+    })
+    // It eases across with the glass's tint, not in one frame.
+    await settle(60)
+    const midway = activeColor('Past')
+    expect(midway).not.equals(hexToRgb(tsBallpark.pillActiveTextColor))
+    expect(midway).not.equals(hexToRgb(tsBallpark.navTabActiveColor))
+    await settle(300)
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}33`)
+    expect(activeColor('Past')).equals(hexToRgb(tsBallpark.navTabActiveColor))
+    await act(async () => {
+      press('onPressOut', 'Past')
+    })
+    await settle(500)
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
+    expect(activeColor('Past')).equals(hexToRgb(tsBallpark.pillActiveTextColor))
+    // Travelling, lifted: the arriving label is the clear-glass colour too.
+    await act(async () => {
+      tab('All').click()
+    })
+    await settle(300)
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}33`)
+    expect(activeColor('All')).equals(hexToRgb(tsBallpark.navTabActiveColor))
+    await settle(700)
+    expect(activeColor('All')).equals(hexToRgb(tsBallpark.pillActiveTextColor))
+  })
+
+  it('eases a label the pill already covers into its active face when a second tap retargets the pill onto it', async function () {
+    await render(<Harness />)
+    const xs = await layOut()
+    await act(async () => {
+      tab('All').click()
+    })
+    // The pill, on its way to All, is over Upcoming when Upcoming is tapped.
+    await settle(60)
+    const from = xs[1] + side
+    const to = xs[1] + WIDTHS[1] - side
+    const pillLeft = parseFloat(pill().style.left)
+    const pillRight = pillLeft + parseFloat(pill().style.width)
+    const covered =
+      (Math.min(pillRight, to) - Math.max(pillLeft, from)) / (to - from)
+    expect(covered, 'Upcoming covered at the second tap').greaterThan(0.3)
+    expect(opacity(face('Upcoming', 'active'))).equals(0)
+    const pastBefore = opacity(face('Past', 'active'))
+    await act(async () => {
+      tab('Upcoming').click()
+    })
+    const upcoming = [0]
+    const past = [pastBefore]
+    for (let i = 0; i < 20; i++) {
+      await settle(16)
+      upcoming.push(opacity(face('Upcoming', 'active')))
+      past.push(opacity(face('Past', 'active')))
+    }
+    // Neither label jumps: each frame moves a fraction of the way.
+    const steps = (values: number[]): number[] =>
+      values.slice(1).map((value, i) => Math.abs(value - values[i]))
+    expect(Math.max(...steps(upcoming)), 'Upcoming per frame').lessThan(0.4)
+    expect(Math.max(...steps(past)), 'Past per frame').lessThan(0.4)
+    expect(upcoming.some(value => value > 0 && value < covered)).equals(true)
+    await settle(700)
+    expect(opacity(face('Upcoming', 'active'))).equals(1)
+    expect(opacity(face('Past', 'active'))).equals(0)
+    expect(opacity(face('All', 'active'))).equals(0)
   })
 
   it('is interactive Liquid Glass tinted the strip’s green on iOS, and a filled green pill elsewhere', async function () {
