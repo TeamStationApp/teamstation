@@ -662,6 +662,12 @@ export interface MotionReport {
    * (`backwards`, `distort`) may be wrong.
    */
   settled: { before: boolean; after: boolean }
+  /**
+   * Whether anything sampled changed after the frame before the action. When
+   * false, the state change the label names was never sampled (it started
+   * after the page settled, or never), and no flags mean nothing.
+   */
+  changed: boolean
 }
 
 export class MotionError extends Error {
@@ -799,6 +805,7 @@ export async function checkMotion(
     frames: raw.frames.map(f => ({ ...f, t: f.t - at }))
   }
   const flags = analyzeMotion(samples, opts)
+  const changed = changedAfterFirst(samples)
   const gaps = samples.frames
     .slice(1)
     .map((f, i) => f.t - samples.frames[i].t)
@@ -814,7 +821,8 @@ export async function checkMotion(
     },
     flags,
     report: join(opts.dir, `${name}.json`),
-    settled
+    settled,
+    changed
   }
   if (flags.length > 0 && shots.length > 0 && page.browser !== undefined) {
     report.strip = join(opts.dir, `${name}-strip.png`)
@@ -832,6 +840,21 @@ export async function checkMotion(
   writeFileSync(report.report, JSON.stringify({ ...report, samples }) + '\n')
   if (opts.strict === true && flags.length > 0) throw new MotionError(report)
   return report
+}
+
+/** Whether any track's box differs from the first frame in a later one, or it came or went. */
+export function changedAfterFirst(s: MotionSamples): boolean {
+  for (const series of seriesOf(s).values()) {
+    const a = series[0]
+    for (const b of series.slice(1))
+      if (
+        a === undefined || b === undefined
+          ? a !== b
+          : a.some((n, i) => n !== b[i])
+      )
+        return true
+  }
+  return false
 }
 
 /** The screencast frames around each flag: the one before it, and the two after. */

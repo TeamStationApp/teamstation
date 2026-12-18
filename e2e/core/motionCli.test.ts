@@ -14,6 +14,7 @@ import {
   runJob,
   SETUP,
   summaryOf,
+  UNCHANGED,
   unsettled
 } from './motionCli'
 
@@ -21,14 +22,17 @@ const viewport = { width: 402, height: 874 }
 
 type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
 
-/** A browser whose pages answer each `stop()` with the next of `stops` (the last one repeats). */
+/**
+ * A browser whose pages answer each `stop()` with the next of `stops` (the
+ * last one repeats): by default `a` snaps (`moves`), or eases a few pixels.
+ */
 function fakeBrowser(
   moves: boolean,
   stops: Frames[] = [
     [
       { t: -10, boxes: { a: [0, 500, 10, 10, 1, 1] } },
-      { t: 10, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } },
-      { t: 30, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } }
+      { t: 10, boxes: { a: [0, moves ? 100 : 496, 10, 10, 1, 1] } },
+      { t: 30, boxes: { a: [0, moves ? 100 : 492, 10, 10, 1, 1] } }
     ]
   ]
 ): { browser: JobBrowser; log: string[] } {
@@ -134,6 +138,7 @@ describe('motionCli', () => {
         error: undefined,
         flags: 0,
         settled: { before: false, after: false },
+        changed: true,
         report: join(out, 'motion', 'spin-motion.json'),
         strip: undefined
       }
@@ -203,6 +208,39 @@ describe('motionCli', () => {
       line => lines.push(line)
     )
     expect(thrown[0].error).to.equal('plain')
+  })
+
+  it('reports a step whose action changed nothing as an error, not clean', async () => {
+    const still = { a: [0, 500, 10, 10, 1, 1] }
+    const { browser } = fakeBrowser(false, [
+      [
+        { t: -10, boxes: still },
+        { t: 10, boxes: still },
+        { t: 30, boxes: still }
+      ]
+    ])
+    const lines: string[] = []
+    const results = await runJob(
+      {
+        url: 'u',
+        quietMs: 0,
+        steps: [{ label: 'tap the disabled save', act: async () => undefined }]
+      },
+      browser,
+      mkdtempSync(join(tmpdir(), 'motion-job-')),
+      ['motion'],
+      line => lines.push(line)
+    )
+    expect(results[0].error).to.equal(UNCHANGED)
+    expect(results[0].report?.changed).to.equal(false)
+    expect(lines).to.deep.equal([
+      `ERR  motion  tap the disabled save: ${UNCHANGED}, 3 frames`
+    ])
+    expect(summaryOf(results)[0]).to.include({
+      error: UNCHANGED,
+      changed: false
+    })
+    expect(exitCode(results)).to.equal(2)
   })
 
   it('calls a one-frame exit an exit snap when an earlier step entered with frames', async () => {
