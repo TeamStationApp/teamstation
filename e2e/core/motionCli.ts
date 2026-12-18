@@ -10,9 +10,10 @@ import { checkMotion, type MotionReport } from './motion'
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
  * [--out <dir>] [--mode motion|reduced|both]`. A job file default-exports a
  * `MotionJob`. Each step runs once with motion on and once with
- * `prefers-reduced-motion: reduce`, each mode in a page of its own. Prints
- * one line per step and a summary; exit 1 when anything is flagged, 2 when a
- * step could not run or nothing changed after its action.
+ * `prefers-reduced-motion: reduce`, each mode in a page of its own, in a
+ * browser context of its own. Prints one line per step and a summary; exit 1
+ * when anything is flagged, 2 when a step could not run or nothing changed
+ * after its action.
  */
 
 export interface MotionStep {
@@ -44,8 +45,14 @@ export interface MotionJob {
 /** The puppeteer page a job drives, with all of puppeteer's methods. */
 export type JobPage = Page
 
-export interface JobBrowser {
+/** A browser context: its own cookies and storage. */
+export interface JobContext {
   newPage: () => Promise<JobPage>
+  close: () => Promise<unknown>
+}
+
+export interface JobBrowser {
+  createBrowserContext: () => Promise<JobContext>
   close: () => Promise<unknown>
 }
 
@@ -59,14 +66,19 @@ export interface JobResult {
 /** The label of a mode's result when its page could not be opened or set up. */
 export const SETUP = 'open and set up the page'
 
-/** A page for one mode, at the job's url and set up; closed again when that fails. */
+/**
+ * A page for one mode, at the job's url and set up, in a fresh browser
+ * context, so what one mode's steps stored (cookies, `localStorage`) never
+ * reaches the other's; the context is closed again when that fails.
+ */
 async function openPage(
   job: MotionJob,
   browser: JobBrowser,
   mode: 'motion' | 'reduced'
-): Promise<JobPage> {
-  const page = await browser.newPage()
+): Promise<{ page: JobPage; context: JobContext }> {
+  const context = await browser.createBrowserContext()
   try {
+    const page = await context.newPage()
     await page.setViewport(job.viewport ?? { width: 402, height: 874 })
     await page.emulateMediaFeatures([
       {
@@ -76,9 +88,9 @@ async function openPage(
     ])
     await page.goto(job.url, { waitUntil: 'networkidle2' })
     await job.setup?.(page)
-    return page
+    return { page, context }
   } catch (error) {
-    await page.close().catch(() => undefined)
+    await context.close().catch(() => undefined)
     throw error
   }
 }
@@ -106,11 +118,14 @@ export async function runJob(
   }
   for (const mode of modes) {
     // A page that cannot be opened fails this mode's steps; the other mode still runs.
-    const page = await openPage(job, browser, mode).catch((error: unknown) => {
-      failed(mode, SETUP, error)
-      return undefined
-    })
-    if (page === undefined) continue
+    const opened = await openPage(job, browser, mode).catch(
+      (error: unknown) => {
+        failed(mode, SETUP, error)
+        return undefined
+      }
+    )
+    if (opened === undefined) continue
+    const { page, context } = opened
     // What entered with frames in one step, for a one-frame exit in a later one (exit-snap).
     const entered = new Set<string>()
     try {
@@ -147,7 +162,7 @@ export async function runJob(
         }
       }
     } finally {
-      await page.close().catch(() => undefined)
+      await context.close().catch(() => undefined)
     }
   }
   return results
