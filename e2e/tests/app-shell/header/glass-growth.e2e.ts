@@ -7,13 +7,15 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  carriedIn,
   expectFrame,
   GLASS_IDS,
   type GlassFrame,
   type GlassKind,
   grownOf,
   pinAtOf,
-  pinned
+  pinned,
+  SLACK
 } from '../../../rigs/app/glassGrowth'
 import { prove } from '../../../rigs/app/keyboardDock'
 import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
@@ -310,12 +312,19 @@ async function handbackSamples(
 }
 
 /**
- * One web frame's header: bare with no line while the pane has grown, its
- * own glass and line otherwise, and exactly one line either way.
+ * One web frame's header: bare with no line while the band carries the
+ * glass (from a band-height before the pane grows), its own glass and line
+ * otherwise, and exactly one line either way. Within a unit of where the
+ * band takes it, either.
  */
-function expectHandover(frame: WebFrame, what: string): void {
+function expectHandover(frame: WebFrame, what: string, pinAt: number): void {
   const grown = frame.paneBottom > frame.headerBottom + 0.5
-  if (grown) {
+  const carried = carriedIn(frame, pinAt)
+  const near =
+    !carried &&
+    carriedIn({ ...frame, bandTop: frame.bandTop - 2 * SLACK }, pinAt)
+  if (near) return
+  if (grown || carried) {
     expect(frame.paneGlass, `${what}: the pane holds the glass`).equals(true)
     expect(frame.headerFilter, `${what}: the header draws no glass`).equals(
       'none'
@@ -352,7 +361,7 @@ async function stepThrough(
     await scrollTo(session, y, kind)
     const frame = (await webFrame(session.page, kind))!
     expectFrame(frame, pinAt, `scroll ${y}`)
-    expectHandover(frame, `scroll ${y}`)
+    expectHandover(frame, `scroll ${y}`, pinAt)
     frames++
     return frame
   }
@@ -473,7 +482,7 @@ export default defineHarness({
       await scrollTo(session, pinAt + 40)
       const pinnedFrame = (await webFrame(page))!
       expect(pinned(pinnedFrame), 'the team’s pills pinned').equals(true)
-      expectHandover(pinnedFrame, 'pinned on the team')
+      expectHandover(pinnedFrame, 'pinned on the team', pinAt)
       expect(pinnedFrame.paneGlass).equals(true)
       // A player pushed over the pinned band: the header is the normal one.
       await m.tapOn({ text: `${PLAYER_NAME}.*` })
@@ -512,7 +521,7 @@ export default defineHarness({
           ? frame
           : undefined
       })
-      expectHandover(back, 'back on the pinned team')
+      expectHandover(back, 'back on the pinned team', pinAt)
       expect(back.headerFilter).equals('none')
       const faded = await handbackSamples(page)
       expect(

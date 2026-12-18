@@ -125,6 +125,10 @@ export function spacerFor(
  * nearer than that); scrolling back shrinks it the same way. It follows the
  * page exactly, so a slow scroll is a slow grow and a held one holds it, as
  * the card's name does going into the header.
+ *
+ * Further out than `GLASS_HOLD` travels the pane is never shown
+ * (`glassCarried`), so `reach` stops there: the pane holds still, and the
+ * scroll down to it moves nothing that would be laid out again.
  */
 export function glassGrowth(
   state: HeadState,
@@ -132,14 +136,58 @@ export function glassGrowth(
   bandHeight: number
 ): { reach: number; progress: number } {
   'worklet'
-  const reach = Math.max(0, pinAt - Math.min(state.y, state.collapse))
+  const far = Math.max(0, pinAt - Math.min(state.y, state.collapse))
   // A band that starts nearer the header than its own height grows over the
   // travel it has, so the glass is the header's alone at rest.
   const travel = Math.min(bandHeight, pinAt)
-  const progress =
-    travel <= 0 ? 0 : Math.min(1, Math.max(0, 1 - reach / travel))
-  return { reach, progress }
+  const progress = travel <= 0 ? 0 : Math.min(1, Math.max(0, 1 - far / travel))
+  return { reach: Math.min(far, GLASS_HOLD * Math.max(0, travel)), progress }
 }
+
+/**
+ * Whether the band carries the header's glass: from `GLASS_LEAD` travels
+ * before its pane starts to grow, where the pane, the header's height, lies
+ * exactly over the header and the two swap unseen. The phone hears it on the
+ * JavaScript thread some frames after the scroll; starting this far out, the
+ * swap has landed before the pane has grown at all, up to a band-height of
+ * scroll in those frames.
+ */
+export function glassCarried(
+  state: HeadState,
+  pinAt: number,
+  bandHeight: number
+): boolean {
+  'worklet'
+  const far = Math.max(0, pinAt - Math.min(state.y, state.collapse))
+  const travel = Math.min(bandHeight, pinAt)
+  return travel > 0 && far < GLASS_LEAD * travel
+}
+
+/**
+ * Where the band's own opaque page starts below its top while its pane
+ * carries the glass: at the pane's lower edge, so the part of the band the
+ * pane has not reached yet still hides what lies under it (rows a held band
+ * is drawn over).
+ */
+export function glassFloor(
+  growth: { reach: number; progress: number },
+  bandHeight: number
+): number {
+  'worklet'
+  return Math.min(
+    bandHeight,
+    Math.max(0, growth.progress * bandHeight - growth.reach)
+  )
+}
+
+/**
+ * How many travels out the band takes the glass (`glassCarried`), and how
+ * many out its pane is still placed (`glassGrowth`): a travel more, so a
+ * pane the JavaScript thread has not yet heard is no longer carried is still
+ * over the header.
+ */
+const GLASS_LEAD = 2
+const GLASS_HOLD = 3
 
 /** Whether the head is where a plain scroll from the top would put it. */
 export function inStep(state: HeadState): boolean {
@@ -191,7 +239,8 @@ export interface PinnedHead {
   /**
    * `glassKey`: the band's key in `pinnedGlass`, where the head reports
    * whether its glass has started to grow (and its scene is the stack's
-   * top). `glassRef` and `glassStyle` are for the pane of glass it grows
+   * top, which the band tells it through `setTop`). `glassRef` and
+   * `glassStyle` are for the pane of glass it grows
    * (`glassGrowth`): the browser writes to the node, the phone animates the
    * style.
    */
@@ -200,6 +249,14 @@ export interface PinnedHead {
     glassKey: object
     glassRef?: React.Ref<React.ComponentRef<typeof View>>
     glassStyle?: BandStyle
+    /** The band's page below the pane (`glassFloor`): a ref or a style. */
+    floorRef?: React.Ref<React.ComponentRef<typeof View>>
+    floorStyle?: BandStyle
+    /**
+     * Called by the band with whether its scene is the stack's top
+     * (`useSceneTop`), as it mounts and whenever that changes.
+     */
+    setTop: (top: boolean) => void
   }
   /**
    * The selected tab's content, and on the schedule its next game and the

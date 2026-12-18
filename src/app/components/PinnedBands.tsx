@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useLayoutEffect } from 'react'
 import { type LayoutChangeEvent, useWindowDimensions, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -9,6 +9,7 @@ import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
 import { isHandback, usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
+import { useSceneTop } from './sceneTop'
 import {
   useActiveLayout,
   useActiveRef,
@@ -90,6 +91,13 @@ export function PillBand(props: {
   const glassy = active && reported
   const fade = isHandback()
   const kept = useKept(glassy)
+  // Whether this scene is the stack's top, read here rather than in the
+  // screen's head, so a push re-renders the band alone.
+  const top = useSceneTop()
+  const { setTop } = part
+  useLayoutEffect(() => {
+    setTop(top)
+  }, [setTop, top])
   // The band is only as wide as the column, which a wide window centres;
   // the pane reaches a window's width past it either way, and the scene's
   // scroller clips it to the scene, so the glass spans the whole header
@@ -113,6 +121,17 @@ export function PillBand(props: {
         testID="pill-band-backdrop"
         pointerEvents="none"
         style={[styles.glassFill, styles.page, handbackStyle(!glassy, fade)]}
+      />
+      {/*
+        The band's page below the pane, wherever the pane has not reached
+        yet: a band a tab held is drawn over rows, which would otherwise
+        show sharp behind the pills there. The head places its top.
+      */}
+      <Animated.View
+        ref={useActiveRef(part.floorRef)}
+        testID="pill-band-floor"
+        pointerEvents="none"
+        style={[styles.glassFill, styles.page, part.floorStyle]}
       />
       {/*
         Placed and sized from the scroll by the head, every frame; the glass

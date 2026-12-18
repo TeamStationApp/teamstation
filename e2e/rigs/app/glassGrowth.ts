@@ -8,7 +8,8 @@ import { PNG } from 'pngjs'
  * header's lower edge down to the band's lower edge over the last
  * band-height before the band pins (`glassGrowth` in
  * `src/app/components/pinnedHead.ts`), and the header hands its glass and
- * its lower line to the band's pane while the pane has grown.
+ * its lower line to the band's pane from a band-height before that, where
+ * the pane lies exactly over the header (`glassCarried`).
  */
 
 /**
@@ -56,6 +57,28 @@ export function expectedPaneBottom(frame: GlassFrame, pinAt: number): number {
   return frame.headerBottom + progress * band
 }
 
+/**
+ * Whether the band carries the header's glass in `frame`: within two
+ * travels of the pin (`glassCarried`), where the pane, at first the header's
+ * height, lies over the header.
+ */
+export function carriedIn(frame: GlassFrame, pinAt: number): boolean {
+  const band = frame.bandBottom - frame.bandTop
+  const reach = Math.max(0, frame.bandTop - frame.headerBottom)
+  const travel = Math.min(band, pinAt)
+  return travel > 0 && reach < 2 * travel - SLACK
+}
+
+/**
+ * Whether the pane may show in `frame`: within three travels of the pin.
+ * Further out it is hidden and held still (`glassGrowth`), wherever it is.
+ */
+export function placedIn(frame: GlassFrame, pinAt: number): boolean {
+  const band = frame.bandBottom - frame.bandTop
+  const reach = Math.max(0, frame.bandTop - frame.headerBottom)
+  return reach <= 3 * Math.min(band, pinAt) - SLACK
+}
+
 /** How far the pane has grown below the header, 0 to 1. */
 export function grownOf(frame: GlassFrame): number {
   const band = frame.bandBottom - frame.bandTop
@@ -67,6 +90,7 @@ export function grownOf(frame: GlassFrame): number {
 /**
  * Checks one frame: the pane starts at the top of the screen, its lower edge
  * is where the scroll puts it, and it never leaves a gap under the header.
+ * Further out than it may show, it is only held still: not checked.
  */
 export function expectFrame(
   frame: GlassFrame,
@@ -74,6 +98,7 @@ export function expectFrame(
   what: string,
   slack = SLACK
 ): void {
+  if (!placedIn(frame, pinAt)) return
   expect(Math.abs(frame.paneTop), `${what}: the pane starts at the top`).lte(
     slack
   )

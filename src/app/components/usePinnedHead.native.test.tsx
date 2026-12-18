@@ -1,12 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import Animated from 'react-native-reanimated'
 
 import { usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
-import { SceneTopProvider } from './sceneTop'
+import { SceneTopProvider, useSceneTop } from './sceneTop'
 import { usePinnedHead } from './usePinnedHead.native'
 
 describe('native pinned schedule anchoring', () => {
@@ -355,7 +355,18 @@ describe('native pinned schedule anchoring', () => {
         tail: 30,
         onScroll: () => undefined
       })
-      return <Animated.View testID="glass" style={head.pillBand.glassStyle} />
+      // As the pill band does: whether its scene is the stack's top.
+      const top = useSceneTop()
+      const { setTop } = head.pillBand
+      useLayoutEffect(() => {
+        setTop(top)
+      }, [setTop, top])
+      return (
+        <>
+          <Animated.View testID="glass" style={head.pillBand.glassStyle} />
+          <Animated.View testID="floor" style={head.pillBand.floorStyle} />
+        </>
+      )
     }
     let host: HTMLDivElement
     let root: ReturnType<typeof createRoot> | undefined
@@ -439,8 +450,16 @@ describe('native pinned schedule anchoring', () => {
 
     it('animates the pane from the scroll and the band’s measured height', async () => {
       await mount()
+      // Held still three band-heights out, further than it is ever shown.
       expect(pane()).deep.equals({
-        top: `${-(HEADER + PIN_AT)}px`,
+        top: `${-(HEADER + 3 * BAND)}px`,
+        height: `${HEADER}px`
+      })
+      await scroll(10)
+      expect(pane().top).equals(`${-(HEADER + 3 * BAND)}px`)
+      await scroll(PIN_AT - 2 * BAND)
+      expect(pane()).deep.equals({
+        top: `${-(HEADER + 2 * BAND)}px`,
         height: `${HEADER}px`
       })
       await scroll(PIN_AT - BAND / 2)
@@ -461,17 +480,30 @@ describe('native pinned schedule anchoring', () => {
       expect(pane().height).equals(`${HEADER + 90}px`)
     })
 
-    it('reports once the pane grows and when it shrinks back', async () => {
+    it('reports a band-height before the pane grows, and when it goes back past that', async () => {
       await mount()
       expect(carried).equals(false)
-      await scroll(PIN_AT - BAND)
+      await scroll(PIN_AT - 2 * BAND)
       expect(carried).equals(false)
-      await scroll(PIN_AT - BAND + 2)
+      // The pane is still the header's height, exactly over the header.
+      await scroll(PIN_AT - 2 * BAND + 2)
       expect(carried).equals(true)
+      expect(pane().height).equals(`${HEADER}px`)
       await scroll(PIN_AT + 100)
       expect(carried).equals(true)
       await scroll(10)
       expect(carried).equals(false)
+    })
+
+    it('keeps the band’s page below the pane where the pane has not reached', async () => {
+      await mount()
+      const floor = (): string =>
+        host.querySelector<HTMLElement>('[data-testid="floor"]')!.style.top
+      expect(floor()).equals('0px')
+      await scroll(PIN_AT - BAND / 4)
+      expect(floor()).equals(`${BAND / 2}px`)
+      await scroll(PIN_AT + 50)
+      expect(floor()).equals(`${BAND}px`)
     })
 
     it('reports nothing while its scene is not the top', async () => {

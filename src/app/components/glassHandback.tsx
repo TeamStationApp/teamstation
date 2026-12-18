@@ -61,21 +61,24 @@ export function HandbackLayer(props: {
 /**
  * `bare`, except that going bare in a handback waits `HANDBACK_MS`: for an
  * opaque fill, held while the band's pane fades in under it, where opaque
- * over opaque the hand is unseen. Going back is at once.
+ * over opaque the hand is unseen. Going back is at once. Only that hold is
+ * state, so any other change of `bare` renders once.
  */
 export function useHeldBare(bare: boolean, fade: boolean): boolean {
-  const [held, setHeld] = useState(bare)
+  /** Whether this stretch of `bare` has landed: at once, or after the hold. */
+  const landed = useRef(bare)
+  if (!bare) landed.current = false
+  else if (!fade) landed.current = true
+  const [, setHeldOut] = useState(0)
   useEffect(() => {
-    if (!bare || !fade) {
-      setHeld(bare)
-      return undefined
-    }
+    if (!bare || !fade || landed.current) return undefined
     const timer = setTimeout(() => {
-      setHeld(true)
+      landed.current = true
+      setHeldOut(count => count + 1)
     }, HANDBACK_MS)
     return () => {
       clearTimeout(timer)
     }
   }, [bare, fade])
-  return bare && (held || !fade)
+  return bare && landed.current
 }

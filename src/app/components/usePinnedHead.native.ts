@@ -24,6 +24,8 @@ import {
   anchored,
   AT_REST,
   cardOffset,
+  glassCarried,
+  glassFloor,
   glassGrowth,
   type HeadState,
   pillsOffset,
@@ -33,7 +35,6 @@ import {
   scrolled,
   spacerFor
 } from './pinnedHead'
-import { useSceneTop } from './sceneTop'
 
 export type { PinnedHead, PinnedHeadOptions }
 
@@ -292,19 +293,26 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       { translateY: cardOffset({ y: y.value, collapse: collapse.value }) }
     ]
   }))
-  // Whether the band's pane has started to grow down from the header
-  // (`pinnedGlass`), reported only while this scene is the stack's top: a
+  // Whether the band carries the header's glass (`glassCarried`,
+  // `pinnedGlass`), reported only while this scene is the stack's top: a
   // band pinned beneath a pushed screen leaves that screen's header alone.
   const glassKey = useRef({}).current
   /** What the reaction last said: it says nothing again after a Back. */
   const grown = useRef(false)
-  const top = useSceneTop()
-  const topRef = useRef(top)
-  topRef.current = top
+  /**
+   * Whether this scene is the stack's top, as the pill band last said
+   * (`setTop`): read there rather than here, so a push re-renders the band
+   * and not the whole screen.
+   */
+  const topRef = useRef(true)
   // Becoming the top or ceasing to be is a handback, which fades.
-  useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top, true)
-  }, [glassKey, top])
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
   useEffect(
     () => () => {
       markPinned(glassKey, false)
@@ -327,11 +335,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   }, [headerHeight, options.headerHeight])
   useAnimatedReaction(
     () =>
-      glassGrowth(
+      glassCarried(
         { y: y.value, collapse: collapse.value },
         pinAt.value,
         bandHeight.value
-      ).progress > 0,
+      ),
     (now, before) => {
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- as notify below: scheduleOnRN takes its arguments directly
       if (now !== before) runOnJS(reportPinned)(now)
@@ -349,6 +357,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     return {
       top: -(headerHeight.value + reach),
       height: headerHeight.value + progress * band
+    }
+  })
+  // The band's page below the pane, where the pane has not reached yet.
+  const floorStyle = useAnimatedStyle(() => {
+    const band = bandHeight.value
+    return {
+      top: glassFloor(
+        glassGrowth(
+          { y: y.value, collapse: collapse.value },
+          pinAt.value,
+          band
+        ),
+        band
+      )
     }
   })
   const pillStyle = useAnimatedStyle(() => ({
@@ -598,6 +620,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         style: pillStyle,
         glassKey,
         glassStyle,
+        floorStyle,
+        setTop,
         handleLayout: (event: LayoutChangeEvent) => {
           bandHeight.value = event.nativeEvent.layout.height
           const at = event.nativeEvent.layout.y
@@ -646,6 +670,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       cardRef,
       bandHeight,
       cardStyle,
+      floorStyle,
       glassKey,
       glassStyle,
       onScroll,
@@ -655,6 +680,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       resizeRoom,
       scrollRef,
       select,
+      setTop,
       space,
       tryAnchor
     ]

@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
-import { SceneTopProvider } from './sceneTop'
+import { SceneTopProvider, useSceneTop } from './sceneTop'
 import { usePinnedHead } from './usePinnedHead'
 
 /**
@@ -82,6 +82,12 @@ function Harness(props: HarnessProps): React.ReactElement {
       calls.push(`scroll card=${named('card').style.top}`)
     }
   })
+  // As the pill band does: whether its scene is the stack's top.
+  const top = useSceneTop()
+  const { setTop } = head.pillBand
+  useLayoutEffect(() => {
+    setTop(top)
+  }, [setTop, top])
   return (
     <div
       data-name="scroller"
@@ -94,6 +100,7 @@ function Harness(props: HarnessProps): React.ReactElement {
         <div data-name="card" ref={ref(head.cardBand.ref)} />
         <div data-name="pills" ref={ref(head.pillBand.ref)}>
           <div data-name="glass" ref={ref(head.pillBand.glassRef)} />
+          <div data-name="floor" ref={ref(head.pillBand.floorRef)} />
         </div>
         {late ? (
           <LatePage key={tab} head={head} />
@@ -673,10 +680,19 @@ describe('the pinned head in a browser', function () {
 
     it('places the pane from the top of the screen to how far it has grown', async function () {
       await mount()
-      // At rest: the header's own height, from the screen's top, which is
-      // the pill band's top less the header and the distance to the pin.
+      // At rest, further than it is ever shown from: held still, the
+      // header's own height three band-heights above the band.
       expect(pane()).deep.equals({
-        top: `${-(HEADER + PIN_AT)}px`,
+        top: `${-(HEADER + 3 * BAND)}px`,
+        height: `${HEADER}px`
+      })
+      await setScroll(10)
+      expect(pane().top).equals(`${-(HEADER + 3 * BAND)}px`)
+      // Nearer, the header's own height from the screen's top, which is the
+      // pill band's top less the header and the distance to the pin.
+      await setScroll(PIN_AT - 2 * BAND)
+      expect(pane()).deep.equals({
+        top: `${-(HEADER + 2 * BAND)}px`,
         height: `${HEADER}px`
       })
       await setScroll(PIN_AT - BAND)
@@ -701,17 +717,31 @@ describe('the pinned head in a browser', function () {
       })
     })
 
-    it('reports the glass carried once the pane grows, and not on the way back', async function () {
+    it('reports the glass carried a band-height before the pane grows, and not on the way back', async function () {
       await mount()
       expect(carried).equals(false)
-      await setScroll(PIN_AT - BAND)
+      await setScroll(PIN_AT - 2 * BAND)
       expect(carried).equals(false)
-      await setScroll(PIN_AT - BAND + 1)
+      // Where the pane, the header's height, lies exactly over the header.
+      await setScroll(PIN_AT - 2 * BAND + 1)
       expect(carried).equals(true)
+      expect(pane().height).equals(`${HEADER}px`)
       await setScroll(PIN_AT)
       expect(carried).equals(true)
-      await setScroll(PIN_AT - BAND)
+      await setScroll(PIN_AT - 2 * BAND)
       expect(carried).equals(false)
+    })
+
+    it('keeps the band’s page below the pane where the pane has not reached', async function () {
+      await mount()
+      const floor = (): string => named('floor').style.top
+      expect(floor()).equals('0px')
+      await setScroll(PIN_AT - BAND / 4)
+      // Three quarters grown, a quarter band below the header: the pane
+      // ends half a band into the band.
+      expect(floor()).equals(`${BAND / 2}px`)
+      await setScroll(PIN_AT)
+      expect(floor()).equals(`${BAND}px`)
     })
 
     it('lets go of the header as it unmounts', async function () {

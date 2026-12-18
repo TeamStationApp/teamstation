@@ -256,9 +256,10 @@ export function AppHeader(props: AppHeaderProps): React.ReactElement {
           Always this slot, so the columns after it keep their place: the
           glass and the line over the sidebar while the scene's pane carries
           them, behind everything else in the header. Kept once drawn, and
-          faded with the rest in a handback.
+          faded with the rest in a handback; with no sidebar it is kept at no
+          width, since glass made again under a hidden parent never draws.
         */}
-        {sidebarKept && sceneLeft > 0 ? (
+        {sidebarKept ? (
           <Animated.View
             pointerEvents="none"
             style={[

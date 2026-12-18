@@ -166,11 +166,17 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
   let host: HTMLDivElement
   const key = {}
   const panes: unknown[] = []
+  /** What the band told the head of its scene, as it mounted or changed. */
+  const tops: boolean[] = []
   const part: PinnedHead['pillBand'] = {
     style: {},
     glassKey: key,
     glassRef: (node: unknown) => {
       panes.push(node)
+    },
+    floorStyle: { top: 12 },
+    setTop: (top: boolean) => {
+      tops.push(top)
     }
   }
 
@@ -214,6 +220,7 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     root = undefined
     host?.remove()
     panes.length = 0
+    tops.length = 0
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
   })
@@ -237,6 +244,24 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(shown(sliver())).equals('1')
     expect(shown(pane())).equals('0')
     expect(panes.at(-1)).equals(pane())
+    // It tells the head its scene is the top (outside a stack, it is).
+    expect(tops).deep.equals([true])
+  })
+
+  it('keeps its page below the pane where the head places it, whoever carries the glass', async function () {
+    await render()
+    const floor = band().querySelector<HTMLElement>(
+      '[data-testid="pill-band-floor"]'
+    )!
+    expect(getComputedStyle(floor).top).equals('12px')
+    expect(getComputedStyle(floor).bottom).equals('0px')
+    expect(getComputedStyle(floor).backgroundColor).equals(
+      getComputedStyle(backdrop()).backgroundColor
+    )
+    await act(async () => {
+      markPinned(key, true)
+    })
+    expect(shown(floor)).equals('1')
   })
 
   it('holds the glass and the line, over a clear band, while its key is reported', async function () {

@@ -8,6 +8,7 @@ import {
   byTestId,
   click,
   render,
+  rerender,
   settle,
   unmount
 } from '../../test/tessTestKit'
@@ -298,6 +299,27 @@ describe('AppHeader', () => {
       expect(stripShown()).equals('0')
       expect(transitionOf(layer)).equals('200ms')
       await carry(true)
+      expect(stripShown()).equals('1')
+    })
+
+    it('keeps the sidebar strip mounted, at no width, while there is no sidebar', async () => {
+      await header({ glassHandover: true, sceneLeft: 240, sidebar: true })
+      await carry(true)
+      const sidebar = strip()!
+      await carry(false)
+      // The sidebar goes (a full-screen view, a rotation) and comes back.
+      await rerender(
+        <AppHeader title="Your Home" glassHandover sceneLeft={0} />
+      )
+      expect(strip()).equals(sidebar)
+      expect(getComputedStyle(sidebar.parentElement!).width).equals('0px')
+      await rerender(
+        <AppHeader title="Your Home" glassHandover sceneLeft={240} />
+      )
+      await carry(true)
+      // The glass drawn the first time, shown again.
+      expect(strip()).equals(sidebar)
+      expect(getComputedStyle(sidebar.parentElement!).width).equals('240px')
       expect(stripShown()).equals('1')
     })
 

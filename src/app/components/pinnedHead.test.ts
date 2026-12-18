@@ -5,6 +5,8 @@ import {
   anchored,
   AT_REST,
   cardOffset,
+  glassCarried,
+  glassFloor,
   glassGrowth,
   inStep,
   pillsOffset,
@@ -218,6 +220,45 @@ describe('the pinned head', function () {
       expect(near(0)).deep.equals({ reach: 20, progress: 0 })
       expect(near(10)).deep.equals({ reach: 10, progress: 0.5 })
       expect(near(20)).deep.equals({ reach: 0, progress: 1 })
+    })
+
+    it('holds the pane still further out than three band-heights', function () {
+      const far = 400
+      const head = (y: number): { reach: number; progress: number } =>
+        glassGrowth({ y, collapse: y }, far, BAND)
+      expect(head(0)).deep.equals({ reach: 3 * BAND, progress: 0 })
+      expect(head(100)).deep.equals({ reach: 3 * BAND, progress: 0 })
+      expect(head(far - 3 * BAND)).deep.equals({ reach: 3 * BAND, progress: 0 })
+      expect(head(far - 2 * BAND)).deep.equals({ reach: 2 * BAND, progress: 0 })
+    })
+
+    it('carries the glass from a band-height before the pane grows', function () {
+      const carried = (y: number): boolean =>
+        glassCarried({ y, collapse: y }, PIN_AT, BAND)
+      expect(carried(0)).equals(false)
+      expect(carried(PIN_AT - 2 * BAND)).equals(false)
+      expect(carried(PIN_AT - 2 * BAND + 1)).equals(true)
+      // There the pane has not grown: the header's height, over the header.
+      expect(at(PIN_AT - 2 * BAND + 1).progress).equals(0)
+      expect(carried(PIN_AT)).equals(true)
+      expect(carried(PIN_AT + 400)).equals(true)
+      expect(glassCarried(AT_REST, 0, BAND)).equals(false)
+      expect(glassCarried({ y: 50, collapse: 50 }, PIN_AT, 0)).equals(false)
+    })
+
+    it('keeps the band’s page from where the pane ends to the band’s foot', function () {
+      expect(glassFloor(at(0), BAND)).equals(0)
+      expect(glassFloor(at(PIN_AT - BAND), BAND)).equals(0)
+      // A quarter band from the pin: the pane ends half a band into it.
+      expect(glassFloor(at(PIN_AT - BAND / 4), BAND)).equals(BAND / 2)
+      expect(glassFloor(at(PIN_AT), BAND)).equals(BAND)
+      // A held band (a tab selected) the same way, by the head.
+      expect(
+        glassFloor(
+          glassGrowth({ y: 700, collapse: PIN_AT - BAND / 4 }, PIN_AT, BAND),
+          BAND
+        )
+      ).equals(BAND / 2)
     })
 
     it('never grows with no travel at all', function () {

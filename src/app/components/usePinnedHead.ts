@@ -11,6 +11,8 @@ import { markPinned } from './pinnedGlass'
 import {
   anchored,
   AT_REST,
+  glassCarried,
+  glassFloor,
   glassGrowth,
   type HeadState,
   inStep,
@@ -20,7 +22,6 @@ import {
   scrolled,
   spacerFor
 } from './pinnedHead'
-import { useSceneTop } from './sceneTop'
 
 export type { PinnedHead, PinnedHeadOptions }
 
@@ -64,20 +65,26 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const spacer = useRef<Node>(null)
   /** The pane of the header's glass the pill band grows down over itself. */
   const glass = useRef<Node>(null)
+  /** The band's page below that pane. */
+  const floor = useRef<Node>(null)
   /** This screen's key in `pinnedGlass`. */
   const glassKey = useRef({}).current
-  /** Whether the pane has started to grow, as the last paint left it. */
+  /** Whether the band carries the glass, as the last paint left it. */
   const grown = useRef(false)
   // Only the stack's top hands the header anything: a band pinned beneath a
   // pushed screen leaves that screen's header as it is, and has its own
-  // back the moment Back makes it the top again, at the scroll it kept.
-  const top = useSceneTop()
-  const topRef = useRef(top)
-  topRef.current = top
+  // back the moment Back makes it the top again, at the scroll it kept. The
+  // pill band says which it is (`setTop`), so a push re-renders the band
+  // and not the whole screen.
+  const topRef = useRef(true)
   // Becoming the top or ceasing to be is a handback, which fades.
-  useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top, true)
-  }, [glassKey, top])
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
   useEffect(
     () => () => {
       markPinned(glassKey, false)
@@ -129,12 +136,21 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           ? header
           : header + pinAt.current - Math.min(head.collapse, pinAt.current)
       }px`
-      const { reach, progress } = glassGrowth(head, pinAt.current, band)
-      if (glass.current != null) {
-        glass.current.style.top = `${-(header + reach)}px`
-        glass.current.style.height = `${header + progress * band}px`
+      const growth = glassGrowth(head, pinAt.current, band)
+      // Written only when they change: before the pane is near, never.
+      const top = `${-(header + growth.reach)}px`
+      const height = `${header + growth.progress * band}px`
+      const below = `${glassFloor(growth, band)}px`
+      if (glass.current != null && glass.current.style.top !== top) {
+        glass.current.style.top = top
       }
-      grown.current = progress > 0
+      if (glass.current != null && glass.current.style.height !== height) {
+        glass.current.style.height = height
+      }
+      if (floor.current != null && floor.current.style.top !== below) {
+        floor.current.style.top = below
+      }
+      grown.current = glassCarried(head, pinAt.current, band)
       markPinned(glassKey, grown.current && topRef.current)
     }
     if (card.current != null) {
@@ -390,7 +406,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         glassRef: (node: unknown) => {
           glass.current = node as Node
           paint()
-        }
+        },
+        floorRef: (node: unknown) => {
+          floor.current = node as Node
+          paint()
+        },
+        setTop
       },
       content: {
         ref: (node: unknown) => {
@@ -419,6 +440,6 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       },
       select
     }),
-    [cardRef, glassKey, onScroll, paint, select]
+    [cardRef, glassKey, onScroll, paint, select, setTop]
   )
 }

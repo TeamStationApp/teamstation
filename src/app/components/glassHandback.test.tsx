@@ -99,5 +99,26 @@ describe('GlassView handback layer', function () {
     await render(<Probe bare={false} fade />)
     await wait(HANDBACK_MS + 50)
     expect(seen.at(-1)).equals(false)
+    // Bare at once, then a handback while still bare: it stays bare.
+    await render(<Probe bare fade={false} />)
+    await render(<Probe bare fade />)
+    await wait(HANDBACK_MS + 50)
+    expect(seen.at(-1)).equals(true)
+  })
+
+  it('renders once for a change of bare that is not held', async function () {
+    let renders = 0
+    function Probe(props: { bare: boolean }): null {
+      renders += 1
+      useHeldBare(props.bare, false)
+      return null
+    }
+    await render(<Probe bare={false} />)
+    renders = 0
+    await render(<Probe bare />)
+    await wait(HANDBACK_MS + 50)
+    await render(<Probe bare={false} />)
+    await wait(50)
+    expect(renders).equals(2)
   })
 })
