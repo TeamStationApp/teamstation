@@ -24,7 +24,7 @@ export async function observeApi<T>(
   }
   const route = path.split('?')[0]
   const group =
-    /^\/(teams|divisions|leagues)(?:\/((?:tem|sea|lea)_[A-Za-z0-9_-]{1,96}))?$/.exec(
+    /^\/(teams|divisions|seasons|leagues)(?:\/((?:tem|sea|szn|lea)_[A-Za-z0-9_-]{1,96}))?$/.exec(
       route
     )
   const follow =
@@ -55,7 +55,9 @@ export async function observeApi<T>(
       ? 'team'
       : group?.[1] === 'divisions'
         ? 'division'
-        : 'league'
+        : group?.[1] === 'seasons'
+          ? 'season'
+          : 'league'
   if (join || invite) send('join_requested', {})
   let result: T
   try {
@@ -85,7 +87,7 @@ export async function observeApi<T>(
       : {}
   const entityId = (value: unknown): Record<string, Property> =>
     typeof value === 'string' &&
-    /^(?:tem|sea|lea|gam)_[A-Za-z0-9_-]{1,96}$/.test(value)
+    /^(?:tem|sea|szn|lea|gam)_[A-Za-z0-9_-]{1,96}$/.test(value)
       ? { id: value }
       : {}
   if (follow != null && ['PUT', 'DELETE'].includes(method))

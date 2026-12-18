@@ -99,25 +99,38 @@ describe('private compact event contract', () => {
       parseEvent(Object.assign(Object.create(null), sample()), NOW).E
     ).equals('session_started')
   })
-  it('stores a 1.x build’s season page and entity type as division', () => {
-    for (const E of ['page_viewed', 'page_left'] as const)
+  it('stores a season page and entity as a season, and a division as a division', () => {
+    for (const E of ['page_viewed', 'page_left'] as const) {
       expect(parseEvent(sample(E, { pg: 'season', ms: 5 }), NOW).P).deep.equals(
-        { pg: 'division', ms: 5 }
+        { pg: 'season', ms: 5 }
       )
+      expect(
+        parseEvent(sample(E, { pg: 'division', ms: 5 }), NOW).P
+      ).deep.equals({ pg: 'division', ms: 5 })
+    }
+    for (const E of ['group_viewed', 'group_created'] as const)
+      expect(
+        parseEvent(sample(E, { id: 'szn_demo', ty: 'season', ok: true }), NOW).P
+      ).deep.equals({ id: 'szn_demo', ty: 'season', ok: true })
     expect(
       parseEvent(
-        sample('group_viewed', { id: 'sea_demo', ty: 'season', ok: true }),
+        sample('group_viewed', { id: 'sea_demo', ty: 'division', ok: true }),
         NOW
       ).P
     ).deep.equals({ id: 'sea_demo', ty: 'division', ok: true })
+    // A 1.x build's division page, sent as `season`, counts as a season's
+    // until it updates.
     const line = jsonLine(
       parseEvent(sample('follow_changed', { ty: 'season' }), NOW),
       NOW
     )
-    expect(parseBatch(line, NOW)[0].P).deep.equals({ ty: 'division' })
-    // Only those two: a season anywhere else is still refused.
+    expect(parseBatch(line, NOW)[0].P).deep.equals({ ty: 'season' })
+    // A season anywhere else is still refused, and so is a made-up id.
     expect(() =>
       parseEvent(sample('login_failed', { mt: 'season' }), NOW)
+    ).throws()
+    expect(() =>
+      parseEvent(sample('group_viewed', { id: 'szn_', ty: 'season' }), NOW)
     ).throws()
   })
   it('rejects secret/chat canaries, unknown fields and unsafe primitive shapes', () => {

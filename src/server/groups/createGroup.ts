@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 
 import type { Kysely } from 'kysely'
 
-import { conflict, forbidden } from '../../common/errors'
-import type { CreateGroup } from '../../common/groupCreation'
+import { badRequest, conflict, forbidden } from '../../common/errors'
+import { calendarDateText, type CreateGroup } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import { catalogPicture } from '../../common/pictureCatalog'
 import type { Actor } from '../auth/sessions'
@@ -90,6 +90,19 @@ export async function createGroup(
         ? null
         : catalogPicture(body.picture.catalogId)!
     let prefix = picture?.prefix ?? null
+    // A division in a season of its league, its parent, takes the season's
+    // dates.
+    const season =
+      body.seasonId == null
+        ? null
+        : await trx
+            .selectFrom('seasons')
+            .select(['id', 'starts_on', 'ends_on', 'timezone'])
+            .where('id', '=', body.seasonId)
+            .where('league_id', '=', leagueId!)
+            .executeTakeFirst()
+    if (body.seasonId != null && season == null)
+      throw badRequest('Choose a season of this league')
     if (body.kind === 'league') {
       await trx
         .insertInto('leagues')
@@ -106,24 +119,29 @@ export async function createGroup(
         .execute()
       // 300 game logos, 1,000 reel broadcasts and 10 event stream slots.
       await grantStartingCredits(trx, id)
-    } else if (body.kind === 'division')
+    } else if (body.kind === 'division') {
+      const startsOn =
+        season == null ? body.startsOn! : calendarDateText(season.starts_on)!
       await trx
         .insertInto('divisions')
         .values({
           id,
           name: body.name,
           league_id: leagueId,
-          year: Number(body.startsOn!.slice(0, 4)),
-          starts_on: body.startsOn!,
-          ends_on: body.endsOn!,
-          timezone: body.timezone,
+          // Without one, a league division gets a season of its own.
+          season_id: season?.id ?? null,
+          year: Number(startsOn.slice(0, 4)),
+          starts_on: startsOn,
+          ends_on:
+            season == null ? body.endsOn! : calendarDateText(season.ends_on)!,
+          timezone: season?.timezone ?? body.timezone,
           picture_catalog_id: picture?.id ?? null,
           logo_path: prefix,
           logo_sha256: picture?.sha256 ?? null,
           logo_source: picture == null ? null : 'upload'
         })
         .execute()
-    else {
+    } else {
       await trx
         .insertInto('teams')
         .values({

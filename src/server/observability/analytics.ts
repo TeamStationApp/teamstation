@@ -63,6 +63,7 @@ export async function storeAnalytics(
             'game',
             'team',
             'division',
+            'season',
             'league',
             'group',
             'person',
