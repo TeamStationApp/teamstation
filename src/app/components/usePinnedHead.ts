@@ -120,13 +120,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     const head = state.current
     const header = latest.current.headerHeight
     if (pills.current != null) {
+      // Read before any write: read after one, it would lay the page out
+      // again on every scroll.
+      const band = pills.current.offsetHeight
       pills.current.style.position = 'sticky'
       pills.current.style.top = `${
         inStep(head)
           ? header
           : header + pinAt.current - Math.min(head.collapse, pinAt.current)
       }px`
-      const band = pills.current.offsetHeight
       const { reach, progress } = glassGrowth(head, pinAt.current, band)
       if (glass.current != null) {
         glass.current.style.top = `${-(header + reach)}px`
