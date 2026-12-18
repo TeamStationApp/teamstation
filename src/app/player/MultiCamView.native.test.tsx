@@ -1,6 +1,6 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act, Profiler, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -13,6 +13,7 @@ import {
   type LogoPlacement
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import {
   boardStep,
   layOutBoards,
@@ -27,7 +28,7 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { tileRects } from './multiCam/layout'
 import { GAP, playerLayout } from './multiCam/playerLayout'
 import { MultiCamView as BrowserGrid } from './MultiCamView'
-import { MultiCamView as PhoneGrid } from './MultiCamView.native'
+import { MultiCamView as PhoneGrid, tileMotion } from './MultiCamView.native'
 import { tileBoardRect } from './scoreboardOverlay/overlayLayout'
 import { logoRect } from './sponsors/overlayRects'
 
@@ -160,6 +161,59 @@ const overlays = (): HTMLElement[] => [
 ]
 
 const px = (value: string): number => Number.parseFloat(value)
+
+/** A drawn element's translate, as Reanimated writes it to its style. */
+function translateOf(element: HTMLElement): { x: number; y: number } {
+  const transform = element.style.transform
+  const x = /translateX\((-?[\d.e+-]+)px\)/.exec(transform)
+  const y = /translateY\((-?[\d.e+-]+)px\)/.exec(transform)
+  return { x: x == null ? 0 : Number(x[1]), y: y == null ? 0 : Number(y[1]) }
+}
+
+/**
+ * A mouse event on the grid's touch layer, after the pointer event Gesture
+ * Handler's web path reads at the same point.
+ */
+async function touchAt(
+  target: Element,
+  type: 'down' | 'move' | 'up',
+  x: number,
+  y: number
+): Promise<void> {
+  const init = {
+    bubbles: true,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    buttons: type === 'up' ? 0 : 1
+  }
+  await act(async () => {
+    const pointer = new window.MouseEvent(`pointer${type}`, init)
+    Object.defineProperty(pointer, 'pointerId', { value: 1 })
+    Object.defineProperty(pointer, 'pointerType', { value: 'mouse' })
+    target.dispatchEvent(pointer)
+    target.dispatchEvent(
+      new window.MouseEvent(
+        type === 'move' ? 'mousemove' : `mouse${type}`,
+        init
+      )
+    )
+  })
+}
+
+/**
+ * The tiles' box fills the window: JSDOM has no layout, and Gesture Handler
+ * hears only a pointer inside its view.
+ */
+function fillWindow(element: HTMLElement): void {
+  // Gesture Handler measures the detector's own box, which has none, as a
+  // `DOMRect` of its children's: the window's, which the test page lacks.
+  const scope = globalThis as { DOMRect?: typeof DOMRect }
+  scope.DOMRect ??= window.DOMRect
+  const { clientWidth: width, clientHeight: height } = document.documentElement
+  const rect = new window.DOMRect(0, 0, width, height)
+  element.getBoundingClientRect = () => rect
+}
 
 /** A drawn element's box, as its own style places it. */
 function boxOf(element: HTMLElement): {
@@ -318,10 +372,23 @@ describe('the board over the phone’s grid (C5)', function () {
         await settle(1500)
         await layOutBoards(607, 247)
         // The outermost element holding just the words: the notice's box.
-        const notice = [...document.querySelectorAll('div')].find(
-          node => node.textContent === lstrings.angles_waiting
+        const findNotice = (): HTMLElement | undefined =>
+          [...document.querySelectorAll('div')].find(
+            node => node.textContent === lstrings.angles_waiting
+          )
+        // It fades in over the pictures (`FADE_IN`, 160 ms; Reanimated's
+        // entering, a keyframe animation on the web), as the tiles' does.
+        // Reanimated writes that animation on the frame after the notice
+        // mounts, so a loaded machine can still be a frame short of it here.
+        for (
+          let waited = 0;
+          waited < 1000 && findNotice()?.style.animationDuration !== '0.16s';
+          waited += 20
         )
+          await settle(20)
+        const notice = findNotice()
         if (notice == null) throw new Error('No notice of waiting')
+        expect(notice.style.animationDuration).equals('0.16s')
         const { board } = placed()
         if (width > height) {
           // Sideways the band is over the angles, and the notice at their top.
@@ -484,11 +551,46 @@ describe('leaving either grid says where it had got to (U12)', function () {
 })
 
 describe("the phone's full screen is a sheet that a downward swipe closes (U9)", function () {
-  afterEach(unmount)
+  const systemMotion = tileMotion.reduced
+  let reduced = false
+  beforeEach(() => {
+    reduced = false
+    tileMotion.reduced = () => reduced
+  })
+  afterEach(async () => {
+    tileMotion.reduced = systemMotion
+    await unmount()
+  })
+
+  /** The sheet's offset down the screen, and its opacity, as drawn. */
+  const drawn = (): { y: number; opacity: number } => {
+    const view = document.querySelector<HTMLElement>(
+      '[data-testid="sheet-grabber"]'
+    )!.parentElement!
+    return {
+      y: translateOf(view).y,
+      opacity: view.style.opacity === '' ? 1 : Number(view.style.opacity)
+    }
+  }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** Each 20 ms until `ms`, what `read` gives. */
+  const sample = async <T,>(ms: number, read: () => T): Promise<T[]> => {
+    const seen: T[] = []
+    for (let at = 0; at < ms; at += 20) {
+      await wait(20)
+      seen.push(read())
+    }
+    return seen
+  }
 
   async function sheet(endAtMs?: number): Promise<{
     closed: Array<number | null>
     playing: boolean[]
+    commits: () => number
     layer: Element
     drag: (from: [number, number], to: [number, number]) => Promise<void>
     mouse: (
@@ -507,49 +609,51 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     client.playback = async () => await new Promise(() => undefined)
     const closed: Array<number | null> = []
     const playing: boolean[] = []
+    let commits = 0
     const host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <PhoneGrid
-            client={client}
-            gameId="g1"
-            videos={IDS.map(angle)}
-            order={['a', 'b']}
-            audioId="a"
-            zoomedId={null}
-            atMs={OVERLAY_T0 + 120_000}
-            endAtMs={endAtMs}
-            onChange={() => undefined}
-            onClose={(atWallMs, wasPlaying) => {
-              closed.push(atWallMs)
-              playing.push(wasPlaying)
+          <Profiler
+            id="sheet"
+            onRender={() => {
+              commits++
             }}
-          />
+          >
+            <PhoneGrid
+              client={client}
+              gameId="g1"
+              videos={IDS.map(angle)}
+              order={['a', 'b']}
+              audioId="a"
+              zoomedId={null}
+              atMs={OVERLAY_T0 + 120_000}
+              endAtMs={endAtMs}
+              onChange={() => undefined}
+              onClose={(atWallMs, wasPlaying) => {
+                closed.push(atWallMs)
+                playing.push(wasPlaying)
+              }}
+            />
+          </Profiler>
         </ThemeProvider>
       )
     })
     await settle()
-    const layer = document.querySelector('[data-testid="grid-touches"]')!
+    const layer = document.querySelector<HTMLElement>(
+      '[data-testid="grid-touches"]'
+    )!
+    fillWindow(layer.parentElement!)
     const mouse = async (
       type: string,
       x: number,
       y: number,
-      buttons: number
+      _buttons: number
     ): Promise<void> => {
-      await act(async () => {
-        layer.dispatchEvent(
-          new window.MouseEvent(type, {
-            bubbles: true,
-            clientX: x,
-            clientY: y,
-            button: 0,
-            buttons
-          })
-        )
-      })
+      const kind = type.replace(/^mouse/, '')
+      await touchAt(layer, kind as 'down' | 'move' | 'up', x, y)
     }
     const drag = async (
       from: [number, number],
@@ -570,7 +674,7 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
       }
       await mouse('mouseup', to[0], to[1], 0)
     }
-    return { closed, playing, layer, drag, mouse }
+    return { closed, playing, commits: () => commits, layer, drag, mouse }
   }
 
   it('has a grabber in the top inset that is not one of the controls', async function () {
@@ -593,12 +697,46 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     expect(grabber.parentElement!.contains(exit)).equals(true)
   })
 
-  it('closes on a pull a quarter of the screen down, from the pictures', async function () {
+  it('follows a pull down at once, with no render', async function () {
     this.timeout(8000)
-    const { closed, drag } = await sheet()
+    const { commits, mouse } = await sheet()
+    // The sheet takes the finger at the first move that is its own, and
+    // follows it from there.
+    await mouse('mousedown', 200, 300, 1)
+    await mouse('mousemove', 200, 330, 1)
+    await wait(40)
+    const before = commits()
+    await mouse('mousemove', 202, 390, 1)
+    await wait(20)
+    expect(drawn().y).equals(60)
+    expect(commits()).equals(before)
+    await mouse('mouseup', 202, 390, 0)
+  })
+
+  it('closes on a pull a quarter of the screen down, from the pictures, easing off the bottom edge', async function () {
+    this.timeout(8000)
+    const { closed, playing, drag } = await sheet()
     await drag([200, 300], [205, 600])
-    await settle(400)
+    // The release's own value may still show before the first eased frame.
+    // Followed from the first move it took, 50 px down.
+    const released = drawn().y
+    expect(released).at.least(250)
+    const seen = await sample(300, () => ({
+      y: drawn().y,
+      closed: closed.length
+    }))
+    expect(seen[0].y).greaterThan(released)
+    expect(seen[0].y).lessThan(874)
+    for (const [index, one] of seen.entries()) {
+      expect(one.y).at.most(874)
+      if (index > 0) expect(one.y).at.least(seen[index - 1].y)
+      // The screen hears of it only once the sheet has gone.
+      if (one.closed > 0) expect(one.y).closeTo(874, 0.5)
+    }
     expect(closed).length(1)
+    expect(playing).length(1)
+    const reached = seen.findIndex(one => one.y >= 873.5)
+    expect(reached).within(0, 12)
   })
 
   it("slides away at a highlight's end, saying it stopped there", async function () {
@@ -610,12 +748,41 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     expect(playing).deep.equals([false])
   })
 
-  it('springs back on a short slow pull, and stays up', async function () {
+  it('eases back on a short slow pull, and stays up', async function () {
     this.timeout(8000)
     const { closed, drag } = await sheet()
     await drag([200, 300], [200, 360])
-    await settle(400)
+    expect(drawn().y).at.most(60)
+    const seen = await sample(260, () => drawn().y)
+    expect(seen[0]).greaterThan(0)
+    expect(seen[0]).lessThan(60)
+    for (const [index, y] of seen.entries()) {
+      // Never above its place: no bounce.
+      expect(y).at.least(0)
+      if (index > 0) expect(y).at.most(seen[index - 1])
+    }
+    expect(seen.at(-1)).equals(0)
+    await settle(200)
     expect(closed).deep.equals([])
+  })
+
+  it('with Reduce Motion, fades out where a committed pull let go, and dips back on a short one', async function () {
+    this.timeout(8000)
+    reduced = true
+    const committed = await sheet()
+    await committed.drag([200, 300], [205, 600])
+    const seen = await sample(300, drawn)
+    expect(seen.some(one => one.opacity < 1)).equals(true)
+    for (const one of seen) expect(one.y).equals(250)
+    expect(committed.closed).length(1)
+    await unmount()
+
+    const short = await sheet()
+    await short.drag([200, 300], [200, 360])
+    const back = await sample(300, drawn)
+    expect(back.some(one => one.opacity < 1)).equals(true)
+    expect(back.at(-1)).deep.equals({ y: 0, opacity: 1 })
+    expect(short.closed).deep.equals([])
   })
 
   it('keeps a scrub already under way from being taken for a swipe', async function () {
@@ -783,6 +950,339 @@ describe('a press on either grid: a tap, a scrub, a hold that picks a tile up (U
       expect(orders).deep.equals([['b', 'a']])
     })
   }
+})
+
+describe("a held drag on the phone's grid: the tile follows the finger, and every tile eases to its slot (U14)", function () {
+  const systemMotion = tileMotion.reduced
+  let clock: FrameClock | undefined
+  afterEach(async () => {
+    clock?.restore()
+    clock = undefined
+    tileMotion.reduced = systemMotion
+    await unmount()
+  })
+
+  const WIDTH = 402
+  const HEIGHT = 874
+
+  /** A tile, by its angle. */
+  const tile = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[aria-label="Angle ${id} angle"]`)!
+  /** Where a tile's box is drawn, and its translate. */
+  const at = (
+    id: string
+  ): { x: number; y: number; dx: number; dy: number; z: string; o: number } => {
+    const element = tile(id)
+    const { x, y } = translateOf(element)
+    return {
+      x: px(element.style.left),
+      y: px(element.style.top),
+      dx: x,
+      dy: y,
+      z: element.style.zIndex,
+      o: element.style.opacity === '' ? 1 : Number(element.style.opacity)
+    }
+  }
+  /** A tile drawn as `want` says, within a hundredth of a pixel. */
+  const drawnNear = (
+    id: string,
+    want: Partial<ReturnType<typeof at>>
+  ): void => {
+    const drawn = at(id)
+    for (const [key, value] of Object.entries(want)) {
+      const actual = drawn[key as keyof typeof drawn]
+      if (typeof value === 'number') expect(actual, key).closeTo(value, 0.01)
+      else expect(actual, key).equals(value)
+    }
+  }
+  const armedBorder = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-testid="tile-armed"]')
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** Runs `ms` of animation frames on the test's clock. */
+  const frames = async (ms: number): Promise<void> => {
+    await act(async () => {
+      clock!.advance(ms)
+    })
+  }
+  /** One frame at a time, up to `most`, until `done`. */
+  const framesUntil = async (done: () => boolean, most = 6): Promise<void> => {
+    for (let frame = 0; frame < most && !done(); frame++) await frames(16)
+    expect(done()).equals(true)
+  }
+
+  async function grid(reduced = false): Promise<{
+    orders: string[][]
+    commits: () => number
+    slots: Array<{ x: number; y: number; w: number; h: number }>
+    press: (type: 'down' | 'move' | 'up', x: number, y: number) => Promise<void>
+  }> {
+    tileMotion.reduced = () => reduced
+    await windowSize(WIDTH, HEIGHT)
+    const server = overlayServer()
+    const client = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: server.fetch
+    })
+    client.playback = async () => await new Promise(() => undefined)
+    const orders: string[][] = []
+    let commits = 0
+    function Sheet(): React.ReactElement {
+      const [order, setOrder] = useState(IDS)
+      return (
+        <Profiler
+          id="sheet"
+          onRender={() => {
+            commits++
+          }}
+        >
+          <PhoneGrid
+            client={client}
+            gameId="g1"
+            videos={IDS.map(angle)}
+            order={order}
+            audioId="a"
+            zoomedId={null}
+            atMs={OVERLAY_T0 + 120_000}
+            onChange={next => {
+              if (next.order == null) return
+              orders.push(next.order)
+              setOrder(next.order)
+            }}
+            onClose={() => undefined}
+          />
+        </Profiler>
+      )
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <Sheet />
+        </ThemeProvider>
+      )
+    })
+    await settle()
+    const layer = document.querySelector<HTMLElement>(
+      '[data-testid="grid-touches"]'
+    )!
+    fillWindow(layer.parentElement!)
+    const slots = IDS.map(id => {
+      const { x, y } = at(id)
+      return { x, y, w: px(tile(id).style.width), h: px(tile(id).style.height) }
+    })
+    clock = installFrameClock(performance.now())
+    return {
+      orders,
+      commits: () => commits,
+      slots,
+      press: async (type, x, y) => {
+        await touchAt(layer, type, x, y)
+      }
+    }
+  }
+
+  /** Shows the controls, then holds the first tile until it is picked up. */
+  async function pickUp(
+    press: (
+      type: 'down' | 'move' | 'up',
+      x: number,
+      y: number
+    ) => Promise<void>,
+    from: { x: number; y: number }
+  ): Promise<void> {
+    // A touch with the controls hidden only reveals them.
+    await press('down', from.x, from.y)
+    await press('up', from.x, from.y)
+    await press('down', from.x, from.y)
+    await wait(600)
+    await frames(16)
+    expect(armedBorder()).not.equals(null)
+  }
+
+  it('carries the tile under the finger, slides the one it displaces, and settles it in its new slot', async function () {
+    this.timeout(10_000)
+    const { orders, commits, slots, press } = await grid()
+    const from = {
+      x: slots[0].x + slots[0].w * 0.1,
+      y: slots[0].y + slots[0].h * 0.5
+    }
+    const jump = slots[1].y - slots[0].y
+    await pickUp(press, from)
+    // The border fades in over 160 ms (Reanimated's entering, a keyframe
+    // animation on the web).
+    await frames(16)
+    expect(armedBorder()!.style.animationDuration).equals('0.16s')
+
+    // The first carried move: the tile is under the finger at once, raised.
+    await press('move', from.x + 30, from.y)
+    await frames(16)
+    drawnNear('a', { dx: 30, dy: 0, z: '2' })
+    // Moves inside its own slot are the gesture's, not renders.
+    const before = commits()
+    for (const step of [35, 40, 45, 50, 55, 60]) {
+      await press('move', from.x + step, from.y)
+    }
+    await frames(16)
+    expect(commits() - before).at.most(1)
+    drawnNear('a', { dx: 60, dy: 0 })
+
+    // Into the second slot: b slides up from where it was drawn.
+    await press('move', from.x + 60, from.y + jump * 0.75)
+    await framesUntil(() => at('b').y === slots[0].y)
+    const sliding = at('b')
+    expect(sliding.dy).greaterThan(0)
+    expect(sliding.y + sliding.dy).closeTo(slots[1].y, 2)
+    drawnNear('a', { dx: 60, z: '2' })
+    expect(at('a').dy).closeTo(jump * 0.75, 0.5)
+    await frames(250)
+    drawnNear('b', { x: slots[0].x, y: slots[0].y, dx: 0, dy: 0 })
+
+    // Let go there: the order is swapped, and a eases from the finger.
+    await press('up', from.x + 60, from.y + jump * 0.75)
+    expect(orders).deep.equals([['b', 'a', 'c', 'd']])
+    await framesUntil(() => at('a').y === slots[1].y)
+    const settling = at('a')
+    expect(settling.dy).lessThan(0)
+    expect(settling.x + settling.dx).closeTo(slots[0].x + 60, 2)
+    expect(settling.y + settling.dy).closeTo(slots[0].y + jump * 0.75, 2)
+    expect(settling.z).equals('2')
+    let last = settling.dy
+    for (let frame = 0; frame < 4; frame++) {
+      await frames(16)
+      expect(at('a').dy).at.least(last)
+      expect(at('a').dy).at.most(0)
+      last = at('a').dy
+    }
+    await frames(250)
+    drawnNear('a', {
+      x: slots[1].x,
+      y: slots[1].y,
+      dx: 0,
+      dy: 0,
+      z: '1'
+    })
+    drawnNear('b', { y: slots[0].y, dx: 0, dy: 0 })
+    await wait(200)
+    expect(armedBorder()).equals(null)
+  })
+
+  it('eases both tiles home on a let-go that goes nowhere', async function () {
+    this.timeout(10_000)
+    const { orders, slots, press } = await grid()
+    const from = {
+      x: slots[0].x + slots[0].w * 0.1,
+      y: slots[0].y + slots[0].h * 0.5
+    }
+    const jump = slots[1].y - slots[0].y
+    await pickUp(press, from)
+    await press('move', from.x + 30, from.y)
+    await press('move', from.x + 30, from.y + jump * 0.75)
+    await frames(250)
+    expect(at('b').y).equals(slots[0].y)
+    await press('move', from.x + 20, from.y + 10)
+    await press('up', from.x + 20, from.y + 10)
+    expect(orders).deep.equals([])
+    await framesUntil(() => at('b').y === slots[1].y)
+    expect(at('b').dy).lessThan(0)
+    await frames(250)
+    drawnNear('b', { y: slots[1].y, dx: 0, dy: 0 })
+    drawnNear('a', {
+      x: slots[0].x,
+      y: slots[0].y,
+      dx: 0,
+      dy: 0,
+      z: '1'
+    })
+  })
+
+  it('leaves a tile picked up and let go with no move where it was', async function () {
+    this.timeout(10_000)
+    const { orders, slots, press } = await grid()
+    const from = {
+      x: slots[0].x + slots[0].w * 0.1,
+      y: slots[0].y + slots[0].h * 0.5
+    }
+    await pickUp(press, from)
+    await press('up', from.x, from.y)
+    await frames(250)
+    expect(orders).deep.equals([])
+    drawnNear('a', { y: slots[0].y, dx: 0, dy: 0 })
+  })
+
+  it('carries a tile held still past the hold and then moved down, and leaves the sheet where it is', async function () {
+    this.timeout(10_000)
+    const { orders, slots, press } = await grid()
+    const sheetY = (): number =>
+      translateOf(
+        document.querySelector<HTMLElement>('[data-testid="sheet-grabber"]')!
+          .parentElement!
+      ).y
+    const from = {
+      x: slots[0].x + slots[0].w * 0.1,
+      y: slots[0].y + slots[0].h * 0.5
+    }
+    const jump = slots[1].y - slots[0].y
+    // Held 600 ms still: picked up.
+    await pickUp(press, from)
+    // Then straight down, the way the sheet's pull goes, past its slop.
+    for (const step of [10, 30, 60, 100]) {
+      await press('move', from.x, from.y + step)
+      await frames(16)
+      expect(sheetY(), `sheet at ${step} px`).equals(0)
+    }
+    expect(armedBorder()).not.equals(null)
+    drawnNear('a', { dx: 0, dy: 100, z: '2' })
+    await press('move', from.x, from.y + jump * 0.75)
+    await frames(250)
+    expect(sheetY()).equals(0)
+    await press('up', from.x, from.y + jump * 0.75)
+    expect(orders).deep.equals([['b', 'a', 'c', 'd']])
+    await frames(250)
+    expect(sheetY()).equals(0)
+  })
+
+  it('with Reduce Motion, fades a displaced tile and the tile let go into their slots', async function () {
+    this.timeout(10_000)
+    const { orders, slots, press } = await grid(true)
+    const from = {
+      x: slots[0].x + slots[0].w * 0.1,
+      y: slots[0].y + slots[0].h * 0.5
+    }
+    const jump = slots[1].y - slots[0].y
+    await pickUp(press, from)
+    await press('move', from.x + 30, from.y)
+    await press('move', from.x + 30, from.y + jump * 0.75)
+    const crossing: number[] = []
+    for (let frame = 0; frame < 19; frame++) {
+      await frames(16)
+      crossing.push(at('b').o)
+      drawnNear('b', { dx: 0, dy: 0 })
+    }
+    expect(Math.min(...crossing)).lessThan(1)
+    drawnNear('b', { y: slots[0].y, o: 1 })
+
+    await press('up', from.x + 30, from.y + jump * 0.75)
+    expect(orders).deep.equals([['b', 'a', 'c', 'd']])
+    const letGo: number[] = []
+    for (let frame = 0; frame < 19; frame++) {
+      await frames(16)
+      letGo.push(at('a').o)
+    }
+    expect(Math.min(...letGo)).lessThan(1)
+    drawnNear('a', {
+      x: slots[1].x,
+      y: slots[1].y,
+      dx: 0,
+      dy: 0,
+      o: 1
+    })
+  })
 })
 
 describe('U19 the sponsor logo on every phone tile', function () {

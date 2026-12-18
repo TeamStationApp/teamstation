@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
+import { masonCannot } from '../../../core/masonCannot'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -147,6 +148,8 @@ const LIVE_SECONDS = 3600
 const CONTENT: Content = 'tp+'
 
 type Device = DeviceDriver & {
+  /** One unbroken held stroke through `points`, as Mason draws it. */
+  dragPath: (args: Record<string, unknown>) => Promise<unknown>
   startRecording: (options: { path: string }) => Promise<unknown>
   stopRecording: (options: { path: string }) => Promise<unknown>
   artifact: (file: string) => Promise<Uint8Array>
@@ -927,6 +930,37 @@ async function playbackReliability(
   }
 
   /**
+   * A point of the press grid over the block of videos, 4 columns by 4 rows:
+   * `column` and `row` from 0, the point the square's middle.
+   */
+  const gridPoint = async (
+    column: number,
+    row: number
+  ): Promise<{ x: number; y: number }> => {
+    const rects = (await tileRegions()).map(region => region.rect)
+    const left = Math.min(...rects.map(rect => rect.x))
+    const right = Math.max(...rects.map(rect => rect.x + rect.w))
+    const top = Math.min(...rects.map(rect => rect.y))
+    const bottom = Math.max(...rects.map(rect => rect.y + rect.h))
+    return {
+      x: Math.round(left + ((column + 0.5) * (right - left)) / 4),
+      y: Math.round(top + ((row + 0.5) * (bottom - top)) / 4)
+    }
+  }
+
+  /** The press grid's row through a tile's middle, above the scrub row. */
+  const rowThrough = async (rect: Rect): Promise<number> => {
+    const rects = (await tileRegions()).map(region => region.rect)
+    const top = Math.min(...rects.map(one => one.y))
+    const bottom = Math.max(...rects.map(one => one.y + one.h))
+    const middle = rect.y + rect.h / 2
+    return Math.min(
+      2,
+      Math.max(0, Math.floor(((middle - top) / (bottom - top)) * 4))
+    )
+  }
+
+  /**
    * The bottom row of the grid is the scrub line's: a tap there calls the
    * controls up together; only a later visible gesture can seek.
    */
@@ -1412,6 +1446,70 @@ async function playbackReliability(
           live ? undefined : LAST_FRAME
         )
         from = target
+      }
+      // A filmed app run with angles to swap films a held drag, unjudged, as
+      // `grid-drag.mp4`: the first angle carried onto the second's slot and
+      // back, so the order ends as it began, then a short slow pull let go,
+      // which the sheet eases back from. Mason's refusal is noted, not failed.
+      if (sampling === 'recording' && !browserSurface && count >= 2) {
+        const refused: string[] = []
+        const unless = async (
+          what: string,
+          action: () => Promise<unknown>
+        ): Promise<void> => {
+          try {
+            await action()
+          } catch (error) {
+            if (!masonCannot(error, { commands: ['dragPath', 'swipe'] }))
+              throw error
+            refused.push(
+              `${what}: ${error instanceof Error ? error.message : String(error)}`
+            )
+          }
+        }
+        /** Holds the tile in slot `from` until it is picked up, carries it to slot `to`'s centre, and lets go. */
+        const carry = async (from: number, to: number): Promise<void> => {
+          const rects = (await tileRegions()).map(region => region.rect)
+          const start = await gridPoint(1, await rowThrough(rects[from]))
+          const end = rects[to]
+          // Called up last, right before the hold: a hold that only reveals
+          // them owns no action, and they hide again 2 s after the tap
+          // (`BAR_HIDE_MS`), which the tree reads above can outlast.
+          await callControls()
+          await unless(`carry ${from + 1} to ${to + 1}`, async () => {
+            await device.dragPath({
+              points: [
+                `${start.x},${start.y}`,
+                `${Math.round(end.x + end.w / 2)},${Math.round(end.y + end.h / 2)}`
+              ],
+              // Past `HOLD_MS` (500 ms), so the hold picks the tile up.
+              holdDuration: 900,
+              duration: 2400
+            })
+          })
+        }
+        await recordScreen(device, artifacts, 'grid-drag', async () => {
+          await carry(0, 1)
+          await pause(400)
+          await carry(1, 0)
+          await pause(400)
+          // Under a quarter of the screen and slow: the sheet stays up.
+          const from = await gridPoint(1, 1)
+          await unless('short pull', async () => {
+            await device.swipe({
+              start: `${from.x},${from.y}`,
+              end: `${from.x},${Math.round(from.y + screenHeight * 0.08)}`,
+              duration: 600
+            })
+          })
+          await pause(600)
+        })
+        if (refused.length > 0) {
+          writeFileSync(
+            join(artifacts, 'grid-drag-refused.txt'),
+            refused.join('\n') + '\n'
+          )
+        }
       }
       // The ✕ shows with the controls, which can hide again before the
       // tree is read: tapped for again, then the sheet pulled down.
