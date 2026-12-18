@@ -14,7 +14,7 @@ import { changeDraftState, confirmPick } from '../drafts/turns'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { valuesAmong } from './seasons'
+import { valuesAmong } from './divisions'
 
 export function registerLeagueDraftRoutes(
   router: Router,

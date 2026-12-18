@@ -59,8 +59,8 @@ export const asUmpireTypeCount = asObject({
   optional: asNumber
 })
 export const asUmpireLevels = asObject({ levels: asArray(asUmpireLevel) })
-export const asUmpireSeasons = asObject({
-  seasons: asArray(
+export const asUmpireDivisions = asObject({
+  divisions: asArray(
     asObject({
       id: asString,
       name: asString,
@@ -172,8 +172,8 @@ export const asUmpireScheduleHead = {
 }
 export const asUmpireGameRow = asObject({
   id: asString,
-  seasonId: asString,
-  seasonName: asString,
+  divisionId: asString,
+  divisionName: asString,
   levelId: asString,
   levelName: asString,
   startAt: asString,

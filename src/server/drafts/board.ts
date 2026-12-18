@@ -45,7 +45,7 @@ import {
 const summaryFields = [
   'id',
   'league_id',
-  'season_id',
+  'division_id',
   'name',
   'state',
   'version',
@@ -57,7 +57,7 @@ function summary(
   return {
     id: draft.id,
     leagueId: draft.league_id,
-    seasonId: draft.season_id,
+    divisionId: draft.division_id,
     name: draft.name,
     state: draft.state,
     version: draft.version,
@@ -103,10 +103,10 @@ async function draftSummaries(
     .where(eb =>
       eb.exists(
         eb
-          .selectFrom('seasons')
-          .select('seasons.id')
-          .whereRef('seasons.id', '=', 'league_drafts.season_id')
-          .where('seasons.league_id', '=', leagueId)
+          .selectFrom('divisions')
+          .select('divisions.id')
+          .whereRef('divisions.id', '=', 'league_drafts.division_id')
+          .where('divisions.league_id', '=', leagueId)
       )
     )
   if (!canAdmin) {
@@ -122,7 +122,7 @@ async function draftSummaries(
           .where('scope_roles.is_head_coach', '=', true)
           .where('scope_roles.user_id', '=', anyOf(identities))
           .where(
-            draftTeamEligible(leagueId, sql.ref('league_drafts.season_id'))
+            draftTeamEligible(leagueId, sql.ref('league_drafts.division_id'))
           )
       )
     )
@@ -250,20 +250,20 @@ export async function readDraftBoard(
     const unavailablePlayerIds = [...new Set(representatives.values())].filter(
       id => !available.has(id) && !pickedIds.has(id)
     )
-    const season = await trx
-      .selectFrom('seasons')
-      .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+    const division = await trx
+      .selectFrom('divisions')
+      .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
       .select([
-        'seasons.name',
-        'seasons.year',
+        'divisions.name',
+        'divisions.year',
         sql<string | null>`to_char(leagues.league_age_cutoff, 'YYYY-MM-DD')`.as(
           'cutoff'
         )
       ])
-      .where('seasons.id', '=', draft.season_id)
+      .where('divisions.id', '=', draft.division_id)
       .executeTakeFirstOrThrow()
     const birthdays =
-      season.cutoff == null || ids.length === 0
+      division.cutoff == null || ids.length === 0
         ? []
         : await trx
             .selectFrom('users')
@@ -281,7 +281,7 @@ export async function readDraftBoard(
       birthdays.map(p => [
         p.id,
         leagueAgeOn(
-          season.cutoff,
+          division.cutoff,
           p.birth_year,
           p.birth_month,
           registrations.get(p.id)?.birthDate
@@ -301,15 +301,15 @@ export async function readDraftBoard(
     return {
       ...summary(draft),
       ...pool,
-      leagueAgeCutoff: season.cutoff,
-      seasonYear: season.year,
+      leagueAgeCutoff: division.cutoff,
+      divisionYear: division.year,
       players: pool.players.map(p => ({
         ...p,
         leagueAge: ages.get(survivors.get(p.userId)!) ?? null
       })),
       unavailablePlayerIds,
       canAdmin,
-      seasonName: season.name,
+      divisionName: division.name,
       teams,
       picks,
       nextTeamId,
@@ -323,7 +323,7 @@ export async function readDraftBoard(
 }
 
 /**
- * Draft setup's Add teams: a page of the season's eligible teams
+ * Draft setup's Add teams: a page of the division's eligible teams
  * (`draftTeamCandidates`), each with the picture, city line and associations
  * the Search screen draws a team with (`teamLines`).
  */

@@ -134,7 +134,7 @@ async function authorDeleteClearsAndPurgesPin(
 
 /**
  * In a SafeSport league, Hawks' administrator (the player's staff: since
- * #351 season staff may not name a minor) starts a conversation with a
+ * #351 division staff may not name a minor) starts a conversation with a
  * player of fifteen, which asks for another adult, includes the player's
  * guardian, sends an original and their own reply and pins the original;
  * deleting it then clears it and purges the pin.

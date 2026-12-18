@@ -129,12 +129,12 @@ describe('the umpire-notices worlds', function () {
     expect(roles).deep.equals([
       { user_id: accounts.admin.userId, role: 'admin' }
     ])
-    const season = await the()
-      .selectFrom('seasons')
+    const division = await the()
+      .selectFrom('divisions')
       .select(['timezone', 'league_id'])
-      .where('id', '=', ids.season)
+      .where('id', '=', ids.division)
       .executeTakeFirstOrThrow()
-    expect(season).deep.equals({
+    expect(division).deep.equals({
       timezone: UMPIRE_LEAGUE_ZONE,
       league_id: ids.league
     })
@@ -154,16 +154,16 @@ describe('the umpire-notices worlds', function () {
       { level_id: ids.majors, type_id: ids.plate, enabled: true }
     ])
     const needs = await the()
-      .selectFrom('season_umpire_type_requirements')
+      .selectFrom('division_umpire_type_requirements')
       .select(['type_id', 'required_count'])
-      .where('season_id', '=', ids.season)
+      .where('division_id', '=', ids.division)
       .execute()
     expect(needs).deep.equals([{ type_id: ids.plate, required_count: 1 }])
     expect(ids.slot).equals(`${ids.plate}:1`)
     const games = await the()
       .selectFrom('games')
       .select(['id', 'start_at', 'timezone'])
-      .where('season_id', '=', ids.season)
+      .where('division_id', '=', ids.division)
       .orderBy('start_at')
       .execute()
     expect(games).length(19)
@@ -224,7 +224,7 @@ describe('the umpire-notices worlds', function () {
       expect(second.accounts[role].userId).not.equals(
         first.accounts[role].userId
       )
-    for (const id of ['league', 'season', 'home', 'near1', 'noon', 'plate'])
+    for (const id of ['league', 'division', 'home', 'near1', 'noon', 'plate'])
       expect(second.ids[id], id).not.equals(first.ids[id])
   })
 

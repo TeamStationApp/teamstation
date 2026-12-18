@@ -17,15 +17,15 @@ import { fullAccount } from '../users/rosterCandidates'
 export function leagueTeams(leagueId: string): RawBuilder<unknown> {
   return sql`select t.id from teams t where t.merged_into is null and t.kind = 'full' and (
     t.league_id = ${leagueId} or exists (
-      select 1 from season_team_parents p join seasons s on s.id = p.season_id
+      select 1 from division_team_parents p join divisions s on s.id = p.division_id
       where p.team_id = t.id and s.league_id = ${leagueId}
     ))`
 }
 
 /**
  * Whether `user` (the users table, or its alias) is associated with the
- * league: a league member, or a member of one of its seasons, past ones
- * included; a holder of a scope role on the league, one of its seasons or
+ * league: a league member, or a member of one of its divisions, past ones
+ * included; a holder of a scope role on the league, one of its divisions or
  * one of its owned teams (`leagueTeams`); a member of an owned team in any
  * role; or one of this league's pool identities, registered through its
  * enrollment, enrolled in one of its assessments or added to one of its
@@ -41,14 +41,14 @@ export function leagueAssociated(
   return sql<boolean>`(${column('disabled_at')} is null and ${column('deleted_at')} is null
     and ${column('merged_into')} is null and ${column('id')} in (
       with recursive owned(id) as (${leagueTeams(leagueId)}),
-      league_seasons(id) as (select id from seasons where league_id = ${leagueId}),
+      league_divisions(id) as (select id from divisions where league_id = ${leagueId}),
       associated(id) as (
         select user_id from league_members where league_id = ${leagueId}
-        union select user_id from season_members
-          where season_id in (select id from league_seasons)
+        union select user_id from division_members
+          where division_id in (select id from league_divisions)
         union select user_id from scope_roles
           where (scope_type = 'league' and scope_id = ${leagueId})
-            or (scope_type = 'season' and scope_id in (select id from league_seasons))
+            or (scope_type = 'division' and scope_id in (select id from league_divisions))
             or (scope_type = 'team' and scope_id in (select id from owned))
         union select user_id from memberships where team_id in (select id from owned)
         union select user_id from league_pool_identities where league_id = ${leagueId}
@@ -68,7 +68,7 @@ export function leagueAssociated(
  * `users.id = <actor>`: the same answer, found from that person's own rows
  * rather than by building the league's whole association set. It walks the
  * rows merged into `user` (`users_merged_into`), then probes each of them by
- * its user key: league and season memberships, scope roles and team
+ * its user key: league and division memberships, scope roles and team
  * memberships (each tested against its league), the league pool identity
  * (its key), and the league's assessments and drafts (`league_assessments_list`,
  * `league_draft_list`) to their players' `(assessment_id, user_id)` and
@@ -87,7 +87,7 @@ export function leagueAssociatedOne(
     sql<boolean>`exists (select 1 from teams lt where lt.id = ${sql.ref(team)}
       and lt.merged_into is null and lt.kind = 'full' and (
         lt.league_id = ${leagueId} or exists (
-          select 1 from season_team_parents lp join seasons ls on ls.id = lp.season_id
+          select 1 from division_team_parents lp join divisions ls on ls.id = lp.division_id
           where lp.team_id = lt.id and ls.league_id = ${leagueId}
         )))`
   return sql<boolean>`(${column('disabled_at')} is null and ${column('deleted_at')} is null
@@ -99,11 +99,11 @@ export function leagueAssociatedOne(
       ) select 1 from person_rows i where
         exists (select 1 from league_members lm
           where lm.user_id = i.id and lm.league_id = ${leagueId})
-        or exists (select 1 from season_members sm join seasons ss on ss.id = sm.season_id
+        or exists (select 1 from division_members sm join divisions ss on ss.id = sm.division_id
           where sm.user_id = i.id and ss.league_id = ${leagueId})
         or exists (select 1 from scope_roles sr where sr.user_id = i.id and (
           (sr.scope_type = 'league' and sr.scope_id = ${leagueId})
-          or (sr.scope_type = 'season' and exists (select 1 from seasons rs
+          or (sr.scope_type = 'division' and exists (select 1 from divisions rs
             where rs.id = sr.scope_id and rs.league_id = ${leagueId}))
           or (sr.scope_type = 'team' and ${owned('sr.scope_id')})))
         or exists (select 1 from memberships tm
@@ -175,8 +175,8 @@ export async function leagueAssessmentAccess(
   const teamIds = [
     ...new Set([...scopes.coach.teamIds, ...scopes.assistant.teamIds])
   ]
-  const seasonIds = [
-    ...new Set([...scopes.coach.seasonIds, ...scopes.assistant.seasonIds])
+  const divisionIds = [
+    ...new Set([...scopes.coach.divisionIds, ...scopes.assistant.divisionIds])
   ]
   const coach =
     scopes.coach.leagueIds.has(leagueId) ||
@@ -188,12 +188,12 @@ export async function leagueAssessmentAccess(
         .where('id', 'in', teamIds)
         .where(sql<boolean>`id in (${leagueTeams(leagueId)})`)
         .executeTakeFirst()) != null) ||
-    (seasonIds.length > 0 &&
+    (divisionIds.length > 0 &&
       (await db
-        .selectFrom('seasons')
+        .selectFrom('divisions')
         .select('id')
         .where('league_id', '=', leagueId)
-        .where('id', 'in', seasonIds)
+        .where('id', 'in', divisionIds)
         .executeTakeFirst()) != null)
   if (coach) return { admin, view: true }
   const assessor = await db

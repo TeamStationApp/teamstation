@@ -2,13 +2,13 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import type { ScheduleSetup } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
 import type {
   ClearCounts,
   ClearReview,
   ClearSelection
 } from '../../common/scheduleClearing'
-import type { ScheduleSetup } from '../../common/seasonScheduling'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
@@ -19,14 +19,16 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 function initialChoice(setup: ScheduleSetup): ClearSelection {
-  const chosen = setup.seasons.filter(season =>
-    setup.seasonIds.includes(season.id)
+  const chosen = setup.divisions.filter(division =>
+    setup.divisionIds.includes(division.id)
   )
-  const candidates = chosen.length === 0 ? setup.seasons : chosen
-  const ranges = candidates.map(season => season.seasonDates ?? season.settings)
+  const candidates = chosen.length === 0 ? setup.divisions : chosen
+  const ranges = candidates.map(
+    division => division.divisionDates ?? division.settings
+  )
   const today = new Date().toISOString().slice(0, 10)
   return {
-    seasonIds: chosen.map(s => s.id),
+    divisionIds: chosen.map(s => s.id),
     from: ranges.map(s => s.startsOn).sort()[0] ?? today,
     until:
       ranges
@@ -63,9 +65,9 @@ export function ScheduleClearSheet({
   const toggle = (id: string): void => {
     setChoice(value => ({
       ...value,
-      seasonIds: value.seasonIds.includes(id)
-        ? value.seasonIds.filter(s => s !== id)
-        : [...value.seasonIds, id]
+      divisionIds: value.divisionIds.includes(id)
+        ? value.divisionIds.filter(s => s !== id)
+        : [...value.divisionIds, id]
     }))
   }
   async function submit(): Promise<void> {
@@ -132,16 +134,16 @@ export function ScheduleClearSheet({
           <SectionHeader title="Clear games and practices" />
           {counts === undefined ? (
             <>
-              <SectionHeader title="Seasons" />
+              <SectionHeader title="Divisions" />
               <ListCard>
-                {setup.seasons.map(season => (
+                {setup.divisions.map(division => (
                   <CheckRow
-                    key={season.id}
-                    label={season.name}
-                    checked={choice.seasonIds.includes(season.id)}
+                    key={division.id}
+                    label={division.name}
+                    checked={choice.divisionIds.includes(division.id)}
                     disabled={busy}
                     onToggle={() => {
-                      toggle(season.id)
+                      toggle(division.id)
                     }}
                   />
                 ))}
@@ -174,7 +176,7 @@ export function ScheduleClearSheet({
                 busy={busy}
                 disabled={
                   busy ||
-                  choice.seasonIds.length === 0 ||
+                  choice.divisionIds.length === 0 ||
                   (!choice.games && !choice.practices)
                 }
                 onPress={() => {
@@ -185,8 +187,8 @@ export function ScheduleClearSheet({
           ) : (
             <>
               <Text style={styles.body}>
-                {setup.seasons
-                  .filter(s => choice.seasonIds.includes(s.id))
+                {setup.divisions
+                  .filter(s => choice.divisionIds.includes(s.id))
                   .map(s => s.name)
                   .join(', ')}
               </Text>

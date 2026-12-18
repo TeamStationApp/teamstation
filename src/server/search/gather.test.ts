@@ -340,8 +340,8 @@ describe('people search reach', () => {
             [],
             query => {
               expect(query.parameters).to.deep.include(['own-league'])
-              expect(query.sql).includes('from season_team_parents')
-              expect(query.sql).includes('where active and season_id')
+              expect(query.sql).includes('from division_team_parents')
+              expect(query.sql).includes('where active and division_id')
             }
           ]
         ],

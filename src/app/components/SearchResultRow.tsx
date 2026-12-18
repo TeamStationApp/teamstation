@@ -55,7 +55,7 @@ export function clearOf(color: string): string {
 
 const KIND_LABELS = {
   league: 'League',
-  season: 'Season',
+  division: 'Division',
   team: 'Team',
   person: 'Person'
 } as const
@@ -66,8 +66,8 @@ export function kindLabel(result: SearchResult): string {
 }
 
 /**
- * The lines under a result's name: a team's or season's city, then its
- * associations (a team's seasons and leagues, a season's league, a league's
+ * The lines under a result's name: a team's or division's city, then its
+ * associations (a team's divisions and leagues, a division's league, a league's
  * city, a person's guardian links and teams). Missing ones are left out.
  */
 export function resultLines(result: SearchResult): string[] {
@@ -116,7 +116,7 @@ export function nameLines(
  * `resultLines` gives, and a chevron. The kind pill (compact), with the
  * Follow pill after it on a group the reader may follow, sits at the top
  * right of the name. The name takes two lines before it truncates, so that
- * two seasons whose names differ only at the end still read apart on a
+ * two divisions whose names differ only at the end still read apart on a
  * phone: its first line is the width left of the pills, and its second the
  * full width up to the chevron, broken between words where the measured
  * words fit (`nameLines`); until they are measured, or when no word break

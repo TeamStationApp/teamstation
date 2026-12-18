@@ -745,9 +745,9 @@ describe('native roster responder', function () {
             <RosterDrag
               playerId={1}
               label="Reorder Spring"
-              targetId="season-0"
+              targetId="division-0"
               insertion="row"
-              insertionLabel="Season insertion point"
+              insertionLabel="Division insertion point"
               onDropPlayer={() => undefined}
               onReorder={() => undefined}
             >
@@ -762,7 +762,7 @@ describe('native roster responder', function () {
         x: 0,
         y: 0,
         label: 'Spring',
-        target: 'season-0',
+        target: 'division-0',
         edge: 'before'
       })
     })
@@ -770,7 +770,7 @@ describe('native roster responder', function () {
       [...host.querySelectorAll('[aria-label$="insertion point"]')].map(n =>
         n.getAttribute('aria-label')
       )
-    ).deep.equals(['Season insertion point'])
+    ).deep.equals(['Division insertion point'])
   })
   it('shows its hover from the engine’s previews with no timer, and keeps its target through a new drop callback', async function () {
     const intervals = watchIntervals()

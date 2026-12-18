@@ -17,7 +17,7 @@ describe('legacy person addresses', () => {
       name: 'player',
       userId: id
     })
-    for (const kind of ['team', 'season', 'league'] as const) {
+    for (const kind of ['team', 'division', 'league'] as const) {
       expect(parseRoute(`/${kind}s/grp_one/people/42`)).deep.equals({
         name: 'person',
         kind,

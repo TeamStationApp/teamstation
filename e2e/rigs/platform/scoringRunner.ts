@@ -4,7 +4,7 @@ import type { HarnessContext } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
 import { dropRunner, playerAt } from '../fieldPointer'
 import { THREE_STATE } from '../fieldScene.cjs'
-import { labelCss } from '../schedule/seasonStages'
+import { labelCss } from '../schedule/divisionStages'
 import { fieldDriver } from '../scoring/scoringPage'
 
 /**

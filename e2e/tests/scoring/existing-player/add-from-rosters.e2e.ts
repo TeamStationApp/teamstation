@@ -187,7 +187,7 @@ async function adding(
         output: 'cancelled'
       })
     },
-    // W3 lists the Owls first, then the season and league, finds them by name too, never a stranger or a Falcon
+    // W3 lists the Owls first, then the division and league, finds them by name too, never a stranger or a Falcon
     W3: async () => {
       await tap('Home Team')
       await tap('Add Existing Player')
@@ -205,7 +205,7 @@ async function adding(
       ).greaterThanOrEqual(first.length - 1)
       await shot('web-search-first-page')
       // One answer holds the engine's fifty, nearest first: the forty-two
-      // Owls, then the season's players, then the league's.
+      // Owls, then the division's players, then the league's.
       const all = await allCandidates()
       expect(all.length).lessThanOrEqual(50)
       const burnes = all.indexOf('Corbin B')
@@ -463,7 +463,7 @@ async function adding(
         console.log(`      the server's page still on its way: ${loadingMore}`)
         expect(took).lessThan(2500)
         expect(loadingMore).equals(true)
-        // Corbin Burnes, of the season, is one of the people found before, so
+        // Corbin Burnes, of the division, is one of the people found before, so
         // he is listed at once; the server's answer to his name comes late,
         // and takes the loading row away.
         await tap('Search players')

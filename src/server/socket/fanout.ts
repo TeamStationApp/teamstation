@@ -332,7 +332,7 @@ export class GameFanout {
       const scope: GameScope = {
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
-        seasonId: game.season_id
+        divisionId: game.division_id
       }
       watched.scope = scope
       if (

@@ -50,8 +50,8 @@ describe('umpire leaderboard pages', function () {
     await seedLeaderboard(f)
     // A second credited team, to show the list is not paged.
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.teamB, active: true })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamB, active: true })
       .onConflict(oc => oc.doNothing())
       .execute()
   })

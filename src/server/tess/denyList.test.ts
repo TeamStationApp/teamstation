@@ -115,7 +115,7 @@ describe("Tess's deny list", function () {
       const shape = route.replace(/\{[^}]+\}/g, '{}')
       // A route that takes several kinds is a line for all of them.
       const kinds = shape.replace(
-        /\/groups\/(league|season|team)/,
+        /\/groups\/(league|division|team)/,
         '/groups/{}'
       )
       if (!shapes.has(shape) && !shapes.has(kinds)) missing.push(route)
@@ -318,8 +318,8 @@ describe("Tess's deny list", function () {
       search: ''
     })
     expect(
-      checkApiRequest('GET', '/api/v1/teams?season=sea_1#top')
-    ).deep.equals({ path: '/teams', search: '?season=sea_1' })
+      checkApiRequest('GET', '/api/v1/teams?division=sea_1#top')
+    ).deep.equals({ path: '/teams', search: '?division=sea_1' })
     expect(checkApiRequest('GET', '/api/v1')).deep.equals({
       path: '/',
       search: ''

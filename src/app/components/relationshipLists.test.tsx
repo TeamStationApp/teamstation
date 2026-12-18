@@ -47,7 +47,7 @@ async function render(element: React.ReactElement): Promise<void> {
   })
   await settle(0)
 }
-const group = (kind: 'team' | 'season' | 'league', id = 'one'): PublicGroup =>
+const group = (kind: 'team' | 'division' | 'league', id = 'one'): PublicGroup =>
   asPublicGroup({
     kind,
     id,
@@ -91,7 +91,7 @@ describe('relationship list presentation and confirmation', () => {
     expect(rowTextColor('League')).equals('rgb(87, 93, 84)')
     expect(rowTextColor('Leave')).equals('rgb(186, 26, 26)')
   })
-  it('keeps season links, and the detail beside them, on one second line', async () => {
+  it('keeps division links, and the detail beside them, on one second line', async () => {
     const name = '2027 Spring Regular Season Majors Division'
     await render(
       <ActionList bounded>
@@ -205,7 +205,7 @@ describe('relationship list presentation and confirmation', () => {
       <ScopedThemeProvider theme={{ ...tsBallpark, rem: value => value * 24 }}>
         <ParticipationList
           client={api}
-          owner={{ kind: 'season', id: 'season', name: 'Demo Season' }}
+          owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
           groups={[
             { ...group('team'), name: 'Willow Woods Westward Wanderers' }
           ]}
@@ -219,7 +219,7 @@ describe('relationship list presentation and confirmation', () => {
         n.textContent === 'Willow Woods Westward Wanderers'
     )!
     expect(parseFloat(getComputedStyle(name).fontSize)).greaterThan(24)
-    // The season's participating teams share one card, as the team's seasons do.
+    // The division's participating teams share one card, as the team's divisions do.
     const card = document.querySelector<HTMLElement>(
       '[data-testid="participating-teams-list"]'
     )!
@@ -260,20 +260,20 @@ describe('relationship list presentation and confirmation', () => {
     expect(tileColour('DO')).equals(rgb(teamTint('one')))
     expect(find('End Demo one')?.textContent).equals('End')
   })
-  it('draws a league on its id’s tint, and a season on its league’s tint and picture', async () => {
+  it('draws a league on its id’s tint, and a division on its league’s tint and picture', async () => {
     await render(
       <ActionList bounded>
         <GroupRelationshipRow group={group('league', 'lea_demo')} />
         <GroupRelationshipRow
           group={{
-            ...group('season', 'sea_plain'),
-            name: 'Plain Season',
+            ...group('division', 'sea_plain'),
+            name: 'Plain Division',
             leagueId: 'lea_demo'
           }}
         />
         <GroupRelationshipRow
           group={{
-            ...group('season', 'sea_pictured'),
+            ...group('division', 'sea_pictured'),
             leagueId: 'lea_demo',
             leaguePictureUrl: 'https://images.example.test/league.png'
           }}
@@ -282,12 +282,12 @@ describe('relationship list presentation and confirmation', () => {
     )
     expect(tileColour('DL')).equals(rgb(leagueTint('lea_demo')))
     // Initials on the league's colour where neither has a picture.
-    expect(tileColour('PS')).equals(rgb(leagueTint('lea_demo')))
-    // A season without a picture of its own draws its league's.
+    expect(tileColour('PD')).equals(rgb(leagueTint('lea_demo')))
+    // A division without a picture of its own draws its league's.
     expect(document.body.innerHTML).includes('league.png')
     expect(text()).not.includes('DS')
   })
-  it('confirms only the selected season-side team, with retry and one success refresh', async () => {
+  it('confirms only the selected division-side team, with retry and one success refresh', async () => {
     const calls: unknown[] = []
     let changed = 0
     let fail = true
@@ -298,13 +298,13 @@ describe('relationship list presentation and confirmation', () => {
     await render(
       <ParticipationList
         client={api}
-        owner={{ kind: 'season', id: 'season', name: 'Demo Season' }}
+        owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
         groups={[group('team'), group('team', 'two')]}
         onLeft={() => changed++}
       />
     )
     await press('End participation for Demo two')
-    expect(text()).includes('End participation for Demo two in Demo Season?')
+    expect(text()).includes('End participation for Demo two in Demo Division?')
     expect(calls).length(0)
     await press('Cancel participation end')
     expect(calls).length(0)
@@ -315,8 +315,8 @@ describe('relationship list presentation and confirmation', () => {
     fail = false
     await press('Confirm end participation')
     expect(calls).deep.equals([
-      ['season', 'two'],
-      ['season', 'two']
+      ['division', 'two'],
+      ['division', 'two']
     ])
     expect(changed).equals(1)
   })
@@ -331,7 +331,7 @@ describe('relationship list presentation and confirmation', () => {
     ): React.ReactElement => (
       <ParticipationList
         client={api}
-        owner={{ kind: 'season', id: 'season', name: 'Demo Season' }}
+        owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
         groups={groups}
         disabled={disabled}
         onLeft={() => {}}
@@ -361,7 +361,7 @@ describe('relationship list presentation and confirmation', () => {
     ): React.ReactElement => (
       <ParticipationList
         client={client}
-        owner={{ kind: 'season', id, name: 'Demo Season' }}
+        owner={{ kind: 'division', id, name: 'Demo Division' }}
         groups={[group('team')]}
         onLeft={() => refreshed++}
       />

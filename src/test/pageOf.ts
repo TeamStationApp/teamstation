@@ -72,19 +72,19 @@ interface ListedGame {
   status: string
   endAt?: string | null
   videoCount?: number
-  seasonId?: string | null
+  divisionId?: string | null
 }
 
-/** What a first page says of a whole list, newest season first. */
+/** What a first page says of a whole list, newest division first. */
 export function countsOf(games: readonly ListedGame[]): ListCounts {
   return {
     total: games.length,
     upcoming: gamesFor(games, 'upcoming').length,
     withVideo: games.filter(game => (game.videoCount ?? 0) > 0).length,
     videos: games.reduce((total, game) => total + (game.videoCount ?? 0), 0),
-    newestSeasonId:
-      gamesFor(games, 'all').find(game => game.seasonId != null)?.seasonId ??
-      null
+    newestDivisionId:
+      gamesFor(games, 'all').find(game => game.divisionId != null)
+        ?.divisionId ?? null
   }
 }
 

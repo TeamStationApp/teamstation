@@ -314,7 +314,7 @@ export async function personAffiliations(
         reader != null && rows.includes(reader.userId),
         heldBy(personId)
           .filter(m => m.is_player)
-          .map(m => ({ teamId: m.team_id, seasonId: null }))
+          .map(m => ({ teamId: m.team_id, divisionId: null }))
       ) || rows.some(row => scopes.guardedIds?.has(row) === true)
     seen.set(personId, answer)
     return answer

@@ -115,7 +115,7 @@ const game = asGameSummary({
   awayTeamId: 'tem_visitors',
   homeTeamName: 'Demo Hawks',
   awayTeamName: 'Demo Visitors',
-  seasonId: 'sea_1',
+  divisionId: 'sea_1',
   startAt: '2026-05-02T18:30:00.000Z',
   venue: null,
   status: 'final',
@@ -230,7 +230,7 @@ describe('a non-member’s team page', function () {
           logoPath: null,
           logoUrl: null,
           record: null,
-          seasonCategory: 'unscheduled',
+          divisionCategory: 'unscheduled',
           canViewPrivate: false,
           kind: 'full'
         }}
@@ -275,9 +275,9 @@ describe('a non-member’s team page', function () {
     ).not.equals(null)
   })
 
-  it('shows the season’s performance and keeps the batting and pitching for members, unasked', async function () {
+  it('shows the division’s performance and keeps the batting and pitching for members, unasked', async function () {
     const { asked } = await team('stats')
-    expect(text()).includes('SEASON PERFORMANCE')
+    expect(text()).includes('DIVISION PERFORMANCE')
     expect(text()).includes('2–0')
     expect(text()).includes(
       'You need to be a member of this team to see individual player stats.'
@@ -336,7 +336,7 @@ describe('the team card’s right-hand column', function () {
           logoPath: null,
           logoUrl: null,
           record: null,
-          seasonCategory: 'unscheduled',
+          divisionCategory: 'unscheduled',
           canViewPrivate: viewer !== 'non-member',
           kind: 'full'
         }}
@@ -467,8 +467,8 @@ describe('a non-member’s game page', function () {
       if (currentSession !== true) asked.push('teams')
       return []
     }
-    client.seasonTeams = async () => {
-      if (currentSession !== true) asked.push('seasonTeams')
+    client.divisionTeams = async () => {
+      if (currentSession !== true) asked.push('divisionTeams')
       return []
     }
     client.eventInfo = async () => {
@@ -715,14 +715,14 @@ describe('a non-member’s game page', function () {
     })
 
   for (const signedIn of [false, true])
-    it(`keeps scheduling permissions correct through refresh for ${signedIn ? 'a signed-in nonmember with season rights' : 'a guest'}`, async () => {
+    it(`keeps scheduling permissions correct through refresh for ${signedIn ? 'a signed-in nonmember with division rights' : 'a guest'}`, async () => {
       const game = {
         ...gameFixture,
         // Do not let a false projection flag authorize a signed-out viewer.
         nonMemberView: signedIn,
         canScore: false,
         venue: 'Demo Public Field',
-        seasonId: 'demo-season',
+        divisionId: 'demo-division',
         startAt: new Date(Date.now() + 86400000).toISOString()
       }
       const client = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -736,8 +736,8 @@ describe('a non-member’s game page', function () {
         asked.push('teams')
         return []
       }
-      client.seasonTeams = async () => {
-        asked.push('seasonTeams')
+      client.divisionTeams = async () => {
+        asked.push('divisionTeams')
         return []
       }
       client.gameScheduling = async () => {
@@ -746,7 +746,7 @@ describe('a non-member’s game page', function () {
           game: {
             homeTeamId: 'home',
             awayTeamId: 'away',
-            seasonId: null,
+            divisionId: null,
             startAt: game.startAt,
             venue: null,
             outsideTournament: null,
@@ -824,8 +824,8 @@ describe('a non-member’s game page', function () {
         document.querySelector('[aria-label="Event settings"][role="button"]')
       if (signedIn) {
         expect(asked.filter(path => path === 'teams')).deep.equals(['teams'])
-        expect(asked.filter(path => path === 'seasonTeams')).deep.equals([
-          'seasonTeams'
+        expect(asked.filter(path => path === 'divisionTeams')).deep.equals([
+          'divisionTeams'
         ])
         expect(asked.filter(path => path === 'scheduling')).deep.equals([
           'scheduling'
@@ -849,8 +849,8 @@ describe('a non-member’s game page', function () {
       expect(reads).greaterThan(previousReads)
       if (signedIn) {
         expect(asked.filter(path => path === 'teams')).deep.equals(['teams'])
-        expect(asked.filter(path => path === 'seasonTeams')).deep.equals([
-          'seasonTeams'
+        expect(asked.filter(path => path === 'divisionTeams')).deep.equals([
+          'divisionTeams'
         ])
         expect(asked.filter(path => path === 'scheduling')).deep.equals([
           'scheduling',

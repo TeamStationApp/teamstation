@@ -424,13 +424,13 @@ const attachment = (over: Partial<AttachmentRef> = {}): AttachmentRef => ({
 })
 
 describe('the chat list', function () {
-  it('shows the season before its league while retaining the audience label', async function () {
+  it('shows the division before its league while retaining the audience label', async function () {
     const engine = new FakeEngine()
     engine.list = [
       chat({
-        id: 'season',
-        kind: 'seasonStaff',
-        scope: { type: 'season', id: 'sea_spring' },
+        id: 'division',
+        kind: 'divisionStaff',
+        scope: { type: 'division', id: 'sea_spring' },
         title: 'Spring - Demo League Staff',
         scopeName: 'Spring - Demo League',
         avatarName: 'Spring'
@@ -444,11 +444,14 @@ describe('the chat list', function () {
         onNewMessage={() => {}}
       />
     )
-    await until('the season row', () => button('Spring - Demo League') != null)
+    await until(
+      'the division row',
+      () => button('Spring - Demo League') != null
+    )
     expect(text()).contains('Spring - Demo League')
-    expect(text()).contains('Season Staff')
+    expect(text()).contains('Division Staff')
     await press('Spring - Demo League')
-    expect(opened).deep.equals(['season'])
+    expect(opened).deep.equals(['division'])
   })
 
   it('groups chats, counts unread, badges locked and closed, and opens one', async function () {
@@ -991,7 +994,7 @@ describe('a conversation', function () {
     const { engine } = await open(
       view({
         conversation: chat({
-          kind: 'seasonAnnouncements',
+          kind: 'divisionAnnouncements',
           title: 'QPLL Spring 2027 Announcements',
           canPost: false
         }),
@@ -1000,7 +1003,7 @@ describe('a conversation', function () {
       })
     )
     expect(labelled('Message')).equals(null)
-    expect(text()).contains('Only season staff post here. You can react.')
+    expect(text()).contains('Only division staff post here. You can react.')
     await longPress('Opening day is Saturday')
     expect(button('Reply')).equals(undefined)
     await press('React with 👍')
@@ -2274,7 +2277,7 @@ describe('members, approvals and safety numbers', function () {
   })
 })
 
-describe('entity chat links on a team or season page', function () {
+describe('entity chat links on a team or division page', function () {
   it('opens each chat, and shows an empty section without one', async function () {
     const opened: string[] = []
     await render(

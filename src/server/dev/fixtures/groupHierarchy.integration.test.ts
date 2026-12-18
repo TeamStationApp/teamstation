@@ -25,12 +25,12 @@ const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 const TREE = {
   leagueA: ['leagues', 'Demo League A', 'leagueAdmin'],
   leagueB: ['leagues', 'Demo League B', 'leagueBAdmin'],
-  seasonA: ['seasons', 'Demo Regular', 'leagueAdmin'],
-  playoffs: ['seasons', 'Demo Playoffs', 'leagueAdmin'],
-  seasonB: ['seasons', 'Demo Tournament', 'leagueBAdmin'],
+  divisionA: ['divisions', 'Demo Regular', 'leagueAdmin'],
+  playoffs: ['divisions', 'Demo Playoffs', 'leagueAdmin'],
+  divisionB: ['divisions', 'Demo Tournament', 'leagueBAdmin'],
   teamA: ['teams', 'Demo Hawks', 'leagueAdmin'],
   teamB: ['teams', 'Demo Eagles', 'leagueBAdmin'],
-  standaloneSeason: ['seasons', 'Demo Standalone', 'standaloneAdmin'],
+  standaloneDivision: ['divisions', 'Demo Standalone', 'standaloneAdmin'],
   standaloneTeam: ['teams', 'Demo Visitors', 'standaloneAdmin']
 } as const
 
@@ -103,7 +103,7 @@ describe('the group-hierarchy world', function () {
     }
   })
 
-  it('builds the league, season and team tree under the nonce', async function () {
+  it('builds the league, division and team tree under the nonce', async function () {
     const world = await seed()
     expect(Object.keys(world.ids).sort()).deep.equals(Object.keys(TREE).sort())
     for (const [key, [table, name]] of Object.entries(TREE)) {
@@ -114,25 +114,25 @@ describe('the group-hierarchy world', function () {
         .executeTakeFirstOrThrow()
       expect(row.name, key).equals(`${name} ${world.nonce}`)
     }
-    const seasons = await the()
-      .selectFrom('seasons')
+    const divisions = await the()
+      .selectFrom('divisions')
       .select(['id', 'league_id', 'starts_on', 'ends_on', 'timezone'])
       .where('id', 'in', [
-        world.ids.seasonA,
+        world.ids.divisionA,
         world.ids.playoffs,
-        world.ids.seasonB,
-        world.ids.standaloneSeason
+        world.ids.divisionB,
+        world.ids.standaloneDivision
       ])
       .execute()
-    const leagueOf = Object.fromEntries(seasons.map(s => [s.id, s.league_id]))
-    expect(leagueOf[world.ids.seasonA]).equals(world.ids.leagueA)
+    const leagueOf = Object.fromEntries(divisions.map(s => [s.id, s.league_id]))
+    expect(leagueOf[world.ids.divisionA]).equals(world.ids.leagueA)
     expect(leagueOf[world.ids.playoffs]).equals(world.ids.leagueA)
-    expect(leagueOf[world.ids.seasonB]).equals(world.ids.leagueB)
-    expect(leagueOf[world.ids.standaloneSeason]).equals(null)
-    for (const s of seasons) expect(s.timezone).equals('UTC')
+    expect(leagueOf[world.ids.divisionB]).equals(world.ids.leagueB)
+    expect(leagueOf[world.ids.standaloneDivision]).equals(null)
+    for (const s of divisions) expect(s.timezone).equals('UTC')
     const parents = await the()
-      .selectFrom('season_team_parents')
-      .select(['team_id', 'season_id'])
+      .selectFrom('division_team_parents')
+      .select(['team_id', 'division_id'])
       .where('team_id', 'in', [
         world.ids.teamA,
         world.ids.teamB,
@@ -140,10 +140,10 @@ describe('the group-hierarchy world', function () {
       ])
       .execute()
     expect(
-      Object.fromEntries(parents.map(p => [p.team_id, p.season_id]))
+      Object.fromEntries(parents.map(p => [p.team_id, p.division_id]))
     ).deep.equals({
-      [world.ids.teamA]: world.ids.seasonA,
-      [world.ids.teamB]: world.ids.seasonB
+      [world.ids.teamA]: world.ids.divisionA,
+      [world.ids.teamB]: world.ids.divisionB
     })
     const teams = await the()
       .selectFrom('teams')

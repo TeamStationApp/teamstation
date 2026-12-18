@@ -20,8 +20,8 @@ describe('competition removal uses current authority under the shared lock', fun
   beforeEach(async () => {
     f = await groupFixture()
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamA, season_id: f.seasonB, active: true })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamA, division_id: f.divisionB, active: true })
       .execute()
   })
   afterEach(async () => {
@@ -31,8 +31,8 @@ describe('competition removal uses current authority under the shared lock', fun
     it(`rejects a queued removal after ${loss} commits and preserves competition membership`, async () => {
       await setScopeRoles(
         f.h.db,
-        loss === 'parent' ? 'season' : 'team',
-        loss === 'parent' ? f.seasonA : f.teamA,
+        loss === 'parent' ? 'division' : 'team',
+        loss === 'parent' ? f.divisionA : f.teamA,
         userIdOfGumbo(106),
         { admin: true, flags: [] },
         userIdOfGumbo(101)
@@ -55,10 +55,10 @@ describe('competition removal uses current authority under the shared lock', fun
       })
       const holder = f.h.db.transaction().execute(async trx => {
         await trx
-          .selectFrom('season_teams')
+          .selectFrom('division_teams')
           .select('team_id')
           .where('team_id', '=', f.teamA)
-          .where('season_id', '=', f.seasonB)
+          .where('division_id', '=', f.divisionB)
           .forUpdate()
           .execute()
         rowReady()
@@ -81,7 +81,7 @@ describe('competition removal uses current authority under the shared lock', fun
             await previewParents(trx, [
               {
                 operation: 'detach',
-                parent: { kind: 'season', id: f.seasonA },
+                parent: { kind: 'division', id: f.divisionA },
                 child: { kind: 'team', id: f.teamA }
               }
             ])
@@ -101,7 +101,7 @@ describe('competition removal uses current authority under the shared lock', fun
       try {
         removal = f.h.request(
           'DELETE',
-          `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+          `/divisions/${f.divisionB}/memberships/${f.teamA}`,
           undefined,
           106
         )
@@ -125,9 +125,9 @@ describe('competition removal uses current authority under the shared lock', fun
         expect(
           (
             await f.h.db
-              .selectFrom('season_teams')
+              .selectFrom('division_teams')
               .select('active')
-              .where('season_id', '=', f.seasonB)
+              .where('division_id', '=', f.divisionB)
               .where('team_id', '=', f.teamA)
               .executeTakeFirstOrThrow()
           ).active
@@ -136,7 +136,7 @@ describe('competition removal uses current authority under the shared lock', fun
           (
             await f.h.request(
               'DELETE',
-              `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+              `/divisions/${f.divisionB}/memberships/${f.teamA}`,
               undefined,
               102
             )

@@ -11,13 +11,13 @@ import { RadioMark } from './RadioMark'
 
 /** What a player's figures are narrowed to. Everything unset is a career. */
 export interface StatFilter {
-  seasonId?: string
+  divisionId?: string
   teamId?: string
   year?: number
 }
 
 export interface StatFilterModalProps {
-  /** The seasons, teams and years this player actually has figures for. */
+  /** The divisions, teams and years this player actually has figures for. */
   options: PlayerStats['options']
   filter: StatFilter
   onApply: (filter: StatFilter) => void
@@ -28,11 +28,11 @@ export interface StatFilterModalProps {
  * Which games a player's figures are added up from.
  *
  * A tall list of single choices rather than a row of controls, because the four
- * are alternatives and not settings: a career, or one season, or one team, or
- * one year. Choosing a season and a team at once would mean explaining what the
+ * are alternatives and not settings: a career, or one division, or one team, or
+ * one year. Choosing a division and a team at once would mean explaining what the
  * combination does, and nobody wants an explanation on a stats page.
  *
- * Only what this player has is offered. A season they never played in is not a
+ * Only what this player has is offered. A division they never played in is not a
  * filter that returns nothing — it is not there.
  */
 export function StatFilterModal(
@@ -43,7 +43,7 @@ export function StatFilterModal(
   const [chosen, setChosen] = useState<StatFilter>(filter)
 
   const isCareer =
-    chosen.seasonId == null && chosen.teamId == null && chosen.year == null
+    chosen.divisionId == null && chosen.teamId == null && chosen.year == null
 
   const choose = (next: StatFilter): void => {
     setChosen(next)
@@ -76,19 +76,21 @@ export function StatFilterModal(
               }}
             />
 
-            {options.seasons.length > 0 && (
+            {options.divisions.length > 0 && (
               <Text style={styles.group}>
-                {lstrings.player_filter_by_season}
+                {lstrings.player_filter_by_division}
               </Text>
             )}
-            {options.seasons.map(season => (
+            {options.divisions.map(division => (
               <Choice
-                key={season.seasonId}
-                label={season.name}
-                detail={season.year == null ? undefined : String(season.year)}
-                on={chosen.seasonId === season.seasonId}
+                key={division.divisionId}
+                label={division.name}
+                detail={
+                  division.year == null ? undefined : String(division.year)
+                }
+                on={chosen.divisionId === division.divisionId}
                 onPress={() => {
-                  choose({ seasonId: season.seasonId })
+                  choose({ divisionId: division.divisionId })
                 }}
               />
             ))}

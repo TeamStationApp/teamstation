@@ -9,7 +9,7 @@ const WINDOW = { width: 402, height: 874 }
 /**
  * A dump world's committed testing account signs in through the real
  * password form and finds the team its accounts file says it holds. The
- * runner restores `coach-season-dump` on the stack and migrates it forward
+ * runner restores `coach-division-dump` on the stack and migrates it forward
  * before the scenario, so nothing is seeded here.
  */
 export default defineHarness({
@@ -18,11 +18,11 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/HomeScreen.tsx',
-    'e2e/fixtures/dumps/coach-season-dump.dump',
-    'e2e/fixtures/dumps/coach-season-dump.accounts.json'
+    'e2e/fixtures/dumps/coach-division-dump.dump',
+    'e2e/fixtures/dumps/coach-division-dump.accounts.json'
   ],
   stack: 'isolated',
-  fixtures: ['coach-season-dump'],
+  fixtures: ['coach-division-dump'],
   exclusive: false,
   surfaces: {
     'web-chromium': {

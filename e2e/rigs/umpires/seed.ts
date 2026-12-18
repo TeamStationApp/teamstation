@@ -111,7 +111,7 @@ export async function dailyGames(
 }
 
 /**
- * "Fall Minors": a second current season of Demo League, requiring a minors
+ * "Fall Minors": a second current division of Demo League, requiring a minors
  * level with the world's counts, and `games` games, one a day, each three
  * hours before a Demo Regular copy the same day in Los Angeles
  * (`umpireBrowserFixture`'s `addFallMinors`).
@@ -123,7 +123,7 @@ export async function addFallMinors(
 ): Promise<{ fall: string; minors: string; games: string[] }> {
   const { ids } = world
   const fall = newId('sea')
-  await insert(sql, 'seasons', {
+  await insert(sql, 'divisions', {
     id: fall,
     league_id: ids.league,
     name: 'Fall Minors',
@@ -139,14 +139,14 @@ export async function addFallMinors(
     name: 'minors',
     position: 1
   })
-  await insert(sql, 'season_umpire_requirements', {
-    season_id: fall,
+  await insert(sql, 'division_umpire_requirements', {
+    division_id: fall,
     level_id: minors
   })
   await requireCounts(sql, world, fall)
   for (const team of [ids.hawks, ids.eagles])
-    await insert(sql, 'season_teams', {
-      season_id: fall,
+    await insert(sql, 'division_teams', {
+      division_id: fall,
       team_id: team,
       active: true
     })
@@ -154,17 +154,17 @@ export async function addFallMinors(
     sql,
     world,
     games,
-    { season_id: fall, notes: null },
+    { division_id: fall, notes: null },
     -3
   )
   return { fall, minors, games: copies }
 }
 
-/** A season's Plate and Field counts (`seedUmpireCounts`). */
+/** A division's Plate and Field counts (`seedUmpireCounts`). */
 export async function requireCounts(
   sql: Sql,
   world: FixtureManifest,
-  season: string,
+  division: string,
   counts: { plate?: boolean; field?: number; optional?: number } = {}
 ): Promise<void> {
   const { plate = true, field = 1, optional = 0 } = counts
@@ -173,9 +173,9 @@ export async function requireCounts(
     [world.ids.field, field, optional]
   ] as const)
     await sql(
-      `insert into season_umpire_type_requirements (season_id, type_id, required_count, optional_count) values ($1, $2, $3, $4)
-       on conflict (season_id, type_id) do update set required_count = excluded.required_count, optional_count = excluded.optional_count`,
-      [season, type, required, extra]
+      `insert into division_umpire_type_requirements (division_id, type_id, required_count, optional_count) values ($1, $2, $3, $4)
+       on conflict (division_id, type_id) do update set required_count = excluded.required_count, optional_count = excluded.optional_count`,
+      [division, type, required, extra]
     )
 }
 
@@ -273,11 +273,11 @@ export async function unready(sql: Sql, world: FixtureManifest): Promise<void> {
   )
   await sql(`delete from league_umpires where league_id = $1`, [league])
   await sql(
-    `delete from season_umpire_type_requirements where season_id in (select id from seasons where league_id = $1)`,
+    `delete from division_umpire_type_requirements where division_id in (select id from divisions where league_id = $1)`,
     [league]
   )
   await sql(
-    `delete from season_umpire_requirements where season_id in (select id from seasons where league_id = $1)`,
+    `delete from division_umpire_requirements where division_id in (select id from divisions where league_id = $1)`,
     [league]
   )
   await sql(`delete from umpire_levels where league_id = $1`, [league])

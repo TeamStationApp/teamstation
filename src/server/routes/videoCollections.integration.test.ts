@@ -124,7 +124,7 @@ describe('TV video collections', function () {
       })
       .execute()
   })
-  it('loads team season metadata in one query regardless of game count', async () => {
+  it('loads team division metadata in one query regardless of game count', async () => {
     let queries = 0
     const db = h.db.withPlugin({
       transformQuery: args => {
@@ -295,13 +295,13 @@ describe('TV video collections', function () {
         .execute()
     }
   })
-  it('describes only recorded teams, newest first, and the latest accessible season', async () => {
+  it('describes only recorded teams, newest first, and the latest accessible division', async () => {
     await h.db
       .insertInto('leagues')
       .values({ id: 'lea_video', name: 'Demo League' })
       .execute()
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_video',
         name: 'Autumn',
@@ -313,7 +313,7 @@ describe('TV video collections', function () {
       .execute()
     await h.db
       .updateTable('games')
-      .set({ season_id: 'sea_video' })
+      .set({ division_id: 'sea_video' })
       .where('id', '=', 'gam_tv_01')
       .execute()
     await h.db
@@ -327,7 +327,7 @@ describe('TV video collections', function () {
       })
       .execute()
     const teams = await client.videoTeams()
-    expect(teams.find(t => t.id === 'tem_account')?.videoSeason).deep.equals({
+    expect(teams.find(t => t.id === 'tem_account')?.videoDivision).deep.equals({
       name: 'Autumn',
       leagueName: 'Demo League'
     })
@@ -347,7 +347,7 @@ describe('TV video collections', function () {
       .execute()
     await h.db
       .updateTable('games')
-      .set({ season_id: null })
+      .set({ division_id: null })
       .where('id', '=', 'gam_tv_01')
       .execute()
   })

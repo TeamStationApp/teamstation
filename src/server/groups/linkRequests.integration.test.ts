@@ -2,8 +2,13 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
 import { setScopeRoles } from '../invites/people'
+import { createRelationshipRequest } from './requests'
 
 describe('two-sided relationship invitations and shared inbox', function () {
   this.timeout(60000)
@@ -21,8 +26,8 @@ describe('two-sided relationship invitations and shared inbox', function () {
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
-        sender: { kind: 'season', id: f.seasonB },
+        divisionId: f.divisionB,
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: key
       },
       user
@@ -100,18 +105,18 @@ describe('two-sided relationship invitations and shared inbox', function () {
     )
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(1)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(0)
     expect(
@@ -124,6 +129,79 @@ describe('two-sided relationship invitations and shared inbox', function () {
         )
       ).status
     ).equals(200)
+  })
+  it('refuses competition for no full team or no division, and an acceptance once the division’s dates move', async () => {
+    const range = {
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'America/New_York'
+    }
+    const refusal = async (
+      who: number,
+      sender: { kind: 'division' | 'team'; id: string },
+      teamId: string,
+      divisionId: string
+    ): Promise<unknown> => {
+      try {
+        await createRelationshipRequest(f.h.db, actor(who), {
+          sender,
+          terms: { kind: 'participation', teamId, divisionId, range },
+          confirmBoth: false,
+          idempotencyKey: `participation-refused-${teamId}-${divisionId}`
+        })
+      } catch (error) {
+        return error
+      }
+      throw new Error('expected a refusal')
+    }
+    expect(
+      await refusal(
+        102,
+        { kind: 'division', id: f.divisionB },
+        'missingTeam',
+        f.divisionB
+      )
+    ).deep.include({
+      code: 'notFound',
+      message: 'Choose a full TeamStation team for division membership'
+    })
+    expect(
+      await refusal(
+        101,
+        { kind: 'team', id: f.teamA },
+        f.teamA,
+        'missingDivision'
+      )
+    ).deep.include({ code: 'notFound' })
+    const id = await participation('participation-moved-dates')
+    const division = await f.h.db
+      .selectFrom('divisions')
+      .select('ends_on')
+      .where('id', '=', f.divisionB)
+      .executeTakeFirstOrThrow()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ ends_on: '2099-12-31' })
+      .where('id', '=', f.divisionB)
+      .execute()
+    try {
+      const accepted = await f.h.request(
+        'POST',
+        `/relationship-requests/${id}/accept`,
+        {},
+        101
+      )
+      expect(accepted.status).equals(409)
+      expect(((await accepted.json()) as { message: string }).message).equals(
+        'The division time frame changed. Send a fresh invitation.'
+      )
+    } finally {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ ends_on: division.ends_on })
+        .where('id', '=', f.divisionB)
+        .execute()
+    }
   })
   it('enforces seven days exactly and sender withdrawal/resend invalidates old actions', async () => {
     const id = await participation('boundary-before')
@@ -206,7 +284,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             kind: 'participation',
             teamId: f.teamA,
-            seasonId: f.seasonB,
+            divisionId: f.divisionB,
             sender: { kind: 'team', id: f.teamA },
             idempotencyKey: 'no-rights-user'
           },
@@ -223,10 +301,10 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.teamA },
-            parent: { kind: 'season', id: f.seasonB }
+            parent: { kind: 'division', id: f.divisionB }
           }
         ],
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: 'conflicting-parent'
       },
       102
@@ -241,7 +319,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.teamA },
-            parent: { kind: 'season', id: f.playoffs }
+            parent: { kind: 'division', id: f.playoffs }
           }
         ],
         sender: { kind: 'team', id: f.teamA },
@@ -309,7 +387,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
       .where('scope_id', '=', f.teamA)
       .where('user_id', '=', userIdOfGumbo(101))
       .execute()
-    // Still inherited from the real parent league/seasons, so removing one path preserves approval.
+    // Still inherited from the real parent league/divisions, so removing one path preserves approval.
     expect(
       (
         await f.h.request(

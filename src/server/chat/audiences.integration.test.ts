@@ -11,9 +11,9 @@ import {
 } from './audiences'
 import { type ChatFixture, openChatFixture } from './chatTestFixture'
 import {
+  divisionTitle,
   scopeIdentities,
   scopesOf,
-  seasonTitle,
   type Titled,
   titlesOf
 } from './titles'
@@ -38,8 +38,8 @@ describe('chat audiences (U5)', function () {
     }
     fixture = opened
     const db = fixture.db
-    const { seasonId, leagueId, teams } = fixture.seed
-    // A videographer-only team role, a season member and a league member.
+    const { divisionId, leagueId, teams } = fixture.seed
+    // A videographer-only team role, a division member and a league member.
     const v = await fixture.person('V')
     await db
       .insertInto('scope_roles')
@@ -53,11 +53,11 @@ describe('chat audiences (U5)', function () {
       .execute()
     const sm = await fixture.person('SM')
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: sm,
-        season_id: seasonId
+        division_id: divisionId
       })
       .execute()
     const lm = await fixture.person('LM')
@@ -225,22 +225,23 @@ describe('chat audiences (U5)', function () {
     ])
   })
 
-  it('seasonStaff: season roles and league roles', async function () {
-    expect(await audience('seasonStaff', fixture.seed.seasonId)).deep.equals([
-      'K',
-      'L',
-      'S'
-    ])
+  it('divisionStaff: division roles and league roles', async function () {
+    expect(
+      await audience('divisionStaff', fixture.seed.divisionId)
+    ).deep.equals(['K', 'L', 'S'])
   })
 
-  it('seasonAllStaff: season staff and every full team’s staff', async function () {
-    expect(await audience('seasonAllStaff', fixture.seed.seasonId)).deep.equals(
-      sorted(['K', 'L', 'S', ...hawksStaff, ...eaglesStaff])
+  it('divisionAllStaff: division staff and every full team’s staff', async function () {
+    expect(
+      await audience('divisionAllStaff', fixture.seed.divisionId)
+    ).deep.equals(sorted(['K', 'L', 'S', ...hawksStaff, ...eaglesStaff]))
+  })
+
+  it('divisionAnnouncements: All Staff, Members, division and league members, never a fan', async function () {
+    const keys = await audience(
+      'divisionAnnouncements',
+      fixture.seed.divisionId
     )
-  })
-
-  it('seasonAnnouncements: All Staff, Members, season and league members, never a fan', async function () {
-    const keys = await audience('seasonAnnouncements', fixture.seed.seasonId)
     expect(keys).deep.equals(
       sorted([
         'K',
@@ -271,7 +272,7 @@ describe('chat audiences (U5)', function () {
     ])
   })
 
-  it('a league admin is in Org and Season Staff but not Hawks Staff', async function () {
+  it('a league admin is in Org and Division Staff but not Hawks Staff', async function () {
     expect(await audience('teamStaff', fixture.seed.teams.hawks)).not.includes(
       'L'
     )
@@ -286,7 +287,10 @@ describe('chat audiences (U5)', function () {
       const keys = await audience(kind, fixture.seed.teams.hawks)
       for (const key of ['Q', 'R', 'T']) expect(keys).not.includes(key)
     }
-    const keys = await audience('seasonAnnouncements', fixture.seed.seasonId)
+    const keys = await audience(
+      'divisionAnnouncements',
+      fixture.seed.divisionId
+    )
     for (const key of ['Q', 'R', 'T', 'V']) expect(keys).not.includes(key)
   })
 
@@ -346,7 +350,7 @@ describe('chat audiences (U5)', function () {
   })
 
   it('names each scope kind’s scope type', function () {
-    expect(scopeTypeOf('seasonAllStaff')).equals('season')
+    expect(scopeTypeOf('divisionAllStaff')).equals('division')
     expect(scopeTypeOf('leagueOrg')).equals('league')
     expect(scopeTypeOf('leagueUmpires')).equals('league')
     expect(scopeTypeOf('teamFans')).equals('team')
@@ -359,9 +363,9 @@ describe('chat audiences (U5)', function () {
       .set({ name: 'Harbor League' })
       .where('id', '=', fixture.seed.leagueId)
       .execute()
-    const loose = makeId('season')
+    const loose = makeId('division')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: loose,
         name: 'Fall Ball',
@@ -391,21 +395,21 @@ describe('chat audiences (U5)', function () {
       },
       {
         id: 'd',
-        kind: 'seasonStaff',
-        scopeType: 'season',
-        scopeId: fixture.seed.seasonId
+        kind: 'divisionStaff',
+        scopeType: 'division',
+        scopeId: fixture.seed.divisionId
       },
       {
         id: 'e',
-        kind: 'seasonAllStaff',
-        scopeType: 'season',
-        scopeId: fixture.seed.seasonId
+        kind: 'divisionAllStaff',
+        scopeType: 'division',
+        scopeId: fixture.seed.divisionId
       },
       {
         id: 'f',
-        kind: 'seasonAnnouncements',
-        scopeType: 'season',
-        scopeId: fixture.seed.seasonId
+        kind: 'divisionAnnouncements',
+        scopeType: 'division',
+        scopeId: fixture.seed.divisionId
       },
       {
         id: 'g',
@@ -419,7 +423,7 @@ describe('chat audiences (U5)', function () {
         scopeType: 'league',
         scopeId: fixture.seed.leagueId
       },
-      { id: 'h', kind: 'seasonStaff', scopeType: 'season', scopeId: loose },
+      { id: 'h', kind: 'divisionStaff', scopeType: 'division', scopeId: loose },
       { id: 'i', kind: 'dm', scopeType: null, scopeId: null },
       { id: 'j', kind: 'teamStaff', scopeType: 'team', scopeId: 'tem_gone' }
     ]
@@ -440,6 +444,6 @@ describe('chat audiences (U5)', function () {
       i: null,
       j: 'Chat Staff'
     })
-    expect(seasonTitle('Spring', null)).equals('Spring')
+    expect(divisionTitle('Spring', null)).equals('Spring')
   })
 })

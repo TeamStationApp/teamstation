@@ -13,7 +13,7 @@ import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { addToScope, rolesAt } from './people'
 
 /**
- * Adding somebody to a team, a season or a league, with no acceptance.
+ * Adding somebody to a team, a division or a league, with no acceptance.
  *
  * Membership and every role, Admin included, take effect the moment they are
  * given. The person is told in their inbox ("Dana Lee added you as Coach of
@@ -32,13 +32,13 @@ export const GRANTABLE: readonly Grantable[] = [...ROLES, 'member']
 export interface Held {
   /** Admin first, then the flags; a team's owner or manager is its admin. */
   roles: Role[]
-  /** A membership of this level itself: a team's, a season's, a league's. */
+  /** A membership of this level itself: a team's, a division's, a league's. */
   member: boolean
 }
 
 /**
  * What somebody holds at this one level. A team's membership is the row's
- * own; a season's or league's is read across every row of the person, as
+ * own; a division's or league's is read across every row of the person, as
  * `visibleScopes` reads it, since a merge leaves those where they were.
  */
 export async function heldAt(
@@ -62,11 +62,11 @@ export async function heldAt(
   }
   const rows = (await onePerson(db, userId)).userIds
   const member =
-    ref.kind === 'season'
+    ref.kind === 'division'
       ? await db
-          .selectFrom('season_members')
+          .selectFrom('division_members')
           .select('id')
-          .where('season_id', '=', ref.id)
+          .where('division_id', '=', ref.id)
           .where('user_id', 'in', rows)
           .executeTakeFirst()
       : await db
@@ -185,7 +185,7 @@ export async function notifyGrant(
   return id
 }
 
-/** A league's, season's or team's name, or a placeholder for one that is gone. */
+/** A league's, division's or team's name, or a placeholder for one that is gone. */
 export async function groupName(
   db: Kysely<Database>,
   ref: GroupRef
@@ -193,8 +193,8 @@ export async function groupName(
   const table =
     ref.kind === 'league'
       ? 'leagues'
-      : ref.kind === 'season'
-        ? 'seasons'
+      : ref.kind === 'division'
+        ? 'divisions'
         : 'teams'
   const row = await db
     .selectFrom(table)

@@ -21,7 +21,7 @@ import {
 } from '../../test/chatAgeTesting'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
 import type { ChatAccess } from '../chat/AgeGate'
-import { seasonTint } from '../components/teamTile'
+import { divisionTint } from '../components/teamTile'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import type { GroupLinkChoice } from './GroupScreen'
@@ -65,7 +65,7 @@ const league = asPublicGroup({
   imageUrl: null,
   locality: null
 })
-const season = (
+const division = (
   id: string,
   name: string,
   startsOn: string,
@@ -73,7 +73,7 @@ const season = (
 ): PublicGroup =>
   asPublicGroup({
     id,
-    kind: 'season',
+    kind: 'division',
     name,
     imageUrl: null,
     locality: null,
@@ -94,16 +94,16 @@ const detail = asGroupDetail({
   group: league,
   parents: [],
   children: [
-    season('season_old', 'Demo Fall', '2025-09-01', '2025-11-30'),
-    season('season_new', 'Demo Spring', '2026-03-01', '2026-05-31'),
-    season('season_custom', 'Demo Classic', '2025-12-26', '2025-12-28'),
+    division('division_old', 'Demo Fall', '2025-09-01', '2025-11-30'),
+    division('division_new', 'Demo Spring', '2026-03-01', '2026-05-31'),
+    division('division_custom', 'Demo Classic', '2025-12-26', '2025-12-28'),
     team('team_hawks', 'Demo Hawks')
   ],
-  participatingSeasons: [],
+  participatingDivisions: [],
   competingTeams: [],
   keptTeams: [team('team_kept', 'Demo Placeholder', true)],
-  teamSeasons: [
-    { teamId: 'team_hawks', seasonIds: ['season_new', 'season_old'] }
+  teamDivisions: [
+    { teamId: 'team_hawks', divisionIds: ['division_new', 'division_old'] }
   ],
   staff: [],
   games: [
@@ -111,7 +111,7 @@ const detail = asGroupDetail({
       id: 'game_demo',
       homeTeam: { id: 'team_hawks', name: 'Demo Hawks' },
       awayTeam: { id: 'team_kept', name: 'Demo Placeholder' },
-      seasonId: 'season_new',
+      divisionId: 'division_new',
       startAt: '2026-04-01T18:00:00Z',
       venue: null,
       status: 'final',
@@ -246,15 +246,15 @@ describe('the league page', () => {
     await press('Teams')
     const title = rowLeaf('Demo Hawks')
     expect(getComputedStyle(title).color).equals('rgb(31, 36, 24)')
-    const seasonLabel = rowLeaf('Demo Spring')
+    const divisionLabel = rowLeaf('Demo Spring')
     const leaveLabel = rowLeaf('Leave')
     // A link stays set apart from the title it sits under.
-    expect(getComputedStyle(seasonLabel).color).equals('rgb(61, 78, 47)')
+    expect(getComputedStyle(divisionLabel).color).equals('rgb(61, 78, 47)')
     expect(getComputedStyle(leaveLabel).color).equals('rgb(186, 26, 26)')
-    const seasonButton = button('Open Demo Spring')!
+    const divisionButton = button('Open Demo Spring')!
     await act(async () => {
-      seasonButton.focus()
-      seasonButton.dispatchEvent(
+      divisionButton.focus()
+      divisionButton.dispatchEvent(
         new window.KeyboardEvent('keydown', {
           key: 'Enter',
           bubbles: true,
@@ -262,12 +262,12 @@ describe('the league page', () => {
         })
       )
     })
-    expect(getComputedStyle(seasonButton).backgroundColor).equals(
+    expect(getComputedStyle(divisionButton).backgroundColor).equals(
       'rgb(196, 212, 184)'
     )
-    expect(getComputedStyle(seasonLabel).color).equals('rgb(61, 78, 47)')
+    expect(getComputedStyle(divisionLabel).color).equals('rgb(61, 78, 47)')
     await act(async () => {
-      seasonButton.dispatchEvent(
+      divisionButton.dispatchEvent(
         new window.KeyboardEvent('keyup', {
           key: 'Enter',
           bubbles: true,
@@ -275,11 +275,11 @@ describe('the league page', () => {
         })
       )
     })
-    expect(getComputedStyle(seasonButton).backgroundColor).equals(
+    expect(getComputedStyle(divisionButton).backgroundColor).equals(
       'rgba(0, 0, 0, 0)'
     )
   })
-  it('keeps dark-theme season names readable on the shared surface', async () => {
+  it('keeps dark-theme division names readable on the shared surface', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     await mount(
@@ -288,19 +288,19 @@ describe('the league page', () => {
       </ScopedThemeProvider>
     )
     expect(rowTextColor('Demo Spring')).equals('rgb(31, 36, 24)')
-    // The season's tile sits on its own colour (no league here, so its id's),
+    // The division's tile sits on its own colour (no league here, so its id's),
     // whatever the theme.
     let tile: HTMLElement = rowLeaf('DS')
     while (getComputedStyle(tile).backgroundColor === 'rgba(0, 0, 0, 0)')
       tile = tile.parentElement!
-    const tint = seasonTint({ id: 'season_new' })
+    const tint = divisionTint({ id: 'division_new' })
     expect(getComputedStyle(tile).backgroundColor).equals(
       `rgb(${[1, 3, 5].map(i => parseInt(tint.slice(i, i + 2), 16)).join(', ')})`
     )
     // Its letters are white, readable on every tile colour.
     expect(rowTextColor('DS')).equals('rgb(255, 255, 255)')
   })
-  it('keeps the dark Auto-Scheduler card readable beside the seasons', async () => {
+  it('keeps the dark Auto-Scheduler card readable beside the divisions', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     await mount(
@@ -329,7 +329,7 @@ describe('the league page', () => {
       'rgb(31, 36, 24)'
     )
   })
-  it('lists seasons newest first by time frame, with no schedule', async () => {
+  it('lists divisions newest first by time frame, with no schedule', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     const opened: GroupRef[] = []
@@ -339,13 +339,13 @@ describe('the league page', () => {
     const text = document.body.textContent ?? ''
     expect(text).not.includes('Schedule and results')
     expect(text).not.includes('Demo Hawks at')
-    for (const label of ['Seasons', 'Teams', 'People'])
+    for (const label of ['Divisions', 'Teams', 'People'])
       expect(button(label), label).not.equals(undefined)
     for (const gone of [
       'Add Team',
       'Create Team',
-      'Add Season',
-      'Create Season',
+      'Add Division',
+      'Create Division',
       'Create placeholder team'
     ])
       expect(button(gone), gone).equals(undefined)
@@ -358,17 +358,17 @@ describe('the league page', () => {
     expect(text).not.includes('Mar 1, 2026')
     expect(text).includes('Dec 26, 2025')
     await press('Open Demo Spring')
-    expect(opened.at(-1)).deep.equals({ kind: 'season', id: 'season_new' })
-    await press('Add season')
+    expect(opened.at(-1)).deep.equals({ kind: 'division', id: 'division_new' })
+    await press('Add division')
     expect(links.at(-1)).deep.include({
-      targetKind: 'season',
+      targetKind: 'division',
       relationship: 'parent',
       direction: 'children'
     })
-    await press('Create season')
-    expect(created.at(-1)).equals('season')
+    await press('Create division')
+    expect(created.at(-1)).equals('division')
   })
-  it('shows each team with its league seasons and confirms a row Leave action', async () => {
+  it('shows each team with its league divisions and confirms a row Leave action', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     let loads = 0
     api.group = async () => {
@@ -386,7 +386,7 @@ describe('the league page', () => {
           {
             operation: 'detach',
             child: { kind: 'team', id: 'team_hawks' },
-            parent: { kind: 'season', id: 'season_new' }
+            parent: { kind: 'division', id: 'division_new' }
           }
         ],
         expected: {},
@@ -411,7 +411,7 @@ describe('the league page', () => {
     expect(text).includes('Placeholder team')
     expect(button('More for Demo Placeholder')).equals(undefined)
     await press('Open Demo Fall')
-    expect(opened.at(-1)).deep.equals({ kind: 'season', id: 'season_old' })
+    expect(opened.at(-1)).deep.equals({ kind: 'division', id: 'division_old' })
     await press('Create team')
     await press('Placeholder team')
     expect(created.at(-1)).equals('placeholder')
@@ -491,7 +491,7 @@ describe('the league page', () => {
     await press('Teams')
     expect(document.body.textContent).includes('No teams in this league yet.')
   })
-  it('reviews a season row departure and cancels without applying it', async () => {
+  it('reviews a division row departure and cancels without applying it', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     const asked: ParentAction[][] = []
@@ -511,21 +511,26 @@ describe('the league page', () => {
     await mount(render(api, []))
     await press('Leave Demo Spring from Demo League')
     expect(asked).length(1)
-    expect(asked[0][0].child).deep.equals({ kind: 'season', id: 'season_new' })
+    expect(asked[0][0].child).deep.equals({
+      kind: 'division',
+      id: 'division_new'
+    })
     await press('Cancel')
     expect(writes).equals(0)
   })
-  it('ends the Seasons tab with the Auto-Scheduler, in a card of its own', async () => {
+  it('ends the Divisions tab with the Auto-Scheduler, in a card of its own', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     const scheduled: GroupRef[] = []
     await mount(render(api, [], [], [], scheduled))
-    const row = button('Auto-Scheduler, Fields, season settings and schedules')
+    const row = button(
+      'Auto-Scheduler, Fields, division settings and schedules'
+    )
     expect(row).not.equals(undefined)
-    // After the last season row, and not in the hero card with the name.
-    const lastSeason = button('Open Demo Fall')!
+    // After the last division row, and not in the hero card with the name.
+    const lastDivision = button('Open Demo Fall')!
     expect(
-      lastSeason.compareDocumentPosition(row!) &
+      lastDivision.compareDocumentPosition(row!) &
         window.Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
     let hero = button('League settings')!
@@ -534,17 +539,17 @@ describe('the league page', () => {
     expect(hero.textContent).includes('Location not set')
     expect(hero.contains(row!)).equals(false)
     // The section's last child, alone in its card.
-    let section = lastSeason.parentElement!
+    let section = lastDivision.parentElement!
     while (!section.contains(row!)) section = section.parentElement!
     expect(section.lastElementChild!.contains(row!)).equals(true)
-    expect(section.lastElementChild!.contains(lastSeason)).equals(false)
+    expect(section.lastElementChild!.contains(lastDivision)).equals(false)
     expect(section.lastElementChild!.textContent).equals(row!.textContent)
-    await press('Auto-Scheduler, Fields, season settings and schedules')
+    await press('Auto-Scheduler, Fields, division settings and schedules')
     expect(scheduled).deep.equals([{ kind: 'league', id: 'league_demo' }])
     for (const tab of ['Teams', 'People']) {
       await press(tab)
       expect(
-        button('Auto-Scheduler, Fields, season settings and schedules'),
+        button('Auto-Scheduler, Fields, division settings and schedules'),
         tab
       ).equals(undefined)
     }
@@ -565,7 +570,7 @@ describe('the league page', () => {
     })
     await mount(render(api, []))
     expect(button('People')).equals(undefined)
-    expect(button('Add season')).equals(undefined)
+    expect(button('Add division')).equals(undefined)
     expect(button('More for Demo Spring')).equals(undefined)
     await press('Teams')
     expect(button('Create team')).equals(undefined)
@@ -608,7 +613,7 @@ describe('the league page', () => {
       answer({
         ...detail,
         children: [
-          season('season_next', 'Demo Summer', '2026-06-01', '2026-08-31')
+          division('division_next', 'Demo Summer', '2026-06-01', '2026-08-31')
         ]
       })
     })
@@ -630,7 +635,7 @@ describe('the league page', () => {
     api.group = async () => ({
       ...detail,
       children: [
-        season('season_next', 'Demo Summer', '2026-06-01', '2026-08-31')
+        division('division_next', 'Demo Summer', '2026-06-01', '2026-08-31')
       ]
     })
     await mount(render(api, []))
@@ -797,14 +802,14 @@ describe('a league’s People tab', () => {
     expect(chatList()).not.equals(null)
   })
 
-  it('sends a Chats address back to Seasons on Not Now, and under 13 shows only the notice', async () => {
+  it('sends a Chats address back to Divisions on Not Now, and under 13 shows only the notice', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     await mount(leagueChats(api, 'ask', 'chats'))
     expect(chatAgeSheet()).not.equals(null)
     await settle(() => {
       pressChatAge('close')
     })
-    expect(pillTabs().selected).equals('Seasons')
+    expect(pillTabs().selected).equals('Divisions')
     await act(async () => root?.unmount())
     document.body.replaceChildren()
     await mount(leagueChats(api, 'blocked'))
@@ -819,7 +824,7 @@ describe('a league’s People tab', () => {
     await settle(() => {
       pressChatAge('ok')
     })
-    expect(pillTabs().selected).equals('Seasons')
+    expect(pillTabs().selected).equals('Divisions')
     expect(chatList()).equals(null)
   })
 })

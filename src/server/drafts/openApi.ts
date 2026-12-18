@@ -16,9 +16,9 @@ const boardContent = {
       properties: {
         pickOrder,
         leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
-        seasonYear: {
+        divisionYear: {
           type: 'integer',
-          description: 'Playing year of the selected season.'
+          description: 'Playing year of the selected division.'
         },
         players: {
           type: 'array',
@@ -107,9 +107,9 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
   route(
     root,
     'post',
-    'Create an independent draft for one league season',
-    { id: text, name: text, seasonId: text, pickOrder },
-    ['id', 'name', 'seasonId']
+    'Create an independent draft for one league division',
+    { id: text, name: text, divisionId: text, pickOrder },
+    ['id', 'name', 'divisionId']
   )
   route(
     one,

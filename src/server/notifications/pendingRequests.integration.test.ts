@@ -41,8 +41,8 @@ describe('pending reads skip resolved request history', function () {
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
-        sender: { kind: 'season', id: f.seasonB },
+        divisionId: f.divisionB,
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: randomUUID()
       },
       102
@@ -210,7 +210,7 @@ describe('pending reads skip resolved request history', function () {
       .updateTable('group_request_sides')
       .set({ approved_by: null, approved_at: null })
       .where('request_id', '=', id)
-      .where('scope_type', '=', 'season')
+      .where('scope_type', '=', 'division')
       .execute()
     const accepted = await f.h.request(
       'POST',

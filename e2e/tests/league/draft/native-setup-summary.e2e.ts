@@ -40,7 +40,7 @@ const SETUP = [
 /**
  * The Age draft (Demo Hawks, Lou Gehrig its head coach, then Draft Eagles,
  * with no manager and a proxy allowed; six players from one assessment, in
- * a season with a year, so the league age cutoff is Step 1) on the phone
+ * a division with a year, so the league age cutoff is Step 1) on the phone
  * the surface names, and a way to sign in on it as a fixture account.
  */
 async function onPhone(ctx: HarnessContext): Promise<{

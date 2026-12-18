@@ -14,13 +14,13 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface LevelPeopleTabProps {
   client: TeamStationClient
-  kind: 'league' | 'season'
+  kind: 'league' | 'division'
   id: string
-  /** A player, opened on their page, narrowed to the season it was. */
+  /** A player, opened on their page, narrowed to the division it was. */
   onOpenPlayer?: (
     userId: string,
     name: string,
-    from?: { seasonId?: string }
+    from?: { divisionId?: string }
   ) => void
   /** Anybody else, as a profile, for whoever manages the level's people. */
   onOpenPerson?: (userId: string, name: string) => void
@@ -34,7 +34,7 @@ export interface LevelPeopleTabProps {
 }
 
 /**
- * A season's or league's People tab: its people in the roster's sections,
+ * A division's or league's People tab: its people in the roster's sections,
  * with no Players (the server lists nobody for playing). Admins, Staff and
  * Spectators show their header and count even when empty, and the level's
  * administrators get Add Staff and Add Spectator beside them. Your own row
@@ -97,7 +97,7 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
             onOpenPlayer(
               person.userId,
               person.shortName,
-              kind === 'season' ? { seasonId: id } : undefined
+              kind === 'division' ? { divisionId: id } : undefined
             )
           }
         if (answer.manages && onOpenPerson != null)

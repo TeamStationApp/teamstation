@@ -60,7 +60,7 @@ await build({
       'src/app/screens/PlayerSettingsTab.test.tsx',
       'src/app/screens/GroupSettingsScreen.test.tsx',
       'src/app/screens/JoinScreen.test.tsx',
-      'src/app/screens/SeasonPresentation.test.tsx',
+      'src/app/screens/DivisionPresentation.test.tsx',
       'src/app/screens/FollowTeamScreen.test.tsx',
       'src/app/umpires/appMask.test.tsx',
       'src/app/umpires/routes.test.tsx',

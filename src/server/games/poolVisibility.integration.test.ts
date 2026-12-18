@@ -45,7 +45,7 @@ const TEAM = {
   herons: 'tem_poolHerons',
   owls: 'tem_poolOwls'
 }
-const SEASON = 'sea_poolFall'
+const DIVISION = 'sea_poolFall'
 const GAME = 'gam_poolGame'
 
 describe('a pool player and who may open their page', function () {
@@ -119,9 +119,9 @@ describe('a pool player and who may open their page', function () {
       .values({ id: 'lea_pool', name: 'Ridgeview' })
       .execute()
     await d
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: SEASON,
+        id: DIVISION,
         league_id: 'lea_pool',
         name: 'Fall',
         year: 2026,
@@ -140,10 +140,10 @@ describe('a pool player and who may open their page', function () {
       )
       .execute()
     await d
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: SEASON, team_id: TEAM.falcons },
-        { season_id: SEASON, team_id: TEAM.herons }
+        { division_id: DIVISION, team_id: TEAM.falcons },
+        { division_id: DIVISION, team_id: TEAM.herons }
       ])
       .execute()
     const scorer = await person('Oliver Marmol', true)
@@ -160,11 +160,11 @@ describe('a pool player and who may open their page', function () {
     const heron = await person('Heron Fan', true)
     await member(heron, TEAM.herons, false)
     await d
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: heron,
-        season_id: SEASON
+        division_id: DIVISION
       })
       .execute()
     const owl = await person('Owl Fan', true)
@@ -179,7 +179,7 @@ describe('a pool player and who may open their page', function () {
         id: GAME,
         home_team_id: TEAM.falcons,
         away_team_id: TEAM.herons,
-        season_id: SEASON,
+        division_id: DIVISION,
         start_at: new Date(),
         status: 'scheduled'
       })
@@ -276,7 +276,7 @@ describe('a pool player and who may open their page', function () {
     expect((await get(HERON, `/players/${freeman}`)).status).equals(404)
     expect((await get(OWL, `/players/${freeman}`)).status).equals(200)
 
-    // His line shows and counts on the box score and the season's table,
+    // His line shows and counts on the box score and the division's table,
     // and opens his page only where it could be opened anyway.
     const box = await get(HERON, `/games/${GAME}/box-score`)
     expect(
@@ -287,8 +287,10 @@ describe('a pool player and who may open their page', function () {
       ['Freddie F', false],
       ['Ryan H', true]
     ])
-    const season = await get(HERON, `/seasons/${SEASON}/stats`)
-    const line = season.body.batting.find((row: any) => row.userId === freeman)
+    const division = await get(HERON, `/divisions/${DIVISION}/stats`)
+    const line = division.body.batting.find(
+      (row: any) => row.userId === freeman
+    )
     expect(line).to.include({ h: 1, openable: false })
     // The team's own table carries his line too.
     const team = await get(HERON, `/teams/${TEAM.herons}/stats`)

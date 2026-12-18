@@ -124,8 +124,8 @@ export default defineHarness({
       const sql = stackSql(ctx)
       const owls = newId('tem')
       await insert(sql, 'teams', { id: owls, name: 'Demo Owls' })
-      await insert(sql, 'season_teams', {
-        season_id: ids.regular,
+      await insert(sql, 'division_teams', {
+        division_id: ids.regular,
         team_id: owls,
         active: true
       })

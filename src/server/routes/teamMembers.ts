@@ -33,7 +33,7 @@ import { refuseDeleted } from '../users/deleted'
  * team's logo and its players' headshots.
  *
  * Only an administrator of the team may call these: one set on the team, on
- * its season or on its league, its owner or manager, or a site
+ * its division or on its league, its owner or manager, or a site
  * administrator. A team the caller can neither see nor administer answers
  * 404, so probing cannot reveal that it exists; one they can see but not
  * administer, 403. Somebody another system's id already names is added to

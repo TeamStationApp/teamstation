@@ -356,12 +356,12 @@ describe('chat UI follow-up model', function () {
 
   it('keeps direct-message titles and separates every scope from its subgroup pill', function () {
     const cases: Array<
-      [ConversationListItem['kind'], 'team' | 'season' | 'league', string]
+      [ConversationListItem['kind'], 'team' | 'division' | 'league', string]
     > = [
       ['leagueOrg', 'league', 'League Org'],
-      ['seasonStaff', 'season', 'Season Staff'],
-      ['seasonAllStaff', 'season', 'Season All Staff'],
-      ['seasonAnnouncements', 'season', 'Season Announcements'],
+      ['divisionStaff', 'division', 'Division Staff'],
+      ['divisionAllStaff', 'division', 'Division All Staff'],
+      ['divisionAnnouncements', 'division', 'Division Announcements'],
       ['teamStaff', 'team', 'Team Staff'],
       ['teamMembers', 'team', 'Team Members'],
       ['teamFans', 'team', 'Team Fans']

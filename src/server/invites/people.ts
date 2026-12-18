@@ -18,11 +18,11 @@ import { shortNamesOf } from '../users/nameBook'
 import type { InviteScopeType } from './invites'
 
 /**
- * Who can see a team, a season or a league — and, for each of them, how.
+ * Who can see a team, a division or a league — and, for each of them, how.
  *
  * The hard part is not the list, it is the "how". Access arrives at three
- * heights: a membership of the team, a membership of the season the team
- * plays in, or a membership of the league that season belongs to. One person
+ * heights: a membership of the team, a membership of the division the team
+ * plays in, or a membership of the league that division belongs to. One person
  * often holds more than one — a coach's own child is on the roster, and the
  * coach is also in the league — and an administrator removing somebody needs
  * to see every grant, or they take one away, watch nothing change, and
@@ -35,7 +35,7 @@ import type { InviteScopeType } from './invites'
 
 export interface ScopeTree {
   leagues: Array<{ id: string; name: string }>
-  seasons: Array<{ id: string; name: string }>
+  divisions: Array<{ id: string; name: string }>
   teams: Array<{ id: string; name: string }>
 }
 
@@ -54,7 +54,7 @@ export interface ScopePerson {
   /** Every address on the account, the primary one first. */
   emails: string[]
   teams: Grant[]
-  seasons: Grant[]
+  divisions: Grant[]
   leagues: Grant[]
   /**
    * Every role they hold anywhere in this tree, one entry per level, named.
@@ -106,7 +106,7 @@ export interface PendingPerson {
  * Everything around the thing being administered, in both directions.
  *
  * Downwards, because a league's people include the members of its teams.
- * Upwards, because a team's people include whoever joined the season it plays
+ * Upwards, because a team's people include whoever joined the division it plays
  * in — that is exactly the access an administrator is trying to understand
  * when they wonder why somebody they never added can watch.
  */
@@ -122,14 +122,14 @@ export async function scopeTree(
       .where('id', '=', scopeId)
       .executeTakeFirst()
     if (league == null) return undefined
-    const seasons = await db
-      .selectFrom('seasons')
+    const divisions = await db
+      .selectFrom('divisions')
       .select(['id', 'name'])
       .where('league_id', '=', scopeId)
       .execute()
-    const teams = await teamsOfSeasons(
+    const teams = await teamsOfDivisions(
       db,
-      seasons.map(season => season.id)
+      divisions.map(division => division.id)
     )
     const directTeams = await db
       .selectFrom('teams')
@@ -139,28 +139,28 @@ export async function scopeTree(
     const merged = new Map(
       [...teams, ...directTeams].map(team => [team.id, team])
     )
-    return { leagues: [league], seasons, teams: [...merged.values()] }
+    return { leagues: [league], divisions, teams: [...merged.values()] }
   }
 
-  if (scopeType === 'season') {
-    const season = await db
-      .selectFrom('seasons')
+  if (scopeType === 'division') {
+    const division = await db
+      .selectFrom('divisions')
       .select(['id', 'name', 'league_id'])
       .where('id', '=', scopeId)
       .executeTakeFirst()
-    if (season == null) return undefined
+    if (division == null) return undefined
     const leagues =
-      season.league_id == null
+      division.league_id == null
         ? []
         : await db
             .selectFrom('leagues')
             .select(['id', 'name'])
-            .where('id', '=', season.league_id)
+            .where('id', '=', division.league_id)
             .execute()
-    const teams = await teamsOfSeasons(db, [season.id])
+    const teams = await teamsOfDivisions(db, [division.id])
     return {
       leagues,
-      seasons: [{ id: season.id, name: season.name }],
+      divisions: [{ id: division.id, name: division.name }],
       teams
     }
   }
@@ -171,14 +171,18 @@ export async function scopeTree(
     .where('id', '=', scopeId)
     .executeTakeFirst()
   if (team == null) return undefined
-  const seasons = await db
-    .selectFrom('season_team_parents')
-    .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
-    .select(['seasons.id as id', 'seasons.name as name', 'seasons.league_id'])
-    .where('season_team_parents.team_id', '=', scopeId)
+  const divisions = await db
+    .selectFrom('division_team_parents')
+    .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .select([
+      'divisions.id as id',
+      'divisions.name as name',
+      'divisions.league_id'
+    ])
+    .where('division_team_parents.team_id', '=', scopeId)
     .execute()
-  const leagueIds = seasons
-    .map(season => season.league_id)
+  const leagueIds = divisions
+    .map(division => division.league_id)
     .filter((id): id is string => id != null)
   if (team.league_id != null && !leagueIds.includes(team.league_id))
     leagueIds.push(team.league_id)
@@ -192,7 +196,10 @@ export async function scopeTree(
           .execute()
   return {
     leagues,
-    seasons: seasons.map(season => ({ id: season.id, name: season.name })),
+    divisions: divisions.map(division => ({
+      id: division.id,
+      name: division.name
+    })),
     teams: [team]
   }
 }
@@ -210,9 +217,9 @@ export async function managementPeopleTree(
   const tree = await scopeTree(db, scopeType, scopeId)
   if (tree == null) return undefined
   if (scopeType === 'league')
-    return { leagues: tree.leagues, seasons: [], teams: [] }
-  if (scopeType === 'season')
-    return { leagues: tree.leagues, seasons: tree.seasons, teams: [] }
+    return { leagues: tree.leagues, divisions: [], teams: [] }
+  if (scopeType === 'division')
+    return { leagues: tree.leagues, divisions: tree.divisions, teams: [] }
   const team = await db
     .selectFrom('teams')
     .select(['custodian_type', 'custodian_id'])
@@ -226,7 +233,7 @@ export async function managementPeopleTree(
       seen
     )
     if (parent != null) {
-      for (const level of ['leagues', 'seasons', 'teams'] as const)
+      for (const level of ['leagues', 'divisions', 'teams'] as const)
         tree[level] = [
           ...new Map(
             [...tree[level], ...parent[level]].map(group => [group.id, group])
@@ -237,16 +244,16 @@ export async function managementPeopleTree(
   return tree
 }
 
-async function teamsOfSeasons(
+async function teamsOfDivisions(
   db: Kysely<Database>,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<Array<{ id: string; name: string }>> {
-  if (seasonIds.length === 0) return []
+  if (divisionIds.length === 0) return []
   const rows = await db
-    .selectFrom('season_team_parents')
-    .innerJoin('teams', 'teams.id', 'season_team_parents.team_id')
+    .selectFrom('division_team_parents')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select(['teams.id as id', 'teams.name as name'])
-    .where('season_team_parents.season_id', 'in', seasonIds)
+    .where('division_team_parents.division_id', 'in', divisionIds)
     .groupBy(['teams.id', 'teams.name'])
     .orderBy('teams.name')
     .execute()
@@ -260,10 +267,10 @@ export async function peopleInScope(
   viewer: { isAdmin: boolean; userId?: string } = { isAdmin: false }
 ): Promise<ScopePerson[]> {
   const teamIds = tree.teams.map(team => team.id)
-  const seasonIds = tree.seasons.map(season => season.id)
+  const divisionIds = tree.divisions.map(division => division.id)
   const leagueIds = tree.leagues.map(league => league.id)
   const named = new Map<string, string>()
-  for (const item of [...tree.teams, ...tree.seasons, ...tree.leagues]) {
+  for (const item of [...tree.teams, ...tree.divisions, ...tree.leagues]) {
     named.set(item.id, item.name)
   }
 
@@ -276,7 +283,7 @@ export async function peopleInScope(
       displayName,
       emails: [],
       teams: [],
-      seasons: [],
+      divisions: [],
       leagues: [],
       grants: [],
       adminOf: [],
@@ -312,23 +319,23 @@ export async function peopleInScope(
     }
   }
 
-  if (seasonIds.length > 0) {
+  if (divisionIds.length > 0) {
     const rows = await db
-      .selectFrom('season_members')
-      .innerJoin('users', 'users.id', 'season_members.user_id')
+      .selectFrom('division_members')
+      .innerJoin('users', 'users.id', 'division_members.user_id')
       .select([
-        'season_members.user_id as userId',
-        'season_members.season_id as seasonId',
-        'season_members.role as role',
+        'division_members.user_id as userId',
+        'division_members.division_id as divisionId',
+        'division_members.role as role',
         'users.display_name as displayName'
       ])
-      .where('season_members.season_id', 'in', seasonIds)
+      .where('division_members.division_id', 'in', divisionIds)
       .where('users.merged_into', 'is', null)
       .execute()
     for (const row of rows) {
-      person(row.userId, row.displayName).seasons.push({
-        id: row.seasonId,
-        name: named.get(row.seasonId) ?? row.seasonId,
+      person(row.userId, row.displayName).divisions.push({
+        id: row.divisionId,
+        name: named.get(row.divisionId) ?? row.divisionId,
         role: row.role
       })
     }
@@ -356,7 +363,7 @@ export async function peopleInScope(
     }
   }
 
-  const scopeIds = [...teamIds, ...seasonIds, ...leagueIds]
+  const scopeIds = [...teamIds, ...divisionIds, ...leagueIds]
   if (scopeIds.length > 0) {
     const rows = await db
       .selectFrom('scope_roles')
@@ -454,7 +461,7 @@ export async function peopleInScope(
     const arrivals = everyone.filter(
       each =>
         each.teams.length > 0 &&
-        each.seasons.length === 0 &&
+        each.divisions.length === 0 &&
         each.leagues.length === 0 &&
         each.teams.every(team => open.get(team.id)?.has(each.userId) === true)
     )
@@ -540,7 +547,7 @@ export async function pendingInvitations(
  * Takes away the access this scope itself grants, and nothing above it.
  *
  * A team's administrator can drop somebody from the team; they cannot drop
- * them from the season, which is not theirs to decide and would quietly
+ * them from the division, which is not theirs to decide and would quietly
  * remove that person from four other teams as well. The screen says which
  * grants it could not touch rather than pretending.
  *
@@ -590,10 +597,10 @@ export async function removeFromScope(
         .executeTakeFirst()
       if (gone == null && keepPlayer) await refusePlayer(trx, scopeId, userId)
       removed ||= gone != null
-    } else if (scopeType === 'season') {
+    } else if (scopeType === 'division') {
       const gone = await trx
-        .deleteFrom('season_members')
-        .where('season_id', '=', scopeId)
+        .deleteFrom('division_members')
+        .where('division_id', '=', scopeId)
         .where('user_id', '=', userId)
         .returning('id')
         .executeTakeFirst()
@@ -638,7 +645,7 @@ async function refusePlayer(
 /**
  * Makes somebody who already has an account a plain member of this level, the
  * same kind of member at every level: a team membership as `member`, or a
- * season or league row as `member`, which reaches every team below it. A row
+ * division or league row as `member`, which reaches every team below it. A row
  * they already have, however strong, is left as it is; `added` says whether
  * one was written.
  *
@@ -666,20 +673,20 @@ export async function addToScope(
     if (made != null) noteScopeChange(db, { userId, teamId: scopeId })
     return { added: made != null }
   }
-  if (scopeType === 'season') {
+  if (scopeType === 'division') {
     const made = await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: userId,
-        season_id: scopeId,
+        division_id: scopeId,
         role: 'member',
         source: 'manual'
       })
-      .onConflict(oc => oc.columns(['user_id', 'season_id']).doNothing())
+      .onConflict(oc => oc.columns(['user_id', 'division_id']).doNothing())
       .returning(['id'])
       .executeTakeFirst()
-    if (made != null) noteScopeChange(db, { userId, seasonId: scopeId })
+    if (made != null) noteScopeChange(db, { userId, divisionId: scopeId })
     return { added: made != null }
   }
   const made = await db

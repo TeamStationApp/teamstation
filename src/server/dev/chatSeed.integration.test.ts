@@ -36,9 +36,9 @@ const TABLES = [
   'users',
   'user_emails',
   'leagues',
-  'seasons',
+  'divisions',
   'teams',
-  'season_teams',
+  'division_teams',
   'memberships',
   'scope_roles',
   'team_follows',
@@ -113,9 +113,9 @@ describe('the chat seed', function () {
       users: SEED_PEOPLE.length,
       user_emails: SEED_PEOPLE.length - 1,
       leagues: 1,
-      seasons: 1,
+      divisions: 1,
       teams: 3,
-      season_teams: 3,
+      division_teams: 3,
       games: 3,
       videos: 1,
       team_follows: 3,
@@ -192,8 +192,8 @@ describe('the chat seed', function () {
           row.role === role
       )
     expect(has('L', 'league', second.leagueId, 'admin')).equals(true)
-    expect(has('S', 'season', second.seasonId, 'admin')).equals(true)
-    expect(has('K', 'season', second.seasonId, 'scorekeeper')).equals(true)
+    expect(has('S', 'division', second.divisionId, 'admin')).equals(true)
+    expect(has('K', 'division', second.divisionId, 'scorekeeper')).equals(true)
     expect(has('Hc', 'team', second.teams.hawks, 'coach')).equals(true)
     expect(has('Ec', 'team', second.teams.eagles, 'coach')).equals(true)
     const owners = await database()

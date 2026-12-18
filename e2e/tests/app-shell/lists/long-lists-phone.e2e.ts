@@ -12,6 +12,7 @@ import {
   columnsSide,
   contentOf,
   datesOnScreen,
+  divisionOrder,
   gameAt,
   gripOf,
   grips,
@@ -30,7 +31,6 @@ import {
   rowsOf,
   scaleOf,
   screenOf,
-  seasonOrder,
   THEN_BY,
   travel,
   travelPoints,
@@ -61,9 +61,9 @@ import { turnWheel, wheelAt, type WheelNode } from '../../../rigs/iosWheel'
 /**
  * The long lists on a phone, against the `long-lists` world, signed in as its
  * person through the app's form: a team's schedule that opens at its next
- * game and keeps the reader's row while older rows land, a season's When
+ * game and keeps the reader's row while older rows land, a division's When
  * pills and hero, the notification pages, a player's and a game's
- * highlights, and the umpire schedule, its sorts and the season priorities.
+ * highlights, and the umpire schedule, its sorts and the division priorities.
  * E1–E4 and E8 of the legacy module are `app-shell/lists/list-screens`';
  * the offline schedule is `long-lists-offline-phone`'s and the notification
  * asks `long-lists-asks-phone`'s. Converted from
@@ -122,7 +122,7 @@ const BEFORE_POSITIONS = [
   'Notes'
 ]
 const AFTER_POSITIONS = ['Uniform', 'Field contact', 'Conflicts']
-/** A season hero read whole: both its figures drawn. */
+/** A division hero read whole: both its figures drawn. */
 const HERO_READ = /^\d+ games, \d+ videos$/
 
 interface Run {
@@ -287,10 +287,10 @@ async function teamSchedule({ ctx, phone, world }: Run): Promise<void> {
   await ctx.checkpoint('team-older-rows', { expect: [{ text: 'Stats' }] })
 }
 
-/** A season's When pills keep their rows, and its hero its counts. */
-async function seasonPills({ ctx, phone, world }: Run): Promise<void> {
+/** A division's When pills keep their rows, and its hero its counts. */
+async function divisionPills({ ctx, phone, world }: Run): Promise<void> {
   const { m, android } = phone
-  await openPath(phone, `seasons/${world.ids.season}`)
+  await openPath(phone, `divisions/${world.ids.division}`)
   await visible(m, 'Stats')
   await pause(1500)
   /**
@@ -358,7 +358,7 @@ async function seasonPills({ ctx, phone, world }: Run): Promise<void> {
     datesOnScreen(await all(m)),
     'Schedule comes back with rows'
   ).greaterThan(0)
-  await ctx.checkpoint('season-kept', { expect: [{ text: 'Stats' }] })
+  await ctx.checkpoint('division-kept', { expect: [{ text: 'Stats' }] })
 }
 
 /** Pending, Sent and History each read to their ends with no Load more. */
@@ -934,7 +934,7 @@ async function umpireSort({ ctx, phone, world }: Run): Promise<void> {
     await pause(900)
   }
 
-  // 1. Filters, then the Date and Season sorts, on one line; Division after
+  // 1. Filters, then the Date and Division sorts, on one line; Division after
   //    Date in the sticky header.
   await openPath(phone, `umpires/${world.ids.league}`)
   await visible(m, 'Umpire')
@@ -962,7 +962,7 @@ async function umpireSort({ ctx, phone, world }: Run): Promise<void> {
       `${pill.id} at ${middle(pill)}, the filter at ${middle(filter!)}`
     ).lessThanOrEqual(slack)
   expect(first!.bounds!.x, 'sorts after Filters').greaterThan(filter!.bounds!.x)
-  expect(second!.bounds!.x, 'Season after Date').greaterThan(first!.bounds!.x)
+  expect(second!.bounds!.x, 'Division after Date').greaterThan(first!.bounds!.x)
   const division = opened.find(
     node => node.text === 'Division' && node.bounds != null
   )
@@ -1071,12 +1071,12 @@ async function umpireSort({ ctx, phone, world }: Run): Promise<void> {
   })
 }
 
-/** The season priorities: Sort, a drag, Cancel, Save, and Season 1→9 follows. */
+/** The division priorities: Sort, a drag, Cancel, Save, and Division 1→9 follows. */
 async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
   const { m } = phone
   const league = world.ids.league
   const requirements = `groups/league/${league}/umpire-requirements`
-  const order = async (): Promise<string[]> => seasonOrder(await settled(m))
+  const order = async (): Promise<string[]> => divisionOrder(await settled(m))
   const tapId = async (id: string): Promise<void> => {
     let found: ViewNode | undefined
     for (let read = 0; read < 10 && found == null; read++) {
@@ -1087,9 +1087,9 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     await tapAt(m, found.bounds!)
     await pause(900)
   }
-  /** Into reorder mode: Sort, then a grip by each season. */
+  /** Into reorder mode: Sort, then a grip by each division. */
   const reorder = async (): Promise<ViewNode[]> => {
-    await tapId('season-priority-sort')
+    await tapId('division-priority-sort')
     for (let read = 0; read < 10; read++) {
       const nodes = await settled(m)
       if (grips(nodes).length === 2) return nodes
@@ -1104,7 +1104,7 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     const rows = nodes
       .filter(
         node =>
-          node.id?.startsWith('season-priority-row-') === true &&
+          node.id?.startsWith('division-priority-row-') === true &&
           node.bounds != null
       )
       .sort((a, b) => a.bounds!.y - b.bounds!.y)
@@ -1121,15 +1121,15 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     await pause(1200)
   }
   const api = await personApi(ctx.stack.origin, world.accounts.person)
-  /** The season of the schedule's top row under Season 1→9. */
-  const topSeason = async (): Promise<string> => {
-    const path = `/leagues/${league}/umpire-schedule?sort=seasonPriority&paged=1&limit=1`
+  /** The division of the schedule's top row under Division 1→9. */
+  const topDivision = async (): Promise<string> => {
+    const path = `/leagues/${league}/umpire-schedule?sort=divisionPriority&paged=1&limit=1`
     const { status, text } = await api.get(path)
     expect(status, text).equals(200)
     // A paged answer holds its rows in `items`.
-    const body = JSON.parse(text) as { items: Array<{ seasonName: string }> }
+    const body = JSON.parse(text) as { items: Array<{ divisionName: string }> }
     expect(body.items.length, 'a top row').greaterThan(0)
-    return body.items[0].seasonName
+    return body.items[0].divisionName
   }
 
   // 1. Sort at the list's upper right; reorder mode shows grips, a red
@@ -1139,11 +1139,11 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
   await visible(m, 'Demo Regular')
   const read = await order()
   expect(read).deep.equals(['Demo Playoffs', 'Demo Regular'])
-  const before = await topSeason()
-  expect(before, 'Season 1→9 reads by name').equals('Demo Playoffs')
+  const before = await topDivision()
+  expect(before, 'Division 1→9 reads by name').equals('Demo Playoffs')
   const opened = await settled(m)
-  const sort = byId(opened, 'season-priority-sort')
-  const list = byId(opened, 'season-priority-list')
+  const sort = byId(opened, 'division-priority-sort')
+  const list = byId(opened, 'division-priority-list')
   expect(sort != null && list != null, 'Sort and the list').equals(true)
   expect(
     sort!.bounds!.y + sort!.bounds!.height,
@@ -1159,16 +1159,18 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
   ).lessThanOrEqual(4 * scaleOf(opened))
   const reordering = await reorder()
   expect(
-    byId(reordering, 'season-priority-sort')?.text,
+    byId(reordering, 'division-priority-sort')?.text,
     'Sort reads Cancel'
-  ).equals('Cancel sorting seasons')
-  expect(byId(reordering, 'season-priority-save'), 'Save').not.equals(undefined)
+  ).equals('Cancel sorting divisions')
+  expect(byId(reordering, 'division-priority-save'), 'Save').not.equals(
+    undefined
+  )
   expect(
     reordering.some(node => node.text?.startsWith('Select Demo') === true),
     'no checkbox in reorder mode'
   ).equals(false)
   await ctx.checkpoint('requirements-reorder', {
-    expect: [{ id: 'season-priority-save' }]
+    expect: [{ id: 'division-priority-save' }]
   })
 
   // 2. A touch drag of Demo Regular above Demo Playoffs, then Cancel.
@@ -1177,18 +1179,18 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     'Demo Regular',
     'Demo Playoffs'
   ])
-  await tapId('season-priority-sort')
+  await tapId('division-priority-sort')
   expect(grips(await settled(m)).length, 'Cancel left').equals(0)
   expect(await order(), 'Cancel restored the order').deep.equals(read)
   await ctx.checkpoint('requirements-cancel', {
-    expect: [{ id: 'season-priority-sort' }]
+    expect: [{ id: 'division-priority-sort' }]
   })
 
   // 3. The drag again, and Save.
   await reorder()
   await dragRegularUp()
   expect(await order()).deep.equals(['Demo Regular', 'Demo Playoffs'])
-  await tapId('season-priority-save')
+  await tapId('division-priority-save')
   for (let wait = 0; wait < 20; wait++) {
     if (grips(await all(m)).length === 0) break
     await pause(500)
@@ -1207,11 +1209,11 @@ async function umpireRequirements({ ctx, phone, world }: Run): Promise<void> {
     'Demo Playoffs'
   ])
 
-  // 4. Season 1→9 follows it.
-  const after = await topSeason()
-  expect(after, 'Season 1→9 follows the order').equals('Demo Regular')
+  // 4. Division 1→9 follows it.
+  const after = await topDivision()
+  expect(after, 'Division 1→9 follows the order').equals('Demo Regular')
   expect(after).not.equals(before)
-  await openPath(phone, `umpires/${league}?sort=seasonPriority`)
+  await openPath(phone, `umpires/${league}?sort=divisionPriority`)
   await visible(m, 'Division', 30000)
 }
 
@@ -1251,7 +1253,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'team-schedule': scenario(teamSchedule),
-    'season-pills': scenario(seasonPills),
+    'division-pills': scenario(divisionPills),
     'notification-pages': scenario(notificationPages),
     'player-highlights': scenario(playerHighlights),
     'game-highlights': scenario(gameHighlights),

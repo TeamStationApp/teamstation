@@ -503,7 +503,7 @@ describe('the command line', function () {
       '--report',
       report
     )
-    // This server does not carry the team and season routes.
+    // This server does not carry the team and division routes.
     expect(code).equals(1)
     expect(readFileSync(report, 'utf8')).contains('socket subscribe')
     const pool = new Pool({ connectionString: scratch.url })
@@ -577,7 +577,7 @@ describe('the command line', function () {
       games: ['g0', 'g1', 'g2'].map(id => ({
         id,
         sides: undefined as never,
-        seasonId: 's',
+        divisionId: 's',
         scorekeeper: 's0'
       }))
     }

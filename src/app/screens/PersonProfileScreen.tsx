@@ -26,8 +26,8 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface PersonProfileScreenProps {
   client: TeamStationClient
-  /** The team, season or league the profile was opened from. */
-  kind: 'league' | 'season' | 'team'
+  /** The team, division or league the profile was opened from. */
+  kind: 'league' | 'division' | 'team'
   id: string
   userId: string
   /** One of the players they guard, opened on the team found for them. */
@@ -44,14 +44,14 @@ export interface PersonProfileScreenProps {
 }
 
 /**
- * One person, as the team, season or league they were opened from sees them.
+ * One person, as the team, division or league they were opened from sees them.
  *
  * A hero card with their photo, their name (the whole of it for whoever
  * manages the level's people) and the level the profile is for, which is
  * the one its switches change. Then the players they are a parent or guardian
  * of there, each opening that player's page. Then what they hold, a section
- * per level: Team, Season (every season the team is in, as one) and League
- * roles from a team; Season and League from a season; League from a league.
+ * per level: Team, Division (every division the team is in, as one) and League
+ * roles from a team; Division and League from a division; League from a league.
  * Only the level the profile was opened from has switches; the levels above
  * are for reading, whoever is looking, and are changed on their own pages.
  */
@@ -369,16 +369,16 @@ export function PersonProfileScreen(
   )
 }
 
-/** `Team · %s`, `Season · %s`, `League · %s`. */
-function contextLine(kind: 'league' | 'season' | 'team'): string {
+/** `Team · %s`, `Division · %s`, `League · %s`. */
+function contextLine(kind: 'league' | 'division' | 'team'): string {
   if (kind === 'team') return lstrings.profile_context_team
-  if (kind === 'season') return lstrings.profile_context_season
+  if (kind === 'division') return lstrings.profile_context_division
   return lstrings.profile_context_league
 }
 
 export function sectionTitle(section: ProfileSection): string {
   if (section.level === 'team') return lstrings.profile_team_roles
-  if (section.level === 'season') return lstrings.profile_season_roles
+  if (section.level === 'division') return lstrings.profile_division_roles
   return lstrings.profile_league_roles
 }
 

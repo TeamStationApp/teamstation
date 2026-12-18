@@ -20,18 +20,18 @@ describe('following groups as a fan, and the groups one administers', function (
       raw => asPublicGroup(raw).id
     )
   }
-  it('follows and unfollows any league, season or team without granting access', async () => {
+  it('follows and unfollows any league, division or team without granting access', async () => {
     expect(await list(104)).deep.equals([])
     for (const path of [
       `/me/follows/team/${f.teamB}`,
       `/me/follows/team/${f.teamB}`,
-      `/me/follows/season/${f.seasonA}`,
+      `/me/follows/division/${f.divisionA}`,
       `/me/follows/league/${f.leagueB}`
     ])
       expect((await f.h.request('PUT', path, undefined, 104)).status).equals(
         200
       )
-    expect(await list(104)).deep.equals([f.teamB, f.seasonA, f.leagueB])
+    expect(await list(104)).deep.equals([f.teamB, f.divisionA, f.leagueB])
     expect(await list(103)).deep.equals([])
     const detail = await f.h.request('GET', `/teams/${f.teamB}`, undefined, 104)
     expect(((await detail.json()) as { canManage: boolean }).canManage).equals(
@@ -41,7 +41,7 @@ describe('following groups as a fan, and the groups one administers', function (
       (
         await f.h.request(
           'DELETE',
-          `/me/follows/season/${f.seasonA}`,
+          `/me/follows/division/${f.divisionA}`,
           undefined,
           104
         )
@@ -62,7 +62,7 @@ describe('following groups as a fan, and the groups one administers', function (
       (await f.h.request('GET', '/me/follows', undefined, null)).status
     ).equals(401)
   })
-  it('lists only what a person administers, with each season’s league', async () => {
+  it('lists only what a person administers, with each division’s league', async () => {
     const response = await f.h.request(
       'GET',
       '/me/groups?role=admin',
@@ -74,10 +74,10 @@ describe('following groups as a fan, and the groups one administers', function (
       asPublicGroup(raw)
     )
     const ids = groups.map(group => group.id)
-    expect(ids).includes.members([f.leagueA, f.seasonA, f.playoffs, f.teamA])
+    expect(ids).includes.members([f.leagueA, f.divisionA, f.playoffs, f.teamA])
     expect(ids).not.includes(f.leagueB)
-    expect(ids).not.includes(f.seasonB)
-    expect(groups.find(group => group.id === f.seasonA)?.leagueId).equals(
+    expect(ids).not.includes(f.divisionB)
+    expect(groups.find(group => group.id === f.divisionA)?.leagueId).equals(
       f.leagueA
     )
     expect(groups.find(group => group.id === f.leagueA)?.leagueId).equals(null)

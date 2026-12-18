@@ -113,7 +113,7 @@ describe('requestLog', function () {
       expect(
         otherScheduleRead(get(1, '/api/v1/events', 'when=upcoming&hasVideo=1'))
       ).equals(true)
-      expect(otherScheduleRead(get(1, '/api/v1/events', 'season=s1'))).equals(
+      expect(otherScheduleRead(get(1, '/api/v1/events', 'division=s1'))).equals(
         false
       )
       expect(otherScheduleRead(get(1, '/api/v1/events'))).equals(false)

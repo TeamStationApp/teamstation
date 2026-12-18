@@ -29,7 +29,7 @@ const TEAM_NAMES = [
   'Island',
   'Valley'
 ]
-const SEASON_NAMES = [
+const DIVISION_NAMES = [
   'Spring One',
   'Spring Two',
   'Spring Three',
@@ -67,7 +67,7 @@ function memberTeam(name: string, index: number): Record<string, unknown> {
   }
 }
 
-function memberSeason(name: string, index: number): Record<string, unknown> {
+function memberDivision(name: string, index: number): Record<string, unknown> {
   return {
     id: `sea_${index}`,
     leagueId: null,
@@ -98,14 +98,14 @@ function memberLeague(name: string, index: number): Record<string, unknown> {
 
 interface HomeBody {
   teams: Array<Record<string, unknown>>
-  seasons: Array<Record<string, unknown>>
+  divisions: Array<Record<string, unknown>>
   leagues: Array<Record<string, unknown>>
 }
 
 function fullHome(): HomeBody {
   return {
     teams: TEAM_NAMES.map(memberTeam),
-    seasons: SEASON_NAMES.map(memberSeason),
+    divisions: DIVISION_NAMES.map(memberDivision),
     leagues: LEAGUE_NAMES.map(memberLeague)
   }
 }
@@ -113,7 +113,7 @@ function fullHome(): HomeBody {
 function fiveHome(): HomeBody {
   return {
     teams: TEAM_NAMES.slice(0, 5).map(memberTeam),
-    seasons: [],
+    divisions: [],
     leagues: []
   }
 }
@@ -269,18 +269,18 @@ export default defineHarness({
       expect(await hasLabel(session, 'Less teams')).equals(true)
 
       text = await textOf(session)
-      showsInOrder(text, SEASON_NAMES.slice(0, 5))
+      showsInOrder(text, DIVISION_NAMES.slice(0, 5))
       expect(text).not.includes('Spring Six')
       await ctx.checkpoint('reload-keeps-teams-open', {
         expect: [{ text: 'Valley' }, { text: 'Spring Six', absent: true }]
       })
 
-      await press(session, 'More seasons')
+      await press(session, 'More divisions')
       await waitForText(session, 'Spring Six')
       text = await textOf(session)
       expect(text).includes('Valley')
       expect(await hasLabel(session, 'Less teams')).equals(true)
-      showsInOrder(text, SEASON_NAMES)
+      showsInOrder(text, DIVISION_NAMES)
 
       showsInOrder(text, LEAGUE_NAMES.slice(0, 5))
       expect(text).not.includes('League Six')

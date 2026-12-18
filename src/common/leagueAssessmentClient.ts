@@ -324,10 +324,10 @@ export function leagueAssessmentClient(request: Request) {
         '/teams?poolLeague=' + enc(league),
         asArray(asObject({ id: asString, name: asString }))
       ),
-    teams: async (league: string, season: string, query: URLSearchParams) => {
+    teams: async (league: string, division: string, query: URLSearchParams) => {
       const q = new URLSearchParams(query.toString())
       q.set('draftLeague', league)
-      q.set('season', season)
+      q.set('division', division)
       return await request('GET', '/teams?' + q.toString(), page)
     }
   }
