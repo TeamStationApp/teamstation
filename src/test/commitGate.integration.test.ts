@@ -114,6 +114,9 @@ describe('the installed commit gate', function () {
       expect(commit.ranChecks).equals(false)
       expect(commit.status).equals(1)
       expect(commit.stderr).includes(`tree ${commit.tree} has no gate pass`)
+      // A contributor without the gate is told the way out, and CI's check.
+      expect(commit.stderr).includes('git commit --no-verify')
+      expect(commit.stderr).includes('CI runs npm run precommit')
       expect(commit.committed).equals(false)
     } finally {
       rmSync(commit.root, { recursive: true, force: true })

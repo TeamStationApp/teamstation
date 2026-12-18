@@ -120,6 +120,10 @@ when it is installed, else that record), or that the commit is inside a round
 of a run on round gating, whose gate runs once on the round's combined tree.
 Without a pass it refuses the commit and names the gate to run.
 
+The commit gate is a maintainers' tool and is not in this repository. Without
+it, commit with `git commit --no-verify`: the tests workflow runs
+`npm run precommit` on every pull request.
+
 `npm run precommit`, which the gate and CI run, runs lint, typecheck, `npm run e2e.ready`, `npm test` and
 the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the
 first failure. `e2e.ready` installs the runner's packages
