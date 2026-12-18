@@ -12,7 +12,7 @@ import { publicGroup } from './publicSummary'
 /** What a game's other side is suggested around. */
 export interface RelatedAnchor {
   teamId?: string
-  seasonId?: string
+  divisionId?: string
 }
 
 /** The most suggestions one request answers. */
@@ -36,7 +36,7 @@ export function monthsBefore(now: Date, months: number): Date {
 
 /**
  * The teams a game against the anchor is most likely to be with, in four
- * tiers: the same season, the same league, an opponent within six months,
+ * tiers: the same division, the same league, an opponent within six months,
  * then the same region. Each team appears once, in its first tier; merged
  * teams and the anchor itself never do.
  */
@@ -55,15 +55,15 @@ export async function relatedTeams(
           .where('id', '=', anchor.teamId)
           .executeTakeFirst()
   if (anchor.teamId != null && team == null) throw notFound()
-  const season =
-    anchor.seasonId == null
+  const division =
+    anchor.divisionId == null
       ? undefined
       : await db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select(['id', 'league_id'])
-          .where('id', '=', anchor.seasonId)
+          .where('id', '=', anchor.divisionId)
           .executeTakeFirst()
-  if (anchor.seasonId != null && season == null) throw notFound()
+  if (anchor.divisionId != null && division == null) throw notFound()
 
   const order = new Set<string>()
   const add = (ids: string[]): void => {
@@ -83,47 +83,47 @@ export async function relatedTeams(
     return ids.filter(id => kept.has(id))
   }
 
-  // The seasons the anchor is in, and the teams each holds.
-  const seasonsOfTeam =
+  // The divisions the anchor is in, and the teams each holds.
+  const divisionsOfTeam =
     team == null
       ? []
       : (
           await db
-            .selectFrom('season_teams')
-            .select('season_id')
+            .selectFrom('division_teams')
+            .select('division_id')
             .where('team_id', '=', team.id)
             .where('active', '=', true)
             .union(
               db
-                .selectFrom('season_team_parents')
-                .select('season_id')
+                .selectFrom('division_team_parents')
+                .select('division_id')
                 .where('team_id', '=', team.id)
             )
             .execute()
-        ).map(row => row.season_id)
-  const seasonIds = [
-    ...new Set([...(season == null ? [] : [season.id]), ...seasonsOfTeam])
+        ).map(row => row.division_id)
+  const divisionIds = [
+    ...new Set([...(division == null ? [] : [division.id]), ...divisionsOfTeam])
   ]
-  const inSeasons = async (ids: string[]): Promise<string[]> => {
+  const inDivisions = async (ids: string[]): Promise<string[]> => {
     if (ids.length === 0) return []
     const rows = await db
       .selectFrom(eb =>
         eb
-          .selectFrom('season_teams')
-          .select(['team_id', 'season_id'])
-          .where('season_id', 'in', ids)
+          .selectFrom('division_teams')
+          .select(['team_id', 'division_id'])
+          .where('division_id', 'in', ids)
           .where('active', '=', true)
           .union(
             eb
-              .selectFrom('season_team_parents')
-              .select(['team_id', 'season_id'])
-              .where('season_id', 'in', ids)
+              .selectFrom('division_team_parents')
+              .select(['team_id', 'division_id'])
+              .where('division_id', 'in', ids)
           )
           .as('held')
       )
-      .innerJoin('seasons', 'seasons.id', 'held.season_id')
+      .innerJoin('divisions', 'divisions.id', 'held.division_id')
       .innerJoin('teams', 'teams.id', 'held.team_id')
-      .select(['held.team_id', 'teams.name', 'seasons.starts_on'])
+      .select(['held.team_id', 'teams.name', 'divisions.starts_on'])
       .execute()
     const newest = new Map<string, { name: string; startsOn: string }>()
     for (const row of rows) {
@@ -140,25 +140,25 @@ export async function relatedTeams(
       )
       .map(([id]) => id)
   }
-  add(await live(await inSeasons(seasonIds)))
+  add(await live(await inDivisions(divisionIds)))
 
-  // The leagues of the anchor, its seasons and the anchor season.
+  // The leagues of the anchor, its divisions and the anchor division.
   const leagueIds = new Set<string>()
   if (team?.league_id != null) leagueIds.add(team.league_id)
-  if (season?.league_id != null) leagueIds.add(season.league_id)
-  if (seasonsOfTeam.length > 0)
+  if (division?.league_id != null) leagueIds.add(division.league_id)
+  if (divisionsOfTeam.length > 0)
     for (const row of await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', 'in', seasonsOfTeam)
+      .where('id', 'in', divisionsOfTeam)
       .execute())
       if (row.league_id != null) leagueIds.add(row.league_id)
   if (leagueIds.size > 0 && !full()) {
     const leagues = [...leagueIds]
     // A league can hold many teams: read only by name, as far as the answer
     // can still reach, past the ones earlier tiers already hold.
-    const leagueSeasons = db
-      .selectFrom('seasons')
+    const leagueDivisions = db
+      .selectFrom('divisions')
       .select('id')
       .where('league_id', 'in', leagues)
     const rows = await db
@@ -172,18 +172,18 @@ export async function relatedTeams(
             'id',
             'in',
             eb
-              .selectFrom('season_teams')
+              .selectFrom('division_teams')
               .select('team_id')
               .where('active', '=', true)
-              .where('season_id', 'in', leagueSeasons)
+              .where('division_id', 'in', leagueDivisions)
           ),
           eb(
             'id',
             'in',
             eb
-              .selectFrom('season_team_parents')
+              .selectFrom('division_team_parents')
               .select('team_id')
-              .where('season_id', 'in', leagueSeasons)
+              .where('division_id', 'in', leagueDivisions)
           )
         ])
       )
@@ -221,7 +221,7 @@ export async function relatedTeams(
 
   // The same state or region and country.
   let place = asPlace(team?.locality)
-  const leagueOfPlace = team?.league_id ?? season?.league_id
+  const leagueOfPlace = team?.league_id ?? division?.league_id
   if (place == null && leagueOfPlace != null)
     place = asPlace(
       (
@@ -268,7 +268,7 @@ function asPlace(
 const ROLE_ORDER = ['coach', 'assistant', 'admin']
 
 /**
- * What a team row in a search or a suggestion adds: the seasons the team is
+ * What a team row in a search or a suggestion adds: the divisions the team is
  * in, newest first, and the public short names of its staff, coaches first.
  * Somebody who has not named themselves yet is left out.
  */
@@ -280,25 +280,25 @@ export async function teamRowExtras(
     .filter(group => group.kind === 'team')
     .map(group => group.id)
   if (ids.length === 0) return groups
-  const seasons = await db
+  const divisions = await db
     .selectFrom(eb =>
       eb
-        .selectFrom('season_teams')
-        .select(['team_id', 'season_id'])
+        .selectFrom('division_teams')
+        .select(['team_id', 'division_id'])
         .where('team_id', 'in', ids)
         .where('active', '=', true)
         .union(
           eb
-            .selectFrom('season_team_parents')
-            .select(['team_id', 'season_id'])
+            .selectFrom('division_team_parents')
+            .select(['team_id', 'division_id'])
             .where('team_id', 'in', ids)
         )
         .as('held')
     )
-    .innerJoin('seasons', 'seasons.id', 'held.season_id')
-    .select(['held.team_id', 'seasons.name'])
-    .orderBy('seasons.starts_on', ob => ob.desc().nullsLast())
-    .orderBy('seasons.name')
+    .innerJoin('divisions', 'divisions.id', 'held.division_id')
+    .select(['held.team_id', 'divisions.name'])
+    .orderBy('divisions.starts_on', ob => ob.desc().nullsLast())
+    .orderBy('divisions.name')
     .execute()
   const roles = await givenRolesOnTeams(db, ids)
   const userIds = [
@@ -349,9 +349,9 @@ export async function teamRowExtras(
       )
     return {
       ...group,
-      seasonNames: [
+      divisionNames: [
         ...new Set(
-          seasons.filter(row => row.team_id === group.id).map(row => row.name)
+          divisions.filter(row => row.team_id === group.id).map(row => row.name)
         )
       ],
       staffNames: [...new Set(staff.map(entry => entry.name))]

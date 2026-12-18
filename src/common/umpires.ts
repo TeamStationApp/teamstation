@@ -29,7 +29,7 @@ export interface UmpireSettings {
   credits: boolean
   /**
    * The umpire schedule's league default sort; null when none is saved (Date
-   * 1→9, then Season A→Z); absent from a server that predates it.
+   * 1→9, then Division A→Z); absent from a server that predates it.
    */
   sort?: UmpireSortKey[] | null
 }
@@ -59,16 +59,16 @@ export interface UmpireRequirement {
   levelName: string
   types: UmpireTypeCount[]
 }
-export interface UmpireSeason {
+export interface UmpireDivision {
   id: string
   name: string
   logoUrl: string | null
-  /** The season's league, whose colour its tile takes. */
+  /** The division's league, whose colour its tile takes. */
   leagueId: string
-  /** The league's signed picture, drawn when the season has none. */
+  /** The league's signed picture, drawn when the division has none. */
   leaguePictureUrl: string | null
   requirement: UmpireRequirement | null
-  /** Its position in the league's season order, 1 first; null for none. */
+  /** Its position in the league's division order, 1 first; null for none. */
   priority?: number | null
 }
 /**

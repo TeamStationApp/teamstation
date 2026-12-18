@@ -41,14 +41,14 @@ describe('complete identity API capture', () => {
       )
     }
     const result = await captureEndpoint(
-      '/teams?season=x',
+      '/teams?division=x',
       'https://example.test/',
       'synthetic',
       request
     )
     expect(calls).deep.equals([
-      'https://example.test/teams?season=x',
-      'https://example.test/teams?season=x&cursor=page%2F2'
+      'https://example.test/teams?division=x',
+      'https://example.test/teams?division=x&cursor=page%2F2'
     ])
     expect(result).deep.equals({
       body: {

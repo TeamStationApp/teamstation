@@ -149,10 +149,10 @@ describe('assessments and drafts of merged and deleted people', function () {
         })
         .execute()
   })
-  /** The league's own team, playing its season. */
-  const enterSeason = async (): Promise<void> => {
-    const row = { season_id: f.seasonA, team_id: f.teamA }
-    for (const table of ['season_teams', 'season_team_parents'] as const)
+  /** The league's own team, playing its division. */
+  const enterDivision = async (): Promise<void> => {
+    const row = { division_id: f.divisionA, team_id: f.teamA }
+    for (const table of ['division_teams', 'division_team_parents'] as const)
       await f.h.db
         .insertInto(table)
         .values(row)
@@ -225,11 +225,11 @@ describe('assessments and drafts of merged and deleted people', function () {
         { userId: CLOSED, birthDate: '2015-08-15' }
       ])
     })
-    await enterSeason()
+    await enterDivision()
     await send(
       'POST',
       '/drafts',
-      { id: 'draft', name: 'Spring', seasonId: f.seasonA },
+      { id: 'draft', name: 'Spring', divisionId: f.divisionA },
       101,
       201
     )

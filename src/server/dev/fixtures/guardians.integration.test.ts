@@ -89,7 +89,7 @@ describe('the guardians world', function () {
 
   const rolesOf = async (
     userId: string,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string
   ): Promise<string[]> =>
     (
@@ -148,34 +148,34 @@ describe('the guardians world', function () {
       expect((await team(ids.secondTeam)).name).equals(ids.secondTeamName)
       expect((await team(ids.rookies)).league_id).equals(null)
       expect(ids.teamAName).equals(`Demo Hawks ${nonce}`)
-      const seasons = await the()
-        .selectFrom('seasons')
+      const divisions = await the()
+        .selectFrom('divisions')
         .select(['id', 'year', 'league_id'])
-        .where('id', 'in', [ids.seasonA, ids.playoffs])
+        .where('id', 'in', [ids.divisionA, ids.playoffs])
         .orderBy('year')
         .execute()
-      expect(seasons).deep.equals([
-        { id: ids.seasonA, year: 2026, league_id: ids.leagueA },
+      expect(divisions).deep.equals([
+        { id: ids.divisionA, year: 2026, league_id: ids.leagueA },
         { id: ids.playoffs, year: 2027, league_id: ids.leagueA }
       ])
       const competing = await the()
-        .selectFrom('season_teams')
-        .select(['season_id', 'team_id'])
+        .selectFrom('division_teams')
+        .select(['division_id', 'team_id'])
         .where('team_id', 'in', [ids.teamA, ids.secondTeam])
-        .orderBy('season_id')
+        .orderBy('division_id')
         .execute()
       expect(
-        competing.map(row => `${row.season_id}:${row.team_id}`).sort()
+        competing.map(row => `${row.division_id}:${row.team_id}`).sort()
       ).deep.equals(
         [
-          `${ids.seasonA}:${ids.teamA}`,
+          `${ids.divisionA}:${ids.teamA}`,
           `${ids.playoffs}:${ids.secondTeam}`
         ].sort()
       )
       const babe = accounts.admin.userId
       for (const [kind, id] of [
         ['league', ids.leagueA],
-        ['season', ids.seasonA],
+        ['division', ids.divisionA],
         ['team', ids.teamA],
         ['team', ids.secondTeam]
       ] as const)
@@ -233,9 +233,9 @@ describe('the guardians world', function () {
       expect(
         await rolesOf(accounts.scorekeeper.userId, 'team', ids.teamA)
       ).deep.equals(['scorekeeper'])
-      expect(await rolesOf(ids.seasonCoach, 'season', ids.seasonA)).deep.equals(
-        ['coach']
-      )
+      expect(
+        await rolesOf(ids.divisionCoach, 'division', ids.divisionA)
+      ).deep.equals(['coach'])
       const link = await the()
         .selectFrom('user_links')
         .select(['user_id', 'kind', 'can_manage'])
@@ -268,12 +268,12 @@ describe('the guardians world', function () {
       expect(follows.map(row => row.user_id).sort()).deep.equals(
         [accounts.follower.userId, ids.felipe].sort()
       )
-      const seasonMember = await the()
-        .selectFrom('season_members')
-        .select('season_id')
+      const divisionMember = await the()
+        .selectFrom('division_members')
+        .select('division_id')
         .where('user_id', '=', ids.sandy)
         .executeTakeFirstOrThrow()
-      expect(seasonMember.season_id).equals(ids.seasonA)
+      expect(divisionMember.division_id).equals(ids.divisionA)
       const leagueMember = await the()
         .selectFrom('league_members')
         .select('league_id')
@@ -305,7 +305,7 @@ describe('the guardians world', function () {
         .select([
           'id',
           'status',
-          'season_id',
+          'division_id',
           'home_score',
           'away_score',
           'linescore'
@@ -315,13 +315,13 @@ describe('the guardians world', function () {
       const byId = new Map(games.map(row => [row.id, row]))
       expect(byId.get(ids.game1)).deep.include({
         status: 'final',
-        season_id: ids.seasonA,
+        division_id: ids.divisionA,
         home_score: 6,
         away_score: 3
       })
       expect(byId.get(ids.game1)?.linescore).not.equals(null)
       expect(byId.get(ids.game2)).deep.include({ home_score: 2, away_score: 5 })
-      expect(byId.get(ids.cometsGame)?.season_id).equals(ids.playoffs)
+      expect(byId.get(ids.cometsGame)?.division_id).equals(ids.playoffs)
       const videos = await the()
         .selectFrom('videos')
         .select(['id', 'game_id', 'status', 'duration_sec'])
@@ -406,7 +406,7 @@ describe('the guardians world', function () {
         'sandy',
         'leo',
         'felipe',
-        'seasonCoach',
+        'divisionCoach',
         'leagueBAdmin'
       ].map(key => seed.ids[key])
     ]
@@ -414,10 +414,10 @@ describe('the guardians world', function () {
       [
         'leagueA',
         'leagueB',
-        'seasonA',
+        'divisionA',
         'playoffs',
-        'seasonB',
-        'standaloneSeason',
+        'divisionB',
+        'standaloneDivision',
         'teamA',
         'teamB',
         'standaloneTeam',

@@ -70,9 +70,15 @@ async function typeIn(
   await typeIntoField(phone.m, { id: label, name: label }, text)
 }
 
-/** Picks the stand-in's city on the location page the row opened, and saves it. */
-async function chooseCity(phone: Phone): Promise<void> {
-  await phone.m.tapOn({ text: 'Location not set.*', timeout: 15000 })
+/**
+ * Picks the stand-in's city on the location page the row opened, and saves
+ * it. The row reads `now`: a group made under another starts with its city.
+ */
+async function chooseCity(
+  phone: Phone,
+  now = 'Location not set'
+): Promise<void> {
+  await phone.m.tapOn({ text: `${now}.*`, timeout: 15000 })
   await typeIn(phone, 'City', STAND_IN_CITY.slice(0, 3).toLowerCase())
   await phone.m.tapOn({
     text: `^Choose ${STAND_IN_CITY}.*`,
@@ -135,8 +141,8 @@ async function pendingParticipation(
     },
     body: JSON.stringify({
       kind: 'participation',
-      sender: { kind: 'season', id: world.ids.seasonB },
-      seasonId: world.ids.seasonB,
+      sender: { kind: 'division', id: world.ids.divisionB },
+      divisionId: world.ids.divisionB,
       teamId: world.ids.teamA,
       idempotencyKey: `native-pending-${world.nonce}`
     })
@@ -287,13 +293,13 @@ export default defineHarness({
         phone.m,
         phone.appId,
         appLink(
-          `create/team?parentKind=season&parentId=${encodeURIComponent(world.ids.seasonA)}`
+          `create/team?parentKind=division&parentId=${encodeURIComponent(world.ids.divisionA)}`
         )
       )
       await typeIn(phone, 'Team name', team)
       await phone.m.hideKeyboard().catch(() => undefined)
       await phone.m.tapOn({ text: '^Continue$', timeout: 30000 })
-      await chooseCity(phone)
+      await chooseCity(phone, 'Demo City, Demo Region')
       await phone.m.tapOn({ text: '^Continue$', timeout: 15000 })
       const system = picker(phone)
       await phone.m.tapOn({ text: '^Add Photo$', timeout: 15000 })

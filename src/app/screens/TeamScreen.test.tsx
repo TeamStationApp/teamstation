@@ -94,7 +94,7 @@ const hawks: TeamSummary = {
   record: null,
   kind: 'full',
   canViewPrivate: false,
-  seasonCategory: 'unscheduled'
+  divisionCategory: 'unscheduled'
 }
 
 const schedule: ScheduleEntry[] = [
@@ -191,7 +191,7 @@ function fakeClient(patch: Record<string, unknown> = {}): {
       awayTeamId: 'tem_owls',
       homeTeamName: 'Hawks',
       awayTeamName: 'Owls',
-      seasonId: 'sea_1',
+      divisionId: 'sea_1',
       startAt: '2027-04-03T17:00:00.000Z',
       venue: 'Northpoint Field 1',
       status: 'final',
@@ -206,7 +206,7 @@ function fakeClient(patch: Record<string, unknown> = {}): {
       awayTeamId: 'tem_hawks',
       homeTeamName: 'Owls',
       awayTeamName: 'Hawks',
-      seasonId: 'sea_1',
+      divisionId: 'sea_1',
       startAt: '2027-04-17T17:00:00.000Z',
       venue: null,
       status: 'scheduled',
@@ -686,7 +686,7 @@ describe('a team’s page, from the first page of its lists', function () {
     root = undefined
   })
 
-  const rows = (ids: string[], seasonId: string): GameSummary[] =>
+  const rows = (ids: string[], divisionId: string): GameSummary[] =>
     ids.map(id =>
       asGameSummary({
         id,
@@ -694,7 +694,7 @@ describe('a team’s page, from the first page of its lists', function () {
         awayTeamId: 'tem_owls',
         homeTeamName: 'Hawks',
         awayTeamName: 'Owls',
-        seasonId,
+        divisionId,
         startAt: '2027-04-03T17:00:00.000Z',
         venue: 'Northpoint Field 1',
         status: 'scheduled',
@@ -711,7 +711,7 @@ describe('a team’s page, from the first page of its lists', function () {
     upcoming: 120,
     withVideo: 65,
     videos: 80,
-    newestSeasonId: 'sea_newest'
+    newestDivisionId: 'sea_newest'
   }
   const read = async (
     tab: string
@@ -725,7 +725,7 @@ describe('a team’s page, from the first page of its lists', function () {
       teamGamesPage: async (_id: string, query?: GamesPageQuery) => {
         asked.push(query)
         return {
-          // Rows of an older season, which the list's counts see past.
+          // Rows of an older division, which the list's counts see past.
           items: rows(['gam_a'], 'sea_older'),
           nextCursor: null,
           prevCursor: null,
@@ -733,8 +733,8 @@ describe('a team’s page, from the first page of its lists', function () {
           counts
         }
       },
-      teamStats: async (_id: string, seasonId?: string) => {
-        stats.push(seasonId)
+      teamStats: async (_id: string, divisionId?: string) => {
+        stats.push(divisionId)
         return []
       },
       teamPitchingStats: async () => [],
@@ -788,7 +788,7 @@ describe('a team’s page, from the first page of its lists', function () {
     expect(opened).deep.equals([['gam_practice', 'Practice']])
   })
 
-  it('says what the whole list holds, and reads the newest season’s figures', async function () {
+  it('says what the whole list holds, and reads the newest division’s figures', async function () {
     const { asked, stats } = await read('schedule')
     expect(asked).deep.equals([
       { around: 'next', order: 'asc' },
@@ -936,7 +936,7 @@ describe('U34 TeamScreen’s sponsored rows', function () {
         awayTeamId: 'tem_hawks',
         homeTeamName: 'Owls',
         awayTeamName: 'Hawks',
-        seasonId: 'sea_1',
+        divisionId: 'sea_1',
         startAt,
         venue: null,
         status: done ? 'final' : 'scheduled',
@@ -1019,7 +1019,7 @@ describe('U34 TeamScreen’s sponsored rows', function () {
             staff: [],
             children: [],
             competingTeams: [],
-            participatingSeasons: []
+            participatingDivisions: []
           } as unknown as GroupDetail
         }
         initialTab="schedule"

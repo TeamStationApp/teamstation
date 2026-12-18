@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { weekSaved } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   fillLabel,
@@ -18,7 +17,8 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import { weekSaved } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A venue's fields end with a whole "Add field" row, and its header has no Add
@@ -172,7 +172,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

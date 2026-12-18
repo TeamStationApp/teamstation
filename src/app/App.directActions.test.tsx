@@ -38,10 +38,10 @@ describe('direct action app completion navigation', () => {
         proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
         proto.hasNotifications = async () => false
         proto.teams = async () => []
-        proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+        proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
         proto.roster = async () => []
-        proto.seasonTeams = async () => []
-        proto.seasonGamesPage = async (_id, query) => pageOfGames([], query)
+        proto.divisionTeams = async () => []
+        proto.divisionGamesPage = async (_id, query) => pageOfGames([], query)
         proto.gameProposals = async () => []
         proto.follows = async () => []
         proto.ownGroups = async () => [
@@ -75,7 +75,7 @@ describe('direct action app completion navigation', () => {
           asGroupDetail({
             group: {
               ...ref,
-              name: ref.kind === 'team' ? 'Demo Visitors' : 'Demo Season',
+              name: ref.kind === 'team' ? 'Demo Visitors' : 'Demo Division',
               imageUrl: null,
               locality: null
             },
@@ -83,7 +83,7 @@ describe('direct action app completion navigation', () => {
             parents: [],
             children: [],
             competingTeams: [],
-            participatingSeasons: [],
+            participatingDivisions: [],
             games: [],
             staff: [],
             canManage: true
@@ -95,7 +95,7 @@ describe('direct action app completion navigation', () => {
             requestId: id,
             type: flow === 'resendGame' ? 'game' : 'participation',
             title: 'Demo Visitors connection',
-            description: 'Demo Season',
+            description: 'Demo Division',
             sentAt: '2027-04-10T19:00:00Z',
             expiresAt: '2027-04-17T19:00:00Z',
             status: 'declined',
@@ -108,16 +108,16 @@ describe('direct action app completion navigation', () => {
         proto.decideRelationship = async () => ({
           id: 'request_demo',
           status,
-          notice: 'Connection saved: Demo Visitors in Demo Season',
+          notice: 'Connection saved: Demo Visitors in Demo Division',
           source:
             status === 'accepted'
-              ? { kind: 'season', id: 'season_demo' }
+              ? { kind: 'division', id: 'division_demo' }
               : undefined
         })
         proto.decideGameRequest = async () => ({
           id: 'request_demo',
           status,
-          notice: 'Game saved: Demo Visitors in Demo Season',
+          notice: 'Game saved: Demo Visitors in Demo Division',
           gameId: status === 'accepted' ? 'game_new' : null,
           proposedGameId: 'game_new',
           replacesGameId: null
@@ -137,7 +137,7 @@ describe('direct action app completion navigation', () => {
         try {
           const path =
             flow === 'relationship'
-              ? '/groups/season/season_demo/link?target=team&relationship=participation&direction=children'
+              ? '/groups/division/division_demo/link?target=team&relationship=participation&direction=children'
               : flow === 'promotion'
                 ? '/groups/team/team_demo/invite-administrator'
                 : flow === 'people'
@@ -169,7 +169,7 @@ describe('direct action app completion navigation', () => {
               flow === 'resendGame'
                 ? '/games/game_new'
                 : flow === 'relationship' || flow === 'resendConnection'
-                  ? '/groups/season/season_demo'
+                  ? '/groups/division/division_demo'
                   : flow === 'promotion'
                     ? '/groups/team/team_demo'
                     : '/groups/team/team_demo/settings'
@@ -182,7 +182,7 @@ describe('direct action app completion navigation', () => {
               flow === 'relationship' ||
                 flow === 'resendGame' ||
                 flow === 'resendConnection'
-                ? 'Demo Season'
+                ? 'Demo Division'
                 : flow === 'promotion'
                   ? 'admin@example.test'
                   : 'recipient@example.test'

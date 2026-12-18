@@ -124,7 +124,7 @@ export async function tapAt(m: any, bounds: Bounds): Promise<void> {
   await m.tapOnPoint({ point: centre(bounds) })
 }
 
-/** A section pill of a team, season or game page, by its strip. */
+/** A section pill of a team, division or game page, by its strip. */
 export async function tapPill(m: any, name: string): Promise<void> {
   await tapAt(m, sectionPill(await all(m), name).bounds!)
   await pause(700)

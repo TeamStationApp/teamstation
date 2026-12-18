@@ -284,9 +284,9 @@ describe('merging your own accounts', function () {
     expect(members).deep.equals([{ user_id: RUTH, role: 'member' }])
   })
 
-  it('moves every follow, of a team, a season or a league, once each', async function () {
+  it('moves every follow, of a team, a division or a league, once each', async function () {
     await team('tem_other')
-    type Kind = 'league' | 'season' | 'team'
+    type Kind = 'league' | 'division' | 'team'
     const follow = (
       userId: string,
       kind: Kind,
@@ -307,7 +307,7 @@ describe('merging your own accounts', function () {
       .insertInto('follows')
       .values([
         follow(GEHRIG, 'team', 'tem_other', '2026-01-01'),
-        follow(GEHRIG, 'season', 'sea_other', '2026-01-02'),
+        follow(GEHRIG, 'division', 'sea_other', '2026-01-02'),
         follow(GEHRIG, 'league', 'lge_other', '2026-01-03'),
         // Both follow this one, and the caller's own stays.
         follow(GEHRIG, 'league', 'lge_both', '2026-01-04'),
@@ -324,7 +324,7 @@ describe('merging your own accounts', function () {
         .execute()
     ).deep.equals([
       follow(RUTH, 'team', 'tem_other', '2026-01-01'),
-      follow(RUTH, 'season', 'sea_other', '2026-01-02'),
+      follow(RUTH, 'division', 'sea_other', '2026-01-02'),
       follow(RUTH, 'league', 'lge_other', '2026-01-03'),
       follow(RUTH, 'league', 'lge_both', '2026-02-04')
     ])

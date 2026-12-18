@@ -545,8 +545,8 @@ describe('league people search', function () {
   const admin = actor(101)
   const person = (id: number): string => userIdOfGumbo(id)
   const leagueMember = 7001
-  const pastSeasonMember = 7002
-  const seasonCoach = 7003
+  const pastDivisionMember = 7002
+  const divisionCoach = 7003
   const pastTeamCoach = 7004
   const teamMember = 7005
   const poolIdentity = 7006
@@ -583,8 +583,8 @@ describe('league people search', function () {
         email: 'tony.gwynn@example.test',
         avatar_path: 'avatars/tony.jpg'
       }),
-      gwynn(pastSeasonMember, 'Chris'),
-      gwynn(seasonCoach, 'Anthony'),
+      gwynn(pastDivisionMember, 'Chris'),
+      gwynn(divisionCoach, 'Anthony'),
       gwynn(pastTeamCoach, 'Keith'),
       gwynn(teamMember, 'Ray'),
       gwynn(poolIdentity, 'Sam'),
@@ -614,7 +614,7 @@ describe('league people search', function () {
       .execute()
     // Demo Playoffs is over; a team it parented still belongs to the league.
     await db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ starts_on: '2025-03-01', ends_on: '2025-05-31' })
       .where('id', '=', f.playoffs)
       .execute()
@@ -625,7 +625,7 @@ describe('league people search', function () {
         name: 'Demo Comets',
         idempotencyKey: 'league-search-past-team',
         locality: demoLocality,
-        parent: { kind: 'season', id: f.playoffs }
+        parent: { kind: 'division', id: f.playoffs }
       },
       101
     )
@@ -633,8 +633,8 @@ describe('league people search', function () {
     const pastTeam = ((await created.json()) as { id: string }).id
     // Demo Visitors only plays in Demo Regular: it is not the league's.
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.standaloneTeam })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.standaloneTeam })
       .onConflict(oc => oc.doNothing())
       .execute()
     await db
@@ -654,21 +654,21 @@ describe('league people search', function () {
       ])
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: 'lps-season',
-        season_id: f.playoffs,
-        user_id: person(pastSeasonMember)
+        id: 'lps-division',
+        division_id: f.playoffs,
+        user_id: person(pastDivisionMember)
       })
       .execute()
     await db
       .insertInto('scope_roles')
       .values([
         {
-          id: 'lps-season-coach',
-          user_id: person(seasonCoach),
-          scope_type: 'season',
-          scope_id: f.seasonA,
+          id: 'lps-division-coach',
+          user_id: person(divisionCoach),
+          scope_type: 'division',
+          scope_id: f.divisionA,
           role: 'coach'
         },
         {
@@ -761,8 +761,8 @@ describe('league people search', function () {
 
   const associated = [
     leagueMember,
-    pastSeasonMember,
-    seasonCoach,
+    pastDivisionMember,
+    divisionCoach,
     pastTeamCoach,
     teamMember,
     poolIdentity,
@@ -771,7 +771,7 @@ describe('league people search', function () {
     minorAccount
   ]
 
-  it("finds only the league's people: members of it and its seasons, role holders, members of its teams and its pool", async function () {
+  it("finds only the league's people: members of it and its divisions, role holders, members of its teams and its pool", async function () {
     const league = { forLeague: f.leagueA, leagueRole: 'player' } as const
     // The reader sees the pool identity, on no team, as "Sam G": a hidden
     // surname alone finds nobody, so the whole name is typed for them.

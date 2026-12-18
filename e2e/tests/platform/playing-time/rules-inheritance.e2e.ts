@@ -9,6 +9,7 @@ import {
 import {
   bodyText,
   choose,
+  DIVISION_SUBTITLE,
   drag,
   expectPlaced,
   grayed,
@@ -22,7 +23,6 @@ import {
   placed,
   readRules,
   save,
-  SEASON_SUBTITLE,
   showMiddle,
   shown,
   showTop,
@@ -34,14 +34,14 @@ import {
 
 /**
  * Playing Time Rules on the `group-hierarchy` world, at an iPhone's 402×874:
- * the settings rows that open them; a team following its season's rules,
+ * the settings rows that open them; a team following its division's rules,
  * grayed, until it overrides them and then keeping its own whatever the
- * season does; the reshaped rules in innings and then outs, each pill at its
+ * division does; the reshaped rules in innings and then outs, each pill at its
  * row's right; and, on 320- and 375-point screens, controls that take their
  * own line when their name has no room beside them.
  */
 
-/** The rows a team follows, grayed, until it overrides its season. */
+/** The rows a team follows, grayed, until it overrides its division. */
 const FOLLOWED = [
   'Require Defensive Playing Time',
   'Reduced Requirement for Large Rosters',
@@ -52,7 +52,7 @@ const FOLLOWED = [
 export default defineHarness({
   id: 'platform/playing-time/rules-inheritance',
   title:
-    'A team follows its season’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width',
+    'A team follows its division’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width',
   kind: 'e2e',
   covers: [
     'src/app/screens/PlayingTimeRulesScreen.tsx',
@@ -82,24 +82,24 @@ export default defineHarness({
         expect: [{ text: 'TEAM DETAILS' }, { text: 'Playing Time Rules' }],
         golden: await stableGolden(web, world.nonce)
       })
-      await openSettings(ctx, web, 'season', world.ids.seasonA)
-      await ctx.checkpoint('season-settings', {
-        expect: [{ text: 'SEASON DETAILS' }, { text: 'Playing Time Rules' }],
+      await openSettings(ctx, web, 'division', world.ids.divisionA)
+      await ctx.checkpoint('division-settings', {
+        expect: [{ text: 'DIVISION DETAILS' }, { text: 'Playing Time Rules' }],
         golden: await stableGolden(web, world.nonce)
       })
-      // A season's rules, as they open with nothing set, at their whole length.
+      // A division's rules, as they open with nothing set, at their whole length.
       await web.m.tapOn({
         css: '[role="button"][aria-label^="Playing Time Rules"]',
         timeout: 15000
       })
-      await contains(web, SEASON_SUBTITLE)
+      await contains(web, DIVISION_SUBTITLE)
       await web.page.waitForSelector('[role="switch"]')
-      await showTop(web, SEASON_SUBTITLE)
+      await showTop(web, DIVISION_SUBTITLE)
       await ctx.checkpoint('rules-top', {
-        expect: [{ text: SEASON_SUBTITLE }],
+        expect: [{ text: DIVISION_SUBTITLE }],
         readBack: async () => {
           expect(
-            (await readRules(web, 'season', world.ids.seasonA))
+            (await readRules(web, 'division', world.ids.divisionA))
               .playingTimeRules,
             'nothing is set until a save'
           ).equals(null)
@@ -127,21 +127,21 @@ export default defineHarness({
 
     'team-follows-then-overrides': async ctx => {
       const world = await ctx.fixture('group-hierarchy')
-      const { seasonA, teamA } = world.ids
+      const { divisionA, teamA } = world.ids
       const web = await signedInPage(ctx, 'leagueAdmin')
 
-      // The season's administrator turns Defensive Playing Time on.
-      await openSettings(ctx, web, 'season', seasonA)
-      await openRules(web, 'Off', SEASON_SUBTITLE)
+      // The division's administrator turns Defensive Playing Time on.
+      await openSettings(ctx, web, 'division', divisionA)
+      await openRules(web, 'Off', DIVISION_SUBTITLE)
       expect(new URL(web.page.url()).pathname).equals(
-        `/groups/season/${seasonA}/settings/playing-time`
+        `/groups/division/${divisionA}/settings/playing-time`
       )
       expect(await grayed(web)).includes(
         'Reduced Requirement for Large Rosters'
       )
       await toggle(web, 'Require Defensive Playing Time')
-      await showTop(web, SEASON_SUBTITLE)
-      await ctx.checkpoint('playing-time-season', {
+      await showTop(web, DIVISION_SUBTITLE)
+      await ctx.checkpoint('playing-time-division', {
         readBack: async () => {
           expect(await grayed(web)).not.includes(
             'Reduced Requirement for Large Rosters'
@@ -167,29 +167,29 @@ export default defineHarness({
         },
         golden: await stableGolden(web, world.nonce)
       })
-      await save(ctx, web, 'season')
-      await ctx.checkpoint('season-saved', {
-        expect: [{ text: 'Season rules' }],
+      await save(ctx, web, 'division')
+      await ctx.checkpoint('division-saved', {
+        expect: [{ text: 'Division rules' }],
         readBack: async () => {
           expect(
-            (await readRules(web, 'season', seasonA)).playingTimeRules
+            (await readRules(web, 'division', divisionA)).playingTimeRules
           ).deep.include({ defensivePlayingTime: true })
         }
       })
 
-      // The team's administrator sees the season's values, grayed out.
+      // The team's administrator sees the division's values, grayed out.
       await openSettings(ctx, web, 'team', teamA)
-      await openRules(web, 'Season rules', TEAM_SUBTITLE)
+      await openRules(web, 'Division rules', TEAM_SUBTITLE)
       await contains(web, `Following Demo Regular ${world.nonce}`)
       await ctx.checkpoint('playing-time-team-inherited', {
         readBack: async () => {
-          expect(await switched(web, 'Override season rules')).equals(false)
+          expect(await switched(web, 'Override division rules')).equals(false)
           expect(await switched(web, 'Require Defensive Playing Time')).equals(
             true
           )
           const all = await grayed(web)
           expect(all).includes.members(FOLLOWED)
-          expect(all).not.includes('Override season rules')
+          expect(all).not.includes('Override division rules')
           expect(
             await web.page.$eval(
               '[aria-label="Increase Max Sits Per Game"]',
@@ -200,8 +200,8 @@ export default defineHarness({
         golden: await stableGolden(web, world.nonce)
       })
 
-      // Override: the season's values, now the team's to change.
-      await toggle(web, 'Override season rules')
+      // Override: the division's values, now the team's to change.
+      await toggle(web, 'Override division rules')
       await ctx.checkpoint('playing-time-team-override', {
         readBack: async () => {
           expect(await switched(web, 'Require Defensive Playing Time')).equals(
@@ -234,21 +234,21 @@ export default defineHarness({
         }
       })
 
-      // The season changes; the team's set does not.
-      await openSettings(ctx, web, 'season', seasonA)
-      await openRules(web, 'Season rules', SEASON_SUBTITLE)
+      // The division changes; the team's set does not.
+      await openSettings(ctx, web, 'division', divisionA)
+      await openRules(web, 'Division rules', DIVISION_SUBTITLE)
       await toggle(web, 'Require Defensive Playing Time')
-      await save(ctx, web, 'season')
+      await save(ctx, web, 'division')
       await openSettings(ctx, web, 'team', teamA)
       await openRules(web, 'Overridden for this team', TEAM_SUBTITLE)
       await ctx.checkpoint('team-keeps-its-own', {
         readBack: async () => {
           const team = await readRules(web, 'team', teamA)
           expect(
-            team.seasonPlayingTimeRules?.rules.defensivePlayingTime
+            team.divisionPlayingTimeRules?.rules.defensivePlayingTime
           ).equals(false)
           expect(team.playingTimeRules).deep.equals(own)
-          expect(await switched(web, 'Override season rules')).equals(true)
+          expect(await switched(web, 'Override division rules')).equals(true)
           expect(await switched(web, 'Require Defensive Playing Time')).equals(
             true
           )
@@ -262,10 +262,10 @@ export default defineHarness({
         }
       })
 
-      // The season turns its rules off, to none, after a confirmation; the
+      // The division turns its rules off, to none, after a confirmation; the
       // team keeps its own.
-      await openSettings(ctx, web, 'season', seasonA)
-      await openRules(web, 'Season rules', SEASON_SUBTITLE)
+      await openSettings(ctx, web, 'division', divisionA)
+      await openRules(web, 'Division rules', DIVISION_SUBTITLE)
       await web.m.tapOn({
         css: '[role="button"][aria-label="Turn Off Playing Time Rules"]',
         timeout: 15000
@@ -281,10 +281,10 @@ export default defineHarness({
       await web.page.waitForSelector(
         '[role="button"][aria-label="Playing Time Rules, Off"]'
       )
-      await ctx.checkpoint('season-rules-off', {
+      await ctx.checkpoint('division-rules-off', {
         readBack: async () => {
           expect(
-            (await readRules(web, 'season', seasonA)).playingTimeRules
+            (await readRules(web, 'division', divisionA)).playingTimeRules
           ).equals(null)
           expect(
             (await readRules(web, 'team', teamA)).playingTimeRules
@@ -295,13 +295,13 @@ export default defineHarness({
 
     'reshaped-rules-innings-outs': async ctx => {
       const world = await ctx.fixture('group-hierarchy')
-      const { seasonB, teamB } = world.ids
+      const { divisionB, teamB } = world.ids
       const web = await signedInPage(ctx, 'leagueBAdmin')
       const unit = 'Playing time measured in'
 
-      // The season opens in Innings, the left option, with the innings rows.
-      await openSettings(ctx, web, 'season', seasonB)
-      await openRules(web, 'Off', SEASON_SUBTITLE)
+      // The division opens in Innings, the left option, with the innings rows.
+      await openSettings(ctx, web, 'division', divisionB)
+      await openRules(web, 'Off', DIVISION_SUBTITLE)
       await ctx.checkpoint('innings-first', {
         expect: [
           { text: 'After N innings catching, no pitching that calendar day' }
@@ -337,8 +337,8 @@ export default defineHarness({
           for (const gone of [
             'Also block if catcher catches any part of 4th inning',
             'Apply in Shortened Games',
-            'Season Tracking',
-            'SEASON TRACKING',
+            'Division Tracking',
+            'DIVISION TRACKING',
             'Mandatory Play',
             'MANDATORY PLAY'
           ])
@@ -356,12 +356,12 @@ export default defineHarness({
           await expectPlaced(web)
         }
       })
-      await save(ctx, web, 'season')
-      await contains(web, 'Season rules')
+      await save(ctx, web, 'division')
+      await contains(web, 'Division rules')
 
       // The team follows it, grayed.
       await openSettings(ctx, web, 'team', teamB)
-      await openRules(web, 'Season rules', TEAM_SUBTITLE)
+      await openRules(web, 'Division rules', TEAM_SUBTITLE)
       await contains(web, `Following Demo Tournament ${world.nonce}`)
       await ctx.checkpoint('team-follows-innings', {
         readBack: async () => {
@@ -375,10 +375,10 @@ export default defineHarness({
         }
       })
 
-      // Back on the season, Defensive Outs: dragged across, its pill slides
+      // Back on the division, Defensive Outs: dragged across, its pill slides
       // there, and its rows take the innings rows' place.
-      await openSettings(ctx, web, 'season', seasonB)
-      await openRules(web, 'Season rules', SEASON_SUBTITLE)
+      await openSettings(ctx, web, 'division', divisionB)
+      await openRules(web, 'Division rules', DIVISION_SUBTITLE)
       // A drag begun as the screen opens can come before the pill has
       // measured its choices; a person's comes later.
       await new Promise(resolve => setTimeout(resolve, 1000))
@@ -405,7 +405,7 @@ export default defineHarness({
         web,
         'After 3 innings catching, no pitching that calendar day'
       )
-      await showTop(web, SEASON_SUBTITLE)
+      await showTop(web, DIVISION_SUBTITLE)
       await ctx.checkpoint('rules-outs', {
         readBack: async () => {
           await expectPlaced(web)
@@ -443,12 +443,12 @@ export default defineHarness({
         },
         golden: await stableGolden(web, world.nonce)
       })
-      await save(ctx, web, 'season')
+      await save(ctx, web, 'division')
 
       // The stored set is the new shape, and only that.
       await ctx.checkpoint('outs-saved', {
         readBack: async () => {
-          const stored = (await readRules(web, 'season', seasonB))
+          const stored = (await readRules(web, 'division', divisionB))
             .playingTimeRules!
           expect(stored).deep.include({
             defensivePlayingTime: true,
@@ -489,8 +489,8 @@ export default defineHarness({
         [375, 667]
       ]) {
         await web.resize({ width, height })
-        await openSettings(ctx, web, 'season', world.ids.seasonA)
-        await openRules(web, 'Off', SEASON_SUBTITLE)
+        await openSettings(ctx, web, 'division', world.ids.divisionA)
+        await openRules(web, 'Off', DIVISION_SUBTITLE)
         await toggle(web, 'Require Defensive Playing Time')
         await toggle(web, 'Reduced Requirement for Large Rosters')
         await ctx.checkpoint(`narrow-${width}`, {

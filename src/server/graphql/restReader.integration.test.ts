@@ -43,16 +43,16 @@ const failure = async (pending: Promise<unknown>): Promise<RestError> => {
 describe('the REST reader behind GraphQL', function () {
   it('reads each path once, with its query', async function () {
     const { fetch, asked } = fakeFetch({
-      '/api/v1/teams?season=s1': () => Response.json([{ id: 't1' }]),
+      '/api/v1/teams?division=s1': () => Response.json([{ id: 't1' }]),
       '/api/v1/empty': () => new Response('', { status: 200 })
     })
     const reader = restReader(ORIGIN, {}, { fetch })
     expect(
-      await reader.get('/teams', { season: 's1', kind: undefined })
+      await reader.get('/teams', { division: 's1', kind: undefined })
     ).deep.equals([{ id: 't1' }])
-    await reader.get('/teams', { season: 's1' })
+    await reader.get('/teams', { division: 's1' })
     expect(await reader.get('/empty')).equals(null)
-    expect(asked).deep.equals(['/api/v1/teams?season=s1', '/api/v1/empty'])
+    expect(asked).deep.equals(['/api/v1/teams?division=s1', '/api/v1/empty'])
   })
 
   it('follows one redirect on this API, and no other', async function () {

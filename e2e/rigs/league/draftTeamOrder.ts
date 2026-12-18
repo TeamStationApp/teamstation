@@ -52,9 +52,9 @@ export async function seedTeamOrder(
       kind: 'full',
       league_id: world.ids.league
     })
-    await insert(sql, 'season_teams', {
+    await insert(sql, 'division_teams', {
       team_id: id,
-      season_id: world.ids.regular,
+      division_id: world.ids.regular,
       active: true
     })
     await insert(sql, 'draft_teams', {

@@ -20,11 +20,11 @@ const AUNT = { key: 'Aunt', first: 'Ava', last: 'Aunt' }
 /**
  * The chat fixture of `npm run chat-seed` (`src/server/dev/chatSeed.ts`),
  * everybody in it by the same key and name, under this run's nonce: its
- * league, the Spring 2027 season, Hawks, Eagles and Owls in it, their three
+ * league, the Spring 2027 division, Hawks, Eagles and Owls in it, their three
  * games and the final's video, and one person in every role the browser
  * chat scenarios name. Each team and the league carry the nonce in their
  * name, so several copies on one stack never answer each other's searches;
- * the season keeps its name, which the Announcements title starts with.
+ * the division keeps its name, which the Announcements title starts with.
  *
  * Every person with an address is an account on the run's mailbox, keyed in
  * the manifest by the seed's key (`Hc`, `P`, `D2`…); Q, who has none, is a
@@ -49,11 +49,11 @@ async function buildBrowserChat(
     .insertInto('leagues')
     .values({ id: leagueId, name: leagueName })
     .execute()
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: seasonId,
+      id: divisionId,
       league_id: leagueId,
       name: 'Spring 2027',
       year: 2027,
@@ -71,8 +71,8 @@ async function buildBrowserChat(
     const id = makeId('team')
     await db.insertInto('teams').values({ id, name: teamNames[key] }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: seasonId, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: divisionId, team_id: id })
       .execute()
     return id
   }
@@ -99,7 +99,7 @@ async function buildBrowserChat(
       .insertInto('games')
       .values({
         id,
-        season_id: seasonId,
+        division_id: divisionId,
         home_team_id: teams[values.home],
         away_team_id: teams[values.away],
         start_at: day(values.days),
@@ -146,13 +146,13 @@ async function buildBrowserChat(
     .execute()
 
   const scopeOf = (
-    on: 'team' | 'season' | 'league',
+    on: 'team' | 'division' | 'league',
     team: TeamKey | undefined
   ): string =>
     on === 'league'
       ? leagueId
-      : on === 'season'
-        ? seasonId
+      : on === 'division'
+        ? divisionId
         : teams[team ?? 'hawks']
 
   const accounts: Record<string, FixtureAccount> = {}
@@ -256,7 +256,8 @@ async function buildBrowserChat(
     for (const kind of kindsOf('team'))
       await reconcileScope(db, kind, teams[key])
   }
-  for (const kind of kindsOf('season')) await reconcileScope(db, kind, seasonId)
+  for (const kind of kindsOf('division'))
+    await reconcileScope(db, kind, divisionId)
   for (const kind of kindsOf('league')) await reconcileScope(db, kind, leagueId)
 
   return {
@@ -266,7 +267,7 @@ async function buildBrowserChat(
     ids: {
       league: leagueId,
       leagueName,
-      season: seasonId,
+      division: divisionId,
       hawks: teams.hawks,
       hawksName: teamNames.hawks,
       eagles: teams.eagles,

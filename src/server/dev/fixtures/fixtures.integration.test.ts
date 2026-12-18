@@ -275,7 +275,7 @@ describe('fixture worlds', function () {
     expect(team.name).includes(a.nonce)
   })
 
-  it('packed-league gives its admin a league of six seasons, ready to schedule, under each nonce', async function () {
+  it('packed-league gives its admin a league of six divisions, ready to schedule, under each nonce', async function () {
     const run = async (): Promise<FixtureManifest> =>
       await runPackedLeague({
         db: the(),
@@ -303,20 +303,20 @@ describe('fixture worlds', function () {
     expect(administers.role).equals('admin')
     const setup = await the()
       .selectFrom('league_schedule_setups')
-      .select(['season_ids', 'field_ids', 'avoid_head_coach_conflicts'])
+      .select(['division_ids', 'field_ids', 'avoid_head_coach_conflicts'])
       .where('league_id', '=', a.ids.league)
       .executeTakeFirstOrThrow()
-    expect(setup.season_ids).lengthOf(6)
+    expect(setup.division_ids).lengthOf(6)
     expect(setup.field_ids).lengthOf(5)
     expect(setup.avoid_head_coach_conflicts).equals(true)
     const settings = await the()
-      .selectFrom('season_schedule_settings')
-      .select(['season_id', 'field_ids'])
-      .where('season_id', 'in', setup.season_ids)
+      .selectFrom('division_schedule_settings')
+      .select(['division_id', 'field_ids'])
+      .where('division_id', 'in', setup.division_ids)
       .execute()
     expect(settings).lengthOf(6)
     for (const row of settings) expect(row.field_ids).lengthOf(1)
-    // Six head coaches coach a team in two seasons.
+    // Six head coaches coach a team in two divisions.
     const coaches = await the()
       .selectFrom('scope_roles')
       .select('user_id')
@@ -326,7 +326,7 @@ describe('fixture worlds', function () {
     expect(coaches).lengthOf(51)
     expect(new Set(coaches.map(row => row.user_id)).size).equals(45)
     // The server's own preparation reads it as the packed league: built by
-    // the engine, its seasons get 10, 10, 12, 14, 16 and 16 games per team.
+    // the engine, its divisions get 10, 10, 12, 14, 16 and 16 games per team.
     const prepared = await preparePreview(
       the(),
       { userId: a.accounts.admin.userId, isAdmin: false, scopes: [] },
@@ -350,10 +350,10 @@ describe('fixture worlds', function () {
     expect(m.world).equals('packed-league-limit')
     const setup = await the()
       .selectFrom('league_schedule_setups')
-      .select(['season_ids', 'solver_limit_ms'])
+      .select(['division_ids', 'solver_limit_ms'])
       .where('league_id', '=', m.ids.league)
       .executeTakeFirstOrThrow()
-    expect(setup.season_ids).lengthOf(6)
+    expect(setup.division_ids).lengthOf(6)
     expect(setup.solver_limit_ms).equals(3000)
     const admin = {
       userId: m.accounts.admin.userId,
@@ -513,7 +513,7 @@ describe('fixture worlds', function () {
     }
   })
 
-  it("sponsors gives two leagues, four teams with their players, the AL season's two games and the five accounts", async function () {
+  it("sponsors gives two leagues, four teams with their players, the AL division's two games and the five accounts", async function () {
     const world = await runSponsors({
       db: the(),
       mailbox: MAILBOX,
@@ -558,8 +558,8 @@ describe('fixture worlds', function () {
     expect(await players(ids.dodgers)).includes(accounts.dodgersPlayer.userId)
     const games = await the()
       .selectFrom('games')
-      .select(['id', 'season_id', 'home_team_id', 'away_team_id'])
-      .where('season_id', '=', ids.season)
+      .select(['id', 'division_id', 'home_team_id', 'away_team_id'])
+      .where('division_id', '=', ids.division)
       .execute()
     const game = (id: string): (typeof games)[number] | undefined =>
       games.find(row => row.id === id)
@@ -572,12 +572,12 @@ describe('fixture worlds', function () {
       home_team_id: ids.yankees,
       away_team_id: ids.dodgers
     })
-    const season = await the()
-      .selectFrom('seasons')
+    const division = await the()
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', '=', ids.season)
+      .where('id', '=', ids.division)
       .executeTakeFirstOrThrow()
-    expect(season.league_id).equals(ids.americanLeague)
+    expect(division.league_id).equals(ids.americanLeague)
     const roles = await the()
       .selectFrom('scope_roles')
       .select(['user_id', 'scope_type', 'scope_id', 'role'])
@@ -759,9 +759,9 @@ describe('fixture worlds', function () {
         'start_at',
         'home_team_id',
         'away_team_id',
-        'season_id'
+        'division_id'
       ])
-      .where('season_id', '=', ids.season)
+      .where('division_id', '=', ids.division)
       .execute()
     expect(rows).length(6)
     const startOf = (id: string): number =>
@@ -792,9 +792,9 @@ describe('fixture worlds', function () {
     const scope = {
       homeTeamId: notStarted.home_team_id,
       awayTeamId: notStarted.away_team_id,
-      seasonId: notStarted.season_id
+      divisionId: notStarted.division_id
     }
-    for (const role of ['team', 'scorer', 'season', 'league'])
+    for (const role of ['team', 'scorer', 'division', 'league'])
       expect(
         canSeeGame(
           await visibleScopes(the(), world.accounts[role].userId, false),
@@ -814,7 +814,7 @@ describe('fixture worlds', function () {
     const newest = await the()
       .selectFrom('games')
       .select('id')
-      .where('season_id', '=', ids.season)
+      .where('division_id', '=', ids.division)
       .where('home_score', 'is not', null)
       .orderBy('start_at', 'desc')
       .orderBy('id', 'desc')
@@ -990,11 +990,11 @@ describe('fixture worlds', function () {
     expect(Object.keys(world.accounts).sort()).deep.equals([
       'child',
       'coach',
+      'divisionPlayer',
       'guardian',
       'hawk',
       'nodeAdmin',
       'reliever',
-      'seasonPlayer',
       'stranger',
       'teammate'
     ])
@@ -1066,9 +1066,9 @@ describe('fixture worlds', function () {
     )
     const kinds = new Set(coach.results.map(result => result.kind))
     expect([...kinds].sort()).deep.equals([
+      'division',
       'league',
       'person',
-      'season',
       'team'
     ])
     // Another world's match one typed word of two, after all of this one's.
@@ -1098,7 +1098,7 @@ describe('fixture worlds', function () {
     expect(signedOut.some(name => name.startsWith('LaTroy'))).equals(false)
     expect(await names(null, 'LaTroy Hawkins')).deep.equals([])
 
-    // Add Player finds a player of the same season, never one of another league.
+    // Add Player finds a player of the same division, never one of another league.
     const adding = async (text: string): Promise<string[]> =>
       (
         await searchOnce(

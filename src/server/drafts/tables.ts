@@ -7,7 +7,7 @@ export interface DraftTables {
   league_drafts: {
     id: string
     league_id: string
-    season_id: string
+    division_id: string
     name: string
     state: Generated<DraftState>
     version: Generated<number>

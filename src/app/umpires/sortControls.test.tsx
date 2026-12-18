@@ -60,41 +60,41 @@ describe('umpire sort controls', () => {
 
   it('chooses, adds and removes keys, and offers each slot only the other slot’s missing field', () => {
     expect(chooseUmpireSort([], 0, 'date')).deep.equals(['date'])
-    expect(chooseUmpireSort(['date', 'season'], 0, '-date')).deep.equals([
+    expect(chooseUmpireSort(['date', 'division'], 0, '-date')).deep.equals([
       '-date',
-      'season'
+      'division'
     ])
     expect(chooseUmpireSort(['date'], 1, 'certification')).deep.equals([
       'date',
       'certification'
     ])
-    expect(chooseUmpireSort(['date', 'season'], 1, '-season')).deep.equals([
+    expect(chooseUmpireSort(['date', 'division'], 1, '-division')).deep.equals([
       'date',
-      '-season'
+      '-division'
     ])
-    expect(removeUmpireSort(['date', 'season'], 0)).deep.equals(['season'])
-    expect(removeUmpireSort(['date', 'season'], 1)).deep.equals(['date'])
+    expect(removeUmpireSort(['date', 'division'], 0)).deep.equals(['division'])
+    expect(removeUmpireSort(['date', 'division'], 1)).deep.equals(['date'])
     expect(removeUmpireSort(['date'], 0)).deep.equals([])
     expect(umpireSortChoices()).length(8)
-    expect(umpireSortChoices('season')).deep.equals([
+    expect(umpireSortChoices('division')).deep.equals([
       'date',
       '-date',
       'certification',
       '-certification'
     ])
-    expect(umpireSortChoices('-seasonPriority')).not.includes('season')
+    expect(umpireSortChoices('-divisionPriority')).not.includes('division')
     expect(umpireSortChoices('date')).not.includes('-date')
     expect(umpireSortWheelLabel('certification')).equals(
       'Certification · A to Z'
     )
     expect(umpireSortWheelLabel('-date')).equals('Date · newest to oldest')
-    expect(umpireSortWheelLabel('seasonPriority')).equals(
-      'Season · league order'
+    expect(umpireSortWheelLabel('divisionPriority')).equals(
+      'Division · league order'
     )
-    expect(umpireSortWheelLabel('-seasonPriority')).equals(
-      'Season · league reversed'
+    expect(umpireSortWheelLabel('-divisionPriority')).equals(
+      'Division · reverse order'
     )
-    expect(umpireSortWheelLabel('-season')).equals('Season · Z to A')
+    expect(umpireSortWheelLabel('-division')).equals('Division · Z to A')
   })
 
   for (const os of ['web', 'ios'] as const)
@@ -119,13 +119,13 @@ describe('umpire sort controls', () => {
         )
         await unmount()
         document.body.replaceChildren()
-        await controls(['-certification', 'seasonPriority'], os)
+        await controls(['-certification', 'divisionPriority'], os)
         expect(buttons()).deep.equals(['umpire-sort-1', 'umpire-sort-2'])
         expect(byTestId('umpire-sort-1')!.getAttribute('aria-label')).equals(
           'Sort by Certification, Z to A'
         )
         expect(byTestId('umpire-sort-2')!.getAttribute('aria-label')).equals(
-          'Then by Season, league order, first to last'
+          'Then by Division, league order, first to last'
         )
         // Each button draws its icon before its label.
         const face = byTestId('umpire-sort-1')!
@@ -155,13 +155,13 @@ describe('umpire sort controls', () => {
     }
 
     it('lists the second slot’s options without the first’s field, marks the chosen one, and ends with Remove sort', async () => {
-      await controls(['date', 'season'], 'web')
+      await controls(['date', 'division'], 'web')
       await open('umpire-sort-2')
       expect(rows()).deep.equals([
-        { label: 'Season, A to Z', selected: 'true' },
-        { label: 'Season, Z to A', selected: 'false' },
-        { label: 'Season, league order, first to last', selected: 'false' },
-        { label: 'Season, league order, last to first', selected: 'false' },
+        { label: 'Division, A to Z', selected: 'true' },
+        { label: 'Division, Z to A', selected: 'false' },
+        { label: 'Division, league order, first to last', selected: 'false' },
+        { label: 'Division, league order, last to first', selected: 'false' },
         { label: 'Certification, A to Z', selected: 'false' },
         { label: 'Certification, Z to A', selected: 'false' },
         { label: 'Remove sort', selected: null }
@@ -175,9 +175,9 @@ describe('umpire sort controls', () => {
       )!
       expect(getComputedStyle(removeText).color).not.equals(
         getComputedStyle(
-          [...byLabel('Season, A to Z').querySelectorAll('[dir="auto"]')].find(
-            node => node.textContent === 'Season, A to Z'
-          )!
+          [
+            ...byLabel('Division, A to Z').querySelectorAll('[dir="auto"]')
+          ].find(node => node.textContent === 'Division, A to Z')!
         ).color
       )
     })
@@ -190,10 +190,10 @@ describe('umpire sort controls', () => {
         label: 'Date, oldest to newest',
         selected: 'true'
       })
-      await click(byLabel('Season, league order, first to last'))
+      await click(byLabel('Division, league order, first to last'))
       await settle()
-      expect(h.sort()).deep.equals(['seasonPriority'])
-      // The + Sort picker offers no Season, and has nothing to remove.
+      expect(h.sort()).deep.equals(['divisionPriority'])
+      // The + Sort picker offers no Division, and has nothing to remove.
       await open('umpire-sort-add')
       expect(rows().map(row => row.label)).deep.equals([
         'Date, oldest to newest',
@@ -204,7 +204,7 @@ describe('umpire sort controls', () => {
       expect(rows().every(row => row.selected === 'false')).equals(true)
       await click(byLabel('Certification, Z to A'))
       await settle()
-      expect(h.sort()).deep.equals(['seasonPriority', '-certification'])
+      expect(h.sort()).deep.equals(['divisionPriority', '-certification'])
       // The chosen option again changes nothing.
       await open('umpire-sort-2')
       await click(byLabel('Certification, Z to A'))
@@ -213,16 +213,16 @@ describe('umpire sort controls', () => {
     })
 
     it('promotes the second sort when the first is removed, and brings back + Sort when the second is', async () => {
-      const h = await controls(['seasonPriority', '-certification'], 'web')
+      const h = await controls(['divisionPriority', '-certification'], 'web')
       await open('umpire-sort-1')
       await click(byLabel('Remove sort'))
       await settle()
       expect(h.sort()).deep.equals(['-certification'])
       expect(buttons()).deep.equals(['umpire-sort-1', 'umpire-sort-add'])
       await open('umpire-sort-add')
-      await click(byLabel('Season, league order, first to last'))
+      await click(byLabel('Division, league order, first to last'))
       await settle()
-      expect(h.sort()).deep.equals(['-certification', 'seasonPriority'])
+      expect(h.sort()).deep.equals(['-certification', 'divisionPriority'])
       await open('umpire-sort-2')
       await click(byLabel('Remove sort'))
       await settle()
@@ -248,16 +248,16 @@ describe('umpire sort controls', () => {
       ].map(row => row.textContent!)
 
     it('slides up titled Then by with a wheel of the second slot’s options, Done, Remove sort and Cancel', async () => {
-      const h = await controls(['date', 'season'], 'ios')
+      const h = await controls(['date', 'division'], 'ios')
       expect(sheet()).equals(null)
       await click(byTestId('umpire-sort-2')!)
       expect(sheet()).not.equals(null)
       expect(sheet()!.textContent).contains('Then by')
       expect(wheelRows()).deep.equals([
-        'Season · A to Z',
-        'Season · Z to A',
-        'Season · league order',
-        'Season · league reversed',
+        'Division · A to Z',
+        'Division · Z to A',
+        'Division · league order',
+        'Division · reverse order',
         'Certification · A to Z',
         'Certification · Z to A'
       ])
@@ -316,7 +316,7 @@ describe('umpire sort controls', () => {
     })
 
     it('changes nothing on Cancel or on Done over the chosen row, and removes with Remove sort', async () => {
-      const h = await controls(['date', 'season'], 'ios')
+      const h = await controls(['date', 'division'], 'ios')
       await click(byTestId('umpire-sort-2')!)
       await click(byTestId('umpire-sort-wheel-3')!)
       await click(byTestId('umpire-sort-cancel')!)
@@ -345,12 +345,12 @@ describe('umpire sort controls', () => {
       expect(byTestId('umpire-sort-remove')).equals(null)
       expect(wheelRows()).length(6)
       await click(byTestId('umpire-sort-done')!)
-      expect(h.sort()).deep.equals(['-date', 'season'])
+      expect(h.sort()).deep.equals(['-date', 'division'])
       // The backdrop closes it too, changing nothing.
       await click(byTestId('umpire-sort-1')!)
       await click(byLabel('Close menu'))
       expect(sheet()).equals(null)
-      expect(h.sort()).deep.equals(['-date', 'season'])
+      expect(h.sort()).deep.equals(['-date', 'division'])
     })
   })
 })

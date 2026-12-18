@@ -125,10 +125,10 @@ export function RegistrationMatchRows<T extends MatchRow>({
         <>
           <Text style={s.hint}>
             Some players have the same name and registration details. Use their
-            team or season to identify the player in pool search.
+            team or division to identify the player in pool search.
           </Text>
           <Button
-            label="Find by team or season"
+            label="Find by team or division"
             kind="secondary"
             disabled={findDisabled}
             onPress={onFind}

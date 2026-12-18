@@ -109,21 +109,21 @@ describe('the existing-player world', function () {
     )
     const gulls = teams.find(team => team.id === world.ids.gulls)
     expect(gulls?.league_id).equals(world.ids.otherLeague)
-    const seasons = await the()
-      .selectFrom('season_teams')
-      .select(['season_id', 'team_id'])
+    const divisions = await the()
+      .selectFrom('division_teams')
+      .select(['division_id', 'team_id'])
       .where(
         'team_id',
         'in',
         teams.map(team => team.id)
       )
       .execute()
-    const seasonOf = (team: string): string | undefined =>
-      seasons.find(row => row.team_id === world.ids[team])?.season_id
-    expect(seasonOf('falcons')).equals(world.ids.season)
-    expect(seasonOf('herons')).equals(world.ids.season)
-    expect(seasonOf('hawks')).equals(world.ids.pastSeason)
-    expect(seasonOf('gulls')).equals(world.ids.otherSeason)
+    const divisionOf = (team: string): string | undefined =>
+      divisions.find(row => row.team_id === world.ids[team])?.division_id
+    expect(divisionOf('falcons')).equals(world.ids.division)
+    expect(divisionOf('herons')).equals(world.ids.division)
+    expect(divisionOf('hawks')).equals(world.ids.pastDivision)
+    expect(divisionOf('gulls')).equals(world.ids.otherDivision)
 
     // The Owls: 42 players, Betts and Freeman first.
     const owls = await the()
@@ -211,13 +211,13 @@ describe('the existing-player world', function () {
 
     const game = await the()
       .selectFrom('games')
-      .select(['home_team_id', 'away_team_id', 'season_id', 'status'])
+      .select(['home_team_id', 'away_team_id', 'division_id', 'status'])
       .where('id', '=', world.ids.game)
       .executeTakeFirstOrThrow()
     expect(game).deep.equals({
       home_team_id: world.ids.falcons,
       away_team_id: world.ids.herons,
-      season_id: world.ids.season,
+      division_id: world.ids.division,
       status: 'scheduled'
     })
     const ready = await the()

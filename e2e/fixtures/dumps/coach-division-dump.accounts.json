@@ -1,0 +1,114 @@
+{
+  "world": "coach-division-dump",
+  "source": "coach-game",
+  "migration": "155leaguePoolIdentitiesLeague",
+  "accounts": {
+    "coach": {
+      "role": "coach",
+      "email": "dumps+coach-game-coach-fbab0e44@example.test",
+      "password": "DrKz7B71FkHy_EuB7Ym4q9Lf",
+      "userId": "usr_BaC8rpvfKSdz88RhLymBPJ",
+      "displayName": "Aaron Boone",
+      "teams": [
+        {
+          "id": "tem_3ww1KZiLfPj5pZI0",
+          "name": "Hosts"
+        }
+      ],
+      "games": [
+        {
+          "id": "gam_MXOb-DxOCRiEluGp",
+          "name": "Visitors at Hosts"
+        }
+      ],
+      "people": [
+        {
+          "id": "4463441966644681",
+          "name": "homePlayer1"
+        },
+        {
+          "id": "40508351930146",
+          "name": "homePlayer2"
+        },
+        {
+          "id": "1115652126135775",
+          "name": "homePlayer3"
+        },
+        {
+          "id": "8414248440812627",
+          "name": "homePlayer4"
+        },
+        {
+          "id": "2461112693487830",
+          "name": "homePlayer5"
+        },
+        {
+          "id": "2599380921783324",
+          "name": "homePlayer6"
+        },
+        {
+          "id": "161320928324550",
+          "name": "homePlayer7"
+        },
+        {
+          "id": "3281040672979497",
+          "name": "homePlayer8"
+        },
+        {
+          "id": "4525883797482093",
+          "name": "homePlayer9"
+        }
+      ]
+    },
+    "assistant": {
+      "role": "assistant",
+      "email": "dumps+coach-game-assistant-fbab0e44@example.test",
+      "password": "AP35TrYxiopWDW4uaaXGnN28",
+      "userId": "usr_2cSVmZZgYFwauBgidr4ixz",
+      "displayName": "Don Mattingly",
+      "teams": [
+        {
+          "id": "tem_3ww1KZiLfPj5pZI0",
+          "name": "Hosts"
+        }
+      ],
+      "games": [
+        {
+          "id": "gam_MXOb-DxOCRiEluGp",
+          "name": "Visitors at Hosts"
+        }
+      ],
+      "people": []
+    },
+    "scorekeeper": {
+      "role": "scorekeeper",
+      "email": "dumps+coach-game-scorekeeper-fbab0e44@example.test",
+      "password": "wugoGNAScFrDnnimKSuQ7OGg",
+      "userId": "usr_2Z1QoTo1JVwZeqVZS9W2k6",
+      "displayName": "Alex Cora",
+      "teams": [
+        {
+          "id": "tem_3ww1KZiLfPj5pZI0",
+          "name": "Hosts"
+        }
+      ],
+      "games": [
+        {
+          "id": "gam_MXOb-DxOCRiEluGp",
+          "name": "Visitors at Hosts"
+        }
+      ],
+      "people": []
+    },
+    "peer": {
+      "role": "peer",
+      "email": "dumps+coach-game-peer-fbab0e44@example.test",
+      "password": "IboWAEC338FCRVVMYo0sFfEm",
+      "userId": "usr_89f5J4T9HkT2dojLZ6Lkzj",
+      "displayName": "Score Peer",
+      "teams": [],
+      "games": [],
+      "people": []
+    }
+  }
+}

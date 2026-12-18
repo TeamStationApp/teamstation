@@ -277,7 +277,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
         />
         {props.onDiscover != null && (
           <Button
-            label="Discover leagues, seasons and teams"
+            label="Discover leagues, divisions and teams"
             kind="text"
             onPress={props.onDiscover}
           />

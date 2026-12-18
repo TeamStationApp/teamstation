@@ -673,7 +673,7 @@ async function keepSignIns(
 }
 
 /**
- * The teams, seasons and leagues the closing row follows, followed by the
+ * The teams, divisions and leagues the closing row follows, followed by the
  * survivor, once each.
  */
 async function moveFollows(

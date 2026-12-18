@@ -2,7 +2,10 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type { ScheduleSetup, SetupSeason } from '../../common/seasonScheduling'
+import type {
+  ScheduleSetup,
+  SetupDivision
+} from '../../common/divisionScheduling'
 import { Button, ListCard, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
@@ -10,14 +13,14 @@ import { PickerDialog } from '../components/PickerDialog'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
-/** A season without a changed stamp has no new schedule to announce. */
+/** A division without a changed stamp has no new schedule to announce. */
 export function changesNotSent(
-  season: Pick<SetupSeason, 'changedAt' | 'sentAt'>
+  division: Pick<SetupDivision, 'changedAt' | 'sentAt'>
 ): boolean {
   return (
-    season.changedAt != null &&
-    (season.sentAt == null ||
-      Date.parse(season.changedAt) > Date.parse(season.sentAt))
+    division.changedAt != null &&
+    (division.sentAt == null ||
+      Date.parse(division.changedAt) > Date.parse(division.sentAt))
   )
 }
 
@@ -36,7 +39,7 @@ export function ScheduleSendSheet({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const [selected, setSelected] = useState(() =>
-    setup.seasons.filter(s => setup.seasonIds.includes(s.id)).map(s => s.id)
+    setup.divisions.filter(s => setup.divisionIds.includes(s.id)).map(s => s.id)
   )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -78,18 +81,18 @@ export function ScheduleSendSheet({
           respond to the waiting game requests.
         </Text>
         <ListCard>
-          {setup.seasons.map(season => (
+          {setup.divisions.map(division => (
             <CheckRow
-              key={season.id}
-              label={season.name}
-              checked={selected.includes(season.id)}
+              key={division.id}
+              label={division.name}
+              checked={selected.includes(division.id)}
               disabled={busy}
-              detail={changesNotSent(season) ? 'Changes not sent' : undefined}
+              detail={changesNotSent(division) ? 'Changes not sent' : undefined}
               onToggle={() => {
                 setSelected(ids =>
-                  ids.includes(season.id)
-                    ? ids.filter(id => id !== season.id)
-                    : [...ids, season.id]
+                  ids.includes(division.id)
+                    ? ids.filter(id => id !== division.id)
+                    : [...ids, division.id]
                 )
               }}
             />
@@ -102,7 +105,7 @@ export function ScheduleSendSheet({
         )}
         <Button
           label="Send notifications"
-          accessibilityLabel="Send seasonal notifications"
+          accessibilityLabel="Send divisional notifications"
           busy={busy}
           disabled={busy || selected.length === 0}
           onPress={() => {

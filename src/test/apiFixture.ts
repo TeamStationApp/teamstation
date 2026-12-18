@@ -88,7 +88,7 @@ async function seed(f: GuardianFixture): Promise<ApiFixture> {
       id: cometsGame,
       home_team_id: f.secondTeam,
       away_team_id: f.rookies,
-      season_id: f.playoffs,
+      division_id: f.playoffs,
       start_at: new Date('2026-09-06T18:00:00Z'),
       venue: 'Demo Field',
       status: 'final',

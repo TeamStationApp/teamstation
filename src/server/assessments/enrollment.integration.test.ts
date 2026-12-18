@@ -782,7 +782,7 @@ describe('reviewing and committing league registrations', function () {
         await f.h.request(
           'POST',
           drafts,
-          { id: 'spring', name: 'Draft', seasonId: f.seasonA },
+          { id: 'spring', name: 'Draft', divisionId: f.divisionA },
           101
         )
       ).status

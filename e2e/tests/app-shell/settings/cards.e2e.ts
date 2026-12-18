@@ -186,7 +186,7 @@ export default defineHarness({
     'src/app/components/EventScheduleFields.tsx',
     'src/app/screens/GroupSettingsScreen.tsx',
     'src/app/screens/LeaguePage.tsx',
-    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/DivisionScreen.tsx',
     'src/app/screens/CoachGameScreen.tsx',
     'src/server/teams/addPlayers.ts'
   ],
@@ -219,8 +219,8 @@ export default defineHarness({
           ['member-staff', `/teams/${ids.wolves}?tab=team`, 'ADMINS'],
           ['relationship-cards', `/leagues/${ids.league}`, 'Winter Weekends'],
           [
-            'season-teams-card',
-            `/seasons/${ids.season}?tab=teams`,
+            'division-teams-card',
+            `/divisions/${ids.division}?tab=teams`,
             'Orchard Owls'
           ],
           [
@@ -229,8 +229,8 @@ export default defineHarness({
             'MANAGE PLAYERS'
           ],
           [
-            'season-label',
-            `/groups/season/${ids.season}/settings`,
+            'division-label',
+            `/groups/division/${ids.division}/settings`,
             'Winter Weekends'
           ],
           ['team-add-game', `/teams/${ids.wolves}?tab=schedule`, 'Add Game']

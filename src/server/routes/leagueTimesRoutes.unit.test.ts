@@ -107,7 +107,7 @@ async function request(
 function scopes(...leagueIds: string[]): void {
   mock.method(access, 'adminScopes', async () => ({
     leagueIds: new Set(leagueIds),
-    seasonIds: new Set(),
+    divisionIds: new Set(),
     teamIds: new Set(),
     isAdmin: false
   }))

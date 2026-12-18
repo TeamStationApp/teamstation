@@ -23,7 +23,7 @@ const actor = { userId: 'admin', scopes: [], isAdmin: true }
 const clock = { now: () => new Date('2027-01-10T05:00:00Z') }
 const start = Date.parse('2027-03-02T02:30:00Z')
 const end = start + 7_200_000
-const ownSeason = {
+const ownDivision = {
   id: 's',
   league_id: 'L',
   timezone: 'America/New_York',
@@ -40,7 +40,7 @@ describe('practice preparation calendar', () => {
     mock.restoreAll()
   })
   it('reads the run and outside coach’s teams, pending game days, pre-game buffer, team and field holds', async () => {
-    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: ['f', 'deleted', 'missing', 'main'],
       practiceMinutes: 90,
@@ -113,7 +113,7 @@ describe('practice preparation calendar', () => {
     const game = {
       key: 'g',
       pending: false,
-      seasonId: 'gameSeason',
+      divisionId: 'gameDivision',
       fieldId: 'f',
       size: '50/70',
       homeTeamId: 'mine',
@@ -127,7 +127,7 @@ describe('practice preparation calendar', () => {
         ...game,
         key: 'pending',
         pending: true,
-        seasonId: null,
+        divisionId: null,
         fieldId: null,
         homeTeamId: 'outside',
         awayTeamId: 'other'
@@ -142,7 +142,7 @@ describe('practice preparation calendar', () => {
       {
         ...game,
         key: 'use-default',
-        seasonId: 'defaults',
+        divisionId: 'defaults',
         start: end,
         end: end + 3_600_000,
         homeTeamId: 'visitor',
@@ -150,8 +150,8 @@ describe('practice preparation calendar', () => {
       },
       {
         ...game,
-        key: 'no-season',
-        seasonId: null,
+        key: 'no-division',
+        divisionId: null,
         start: end + 3_600_000,
         end: end + 7_200_000,
         homeTeamId: 'visitor',
@@ -175,8 +175,8 @@ describe('practice preparation calendar', () => {
     await withQueryReplies(
       [
         [
-          'from "season_teams"',
-          [{ id: 'mine', name: 'Hawks', season_id: 's' }]
+          'from "division_teams"',
+          [{ id: 'mine', name: 'Hawks', division_id: 's' }]
         ],
         // No venue is claimed: every booking holds its field.
         ['from "venue_claims"', []],
@@ -185,8 +185,8 @@ describe('practice preparation calendar', () => {
           [{ avoid_head_coach_conflicts: true }]
         ],
         [
-          'from "season_schedule_settings"',
-          [{ season_id: 'gameSeason', buffer_minutes: 30 }]
+          'from "division_schedule_settings"',
+          [{ division_id: 'gameDivision', buffer_minutes: 30 }]
         ],
         [
           'from "team_events"',
@@ -209,7 +209,7 @@ describe('practice preparation calendar', () => {
         ]
       ],
       async db => {
-        const { input, teamNames, seasonNames } = await practiceInput(
+        const { input, teamNames, divisionNames } = await practiceInput(
           db,
           actor,
           'L',
@@ -217,7 +217,7 @@ describe('practice preparation calendar', () => {
           clock,
           'prepare'
         )
-        expect(input.seasons[0].publishedSlots).deep.equals([
+        expect(input.divisions[0].publishedSlots).deep.equals([
           { teamId: 'mine', fieldId: 'f', date: '2026-11-06', minute: 1050 }
         ])
         expect(coach.mock.calls[0].arguments[1]).deep.equals(['mine'])
@@ -229,8 +229,8 @@ describe('practice preparation calendar', () => {
           'outside'
         ])
         expect(teamNames).deep.equals({ mine: 'Hawks' })
-        expect(seasonNames).deep.equals({ s: 'Spring' })
-        expect(input.seasons[0].settings).deep.includes({
+        expect(divisionNames).deep.equals({ s: 'Spring' })
+        expect(input.divisions[0].settings).deep.includes({
           blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
           blackouts: ['2027-03-08'],
           timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
@@ -282,10 +282,10 @@ describe('practice preparation calendar', () => {
       }
     )
   })
-  it('projects a shared team’s existing practice into each season’s calendar', async () => {
-    mock.method(setup, 'seasonRows', async () => [
-      ownSeason,
-      { ...ownSeason, id: 'utc', timezone: 'UTC' }
+  it('projects a shared team’s existing practice into each division’s calendar', async () => {
+    mock.method(setup, 'divisionRows', async () => [
+      ownDivision,
+      { ...ownDivision, id: 'utc', timezone: 'UTC' }
     ])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
@@ -304,8 +304,8 @@ describe('practice preparation calendar', () => {
           teamId: 'mine',
           start,
           date: '2027-03-01',
-          seasonId: 's',
-          seasonTimezone: ownSeason.timezone,
+          divisionId: 's',
+          divisionTimezone: ownDivision.timezone,
           timezone: 'UTC'
         }
       ]
@@ -313,11 +313,11 @@ describe('practice preparation calendar', () => {
     await withQueryReplies(
       [
         [
-          'from "season_teams"',
-          ['s', 'utc'].map(seasonId => ({
+          'from "division_teams"',
+          ['s', 'utc'].map(divisionId => ({
             id: 'mine',
             name: 'Hawks',
-            season_id: seasonId
+            division_id: divisionId
           }))
         ],
         [
@@ -333,9 +333,9 @@ describe('practice preparation calendar', () => {
           ['s', 'utc'],
           clock
         )
-        expect(input.seasons.map(season => season.practiceDates)).to.deep.equal(
-          [{ mine: ['2027-03-01'] }, {}]
-        )
+        expect(
+          input.divisions.map(division => division.practiceDates)
+        ).to.deep.equal([{ mine: ['2027-03-01'] }, {}])
         expect(input.practiceDayHolds).deep.equals([
           {
             teamId: 'mine',
@@ -343,7 +343,7 @@ describe('practice preparation calendar', () => {
             end: Date.parse('2027-03-02T05:00Z')
           }
         ])
-        expect(input.seasons.map(s => s.occupiedPracticeDates)).deep.equals([
+        expect(input.divisions.map(s => s.occupiedPracticeDates)).deep.equals([
           { mine: ['2027-03-01'] },
           { mine: ['2027-03-02'] }
         ])
@@ -354,15 +354,15 @@ describe('practice preparation calendar', () => {
       }
     )
   })
-  it('names the season and team of a published practice of a season it places, on its field and its coach’s hold, and no other season’s', async () => {
-    mock.method(setup, 'seasonRows', async () => [ownSeason])
+  it('names the division and team of a published practice of a division it places, on its field and its coach’s hold, and no other division’s', async () => {
+    mock.method(setup, 'divisionRows', async () => [ownDivision])
     // The administrator schedules the Hawks alone; the Owls are the
-    // season's too.
+    // division's too.
     mock.method(access, 'roleScopes', async () => ({
       isAdmin: false,
       admin: {
         leagueIds: new Set(),
-        seasonIds: new Set(),
+        divisionIds: new Set(),
         teamIds: new Set(['mine'])
       },
       coach: { teamIds: new Set() },
@@ -386,7 +386,7 @@ describe('practice preparation calendar', () => {
           start: 10,
           end: 20,
           practice: true,
-          seasonId: 's',
+          divisionId: 's',
           teamId: 'joined'
         },
         {
@@ -395,7 +395,7 @@ describe('practice preparation calendar', () => {
           start: 10,
           end: 20,
           practice: true,
-          seasonId: 'other',
+          divisionId: 'other',
           teamId: 'visitor'
         },
         { key: 'loose', fieldId: 'f', start: 30, end: 40, practice: true }
@@ -407,7 +407,7 @@ describe('practice preparation calendar', () => {
           start: 10,
           end: 20,
           fieldId: 'f',
-          seasonId: 's'
+          divisionId: 's'
         },
         {
           key: 'away',
@@ -415,7 +415,7 @@ describe('practice preparation calendar', () => {
           start: 50,
           end: 60,
           fieldId: 'g',
-          seasonId: 'other'
+          divisionId: 'other'
         },
         { key: 'hand-made', teamId: 'mine', start: 70, end: 80, fieldId: 'g' },
         { key: 'meeting', teamId: 'mine', start: 90, end: 100 }
@@ -425,10 +425,10 @@ describe('practice preparation calendar', () => {
     await withQueryReplies(
       [
         [
-          'from "season_teams"',
+          'from "division_teams"',
           [
-            { id: 'mine', name: 'Hawks', season_id: 's' },
-            { id: 'joined', name: 'Owls', season_id: 's' }
+            { id: 'mine', name: 'Hawks', division_id: 's' },
+            { id: 'joined', name: 'Owls', division_id: 's' }
           ]
         ],
         [
@@ -444,9 +444,15 @@ describe('practice preparation calendar', () => {
           ['s'],
           clock
         )
-        expect(input.seasons[0].teamIds).deep.equals(['mine'])
+        expect(input.divisions[0].teamIds).deep.equals(['mine'])
         expect(input.fieldBusy).deep.equals([
-          { fieldId: 'f', start: 10, end: 20, seasonId: 's', teamId: 'joined' },
+          {
+            fieldId: 'f',
+            start: 10,
+            end: 20,
+            divisionId: 's',
+            teamId: 'joined'
+          },
           { fieldId: 'f', start: 10, end: 20 },
           { fieldId: 'f', start: 30, end: 40 }
         ])
@@ -456,7 +462,7 @@ describe('practice preparation calendar', () => {
             start: 10,
             end: 20,
             fieldId: 'f',
-            seasonId: 's'
+            divisionId: 's'
           },
           { teamIds: ['mine'], start: 50, end: 60 },
           { teamIds: ['mine'], start: 70, end: 80 },
@@ -472,7 +478,7 @@ describe('practice preparation calendar', () => {
           fieldId: 'f',
           start: 10,
           end: 20,
-          seasonId: 's',
+          divisionId: 's',
           teamId: 'team:1'
         })
         expect(device.fieldBusy.slice(1)).deep.equals(input.fieldBusy.slice(1))
@@ -484,7 +490,7 @@ describe('practice preparation calendar', () => {
     )
   })
   it('skips the coach and game buffer queries when the league turns the rule off and there are no games', async () => {
-    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
       practiceMinutes: 30,
@@ -496,7 +502,7 @@ describe('practice preparation calendar', () => {
     const coach = mock.method(snapshots, 'headCoachesOf', async () => ({}))
     await withQueryReplies(
       [
-        ['from "season_teams"', []],
+        ['from "division_teams"', []],
         [
           'from "league_schedule_setups"',
           [{ avoid_head_coach_conflicts: false }]
@@ -512,7 +518,7 @@ describe('practice preparation calendar', () => {
     )
   })
   it('reports an overlong legacy practice calendar to the administrator at preparation', async () => {
-    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
       practiceMinutes: 60,
@@ -529,15 +535,15 @@ describe('practice preparation calendar', () => {
       blackouts: [],
       timedBlackouts: []
     }))
-    await withQueryReplies([['from "season_teams"', []]], async db => {
+    await withQueryReplies([['from "division_teams"', []]], async db => {
       await assert.rejects(practiceInput(db, actor, 'L', ['s'], clock), {
         code: 'badRequest',
         message: 'Choose at most 731 days across the practice date windows'
       })
     })
   })
-  it('rejects missing seasons and seasons belonging to another league before reading teams', async () => {
-    const read = mock.method(setup, 'seasonRows', async () => [])
+  it('rejects missing divisions and divisions belonging to another league before reading teams', async () => {
+    const read = mock.method(setup, 'divisionRows', async () => [])
     await withQueryReplies([], async db => {
       await assert.rejects(practiceInput(db, actor, 'L', [], clock), {
         code: 'badRequest'
@@ -545,7 +551,7 @@ describe('practice preparation calendar', () => {
       await assert.rejects(practiceInput(db, actor, 'L', ['gone'], clock), {
         code: 'badRequest'
       })
-      read.mock.mockImplementation(async () => [ownSeason])
+      read.mock.mockImplementation(async () => [ownDivision])
       await assert.rejects(practiceInput(db, actor, 'other', ['s'], clock), {
         code: 'badRequest'
       })
@@ -563,7 +569,7 @@ describe('practice preparation calendar', () => {
     const game = (key: string, leagueId?: string): calendar.Booking => ({
       key,
       pending: false,
-      seasonId: null,
+      divisionId: null,
       fieldId: 'f',
       size: '50/70',
       homeTeamId: `${key}-home`,
@@ -585,7 +591,7 @@ describe('practice preparation calendar', () => {
     })
     /** League L's practice input, with the field's venue owned by `owners`. */
     async function build(owners: string[]): Promise<PracticeSnapshot> {
-      mock.method(setup, 'seasonRows', async () => [ownSeason])
+      mock.method(setup, 'divisionRows', async () => [ownDivision])
       mock.method(settings, 'practiceSettingsOf', async () => ({
         fieldIds: ['f'],
         practiceMinutes: 90,
@@ -665,8 +671,8 @@ describe('practice preparation calendar', () => {
       let snap: PracticeSnapshot | undefined
       await withQueryReplies(
         q =>
-          q.sql.includes('from "season_teams"')
-            ? [{ id: 'mine', name: 'Hawks', season_id: 's' }]
+          q.sql.includes('from "division_teams"')
+            ? [{ id: 'mine', name: 'Hawks', division_id: 's' }]
             : q.sql.includes('from "league_schedule_setups"')
               ? [{ avoid_head_coach_conflicts: false }]
               : [],

@@ -712,9 +712,13 @@ describe('guardians, ages and the SafeSport setting (U2)', function () {
       expect(grant('A').isPlayer).equals(false)
       expect(answer.body.scope).not.to.have.property('safesportLao')
 
-      const season = await call('S', 'GET', `/manage/season/${seed.seasonId}`)
-      for (const person of season.body.people) {
-        for (const held of person.seasons) {
+      const division = await call(
+        'S',
+        'GET',
+        `/manage/division/${seed.divisionId}`
+      )
+      for (const person of division.body.people) {
+        for (const held of person.divisions) {
           expect(held).not.to.have.property('isPlayer')
         }
       }

@@ -527,7 +527,7 @@ describe('chat on the socket (U9)', function () {
       expect(parentOnB.all(isTyping)).lengthOf(3)
     })
 
-    it('refuses Announcement readers, non-members and closed chats, and lets season staff type', async function () {
+    it('refuses Announcement readers, non-members and closed chats, and lets division staff type', async function () {
       const reader = await connect(urlA, 'A')
       const staff = await connect(urlA, 'S')
       const fan = await connect(urlA, 'F')

@@ -16,7 +16,7 @@ interface Row {
   id: string
   name: string
   external: boolean
-  seasonNames?: string[]
+  divisionNames?: string[]
   staffNames?: string[]
 }
 
@@ -50,7 +50,7 @@ describe('team suggestions and search rows', function () {
         id: makeId('game'),
         home_team_id: f.teamA,
         away_team_id: opponent,
-        season_id: null,
+        division_id: null,
         start_at: startAt,
         venue: 'Demo Field',
         status
@@ -67,11 +67,11 @@ describe('team suggestions and search rows', function () {
     const now = f.clock.now()
     ids.owls = await create('Demo Owls', 101, {
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonA }
+      parent: { kind: 'division', id: f.divisionA }
     })
     ids.kestrels = await create('Demo Kestrels', 101, {
       locality: farLocality,
-      parent: { kind: 'season', id: f.playoffs }
+      parent: { kind: 'division', id: f.playoffs }
     })
     ids.falcons = await create('Demo Falcons', 103, { locality: farLocality })
     ids.ravens = await create('Demo Ravens', 103, { locality: farLocality })
@@ -79,14 +79,14 @@ describe('team suggestions and search rows', function () {
     ids.herons = await create('Demo Herons', 106, { locality: demoLocality })
     ids.merged = await create('Demo Merged', 101, {
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonA }
+      parent: { kind: 'division', id: f.divisionA }
     })
     await f.h.db
       .updateTable('teams')
       .set({ merged_into: ids.owls })
       .where('id', '=', ids.merged)
       .execute()
-    // The Owls are in the season and an opponent too: listed once, first.
+    // The Owls are in the division and an opponent too: listed once, first.
     await game(ids.owls, monthsBefore(now, 1))
     await game(ids.falcons, monthsBefore(now, 5))
     await game(ids.ravens, monthsBefore(now, 7))
@@ -118,14 +118,14 @@ describe('team suggestions and search rows', function () {
     await f?.h.close()
   })
 
-  it('suggests the same season, the same league, recent opponents, then the region', async () => {
+  it('suggests the same division, the same league, recent opponents, then the region', async () => {
     const rows = await get(`/teams?view=public&relatedTeam=${f.teamA}`)
     const order = rows.map(row => row.id)
     const at = (id: string): number => order.indexOf(id)
     expect(order).not.includes(f.teamA)
     expect(order).not.includes(ids.merged)
     expect(order.filter(id => id === ids.owls)).length(1)
-    // Same season, then the league's other seasons, then opponents, then the region.
+    // Same division, then the league's other divisions, then opponents, then the region.
     expect(at(ids.owls)).equals(0)
     expect(at(ids.kestrels)).greaterThan(at(ids.owls))
     expect(at(ids.falcons)).greaterThan(at(ids.kestrels))
@@ -135,7 +135,7 @@ describe('team suggestions and search rows', function () {
     expect(order).not.includes(ids.ravens)
     expect(order).not.includes(ids.wrens)
     const owls = rows[0]
-    expect(owls.seasonNames).deep.equals(['Demo Regular'])
+    expect(owls.divisionNames).deep.equals(['Demo Regular'])
     expect(owls.staffNames?.[0]).equals('Ichiro')
     expect(owls.staffNames).not.includes('Staff member')
     expect(owls.staffNames).not.includes('Tim R.')
@@ -169,16 +169,16 @@ describe('team suggestions and search rows', function () {
     ).equals('2026-05-06T19:00:00.000Z')
   })
 
-  it('suggests around a season alone: its teams, then its league', async () => {
+  it('suggests around a division alone: its teams, then its league', async () => {
     const order = (
-      await get(`/teams?view=public&relatedSeason=${f.seasonA}`)
+      await get(`/teams?view=public&relatedDivision=${f.divisionA}`)
     ).map(row => row.id)
     expect(order.slice(0, 2).sort()).deep.equals([f.teamA, ids.owls].sort())
     expect(order.indexOf(ids.kestrels)).equals(2)
     expect(order).not.includes(ids.falcons)
   })
 
-  it('combines a season with a team and keeps to fifty', async () => {
+  it('combines a division with a team and keeps to fifty', async () => {
     await f.h.db
       .insertInto('teams')
       .values(
@@ -190,7 +190,7 @@ describe('team suggestions and search rows', function () {
       )
       .execute()
     const rows = await get(
-      `/teams?view=public&relatedTeam=${ids.owls}&relatedSeason=${f.seasonB}`
+      `/teams?view=public&relatedTeam=${ids.owls}&relatedDivision=${f.divisionB}`
     )
     expect(rows).length(50)
     expect(rows[0].id).equals(f.teamB)
@@ -203,9 +203,9 @@ describe('team suggestions and search rows', function () {
 
   it('reads a large league only as far as fifty suggestions reach', async () => {
     const { league_id: leagueId } = await f.h.db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .executeTakeFirstOrThrow()
     await f.h.db
       .insertInto('teams')
@@ -222,7 +222,7 @@ describe('team suggestions and search rows', function () {
       row => row.id
     )
     expect(order).length(50)
-    // The season's own teams still come first, then the league by name.
+    // The division's own teams still come first, then the league by name.
     expect(order[0]).equals(ids.owls)
     const league = order.filter(id => id.startsWith('tem_related_league_'))
     expect(league.length).greaterThan(40)
@@ -244,9 +244,9 @@ describe('team suggestions and search rows', function () {
     expect(await status(`/teams?view=public&relatedTeam=tem_missing`)).equals(
       404
     )
-    expect(await status(`/teams?view=public&relatedSeason=sea_missing`)).equals(
-      404
-    )
+    expect(
+      await status(`/teams?view=public&relatedDivision=sea_missing`)
+    ).equals(404)
     expect(await status(`/teams?relatedTeam=${f.teamA}`)).equals(400)
     expect(
       await status(
@@ -255,12 +255,12 @@ describe('team suggestions and search rows', function () {
     ).equals(400)
   })
 
-  it('adds seasons and staff to search rows only', async () => {
+  it('adds divisions and staff to search rows only', async () => {
     const search = await get('/teams?view=public&query=Demo')
     expect(search.map(row => row.name)).deep.equals(
       [...search.map(row => row.name)].sort((a, b) => a.localeCompare(b))
     )
-    expect(search.find(row => row.id === ids.owls)?.seasonNames).deep.equals([
+    expect(search.find(row => row.id === ids.owls)?.divisionNames).deep.equals([
       'Demo Regular'
     ])
     const placeholder = await create('Demo Unplaced', 101, {
@@ -269,16 +269,16 @@ describe('team suggestions and search rows', function () {
     })
     const found = await get('/teams?view=public&query=Unplaced')
     expect(
-      found.map(row => [row.id, row.staffNames, row.seasonNames])
+      found.map(row => [row.id, row.staffNames, row.divisionNames])
     ).deep.equals([[placeholder, [], []]])
-    const seasons = await get('/seasons?view=public&query=Demo')
-    expect(seasons[0]).not.have.property('seasonNames')
+    const divisions = await get('/divisions?view=public&query=Demo')
+    expect(divisions[0]).not.have.property('divisionNames')
     for (const path of ['/me/groups', '/me/groups?role=admin']) {
       const response = await f.h.request('GET', path, undefined, 101)
       const own = (await response.json()) as Row[]
       expect(own.length, path).greaterThan(0)
       for (const row of own) {
-        expect(row, path).not.have.property('seasonNames')
+        expect(row, path).not.have.property('divisionNames')
         expect(row, path).not.have.property('staffNames')
       }
     }

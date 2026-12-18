@@ -11,7 +11,7 @@ export interface ClearedFrame {
   team?: { id: string }
   gameId?: string
   userId?: string
-  season?: { id: string }
+  division?: { id: string }
   kind?: string
   id?: string
 }
@@ -26,8 +26,10 @@ export function frameMatchesPath(frame: ClearedFrame, path: string): boolean {
       return frame.gameId != null && pathname === `/games/${frame.gameId}`
     case 'player':
       return frame.userId != null && pathname === `/players/${frame.userId}`
-    case 'season':
-      return frame.season != null && pathname === `/seasons/${frame.season.id}`
+    case 'division':
+      return (
+        frame.division != null && pathname === `/divisions/${frame.division.id}`
+      )
     case 'group':
       return (
         frame.kind != null &&

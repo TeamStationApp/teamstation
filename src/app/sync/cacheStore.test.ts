@@ -328,7 +328,7 @@ describe('the phone document cache', function () {
     ): Promise<void> => {
       await store.atomically(async tx => {
         await tx.writeSchedule(
-          'SeasonGame',
+          'DivisionGame',
           { scope: 'me', window, cursor, gameIds: ids, meta: meta(next, prev) },
           ids.map(id => ({ id, body: JSON.stringify({ id }) }))
         )
@@ -345,7 +345,7 @@ describe('the phone document cache', function () {
     const rows = async (ids: string[]): Promise<string[]> =>
       (
         await store.atomically(
-          async tx => await tx.scheduleRows('SeasonGame', ids)
+          async tx => await tx.scheduleRows('DivisionGame', ids)
         )
       ).map(row => row.id)
     // Monday: the first page, and the two it leads to.
@@ -391,7 +391,7 @@ describe('the phone document cache', function () {
       meta: { nextCursor: null, prevCursor: null, anchorId: null, counts: null }
     })
     await store.atomically(async tx => {
-      await tx.writeSchedule('SeasonGame', page('past', ['g1', 'g2']), [
+      await tx.writeSchedule('DivisionGame', page('past', ['g1', 'g2']), [
         { id: 'g1', body: '{}' },
         { id: 'g2', body: '{}' }
       ])
@@ -404,12 +404,12 @@ describe('the phone document cache', function () {
         )
         .run(ids)
       await store.atomically(async tx => {
-        await tx.writeSchedule('SeasonGame', page('upcoming', ['g3']), [
+        await tx.writeSchedule('DivisionGame', page('upcoming', ['g3']), [
           { id: 'g3', body: '{}' }
         ])
       })
       const kept = await store.atomically(
-        async tx => await tx.scheduleRows('SeasonGame', ['g1', 'g2', 'g3'])
+        async tx => await tx.scheduleRows('DivisionGame', ['g1', 'g2', 'g3'])
       )
       expect(kept.map(row => row.id)).deep.equals(['g3'])
     }
@@ -418,13 +418,13 @@ describe('the phone document cache', function () {
       .prepare(`UPDATE schedule_pages SET game_ids = ? WHERE "window" = 'past'`)
       .run('["g1",null]')
     await store.atomically(async tx => {
-      await tx.writeSchedule('SeasonGame', page('upcoming', ['g4']), [
+      await tx.writeSchedule('DivisionGame', page('upcoming', ['g4']), [
         { id: 'g1', body: '{}' },
         { id: 'g4', body: '{}' }
       ])
     })
     await store.atomically(async tx => {
-      await tx.writeSchedule('SeasonGame', page('upcoming', ['g5']), [
+      await tx.writeSchedule('DivisionGame', page('upcoming', ['g5']), [
         { id: 'g5', body: '{}' }
       ])
     })
@@ -432,7 +432,7 @@ describe('the phone document cache', function () {
       (
         await store.atomically(
           async tx =>
-            await tx.scheduleRows('SeasonGame', ['g1', 'g3', 'g4', 'g5'])
+            await tx.scheduleRows('DivisionGame', ['g1', 'g3', 'g4', 'g5'])
         )
       ).map(row => row.id)
     ).deep.equals(['g1', 'g5'])
@@ -499,7 +499,7 @@ describe('the phone document cache', function () {
     expect(
       executor.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM schedule_games WHERE shape = 'SeasonGame'"
+          "SELECT COUNT(*) AS n FROM schedule_games WHERE shape = 'DivisionGame'"
         )
         .get()
     ).property('n', 3)

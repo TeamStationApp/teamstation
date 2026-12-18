@@ -56,9 +56,9 @@ const FIELD_HEIGHT_REM = 3
  * Seven columns share a card wide enough to give each 4.5 rem, up to 8 rem,
  * past which the week stays centred; a narrower card, such as a phone's,
  * shares its width among four, each still at least 4.5 rem, and scrolls to
- * the rest, the axis staying put behind a rule, as the season grid's names
+ * the rest, the axis staying put behind a rule, as the division grid's names
  * do. A column under 6 rem is `compact`. The axis is padded from the card's left edge, and the
- * columns end the same inset from its right, as the season grid's names and
+ * columns end the same inset from its right, as the division grid's names and
  * cells do. `inCard` leaves the card, and its theme, to the host.
  */
 export function WeekScheduleFrame({

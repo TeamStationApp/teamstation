@@ -21,7 +21,7 @@ export type GlassKind = 'band' | 'sticky'
 
 export const GLASS_IDS: Record<GlassKind, { bands: string[]; pane: string }> = {
   band: { bands: ['pill-band', 'event-pill-band'], pane: 'pill-band-glass' },
-  sticky: { bands: ['sticky-season-sections'], pane: 'sticky-section-glass' }
+  sticky: { bands: ['sticky-division-sections'], pane: 'sticky-section-glass' }
 }
 
 /** One frame, in the screen's units, top to bottom. */

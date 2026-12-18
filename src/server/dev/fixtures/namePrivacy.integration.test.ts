@@ -27,7 +27,7 @@ const ROLES = [
   'scorekeeper',
   'stranger',
   'parent',
-  'seasonCoach',
+  'divisionCoach',
   'teammate'
 ]
 
@@ -83,7 +83,7 @@ describe('name-privacy world', function () {
       )
     }
     const names = async (
-      table: 'leagues' | 'seasons' | 'teams',
+      table: 'leagues' | 'divisions' | 'teams',
       id: string
     ): Promise<string> =>
       (
@@ -94,9 +94,9 @@ describe('name-privacy world', function () {
           .executeTakeFirstOrThrow()
       ).name
     expect(await names('leagues', ids.league)).equals('Lakeshore')
-    expect(await names('seasons', ids.spring)).equals('Spring')
-    expect(await names('seasons', ids.fall)).equals('Fall')
-    expect(await names('seasons', ids.tournament)).equals('Demo Tournament')
+    expect(await names('divisions', ids.spring)).equals('Spring')
+    expect(await names('divisions', ids.fall)).equals('Fall')
+    expect(await names('divisions', ids.tournament)).equals('Demo Tournament')
     expect(await names('teams', ids.hawks)).equals(`Demo Hawks ${nonce}`)
     expect(await names('teams', ids.eagles)).equals(`Demo Eagles ${nonce}`)
     expect(await names('leagues', ids.otherLeague)).equals(
@@ -105,26 +105,26 @@ describe('name-privacy world', function () {
 
     // Spring and Fall manage Demo Hawks; Demo Tournament only has it compete.
     const parents = await the()
-      .selectFrom('season_team_parents')
-      .select('season_id')
+      .selectFrom('division_team_parents')
+      .select('division_id')
       .where('team_id', '=', ids.hawks)
       .execute()
-    expect(parents.map(row => row.season_id).sort()).deep.equals(
+    expect(parents.map(row => row.division_id).sort()).deep.equals(
       [ids.spring, ids.fall].sort()
     )
     const competes = await the()
-      .selectFrom('season_teams')
-      .select('season_id')
+      .selectFrom('division_teams')
+      .select('division_id')
       .where('team_id', '=', ids.hawks)
       .execute()
-    expect(competes.map(row => row.season_id)).deep.equals([ids.tournament])
+    expect(competes.map(row => row.division_id)).deep.equals([ids.tournament])
 
     // Nothing is set: every level starts at Default.
     for (const [table, id] of [
       ['leagues', ids.league],
-      ['seasons', ids.spring],
-      ['seasons', ids.fall],
-      ['seasons', ids.tournament],
+      ['divisions', ids.spring],
+      ['divisions', ids.fall],
+      ['divisions', ids.tournament],
       ['teams', ids.hawks],
       ['teams', ids.eagles]
     ] as const) {
@@ -153,21 +153,21 @@ describe('name-privacy world', function () {
     expect(held('admin')).deep.equals(
       [
         `admin:league:${ids.league}`,
-        `admin:season:${ids.spring}`,
-        `admin:season:${ids.fall}`,
+        `admin:division:${ids.spring}`,
+        `admin:division:${ids.fall}`,
         `admin:team:${ids.hawks}`
       ].sort()
     )
     expect(held('rivalAdmin')).deep.equals(
       [
         `admin:league:${ids.otherLeague}`,
-        `admin:season:${ids.tournament}`,
+        `admin:division:${ids.tournament}`,
         `admin:team:${ids.eagles}`
       ].sort()
     )
     expect(held('coach')).deep.equals([`coach:team:${ids.hawks}`])
     expect(held('scorekeeper')).deep.equals([`scorekeeper:team:${ids.hawks}`])
-    expect(held('seasonCoach')).deep.equals([`coach:season:${ids.spring}`])
+    expect(held('divisionCoach')).deep.equals([`coach:division:${ids.spring}`])
     for (const role of ['stranger', 'parent', 'teammate'])
       expect(held(role), role).deep.equals([])
 
@@ -215,9 +215,9 @@ describe('name-privacy world', function () {
       members.find(row => row.user_id === accounts.coach.userId)
     ).deep.include({ team_id: ids.hawks, is_player: false })
     const spring = await the()
-      .selectFrom('season_members')
+      .selectFrom('division_members')
       .select('user_id')
-      .where('season_id', '=', ids.spring)
+      .where('division_id', '=', ids.spring)
       .execute()
     expect(spring.map(row => row.user_id)).deep.equals([ids.trout])
     const links = await the()

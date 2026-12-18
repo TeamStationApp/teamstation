@@ -66,7 +66,7 @@ describe('umpire changes in live screen snapshots', function () {
     await changed('PUT', `${league}/umpire-settings`, { management: false })
     await changed('PUT', `${league}/umpire-settings`, { management: true })
     await changed('PUT', `${league}/umpire-requirements`, {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       levelId: 'ulv_majors',
       types: [
         { typeId: 'uty_plate', required: 1, optional: 0 },

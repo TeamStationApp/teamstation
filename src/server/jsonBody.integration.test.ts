@@ -104,10 +104,10 @@ describe('the JSON body limit', function () {
     const routes = [
       ['PUT', '/api/v1/me/onboarding/photo'],
       ['POST', '/api/v1/leagues'],
-      ['POST', '/api/v1/seasons'],
+      ['POST', '/api/v1/divisions'],
       ['POST', '/api/v1/teams'],
       ['PUT', '/api/v1/groups/league/lea_demo'],
-      ['PUT', '/api/v1/groups/season/sea_demo'],
+      ['PUT', '/api/v1/groups/division/sea_demo'],
       ['PUT', '/api/v1/groups/team/tem_demo']
     ]
     for (const [method, path] of routes.flatMap(([method, path]) => [

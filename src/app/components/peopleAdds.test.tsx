@@ -191,7 +191,7 @@ describe('the adds on people lists', function () {
     })
   })
 
-  describe('a season’s and a league’s People tab', function () {
+  describe('a division’s and a league’s People tab', function () {
     const tab = async (
       answer: { people: RosterEntry[]; admin: boolean },
       onAddPeople?: (role?: 'admin') => void
@@ -202,7 +202,7 @@ describe('the adds on people lists', function () {
       await mount(
         <LevelPeopleTab
           client={client}
-          kind="season"
+          kind="division"
           id="sea_regular"
           name="Demo Regular"
           onAddPeople={onAddPeople}
@@ -246,7 +246,7 @@ describe('the adds on people lists', function () {
       logoPath: null,
       logoUrl: null,
       record: null,
-      seasonCategory: 'unscheduled' as const,
+      divisionCategory: 'unscheduled' as const,
       canViewPrivate: true,
       kind: 'full' as const
     }
@@ -386,7 +386,7 @@ describe('the adds on people lists', function () {
 
   describe('Add People’s roles', function () {
     const open = async (
-      kind: 'team' | 'season',
+      kind: 'team' | 'division',
       admin?: boolean
     ): Promise<void> => {
       await mount(
@@ -422,7 +422,7 @@ describe('the adds on people lists', function () {
       await act(async () => {
         root?.unmount()
       })
-      await open('season')
+      await open('division')
       expect(text()).includes(
         'SpectatorView all members, see stats, and watch videos.'
       )
@@ -451,7 +451,7 @@ describe('the adds on people lists', function () {
         },
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],

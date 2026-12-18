@@ -48,7 +48,7 @@ const PEOPLE = {
   child: { first: 'Jason', last: 'Heyward' },
   teammate: { first: 'Freddie', last: 'Freeman' },
   hawk: { first: 'LaTroy', last: 'Hawkins' },
-  seasonPlayer: { first: 'Corbin', last: 'Burnes' },
+  divisionPlayer: { first: 'Corbin', last: 'Burnes' },
   reliever: { first: 'Max', last: 'Fried' },
   stranger: { first: 'Yoshinobu', last: 'Yamamoto' },
   nodeAdmin: { first: 'Tony', last: 'Gwynn' }
@@ -74,19 +74,19 @@ export async function hasGroupCoordinates(
  * world's nonce, so a scenario types it to find its own world's and nobody
  * else's on a shared stack.
  *
- * - The Hawks League of San Diego, with its 2026 season and its past 2024
- *   season. Demo Hawks is its one team in San Diego, so that a stack
+ * - The Hawks League of San Diego, with its 2026 division and its past 2024
+ *   division. Demo Hawks is its one team in San Diego, so that a stack
  *   holding many search worlds still shows the cities around it after San
  *   Diego's: Ridge Hawks and Bay Hawks in National City, Hawks Gold in Chula
  *   Vista, Hawks Blue in La Mesa, East Hawks in El Cajon and North Hawks in
  *   Escondido. Hawks Gold plays in 2026, and Hawks Blue played in 2024
- *   in the past season.
+ *   in the past division.
  * - The Capital Hawks League and its team in Sacramento, in California but
  *   far away, and the Desert Hawks League in Phoenix, in another state.
  * - The coach owns Demo Hawks, which writes its players' names as first
  *   name, last initial. Its players are the guardian's child and a
  *   teammate. LaTroy Hawkins, Corbin Burnes and Max Fried play for Ridge
- *   Hawks, in the same 2026 season, which shows their names in full.
+ *   Hawks, in the same 2026 division, which shows their names in full.
  *   Yoshinobu Yamamoto plays only in the Desert league.
  * - A game of Demo Hawks against Hawks Gold today, for the scorer.
  * - The node administrator, and the Jev key set to a placeholder.
@@ -124,15 +124,15 @@ export async function runSearch(
       .execute()
     return ids[key]
   }
-  const season = async (
+  const division = async (
     key: string,
     name: string,
     leagueId: string,
     year: number
   ): Promise<string> => {
-    ids[key] = makeId('season')
+    ids[key] = makeId('division')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: ids[key],
         name: named(name),
@@ -149,7 +149,7 @@ export async function runSearch(
     name: string,
     at: Locality,
     leagueId: string,
-    seasonId?: string
+    divisionId?: string
   ): Promise<string> => {
     ids[key] = makeId('team')
     await db
@@ -161,17 +161,20 @@ export async function runSearch(
         locality: JSON.stringify(at)
       })
       .execute()
-    if (seasonId != null) await inSeason(ids[key], seasonId)
+    if (divisionId != null) await inDivision(ids[key], divisionId)
     return ids[key]
   }
-  const inSeason = async (teamId: string, seasonId: string): Promise<void> => {
+  const inDivision = async (
+    teamId: string,
+    divisionId: string
+  ): Promise<void> => {
     await db
-      .insertInto('season_teams')
-      .values({ season_id: seasonId, team_id: teamId })
+      .insertInto('division_teams')
+      .values({ division_id: divisionId, team_id: teamId })
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: seasonId, team_id: teamId })
+      .insertInto('division_team_parents')
+      .values({ division_id: divisionId, team_id: teamId })
       .execute()
   }
   const player = async (
@@ -191,8 +194,8 @@ export async function runSearch(
   }
 
   const hawks = await league('league', 'Hawks League', SEARCH_PLACES.sanDiego)
-  const current = await season('season', 'Hawks Spring 2026', hawks, 2026)
-  const past = await season('pastSeason', 'Hawks Spring 2024', hawks, 2024)
+  const current = await division('division', 'Hawks Spring 2026', hawks, 2026)
+  const past = await division('pastDivision', 'Hawks Spring 2024', hawks, 2024)
 
   // The coach's own team, made the way the app makes one.
   const own = await createTeam(
@@ -210,7 +213,7 @@ export async function runSearch(
     })
     .where('id', '=', own.id)
     .execute()
-  await inSeason(own.id, current)
+  await inDivision(own.id, current)
   await player(own.id, accounts.child)
   await player(own.id, accounts.teammate)
   await db
@@ -237,7 +240,7 @@ export async function runSearch(
     .where('id', '=', ridge)
     .execute()
   await player(ridge, accounts.hawk)
-  await player(ridge, accounts.seasonPlayer)
+  await player(ridge, accounts.divisionPlayer)
   await player(ridge, accounts.reliever)
   const gold = await team(
     'currentTeam',
@@ -275,8 +278,8 @@ export async function runSearch(
     'Desert Hawks League',
     SEARCH_PLACES.phoenix
   )
-  const desertSeason = await season(
-    'otherSeason',
+  const desertDivision = await division(
+    'otherDivision',
     'Desert Spring 2026',
     desert,
     2026
@@ -286,7 +289,7 @@ export async function runSearch(
     'Desert Hawks',
     SEARCH_PLACES.phoenix,
     desert,
-    desertSeason
+    desertDivision
   )
   await player(far, accounts.stranger)
 
@@ -299,7 +302,7 @@ export async function runSearch(
         id: ids.game,
         home_team_id: own.id,
         away_team_id: gold,
-        season_id: current,
+        division_id: current,
         start_at: new Date(),
         venue: 'Hawks Field',
         status: 'scheduled'
@@ -308,7 +311,7 @@ export async function runSearch(
         id: ids.pastGame,
         home_team_id: blue,
         away_team_id: bay,
-        season_id: past,
+        division_id: past,
         start_at: new Date('2024-05-04T18:00:00Z'),
         venue: 'Hawks Field',
         status: 'final',
