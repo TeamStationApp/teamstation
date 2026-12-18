@@ -90,7 +90,7 @@ import {
   playbackLine,
   statisticsQuery
 } from '../scoring/gameStatistics'
-import { gameTeamDivisions } from '../seasons/crossDivision'
+import { gameTeamDivisions, type GameTeamsRow } from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import {
   battingLines,
@@ -1222,12 +1222,17 @@ export function teamRoutes(
       // so it is their division to date rather than their afternoon: three
       // at-bats say nothing, and a box score has always printed the running
       // figure.
+      // The division each line counts in (`statDivision`): its team's in
+      // this game's season. The average beside it and the Player screen its
+      // name opens both read that one.
+      const lineDivision = await lineDivisions(db, game)
       const divisionAvg = await averagesToDate(
         db,
         gameId,
         game.division_id,
         scopes,
-        rows
+        rows,
+        lineDivision
       )
       // Whose page a line may open: nobody's for a withdrawn line or a pool
       // player the viewer could not already see.
@@ -1258,6 +1263,7 @@ export function teamRoutes(
         gumboIds: gumboIds.get(line.userId) ?? [],
         openable: opens.has(line.userId),
         shortName: names.get(line.userId) ?? 'Unknown',
+        countedDivisionId: lineDivision(line.teamId),
         ip: inningsPitched(line.outs),
         rates: pitchingRates(line)
       }))
@@ -1280,6 +1286,7 @@ export function teamRoutes(
           shortName: names.get(line.userId) ?? 'Unknown',
           rates: battingRates(line),
           divisionAvg: divisionAvg.get(line.userId) ?? null,
+          countedDivisionId: lineDivision(line.teamId),
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
@@ -1347,6 +1354,27 @@ function toIso(value: Date | string | null): string | null {
 }
 
 /**
+ * The division a line of `game` counts in, by its team (`statDivision`): each
+ * side's own division of the game's season, and the game's division for a
+ * side with none there (an external opponent) or a line with no team. A game
+ * with no division counts in none.
+ */
+async function lineDivisions(
+  db: Kysely<Database>,
+  game: GameTeamsRow
+): Promise<(teamId: string | null) => string | null> {
+  const filed = game.division_id
+  if (filed == null) return () => null
+  const sides = await gameTeamDivisions(db, game)
+  return teamId =>
+    teamId === game.home_team_id
+      ? (sides.home ?? filed)
+      : teamId === game.away_team_id
+        ? (sides.away ?? filed)
+        : filed
+}
+
+/**
  * Each batter's average for the division, up to and including this game.
  *
  * The average printed beside a name in a box score is read as what kind of
@@ -1362,7 +1390,9 @@ async function averagesToDate(
   divisionId: string | null,
   scopes: VisibleScopes,
   /** The game's own lines, as the box score read them. */
-  lines: readonly StatRowWithGame[]
+  lines: readonly StatRowWithGame[],
+  /** The division a line of this game's team counts in (`lineDivisions`). */
+  lineDivision: (teamId: string | null) => string | null
 ): Promise<Map<string, number>> {
   const game = await db
     .selectFrom('games')
@@ -1393,14 +1423,8 @@ async function averagesToDate(
       })
     )
 
-  // The division each side counts the game in; an external opponent counts
-  // it in the game's own.
-  const sides = await gameTeamDivisions(db, {
-    ...game,
-    division_id: divisionId
-  })
-  const home = sides.home ?? divisionId
-  const away = sides.away ?? divisionId
+  const home = lineDivision(game.home_team_id) ?? divisionId
+  const away = lineDivision(game.away_team_id) ?? divisionId
   const reads = new Map<string, Promise<Map<string, number>>>()
   const read = async (division: string): Promise<Map<string, number>> => {
     const held = reads.get(division)
@@ -1422,15 +1446,9 @@ async function averagesToDate(
   await Promise.all([read(home), read(away)])
   for (const line of lines) {
     if (out.has(line.userId)) continue
-    const average = (
-      await read(
-        line.teamId === game.home_team_id
-          ? home
-          : line.teamId === game.away_team_id
-            ? away
-            : divisionId
-      )
-    ).get(line.userId)
+    const average = (await read(lineDivision(line.teamId) ?? divisionId)).get(
+      line.userId
+    )
     if (average != null) out.set(line.userId, average)
   }
   return out

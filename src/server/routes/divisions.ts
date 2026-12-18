@@ -40,7 +40,7 @@ import {
 } from '../schedule/scheduleCursor'
 import { scheduleRights } from '../schedule/scheduleGames'
 import { visibleScheduleGame } from '../schedule/visibleGames'
-import { listedIn } from '../seasons/crossDivision'
+import { listedIn, statDivision } from '../seasons/crossDivision'
 import {
   divisionParticipantCounts,
   divisionParticipants
@@ -810,6 +810,27 @@ export async function scheduleOf(
   return combined
 }
 
+/**
+ * A team's list names the division the team counts its newest game in
+ * (`statDivision`), not the one the game is filed in: a game filed in the
+ * opponent's division of the season is the team's own division's, and its
+ * stats and standings are read there.
+ */
+async function teamCounts(
+  db: Kysely<Database>,
+  filter: ScheduleFilter,
+  counts: ListCounts
+): Promise<ListCounts> {
+  const filed = counts.newestDivisionId
+  if (filter.teamId == null || filed == null) return counts
+  const { counted } = await db
+    .selectNoFrom(
+      statDivision(sql.val(filter.teamId), sql.val(filed)).as('counted')
+    )
+    .executeTakeFirstOrThrow()
+  return { ...counts, newestDivisionId: counted ?? filed }
+}
+
 /** What a paged list's first page says of the whole list, read in `order`. */
 export function listCounts(
   rows: ListedRow[],
@@ -867,7 +888,7 @@ export async function schedulePage(
     limit: undefined
   })
   const listed = whole.filter(row => inSchedule(row, filter, nowMs))
-  const counts = listCounts(whole, order, nowMs)
+  const counts = await teamCounts(db, filter, listCounts(whole, order, nowMs))
   if (!ask.around) {
     return { ...firstPage(listed, limit, order), anchorId: null, counts }
   }
