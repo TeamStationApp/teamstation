@@ -189,9 +189,9 @@ export async function withPrivacyWeb(
     api,
     routes: {
       league: `/groups/league/${ids.league}/settings`,
-      spring: `/groups/season/${ids.spring}/settings`,
-      fall: `/groups/season/${ids.fall}/settings`,
-      competing: `/groups/season/${ids.tournament}/settings`,
+      spring: `/groups/division/${ids.spring}/settings`,
+      fall: `/groups/division/${ids.fall}/settings`,
+      competing: `/groups/division/${ids.tournament}/settings`,
       team: `/groups/team/${ids.hawks}/settings`,
       roster: `/teams/${ids.hawks}?tab=team`,
       player: `/players/${ids.alex}`,

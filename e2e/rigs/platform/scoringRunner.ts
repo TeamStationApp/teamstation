@@ -4,7 +4,7 @@ import type { HarnessContext } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
 import { dropRunner, maestroDriver, playerAt } from '../fieldPointer'
 import { FIELD_SCENE_PROBE, THREE_STATE } from '../fieldScene.cjs'
-import { labelCss } from '../schedule/seasonStages'
+import { labelCss } from '../schedule/divisionStages'
 
 /**
  * A scorer on the web scoring screen of a fresh `scoring-game` world, in this

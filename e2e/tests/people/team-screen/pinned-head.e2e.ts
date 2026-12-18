@@ -31,7 +31,7 @@ import {
  *
  * Each scenario runs at phone size, with touch, and at desktop size, except
  * where the legacy module ran it at phone size alone (`schedule-tab`,
- * `navbar-rows`, `batting-sideways`, `season-states`, `drag-from-anchor`).
+ * `navbar-rows`, `batting-sideways`, `division-states`, `drag-from-anchor`).
  * The `member` reads the teams; the `coach` reads the gear and a player's
  * page, as the fixture's coach did. A scroll is maestro-d's own wheel turn,
  * 300 pixels at the middle of the window.
@@ -343,8 +343,8 @@ async function atSizes(
   }
 }
 
-const teamPath = (world: FixtureManifest, season = 'normal'): string =>
-  `/teams/${world.ids[`${season}Team`]}`
+const teamPath = (world: FixtureManifest, division = 'normal'): string =>
+  `/teams/${world.ids[`${division}Team`]}`
 const playerPath = (world: FixtureManifest, query = ''): string =>
   `/players/${world.ids.player}?onTeam=${world.ids.normalTeam}${query}`
 
@@ -743,34 +743,37 @@ export default defineHarness({
       )
     },
 
-    // E12: a live game, a season over and no games.
-    'season-states': async ctx => {
+    // E12: a live game, a division over and no games.
+    'division-states': async ctx => {
       await atSizes(
         ctx,
-        'season-states',
+        'division-states',
         [PHONE],
         'member',
         async (s, world) => {
           const lead = leadOf(await open(s, teamPath(world)))
           const cases: Array<[string, string, string | undefined]> = [
             ['live', 'live', PREVIOUS_ROW],
-            ['over', 'season-over', LAST_ROW],
+            ['over', 'division-over', LAST_ROW],
             ['empty', 'empty', undefined]
           ]
-          for (const [season, name, row] of cases) {
-            // Where the card sits for this season: without standings it is a
+          for (const [division, name, row] of cases) {
+            // Where the card sits for this division: without standings it is a
             // line shorter.
-            const restCard = (await open(s, teamPath(world, season))).card
-            const now = await open(s, `${teamPath(world, season)}?tab=schedule`)
+            const restCard = (await open(s, teamPath(world, division))).card
+            const now = await open(
+              s,
+              `${teamPath(world, division)}?tab=schedule`
+            )
             const top = row == null ? now.content?.top : now.rows[row]?.top
             check(
               s,
               row == null
                 ? near(top, now.pill.top + lead)
                 : anchoredUnder(now, top, now.pill.top + lead),
-              `E12 ${season}: ${row ?? 'the heading'} starts right under the pills, or as near as the schedule after it allows`
+              `E12 ${division}: ${row ?? 'the heading'} starts right under the pills, or as near as the schedule after it allows`
             )
-            if (season === 'empty') {
+            if (division === 'empty') {
               const empty = (await s.session.page.evaluate(
                 `document.body.innerText.includes('No games scheduled.')`
               )) as boolean
@@ -779,7 +782,7 @@ export default defineHarness({
             check(
               s,
               near(now.card?.top, restCard?.top),
-              `E12 ${season}: the card is showing`
+              `E12 ${division}: the card is showing`
             )
             await ctx.checkpoint(`${s.at}-${name}`, {
               expect: [{ text: row ?? 'No games scheduled.' }]
@@ -804,10 +807,10 @@ export default defineHarness({
             ['over', LAST_ROW],
             ['empty', undefined]
           ]
-          for (const [season, row] of cases) {
+          for (const [division, row] of cases) {
             let before = await open(
               s,
-              `${teamPath(world, season)}?tab=schedule`
+              `${teamPath(world, division)}?tab=schedule`
             )
             let pinned: Layout | undefined
             for (let step = 0; step < 12 && pinned == null; step++) {
@@ -829,7 +832,7 @@ export default defineHarness({
                 pinned.pill.top > 0 &&
                 pinned.pill.top < rest.pill.top - TOLERANCE) ||
                 ended,
-              `E13 ${season}: dragging up from the anchor pins the pills, or the page ends first`
+              `E13 ${division}: dragging up from the anchor pins the pills, or the page ends first`
             )
             const top =
               row == null ? pinned?.content?.top : pinned?.rows[row]?.top
@@ -844,18 +847,18 @@ export default defineHarness({
                   ? top >= start - TOLERANCE
                   : top <= start + TOLERANCE &&
                     top >= start - WHEEL - TOLERANCE),
-              `E13 ${season}: ${row ?? 'the heading'} is at the content start under the pinned pills, or showing below them at the page's end`
+              `E13 ${division}: ${row ?? 'the heading'} is at the content start under the pinned pills, or showing below them at the page's end`
             )
             check(
               s,
               (pinned?.name ?? 0) > 0.9 || ended,
-              `E13 ${season}: the name is in the header, unless the page ended with the card still showing`
+              `E13 ${division}: the name is in the header, unless the page ended with the card still showing`
             )
-            // A season too short to fill the screen stops at its own end,
+            // A division too short to fill the screen stops at its own end,
             // with no room under its last row; a full one goes on scrolling,
             // so its last games can be reached.
             const end = await scrollToEnd(s, 'DOWN')
-            if (season === 'normal') {
+            if (division === 'normal') {
               const last = end.rows[LAST_ROW]
               check(
                 s,
@@ -872,10 +875,10 @@ export default defineHarness({
               row == null
                 ? near(endTop, end.pill.top + lead)
                 : anchoredUnder(end, endTop, end.pill.top + lead),
-              `E13 ${season}: the page stops with ${row ?? 'the heading'} under the pinned pills, or at its own end with no room under it`
+              `E13 ${division}: the page stops with ${row ?? 'the heading'} under the pinned pills, or at its own end with no room under it`
             )
-            if (season === 'over')
-              await ctx.checkpoint(`${s.at}-season-over-pinned`, {
+            if (division === 'over')
+              await ctx.checkpoint(`${s.at}-division-over-pinned`, {
                 expect: [{ text: LAST_ROW }]
               })
           }
@@ -1026,7 +1029,7 @@ export default defineHarness({
             near(stats.pill.top, pinned.pill.top),
           'P5: Stats opens with the pills pinned'
         )
-        // A season with no pitching: the pitching card goes, and the tab is
+        // A division with no pitching: the pitching card goes, and the tab is
         // shorter than it was, where it is.
         await press(s, 'Filter stats')
         await press(s, 'Spring')

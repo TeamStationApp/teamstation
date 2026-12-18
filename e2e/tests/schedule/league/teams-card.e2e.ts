@@ -16,8 +16,8 @@ import { type League, league, navigationAndLeave, SIZE } from './teamsCard'
 /**
  * A league's Teams card (`leagueTeamsSharedCard.e2e.ts`) in the desktop
  * browser: the same card as a team's Parent Organizations, its rows a
- * team's name over its seasons, readable, with full-size controls; Add and
- * Create open their screens, a team and its season open their pages, and
+ * team's name over its divisions, readable, with full-size controls; Add and
+ * Create open their screens, a team and its division open their pages, and
  * Leave asks first, its Cancel writing nothing. A visitor and an empty
  * league show no Leave. The legacy run drew the card on a page of its own
  * over a stubbed client; here it is the league of the `settings-league`
@@ -89,7 +89,7 @@ export default defineHarness({
       )
       await web.page.evaluate(async () => await document.fonts.ready)
       const geometry = await web.page.evaluate(
-        (team: string, season: string) => {
+        (team: string, division: string) => {
           const card = document.querySelector<HTMLElement>(
             '[data-testid="league-teams-card"]'
           )
@@ -131,7 +131,7 @@ export default defineHarness({
           if (gearGlyph == null || gearGlyph.parentElement == null)
             throw new Error('No League settings gear')
           return {
-            labels: [team, season, 'Leave'].map(
+            labels: [team, division, 'Leave'].map(
               text => getComputedStyle(leaf(text)).color
             ),
             gear: [
@@ -153,7 +153,7 @@ export default defineHarness({
           }
         },
         opened.team,
-        opened.season
+        opened.division
       )
       const shown = JSON.stringify(geometry)
       for (const color of geometry.labels)
@@ -171,9 +171,9 @@ export default defineHarness({
         shown
       ).equals(true)
       for (const height of geometry.targets) expect(height, shown).at.least(48)
-      // Two lines: the team's name, then its seasons starting under the name.
+      // Two lines: the team's name, then its divisions starting under the name.
       const shape = await web.page.evaluate(
-        (team: string, season: string, kept: string) => {
+        (team: string, division: string, kept: string) => {
           const node = (text: string, within: ParentNode): HTMLElement => {
             const found = [...within.querySelectorAll<HTMLElement>('*')].find(
               each => each.children.length === 0 && each.textContent === text
@@ -184,16 +184,16 @@ export default defineHarness({
           const leaf = (text: string): DOMRect =>
             node(text, document).getBoundingClientRect()
           const name = leaf(team)
-          // The team row's own emblem and seasons: the league's hero shows
-          // "WW" too, and the kept placeholder team plays the same season,
-          // its row first, the season beside "Placeholder team".
+          // The team row's own emblem and divisions: the league's hero shows
+          // "WW" too, and the kept placeholder team plays the same division,
+          // its row first, the division beside "Placeholder team".
           const teamRow = node(team, document).closest(
             '[data-testid="relationship-action-row"]'
           )
           if (teamRow == null) throw new Error(`No row for ${team}`)
-          // The line's first link, whichever season it is: Winter Wolves
+          // The line's first link, whichever division it is: Winter Wolves
           // plays Winter Weekends and Spring Playoffs, and the server lists
-          // a team's seasons by id (`publicSummary.ts`, `seasonIds.sort()`),
+          // a team's divisions by id (`publicSummary.ts`, `divisionIds.sort()`),
           // random per world. GroupRelationshipRow puts the first link's
           // text at the title's left edge, the rest after it.
           const links = [
@@ -201,32 +201,32 @@ export default defineHarness({
           ].filter(link => link.getAttribute('aria-label') !== `Open ${team}`)
           if (
             !links.some(
-              link => link.getAttribute('aria-label') === `Open ${season}`
+              link => link.getAttribute('aria-label') === `Open ${division}`
             )
           )
-            throw new Error(`No ${season} link in the row for ${team}`)
+            throw new Error(`No ${division} link in the row for ${team}`)
           // No `??` in the page either: the same missing helper.
           const first = links[0]
           const label = String(first.getAttribute('aria-label')).slice(5)
           const line = node(label, first).getBoundingClientRect()
           return {
-            firstSeason: label,
+            firstDivision: label,
             nameLeft: name.left,
-            seasonLeft: line.left,
-            seasonBelowName: line.top >= name.bottom,
+            divisionLeft: line.left,
+            divisionBelowName: line.top >= name.bottom,
             emblemRight: node('WW', teamRow).getBoundingClientRect().right,
             gap: line.top - name.bottom,
             standardGap: leaf('Placeholder team').top - leaf(kept).bottom
           }
         },
         opened.team,
-        opened.season,
+        opened.division,
         opened.kept
       )
       const outline = JSON.stringify(shape)
-      expect(Math.abs(shape.nameLeft - shape.seasonLeft), outline).at.most(1)
+      expect(Math.abs(shape.nameLeft - shape.divisionLeft), outline).at.most(1)
       expect(
-        shape.seasonBelowName && shape.seasonLeft > shape.emblemRight,
+        shape.divisionBelowName && shape.divisionLeft > shape.emblemRight,
         outline
       ).equals(true)
       expect(shape.gap, `gap ${shape.gap}`).at.most(shape.standardGap + 2)
@@ -234,17 +234,17 @@ export default defineHarness({
         expect: [{ text: `.*${literal(opened.team)}.*` }, { text: 'Leave' }]
       })
     },
-    'season-participants-card': async ctx => {
+    'division-participants-card': async ctx => {
       const opened = await league(ctx)
       const reference = await referenceCard(opened)
       const { web, ids } = opened
       await go(
         opened,
         web,
-        `/groups/season/${ids.seasonA}/settings`,
+        `/groups/division/${ids.divisionA}/settings`,
         opened.kept
       )
-      // Season Settings' participating teams share the same card.
+      // Division Settings' participating teams share the same card.
       const participants = await web.page.$eval(
         '[data-testid="participating-teams-list"]',
         card => ({
@@ -263,7 +263,7 @@ export default defineHarness({
         children: 3,
         padding: '0px'
       })
-      await ctx.checkpoint('season-participants', {
+      await ctx.checkpoint('division-participants', {
         expect: [{ text: `.*${literal(opened.kept)}.*` }]
       })
     },
@@ -327,7 +327,7 @@ export default defineHarness({
     },
     'dark-and-large-text': async () => {
       throw new BlockedError(
-        'impossible on a stack: no route of the app draws the dark theme (tsDark) or a 24-pixel rem; the legacy page set both through its own ScopedThemeProvider to check row-name contrast in dark (seasons, parents, season participants, players, season teams, participations, blackout, venue, schedule) and the long season link ending in an ellipsis at large text'
+        'impossible on a stack: no route of the app draws the dark theme (tsDark) or a 24-pixel rem; the legacy page set both through its own ScopedThemeProvider to check row-name contrast in dark (divisions, parents, division participants, players, division teams, participations, blackout, venue, schedule) and the long division link ending in an ellipsis at large text'
       )
     },
     'navigation-and-leave': async ctx => {

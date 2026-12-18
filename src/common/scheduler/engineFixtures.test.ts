@@ -4,11 +4,11 @@ import { packedLeagueRun } from '../../test/packedLeagueRun'
 import { buildContext } from '../autoScheduler/context'
 import { Occupancy } from '../autoScheduler/feasibility'
 import {
+  division,
   field,
   hoursOn,
   input,
-  PARTICIPANTS,
-  season
+  PARTICIPANTS
 } from '../autoScheduler/fixtures.test'
 import type {
   EngineBooking,
@@ -53,20 +53,20 @@ export function replay(
   const teams = new Map<string, number>()
   const pairs = new Map<string, number>()
   games.forEach((game, i) => {
-    const season = context.seasonById.get(game.seasonId)
+    const division = context.divisionById.get(game.divisionId)
     const start = Date.parse(game.startAt)
-    const slot = season?.slots.find(
+    const slot = division?.slots.find(
       each => each.fieldId === game.fieldId && each.start === start
     )
-    if (season == null || slot == null) {
+    if (division == null || slot == null) {
       violations.push(`${game.key} at ${game.startAt} is not a slot`)
       return
     }
-    if (!occupancy.fits(season, game.homeTeamId, game.awayTeamId, slot)) {
+    if (!occupancy.fits(division, game.homeTeamId, game.awayTeamId, slot)) {
       violations.push(`${game.key} at ${game.startAt} breaks a hard rule`)
       return
     }
-    occupancy.place(i, season, game.homeTeamId, game.awayTeamId, slot)
+    occupancy.place(i, division, game.homeTeamId, game.awayTeamId, slot)
     for (const team of [game.homeTeamId, game.awayTeamId])
       teams.set(team, (teams.get(team) ?? 0) + 1)
     const pair = [game.homeTeamId, game.awayTeamId].sort().join('|')
@@ -85,9 +85,9 @@ export function check(
   return replay(run, result.options[0]?.games ?? [])
 }
 
-/** A season's settled regular count. */
-export function target(result: Built, seasonId: string): number | undefined {
-  return result.targets.find(each => each.seasonId === seasonId)?.regular
+/** A division's settled regular count. */
+export function target(result: Built, divisionId: string): number | undefined {
+  return result.targets.find(each => each.divisionId === divisionId)?.regular
 }
 
 /**
@@ -96,12 +96,12 @@ export function target(result: Built, seasonId: string): number | undefined {
  */
 export function small(
   teams: string[],
-  settings: Partial<EngineInput['seasons'][number]['settings']> = {},
+  settings: Partial<EngineInput['divisions'][number]['settings']> = {},
   changes: Partial<EngineInput> = {}
 ): EngineInput {
   return input({
-    seasons: [
-      season(
+    divisions: [
+      division(
         {
           regularGames: 2,
           exhibitionGames: 0,
@@ -203,18 +203,21 @@ export function sized(n: number, asked: number, days: number): EngineInput {
   )
 }
 
-/** The packed league's one season by name, alone in the run. */
-export function packedSeason(
+/** The packed league's one division by name, alone in the run. */
+export function packedDivision(
   name: string,
-  settings: Partial<EngineInput['seasons'][number]['settings']> = {}
+  settings: Partial<EngineInput['divisions'][number]['settings']> = {}
 ): EngineInput {
   const run = packedLeagueRun({
-    seasons: each => ({ ...each, settings: { ...each.settings, ...settings } })
+    divisions: each => ({
+      ...each,
+      settings: { ...each.settings, ...settings }
+    })
   })
-  return { ...run, seasons: run.seasons.filter(each => each.name === name) }
+  return { ...run, divisions: run.divisions.filter(each => each.name === name) }
 }
 
-/** Two seasons of the given teams and sizes on Field 1, Saturdays in March. */
+/** Two divisions of the given teams and sizes on Field 1, Saturdays in March. */
 export function shared(
   a: { teams: string[]; asked: number; changes?: object },
   b: { teams: string[]; asked: number; changes?: object },
@@ -234,12 +237,12 @@ export function shared(
     ]
   })
   return input({
-    seasons: [
-      season(
+    divisions: [
+      division(
         { ...settings(a.asked), ...a.changes },
         { id: 'sea_a', participants: a.teams, exhibitionTeams: [] }
       ),
-      season(
+      division(
         { ...settings(b.asked), ...b.changes },
         { id: 'sea_b', participants: b.teams, exhibitionTeams: [] }
       )
@@ -247,7 +250,7 @@ export function shared(
   })
 }
 
-/** Two seasons on one field, one Saturday morning, of different sizes. */
+/** Two divisions on one field, one Saturday morning, of different sizes. */
 export function twoSizes(): EngineInput {
   const morning = hoursOn([6], '08:00', '12:00')
   const day = {
@@ -256,12 +259,12 @@ export function twoSizes(): EngineInput {
     windows: [{ from: '2027-03-06', until: '2027-03-06', hours: morning }]
   }
   return input({
-    seasons: [
-      season(
+    divisions: [
+      division(
         { regularGames: 1, exhibitionGames: 0, ...day, fieldSize: '50/70' },
         { participants: two, exhibitionTeams: [] }
       ),
-      season(
+      division(
         { regularGames: 1, exhibitionGames: 0, ...day, fieldSize: '46/60' },
         {
           id: 'sea_other',
@@ -273,8 +276,8 @@ export function twoSizes(): EngineInput {
   })
 }
 
-/** Hawks in two seasons on two fields, with one game's time each Saturday. */
-export function twoSeasonsOneTeam(): EngineInput {
+/** Hawks in two divisions on two fields, with one game's time each Saturday. */
+export function twoDivisionsOneTeam(): EngineInput {
   const saturdays = {
     regularGames: 2,
     exhibitionGames: 0,
@@ -289,12 +292,12 @@ export function twoSeasonsOneTeam(): EngineInput {
     ]
   }
   return input({
-    seasons: [
-      season(saturdays, {
+    divisions: [
+      division(saturdays, {
         participants: [PARTICIPANTS[0], PARTICIPANTS[1]],
         exhibitionTeams: []
       }),
-      season(
+      division(
         { ...saturdays, fieldIds: ['fld_two'] },
         {
           id: 'sea_other',

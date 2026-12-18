@@ -74,7 +74,7 @@ describe('publishingAuthority', function () {
 
   async function grant(
     userId: string,
-    scopeType: 'team' | 'season' | 'league',
+    scopeType: 'team' | 'division' | 'league',
     scopeId: string,
     role: 'videographer' | 'scorekeeper' | 'admin' = 'videographer'
   ): Promise<void> {
@@ -222,11 +222,11 @@ describe('publishingAuthority', function () {
       .values({ id: 'lea_1', name: 'Demo League', short_name: 'DL' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_1',
         league_id: 'lea_1',
-        name: 'Demo Season',
+        name: 'Demo Division',
         year: 2026,
         term: 'Spring',
         starts_on: '2026-03-01',
@@ -242,8 +242,8 @@ describe('publishingAuthority', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: 'sea_1', team_id: 'tem_home' })
+      .insertInto('division_teams')
+      .values({ division_id: 'sea_1', team_id: 'tem_home' })
       .execute()
     await db
       .insertInto('games')
@@ -258,7 +258,7 @@ describe('publishingAuthority', function () {
     await grant(await person('usr_home'), 'team', 'tem_home')
     await grant(await person('usr_away'), 'team', 'tem_away')
     await grant(await person('usr_elsewhere'), 'team', 'tem_other')
-    await grant(await person('usr_season'), 'season', 'sea_1')
+    await grant(await person('usr_division'), 'division', 'sea_1')
     await grant(await person('usr_league'), 'league', 'lea_1')
     await grant(await person('usr_teamAdmin'), 'team', 'tem_home', 'admin')
     await grant(await person('usr_scorer'), 'team', 'tem_home', 'scorekeeper')
@@ -314,7 +314,7 @@ describe('publishingAuthority', function () {
     ['one of the other side', ['usr_home', 'tem_away'], false],
     ['one of a team not in the game', ['usr_elsewhere', 'tem_other'], false],
     ['one of another team, asking for this one', ['usr_elsewhere'], false],
-    ['a videographer through the season', ['usr_season'], true],
+    ['a videographer through the division', ['usr_division'], true],
     ['a videographer through the league', ['usr_league'], true],
     ['a team administrator', ['usr_teamAdmin'], true],
     ['a team owner', ['usr_owner'], true],

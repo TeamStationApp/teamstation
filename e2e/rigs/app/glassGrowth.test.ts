@@ -135,7 +135,7 @@ describe('glassGrowth', () => {
               bounds: { x: 0, y: 0, width: 400, height: 100 }
             },
             {
-              id: 'sticky-season-sections',
+              id: 'sticky-division-sections',
               bounds: { x: 0, y: bandTop, width: 400, height: 50 },
               children: [
                 {

@@ -52,9 +52,9 @@ export function plusDays(day: string, days: number): string {
  * A league that manages umpires, under this run's nonce, as Umpire
  * Management Notifications needs it: `admin` (L) administers it; `umpire`
  * (B) is granted and certified for its one Plate slot at Majors, the level
- * its season requires; `guardian` (G1) is on a team's roster and a member
+ * its division requires; `guardian` (G1) is on a team's roster and a member
  * of the league, nobody's admin. The league has no locality, so its days
- * are Pacific's, and its season and games are in Pacific too, counted from
+ * are Pacific's, and its division and games are in Pacific too, counted from
  * D, today there at the seed: `near1` and `near2` at D+1 18:00 and 19:00
  * and `far` at D+4 18:00, none assigned; `noon` at D+1 12:00, its Plate
  * filled by B (the next game to come, which no digest lists); and fifteen
@@ -110,11 +110,11 @@ export async function runUmpireNotices(
       granted_at: now
     })
     .execute()
-  const season = makeId('season')
+  const division = makeId('division')
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
       name: `Spring ${nonce}`,
       timezone: UMPIRE_LEAGUE_ZONE,
@@ -142,8 +142,8 @@ export async function runUmpireNotices(
       { userId: admin.userId, isAdmin: false }
     )
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: team.id, active: true })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: team.id, active: true })
       .execute()
     teams.push(team.id)
   }
@@ -181,7 +181,7 @@ export async function runUmpireNotices(
         trx,
         league,
         {
-          seasonIds: [season],
+          divisionIds: [division],
           levelId: majors.id,
           types: [{ typeId: plate.id, required: 1, optional: 0 }]
         },
@@ -214,7 +214,7 @@ export async function runUmpireNotices(
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: startAt,
         end_at: new Date(startAt.getTime() + 2 * 3_600_000),
         timezone: UMPIRE_LEAGUE_ZONE
@@ -244,7 +244,7 @@ export async function runUmpireNotices(
     ids: {
       league,
       leagueName: `QPLL ${nonce}`,
-      season,
+      division,
       home,
       away,
       plate: plate.id,

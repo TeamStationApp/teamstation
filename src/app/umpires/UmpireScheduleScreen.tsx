@@ -139,12 +139,12 @@ export function umpireFilterLabel(
     time === '' || zone == null ? time : `${time} ${zone}`,
     time === '' ? zone : undefined,
     ...names,
-    route.priorSeasons === 'true' ? 'Prior seasons' : ''
+    route.priorDivisions === 'true' ? 'Prior divisions' : ''
   ]
     .filter(Boolean)
     .join(' · ')
 }
-/** Whether the route names a filter. Prior seasons alone is not one. */
+/** Whether the route names a filter. Prior divisions alone is not one. */
 export function routeNamesFilter(route: UmpireScheduleRoute): boolean {
   return (['levels', 'days', 'from', 'to'] as const).some(
     key => route[key] != null
@@ -208,7 +208,7 @@ export function availabilityDiffers(
       (applied.days.length > 0 || applied.from != null || applied.to != null))
   )
 }
-/** The route with a saved filter applied, keeping its prior seasons. */
+/** The route with a saved filter applied, keeping its prior divisions. */
 export function withAvailability(
   route: UmpireScheduleRoute,
   a: UmpireAvailability
@@ -359,7 +359,7 @@ export function UmpireScheduleScreen({
   const [levels, setLevels] = useState<string[]>([])
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [priorSeasons, setPriorSeasons] = useState(false)
+  const [priorDivisions, setPriorDivisions] = useState(false)
   const [timePicker, setTimePicker] = useState<'from' | 'to'>()
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const readerMoved = useRef(false)
@@ -442,7 +442,7 @@ export function UmpireScheduleScreen({
     ...(route.timezone == null ? {} : { filterTimezone: route.timezone }),
     ...(routeSort == null ? {} : { sort: umpireSortText(routeSort) }),
     ...Object.fromEntries(
-      (['levels', 'days', 'from', 'to', 'priorSeasons'] as const).flatMap(
+      (['levels', 'days', 'from', 'to', 'priorDivisions'] as const).flatMap(
         key => {
           const value =
             key !== 'days'
@@ -554,7 +554,7 @@ export function UmpireScheduleScreen({
         setLevels((route.levels ?? '').split(',').filter(Boolean))
         setFrom(route.from ?? '')
         setTo(route.to ?? '')
-        setPriorSeasons(route.priorSeasons === 'true')
+        setPriorDivisions(route.priorDivisions === 'true')
         setTimePicker(undefined)
         setFilter(true)
       })
@@ -785,7 +785,7 @@ export function UmpireScheduleScreen({
           </UmpireCell>
           <UmpireCell divided compact width={columnWidth}>
             <Text numberOfLines={2} style={s.tableText}>
-              {game.seasonName}
+              {game.divisionName}
             </Text>
           </UmpireCell>
           <UmpireCell divided compact width={columnWidth}>
@@ -980,7 +980,7 @@ export function UmpireScheduleScreen({
                         from: undefined,
                         to: undefined,
                         timezone: undefined,
-                        priorSeasons: undefined,
+                        priorDivisions: undefined,
                         // Another league is a fresh entry: its saved
                         // filter and its default sort apply.
                         filter: undefined,
@@ -1539,11 +1539,11 @@ export function UmpireScheduleScreen({
           </View>
           {schedule?.isAdmin === true && (
             <View style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={s.text}>Prior seasons</Text>
+              <Text style={s.text}>Prior divisions</Text>
               <Switch
-                accessibilityLabel="Prior seasons"
-                value={priorSeasons}
-                onValueChange={setPriorSeasons}
+                accessibilityLabel="Prior divisions"
+                value={priorDivisions}
+                onValueChange={setPriorDivisions}
               />
             </View>
           )}
@@ -1566,8 +1566,8 @@ export function UmpireScheduleScreen({
                   from: nextFrom,
                   to: nextTo,
                   timezone: timeKept ? route.timezone : undefined,
-                  priorSeasons:
-                    schedule?.isAdmin === true && priorSeasons
+                  priorDivisions:
+                    schedule?.isAdmin === true && priorDivisions
                       ? 'true'
                       : undefined
                 },
@@ -1584,7 +1584,7 @@ export function UmpireScheduleScreen({
               setLevels([])
               setFrom('')
               setTo('')
-              setPriorSeasons(false)
+              setPriorDivisions(false)
               setTimePicker(undefined)
             }}
           />

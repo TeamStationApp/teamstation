@@ -33,7 +33,7 @@ describe('actual app Create Game navigation', () => {
       proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
       proto.hasNotifications = async () => false
       proto.teams = async () => []
-      proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+      proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
       proto.ownGroups = async () => []
       proto.relatedTeams = async () => [team('away', 'Demo Eagles')]
       proto.group = async ref =>
@@ -49,7 +49,7 @@ describe('actual app Create Game navigation', () => {
           parents: [],
           children: [],
           competingTeams: [],
-          participatingSeasons: [],
+          participatingDivisions: [],
           staff: [],
           games: [],
           canManage: true

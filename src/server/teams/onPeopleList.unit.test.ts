@@ -11,7 +11,7 @@ import * as adds from '../openAdds'
 import { onPeopleList } from './teamRoster'
 
 const team: GroupRef = { kind: 'team', id: 'team' }
-const season: GroupRef = { kind: 'season', id: 'season' }
+const division: GroupRef = { kind: 'division', id: 'division' }
 const league: GroupRef = { kind: 'league', id: 'league' }
 const viewer = { userId: 'reader', isAdmin: false }
 describe('single-person roster eligibility', () => {
@@ -27,8 +27,8 @@ describe('single-person roster eligibility', () => {
     mock.method(adds, 'openAddTeams', async () => heldTeams)
     mock.method(access, 'levelsAboveTeam', async (_db: unknown, id: string) =>
       id === 'team'
-        ? { seasonIds: ['season'], leagueIds: ['league'] }
-        : { seasonIds: [], leagueIds: [] }
+        ? { divisionIds: ['division'], leagueIds: ['league'] }
+        : { divisionIds: [], leagueIds: [] }
     )
     mock.method(access, 'guardedPlayers', async () => children)
     mock.method(
@@ -48,7 +48,7 @@ describe('single-person roster eligibility', () => {
     await withQueryReplies([['from "users"', []]], async db => {
       expect(await onPeopleList(db, team, 'missing')).equals(false)
     })
-    for (const ref of [team, season, league]) {
+    for (const ref of [team, division, league]) {
       await withQueryReplies(
         [
           ['from "users"', [{ disabled_at: null }]],
@@ -83,7 +83,7 @@ describe('single-person roster eligibility', () => {
       }
     )
   })
-  it('recognizes inherited league roles and players in a season’s teams', async () => {
+  it('recognizes inherited league roles and players in a division’s teams', async () => {
     memberAt = ref => ({
       member: false,
       roles: ref.kind === 'league' ? ['coach'] : []
@@ -91,20 +91,20 @@ describe('single-person roster eligibility', () => {
     await withQueryReplies(
       [
         ['from "users"', [{ disabled_at: null }]],
-        ['from "seasons"', [{ league_id: 'league' }]]
+        ['from "divisions"', [{ league_id: 'league' }]]
       ],
       async db => {
-        expect(await onPeopleList(db, season, 'subject')).equals(true)
+        expect(await onPeopleList(db, division, 'subject')).equals(true)
       }
     )
     playing = () => ['unrelated', 'team']
     await withQueryReplies(
       [
         ['from "users"', [{ disabled_at: null }]],
-        ['from "seasons"', [{ league_id: null }]]
+        ['from "divisions"', [{ league_id: null }]]
       ],
       async db => {
-        expect(await onPeopleList(db, season, 'player')).equals(true)
+        expect(await onPeopleList(db, division, 'player')).equals(true)
       }
     )
   })

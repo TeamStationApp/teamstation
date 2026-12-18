@@ -35,9 +35,9 @@ async function markAdult(
 
 /**
  * The device approval scenarios' people, under this run's nonce: the
- * approver, who owns a team in the Spring 2027 season of Harbor League, and
+ * approver, who owns a team in the Spring 2027 division of Harbor League, and
  * Lou and Willie, plain members of that team, so the approver can find
- * either in New message. The team's Members chat and the season's
+ * either in New message. The team's Members chat and the division's
  * Announcements (titled `Spring 2027 - Harbor League <nonce> Announcements`)
  * are brought to their rosters as the reconciler would, and the approver has
  * a direct conversation with Lou. Every chat device is a scenario's own:
@@ -60,15 +60,15 @@ export async function runDeviceApproval(
   for (const account of [approver, lou, willie])
     await markAdult(context, account)
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   await db
     .insertInto('leagues')
     .values({ id: league, name: `Harbor League ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
       name: 'Spring 2027',
       year: 2027,
@@ -82,8 +82,8 @@ export async function runDeviceApproval(
     { userId: approver.userId, isAdmin: false }
   )
   await db
-    .insertInto('season_teams')
-    .values({ season_id: season, team_id: team.id })
+    .insertInto('division_teams')
+    .values({ division_id: division, team_id: team.id })
     .execute()
   for (const member of [lou, willie]) {
     await db
@@ -98,10 +98,14 @@ export async function runDeviceApproval(
       .execute()
   }
   await reconcileScope(db, 'teamMembers', team.id)
-  const announcements = await reconcileScope(db, 'seasonAnnouncements', season)
+  const announcements = await reconcileScope(
+    db,
+    'divisionAnnouncements',
+    division
+  )
   assert(
     announcements.conversationId != null,
-    'the season must have its Announcements chat'
+    'the division must have its Announcements chat'
   )
   const { conversationId } = await createDm(db, approver.userId, [lou.userId])
   return {
@@ -111,8 +115,8 @@ export async function runDeviceApproval(
     ids: {
       team: team.id,
       league,
-      season,
-      seasonConversation: announcements.conversationId,
+      division,
+      divisionConversation: announcements.conversationId,
       conversation: conversationId
     }
   }

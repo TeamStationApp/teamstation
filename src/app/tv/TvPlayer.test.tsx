@@ -59,7 +59,7 @@ const game = asVideoGame({
   awayTeamName: 'Visitors',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   status: 'final',

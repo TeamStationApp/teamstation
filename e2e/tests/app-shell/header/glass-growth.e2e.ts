@@ -31,7 +31,7 @@ import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
  * material and no lower line of its own; a screen pushed over the pinned band
  * has the normal header, and Back gives the glass to the band again. On a
  * wide window the header keeps its glass and line over the sidebar, beside
- * the scene's pane. A sticky section (`StickySectionLayout`: the season page
+ * the scene's pane. A sticky section (`StickySectionLayout`: the division page
  * and the umpire schedule of the `long-lists` world) grows the same glass
  * over its whole sticky stack.
  *
@@ -619,7 +619,7 @@ export default defineHarness({
         ctx,
         PHONE,
         'person',
-        `/seasons/${world.ids.season}?tab=schedule`,
+        `/divisions/${world.ids.division}?tab=schedule`,
         'sticky'
       )
       const { frames, top, pinAt } = await stepThrough(
@@ -634,8 +634,8 @@ export default defineHarness({
       // edge, the section clear over it.
       expect(top.paneGlass).equals(true)
       expect(Math.abs((top.lineBottom ?? -1) - top.bandBottom)).lte(0.5)
-      await prove(ctx, session.m, 'web-season-sticky-pinned.png')
-      await ctx.checkpoint('season-pinned', {
+      await prove(ctx, session.m, 'web-division-sticky-pinned.png')
+      await ctx.checkpoint('division-pinned', {
         expect: [{ id: 'sticky-section-glass' }]
       })
     },

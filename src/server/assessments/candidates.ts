@@ -34,17 +34,17 @@ function parameter(query: Query, name: string): string | undefined {
 
 interface Filter {
   leagueId: string
-  season?: string
+  division?: string
   role?: string
   sourceTeam?: string
-  sourceSeason?: string
+  sourceDivision?: string
   after?: string
   q: string
   limit: number
 }
 export function selectionQuery(query: Query, teams: boolean): Filter {
   const allowed = teams
-    ? ['draftLeague', 'season', 'q', 'after', 'limit']
+    ? ['draftLeague', 'division', 'q', 'after', 'limit']
     : [
         'poolLeague',
         'poolRole',
@@ -52,53 +52,53 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
         'after',
         'limit',
         'sourceTeam',
-        'sourceSeason'
+        'sourceDivision'
       ]
   if (Object.keys(query).some(key => !allowed.includes(key)))
     throw badRequest(
       'Pool search cannot be combined with other collection filters'
     )
   const leagueId = parameter(query, teams ? 'draftLeague' : 'poolLeague')
-  const season = parameter(query, 'season')
+  const division = parameter(query, 'division')
   const role = parameter(query, 'poolRole')
   if (
     leagueId == null ||
-    (teams ? season == null : role !== 'player' && role !== 'assessor')
+    (teams ? division == null : role !== 'player' && role !== 'assessor')
   )
     throw badRequest(
       teams
-        ? 'draftLeague requires one season'
+        ? 'draftLeague requires one division'
         : 'poolLeague requires poolRole=player or assessor'
     )
   const sourceTeam = parameter(query, 'sourceTeam')
-  const sourceSeason = parameter(query, 'sourceSeason')
-  if (role === 'assessor' && (sourceTeam != null || sourceSeason != null))
+  const sourceDivision = parameter(query, 'sourceDivision')
+  if (role === 'assessor' && (sourceTeam != null || sourceDivision != null))
     throw badRequest('Historical filters apply only to players')
   const limit = Number(parameter(query, 'limit') ?? '50')
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw badRequest('limit must be 1 to 100')
   return {
     leagueId,
-    season,
+    division,
     role,
     sourceTeam,
-    sourceSeason,
+    sourceDivision,
     limit,
     q: (parameter(query, 'q') ?? '').toLocaleLowerCase(),
     after: parameter(query, 'after')
   }
 }
 
-/** Share the league and season eligibility test between discovery and the draft setup write. */
+/** Share the league and division eligibility test between discovery and the draft setup write. */
 export function draftTeamEligible(
   leagueId: string,
-  seasonId: string | RawBuilder<string>
+  divisionId: string | RawBuilder<string>
 ): RawBuilder<boolean> {
   return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
-    select 1 from season_teams st join seasons s on s.id = st.season_id
-    where st.team_id = teams.id and st.active and s.id = ${seasonId} and s.league_id = ${leagueId}
+    select 1 from division_teams st join divisions s on s.id = st.division_id
+    where st.team_id = teams.id and st.active and s.id = ${divisionId} and s.league_id = ${leagueId}
       and (teams.league_id = ${leagueId} or exists (
-        select 1 from season_team_parents p where p.team_id=teams.id and p.season_id=s.id)))`
+        select 1 from division_team_parents p where p.team_id=teams.id and p.division_id=s.id)))`
 }
 
 function page(items: PoolCandidate[], limit: number): PoolCandidatePage {
@@ -113,19 +113,19 @@ export async function draftTeamCandidates(
   actor: Actor,
   query: Query
 ): Promise<PoolCandidatePage> {
-  const { leagueId, season, q, after, limit } = selectionQuery(query, true)
+  const { leagueId, division, q, after, limit } = selectionQuery(query, true)
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
   const record = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select('id')
-    .where('id', '=', season!)
+    .where('id', '=', division!)
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
   if (record == null) throw notFound()
   const rows = await db
     .selectFrom('teams')
     .select(['id', 'name'])
-    .where(draftTeamEligible(leagueId, season!))
+    .where(draftTeamEligible(leagueId, division!))
     .$if(after != null, b => b.where('id', '>', after!))
     .where(sql<boolean>`strpos(lower(teams.name), ${q}) > 0`)
     .orderBy('id')
@@ -157,17 +157,17 @@ export async function priorTeamChoices(
     .execute()
 }
 
-type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceSeason'>
+type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceDivision'>
 function history(filter: HistoryFilter): RawBuilder<unknown> {
-  const { leagueId, sourceTeam, sourceSeason } = filter
+  const { leagueId, sourceTeam, sourceDivision } = filter
   // A player's affiliation in another league is never revealed by a match here.
   return sql`from memberships m join teams t on t.id=m.team_id
-    left join (season_teams st join seasons s on s.id=st.season_id)
+    left join (division_teams st join divisions s on s.id=st.division_id)
       on st.team_id=t.id and s.league_id=${leagueId}
       and (m.joined_at at time zone s.timezone)::date <= s.ends_on
     where m.user_id=users.id and m.is_player and t.id in (${leagueTeams(leagueId)})
     ${sourceTeam == null ? sql`` : sql`and t.id=${sourceTeam}`}
-    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}`
+    ${sourceDivision == null ? sql`` : sql`and s.id=${sourceDivision}`}`
 }
 
 function historyLabels(sources: RawBuilder<unknown>): RawBuilder<string[]> {
@@ -203,7 +203,7 @@ export async function assessmentCandidates(
       ? eligibleAssessor(f.leagueId)
       : eligiblePoolPlayer(f.leagueId)
   const sources = history(f)
-  const filtering = f.sourceTeam != null || f.sourceSeason != null
+  const filtering = f.sourceTeam != null || f.sourceDivision != null
   const base = db
     .selectFrom('users')
     .select(['users.id', 'users.first_name', 'users.last_name'])

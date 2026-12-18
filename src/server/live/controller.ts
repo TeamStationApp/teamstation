@@ -1250,7 +1250,7 @@ export async function beganPublishing(
       .executeTakeFirst()
 
     if (updated.numUpdatedRows === 0n) return
-    // Its video is live, and counts on its season's row from now.
+    // Its video is live, and counts on its division's row from now.
     await noteGameFigures(trx, row.gameId)
     if (row.videoId == null) return
     const video = await trx
@@ -2014,7 +2014,7 @@ async function finishStreamRecording(
   ): Promise<void> => {
     await atomic(db, async trx => {
       await write(trx)
-      // A finished video counts on its season's row.
+      // A finished video counts on its division's row.
       await noteGameFigures(trx, gameId)
     })
   }

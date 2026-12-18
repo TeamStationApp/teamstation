@@ -7,6 +7,7 @@ import { type FakeWeb, fakeWeb, here } from '../umpires/web.test'
 import {
   bodyText,
   choose,
+  DIVISION_SUBTITLE,
   drag,
   expectPlaced,
   grayed,
@@ -18,7 +19,6 @@ import {
   placed,
   readRules,
   save,
-  SEASON_SUBTITLE,
   showMiddle,
   shown,
   showTop,
@@ -35,7 +35,7 @@ const LIMIT = 'Catcher Inning Limit'
  * bottom.
  */
 const RULES = `
-  <p>${SEASON_SUBTITLE}</p>
+  <p>${DIVISION_SUBTITLE}</p>
   <input type="checkbox" role="switch" aria-label="Require Defensive Playing Time" checked>
   <input type="checkbox" role="switch" aria-label="No Consecutive Sits" disabled>
   <div data-box="0,0,400,60" style="padding-right: 10px">
@@ -133,8 +133,8 @@ describe('the playing time rules rig', function () {
       })
       expect(await labels(web, LIMIT)).deep.equals(['3', 'None'])
       expect(await shown(web, LIMIT)).equals(true)
-      expect(await shown(web, 'Season Tracking')).equals(false)
-      expect(await bodyText(web)).contains(SEASON_SUBTITLE)
+      expect(await shown(web, 'Division Tracking')).equals(false)
+      expect(await bodyText(web)).contains(DIVISION_SUBTITLE)
       // The pill's round end is 20 px: 5 px of padding does not clear it.
       expect(await pillTabs(web)).deep.equals([
         { text: '3', fits: true, clear: false },
@@ -182,20 +182,20 @@ describe('the playing time rules rig', function () {
     const web = rulesWeb()
     const { ctx, names } = context()
     await quick(async () => {
-      await openSettings(ctx, web, 'season', 'sea_1')
-      await openRules(web, 'Off', SEASON_SUBTITLE)
+      await openSettings(ctx, web, 'division', 'sea_1')
+      await openRules(web, 'Off', DIVISION_SUBTITLE)
       await toggle(web, 'No Consecutive Sits')
-      await save(ctx, web, 'season')
-      await save(ctx, here(web), 'season')
+      await save(ctx, web, 'division')
+      await save(ctx, here(web), 'division')
     })
     expect(names).deep.equals([
-      'season-settings',
-      'season-rules-saved',
+      'division-settings',
+      'division-rules-saved',
       // `here` answers another session, so its count starts afresh.
-      'season-rules-saved'
+      'division-rules-saved'
     ])
-    await openSettings(ctx, web, 'season', 'sea_1')
-    expect(names.at(-1)).equals('season-settings-2')
+    await openSettings(ctx, web, 'division', 'sea_1')
+    expect(names.at(-1)).equals('division-settings-2')
     expect(
       web.calls.filter(([name]) => name === 'tapOn').map(([, value]) => value)
     ).deep.equals([
@@ -218,7 +218,7 @@ describe('the playing time rules rig', function () {
       await choose(web, LIMIT, 'None')
       await drag(web, LIMIT, '3', 'None')
       await showMiddle(web, `[aria-label="${LIMIT}"]`)
-      await showTop(web, SEASON_SUBTITLE)
+      await showTop(web, DIVISION_SUBTITLE)
     })
     expect(web.calls.map(([name]) => name)).includes.members([
       'tapOn',
@@ -234,7 +234,7 @@ describe('the playing time rules rig', function () {
       [
         'openRules',
         async web => {
-          await openRules(web, 'Off', SEASON_SUBTITLE)
+          await openRules(web, 'Off', DIVISION_SUBTITLE)
         }
       ],
       [
@@ -275,10 +275,10 @@ describe('the playing time rules rig', function () {
     }
     // Its row is there, but the rules never load.
     const unloaded = rulesWeb(
-      `<p>${SEASON_SUBTITLE}</p><div role="button" aria-label="Playing Time Rules, Off"></div>`
+      `<p>${DIVISION_SUBTITLE}</p><div role="button" aria-label="Playing Time Rules, Off"></div>`
     )
     const error = await thrown(async () => {
-      await openRules(unloaded, 'Off', SEASON_SUBTITLE)
+      await openRules(unloaded, 'Off', DIVISION_SUBTITLE)
     })
     expect(isWaitTimeout(error)).equals(true)
   })
@@ -292,13 +292,13 @@ describe('the playing time rules rig', function () {
       return {
         status: 200,
         text: async () =>
-          '{"playingTimeRules":null,"seasonPlayingTimeRules":null}'
+          '{"playingTimeRules":null,"divisionPlayingTimeRules":null}'
       }
     }
-    expect((await readRules(web, 'season', 'sea_1')).playingTimeRules).equals(
+    expect((await readRules(web, 'division', 'sea_1')).playingTimeRules).equals(
       null
     )
     await readRules(web, 'team', 't_1')
-    expect(asked).deep.equals(['/api/v1/seasons/sea_1', '/api/v1/teams/t_1'])
+    expect(asked).deep.equals(['/api/v1/divisions/sea_1', '/api/v1/teams/t_1'])
   })
 })

@@ -28,7 +28,7 @@ describe("Tess's user context", function () {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_demo',
         name: 'Demo Spring',
@@ -54,9 +54,9 @@ describe("Tess's user context", function () {
           granted_by: null
         },
         {
-          id: 'rol_season',
+          id: 'rol_division',
           user_id: babe,
-          scope_type: 'season',
+          scope_type: 'division',
           scope_id: 'sea_demo',
           role: 'admin',
           granted_by: null
@@ -108,8 +108,8 @@ describe("Tess's user context", function () {
         roles: ['player']
       }
     ])
-    expect(context.seasonsAdministered).deep.equals([
-      { seasonId: 'sea_demo', name: 'Demo Spring' }
+    expect(context.divisionsAdministered).deep.equals([
+      { divisionId: 'sea_demo', name: 'Demo Spring' }
     ])
     expect(context.leaguesAdministered).deep.equals([
       { leagueId: 'lea_other', name: 'Other League' }
@@ -142,7 +142,7 @@ describe("Tess's user context", function () {
       name: 'Lou G.',
       siteAdmin: false,
       teams: [],
-      seasonsAdministered: [],
+      divisionsAdministered: [],
       leaguesAdministered: [],
       umpireLeagues: [],
       guardianOf: []

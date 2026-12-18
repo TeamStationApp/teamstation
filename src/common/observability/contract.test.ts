@@ -99,6 +99,27 @@ describe('private compact event contract', () => {
       parseEvent(Object.assign(Object.create(null), sample()), NOW).E
     ).equals('session_started')
   })
+  it('stores a 1.x build’s season page and entity type as division', () => {
+    for (const E of ['page_viewed', 'page_left'] as const)
+      expect(parseEvent(sample(E, { pg: 'season', ms: 5 }), NOW).P).deep.equals(
+        { pg: 'division', ms: 5 }
+      )
+    expect(
+      parseEvent(
+        sample('group_viewed', { id: 'sea_demo', ty: 'season', ok: true }),
+        NOW
+      ).P
+    ).deep.equals({ id: 'sea_demo', ty: 'division', ok: true })
+    const line = jsonLine(
+      parseEvent(sample('follow_changed', { ty: 'season' }), NOW),
+      NOW
+    )
+    expect(parseBatch(line, NOW)[0].P).deep.equals({ ty: 'division' })
+    // Only those two: a season anywhere else is still refused.
+    expect(() =>
+      parseEvent(sample('login_failed', { mt: 'season' }), NOW)
+    ).throws()
+  })
   it('rejects secret/chat canaries, unknown fields and unsafe primitive shapes', () => {
     const canary = 'private chat text canary@example.test?token=secret'
     const bad = [

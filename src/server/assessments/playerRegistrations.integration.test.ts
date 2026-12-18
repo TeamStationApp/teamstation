@@ -79,7 +79,7 @@ describe('private dated league registrations', function () {
           {
             id: 'registration-pool',
             name: 'Spring draft',
-            seasonId: f.seasonA
+            divisionId: f.divisionA
           },
           101
         )
@@ -133,7 +133,7 @@ describe('private dated league registrations', function () {
         await f.h.request(
           'POST',
           root,
-          { id, name: 'Spring review', seasonId: f.seasonA },
+          { id, name: 'Spring review', divisionId: f.divisionA },
           101
         )
       ).status
@@ -284,7 +284,7 @@ describe('private dated league registrations', function () {
           await f.h.request(
             'POST',
             root,
-            { id, name: id, seasonId: f.seasonA },
+            { id, name: id, divisionId: f.divisionA },
             101
           )
         ).status

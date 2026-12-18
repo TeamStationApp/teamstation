@@ -16,7 +16,7 @@ import { runChatLeague } from './chatLeague'
 const ADDED: Array<
   Person & {
     role: string
-    on: 'team' | 'season' | 'guardian'
+    on: 'team' | 'division' | 'guardian'
     scopeRole?: Role
   }
 > = [
@@ -28,12 +28,12 @@ const ADDED: Array<
     on: 'team',
     scopeRole: 'songkeeper'
   },
-  // S: the season's administrator, on no team.
+  // S: the division's administrator, on no team.
   {
-    role: 'seasonAdmin',
+    role: 'divisionAdmin',
     first: 'Sam',
-    last: 'Season',
-    on: 'season',
+    last: 'Division',
+    on: 'division',
     scopeRole: 'admin'
   },
   // G: the fifteen-year-old player's guardian.
@@ -42,8 +42,8 @@ const ADDED: Array<
 
 /**
  * The chat league (`chatLeague.ts`) with the three people the web chat
- * scenarios name beside it: Hawks' songkeeper Hugo Songs, the season's
- * administrator Sam Season, and Gale Guardian, the Hawks player's guardian.
+ * scenarios name beside it: Hawks' songkeeper Hugo Songs, the division's
+ * administrator Sam Division, and Gale Guardian, the Hawks player's guardian.
  * Each is an adult by their own word. Every scope chat with an audience is
  * brought to its roster again once they are on it, as the reconciler's sweep
  * would. Nothing is encrypted: the scenarios' chat engines make each
@@ -55,7 +55,7 @@ export async function runWebChat(
   const { db } = context
   const world = 'web-chat'
   const league = await runChatLeague(context)
-  const { hawks, eagles, season } = league.ids
+  const { hawks, eagles, division } = league.ids
   const accounts: Record<string, FixtureAccount> = { ...league.accounts }
   const now = new Date()
   for (const person of ADDED) {
@@ -83,8 +83,8 @@ export async function runWebChat(
         .values({
           id: makeId('scopeRole'),
           user_id: account.userId,
-          scope_type: person.on === 'team' ? 'team' : 'season',
-          scope_id: person.on === 'team' ? hawks : season,
+          scope_type: person.on === 'team' ? 'team' : 'division',
+          scope_id: person.on === 'team' ? hawks : division,
           role: person.scopeRole
         })
         .execute()
@@ -103,13 +103,13 @@ export async function runWebChat(
   const ids: Record<string, string> = { ...league.ids }
   for (const [type, scopeIds] of [
     ['team', [hawks, eagles]],
-    ['season', [season]],
+    ['division', [division]],
     ['league', [league.ids.league]]
   ] as const) {
     for (const scopeId of scopeIds) {
       for (const kind of kindsOf(type)) {
         const { conversationId } = await reconcileScope(db, kind, scopeId)
-        if (scopeId === season && conversationId != null)
+        if (scopeId === division && conversationId != null)
           ids[kind] = conversationId
       }
     }

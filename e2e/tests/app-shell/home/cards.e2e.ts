@@ -99,8 +99,8 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
       ids.teamAName,
       'Create League',
       'Create an organization',
-      'Create Season',
-      'Create a season or tournament'
+      'Create Division',
+      'Create a division or tournament'
     ])
   ).equals(true)
   // The Comets went with Alfonso; the kinds the guardian has nothing in are
@@ -109,8 +109,8 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
   expect((await controls(guardian, 'Create League'))[0]).includes(
     'Create an organization'
   )
-  expect((await controls(guardian, 'Create Season'))[0]).includes(
-    'Create a season or tournament'
+  expect((await controls(guardian, 'Create Division'))[0]).includes(
+    'Create a division or tournament'
   )
   await ctx.checkpoint(
     'home-guardian',
@@ -159,7 +159,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
   expect(rows).has.length(2)
   expect(
     rows[0].endsWith(
-      teamRowText({ team: ids.secondTeamName, season: ids.playoffsName })
+      teamRowText({ team: ids.secondTeamName, division: ids.playoffsName })
     ),
     rows[0]
   ).equals(true)
@@ -167,7 +167,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
     rows[1].endsWith(
       teamRowText({
         team: ids.teamAName,
-        season: ids.seasonAName,
+        division: ids.divisionAName,
         positions: ['SS', '2B'],
         jersey: '7'
       })
@@ -230,7 +230,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
 
 /**
  * Hank Majeski runs one team and nothing else: a large card for a league
- * and one for a season, under it, and the team keeps its own Create beside
+ * and one for a division, under it, and the team keeps its own Create beside
  * its title.
  */
 async function oneTeamHome(ctx: HarnessContext): Promise<void> {
@@ -239,7 +239,7 @@ async function oneTeamHome(ctx: HarnessContext): Promise<void> {
   const hank = await signedIn(ctx, 'oneTeam')
   await visit(ctx, hank, '/')
   await shown(hank, 'YOUR TEAMS')
-  await shown(hank, 'Create Season')
+  await shown(hank, 'Create Division')
   const home = await bodyText(hank)
   expect(home).not.includes('YOUR PLAYERS')
   expect(
@@ -247,15 +247,15 @@ async function oneTeamHome(ctx: HarnessContext): Promise<void> {
       'YOUR TEAMS',
       ids.rookiesName,
       'Create League',
-      'Create Season'
+      'Create Division'
     ])
   ).equals(true)
   const league = await controls(hank, 'Create League')
-  const season = await controls(hank, 'Create Season')
+  const division = await controls(hank, 'Create Division')
   expect(league).has.length(1)
   expect(league[0]).includes('Create an organization')
-  expect(season).has.length(1)
-  expect(season[0]).includes('Create a season or tournament')
+  expect(division).has.length(1)
+  expect(division[0]).includes('Create a division or tournament')
   // The team he has keeps its own Create beside its title.
   expect(await controls(hank, 'Create Team')).deep.equals(['Create Team'])
   await ctx.checkpoint(
@@ -265,7 +265,7 @@ async function oneTeamHome(ctx: HarnessContext): Promise<void> {
         { text: literal('YOUR TEAMS') },
         { text: literal('YOUR PLAYERS'), absent: true },
         { text: literal('Create League') },
-        { text: literal('Create Season') }
+        { text: literal('Create Division') }
       ]
     },
     hank.m

@@ -58,7 +58,7 @@ function memoryCaches(): (userId: string) => Promise<DocumentStore> {
 function rememberOpen(): void {
   window.localStorage.setItem(
     HOME_LIST_EXPANDED_KEY,
-    JSON.stringify({ teams: true, seasons: true, leagues: false })
+    JSON.stringify({ teams: true, divisions: true, leagues: false })
   )
 }
 
@@ -86,7 +86,7 @@ describe('the home list window on this device', () => {
           csrfToken: 'proof'
         })
       if (path.endsWith('/me/home'))
-        return Response.json({ teams: [], seasons: [], leagues: [] })
+        return Response.json({ teams: [], divisions: [], leagues: [] })
       return Response.json({ teams: {} })
     }
     api.whoAmI = async () =>
@@ -98,8 +98,8 @@ describe('the home list window on this device', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    api.seasons = async () => []
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []
@@ -167,7 +167,7 @@ describe('the home list window on this device', () => {
       direct: true,
       source: 'member'
     }
-    const home = { teams: [], seasons: [], leagues: [league] }
+    const home = { teams: [], divisions: [], leagues: [league] }
     TeamStationClient.prototype.home = async () =>
       home as unknown as Awaited<ReturnType<TeamStationClient['home']>>
     const answers: Record<string, unknown> = {
@@ -196,7 +196,7 @@ describe('the home list window on this device', () => {
         ...draft,
         state: 'live',
         canAdmin: false,
-        seasonName: 'Spring',
+        divisionName: 'Spring',
         nextTeamId: 'comets',
         teams: [
           { ...draftTeam, teamId: 'comets', name: 'Comets' },
@@ -298,7 +298,7 @@ const draft = {
   id: 'd_live',
   name: 'Spring draft',
   leagueId: 'lea_alta',
-  seasonId: 'sea_spring',
+  divisionId: 'sea_spring',
   version: 1,
   pickOrder: 'snake'
 }

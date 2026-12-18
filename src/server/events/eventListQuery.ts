@@ -1,6 +1,6 @@
 import { badRequest } from '../../common/errors'
 import { isAroundGame, UMPIRE_PAGE_MOST } from '../../common/umpireSchedule'
-import { externalIdsAsked } from '../routes/seasons'
+import { externalIdsAsked } from '../routes/divisions'
 import {
   decodeScheduleCursor,
   type ScheduleCursor
@@ -10,7 +10,7 @@ import { decodeUmpireCursor, type UmpireCursor } from '../umpires/scheduleOrder'
 /**
  * `GET /api/v1/events`.
  *
- * One list. Season, who may score a game, and how the list is cut are query
+ * One list. Division, who may score a game, and how the list is cut are query
  * parameters. `scope=visible` (the default) is every game the account may
  * see. `scope=run` is every game it may score, with cancelled games left
  * out. `scope=film` is every game it may film, with cancelled games left out.
@@ -33,7 +33,7 @@ export type EventScope = 'visible' | 'run' | 'film'
 
 export interface ParsedEventList {
   scope: EventScope
-  seasonIds?: string[]
+  divisionIds?: string[]
   when: EventWhen
   lookbackHours?: number
   since?: Date
@@ -205,7 +205,7 @@ export function parseEventListQuery(
 
   return {
     scope: scopeRaw,
-    seasonIds: strings(query.season, 'season'),
+    divisionIds: strings(query.division, 'division'),
     when,
     lookbackHours,
     since,
@@ -248,7 +248,7 @@ export function parseTeamGamesQuery(
 }
 
 /**
- * `?public=1&paged=1` on a team's or a season's games: the parameters of a
+ * `?public=1&paged=1` on a team's or a division's games: the parameters of a
  * team's list, with no account behind them. It always answers a `Page`, and
  * has no next game to open on.
  */

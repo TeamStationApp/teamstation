@@ -133,8 +133,12 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals(['157thinSeasons'])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '156seasonsToDivisions'
+    ])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '155leaguePoolIdentitiesLeague'
     ])
@@ -280,8 +284,13 @@ describe('migrations', function () {
       )
     }
     await insert('migration-153-before')
-    await migrateUp(pool, migrations)
+    // Up to 156, which renames the column both are inserted through.
+    await migrateUp(
+      pool,
+      migrations.filter(m => m.name < '156')
+    )
     await insert('migration-153-after')
+    await migrateUp(pool, migrations)
     const { rows } = await pool.query<{ id: string; pick_order: string }>(
       'select id, pick_order from league_drafts where league_id = $1 order by id',
       [league]
@@ -291,7 +300,8 @@ describe('migrations', function () {
       { id: 'migration-153-before', pick_order: 'round_robin' }
     ])
     await pool.query('delete from league_drafts where league_id = $1', [league])
-    await pool.query('delete from seasons where id = $1', [season])
+    // The league's season is its division since 156.
+    await pool.query('delete from divisions where id = $1', [season])
     await pool.query('delete from leagues where id = $1', [league])
   })
 
@@ -447,10 +457,11 @@ describe('migrations', function () {
 
   it('moves a completed assessment to open with 154, and refuses completed after it', async () => {
     await migrateUp(pool, migrations)
-    expect(await migrateDown(pool, migrations, 2)).deep.equals([
-      '155leaguePoolIdentitiesLeague',
-      '154leagueAssessmentStates'
-    ])
+    const names = migrations.map(m => m.name)
+    const after154 = names.slice(names.indexOf('154leagueAssessmentStates'))
+    expect(await migrateDown(pool, migrations, after154.length)).deep.equals(
+      [...after154].reverse()
+    )
     const league = 'migration-154-league'
     await pool.query(
       "insert into leagues (id, name) values ($1, 'Migration League')",
@@ -465,10 +476,7 @@ describe('migrations', function () {
     }
     await insert('migration-154-completed', 'completed')
     await insert('migration-154-setup', 'setup')
-    expect((await migrateUp(pool, migrations)).applied).deep.equals([
-      '154leagueAssessmentStates',
-      '155leaguePoolIdentitiesLeague'
-    ])
+    expect((await migrateUp(pool, migrations)).applied).deep.equals(after154)
     const { rows } = await pool.query<{ id: string; state: string }>(
       'select id, state from league_assessments where league_id = $1 order by id',
       [league]
@@ -497,8 +505,8 @@ describe('migrations', function () {
       'users',
       'teams',
       'leagues',
-      'seasons',
-      'season_teams',
+      'divisions',
+      'division_teams',
       'memberships',
       'games',
       'videos',
@@ -873,7 +881,9 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '152leaguePlayerRegistrations',
           '153draftPickOrder',
           '154leagueAssessmentStates',
-          '155leaguePoolIdentitiesLeague'
+          '155leaguePoolIdentitiesLeague',
+          '156seasonsToDivisions',
+          '157thinSeasons'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

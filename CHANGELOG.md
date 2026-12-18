@@ -166,6 +166,8 @@
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
+- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
+- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 
 ## 1.6.2 (2026-12-18)
 

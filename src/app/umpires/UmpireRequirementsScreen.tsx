@@ -8,8 +8,8 @@ import Animated, {
 
 import type { TeamStationClient } from '../../common/api'
 import type {
+  UmpireDivision,
   UmpireLevel,
-  UmpireSeason,
   UmpireType,
   UmpireTypeCount
 } from '../../common/umpires'
@@ -45,26 +45,26 @@ import {
 const GRIP_WIDTH = 36
 
 /**
- * `list` with the season at `from` put at insertion point `to`, counted in
+ * `list` with the division at `from` put at insertion point `to`, counted in
  * the list as it stands (0 before the first, `length` after the last).
  */
-export function moveSeason<T>(list: T[], from: number, to: number): T[] {
+export function moveDivision<T>(list: T[], from: number, to: number): T[] {
   if (from < 0 || from >= list.length) return list
   const next = list.slice()
-  const [season] = next.splice(from, 1)
+  const [division] = next.splice(from, 1)
   const at = Math.max(0, Math.min(next.length, to > from ? to - 1 : to))
-  next.splice(at, 0, season)
+  next.splice(at, 0, division)
   return next
 }
 
 /**
- * A season row in reorder mode, its drag handle left of its icon. The grip
+ * A division row in reorder mode, its drag handle left of its icon. The grip
  * slides in from the left and fades in as reorder mode starts, and the row
  * slides right to make room for it; both slide back out as it ends. Under
  * Reduce Motion the grip only fades. The grip's slot keeps its width: only
- * transforms move, so no frame lays the season rows out again.
+ * transforms move, so no frame lays the division rows out again.
  */
-function SeasonGripRow({
+function DivisionGripRow({
   label,
   color,
   shown,
@@ -136,10 +136,10 @@ function SeasonGripRow({
 }
 
 /**
- * The page's `Screen`, which holds still while a season is held. Only this
+ * The page's `Screen`, which holds still while a division is held. Only this
  * re-renders at a lift and a drop; the page's content is passed down as is.
  */
-function SeasonPage({
+function DivisionPage({
   page,
   children
 }: {
@@ -163,13 +163,13 @@ function SeasonPage({
 export function UmpireRequirementsScreen({
   client,
   league,
-  seasonIds,
+  divisionIds,
   onNext,
   onApplied
 }: {
   client: TeamStationClient
   league: string
-  seasonIds?: string[]
+  divisionIds?: string[]
   onNext: (ids: string[]) => void
   onApplied: () => void
 }): React.ReactElement {
@@ -177,12 +177,12 @@ export function UmpireRequirementsScreen({
   const theme = useTheme()
   const motion = useStateMotion()
   const reduced = motion.reducedMotion
-  // The page, which scrolls the season list with it.
+  // The page, which scrolls the division list with it.
   const page = useRosterPageScroll('umpire-requirements-page')
   const { error, busy, run, live } = useUmpireWork(league)
-  const [seasons, setSeasons] = useState<UmpireSeason[]>([])
-  // Reorder mode's working copy of the season order, or none outside it.
-  const [order, setOrder] = useState<UmpireSeason[]>()
+  const [divisions, setDivisions] = useState<UmpireDivision[]>([])
+  // Reorder mode's working copy of the division order, or none outside it.
+  const [order, setOrder] = useState<UmpireDivision[]>()
   const [levels, setLevels] = useState<UmpireLevel[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [levelId, setLevelId] = useState('')
@@ -202,11 +202,11 @@ export function UmpireRequirementsScreen({
   }
   const countTitle = (id: string, kind: 'required' | 'optional'): string =>
     `${kind === 'required' ? 'Required' : 'Optional'} ${types.find(t => t.id === id)?.name ?? ''}`
-  const firstSeasonId = seasonIds?.[0]
-  // The edit, pushed over the list, is applied to its seasons.
+  const firstDivisionId = divisionIds?.[0]
+  // The edit, pushed over the list, is applied to its divisions.
   const reveals = useSceneReveals()
   useEffect(() => {
-    // The seasons ticked went to the edit: not the next one's.
+    // The divisions ticked went to the edit: not the next one's.
     if (reveals > 0) setSelected([])
     run(async () => {
       const [ss, ls, ts] = await Promise.all([
@@ -215,12 +215,12 @@ export function UmpireRequirementsScreen({
         client.umpireTypes(league)
       ])
       if (live()) {
-        setSeasons(ss)
+        setDivisions(ss)
         // A list read again leaves reorder mode with the order read.
         setOrder(undefined)
         setLevels(ls)
         setTypes(ts)
-        const existing = ss.find(s => s.id === firstSeasonId)?.requirement
+        const existing = ss.find(s => s.id === firstDivisionId)?.requirement
         setLevelId(existing?.levelId ?? ls[0]?.id ?? '')
         setCounts(
           ts.map(
@@ -234,35 +234,39 @@ export function UmpireRequirementsScreen({
         )
       }
     })
-  }, [client, league, live, run, firstSeasonId, reveals])
-  const editing = seasonIds != null
+  }, [client, league, live, run, firstDivisionId, reveals])
+  const editing = divisionIds != null
   const reordering = order != null
   // The rows are drawn for dragging once the checkboxes have faded out, and
   // drawn plain again once the grips have slid away (`ui-state-animation`).
   const dragRows = useLagged(reordering)
-  const sortable = !editing && seasons.length >= 2
-  const shownSeasons =
-    order ?? seasons.filter(season => !editing || seasonIds.includes(season.id))
-  const seasonRow = (season: UmpireSeason, index: number): React.ReactNode => {
+  const sortable = !editing && divisions.length >= 2
+  const shownDivisions =
+    order ??
+    divisions.filter(division => !editing || divisionIds.includes(division.id))
+  const divisionRow = (
+    division: UmpireDivision,
+    index: number
+  ): React.ReactNode => {
     const row = (
       <ListRow
-        title={season.name}
+        title={division.name}
         group={{
-          kind: 'season',
-          id: season.id,
-          leagueId: season.leagueId,
-          name: season.name,
-          uri: season.logoUrl,
-          leagueUri: season.leaguePictureUrl
+          kind: 'division',
+          id: division.id,
+          leagueId: division.leagueId,
+          name: division.name,
+          uri: division.logoUrl,
+          leagueUri: division.leaguePictureUrl
         }}
         detailContent={
-          <View style={s.row} testID={`season-requirements-${season.id}`}>
-            {season.requirement == null ? (
+          <View style={s.row} testID={`division-requirements-${division.id}`}>
+            {division.requirement == null ? (
               <Text style={s.hint}>No requirements</Text>
             ) : (
               <>
-                <Badge wrap label={season.requirement.levelName} />
-                {season.requirement.types.map(c => (
+                <Badge wrap label={division.requirement.levelName} />
+                {division.requirement.types.map(c => (
                   <Badge
                     key={c.typeId}
                     wrap
@@ -278,13 +282,13 @@ export function UmpireRequirementsScreen({
             <Animated.View entering={motion.entering} exiting={motion.exiting}>
               <Checkbox
                 hideLabel
-                label={`Select ${season.name}`}
-                checked={selected.includes(season.id)}
+                label={`Select ${division.name}`}
+                checked={selected.includes(division.id)}
                 onPress={() => {
                   setSelected(ids =>
-                    ids.includes(season.id)
-                      ? ids.filter(id => id !== season.id)
-                      : [...ids, season.id]
+                    ids.includes(division.id)
+                      ? ids.filter(id => id !== division.id)
+                      : [...ids, division.id]
                   )
                 }}
               />
@@ -293,29 +297,32 @@ export function UmpireRequirementsScreen({
         }
       />
     )
-    if (!dragRows) return <View key={season.id}>{row}</View>
+    if (!dragRows) return <View key={division.id}>{row}</View>
     return (
       <RosterDrag
-        key={season.id}
+        key={division.id}
         playerId={index + 1}
-        targetId={`season-${index}`}
-        label={sprintf(lstrings.umpire_season_priority_move_named, season.name)}
-        roleDescription={lstrings.umpire_season_priority_row}
-        insertionLabel={lstrings.umpire_season_priority_insertion}
+        targetId={`division-${index}`}
+        label={sprintf(
+          lstrings.umpire_division_priority_move_named,
+          division.name
+        )}
+        roleDescription={lstrings.umpire_division_priority_row}
+        insertionLabel={lstrings.umpire_division_priority_insertion}
         insertion="row"
         immediateMouseDrag
         onDropPlayer={(id, edge) => {
           setOrder(held =>
             held == null
               ? held
-              : moveSeason(held, id - 1, index + (edge === 'after' ? 1 : 0))
+              : moveDivision(held, id - 1, index + (edge === 'after' ? 1 : 0))
           )
         }}
         onReorder={delta => {
           setOrder(held =>
             held == null
               ? held
-              : moveSeason(
+              : moveDivision(
                   held,
                   index,
                   delta > 0 ? index + delta + 1 : index + delta
@@ -323,33 +330,33 @@ export function UmpireRequirementsScreen({
           )
         }}
       >
-        <SeasonGripRow
-          testID={`season-priority-row-${season.id}`}
+        <DivisionGripRow
+          testID={`division-priority-row-${division.id}`}
           background={theme.cardBackgroundColor}
           label={sprintf(
-            lstrings.umpire_season_priority_drag_named,
-            season.name
+            lstrings.umpire_division_priority_drag_named,
+            division.name
           )}
           color={theme.secondaryTextColor}
           shown={reordering}
           reduced={reduced}
         >
           {row}
-        </SeasonGripRow>
+        </DivisionGripRow>
       </RosterDrag>
     )
   }
   const list = (
-    <ListCard testID="season-priority-list">
-      {shownSeasons.map(seasonRow)}
+    <ListCard testID="division-priority-list">
+      {shownDivisions.map(divisionRow)}
     </ListCard>
   )
   return (
-    <SeasonPage page={page}>
+    <DivisionPage page={page}>
       <View style={s.listPage}>
         <UmpireHeading>
           {editing
-            ? 'Set umpire requirements for the seasons below.'
+            ? 'Set umpire requirements for the divisions below.'
             : 'Set Umpire Requirements'}
         </UmpireHeading>
         {!editing && (
@@ -361,7 +368,7 @@ export function UmpireRequirementsScreen({
             }}
           >
             <Text style={[s.text, { flex: 1 }]}>
-              Select seasons to apply umpire needs.
+              Select divisions to apply umpire needs.
             </Text>
             {sortable && (
               <Button
@@ -369,19 +376,19 @@ export function UmpireRequirementsScreen({
                 compact
                 label={
                   reordering
-                    ? lstrings.umpire_season_priority_cancel
-                    : lstrings.umpire_season_priority_sort
+                    ? lstrings.umpire_division_priority_cancel
+                    : lstrings.umpire_division_priority_sort
                 }
                 accessibilityLabel={
                   reordering
-                    ? lstrings.umpire_season_priority_cancel_named
-                    : lstrings.umpire_season_priority_sort_named
+                    ? lstrings.umpire_division_priority_cancel_named
+                    : lstrings.umpire_division_priority_sort_named
                 }
                 textColor={reordering ? theme.dangerColor : '#1565C0'}
                 disabled={busy}
-                testID="season-priority-sort"
+                testID="division-priority-sort"
                 onPress={() => {
-                  setOrder(reordering ? undefined : seasons)
+                  setOrder(reordering ? undefined : divisions)
                 }}
               />
             )}
@@ -424,17 +431,17 @@ export function UmpireRequirementsScreen({
               <Text style={s.hint}>Create an umpire level and type first.</Text>
             )}
             <TextWidthButton
-              label="Apply umpire requirements to the below seasons"
+              label="Apply umpire requirements to the below divisions"
               disabled={
                 busy ||
                 levelId === '' ||
                 types.length === 0 ||
-                seasonIds.length === 0
+                divisionIds.length === 0
               }
               onPress={() => {
                 run(async () => {
                   await client.setUmpireRequirements(league, {
-                    seasonIds,
+                    divisionIds,
                     levelId,
                     types: counts
                   })
@@ -456,20 +463,20 @@ export function UmpireRequirementsScreen({
             style={{ alignSelf: 'flex-start' }}
           >
             <Button
-              label={lstrings.umpire_season_priority_save}
-              accessibilityLabel={lstrings.umpire_season_priority_save_named}
+              label={lstrings.umpire_division_priority_save}
+              accessibilityLabel={lstrings.umpire_division_priority_save_named}
               disabled={busy}
-              testID="season-priority-save"
+              testID="division-priority-save"
               style={{ alignSelf: 'flex-start' }}
               onPress={() => {
-                const ids = order.map(season => season.id)
+                const ids = order.map(division => division.id)
                 run(async () => {
-                  const saved = await client.setUmpireSeasonPriority(
+                  const saved = await client.setUmpireDivisionPriority(
                     league,
                     ids
                   )
                   if (live()) {
-                    setSeasons(saved)
+                    setDivisions(saved)
                     setOrder(undefined)
                   }
                 })
@@ -543,6 +550,6 @@ export function UmpireRequirementsScreen({
         )}
         <UmpireError error={error} />
       </View>
-    </SeasonPage>
+    </DivisionPage>
   )
 }

@@ -315,7 +315,7 @@ export async function pageJson(web: Web, path: string): Promise<any> {
  */
 export async function expectPublicLocality(
   ctx: HarnessContext,
-  kind: 'league' | 'season' | 'team',
+  kind: 'league' | 'division' | 'team',
   expected: PublicExpectation
 ): Promise<void> {
   const answer = await fetch(

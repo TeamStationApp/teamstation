@@ -9,7 +9,7 @@ import { buildDevicePractices } from './device'
 import { buildDevicePractices as buildOnWeb } from './device.web'
 
 const input: PracticeInput = {
-  seasons: [],
+  divisions: [],
   fields: [],
   fieldBusy: [],
   teamBusy: [],

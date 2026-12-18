@@ -33,7 +33,7 @@ const summary = {
   id: asString,
   name: asString,
   leagueId: asString,
-  seasonId: asString,
+  divisionId: asString,
   state,
   version: asNumber,
   // A server from before pick orders ran every draft round robin.
@@ -67,8 +67,8 @@ const board: Cleaner<DraftBoard> = asObject({
   canAdmin: asBoolean,
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
   mappingWarnings: asOptional(asArray(asString), () => []),
-  seasonName: asString,
-  seasonYear: asOptional(asNumber),
+  divisionName: asString,
+  divisionYear: asOptional(asNumber),
   leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff)),
   nextTeamId: nullableText,
   teams: asArray(
@@ -260,14 +260,14 @@ interface LeagueDraftClient {
     leagueId: string,
     id: string,
     name: string,
-    seasonId: string,
+    divisionId: string,
     pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
-  /** The season's teams a draft may add, as Search draws them. */
+  /** The division's teams a draft may add, as Search draws them. */
   teams: (
     leagueId: string,
-    seasonId: string,
+    divisionId: string,
     query: URLSearchParams
   ) => Promise<DraftTeamPage>
   /**
@@ -324,21 +324,21 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
         root(leagueId) + stateQuery(filter.state),
         asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
       ),
-    create: async (leagueId, id, name, seasonId, pickOrder) =>
+    create: async (leagueId, id, name, divisionId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,
         name,
-        seasonId,
+        divisionId,
         ...(pickOrder != null && { pickOrder })
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
-    teams: async (leagueId, seasonId, query) => {
+    teams: async (leagueId, divisionId, query) => {
       // By its string: React Native's URLSearchParams copies another
       // instance's own fields, which adds a stray key the server refuses.
       const q = new URLSearchParams(query.toString())
       q.set('draftLeague', leagueId)
-      q.set('season', seasonId)
+      q.set('division', divisionId)
       return await request('GET', '/teams?' + q.toString(), teamPage)
     },
     choices: async (leagueId, draftId, kind) =>

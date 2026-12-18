@@ -25,7 +25,7 @@ import {
  * The replay fixture's game, finished and in progress, as the replay seed
  * stores it (`src/server/dev/replaySeed.ts`), but under ids of its own so a
  * world never meets another on a shared stack: the Harbor Hawks visit the
- * Valley Pines in a season of their own, each side's players rostered with
+ * Valley Pines in a division of their own, each side's players rostered with
  * the seed's jerseys. `team` is a member of the Pines, and `scorer` keeps
  * their score.
  *
@@ -38,7 +38,7 @@ export async function runReplayGames(
   const world = 'replay-games'
   const { db, nonce } = context
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const away = makeId('team')
   const home = makeId('team')
   await db
@@ -46,11 +46,11 @@ export async function runReplayGames(
     .values({ id: league, name: `Replay League ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
-      name: 'Replay Season',
+      name: 'Replay Division',
       year: 2026,
       starts_on: '2026-01-01',
       ends_on: '2026-12-31'
@@ -62,8 +62,8 @@ export async function runReplayGames(
   ]) {
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
   }
   const gumboIds = new Map<Player, number>()
@@ -132,7 +132,7 @@ export async function runReplayGames(
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(),
         venue: 'Replay Field',
         status: 'scheduled'
@@ -175,7 +175,7 @@ export async function runReplayGames(
     accounts: { team, scorer },
     ids: {
       league,
-      season,
+      division,
       awayTeam: away,
       homeTeam: home,
       finalGame: games.final,

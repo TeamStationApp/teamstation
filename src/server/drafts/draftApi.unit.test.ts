@@ -42,7 +42,7 @@ const one = collection + '/spring'
 const draft = {
   id: 'spring',
   name: 'Spring',
-  season_id: 'season',
+  division_id: 'division',
   league_id: 'league',
   state: 'setup',
   version: 1,
@@ -222,8 +222,8 @@ describe('league draft API decisions at the database boundary', () => {
           user_id: 'player'
         }))
       if (statement.includes('from "draft_picks"')) return picked ? [pick] : []
-      if (statement.includes('from "seasons"'))
-        return eligibility ? [{ id: 'season', name: 'Spring 2026' }] : []
+      if (statement.includes('from "divisions"'))
+        return eligibility ? [{ id: 'division', name: 'Spring 2026' }] : []
       if (statement.includes('from "teams"'))
         return eligibility ? [{ id: 'team' }] : []
       if (statement.includes('from "assessment_players"'))
@@ -293,14 +293,14 @@ describe('league draft API decisions at the database boundary', () => {
         if (statement.includes('"follows"')) return []
         if (statement.includes('"leagues"'))
           return [{ id: 'league', name: 'Demo League' }]
-        if (statement.includes('season_team_parents'))
+        if (statement.includes('division_team_parents'))
           return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
         throw Error('Unexpected SQL: ' + statement)
       },
       async db => {
         const page = await draftTeamSearch(db, admin, space, {
           draftLeague: 'league',
-          season: 'season'
+          division: 'division'
         })
         expect(page.nextCursor).eq('merged')
         const [comets, merged] = page.items
@@ -357,7 +357,7 @@ describe('league draft API decisions at the database boundary', () => {
       statements.push(statement)
       if (statement.includes('from "league_drafts"')) {
         expect(statement).not.includes('for share')
-        return existing ? [{ id: 'spring', season_id: 'season' }] : []
+        return existing ? [{ id: 'spring', division_id: 'division' }] : []
       }
       if (statement.includes('with recursive closed'))
         return [{ id: 'manager' }, { id: 'old-manager' }]
@@ -387,7 +387,7 @@ describe('league draft API decisions at the database boundary', () => {
       if (statement.includes('"follows"')) return []
       if (statement.includes('"leagues"'))
         return [{ id: 'league', name: 'Demo League' }]
-      if (statement.includes('season_team_parents'))
+      if (statement.includes('division_team_parents'))
         return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
       throw Error('Unexpected SQL: ' + statement)
     }
@@ -566,7 +566,7 @@ describe('league draft API decisions at the database boundary', () => {
       }
     ])
   })
-  it('creates and retries an independent season draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
+  it('creates and retries an independent division draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
     await fixture(async db => {
       const create = async (
         params: Record<string, unknown>
@@ -576,7 +576,7 @@ describe('league draft API decisions at the database boundary', () => {
         params: Record<string, unknown> = {}
       ): Promise<unknown> =>
         await request(db, 'PATCH', one, { version: 1, action, ...params })
-      const data = { id: 'spring', name: 'Spring', seasonId: 'season' }
+      const data = { id: 'spring', name: 'Spring', divisionId: 'division' }
       await assert.rejects(create({ ...data, name: '' }), error('badRequest'))
       existing = false
       expect(await create(data)).deep.eq({ id: 'spring' })

@@ -153,7 +153,7 @@ const FIRST_AREAS: readonly ApiKeyArea[] = [
   'gameEvents',
   'schedule',
   'league',
-  'season',
+  'division',
   'team',
   'umpire'
 ]

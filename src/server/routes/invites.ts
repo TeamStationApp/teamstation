@@ -51,7 +51,7 @@ import { withAsync } from '../middleware/withErrors'
  * which of the ones they tried exist is the first half of guessing one.
  */
 
-const asScopeType = asLiteral('league', 'season', 'team')
+const asScopeType = asLiteral('league', 'division', 'team')
 
 const asNewInvite = asObject({
   scopeType: asScopeType,
@@ -116,7 +116,7 @@ export function inviteRoutes(
   }
 
   /**
-   * The invites for one league, season or team.
+   * The invites for one league, division or team.
    *
    * `canInvite` rides along so the panel knows whether to draw itself for
    * somebody who can see the page but not administer it.
@@ -134,7 +134,7 @@ export function inviteRoutes(
 
       const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
       if (!mayInviteTo(scopes, scopeType, scopeId)) {
-        // Not 404: the caller is asking about a team or season they are
+        // Not 404: the caller is asking about a team or division they are
         // already looking at, and "you may not make invites here" is the
         // honest answer to draw a screen from.
         res.json({ canInvite: false, invites: [] })

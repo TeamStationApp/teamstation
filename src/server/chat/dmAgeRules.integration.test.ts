@@ -14,7 +14,7 @@ import { DmFacts } from './dms'
 /**
  * The DM rules by age (#351), through `POST /chat/dms` on the chat seed:
  * every rule protects people aged 13 to 17, whether or not they play, and
- * nobody else. P (15) and E (16) play for Hawks and Eagles in one season;
+ * nobody else. P (15) and E (16) play for Hawks and Eagles in one division;
  * M (14) plays nowhere; L, the league admin, is an adult who plays on Hawks.
  */
 describe('DM rules by age (#351)', function () {
@@ -135,14 +135,14 @@ describe('DM rules by age (#351)', function () {
     await refusedAs('P', ['Hk'], 'notCandidate')
   })
 
-  it('takes a minor on another team of the same season, never one of another season', async function () {
+  it('takes a minor on another team of the same division, never one of another division', async function () {
     await allowed('E', ['P'])
-    const season = makeId('season')
+    const division = makeId('division')
     const team = makeId('team')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: season,
+        id: division,
         name: 'Fall 2027',
         year: 2027,
         starts_on: '2027-09-01',
@@ -155,15 +155,15 @@ describe('DM rules by age (#351)', function () {
       .values({ id: team, name: 'Ravens', kind: 'full' })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: team })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: team })
       .execute()
     await player('Raven', team, born(15))
     await refusedAs('Raven', ['P'], 'notCandidate')
     await refusedAs('P', ['Raven'], 'notCandidate')
   })
 
-  it('takes an adult season-mate no more than 4 years older, not one older, nor an adult with no birth month', async function () {
+  it('takes an adult division-mate no more than 4 years older, not one older, nor an adult with no birth month', async function () {
     await player('Near', fixture.seed.teams.eagles, born(18))
     await player('Far', fixture.seed.teams.eagles, born(20))
     await allowed('Near', ['P'])
@@ -284,7 +284,7 @@ describe('DM rules by age (#351)', function () {
       await refusedAs('Far', ['P'], 'notCandidate')
     })
 
-    it('offers relatives and adult staff as included adults, not season or league staff', async function () {
+    it('offers relatives and adult staff as included adults, not division or league staff', async function () {
       const answer = await fixture.call(
         'Hc',
         'GET',

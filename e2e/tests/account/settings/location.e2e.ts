@@ -140,7 +140,7 @@ async function createWithCity(
   await tap(web, 'Use initials')
   if (kind === 'team') {
     await tap(web, 'Continue')
-    await contains(web, 'Add Team to Season or League')
+    await contains(web, 'Add Team to Division or League')
   }
   await tap(web, `Create ${noun}`)
   await web.web.waitFor(() => !location.pathname.startsWith('/create/'), {

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { NEWER_CHAT_KINDS } from '../../src/common/chatKinds'
 import { HttpError } from '../../src/common/errors'
 import { GAME_SOCKET_PROTOCOL } from '../../src/common/gameSocket'
 import { SCORING_FEATURES } from '../../src/common/scoring/teamRecord'
@@ -229,6 +230,7 @@ describe('eventWeb', function () {
         authorization: 'Bearer tok',
         'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
         'x-teamstation-scoring': SCORING_FEATURES,
+        'x-teamstation-chat-kinds': NEWER_CHAT_KINDS.join(','),
         'content-type': 'application/json'
       },
       body: '{"b":2}'
@@ -241,7 +243,8 @@ describe('eventWeb', function () {
       headers: {
         authorization: 'Bearer tok',
         'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
-        'x-teamstation-scoring': SCORING_FEATURES
+        'x-teamstation-scoring': SCORING_FEATURES,
+        'x-teamstation-chat-kinds': NEWER_CHAT_KINDS.join(',')
       }
     })
     expect(

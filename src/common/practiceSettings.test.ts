@@ -17,7 +17,7 @@ const block = {
   weekendPractices: 1
 }
 
-describe('a season’s practice settings', () => {
+describe('a division’s practice settings', () => {
   it('limits the total active days without counting gaps between blocks', () => {
     const first = { ...block, until: addDays(block.from, 729) }
     const last = { ...block, from: '2031-02-01', until: '2031-02-01' }
@@ -62,7 +62,7 @@ describe('a season’s practice settings', () => {
         'Choose from 0 to 4 other teams to share a practice'
       )
   })
-  it('keeps independent preseason and postseason blocks in chronological order with inclusive end dates', () => {
+  it('keeps independent predivision and postdivision blocks in chronological order with inclusive end dates', () => {
     const early = { ...block, from: '2026-10-01', until: '2026-12-31' }
     const next = {
       ...block,
@@ -123,7 +123,7 @@ describe('a season’s practice settings', () => {
         asPracticeSettings({ blocks: [{ ...block, ...badBlock }] })
       ).throws(TypeError)
   })
-  it('cleans and limits the season’s blackouts, each list empty when its key is missing', () => {
+  it('cleans and limits the division’s blackouts, each list empty when its key is missing', () => {
     const span = { date: '2027-02-13', start: '09:00', end: '10:30' }
     const later = { ...span, start: '17:00', end: '24:00' }
     expect(

@@ -40,7 +40,7 @@ describe('actual app membership sign-in return', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
     api.follows = async () => []
     api.ownGroups = async () => []
     api.teamGamesPage = async (_id, query) => pageOfGames([], query)
@@ -55,7 +55,7 @@ describe('actual app membership sign-in return', () => {
         group: { ...ref, name: 'Demo Owls', imageUrl: null, locality: null },
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],

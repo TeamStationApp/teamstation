@@ -50,8 +50,8 @@ function Page(props: Props): React.ReactElement {
         <Header />
         <SceneTopProvider value={props.top ?? true}>
           <StickySectionLayout
-            hero={<Text>Season identity</Text>}
-            sections={<Text>Season sections</Text>}
+            hero={<Text>Division identity</Text>}
+            sections={<Text>Division sections</Text>}
             onScroll={() => {
               scrolled++
               seenByCaller.push(
@@ -62,7 +62,7 @@ function Page(props: Props): React.ReactElement {
             }}
             scrollRef={props.scrollRef}
           >
-            <Text>Season games</Text>
+            <Text>Division games</Text>
           </StickySectionLayout>
         </SceneTopProvider>
       </HeaderSlotProvider>
@@ -105,7 +105,7 @@ function layOut(): void {
   page.getBoundingClientRect = () => box(0, 852)
   const marker = byId('sticky-section-marker')
   marker.getBoundingClientRect = () => box(NATURAL - scrollTop, 0)
-  Object.defineProperty(byId('sticky-season-sections'), 'offsetHeight', {
+  Object.defineProperty(byId('sticky-division-sections'), 'offsetHeight', {
     configurable: true,
     get: () => SECTION
   })
@@ -198,7 +198,7 @@ describe('the sticky section layout in a browser', function () {
     const marker = byId('sticky-section-marker')
     expect(marker.style.marginBottom).equals(`${-GAP}px`)
     // In the column, just before the section.
-    expect(marker.nextElementSibling).equals(byId('sticky-season-sections'))
+    expect(marker.nextElementSibling).equals(byId('sticky-division-sections'))
   })
 
   it('gives a caller’s object and function refs the scroller, and still calls its onScroll', async function () {
@@ -282,7 +282,7 @@ describe('the sticky section layout in a browser', function () {
 
   it('is transparent with the glass and its line while it carries it, opaque without', async function () {
     await render()
-    const section = byId('sticky-season-sections')
+    const section = byId('sticky-division-sections')
     const glass = byId('sticky-section-glass')
     const backdrop = byId('sticky-section-backdrop')
     // The section is clear; its page is a layer behind its content.
@@ -375,7 +375,7 @@ describe('the sticky section layout in a browser', function () {
       const watching = observers.find(o => o.observed.length > 0)!
       // The section and its column, which grows with anything above it.
       expect(watching.observed).deep.equals([
-        byId('sticky-season-sections'),
+        byId('sticky-division-sections'),
         byId('sticky-section-marker').parentElement
       ])
       // The hero grows by 150 under a pinned section: it is 150 from the

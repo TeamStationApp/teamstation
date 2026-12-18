@@ -1619,15 +1619,15 @@ describe('the board timeline', function () {
         expect(first).equals('admitted')
       })
 
-      it('admits and keeps a viewer who sees the game only through its season, until he leaves the season', async function () {
+      it('admits and keeps a viewer who sees the game only through its division, until he leaves the division', async function () {
         const checks = counting()
         const worker = await startWorker({ checkMs: 100, store: checks.wrap })
-        const seasonId = `sea_timeline_${process.pid}_${Date.now()}`
+        const divisionId = `sea_timeline_${process.pid}_${Date.now()}`
         await db
-          .insertInto('seasons')
+          .insertInto('divisions')
           .values({
-            id: seasonId,
-            name: 'Timeline Season',
+            id: divisionId,
+            name: 'Timeline Division',
             year: 2026,
             starts_on: '2026-03-01',
             ends_on: '2026-05-31'
@@ -1636,20 +1636,20 @@ describe('the board timeline', function () {
         const gameId = await newGame()
         await db
           .updateTable('games')
-          .set({ season_id: seasonId })
+          .set({ division_id: divisionId })
           .where('id', '=', gameId)
           .execute()
-        const member = await addPerson(db, 'seasonMember')
+        const member = await addPerson(db, 'divisionMember')
         const membershipId = `member_timeline_${process.pid}_${Date.now()}`
         await db
-          .insertInto('season_members')
+          .insertInto('division_members')
           .values({
             id: membershipId,
             user_id: member.userId,
-            season_id: seasonId
+            division_id: divisionId
           })
           .execute()
-        // On neither team and not in the season: refused.
+        // On neither team and not in the division: refused.
         expect(
           await connect(`${worker.ws}/${gameId}/socket?timeline=1`, stranger)
             .closed
@@ -1660,7 +1660,7 @@ describe('the board timeline', function () {
         )
         // Admitted, or closed with the code and what the hub logged.
         const first = await Promise.race([
-          until('the season member admitted', () =>
+          until('the division member admitted', () =>
             worker.admitted.includes(`${gameId} viewer timeline`)
           ).then(
             () => 'admitted',
@@ -1673,7 +1673,7 @@ describe('the board timeline', function () {
         await until('two more checks', () => checks.asked(gameId) >= asked + 3)
         expect(viewer.socket.readyState).equals(WebSocket.OPEN)
         await db
-          .deleteFrom('season_members')
+          .deleteFrom('division_members')
           .where('id', '=', membershipId)
           .execute()
         expect(await viewer.closed).equals(4403)

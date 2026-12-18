@@ -40,7 +40,7 @@ function fixture(fields: Partial<GameDetail> = {}): {
       awayTeamId: 'away',
       homeTeamName: 'Valley Pines',
       awayTeamName: 'Harbor Hawks',
-      seasonId: null,
+      divisionId: null,
       startAt: '2027-04-10T18:00:00Z',
       endAt: '2027-04-10T20:00:00Z',
       venue: null,

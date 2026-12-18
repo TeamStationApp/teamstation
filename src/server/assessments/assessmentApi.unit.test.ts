@@ -931,7 +931,7 @@ describe('assessment API decisions with independent database replies', () => {
     mock.method(rights, 'canAdminister', async () => false)
     const none = {
       leagueIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set()
     }
     mock.method(scopes, 'roleScopes', async () => ({

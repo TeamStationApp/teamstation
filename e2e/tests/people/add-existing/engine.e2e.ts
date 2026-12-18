@@ -68,9 +68,9 @@ export default searchSpec({
       })
       await m.tapOn({ text: 'Add Player', timeout: 15000 })
       await m.assertVisible({ css: byLabel(SEARCH_PLAYERS), timeout: 15000 })
-      // A player of the same season.
+      // A player of the same division.
       await search('Corbin')
-      await ctx.checkpoint('same-season-found', {
+      await ctx.checkpoint('same-division-found', {
         expect: [{ text: 'Choose Corbin.*' }],
         readBack: async () => {
           // At the top in a browser, as Search's (search/one-field).
@@ -110,7 +110,7 @@ export default searchSpec({
           }>
           expect(
             roster.some(
-              entry => entry.userId === world.accounts.seasonPlayer.userId
+              entry => entry.userId === world.accounts.divisionPlayer.userId
             ),
             'Corbin Burnes is on the roster'
           ).equals(true)

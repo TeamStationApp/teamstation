@@ -34,8 +34,8 @@ const row: PreviewRow = {
     replaceGameIds: [],
     reschedules: [],
     teams: [],
-    seasons: [
-      { id: 'practice-season', name: 'Practice season', timezone: 'UTC' }
+    divisions: [
+      { id: 'practice-division', name: 'Practice division', timezone: 'UTC' }
     ],
     fields: [],
     preparation: {}
@@ -56,7 +56,7 @@ describe('a publication’s rights', () => {
     mock.restoreAll()
   })
 
-  it('reuses authorization during publishing, marks the season changed and defers notices until send', async () => {
+  it('reuses authorization during publishing, marks the division changed and defers notices until send', async () => {
     mock.method(previews, 'previewFor', async () => row)
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
     mock.method(previews, 'currentHoldings', async () => ({
@@ -99,7 +99,7 @@ describe('a publication’s rights', () => {
         _clock: unknown,
         tallies: cancel.Tallies
       ) => {
-        cancel.tally(tallies, 'home', 'practice-season').scheduled++
+        cancel.tally(tallies, 'home', 'practice-division').scheduled++
         await twice(db, 'propose')
       }
     )
@@ -124,20 +124,20 @@ describe('a publication’s rights', () => {
     expect(proposed.mock.callCount()).equals(1)
     expect(noticed.mock.callCount()).equals(0)
     expect(changed.mock.calls[0]?.arguments.slice(1)).deep.equals([
-      ['practice-season'],
+      ['practice-division'],
       clock.now()
     ])
     // Once for the publication, not once per check: neither changes roles.
     expect(reads).deep.equals(['propose'])
   })
 
-  it('marks the rejected game’s season and records no schedule notification', async () => {
+  it('marks the rejected game’s division and records no schedule notification', async () => {
     const gameRow = {
       preview_id: 'preview',
       game_key: 'game-key',
       game_id: 'g',
       request_id: null,
-      season_id: 'first',
+      division_id: 'first',
       home_team_id: 'home',
       away_team_id: 'away',
       resolved_at: null,
@@ -179,7 +179,7 @@ describe('a publication’s rights', () => {
         ['update "schedule_preview_games"', [gameRow, waitingRow]],
         ['from "group_requests"', [waiting]],
         [
-          'insert into "season_schedule_sends"',
+          'insert into "division_schedule_sends"',
           [],
           q => {
             expect(q.parameters).to.have.deep.members([
@@ -220,7 +220,7 @@ describe('a publication’s rights', () => {
       ...row,
       input: {
         ...(row.input as object),
-        seasons: [{ id: 'season', name: 'Spring', timezone: 'UTC' }],
+        divisions: [{ id: 'division', name: 'Spring', timezone: 'UTC' }],
         reschedules: listed
       }
     }
@@ -241,9 +241,9 @@ describe('a publication’s rights', () => {
     mock.method(changes, 'markSchedulesChanged', async () => undefined)
     mock.method(propose, 'proposePlanned', async () => undefined)
     mock.method(reschedule, 'gamesToReschedule', async () => [
-      ...listed.map(ref => ({ ...ref, seasonId: 'season' })),
+      ...listed.map(ref => ({ ...ref, divisionId: 'division' })),
       // Listed since the build, so it stays listed.
-      { previewId: 'p2', gameKey: 'k4', seasonId: 'season' }
+      { previewId: 'p2', gameKey: 'k4', divisionId: 'division' }
     ])
     const resolved: unknown[][] = []
     await withQueryReplies(
@@ -278,13 +278,13 @@ describe('a publication’s rights', () => {
     await withRolesRead(db, async () => {
       expect(await fact(db, 'teams:a:name')).equals('teams:a:name read')
       expect(await fact(db, 'teams:a:name')).equals('teams:a:name read')
-      expect(await fact(db, 'seasons:s:name')).equals('seasons:s:name read')
+      expect(await fact(db, 'divisions:s:name')).equals('divisions:s:name read')
       // Another transaction reads for itself.
       await fact({}, 'teams:a:name')
     })
     expect(reads).deep.equals([
       'teams:a:name',
-      'seasons:s:name',
+      'divisions:s:name',
       'teams:a:name'
     ])
     reads.length = 0

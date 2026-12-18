@@ -16,7 +16,7 @@ afterEach(async () => {
   await act(async () => root?.unmount())
   document.body.replaceChildren()
 })
-describe('the native season layout', () => {
+describe('the native division layout', () => {
   it('places its hero before its raised section strip and clears the overlay header', async () => {
     const host = document.createElement('div')
     document.body.append(host)
@@ -28,27 +28,27 @@ describe('the native season layout', () => {
             <StickySectionLayout
               hero={
                 <View>
-                  <Text>Season identity</Text>
+                  <Text>Division identity</Text>
                 </View>
               }
-              sections={<Text>Season sections</Text>}
+              sections={<Text>Division sections</Text>}
               onScroll={() => undefined}
             >
-              <Text>Season games</Text>
+              <Text>Division games</Text>
             </StickySectionLayout>
           </HeaderSlotProvider>
         </ThemeProvider>
       )
     })
     const content = host.textContent!
-    expect(content.indexOf('Season identity')).lessThan(
-      content.indexOf('Season sections')
+    expect(content.indexOf('Division identity')).lessThan(
+      content.indexOf('Division sections')
     )
-    expect(content.indexOf('Season sections')).lessThan(
-      content.indexOf('Season games')
+    expect(content.indexOf('Division sections')).lessThan(
+      content.indexOf('Division games')
     )
     const sticky = host.querySelector<HTMLElement>(
-      '[data-testid="sticky-season-sections"]'
+      '[data-testid="sticky-division-sections"]'
     )!
     expect(getComputedStyle(sticky).zIndex).equals('3')
     expect(sticky.style.transform).contains('translateY(0px)')
@@ -59,7 +59,7 @@ describe('the native season layout', () => {
     ).equals(true)
   })
 
-  describe('the native season layout: the glass its sections carry', () => {
+  describe('the native division layout: the glass its sections carry', () => {
     const HEADER = 72
     /** The section's top in the content, the header's padding included. */
     const SECTION_TOP = 400
@@ -82,11 +82,11 @@ describe('the native season layout', () => {
               {layout && (
                 <SceneTopProvider value={top}>
                   <StickySectionLayout
-                    hero={<Text>Season identity</Text>}
-                    sections={<Text>Season sections</Text>}
+                    hero={<Text>Division identity</Text>}
+                    sections={<Text>Division sections</Text>}
                     onScroll={() => undefined}
                   >
-                    <Text>Season games</Text>
+                    <Text>Division games</Text>
                   </StickySectionLayout>
                 </SceneTopProvider>
               )}
@@ -115,7 +115,7 @@ describe('the native season layout', () => {
       })
     }
     const scroll = async (y: number): Promise<void> => {
-      const handler = props(byId('sticky-season-sections'), 'onScroll').find(
+      const handler = props(byId('sticky-division-sections'), 'onScroll').find(
         h =>
           (h as { workletEventHandler?: unknown }).workletEventHandler != null
       ) as { workletEventHandler: { worklet: (event: unknown) => void } }
@@ -130,9 +130,10 @@ describe('the native season layout', () => {
       await frames()
     }
     const layOut = async (y: number, height: number): Promise<void> => {
-      const onLayout = props(byId('sticky-season-sections'), 'onLayout')[0] as (
-        event: unknown
-      ) => void
+      const onLayout = props(
+        byId('sticky-division-sections'),
+        'onLayout'
+      )[0] as (event: unknown) => void
       await act(async () => {
         onLayout({ nativeEvent: { layout: { x: 0, y, width: 390, height } } })
       })
@@ -190,7 +191,7 @@ describe('the native season layout', () => {
     it('stays joined to the header near the end of short content', async () => {
       await mount()
       const resize = props(
-        byId('sticky-season-sections'),
+        byId('sticky-division-sections'),
         'onContentSizeChange'
       )[0] as (width: number, height: number) => void
       // Content that ends just after the section: it stops following.
@@ -198,7 +199,7 @@ describe('the native season layout', () => {
         resize(390, SECTION_TOP + SECTION + 20)
       })
       await scroll(PIN_AT + 300)
-      expect(byId('sticky-season-sections').style.transform).contains(
+      expect(byId('sticky-division-sections').style.transform).contains(
         'translateY(20px)'
       )
       expect(pane()).deep.equals({
@@ -209,7 +210,7 @@ describe('the native season layout', () => {
 
     it('reports a section-height before the pane grows, clears the section, and draws the glass and its line', async () => {
       await mount()
-      const section = byId('sticky-season-sections')
+      const section = byId('sticky-division-sections')
       const backdrop = byId('sticky-section-backdrop')
       const shown = (node: HTMLElement): string =>
         getComputedStyle(node).opacity
@@ -282,7 +283,7 @@ describe('the native season layout', () => {
     it('stays let go when a report sent before it unmounted lands after', async () => {
       await mount()
       expect(carried).equals(false)
-      const handler = props(byId('sticky-season-sections'), 'onScroll').find(
+      const handler = props(byId('sticky-division-sections'), 'onScroll').find(
         h =>
           (h as { workletEventHandler?: unknown }).workletEventHandler != null
       ) as { workletEventHandler: { worklet: (event: unknown) => void } }
