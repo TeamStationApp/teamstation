@@ -7,7 +7,7 @@ import { asSessionUser, TeamStationClient } from '../common/api'
 import { asGroupDetail } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { fieldExample } from '../test/assessmentExamples'
-import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { clickPill, confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
 import { press, settle } from '../test/gameFormDom'
 import { App } from './App'
@@ -139,6 +139,10 @@ describe('league assessment and draft navigation', () => {
   })
   it('opens a league assessment from the Divisions tab and navigates into its results', async () => {
     await open('/groups/league/league')
+    await act(async () => {
+      clickPill('Divisions')
+    })
+    await settle(250)
     await press('Player Assessments')
     await settle(250)
     await press('Saturday tryouts')
@@ -155,6 +159,10 @@ describe('league assessment and draft navigation', () => {
   })
   it('opens the independent draft list from the league', async () => {
     await open('/groups/league/league')
+    await act(async () => {
+      clickPill('Divisions')
+    })
+    await settle(250)
     await press('Draft')
     await settle(250)
     expect(window.location.pathname).eq('/groups/league/league/drafts')

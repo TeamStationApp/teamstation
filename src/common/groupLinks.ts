@@ -1,9 +1,16 @@
 import { asGroupRef, type GroupRef, isRecord } from './groupCreation'
+import { isId } from './idPrefixes'
 
 export interface ParentAction {
   operation: 'attach' | 'detach'
   child: GroupRef
   parent: GroupRef
+  /**
+   * Only on an `attach` of a division to a league: the league's season it
+   * joins. Without it the division gets a season of its own. Left out, never
+   * null, so a request stored before seasons still equals its fresh preview.
+   */
+  seasonId?: string
 }
 export interface ParentEffect {
   child: GroupRef
@@ -34,7 +41,25 @@ export function asParentActions(raw: unknown): ParentAction[] {
       (child.kind === 'division' && parent.kind !== 'league')
     )
       throw new TypeError('That parent relationship is not supported')
-    return { operation: value.operation, child, parent }
+    const action: ParentAction = { operation: value.operation, child, parent }
+    if (value.seasonId != null) {
+      if (
+        value.operation !== 'attach' ||
+        child.kind !== 'division' ||
+        parent.kind !== 'league'
+      )
+        throw new TypeError(
+          'A season applies only to a division joining a league'
+        )
+      if (
+        typeof value.seasonId !== 'string' ||
+        value.seasonId.length > 100 ||
+        !isId('season', value.seasonId)
+      )
+        throw new TypeError('Choose a season of this league')
+      action.seasonId = value.seasonId
+    }
+    return action
   })
 }
 export function groupKey(group: GroupRef): string {

@@ -45,6 +45,7 @@ export const idPrefixes = {
   schedulePreview: 'spv',
   division: 'sea',
   divisionMember: 'smb',
+  season: 'szn',
   sponsorLogo: 'slg',
   sponsorMedia: 'smd',
   sponsorReel: 'srl',

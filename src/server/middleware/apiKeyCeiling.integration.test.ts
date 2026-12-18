@@ -22,6 +22,7 @@ import { hashToken, makeToken } from '../auth/tokens'
 import { apiKeyRoutes } from '../routes/apiKeys'
 import { followRoutes } from '../routes/follows'
 import { liveRoutes } from '../routes/live'
+import { seasonRoutes } from '../routes/seasons'
 import { sponsorRoutes } from '../routes/sponsors'
 import { timeRoutes } from '../routes/time'
 
@@ -44,6 +45,7 @@ describe('the API key ceiling', function () {
     f = await guardianFixture(undefined, undefined, (app, { db, media }) => {
       app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'ceiling-test' }))
       app.use('/api/v1', timeRoutes())
+      app.use('/api/v1', seasonRoutes(db, media))
       app.use('/api/v1', followRoutes(db, media))
       app.use('/api/v1', sponsorRoutes(db, media, { uploadsDir: uploads }))
     })
