@@ -248,13 +248,26 @@ export function parseArgs(argv: string[]): {
 
 /**
  * How to launch the browser: headless, and without Chrome's sandbox when run
- * as root (a test machine), which Chrome refuses otherwise.
+ * as root (a test machine), which Chrome refuses otherwise, or when
+ * `MOTION_CHECK_NO_SANDBOX=1` asks for it (a Linux that keeps unprivileged
+ * users from the namespaces the sandbox needs).
  */
-export function launchOptions(uid: number | undefined): {
+export function launchOptions(
+  uid: number | undefined,
+  env: Record<string, string | undefined>
+): {
   headless: true
   args: string[]
 } {
-  return { headless: true, args: uid === 0 ? ['--no-sandbox'] : [] }
+  const bare = uid === 0 || env.MOTION_CHECK_NO_SANDBOX === '1'
+  return { headless: true, args: bare ? ['--no-sandbox'] : [] }
+}
+
+/** A launch failure's message, with the way past one about Chrome's sandbox. */
+export function launchError(message: string): string {
+  return /sandbox/i.test(message)
+    ? `${message} (MOTION_CHECK_NO_SANDBOX=1 runs Chrome without its sandbox)`
+    : message
 }
 
 /**
@@ -291,9 +304,13 @@ async function main(): Promise<void> {
         'could not install Chrome: npx puppeteer browsers install chrome'
       )
   }
-  const browser = (await puppeteer.launch(
-    launchOptions(process.getuid?.())
-  )) as unknown as JobBrowser
+  const browser = (await puppeteer
+    .launch(launchOptions(process.getuid?.(), process.env))
+    .catch((error: unknown) => {
+      throw new Error(
+        launchError(error instanceof Error ? error.message : String(error))
+      )
+    })) as unknown as JobBrowser
   mkdirSync(args.out, { recursive: true })
   try {
     const results = await runJob(job, browser, args.out, args.modes)
