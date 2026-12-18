@@ -176,6 +176,7 @@ describe('the installed commit gate', function () {
           `import { writeFileSync } from 'node:fs'
 writeFileSync(${JSON.stringify(join(root, 'kit-args.json'))}, JSON.stringify(process.argv.slice(2)))
 writeFileSync(${JSON.stringify(join(root, 'kit-passes.txt'))}, process.env.LOOP_KIT_GATE_PASSES ?? '')
+writeFileSync(${JSON.stringify(join(root, 'kit-git-env.json'))}, JSON.stringify(Object.keys(process.env).filter(k => ['GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE'].includes(k))))
 process.exit(${kitExit})
 `
         )
@@ -200,6 +201,12 @@ process.exit(${kitExit})
         expect(
           readFileSync(join(commit.root, 'kit-passes.txt'), 'utf8')
         ).equals(join(commit.root, 'gate-state/passed'))
+        // Git's hook-local variables are gone: kit's own git calls read its index.
+        expect(
+          JSON.parse(
+            readFileSync(join(commit.root, 'kit-git-env.json'), 'utf8')
+          )
+        ).deep.equals([])
         expect(commit.status, commit.stderr).equals(kitExit)
         expect(commit.committed).equals(kitExit === 0)
       } finally {
@@ -243,6 +250,11 @@ process.exit(${kitExit})
           passed === 'committed' ? 0 : 1
         )
         expect(commit.committed).equals(passed === 'committed')
+        if (passed === 'staged')
+          // The way out stages what the commit holds, for the gate checks the index.
+          expect(commit.stderr).includes(
+            'checks the index: stage exactly what the commit holds (git add), run the gate, then commit again without -a or paths'
+          )
       } finally {
         rmSync(commit.root, { recursive: true, force: true })
       }
