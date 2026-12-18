@@ -20,6 +20,7 @@
 - added: League administrators can use a venue or field for scheduling without claiming it: a venue with one field has a Use this venue for scheduling switch, a venue with two or more has one on each field, and a field's screen has its own.
 - added: A venue's owners' games and practices take priority on its fields: another league's builds keep off them while free time is left and book over them only when none is, each such game's Info says which league booked over which, a game outside the owners' times for a field says so, and a league's times for a field it does not own start as a copy of the owners' times.
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
+- changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down

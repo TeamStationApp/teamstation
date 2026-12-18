@@ -5,6 +5,7 @@ import type { Kysely } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
+import { API_KEY_AREAS } from '../../common/apiKeys'
 import type { WebSocketConstructor } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
 import {
@@ -24,7 +25,7 @@ import {
 } from '../../test/insertFixtureUsers'
 import { databaseUrlOf } from '../../test/screenScopeNotices'
 import { createSession, revokeSession } from '../auth/sessions'
-import { SESSION_COOKIE } from '../auth/tokens'
+import { hashToken, SESSION_COOKIE } from '../auth/tokens'
 import type { Database } from '../db/database'
 import type { IpPlace } from '../location/ipPlaces'
 import { bindUpgrades, claimUpgrade } from '../socket/bindUpgrades'
@@ -354,6 +355,43 @@ describe('search socket', function () {
       )
       expect(eagles).include({ kind: 'team', follow: 'follow' })
     }
+  })
+
+  it('answers a user API key as signed out, with organizations and no people, whatever it holds', async () => {
+    const secret = 'tsk_search_every_area_000000000000'
+    await f.h.db
+      .insertInto('user_api_keys')
+      .values({
+        id: makeId('userApiKey'),
+        user_id: fixtureUserId(101),
+        name: 'Search key',
+        token_hash: hashToken(secret),
+        secret_sealed: 'v1.unused',
+        permissions: API_KEY_AREAS.flatMap(area => [
+          `${area}:read`,
+          `${area}:write`
+        ])
+      })
+      .execute()
+    const client = await connect(bearer(secret))
+    search(client, 1, 'mookie betts')
+    expect(names(await client.next())).deep.equals([])
+    search(client, 2, 'demo eagles')
+    const groups = (await client.next()) as SearchResultsFrame
+    expect(
+      groups.results.find(result => result.name === 'Demo Eagles')
+    ).include({ kind: 'team', follow: null })
+    expect(
+      groups.results.every(
+        result => result.kind !== 'person' && result.follow == null
+      )
+    ).equals(true)
+    search(client, 3, 'mookie', { mode: 'people', forTeam: f.teamA })
+    expect(await client.next()).deep.include({
+      type: 'results',
+      seq: 3,
+      results: []
+    })
   })
 
   it('closes with 4401 at once on a bearer token that signs nobody in, and leaves the app’s client unauthorized', async () => {

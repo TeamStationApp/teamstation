@@ -39,9 +39,10 @@ import { ipPoint, type ReaderPoint, readerPoints } from './readerPlace'
  *
  * Anybody may open it: a session token (bearer header or session cookie)
  * makes the reader that person, and no token, or one that resolves to
- * nobody, makes them signed out. A browser page whose `Origin` is not one of
- * `allowedOrigins` is refused with 403 before any session is read, so
- * another site cannot search with the reader's cookie.
+ * nobody, makes them signed out. A user API key is read as signed out. A
+ * browser page whose `Origin` is not one of `allowedOrigins` is refused with
+ * 403 before any session is read, so another site cannot search with the
+ * reader's cookie.
  *
  * Each `search` frame is answered with the lexicographic `results`, one
  * search at a time: a frame that arrives while a search runs waits, and
@@ -499,7 +500,10 @@ export function attachSearchSocket(
     actor.then(
       found => {
         wss.handleUpgrade(request, socket, head, ws => {
-          if (found != null) connected(ws, found, token, ip, socket)
+          // A user API key searches as signed out: search has no key area, and a
+          // signed-in reader's search lists the people in their leagues.
+          if (found?.apiKey != null) connected(ws, null, null, ip, socket)
+          else if (found != null) connected(ws, found, token, ip, socket)
           // A bearer token that signs nobody in (expired, or revoked before
           // the socket opened) is refused: the client is told to sign in
           // again. A session cookie that signs nobody in is read as signed
