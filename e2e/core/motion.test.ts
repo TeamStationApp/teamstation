@@ -196,6 +196,98 @@ describe('analyzeMotion', () => {
     ).to.deep.equal(['snap'])
   })
 
+  it('passes a scale from and to zero at full opacity, and still flags a full-size one-frame entry', () => {
+    // Scaled about its centre (60, 110) from a 100 x 20 box.
+    const scaled = (s: number): Box => [
+      60 - 50 * s,
+      110 - 10 * s,
+      100 * s,
+      20 * s,
+      1,
+      1
+    ]
+    expect(
+      analyzeMotion(
+        samples({
+          menu: [
+            null,
+            scaled(0.1),
+            scaled(0.4),
+            scaled(0.7),
+            scaled(0.9),
+            scaled(1)
+          ]
+        })
+      )
+    ).to.deep.equal([])
+    expect(
+      analyzeMotion(
+        samples({
+          menu: [scaled(1), scaled(0.9), scaled(0.6), scaled(0.2), null]
+        })
+      )
+    ).to.deep.equal([])
+    // A container whose height grows from zero, its first frames drawn at no size.
+    const tall = (h: number): Box => [10, 100, 100, h, 1, 1]
+    expect(
+      analyzeMotion(
+        samples({
+          panel: [tall(0), tall(4), tall(4), tall(10), tall(16), tall(20)]
+        })
+      )
+    ).to.deep.equal([])
+    // Drawn at full size in one frame: still flagged, and so is a small one
+    // that never grows.
+    expect(
+      analyzeMotion(samples({ menu: [null, scaled(1), scaled(1)] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['pop-in'])
+    expect(
+      analyzeMotion(
+        samples({ dot: [null, scaled(0.1), scaled(0.1), scaled(0.1)] })
+      ).map(f => f.kind)
+    ).to.deep.equal(['pop-in'])
+  })
+
+  it('flags a tall element mounted or unmounted in one frame across the fold', () => {
+    // 1000 px tall at y 300 in an 800 px window: half of it in view, and the
+    // sampler's clip share counts the viewport, so it shows half too.
+    const reply: Box = [10, 300, 100, 1000, 1, 0.5]
+    expect(
+      analyzeMotion(samples({ reply: [null, reply, reply, null] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['pop-in', 'pop-out'])
+    // Mounted with its top in view and eased up from there: a slide, clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [
+            null,
+            [10, 700, 100, 400, 1, 0.25],
+            [10, 500, 100, 400, 1, 0.75],
+            [10, 400, 100, 400, 1, 1],
+            [10, 400, 100, 400, 1, 1]
+          ]
+        })
+      )
+    ).to.deep.equal([])
+    // And eased back down until it unmounts at the edge: clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [
+            [10, 400, 100, 400, 1, 1],
+            [10, 500, 100, 400, 1, 0.75],
+            [10, 700, 100, 400, 1, 0.25],
+            null
+          ]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
   it("flags a one-frame swap of an element's text, once", () => {
     const s: MotionSamples = {
       viewport,
