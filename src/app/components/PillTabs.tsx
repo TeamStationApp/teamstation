@@ -58,6 +58,14 @@ export interface PillTabsProps<Id extends string = string> {
    * its pills' width in a row beside something else.
    */
   style?: StyleProp<ViewStyle>
+  /**
+   * A key this strip shares with the strip it replaces in the same screen,
+   * when one layout gives way to another (an event's sections and its
+   * Videos): its pill starts where that one left it and travels to its own
+   * tab. Unique to the screen that draws both, so another screen's strip
+   * with the same tabs starts its pill in place.
+   */
+  handover?: string
 }
 
 /**

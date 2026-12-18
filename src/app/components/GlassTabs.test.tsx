@@ -2,12 +2,13 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform } from 'react-native'
+import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { ContentInsetContext } from './contentInset'
+import { heldHandovers } from './GlassTabs'
 import { GlassView } from './GlassView'
 import { type PillTab, PillTabs, type PillTabsProps } from './PillTabs'
 
@@ -136,11 +137,14 @@ function opacity(node: HTMLElement): number {
   return opacity === '' ? 1 : parseFloat(opacity)
 }
 
-function onIos(): void {
+function onIos(version = '26.0'): void {
   const was = Platform.OS
+  const wasVersion = Platform.Version
   Platform.OS = 'ios'
+  ;(Platform as { Version: unknown }).Version = version
   restore.push(() => {
     Platform.OS = was
+    ;(Platform as { Version: unknown }).Version = wasVersion
   })
 }
 
@@ -293,16 +297,19 @@ describe('the glass tab strip', function () {
     expect(placed()).deep.equals(under(xs[1], WIDTHS[1]))
   })
 
-  it('is a tablist whose selected tab alone is aria-selected, and its sizers are hidden', async function () {
+  it('is a tablist whose selected tab alone is aria-selected, and its idle face is hidden', async function () {
     await render(<Harness />)
     expect(list().getAttribute('aria-label')).equals('When')
     const selected = targets().map(n => n.getAttribute('aria-selected'))
     expect(selected).deep.equals(['true', 'false', 'false'])
     for (const target of targets()) {
       const box = target.querySelector('[data-testid="glass-tab-label"]')!
-      // The two sizers, and the idle face, whose text is the label's again.
+      // The idle face, whose text is the label's again.
       const hidden = box.querySelectorAll('[aria-hidden="true"]')
-      expect(hidden).length(3)
+      expect(hidden).length(1)
+      expect(hidden[0].getAttribute('data-testid')).equals(
+        'glass-tab-face-idle'
+      )
     }
     await act(async () => {
       tab('Upcoming').click()
@@ -317,62 +324,56 @@ describe('the glass tab strip', function () {
   it('holds each tab at the wider of its two faces, whichever is selected', async function () {
     await render(<Harness />)
     const faces = (): string[][] =>
-      targets().map(target => {
-        const box = target.querySelector('[data-testid="glass-tab-label"]')!
-        const sizers = box.querySelectorAll(
-          '[aria-hidden="true"]:not([data-testid="glass-tab-face-idle"])'
-        )
-        return [...sizers].map(sizer => {
-          const style = getComputedStyle(sizer)
-          const text = getComputedStyle(sizer.querySelector('div[dir]')!)
+      targets().map(target =>
+        (['active', 'idle'] as const).map(which => {
+          const node = face(target.getAttribute('aria-label')!, which)
+          const style = getComputedStyle(node)
+          const text = getComputedStyle(node.querySelector('div[dir]')!)
           return [
-            style.opacity,
+            style.position,
             style.height,
+            style.marginTop,
             text.fontWeight,
             text.fontSize
           ].join(' ')
         })
-      })
+      )
     const before = faces()
-    // The selected face, semibold, above; the regular one under it, folded
-    // to no height so the box takes the wider of the two.
-    expect(before[0][0]).match(/^0 \S+ 600 14px$/)
-    expect(before[0][1]).match(/^0 0px 400 14px$/)
-    // Their text is drawn from an attribute, so a tab's text is its label
-    // once; the label that shows sits over both, and does not set the width.
-    const sizers = tab('Past').querySelectorAll('[data-glass-sizer]')
-    // The two sizers', and the idle face's.
-    expect(
-      [...sizers].map(n => n.getAttribute('data-glass-sizer'))
-    ).deep.equals(['Past', 'Past', 'Past'])
-    expect(tab('Past').textContent).equals('Past')
-    const shown = tab('Past').querySelector<HTMLElement>(
-      '[data-testid="glass-tab-label"] > div:last-child'
+    // Both faces in the label box's flow, as tall as the pill: the semibold
+    // active one, and the regular idle one pulled up over it, so the box
+    // takes the wider of the two and each is drawn whole.
+    expect(before[0][0]).equals(`relative ${rem(2.25)} 0px 600 14px`)
+    expect(before[0][1]).equals(`relative ${rem(2.25)} -${rem(2.25)} 400 14px`)
+    const box = tab('Past').querySelector<HTMLElement>(
+      '[data-testid="glass-tab-label"]'
     )!
-    expect(getComputedStyle(shown).position).equals('absolute')
+    expect(getComputedStyle(box).alignItems).equals('stretch')
+    // The idle face's text is drawn from an attribute, so a tab's text is
+    // its label once.
+    const drawn = tab('Past').querySelectorAll('[data-glass-sizer]')
+    expect([...drawn].map(n => n.getAttribute('data-glass-sizer'))).deep.equals(
+      ['Past']
+    )
+    expect(tab('Past').textContent).equals('Past')
     await act(async () => {
       tab('All').click()
     })
     expect(faces()).deep.equals(before)
   })
 
-  it('gives the label that shows room past its box, so a phone’s rounding never cuts it short', async function () {
+  it('draws each label whole, never cut to an ellipsis', async function () {
     for (const props of [{}, { dense: true }, { size: 'small' as const }]) {
       await render(<Harness {...props} />)
       for (const target of targets()) {
-        const shown = target.querySelector<HTMLElement>(
-          '[data-testid="glass-tab-label"] > div:last-child'
-        )!
-        const style = getComputedStyle(shown)
-        // Centred over the box, a few points wider than it either side, and
-        // still inside the target's own side.
-        expect(style.left).equals(`-${rem(0.25)}`)
-        expect(style.right).equals(`-${rem(0.25)}`)
-        expect(style.justifyContent).equals('center')
-        const side = parseFloat(getComputedStyle(target).paddingLeft)
-        expect(side).greaterThan(tsBallpark.rem(0.25))
-        // One line, the label whole: the text a reader gets is the label.
-        expect(shown.textContent).equals(target.getAttribute('aria-label'))
+        const label = target.getAttribute('aria-label')!
+        const active = face(label, 'active')
+        // In the flow, so the box is as wide as the text: a phone's rounding
+        // has nothing narrower to cut it to.
+        expect(getComputedStyle(active).position).equals('relative')
+        expect(getComputedStyle(active).justifyContent).equals('center')
+        const text = active.querySelector<HTMLElement>('div[dir]')!
+        expect(getComputedStyle(text).textOverflow).not.equals('ellipsis')
+        expect(active.textContent).equals(label)
       }
       await act(async () => {
         root?.unmount()
@@ -474,10 +475,7 @@ describe('the glass tab strip', function () {
     expect(getComputedStyle(dots[0]).backgroundColor).equals(
       hexToRgb(tsBallpark.liveColor)
     )
-    const shown = tab('Videos').querySelector<HTMLElement>(
-      '[data-testid="glass-tab-label"] > div:last-child'
-    )!
-    expect(shown.textContent).equals('Videos3')
+    expect(face('Videos', 'active').textContent).equals('Videos3')
     const button = tab('Live')
     expect(button.getAttribute('aria-selected')).equals(null)
     await act(async () => {
@@ -501,31 +499,51 @@ describe('the glass tab strip', function () {
         Object.defineProperty(HTMLElement.prototype, 'scroll', own)
       else delete (HTMLElement.prototype as Partial<HTMLElement>).scroll
     })
-    await render(<Harness />)
-    await act(async () => {
-      ;(list() as LayoutTarget).__reactLayoutHandler({
-        nativeEvent: { layout: { x: 0, y: 0, width: 100, height: 56 } }
+    // The row starts past the content's padding, and by its own margin, the
+    // pill's padding less a target's side.
+    const margin = pad - side
+    for (const [inset, padding] of [
+      [undefined, tsBallpark.rem(0.25)],
+      [{ left: 16, right: 20 }, 16]
+    ] as const) {
+      await render(
+        <ContentInsetContext.Provider value={inset ?? { left: 0, right: 0 }}>
+          <Harness />
+        </ContentInsetContext.Provider>
+      )
+      await act(async () => {
+        ;(list() as LayoutTarget).__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width: 100, height: 56 } }
+        })
       })
-    })
-    await layOut()
-    await act(async () => {
-      tab('All').click()
-    })
-    // The third tab's middle, 200 + 30, less half the strip.
-    expect(scrolled.at(-1)).deep.equals({ left: 180 })
+      await layOut()
+      await act(async () => {
+        tab('All').click()
+      })
+      // The third tab's middle in the content, less half the strip.
+      expect(scrolled.at(-1)).deep.equals({
+        left: padding + margin + 200 + 30 - 50
+      })
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host?.remove()
+    }
   })
 
-  it('starts a strip that replaces one with the same tabs where that one’s pill was, and later ones in place', async function () {
+  it('starts a strip that replaces one with the same handover key where that one’s pill was, and later ones in place', async function () {
     onIos()
-    await render(<Harness initial="all" />)
+    await render(<Harness initial="all" handover="sections" />)
     await layOut()
     await settle(500)
+    expect(heldHandovers()).deep.equals(['sections'])
     await act(async () => {
       root?.unmount()
     })
-    // Another strip with the same tabs, straight after: its pill travels
+    // Another strip with the same key, straight after: its pill travels
     // from where the last one was, so it is lifted on the way.
-    await render(<Harness initial="past" />)
+    await render(<Harness initial="past" handover="sections" />)
     await layOut()
     const tint = (): unknown => glassOf(pill())?.tint
     expect(tint(), 'tint 1').equals(`${tsBallpark.pillActiveBackground}33`)
@@ -535,16 +553,118 @@ describe('the glass tab strip', function () {
     await act(async () => {
       root?.unmount()
     })
-    // Past the handover's 1.5 seconds, a strip starts in place, at rest.
+    // Past the handover's 1.5 seconds, a strip starts in place, at rest, and
+    // the key is let go of.
     const now = Date.now
     Date.now = () => now() + 2000
     restore.push(() => {
       Date.now = now
     })
-    await render(<Harness initial="all" />)
+    await render(<Harness initial="all" handover="sections" />)
     await layOut()
     expect(tint(), 'tint 3').equals(`${tsBallpark.pillActiveBackground}8C`)
     expect(placed()).deep.equals(under(200, WIDTHS[2]))
+    await act(async () => {
+      root?.unmount()
+    })
+    Date.now = () => now() + 4000
+    await render(<Harness initial="all" />)
+    expect(heldHandovers()).deep.equals([])
+  })
+
+  it('starts the pill in place in another screen’s strip with the same tabs', async function () {
+    onIos()
+    await render(<Harness initial="all" />)
+    await layOut()
+    await settle(500)
+    await act(async () => {
+      root?.unmount()
+    })
+    // The same tabs straight after, with no handover key: not the strip it
+    // replaced, so nothing travels.
+    await render(<Harness initial="past" />)
+    await layOut()
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
+    expect(placed()).deep.equals(under(0, WIDTHS[0]))
+    expect(heldHandovers()).deep.equals([])
+  })
+
+  it('carries the pill with its tab through a relayout, with no lift or fade', async function () {
+    for (const reduced of [false, true]) {
+      if (reduced) reduceMotion()
+      onIos()
+      await render(<Harness initial="upcoming" />)
+      await layOut()
+      await settle()
+      // The tabs before it grow (a badge, a late font, a wider window).
+      const xs = await layOut(document, [100, 140, 60])
+      const seen: Array<{ opacity: number; transform: string }> = []
+      for (let i = 0; i < 10; i++) {
+        await settle(16)
+        seen.push({
+          opacity: opacity(pill()),
+          transform: pill().style.transform
+        })
+      }
+      expect(placed()).deep.equals(under(xs[1], 140))
+      for (const frame of seen) {
+        expect(frame.opacity).equals(1)
+        expect(frame.transform).equals('scale(1)')
+      }
+      expect(glassOf(pill())?.tint).equals(
+        `${tsBallpark.pillActiveBackground}8C`
+      )
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host?.remove()
+    }
+  })
+
+  it('fades the pill out while the selection is none of its tabs, and back in under the next', async function () {
+    await render(<Harness />)
+    const xs = await layOut()
+    await act(async () => {
+      tab('Upcoming').click()
+    })
+    await settle()
+    // Upcoming leaves the strip while it is still selected.
+    await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
+    await settle(300)
+    expect(opacity(pill())).equals(0)
+    // The tab the pill left before shows its idle face.
+    expect(opacity(face('Past', 'active'))).equals(0)
+    expect(opacity(face('Past', 'idle'))).equals(1)
+    await act(async () => {
+      tab('All').click()
+    })
+    await settle(300)
+    expect(opacity(pill())).equals(1)
+    expect(placed()).deep.equals(under(xs[2], WIDTHS[2]))
+  })
+
+  it('dims a pressed tab that is not selected, and only that one', async function () {
+    await render(<Harness />)
+    await layOut()
+    /** The target's opacity, pressed or not, from its own style. */
+    const pressedOpacity = (label: string, pressed: boolean): unknown => {
+      let fiber: Fiber | null = fiberOf(tab(label))
+      while (fiber != null && typeof fiber.memoizedProps?.style !== 'function')
+        fiber = fiber.return
+      const style = fiber!.memoizedProps!.style as (state: {
+        pressed: boolean
+      }) => unknown
+      return (
+        StyleSheet.flatten(style({ pressed }) as never) as {
+          opacity?: number
+        }
+      ).opacity
+    }
+    expect(pressedOpacity('All', false)).equals(undefined)
+    expect(pressedOpacity('All', true)).equals(0.85)
+    // The selected tab answers with its pill's lift instead.
+    expect(pressedOpacity('Past', true)).equals(undefined)
   })
 
   it('lifts the pill while the selected tab is held, and settles it after', async function () {
@@ -588,13 +708,9 @@ describe('the glass tab strip', function () {
     expect(glass.interactive).equals(true)
     expect(glass.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
     expect(glass.radius).equals(tsBallpark.rem(2.25) / 2)
-    // On a phone the sizers, and the idle face, are text the phone measures.
-    const sizers = tab('Past').querySelectorAll('[aria-hidden="true"] div[dir]')
-    expect([...sizers].map(n => n.textContent)).deep.equals([
-      'Past',
-      'Past',
-      'Past'
-    ])
+    // On a phone the idle face is text the phone measures.
+    const idle = tab('Past').querySelectorAll('[aria-hidden="true"] div[dir]')
+    expect([...idle].map(n => n.textContent)).deep.equals(['Past'])
     expect(getComputedStyle(pill()).backgroundColor).not.equals(
       hexToRgb(tsBallpark.pillActiveBackground)
     )
@@ -786,6 +902,22 @@ describe('the glass tab strip', function () {
     })
     await settle(400)
     expect(activeColor('Past'), 'filled, held').equals(white)
+    await act(async () => {
+      root?.unmount()
+    })
+    // Before iOS 26 the glass is washed green at a fixed strength and never
+    // clears either.
+    onIos('18.6')
+    await render(<Harness />)
+    await layOut()
+    await act(async () => {
+      press('onPressIn', 'Past')
+    })
+    await settle(400)
+    expect(activeColor('Past'), 'iOS 18, held').equals(white)
+    await act(async () => {
+      press('onPressOut', 'Past')
+    })
     await act(async () => {
       root?.unmount()
     })
