@@ -1434,6 +1434,13 @@ export const asBattingRow = asObject({
   /** First name, last initial. Never the whole name. */
   shortName: asOptional(asString),
   teamId: asNullable(asString),
+  /**
+   * On a box score: the division this line counts in, its team's in the
+   * game's season (M3's rule), which its `divisionAvg` and the Player screen
+   * it opens both read. Null where the game is in no division; absent from
+   * older servers and from team tables.
+   */
+  countedDivisionId: asOptional(asNullable(asString), null),
   /** Games this line is the sum of. */
   g: asOptional(asNumber, 0),
   pa: asNumber,
@@ -1491,6 +1498,8 @@ export const asPitchingRow = asObject({
   openable: asOptional(asBoolean, true),
   shortName: asOptional(asString),
   teamId: asNullable(asString),
+  /** On a box score: the division this line counts in, as a batting line's. */
+  countedDivisionId: asOptional(asNullable(asString), null),
   /** `5.2`, the way it is always written. */
   ip: asString,
   g: asOptional(asNumber, 0),
