@@ -581,23 +581,43 @@ export const SAMPLER = `(() => {
   requestAnimationFrame(loop)
 })()`
 
-/** What `checkMotion` needs of a puppeteer page, so a unit test can stand in for one. */
+/**
+ * What `checkMotion` needs of a puppeteer page, so a unit test can stand in
+ * for one. Puppeteer's `Page` is one as it is: its CDP session types each
+ * event's handler and each command's parameters by name, so the session
+ * here names the one event and the three commands it uses.
+ */
 export interface MotionPage {
   evaluate: (script: string) => Promise<unknown>
   createCDPSession?: () => Promise<CdpLike>
   browser?: () => { newPage: () => Promise<StripPage> }
 }
 
+export interface ScreencastFrame {
+  data: string
+  sessionId: number
+  metadata: { timestamp?: number }
+}
+
 interface CdpLike {
   on: (
-    event: string,
-    cb: (e: {
-      data: string
-      sessionId: number
-      metadata: { timestamp?: number }
-    }) => void
+    event: 'Page.screencastFrame',
+    cb: (e: ScreencastFrame) => void
   ) => unknown
-  send: (method: string, params?: object) => Promise<unknown>
+  send: (
+    method:
+      | 'Page.startScreencast'
+      | 'Page.stopScreencast'
+      | 'Page.screencastFrameAck',
+    params?:
+      | {
+          format: 'jpeg'
+          quality: number
+          maxWidth: number
+          everyNthFrame: number
+        }
+      | { sessionId: number }
+  ) => Promise<unknown>
   detach: () => Promise<unknown>
 }
 
