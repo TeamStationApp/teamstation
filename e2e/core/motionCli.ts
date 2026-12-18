@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 
 import type { Page } from 'puppeteer'
 
-import { checkMotion, type MotionPage, type MotionReport } from './motion'
+import { checkMotion, type MotionReport } from './motion'
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
@@ -115,7 +115,7 @@ export async function runJob(
         try {
           await step.prepare?.(page)
           const report = await checkMotion(
-            page as unknown as MotionPage,
+            page,
             `${step.label} (${mode})`,
             async () => await step.act(page),
             {
