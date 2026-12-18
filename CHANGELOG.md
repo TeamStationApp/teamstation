@@ -44,6 +44,7 @@
 - changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
+- fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
