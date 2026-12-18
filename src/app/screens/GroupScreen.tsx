@@ -33,6 +33,8 @@ export interface GroupLinkChoice {
   targetKind: GroupKind
   relationship: 'parent' | 'participation'
   direction: 'children' | 'parents'
+  /** The league season a division joining the league goes into. */
+  seasonId?: string
 }
 export interface GroupScreenProps {
   client: TeamStationClient
@@ -49,10 +51,12 @@ export interface GroupScreenProps {
   /** A team's Add Player: an existing player, or a new one. */
   onAddExistingPlayer?: (team: GroupRef) => void
   onCreatePlayer?: (team: GroupRef) => void
+  /** `seasonId`: a division made in that season of the league `parent`. */
   onCreate: (
     kind: GroupKind,
     parent: GroupRef,
-    locality?: PublicGroup['locality']
+    locality?: PublicGroup['locality'],
+    seasonId?: string
   ) => void
   onSettings: (group: GroupRef) => void
   onLink: (choice: GroupLinkChoice) => void
@@ -60,6 +64,10 @@ export interface GroupScreenProps {
   onCreateGame?: (group: GroupRef) => void
   onPromote?: (group: GroupRef) => void
   onCreateExternal?: (custodian: GroupRef) => void
+  /** A league's season, from the League page or a division's hero. */
+  onOpenSeason?: (seasonId: string) => void
+  /** A league's Create Season, for its admins. */
+  onCreateSeason?: (league: GroupRef) => void
   /** A league's Auto-Scheduler, for its admins. */
   onAssessments?: (league: GroupRef) => void
   onDrafts?: (league: GroupRef) => void
@@ -157,6 +165,8 @@ function GroupContent({
   onCreateGame,
   onPromote,
   onCreateExternal,
+  onOpenSeason,
+  onCreateSeason,
   onAssessments,
   onDrafts,
   onAutoScheduler,
@@ -264,9 +274,11 @@ function GroupContent({
           leaguePictureUrl: group.leaguePictureUrl,
           teams: detail.competingTeams.length,
           games: detail.games.length,
-          videos: 0
+          videos: 0,
+          season: group.season ?? null
         }}
         publicDetail={detail}
+        onOpenSeason={onOpenSeason}
         onOpenPlayer={
           onOpenPlayer == null
             ? undefined
@@ -362,6 +374,8 @@ function GroupContent({
       onSettings={onSettings}
       onLink={onLink}
       onCreateExternal={onCreateExternal}
+      onOpenSeason={onOpenSeason}
+      onCreateSeason={onCreateSeason}
       onAssessments={onAssessments}
       onDrafts={onDrafts}
       onAutoScheduler={onAutoScheduler}

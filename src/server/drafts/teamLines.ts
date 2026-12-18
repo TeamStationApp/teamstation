@@ -55,6 +55,7 @@ export async function teamLines(
         leagueId: row.league_id,
         startsOn: null,
         endsOn: null,
+        season: null,
         inside: true,
         miles: null,
         lastActivityAt: null
