@@ -730,13 +730,21 @@ function samplerDom(body: string): {
   const frames: Array<() => void> = []
   Object.assign(window, {
     requestAnimationFrame: (cb: () => void) => frames.push(cb),
-    getComputedStyle: (el: HTMLElement) => ({
-      opacity: el.style.opacity === '' ? '1' : el.style.opacity,
-      visibility: 'visible',
-      overflow: 'visible',
-      overflowX: 'visible',
-      overflowY: 'visible'
-    })
+    getComputedStyle: (el: HTMLElement) => {
+      const overflow = el.style.overflow === '' ? 'visible' : el.style.overflow
+      return {
+        opacity: el.style.opacity === '' ? '1' : el.style.opacity,
+        visibility: 'visible',
+        overflow,
+        overflowX: overflow,
+        overflowY: overflow,
+        position: el.style.position === '' ? 'static' : el.style.position,
+        transform: el.style.transform === '' ? 'none' : el.style.transform,
+        perspective: 'none',
+        filter: 'none',
+        contain: 'none'
+      }
+    }
   })
   window.Element.prototype.getBoundingClientRect = function (this: Element) {
     const [x, y, w, h] = (this.getAttribute('data-rect') ?? '0,0,0,0')
@@ -848,6 +856,61 @@ describe('SAMPLER', () => {
         .map(b => b?.[1])
     ).to.deep.equal([120, 115, 115])
     expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
+  it('gives a hidden element a new track when it is drawn again', () => {
+    const { window, install } = samplerDom(
+      '<div id="a" data-testid="tab" data-rect="10,100,100,20"></div><div id="list"></div>'
+    )
+    const motion = install()
+    motion.sample()
+    const a = window.document.getElementById('a')!
+    // Hidden (display: none) while a node of the same name appears nearby.
+    a.setAttribute('data-rect', '0,0,0,0')
+    window.document.getElementById('list')!.innerHTML =
+      '<div data-testid="tab" data-rect="10,104,100,20"></div>'
+    motion.sample()
+    // Drawn again where it was, beside the new node.
+    a.setAttribute('data-rect', '10,100,100,20')
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.keys(s.tracks)).to.deep.equal(['0', '1'])
+    const ys = (id: string): Array<number | undefined> =>
+      seriesOf(s)
+        .get(id)!
+        .map(b => b?.[1])
+    // The new node keeps the track it took; the shown element is a new one.
+    expect(ys('0')).to.deep.equal([100, 104, 104, 104])
+    expect(ys('1')).to.deep.equal([undefined, undefined, 100, 100])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+    ).to.deep.equal(['pop-in: tab'])
+  })
+
+  it('clips a fixed element by the viewport, not by its scrolling ancestors', () => {
+    const { window, install } = samplerDom(
+      '<div style="overflow: auto" data-rect="0,0,400,50"><div id="host"></div></div>' +
+        '<div style="overflow: hidden; transform: translateX(0)" data-rect="0,0,400,50"><div id="held"></div></div>'
+    )
+    const motion = install()
+    motion.sample()
+    // A notice bar drawn whole at the foot of the viewport, in one frame.
+    window.document.getElementById('host')!.innerHTML =
+      '<div data-testid="notice" style="position: fixed" data-rect="0,700,400,40"></div>'
+    // Under a transformed ancestor, which holds it, that ancestor clips it.
+    window.document.getElementById('held')!.innerHTML =
+      '<div data-testid="held" style="position: fixed" data-rect="0,700,400,40"></div>'
+    motion.sample()
+    const s = motion.stop()
+    const shownOf = (label: string): number | undefined => {
+      const id = Object.keys(s.tracks).find(k => s.tracks[k].label === label)!
+      return seriesOf(s).get(id)![1]?.[5]
+    }
+    expect(shownOf('notice')).to.equal(1)
+    expect(shownOf('held')).to.equal(0)
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+    ).to.deep.equal(['pop-in: notice'])
   })
 
   it('stops a sampler left running before installing another', () => {
