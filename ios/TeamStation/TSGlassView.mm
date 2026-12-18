@@ -192,9 +192,15 @@ static UIColor *TSColorFromHex(NSString *hex)
     [self applyEffect];
     return;
   }
-  [UIView animateWithDuration:0.25 animations:^{
-    [self applyEffect];
-  }];
+  // Eased out, as every animation in the app: it slows only as it arrives.
+  [UIView animateWithDuration:0.25
+                        delay:0
+                      options:UIViewAnimationOptionCurveEaseOut |
+                              UIViewAnimationOptionBeginFromCurrentState
+                   animations:^{
+                     [self applyEffect];
+                   }
+                   completion:nil];
 }
 
 - (void)setGlassInteractive:(BOOL)value
