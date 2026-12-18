@@ -473,12 +473,19 @@ describe('fileSafe', () => {
 /** A page that answers the sampler's calls with canned frames. */
 function fakePage(
   frames: MotionFrame[],
-  opts: { cdp?: boolean; quiet?: number[]; strip?: 'fails' } = {}
+  opts: {
+    cdp?: boolean
+    quiet?: number[]
+    /** Answers the quiet by phase instead: one value until `reset()`, another after it. */
+    phases?: { before: number; after: number }
+    strip?: 'fails'
+  } = {}
 ): MotionPage & { calls: string[]; shots: string[]; times: number[] } {
   const calls: string[] = []
   const shots: string[] = []
   const times: number[] = []
   const quiet = [...(opts.quiet ?? [1000])]
+  let reset = false
   let onFrame:
     | ((e: {
         data: string
@@ -498,7 +505,12 @@ function fakePage(
       calls.push(script.length > 60 ? 'SAMPLER' : script)
       times.push(Date.now())
       if (script === 'performance.now()') return 1000
-      if (script === 'window.__motion.quietFor()') return quiet.shift() ?? 1000
+      if (script === 'window.__motion.reset()') reset = true
+      if (script === 'window.__motion.quietFor()') {
+        if (opts.phases !== undefined)
+          return reset ? opts.phases.after : opts.phases.before
+        return quiet.shift() ?? 1000
+      }
       if (script === 'window.__motion.stop()')
         return { frames, tracks: { a: { label: 'a', text: false } }, viewport }
       return undefined
@@ -589,9 +601,9 @@ describe('checkMotion', () => {
     expect(
       JSON.parse(readFileSync(report.report, 'utf8')).settled
     ).to.deep.equal({ before: false, after: false })
-    // Still before the action (by its second or third read), moving on after it.
+    // Still before the action, moving on after it, however late a read is.
     const after = fakePage(snapFrames(), {
-      quiet: [1000, 1000, 1000, ...Array(100).fill(10)]
+      phases: { before: 1000, after: 10 }
     })
     const late = await checkMotion(after, 'load', async () => undefined, {
       dir: dir(),
