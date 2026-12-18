@@ -619,6 +619,34 @@ export function encode(
 }
 
 /**
+ * Runs the run's FFmpeg (`toolPath`) with `args`, to make a file a scenario
+ * uploads, such as a sponsor reel encoded under a rate cap. Spawned, not run
+ * synchronously: a sweep runs several scenarios in one process, and a
+ * blocking encode would stall them all. Rejects with the end of FFmpeg's log
+ * when it fails, or when it cannot be started.
+ */
+export async function runFfmpeg(
+  args: string[],
+  run: StreamTool = spawn
+): Promise<void> {
+  const ffmpeg = toolPath('ffmpeg')
+  const child = run(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+  const log = stderrTail(child)
+  await new Promise<void>((resolve, reject) => {
+    child.on('error', error => {
+      reject(new Error(`FFmpeg (${ffmpeg}) could not start: ${error.message}`))
+    })
+    child.on('close', code => {
+      if (code === 0) resolve()
+      else
+        reject(
+          new Error(`FFmpeg (${ffmpeg}) failed: ${exitAndLog(code, log())}`)
+        )
+    })
+  })
+}
+
+/**
  * Every video frame's presentation time in a recording, in seconds and in
  * order, as ffprobe lists its packets.
  */

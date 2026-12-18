@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
-import { promisify } from 'node:util'
 
 import { expect } from 'chai'
 
@@ -18,6 +16,8 @@ import type { FixtureManifest } from '../../core/fixtures'
 import { eventually } from '../../core/readback'
 import { BlockedError, HarnessError } from '../../core/result'
 import type { HarnessContext, StackControl } from '../../core/spec'
+import { toolPath } from '../../core/tools'
+import { runFfmpeg } from '../../core/video'
 import { apiToken } from '../media/recordingSeek'
 import { syntheticClipArgs } from '../media/sponsorRecordings'
 import { stackApi, stackMedia } from '../media/stackSpace'
@@ -96,7 +96,7 @@ export async function setNodeAdmin(
 /**
  * The AL admin accepts a 12-second 640 × 360 reel of 100 broadcasts: the
  * synthetic pattern with its own tone, encoded here with the reel's capped
- * rate (`syntheticClipArgs`), as `rigs/media/sponsorReelGame` makes its reel.
+ * rate (`syntheticClipArgs`) through the run's FFmpeg (`runFfmpeg`).
  * The stack's generated clips cap only at 6 Mbit/s, which a reel's 1.7 does
  * not allow.
  */
@@ -105,18 +105,13 @@ export async function acceptReel(
   setup: SponsorSetup
 ): Promise<string> {
   const file = ctx.artifact('reel.mp4')
-  const ffmpeg = process.env.TS_FFMPEG ?? 'ffmpeg'
-  await promisify(execFile)(
-    ffmpeg,
-    syntheticClipArgs(REEL_MS / 1000, file, 880),
-    { maxBuffer: 1 << 24 }
-  )
+  await runFfmpeg(syntheticClipArgs(REEL_MS / 1000, file, 880))
   // The server refuses a reel over REEL_MAX_BITRATE; an encode that came out
   // over it is the harness's, said here rather than as the app's refusal.
   const bitRate = (statSync(file).size * 8 * 1000) / REEL_MS
   if (bitRate > REEL_MAX_BITRATE) {
     throw new HarnessError(
-      `the generated reel is ${Math.round(bitRate / 1000)} kbit/s, over the ${REEL_MAX_BITRATE / 1000} kbit/s a reel may be: check the ffmpeg the run uses (${ffmpeg})`
+      `the generated reel is ${Math.round(bitRate / 1000)} kbit/s, over the ${REEL_MAX_BITRATE / 1000} kbit/s a reel may be: check the ffmpeg the run uses (${toolPath('ffmpeg')})`
     )
   }
   const media = await setup.admin.uploadSponsorMedia(

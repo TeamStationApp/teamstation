@@ -136,7 +136,7 @@ describe('a captured sign-in code in the API’s log', function () {
       '[mail capture] sign-in code for e2e+fx@example.test: 123456\n' +
         '[mail capture] link: https://s1.teamstation.app/signin/abc-DEF_1\n'
     )
-    // As `scoringFixtureLink.ts` and `replayKit.ts` find them.
+    // As `scoringFixtureLink.ts` finds them.
     expect(
       /sign-in code for e2e\+fx@example.test: (\d{6})/.exec(lines!)?.[1]
     ).equals('123456')

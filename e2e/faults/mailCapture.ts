@@ -210,8 +210,8 @@ export function readMessage(
 
 /**
  * The lines the stack's server logged for a sign-in code before it had mail
- * to send it by, which rigs still read from its log (`replayKit.ts`,
- * `scoringFixtureLink.ts`, `streaming/soakSignIn.ts`): the code, and the
+ * to send it by, which rigs still read from its log (`scoringFixtureLink.ts`,
+ * `streaming/soakSignIn.ts`): the code, and the
  * one-tap link on the line after it when the mail has one. Null for any
  * other mail.
  */

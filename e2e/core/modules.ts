@@ -179,7 +179,6 @@ export function moduleProblems(list: ModuleAssignment, root = ROOT): string[] {
     }
   }
   for (const file of list.tests) {
-    if (file === 'tsconfig.e2e.json') continue
     const found = moduleOf(file, root)
     if (found == null) {
       problems.push(`${file}: a runnable test has no module`)

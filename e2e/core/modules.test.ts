@@ -50,7 +50,6 @@ describe('moduleOf', function () {
     'mobile/apps/tsCameraman/e2e/sentry.e2e.ts',
     'mobile/apps/tsDirector/e2e/programmeCut.e2e.ts',
     'appletv/e2e/auth.e2e.ts',
-    'src/test/navigationFixture.e2e.ts',
     'src/app/oauth/oauthWeb.e2e.ts'
   ]
 
@@ -107,6 +106,18 @@ describe('moduleOf', function () {
         'pendingCategories must be modules from the module list, in its order'
       ])
     }
+  })
+
+  it('a tests entry with no module fails validate, tsconfig.e2e.json included', function () {
+    // tsconfig.e2e.json is no longer a legacy test (SUITE_FILE skips JSON), so it has no exception here.
+    expect(
+      moduleProblems({
+        tests: ['tsconfig.e2e.json'],
+        helpers: [],
+        parked: [],
+        modules: {}
+      })
+    ).deep.equals(['tsconfig.e2e.json: a runnable test has no module'])
   })
 
   it('a disagreement fails validate', function () {
