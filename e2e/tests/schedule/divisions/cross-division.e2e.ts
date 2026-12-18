@@ -5,9 +5,11 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   apiAs,
   contains,
+  type Division,
   divisionOf,
   holding,
   pageText,
+  pathMatches,
   rows,
   signedIn,
   tap,
@@ -27,13 +29,37 @@ import {
  *   final (3–9), with a line for the child, who plays for Demo Comets.
  * - C's schedule lists it, as B's does; the child's line in it counts in C's
  *   stats; C's standings leave it out (Demo Comets stay 2–0).
+ *
+ * `box-score-player-agree`, the same game (baseball and softball alike): its
+ * box score gives the child's line C's average to date, .500, and his name
+ * opens his Player screen on C, whose average is the same .500. The game's
+ * own division and Comets, which it used to open, read .333.
  */
 
 const SIZE = { width: 1280, height: 800 }
 
 const DAY_MS = 86_400_000
 
-async function listedBothSides(ctx: HarnessContext): Promise<void> {
+/** E3's world, with the C-vs-B game filed in B and the child's line in it. */
+interface CrossDivisionGame {
+  s: Division
+  c: string
+  b: string
+  gameId: string
+  child: string
+  wolves: string
+  /** The name the Stats tab shows the admin for the child. */
+  shortName: string
+  childLine: () => Promise<Record<string, any> | undefined>
+  /** Demo Comets' row of C's standings before the game. */
+  before: Record<string, any> | undefined
+  standingRow: (teamId: string) => Promise<Record<string, any> | undefined>
+  listed: (division: string, gameId: string) => Promise<boolean>
+}
+
+async function crossDivisionGame(
+  ctx: HarnessContext
+): Promise<CrossDivisionGame> {
   const s = await divisionOf(ctx)
   const { ids } = s
   const c = ids.division
@@ -141,6 +167,36 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
              $4, 3, 3, 1, 1)`,
     [makeId('gamePlayerStats'), gameId, child, ids.Comets]
   )
+  return {
+    s,
+    c,
+    b,
+    gameId,
+    child,
+    wolves,
+    shortName,
+    childLine,
+    before,
+    standingRow,
+    listed
+  }
+}
+
+async function listedBothSides(ctx: HarnessContext): Promise<void> {
+  const {
+    s,
+    c,
+    b,
+    gameId,
+    child,
+    wolves,
+    shortName,
+    childLine,
+    before,
+    standingRow,
+    listed
+  } = await crossDivisionGame(ctx)
+  const { ids } = s
 
   const web = await signedIn(ctx, 'admin', SIZE)
 
@@ -189,6 +245,74 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
   })
 }
 
+async function boxScorePlayerAgree(ctx: HarnessContext): Promise<void> {
+  const { s, c, b, gameId, child, shortName } = await crossDivisionGame(ctx)
+  /** The child's line in the game's box score, as the admin reads it. */
+  const boxLine = async (): Promise<Record<string, any> | undefined> => {
+    const box = await apiAs(
+      ctx,
+      s.world,
+      'admin',
+      'GET',
+      `/games/${gameId}/box-score`
+    )
+    expect(box.status).equals(200)
+    return (box.body.batting as Array<Record<string, any>>).find(
+      line => line.userId === child
+    )
+  }
+  /** The child's average on his Player screen under `query`. */
+  const playerAvg = async (query: string): Promise<number> => {
+    const player = await apiAs(
+      ctx,
+      s.world,
+      'admin',
+      'GET',
+      `/players/${child}/stats?${query}`
+    )
+    expect(player.status).equals(200)
+    const { ab, h } = player.body.batting as { ab: number; h: number }
+    return h / ab
+  }
+
+  const web = await signedIn(ctx, 'admin', SIZE)
+  await visit(ctx, web, `/games/${gameId}?tab=boxScore`)
+  await contains(web, shortName)
+  // Its world line and this one, both C's: 3 hits in 6 at-bats.
+  await ctx.checkpoint('box-score-division-average', {
+    expect: [{ text: holding(shortName) }, { text: holding('.500') }],
+    readBack: async () => {
+      const line = await boxLine()
+      expect(line, "the child's box score line").not.equals(undefined)
+      expect(line).includes({ countedDivisionId: c, divisionAvg: 0.5 })
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('box-score-after.png'))
+
+  await tap(web, shortName)
+  await pathMatches(web, new RegExp(`^/players/${child}$`))
+  await contains(web, '.500')
+  await ctx.checkpoint('player-average-agrees', {
+    expect: [{ text: holding('.500') }],
+    readBack: async () => {
+      const search = new URLSearchParams(
+        await web.page.evaluate(() => location.search)
+      )
+      expect(search.get('division')).equals(c)
+      expect(search.get('team')).equals(null)
+      expect(await playerAvg(`divisionId=${c}`)).equals(
+        (await boxLine())?.divisionAvg
+      )
+      // What the box score used to open: the game's division, B, and
+      // Comets, a third of the child's at-bats there.
+      expect(await playerAvg(`divisionId=${b}&teamId=${s.ids.Comets}`)).equals(
+        1 / 3
+      )
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('player-after.png'))
+}
+
 export default defineHarness({
   id: 'schedule/divisions/cross-division',
   title:
@@ -199,7 +323,9 @@ export default defineHarness({
     'src/server/stats/rows.ts',
     'src/server/routes/stats.ts',
     'src/server/routes/divisions.ts',
-    'src/server/groups/publicSummary.ts'
+    'src/server/groups/publicSummary.ts',
+    'src/server/routes/teams.ts',
+    'src/app/screens/BoxScore.tsx'
   ],
   stack: 'isolated',
   fixtures: [WORLD],
@@ -216,6 +342,7 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'hidden-element', 'blank-screen'],
   manual: false,
   scenarios: {
-    'listed-both-sides': listedBothSides
+    'listed-both-sides': listedBothSides,
+    'box-score-player-agree': boxScorePlayerAgree
   }
 })
