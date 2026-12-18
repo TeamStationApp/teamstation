@@ -9,11 +9,11 @@ const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
 const start = new Date('2027-03-06T16:00:00Z')
 const end = new Date('2027-03-06T17:30:00Z')
 
-/** A game on the field, its season's and teams' leagues as the read joins them. */
+/** A game on the field, its division's and teams' leagues as the read joins them. */
 const gameRow = (
   id: string,
   leagues: {
-    season?: string | null
+    division?: string | null
     home?: string | null
     away?: string | null
   }
@@ -23,10 +23,10 @@ const gameRow = (
   field_size: '50/70',
   home_team_id: `${id}-home`,
   away_team_id: `${id}-away`,
-  season_id: leagues.season == null ? null : 'season',
+  division_id: leagues.division == null ? null : 'division',
   start_at: start,
   end_at: end,
-  season_league: leagues.season ?? null,
+  division_league: leagues.division ?? null,
   home_league: leagues.home ?? null,
   away_league: leagues.away ?? null
 })
@@ -35,7 +35,7 @@ const gameRow = (
 const proposalRow = (
   id: string,
   leagues: {
-    season?: string | null
+    division?: string | null
     home?: string | null
     away?: string | null
   }
@@ -47,28 +47,28 @@ const proposalRow = (
       fieldSize: '50/70',
       homeTeamId: `${id}-home`,
       awayTeamId: `${id}-away`,
-      seasonId: leagues.season == null ? null : 'season',
+      divisionId: leagues.division == null ? null : 'division',
       startAt: start.toISOString(),
       endAt: end.toISOString(),
       status: 'scheduled'
     }
   },
-  season_league: leagues.season ?? null,
+  division_league: leagues.division ?? null,
   home_league: leagues.home ?? null,
   away_league: leagues.away ?? null
 })
 
 describe('whose booking each booking is', () => {
-  it('reads a game’s and a pending proposal’s league from its season, else from its teams’ one league, else none', async () => {
+  it('reads a game’s and a pending proposal’s league from its division, else from its teams’ one league, else none', async () => {
     const cases = {
-      seasoned: { season: 'lea_a', home: 'lea_b', away: 'lea_b' },
+      divisioned: { division: 'lea_a', home: 'lea_b', away: 'lea_b' },
       teams: { home: 'lea_b', away: 'lea_b' },
       mixed: { home: 'lea_a', away: 'lea_b' },
       outside: { home: 'lea_a' },
       none: {}
     }
     const expected: Record<string, string | undefined> = {
-      seasoned: 'lea_a',
+      divisioned: 'lea_a',
       teams: 'lea_b',
       mixed: undefined,
       outside: undefined,
@@ -77,9 +77,9 @@ describe('whose booking each booking is', () => {
     await withQueryReplies(
       query => {
         if (query.sql.includes('from "games"')) {
-          // Each game's season and both its teams, in the one read.
+          // Each game's division and both its teams, in the one read.
           expect(query.sql).includes(
-            'left join "seasons" on "seasons"."id" = "games"."season_id"'
+            'left join "divisions" on "divisions"."id" = "games"."division_id"'
           )
           expect(query.sql).includes(
             'left join "teams" as "home" on "home"."id" = "games"."home_team_id"'
@@ -90,7 +90,7 @@ describe('whose booking each booking is', () => {
         }
         if (query.sql.includes('from "group_requests"')) {
           expect(query.sql).includes(
-            `seasons.id = group_requests.terms->'game'->>'seasonId'`
+            `divisions.id = group_requests.terms->'game'->>'divisionId'`
           )
           return Object.entries(cases).map(([id, leagues]) =>
             proposalRow(`proposed-${id}`, leagues)
@@ -112,12 +112,12 @@ describe('whose booking each booking is', () => {
             else expect(booking.leagueId).equals(leagueId)
           }
         }
-        expect(bookings.get('proposed-seasoned')?.pending).equals(true)
+        expect(bookings.get('proposed-divisioned')?.pending).equals(true)
       }
     )
   })
 
-  it('reads a practice’s field hold league from its season, else from its team, else none', async () => {
+  it('reads a practice’s field hold league from its division, else from its team, else none', async () => {
     const practice = {
       team_id: 'team',
       field_id: 'field',
@@ -133,24 +133,29 @@ describe('whose booking each booking is', () => {
           [
             {
               ...practice,
-              id: 'seasoned',
-              season_id: 'season',
-              season_timezone: 'UTC',
-              season_league: 'lea_a',
+              id: 'divisioned',
+              division_id: 'division',
+              division_timezone: 'UTC',
+              division_league: 'lea_a',
               team_league: 'lea_b'
             },
             {
               ...practice,
               id: 'team',
-              season_league: null,
+              division_league: null,
               team_league: 'lea_b'
             },
-            { ...practice, id: 'loose', season_league: null, team_league: null }
+            {
+              ...practice,
+              id: 'loose',
+              division_league: null,
+              team_league: null
+            }
           ],
           query => {
-            // The season's zone comes from the same join as its league.
+            // The division's zone comes from the same join as its league.
             expect(query.sql).includes(
-              '"seasons"."timezone" as "season_timezone"'
+              '"divisions"."timezone" as "division_timezone"'
             )
             expect(query.sql).includes('"teams"."league_id" as "team_league"')
           }
@@ -159,7 +164,7 @@ describe('whose booking each booking is', () => {
       async db => {
         const { fieldHolds } = await teamEventHolds(db, { fieldIds: ['field'] })
         expect(fieldHolds.map(hold => [hold.key, hold.leagueId])).deep.equals([
-          ['seasoned', 'lea_a'],
+          ['divisioned', 'lea_a'],
           ['team', 'lea_b'],
           ['loose', undefined]
         ])

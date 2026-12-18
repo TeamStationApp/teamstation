@@ -11,7 +11,7 @@ describe('game detail umpire contract', () => {
     homeTeamId: 'tem_home',
     awayTeamName: 'Demo Visitors',
     homeTeamName: 'Demo Hosts',
-    seasonId: null,
+    divisionId: null,
     startAt: null,
     venue: null,
     status: 'scheduled',

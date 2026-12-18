@@ -51,7 +51,7 @@ function api(venues: VenueSummary[] | Error = [park]): {
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: true

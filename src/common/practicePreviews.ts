@@ -22,14 +22,14 @@ const asInstant = (raw: unknown): string => {
 }
 const asPlacement = asObject({
   key: asString,
-  seasonId: asString,
+  divisionId: asString,
   teamId: asString,
   fieldId: asString,
   startAt: asInstant,
   endAt: asInstant
 })
 const asShortfall = asObject({
-  seasonId: asString,
+  divisionId: asString,
   teamId: asString,
   weekOf: asCalendarDate,
   part: asLiteral('weekdays', 'weekend'),
@@ -72,12 +72,12 @@ export interface PracticePreview extends PracticeResult {
   leagueId: string
   status: 'open' | 'published' | 'discarded'
   teamNames: Record<string, string>
-  seasonNames: Record<string, string>
+  divisionNames: Record<string, string>
   fieldNames: Record<string, string>
   timezones: Record<string, string>
   /**
    * For each placed practice, by its key, that joins a published practice of
-   * its season in the same slot: the teams of those published practices.
+   * its division in the same slot: the teams of those published practices.
    * A server from before shared slots leaves it out.
    */
   joinedTeamIds?: Record<string, string[]>
@@ -105,7 +105,7 @@ const previewInfo = asObject({
   leagueId: asString,
   status: asLiteral('open', 'published', 'discarded'),
   teamNames: asObject(asString),
-  seasonNames: asObject(asString),
+  divisionNames: asObject(asString),
   fieldNames: asObject(asString),
   timezones: asObject(asString),
   joinedTeamIds: asOptional(asObject(asArray(asString)), {}),

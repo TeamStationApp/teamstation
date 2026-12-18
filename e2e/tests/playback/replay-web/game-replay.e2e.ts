@@ -40,7 +40,7 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * where a scenario says), on the stack's web build, against the
  * `replay-league` world: the replay fixture's game final, in progress,
  * imported then scored and imported whole, and the rally game, with a
- * season member, a league member and the home side's scorer to sign in as.
+ * division member, a league member and the home side's scorer to sign in as.
  *
  * - `hero-button`: the game hero's Live / Replay button. None on the game
  *   that has not started; a pulsing red "Live" on the game in progress and a
@@ -60,7 +60,7 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  *   whose health says it has no narration. `no-announcer` is the opposite:
  *   with no speech, the volume button asks for no sentence, of the page or
  *   of the server.
- * - `live`: a season member follows the game in progress from its hero's Live button
+ * - `live`: a division member follows the game in progress from its hero's Live button
  *   while the scorer, in a second browser, plays on, through the viewer's
  *   pause and 30 s offline, then ends the game.
  * - `controls`, `board`: where the replay's controls, card, deck and box
@@ -112,7 +112,7 @@ const worldGame = (
 ): string => run().world.ids[key]
 /** The world's people, by role. */
 const LEAGUE = 'league'
-const SEASON = 'season'
+const DIVISION = 'division'
 const SCORER = 'scorer'
 const OUTSIDER = 'outsider'
 /** The phase the legacy proving runs called `after`: this checkout. */
@@ -298,7 +298,7 @@ const FIRST_CARD = (press = false): string => `
     // With \`press\`, the rewind is pressed in the same moment, at "Play ball!".
     const answer = () => {
       const card = read(), at = Date.now();
-      if (${press} && card.startsWith('Play ball!'))
+      if (${scriptLiteral(press)} && card.startsWith('Play ball!'))
         document.querySelector('[data-testid="replay-rewind"]').click();
       return { card, box: box(), at };
     };
@@ -1361,7 +1361,7 @@ const CROWD_LOG = `
     const aac = document.createElement('audio').canPlayType('audio/mp4; codecs="mp4a.40.2"') !== '';
     window.__crowdStandIn = !aac;
     if (!aac) {
-      const seconds = ${CROWD_STAND_IN_SECONDS}, rate = 8000, n = seconds * rate;
+      const seconds = ${scriptLiteral(CROWD_STAND_IN_SECONDS)}, rate = 8000, n = seconds * rate;
       const wav = new DataView(new ArrayBuffer(44 + n));
       const text = (at, value) => { for (let i = 0; i < value.length; i++) wav.setUint8(at + i, value.charCodeAt(i)); };
       text(0, 'RIFF'); wav.setUint32(4, 36 + n, true); text(8, 'WAVEfmt ');
@@ -1829,7 +1829,7 @@ async function live(): Promise<void> {
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
 
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openGame(viewer, worldGame('inProgressGame'))
     await shot(viewer, 'game-hero-live-after')
     await tapHeroReplay(viewer, 'Live')
@@ -2058,7 +2058,7 @@ async function liveAnnouncer(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await viewer.openBrowser({
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/replay`
     })
@@ -2827,7 +2827,7 @@ async function rewindLive(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openReplay(viewer, worldGame('inProgressGame'))
     await evalJson<boolean>(viewer, CARD_LOG)
     const opened = await cardUntil(
@@ -3103,7 +3103,7 @@ async function rewindAnnouncer(m: Device): Promise<void> {
 }
 
 /**
- * The scorer puts a ball in play while a season member follows: nothing
+ * The scorer puts a ball in play while a division member follows: nothing
  * shows until the ball is placed, then the hit and its result. (`PHASE` is
  * `after`; the base build was only recorded, as `before`.)
  */
@@ -3128,7 +3128,7 @@ async function liveInPlay(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openReplay(viewer, worldGame('inProgressGame'))
     await evalJson<boolean>(viewer, CARD_LOG)
     const opened = await cardUntil(

@@ -10,19 +10,6 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
-  chooseRange,
-  DESKTOP,
-  gone,
-  PHONE,
-  PHOTO_INPUT,
-  scrollTo,
-  shown,
-  solidPng,
-  STEP_MS,
-  tapUncovered,
-  toPageEnd
-} from '../../../rigs/schedule/schedulerSteps'
-import {
   api,
   apiCall,
   EXAMPLE_PARK_ADDRESS,
@@ -40,11 +27,24 @@ import {
   tapLabel,
   tapText,
   WORLD
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  chooseRange,
+  DESKTOP,
+  gone,
+  PHONE,
+  PHOTO_INPUT,
+  scrollTo,
+  shown,
+  solidPng,
+  STEP_MS,
+  tapUncovered,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The scheduler's screens number their steps. The Auto-Scheduler's two steps
- * and its grid's Set pill; a season's six steps, its field size as one of
+ * and its grid's Set pill; a division's six steps, its field size as one of
  * several check rows, its Add Field pill when it has no field and its
  * practices as the last step; the practices' four steps; a venue's and a
  * field's steps for the league that owns them, and the same headers
@@ -64,11 +64,11 @@ async function toTop(web: WebSession): Promise<void> {
   await web.m.waitForAnimationToEnd()
 }
 
-/** The season grid scrolled sideways to its last column. */
+/** The division grid scrolled sideways to its last column. */
 async function toGridEnd(web: WebSession): Promise<void> {
   await web.m.evalBrowserScript({
     script: `
-      const grid = document.querySelector('[data-testid="season-schedule-grid"]')
+      const grid = document.querySelector('[data-testid="division-schedule-grid"]')
       if (grid === null) return 'none'
       for (const node of [grid, ...grid.querySelectorAll('div')])
         if (node.scrollWidth > node.clientWidth + 1)
@@ -227,16 +227,16 @@ async function givePhoto(
 export default defineHarness({
   id: 'schedule/auto-scheduler/scheduler-steps',
   title:
-    'The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place',
+    'The Auto-Scheduler, division constraints, practices, venues and fields number their steps, and photos change in place',
   kind: 'e2e',
   covers: [
     'src/app/components/StepHeader.tsx',
     'src/app/components/PlacePhoto.tsx',
     'src/app/components/EditBadge.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
-    'src/app/screens/SeasonScheduleGrid.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
-    'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/screens/DivisionScheduleGrid.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
+    'src/app/screens/DivisionPracticesScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/LeagueTimeWindowsList.tsx',
@@ -269,7 +269,7 @@ export default defineHarness({
       })
       const paths = stagePaths(ids)
       await visit(paths.scheduler)
-      await pageHolds(web, 'Step 2: Select season schedule constraints')
+      await pageHolds(web, 'Step 2: Select division schedule constraints')
       await toTop(web)
       await ctx.checkpoint(
         'auto-scheduler-steps',
@@ -278,16 +278,16 @@ export default defineHarness({
             inOrder(await pageText(web), [
               'Step 1: Select fields to use in your schedule',
               'Field Manager',
-              'Step 2: Select season schedule constraints',
+              'Step 2: Select division schedule constraints',
               'Other constraints'
             ])
-            // The Constraints column comes first after the seasons' names.
+            // The Constraints column comes first after the divisions' names.
             const first = await web.page.evaluate(() => {
               const grid = document.querySelector(
-                '[data-testid="season-schedule-grid"]'
+                '[data-testid="division-schedule-grid"]'
               )
               const names = document.querySelector(
-                '[data-testid="season-schedule-names"]'
+                '[data-testid="division-schedule-names"]'
               )
               if (grid === null || names === null) return null
               const leaves = [...grid.querySelectorAll('div, span')].filter(
@@ -327,7 +327,7 @@ export default defineHarness({
             // No optional chain in page code: the transform breaks it there.
             const grid = await web.page.evaluate(() => {
               const node = document.querySelector(
-                '[data-testid="season-schedule-grid"]'
+                '[data-testid="division-schedule-grid"]'
               )
               return node === null ? '' : String(node.textContent)
             })
@@ -341,13 +341,13 @@ export default defineHarness({
       await keep(ctx, web, 'auto-scheduler-grid-end-after')
       await tapLabel(web, `${names.regular}: Set constraints`)
       await ctx.checkpoint(
-        'set-opens-season',
+        'set-opens-division',
         {
           readBack: async () => {
             await web.page.waitForFunction(
               (path: string) => location.pathname === path,
               { timeout: STEP_MS },
-              paths.season(ids.season)
+              paths.division(ids.division)
             )
             await pageHolds(web, 'Step 1: Date windows')
           }
@@ -355,12 +355,12 @@ export default defineHarness({
         web.m
       )
     },
-    'season-steps': async ctx => {
+    'division-steps': async ctx => {
       const { web, ids, names, visit } = await openStageWeb(ctx, 'park')
       const paths = stagePaths(ids)
-      const season = paths.season(ids.season)
+      const division = paths.division(ids.division)
       const pill = 'Add a field from the registry'
-      await visit(season)
+      await visit(division)
       await pageHolds(web, 'Step 6: Schedule practices')
       await ctx.checkpoint(
         'six-steps',
@@ -396,9 +396,9 @@ export default defineHarness({
         },
         web.m
       )
-      await keep(ctx, web, 'season-constraints-sizes-after')
+      await keep(ctx, web, 'division-constraints-sizes-after')
       // Another size, then the one Harbor Diamond has, so the field added
-      // below is one the season can use.
+      // below is one the division can use.
       const fieldSize = 'Required field size 50/70'
       const other = Object.keys(await sizes(web)).find(
         name => name !== fieldSize
@@ -424,10 +424,10 @@ export default defineHarness({
         },
         web.m
       )
-      await keep(ctx, web, 'season-constraints-end-after')
+      await keep(ctx, web, 'division-constraints-end-after')
       // Schedule Practices at its desktop size, in a browser opened at it.
       const wide = await second(ctx, 'parkAdmin', DESKTOP)
-      await wide.visit(`${season}/practices`)
+      await wide.visit(`${division}/practices`)
       await pageHolds(wide.web, 'Step 1: Select practice fields')
       await toTop(wide.web)
       await ctx.checkpoint(
@@ -470,7 +470,7 @@ export default defineHarness({
         }
       })
       // The practices open from the last step; a window added there and
-      // left at once is counted when the season shows again.
+      // left at once is counted when the division shows again.
       await openPractices(web)
       await pageHolds(web, 'Step 1: Select practice fields')
       await tapText(web, 'Add date window')
@@ -708,7 +708,7 @@ export default defineHarness({
       const parkField = `${names.park}/Field 1`
       const harborField = `${names.harbor}/Harbor Diamond`
       // Step 4: Harbor Field offers one game field, so tapping it adds that field.
-      await visit(paths.season(ids.season))
+      await visit(paths.division(ids.division))
       await pageHolds(web, 'Step 4: Select fields to use')
       await labelled(web, parkField)
       await tapLabel(web, 'Add a field from the registry')
@@ -720,7 +720,7 @@ export default defineHarness({
       await labelled(web, harborField)
       await scrollTo(web.m, { text: 'Step 4: Select fields to use' }, 'start')
       await ctx.checkpoint(
-        'one-tap-season',
+        'one-tap-division',
         {
           readBack: async () => {
             expect(await labelText(web, harborField)).equals(
@@ -744,7 +744,7 @@ export default defineHarness({
       await tapText(web, 'Cancel')
       await gone(web.page, 'Choose field')
       // Schedule Practices: Bayside Lot's Main field, in one tap, by its venue alone.
-      await visit(`${paths.season(ids.season)}/practices`)
+      await visit(`${paths.division(ids.division)}/practices`)
       await pageHolds(web, 'Step 1: Select practice fields')
       await tapLabel(web, 'Add a practice field from the registry')
       await pageHolds(web, 'Choose field')
@@ -910,7 +910,7 @@ export default defineHarness({
         (await apiCall(web, 'PUT', fieldPath, { name: 'North diamond' })).status
       ).equals(409)
       // Schedule Practices: the venue's only Main field, by its venue alone.
-      const practices = `${paths.season(ids.season)}/practices`
+      const practices = `${paths.division(ids.division)}/practices`
       await visit(practices)
       await pageHolds(web, 'Step 1: Select practice fields')
       await tapLabel(web, 'Add a practice field from the registry')

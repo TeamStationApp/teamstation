@@ -124,7 +124,7 @@ interface GameRow {
   id: string
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
   startAt: Date
   /** Its own zone, in which it has a calendar day. */
   timezone: string
@@ -863,7 +863,7 @@ export function liveRoutes(
           'games.id as gameId',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.season_id as seasonId',
+          'games.division_id as divisionId',
           'games.start_at as gameStartAt',
           'home.name as homeTeamName',
           'away.name as awayTeamName'
@@ -1219,7 +1219,7 @@ async function loadGame(
       'games.id as id',
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
-      'games.season_id as seasonId',
+      'games.division_id as divisionId',
       'games.start_at as startAt',
       'games.timezone as timezone',
       'home.name as homeTeamName',

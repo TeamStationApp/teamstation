@@ -8,7 +8,7 @@ import { BreakParentSheet } from '../components/BreakParentSheet'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 
 /**
- * Breaking a child's parent link from a league or season page: ask the
+ * Breaking a child's parent link from a league or division page: ask the
  * server what would change, show that in the sheet, and apply exactly the
  * reviewed preview when the person confirms.
  */

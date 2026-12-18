@@ -51,7 +51,7 @@ describe('a player highlight page (U10)', function () {
         id,
         home_team_id: fields.others === true ? f.standaloneTeam : f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: START,
         status: 'final',
         ...columns

@@ -4,7 +4,7 @@ import type { Database } from '../db/database'
 
 /**
  * What a scoreboard needs from its game: when, whether, who and the score,
- * and the teams and season that decide who may see it (a `GameScope`).
+ * and the teams and division that decide who may see it (a `GameScope`).
  */
 export interface GameRecord {
   /** Milliseconds. */
@@ -12,7 +12,7 @@ export interface GameRecord {
   status: string
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
   homeTeam: string
   awayTeam: string
   homeScore: number | null
@@ -44,7 +44,7 @@ export async function gameRecord(
       'games.status as status',
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
-      'games.season_id as seasonId',
+      'games.division_id as divisionId',
       'home.name as homeTeam',
       'away.name as awayTeam',
       'games.home_score as homeScore',

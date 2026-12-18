@@ -200,7 +200,7 @@ const asScopeRequest = asEither(
   asObject({
     type: asLiteral('subscribe'),
     scope: asLiteral('group'),
-    kind: asLiteral('season', 'league', 'node'),
+    kind: asLiteral('division', 'league', 'node'),
     groupId: asString,
     id: asString,
     protocol: asOptional(asNumber)
@@ -232,8 +232,8 @@ interface HeldScreen {
   gameId?: string
   /** For a team. */
   teamId?: string
-  /** For a group: a season, a league or a node. */
-  kind?: 'season' | 'league' | 'node'
+  /** For a group: a division, a league or a node. */
+  kind?: 'division' | 'league' | 'node'
   groupId?: string
 }
 
@@ -584,14 +584,14 @@ export function attachGameSocket(
     connection.actor = authenticated
     const game = await db
       .selectFrom('games')
-      .select(['home_team_id', 'away_team_id', 'season_id'])
+      .select(['home_team_id', 'away_team_id', 'division_id'])
       .where('id', '=', gameId)
       .executeTakeFirst()
     if (game == null) return undefined
     const scope: GameScope = {
       homeTeamId: game.home_team_id,
       awayTeamId: game.away_team_id,
-      seasonId: game.season_id
+      divisionId: game.division_id
     }
     // Read fresh: a subscribe is the one time the answer is shown.
     connection.scopes = undefined
@@ -740,12 +740,12 @@ export function attachGameSocket(
     }
     if (request.scope === 'group') {
       const { kind, groupId } = request
-      // A season's or a league's page is public (`GET /seasons/:id`): any
+      // A division's or a league's page is public (`GET /divisions/:id`): any
       // that exists may be followed.
       const seen =
-        kind === 'season'
+        kind === 'division'
           ? await db
-              .selectFrom('seasons')
+              .selectFrom('divisions')
               .select('id')
               .where('id', '=', groupId)
               .executeTakeFirst()
@@ -905,7 +905,8 @@ export function attachGameSocket(
     if (payload.r != null && connections.size > 0) {
       const more = await requestAnswerers(db, payload.r)
       for (const userId of more.userIds) named.add(userId)
-      for (const seasonId of more.seasonIds) sides.push(['season', seasonId])
+      for (const divisionId of more.divisionIds)
+        sides.push(['division', divisionId])
     }
     // Roles carried down may have moved: every scorer's teams are read again,
     // and whoever held the team before is told as well as whoever holds it now.
@@ -929,7 +930,7 @@ export function attachGameSocket(
     if (sides.length > 0 && rest.length > 0) {
       // A request reaches whoever may answer it: the staff of its sides (a
       // team's admins and coaches, or the admins of the team that keeps an
-      // external one; a season's or a league's admins), a person it names,
+      // external one; a division's or a league's admins), a person it names,
       // and every site admin. Not everybody who can see a side: a member's
       // bell reads nothing for a request they cannot answer.
       const teamSides = sides
@@ -960,8 +961,8 @@ export function attachGameSocket(
                   ? held.admin.teamIds.has(id) ||
                     held.coach.teamIds.has(id) ||
                     held.assistant.teamIds.has(id)
-                  : kind === 'season'
-                    ? held.admin.seasonIds.has(id)
+                  : kind === 'division'
+                    ? held.admin.divisionIds.has(id)
                     : held.admin.leagueIds.has(id))
           ) ||
           (held != null &&
@@ -970,8 +971,8 @@ export function attachGameSocket(
                 ? false
                 : kind === 'team'
                   ? held.admin.teamIds.has(id)
-                  : kind === 'season'
-                    ? held.admin.seasonIds.has(id)
+                  : kind === 'division'
+                    ? held.admin.divisionIds.has(id)
                     : held.admin.leagueIds.has(id)
             ))
         )
@@ -1022,7 +1023,7 @@ export function attachGameSocket(
   /**
    * Tells each socket whose screen a committed write concerns. A game goes
    * to its event's sockets, and to home and schedule, wherever the person
-   * can see the game. A team or season goes to home and schedule where the
+   * can see the game. A team or division goes to home and schedule where the
    * person sees it, and a person's own change to their home and schedule.
    * Nothing else is told: a notice nobody matches is dropped.
    */
@@ -1033,11 +1034,11 @@ export function attachGameSocket(
         : [{ connection, screen: connection.screen }]
     )
     if (asked.length === 0) return
-    const { gameId, teamId, seasonId, userId } = payload
+    const { gameId, teamId, divisionId, userId } = payload
     // A notice of one game alone (a play, its score) names it to home and
     // schedule too, so a list that shows no games can let it pass.
     const gameOnly =
-      gameId != null && teamId == null && seasonId == null && userId == null
+      gameId != null && teamId == null && divisionId == null && userId == null
     // Each screen hears it at its own moment within the window, so the
     // screens following a scope do not all read at once. One that left, or
     // moved to another screen, before its turn is not told.
@@ -1073,7 +1074,7 @@ export function attachGameSocket(
         ? undefined
         : await db
             .selectFrom('games')
-            .select(['home_team_id', 'away_team_id', 'season_id'])
+            .select(['home_team_id', 'away_team_id', 'division_id'])
             .where('id', '=', gameId)
             .executeTakeFirst()
     const game: GameScope | undefined =
@@ -1082,7 +1083,7 @@ export function attachGameSocket(
         : {
             homeTeamId: row.home_team_id,
             awayTeamId: row.away_team_id,
-            seasonId: row.season_id
+            divisionId: row.division_id
           }
     // A socket that closed or changed its screen during that read is not
     // told, and does not stop the others being told.
@@ -1101,33 +1102,33 @@ export function attachGameSocket(
             )
           if (screen.scope === 'event') return false
           if (userId != null && connection.actor.userId === userId) return false
-          return teamId != null || seasonId != null
+          return teamId != null || divisionId != null
         })
         .map(({ connection }) => connection)
     )
-    // A league's group screens hear what reaches one of its seasons.
-    const seasonsAsked = [
+    // A league's group screens hear what reaches one of its divisions.
+    const divisionsAsked = [
       ...new Set(
-        [game?.seasonId, seasonId].filter((id): id is string => id != null)
+        [game?.divisionId, divisionId].filter((id): id is string => id != null)
       )
     ]
     const leagueOf = new Map<string, string>()
     if (
-      seasonsAsked.length > 0 &&
+      divisionsAsked.length > 0 &&
       holding.some(({ screen }) => screen.kind === 'league')
     )
       for (const row of await db
-        .selectFrom('seasons')
+        .selectFrom('divisions')
         .select(['id', 'league_id'])
-        .where('id', 'in', seasonsAsked)
+        .where('id', 'in', divisionsAsked)
         .execute())
         if (row.league_id != null) leagueOf.set(row.id, row.league_id)
     const unread: Connection[] = []
     await Promise.all(
       holding.map(async ({ connection, screen }) => {
         try {
-          // A team's or a season's page shows no play: a post that changed
-          // what they show (a final score) names their teams and season too.
+          // A team's or a division's page shows no play: a post that changed
+          // what they show (a final score) names their teams and division too.
           if (
             (screen.scope === 'team' || screen.scope === 'group') &&
             gameOnly &&
@@ -1145,14 +1146,14 @@ export function attachGameSocket(
             return
           }
           if (screen.scope === 'group') {
-            const seasons = [game?.seasonId, seasonId].filter(
+            const divisions = [game?.divisionId, divisionId].filter(
               (id): id is string => id != null
             )
             if (
-              screen.kind === 'season'
-                ? seasons.includes(screen.groupId!)
+              screen.kind === 'division'
+                ? divisions.includes(screen.groupId!)
                 : screen.kind === 'league' &&
-                  seasons.some(id => leagueOf.get(id) === screen.groupId)
+                  divisions.some(id => leagueOf.get(id) === screen.groupId)
             )
               tell(connection, screen)
             return
@@ -1175,12 +1176,12 @@ export function attachGameSocket(
             tell(connection, screen)
             return
           }
-          if (teamId == null && seasonId == null) return
+          if (teamId == null && divisionId == null) return
           const scopes = await scopesOf(connection)
           if (
             scopes.isAdmin ||
             (teamId != null && scopes.teamIds.has(teamId)) ||
-            (seasonId != null && scopes.seasonIds.has(seasonId))
+            (divisionId != null && scopes.divisionIds.has(divisionId))
           )
             tell(connection, screen)
         } catch (error: unknown) {

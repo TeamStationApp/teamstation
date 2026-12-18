@@ -129,10 +129,10 @@ export async function leagueUmpire(
  * Whether the viewer (`family[0]`, through any of its merged accounts) is
  * accepted into the league at any level, which puts every one of the league's
  * games in their umpire schedule: they administer it (`leagueAdmin`), are a
- * member of it or of one of its seasons, hold any role on it, on one of its
- * seasons or on a team active in one of its seasons, belong in any role to
+ * member of it or of one of its divisions, hold any role on it, on one of its
+ * divisions or on a team active in one of its divisions, belong in any role to
  * such a team, or anyone in the family plays on one (a guardian's child). A
- * team whose `season_teams` row is inactive counts for none of these, and a
+ * team whose `division_teams` row is inactive counts for none of these, and a
  * follower is never accepted.
  */
 export async function umpireAcceptance(
@@ -152,8 +152,8 @@ export async function umpireAcceptance(
   const { accepted } = await db
     .selectNoFrom(eb => {
       const activeTeams = eb
-        .selectFrom('season_teams as st')
-        .innerJoin('seasons as s', 's.id', 'st.season_id')
+        .selectFrom('division_teams as st')
+        .innerJoin('divisions as s', 's.id', 'st.division_id')
         .select('st.team_id')
         .where('s.league_id', '=', leagueId)
         .where('st.active', '=', true)
@@ -168,8 +168,8 @@ export async function umpireAcceptance(
           ),
           eb.exists(
             eb
-              .selectFrom('season_members as m')
-              .innerJoin('seasons as s', 's.id', 'm.season_id')
+              .selectFrom('division_members as m')
+              .innerJoin('divisions as s', 's.id', 'm.division_id')
               .select('m.id')
               .where('s.league_id', '=', leagueId)
               .where('m.user_id', 'in', viewer)
@@ -186,12 +186,12 @@ export async function umpireAcceptance(
                     rb('r.scope_id', '=', leagueId)
                   ]),
                   rb.and([
-                    rb('r.scope_type', '=', 'season'),
+                    rb('r.scope_type', '=', 'division'),
                     rb(
                       'r.scope_id',
                       'in',
                       rb
-                        .selectFrom('seasons')
+                        .selectFrom('divisions')
                         .select('id')
                         .where('league_id', '=', leagueId)
                     )
@@ -221,7 +221,7 @@ export async function umpireAcceptance(
 }
 /**
  * The league's umpire schedule as `actor` sees it, its rows in `sort`, else
- * the league's default sort, else Date 1→9 then Season A→Z. The people it
+ * the league's default sort, else Date 1→9 then Division A→Z. The people it
  * names are short, except those a `reader` (passed by a read alone) may read
  * in full.
  */
@@ -249,10 +249,10 @@ async function sortedSchedule(
   sort: UmpireSortKey[] | undefined
 ): Promise<{ schedule: UmpireSchedule; keys: Map<string, UmpireSortRow> }> {
   const isAdmin = await umpireAccess(db, actor, leagueId, view)
-  if (filters.priorSeasons != null && view !== 'schedule')
-    throw badRequest('priorSeasons requires schedule view')
-  if (filters.priorSeasons === true && !isAdmin)
-    throw forbidden('Only league administrators can include prior seasons')
+  if (filters.priorDivisions != null && view !== 'schedule')
+    throw badRequest('priorDivisions requires schedule view')
+  if (filters.priorDivisions === true && !isAdmin)
+    throw forbidden('Only league administrators can include prior divisions')
   const error = umpireFilterError(filters)
   if (error != null) throw badRequest(error)
   const family = await umpireFamily(db, actor.userId)
@@ -271,25 +271,33 @@ async function sortedSchedule(
     .where('t.league_id', '=', leagueId)
     .execute()
   const counts = await db
-    .selectFrom('season_umpire_type_requirements')
+    .selectFrom('division_umpire_type_requirements')
     .selectAll()
     .execute()
-  const seasons = await db
-    .selectFrom('seasons')
-    .innerJoin('season_umpire_requirements as r', 'r.season_id', 'seasons.id')
+  const divisions = await db
+    .selectFrom('divisions')
+    .innerJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
     .innerJoin('umpire_levels as l', 'l.id', 'r.level_id')
-    .leftJoin('season_umpire_priorities as p', 'p.season_id', 'seasons.id')
+    .leftJoin(
+      'division_umpire_priorities as p',
+      'p.division_id',
+      'divisions.id'
+    )
     .select([
-      'seasons.id',
-      'seasons.name',
-      'seasons.starts_on',
-      'seasons.ends_on',
-      'seasons.timezone',
+      'divisions.id',
+      'divisions.name',
+      'divisions.starts_on',
+      'divisions.ends_on',
+      'divisions.timezone',
       'r.level_id',
       'l.name as level_name',
       'p.position as priority'
     ])
-    .where('seasons.league_id', '=', leagueId)
+    .where('divisions.league_id', '=', leagueId)
     .execute()
   const league = await db
     .selectFrom('leagues')
@@ -408,11 +416,16 @@ async function sortedSchedule(
   const keys = new Map<string, UmpireSortRow>()
   const instant = now()
   const current = await db
-    .selectFrom('seasons')
-    .innerJoin('season_teams as st', 'st.season_id', 'seasons.id')
+    .selectFrom('divisions')
+    .innerJoin('division_teams as st', 'st.division_id', 'divisions.id')
     .innerJoin('teams', 'teams.id', 'st.team_id')
-    .select(['seasons.ends_on', 'seasons.timezone', 'teams.id', 'teams.name'])
-    .where('seasons.league_id', '=', leagueId)
+    .select([
+      'divisions.ends_on',
+      'divisions.timezone',
+      'teams.id',
+      'teams.name'
+    ])
+    .where('divisions.league_id', '=', leagueId)
     .execute()
   const liveTeams = current.filter(
     s =>
@@ -437,12 +450,12 @@ async function sortedSchedule(
   ]
   const teams = await db.selectFrom('teams').select(['id', 'name']).execute()
   for (const game of games) {
-    const season = seasons.find(s => s.id === game.season_id)
-    if (season == null) continue
+    const division = divisions.find(s => s.id === game.division_id)
+    if (division == null) continue
     const positions = umpirePositions(
       catalog,
       counts
-        .filter(c => c.season_id === season.id)
+        .filter(c => c.division_id === division.id)
         .map(c => ({
           typeId: c.type_id,
           required: c.required_count,
@@ -452,10 +465,10 @@ async function sortedSchedule(
     if (positions.length === 0) continue
     if (
       view === 'schedule' &&
-      filters.priorSeasons !== true &&
-      calendarDateText(season.ends_on)! <
+      filters.priorDivisions !== true &&
+      calendarDateText(division.ends_on)! <
         new Intl.DateTimeFormat('en-CA', {
-          timeZone: season.timezone,
+          timeZone: division.timezone,
           year: 'numeric',
           month: '2-digit',
           day: '2-digit'
@@ -477,16 +490,16 @@ async function sortedSchedule(
     if (
       filters.levels != null &&
       filters.levels.length > 0 &&
-      (!filters.levels.includes(season.level_id) ||
+      (!filters.levels.includes(division.level_id) ||
         requiredSlots.every(slot => held.some(a => a.slot === slot)))
     )
       continue
     const row: UmpireGameRow = {
       id: game.id,
-      seasonId: season.id,
-      seasonName: season.name,
-      levelId: season.level_id,
-      levelName: season.level_name,
+      divisionId: division.id,
+      divisionName: division.name,
+      levelId: division.level_id,
+      levelName: division.level_name,
       ...interval,
       timezone: game.timezone,
       date: gameDate(game),
@@ -522,7 +535,7 @@ async function sortedSchedule(
         name: p.name,
         displayName: p.displayName,
         assignedBy: author.userId,
-        teams: await affiliations(p, season.id),
+        teams: await affiliations(p, division.id),
         canRemove:
           isAdmin ||
           ((family[0].userId === p.userId ||
@@ -560,7 +573,7 @@ async function sortedSchedule(
     for (const slot of slots)
       row.choices[slot] = eligible.map(p => {
         const certs = certifications.filter(
-          c => p.userIds.includes(c.user_id) && c.level_id === season.level_id
+          c => p.userIds.includes(c.user_id) && c.level_id === division.level_id
         )
         const { playing, umpiring } = availability.get(p.userId)!
         // Rows reach here only inside the viewer's window, so only the
@@ -577,7 +590,7 @@ async function sortedSchedule(
               : !roles.some(r => p.userIds.includes(r.user_id))
                 ? 'not an umpire for this league'
                 : certs.length === 0 || !certs.some(c => c.enabled)
-                  ? `not certified for ${season.level_name}`
+                  ? `not certified for ${division.level_name}`
                   : !certs.some(
                         c =>
                           c.type_id ===
@@ -593,10 +606,10 @@ async function sortedSchedule(
       id: row.id,
       start,
       day: localDate(start, filters.timezone ?? game.timezone),
-      seasonId: season.id,
-      seasonName: season.name,
-      seasonPriority: season.priority,
-      levelName: season.level_name
+      divisionId: division.id,
+      divisionName: division.name,
+      divisionPriority: division.priority,
+      levelName: division.level_name
     })
   }
   const order = umpireRowOrder(applied)
@@ -732,15 +745,15 @@ export function parseUmpireFilters(
     return value
   }
   if (
-    query.priorSeasons != null &&
-    query.priorSeasons !== 'true' &&
-    query.priorSeasons !== 'false'
+    query.priorDivisions != null &&
+    query.priorDivisions !== 'true' &&
+    query.priorDivisions !== 'false'
   )
-    throw badRequest('Supply one priorSeasons boolean')
+    throw badRequest('Supply one priorDivisions boolean')
   return {
-    ...(query.priorSeasons == null
+    ...(query.priorDivisions == null
       ? {}
-      : { priorSeasons: query.priorSeasons === 'true' }),
+      : { priorDivisions: query.priorDivisions === 'true' }),
     ...(query.timezone == null ? {} : { timezone: time('timezone') }),
     ...(query.filterTimezone == null
       ? {}

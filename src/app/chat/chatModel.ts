@@ -69,9 +69,9 @@ export function groupChats(chats: ConversationListItem[]): ChatGroup[] {
 const SUBGROUP: Record<ConversationListItem['kind'], string> = {
   leagueOrg: 'Org',
   leagueUmpires: 'Umpires',
-  seasonStaff: 'Staff',
-  seasonAllStaff: 'All Staff',
-  seasonAnnouncements: 'Announcements',
+  divisionStaff: 'Staff',
+  divisionAllStaff: 'All Staff',
+  divisionAnnouncements: 'Announcements',
   teamStaff: 'Staff',
   teamMembers: 'Members',
   teamFans: 'Fans',
@@ -127,15 +127,15 @@ export function contentPreview(
  * Whether the person may start a DM at all. Somebody whose only ties are
  * follows (Fans chats and DMs they were added to) never may, and the server
  * would answer every name with `notCandidate`; anyone who shares a Staff,
- * Members, Season Staff, All Staff or Org chat may name someone.
+ * Members, Division Staff, All Staff or Org chat may name someone.
  */
 export function canStartDm(chats: ConversationListItem[]): boolean {
   return chats.some(
     chat =>
       chat.kind === 'teamStaff' ||
       chat.kind === 'teamMembers' ||
-      chat.kind === 'seasonStaff' ||
-      chat.kind === 'seasonAllStaff' ||
+      chat.kind === 'divisionStaff' ||
+      chat.kind === 'divisionAllStaff' ||
       chat.kind === 'leagueOrg'
   )
 }

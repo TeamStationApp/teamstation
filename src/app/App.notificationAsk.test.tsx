@@ -93,7 +93,7 @@ describe('the app’s ask about notifications', function () {
         nonMemberView: true,
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -105,10 +105,10 @@ describe('the app’s ask about notifications', function () {
     proto.teamSchedule = async () => []
     proto.teamStaff = async () => []
     proto.roster = async () => []
-    proto.seasonTeams = async () => []
-    proto.seasonGamesPage = async (_id, query) => pageOfGames([], query)
+    proto.divisionTeams = async () => []
+    proto.divisionGamesPage = async (_id, query) => pageOfGames([], query)
     proto.standings = async () => []
-    proto.seasons = async () => []
+    proto.divisions = async () => []
     proto.accountSettings = async () => await new Promise(() => {})
     proto.chatReports = async () => []
     proto.chatLinks = async () => []

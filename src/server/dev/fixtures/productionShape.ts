@@ -53,7 +53,7 @@ export async function runProductionShape(
       id: liveGame,
       home_team_id: base.ids.homeTeam,
       away_team_id: base.ids.awayTeam,
-      season_id: base.ids.season,
+      division_id: base.ids.division,
       start_at: new Date(now),
       venue: 'Replay Field',
       status: 'scheduled'

@@ -21,7 +21,7 @@ import { pointAtStack } from './pointAtStack'
 /** The app id the caller passed for this run's platform. */
 export const appOf = (ctx: HarnessContext): string =>
   ctx.app(ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android')
-export const PLACEHOLDER = 'Search leagues, seasons, teams and people'
+export const PLACEHOLDER = 'Search leagues, divisions, teams and people'
 
 export interface Box {
   x: number

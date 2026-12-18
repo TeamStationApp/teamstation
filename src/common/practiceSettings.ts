@@ -16,10 +16,10 @@ export interface PracticeSettings {
   fieldIds: string[]
   practiceMinutes: number
   sameSlot: boolean
-  /** How many other teams of the season may share one practice slot. */
+  /** How many other teams of the division may share one practice slot. */
   shareTeams: number
   blocks: PracticeBlock[]
-  /** Days closed to the season's practices in every date window. */
+  /** Days closed to the division's practices in every date window. */
   blackouts: string[]
   timedBlackouts: TimedBlackout[]
 }
@@ -70,10 +70,10 @@ function asPracticeBlock(raw: unknown): PracticeBlock {
   }
 }
 
-/** Practice settings have their own date ranges, independent of the season's game dates. */
+/** Practice settings have their own date ranges, independent of the division's game dates. */
 export function asPracticeSettings(raw: unknown): PracticeSettings {
   if (!isRecord(raw))
-    throw new TypeError('Choose the season’s practice settings')
+    throw new TypeError('Choose the division’s practice settings')
   const {
     fieldIds = [],
     practiceMinutes = 90,

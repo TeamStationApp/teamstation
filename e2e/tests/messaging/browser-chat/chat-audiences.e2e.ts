@@ -58,7 +58,7 @@ async function tabs(device: Device): Promise<string[]> {
 }
 
 /**
- * Parent A reads Announcements and may react but not write; season admin
+ * Parent A reads Announcements and may react but not write; division admin
  * S posts and A, Eagles player E and the Eagles coach see it; fan F has no
  * Announcements at all.
  */
@@ -73,10 +73,10 @@ async function announcements(ctx: HarnessContext): Promise<void> {
     }>
     const found = chats.find(
       chat =>
-        chat.kind === 'seasonAnnouncements' &&
-        chat.scope?.id === world.ids.season
+        chat.kind === 'divisionAnnouncements' &&
+        chat.scope?.id === world.ids.division
     )
-    assert(found != null, 'S has the season’s Announcements')
+    assert(found != null, 'S has the division’s Announcements')
     const title = found.title
     assert.match(title, /^Spring 2027 - .+ Announcements$/)
     await openChat(devices, admin, title)
@@ -86,7 +86,7 @@ async function announcements(ctx: HarnessContext): Promise<void> {
     await openChat(devices, parentA, title)
     await waitForText(parentA, 'Opening day is Saturday')
     assert.equal(await hasComposer(parentA), false)
-    await waitForText(parentA, 'Only season staff post here')
+    await waitForText(parentA, 'Only division staff post here')
     await messageAction(parentA, 'Opening day is Saturday', 'Send an emoji')
     await typeInto(parentA, 'More emoji', 'thumbs up')
     await press(parentA, 'thumbs up')
@@ -117,7 +117,7 @@ async function announcements(ctx: HarnessContext): Promise<void> {
       kind: string
     }>
     assert.equal(
-      fanChats.some(chat => chat.kind === 'seasonAnnouncements'),
+      fanChats.some(chat => chat.kind === 'divisionAnnouncements'),
       false
     )
     assert(!(await bodyText(fan)).includes('Announcements'))
@@ -266,7 +266,7 @@ async function fanFollows(ctx: HarnessContext): Promise<void> {
     )
     await page.m.tapOn({ css: `[data-testid="${navTabId('search')}"]` })
     // The whole name: other copies of the fixture share the stack.
-    await typeInto(page, 'Search leagues, seasons, teams and people', hawks)
+    await typeInto(page, 'Search leagues, divisions, teams and people', hawks)
     await until(
       'the Hawks follow control',
       async () =>
@@ -465,7 +465,7 @@ export default defineHarness({
   fixtures: ['browser-chat', 'browser-chat-family'],
   minutes: 14,
   scenarios: {
-    'announcements-written-by-season-staff': announcements,
+    'announcements-written-by-division-staff': announcements,
     'safesport-includes-another-adult': safeSport,
     'fan-follows-team-public-sections': fanFollows,
     'staff-message-a-fan-who-may-only-reply': staffMessageFan,

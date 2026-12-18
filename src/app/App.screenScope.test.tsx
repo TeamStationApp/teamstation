@@ -88,7 +88,7 @@ describe('the scope the visible route holds', () => {
     api.chatBlocks = async () => []
     api.home = async () => {
       reads.push('home')
-      return { teams: [], seasons: [], leagues: [] }
+      return { teams: [], divisions: [], leagues: [] }
     }
     api.guardedPlayers = async () => []
     api.recentGame = async () => null
@@ -261,7 +261,7 @@ describe('which scope a route holds', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
   type Top = Parameters<typeof screenScopeOf>[1]
-  it('holds home and schedule (Videos too) as tabs, an event for a game, its scoring and Coach Game, a team, a season or league, and nothing else', () => {
+  it('holds home and schedule (Videos too) as tabs, an event for a game, its scoring and Coach Game, a team, a division or league, and nothing else', () => {
     expect(screenScopeOf('home', undefined, false)).deep.equals({
       scope: 'home'
     })
@@ -293,7 +293,7 @@ describe('which scope a route holds', () => {
       screenScopeOf('home', { name: 'scoreOptions', gameId: 'g1' }, false)
     ).equals(undefined)
     expect(screenScopeOf('home', { name: 'account' }, false)).equals(undefined)
-    // A team, a season and a league hold their own.
+    // A team, a division and a league hold their own.
     expect(
       screenScopeOf(
         'home',
@@ -310,9 +310,9 @@ describe('which scope a route holds', () => {
     expect(
       screenScopeOf(
         'home',
-        { name: 'season', season: { id: 's1' } } as unknown as Top,
+        { name: 'division', division: { id: 's1' } } as unknown as Top,
         false
       )
-    ).deep.equals({ scope: 'group', kind: 'season', id: 's1' })
+    ).deep.equals({ scope: 'group', kind: 'division', id: 's1' })
   })
 })

@@ -26,8 +26,8 @@ export function umpireSortFieldName(key: UmpireSortKey): string {
   const field = umpireSortField(key)
   return field === 'date'
     ? lstrings.umpire_sort_date
-    : field === 'season'
-      ? lstrings.umpire_sort_season
+    : field === 'division'
+      ? lstrings.umpire_sort_division
       : lstrings.umpire_sort_certification
 }
 /** Which way a key runs, in words. */
@@ -37,15 +37,15 @@ export function umpireSortOrderName(key: UmpireSortKey): string {
       return lstrings.umpire_sort_oldest
     case '-date':
       return lstrings.umpire_sort_newest
-    case 'season':
+    case 'division':
     case 'certification':
       return lstrings.umpire_sort_a_z
-    case '-season':
+    case '-division':
     case '-certification':
       return lstrings.umpire_sort_z_a
-    case 'seasonPriority':
+    case 'divisionPriority':
       return lstrings.umpire_sort_league_first
-    case '-seasonPriority':
+    case '-divisionPriority':
       return lstrings.umpire_sort_league_last
   }
 }
@@ -56,9 +56,9 @@ export function umpireSortOrderName(key: UmpireSortKey): string {
  */
 export function umpireSortWheelLabel(key: UmpireSortKey): string {
   const order =
-    key === 'seasonPriority'
+    key === 'divisionPriority'
       ? lstrings.umpire_sort_wheel_league_first
-      : key === '-seasonPriority'
+      : key === '-divisionPriority'
         ? lstrings.umpire_sort_wheel_league_last
         : umpireSortOrderName(key)
   return `${umpireSortFieldName(key)} · ${order}`

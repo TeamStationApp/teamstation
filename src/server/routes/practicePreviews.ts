@@ -1,9 +1,9 @@
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
+import { MAX_SETUP_DIVISIONS } from '../../common/divisionScheduling'
 import { badRequest, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
-import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import {
   completePracticePreview,
   discardPracticePreparation,
@@ -19,18 +19,18 @@ import { scheduleResultBody } from '../jsonBody'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 
-function seasonSelection(raw: unknown): string[] {
+function divisionSelection(raw: unknown): string[] {
   if (
     !isRecord(raw) ||
-    !Array.isArray(raw.seasonIds) ||
-    raw.seasonIds.length === 0 ||
-    raw.seasonIds.length > MAX_SETUP_SEASONS ||
-    !raw.seasonIds.every(
+    !Array.isArray(raw.divisionIds) ||
+    raw.divisionIds.length === 0 ||
+    raw.divisionIds.length > MAX_SETUP_DIVISIONS ||
+    !raw.divisionIds.every(
       (id: unknown): id is string => typeof id === 'string' && id.length > 0
     )
   )
-    throw badRequest('Choose the seasons whose practices you want to build')
-  return [...new Set(raw.seasonIds)]
+    throw badRequest('Choose the divisions whose practices you want to build')
+  return [...new Set(raw.divisionIds)]
 }
 
 export function practicePreviewRoutes(
@@ -49,7 +49,7 @@ export function practicePreviewRoutes(
             db,
             req.actor!,
             String(req.params.leagueId),
-            seasonSelection(req.body),
+            divisionSelection(req.body),
             clock
           )
         )

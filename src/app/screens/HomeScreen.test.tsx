@@ -8,16 +8,16 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type {
+  DivisionGame,
+  DivisionSummary,
   GameDetail,
   LiveNow,
   Playback,
-  SeasonGame,
-  SeasonSummary,
   TeamStationClient,
   TeamSummary,
   UserMatch
 } from '../../common/api'
-import { asSeasonGame, asTeamSummary, asUserMatch } from '../../common/api'
+import { asDivisionGame, asTeamSummary, asUserMatch } from '../../common/api'
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
@@ -154,16 +154,16 @@ function team(
     logoUrl: null,
     record: null,
     kind: 'full',
-    seasonCategory: 'inSeason',
+    divisionCategory: 'inSeason',
     ...patch
   })
 }
 
-function season(
+function division(
   id: string,
   name: string,
-  patch: Partial<SeasonSummary> = {}
-): SeasonSummary {
+  patch: Partial<DivisionSummary> = {}
+): DivisionSummary {
   return {
     id,
     leagueId: null,
@@ -180,8 +180,8 @@ function season(
   }
 }
 
-function recentGame(patch: Partial<SeasonGame> = {}): SeasonGame {
-  return asSeasonGame({
+function recentGame(patch: Partial<DivisionGame> = {}): DivisionGame {
+  return asDivisionGame({
     id: 'gam_recent',
     homeTeamId: 'tem_sox',
     awayTeamId: 'tem_hawks',
@@ -189,7 +189,7 @@ function recentGame(patch: Partial<SeasonGame> = {}): SeasonGame {
     awayTeamName: 'Alta Hawks',
     homeTeamExternal: false,
     awayTeamExternal: false,
-    seasonId: 'sea_spring',
+    divisionId: 'sea_spring',
     startAt: '2026-05-20T17:00:00.000Z',
     venue: 'Field 3',
     status: 'final',
@@ -272,17 +272,17 @@ interface Setup {
   follows?: () => Promise<PublicGroup[]>
   /** The players this person guards; given, Home can open a player. */
   players?: () => Promise<UserMatch[]>
-  /** Their own leagues, seasons and teams; given, Home can open a group. */
+  /** Their own leagues, divisions and teams; given, Home can open a group. */
   groups?: () => Promise<PublicGroup[]>
   teams?: () => Promise<TeamSummary[]>
-  seasons?: () => Promise<SeasonSummary[]>
-  /** Home's three lists. When absent, they are built from teams, seasons, groups, and follows. */
+  divisions?: () => Promise<DivisionSummary[]>
+  /** Home's three lists. When absent, they are built from teams, divisions, groups, and follows. */
   home?: () => Promise<{
     teams: unknown[]
-    seasons: unknown[]
+    divisions: unknown[]
     leagues: unknown[]
   }>
-  recent?: () => Promise<SeasonGame | null>
+  recent?: () => Promise<DivisionGame | null>
   live?: () => Promise<LiveNow[]>
   videos?: GameDetail['videos']
   playbackUrl?: (videoId: string) => string | null
@@ -292,7 +292,7 @@ interface Setup {
 
 interface Calls {
   teams: TeamSummary[]
-  seasons: SeasonSummary[]
+  divisions: DivisionSummary[]
   groups: Array<{ kind: string; id: string }>
   games: Array<{ gameId: string; title: string; options?: unknown }>
   players: unknown[][]
@@ -304,7 +304,7 @@ interface Calls {
 async function mount(setup: Setup = {}): Promise<Calls> {
   const calls: Calls = {
     teams: [],
-    seasons: [],
+    divisions: [],
     groups: [],
     games: [],
     players: [],
@@ -320,18 +320,17 @@ async function mount(setup: Setup = {}): Promise<Calls> {
     ownGroups: setup.groups ?? (async () => []),
     follows: setup.follows ?? (async () => []),
     teams: setup.teams ?? (async () => []),
-    seasons: setup.seasons ?? (async () => []),
+    divisions: setup.divisions ?? (async () => []),
     home:
       setup.home ??
       (async () => {
-        const [loadedTeams, loadedSeasons, groups, follows] = await Promise.all(
-          [
+        const [loadedTeams, loadedDivisions, groups, follows] =
+          await Promise.all([
             (setup.teams ?? (async () => []))(),
-            (setup.seasons ?? (async () => []))(),
+            (setup.divisions ?? (async () => []))(),
             setup.groups == null ? [] : setup.groups(),
             setup.follows == null ? [] : setup.follows()
-          ]
-        )
+          ])
         const member = <T extends { id: string }>(
           row: T
         ): T & { direct: true; source: 'member' } => ({
@@ -347,7 +346,7 @@ async function mount(setup: Setup = {}): Promise<Calls> {
           source: 'follow'
         })
         const teamIds = new Set(loadedTeams.map(row => row.id))
-        const seasonIds = new Set(loadedSeasons.map(row => row.id))
+        const divisionIds = new Set(loadedDivisions.map(row => row.id))
         const ownLeagues = groups.filter(group => group.kind === 'league')
         const leagueIds = new Set(ownLeagues.map(row => row.id))
         return {
@@ -357,11 +356,11 @@ async function mount(setup: Setup = {}): Promise<Calls> {
               .filter(group => group.kind === 'team' && !teamIds.has(group.id))
               .map(follow)
           ],
-          seasons: [
-            ...loadedSeasons.map(member),
+          divisions: [
+            ...loadedDivisions.map(member),
             ...follows
               .filter(
-                group => group.kind === 'season' && !seasonIds.has(group.id)
+                group => group.kind === 'division' && !divisionIds.has(group.id)
               )
               .map(follow)
           ],
@@ -405,7 +404,7 @@ async function mount(setup: Setup = {}): Promise<Calls> {
             now={JUST_AFTER}
             onCreateGroup={() => undefined}
             onOpenTeam={opened => calls.teams.push(opened)}
-            onOpenSeason={opened => calls.seasons.push(opened)}
+            onOpenDivision={opened => calls.divisions.push(opened)}
             onOpenGame={(gameId, title, options) =>
               calls.games.push({ gameId, title, options })
             }
@@ -500,7 +499,7 @@ describe('the home screen', function () {
     restoreVideo = undefined
   })
 
-  it('says it is loading until the teams and seasons arrive', async function () {
+  it('says it is loading until the teams and divisions arrive', async function () {
     let finish: (teams: TeamSummary[]) => void = () => undefined
     await mount({
       teams: async () =>
@@ -520,7 +519,7 @@ describe('the home screen', function () {
   it('draws nothing from an answer that arrives after it has gone', async function () {
     let finish: (teams: TeamSummary[]) => void = () => undefined
     let finishLive: (live: LiveNow[]) => void = () => undefined
-    let finishRecent: (game: SeasonGame | null) => void = () => undefined
+    let finishRecent: (game: DivisionGame | null) => void = () => undefined
     let askedRecent = false
     await mount({
       teams: async () =>
@@ -546,7 +545,7 @@ describe('the home screen', function () {
     // Gone between the lists and the recent game: that is not asked for.
     await mount({
       recent: async () =>
-        await new Promise<SeasonGame | null>(resolve => {
+        await new Promise<DivisionGame | null>(resolve => {
           askedRecent = true
           finishRecent = resolve
         })
@@ -585,10 +584,10 @@ describe('the home screen', function () {
 
   it('offers creation actions and hides empty sections', async function () {
     await mount()
-    for (const action of ['Create League', 'Create Season', 'Create Team'])
+    for (const action of ['Create League', 'Create Division', 'Create Team'])
       expect(text()).includes(action)
     expect(text()).not.includes('YOUR TEAMS')
-    expect(text()).not.includes('SEASONS')
+    expect(text()).not.includes('DIVISIONS')
     expect(text()).not.includes('LIVE NOW')
     expect(text()).not.includes('RECENT GAME')
   })
@@ -636,7 +635,7 @@ describe('the home screen', function () {
     failed = true
     await clock.tick()
     expect(text()).includes('Recent game unavailable')
-    for (const action of ['Create League', 'Create Season', 'Create Team'])
+    for (const action of ['Create League', 'Create Division', 'Create Team'])
       expect(text()).includes(action)
     failed = false
     await clock.tick()
@@ -657,34 +656,34 @@ describe('the home screen', function () {
     expect(text()).not.includes('Create Team')
   })
 
-  it('lists teams above seasons, and opens whichever is tapped', async function () {
+  it('lists teams above divisions, and opens whichever is tapped', async function () {
     const hawks = team('tem_hawks', 'Alta Hawks', {
       shortName: 'Hawks',
-      record: { w: 12, l: 3, t: 0, seasonName: 'QPLL Spring 2026' }
+      record: { w: 12, l: 3, t: 0, divisionName: 'QPLL Spring 2026' }
     })
     const sox = team('tem_sox', 'Bay Stars', {
       shortName: 'Sox',
-      record: { w: 5, l: 6, t: 1, seasonName: null }
+      record: { w: 5, l: 6, t: 1, divisionName: null }
     })
     const rays = team('tem_rays', 'Rays', { shortName: 'Rays' })
     const owls = team('tem_owls', 'Owls')
-    const spring = season('sea_spring', 'QPLL Spring 2026', {
+    const spring = division('sea_spring', 'QPLL Spring 2026', {
       term: 'Spring'
     })
-    const fall = season('sea_fall', 'Fall Ball 2025')
+    const fall = division('sea_fall', 'Fall Ball 2025')
     const calls = await mount({
       teams: async () => [hawks, sox, rays, owls],
-      seasons: async () => [spring, fall]
+      divisions: async () => [spring, fall]
     })
 
     const page = text()
     expect(page).includes('YOUR TEAMS')
-    expect(page).includes('SEASONS')
-    labelled('Create Season')
-    expect(page.indexOf('YOUR TEAMS')).lessThan(page.indexOf('SEASONS'))
+    expect(page).includes('DIVISIONS')
+    labelled('Create Division')
+    expect(page.indexOf('YOUR TEAMS')).lessThan(page.indexOf('DIVISIONS'))
     expect(page).not.includes('Nothing to watch yet')
 
-    // A record reads with its season, or else the short name; a tie only
+    // A record reads with its division, or else the short name; a tie only
     // when there was one; and a team with neither has no second line.
     labelled('Alta Hawks, QPLL Spring 2026 · 12–3')
     labelled('Bay Stars, Sox · 5–6–1')
@@ -696,7 +695,7 @@ describe('the home screen', function () {
     await press(labelled('Bay Stars, Sox · 5–6–1'))
     expect(calls.teams.map(row => row.id)).deep.equals(['tem_sox'])
     await press(labelled('Fall Ball 2025, 6 teams · 30 games · 12 videos'))
-    expect(calls.seasons.map(row => row.id)).deep.equals(['sea_fall'])
+    expect(calls.divisions.map(row => row.id)).deep.equals(['sea_fall'])
   })
 
   it('plays the recent game in its card, and opens it to watch or to the box score', async function () {
@@ -1067,8 +1066,8 @@ describe('the home screen', function () {
 
 /** What each large card says under its title. */
 const CARD_WORDS = {
-  'Create League': 'Create an organization that runs multiple seasons',
-  'Create Season': 'Create a season or tournament with a game schedule',
+  'Create League': 'Create an organization that runs multiple divisions',
+  'Create Division': 'Create a division or tournament with a game schedule',
   'Create Team': 'A team is a collection of coaches, staff, and players'
 }
 
@@ -1206,7 +1205,7 @@ describe('the home screen’s players', function () {
         asked.home++
         return {
           teams: [team('tem_hawks', 'Alta Hawks')],
-          seasons: [],
+          divisions: [],
           leagues: []
         }
       },
@@ -1224,7 +1223,7 @@ describe('the home screen’s players', function () {
           now={JUST_AFTER}
           onCreateGroup={() => undefined}
           onOpenTeam={() => undefined}
-          onOpenSeason={() => undefined}
+          onOpenDivision={() => undefined}
           onOpenGame={() => undefined}
           onOpenPlayer={() => {
             opened.push(which)
@@ -1269,14 +1268,14 @@ describe('the home screen’s create cards', function () {
     const page = text()
     for (const title of [
       'Create League',
-      'Create Season',
+      'Create Division',
       'Create Team'
     ] as const)
       expect(page.indexOf(CARD_WORDS[title])).lessThan(
         page.indexOf('RECENT GAME')
       )
     largeCard('Create League')
-    largeCard('Create Season')
+    largeCard('Create Division')
     largeCard('Create Team')
   })
 
@@ -1288,7 +1287,7 @@ describe('the home screen’s create cards', function () {
     })
     const page = text()
     largeCard('Create League')
-    largeCard('Create Season')
+    largeCard('Create Division')
     // The kind there is keeps its own Create beside its title.
     expect(labelled('Create Team').textContent).equals('Create Team')
     expect(page.indexOf('YOUR PLAYERS')).lessThan(page.indexOf('YOUR TEAMS'))
@@ -1296,13 +1295,13 @@ describe('the home screen’s create cards', function () {
       page.indexOf(CARD_WORDS['Create League'])
     )
     expect(page.indexOf(CARD_WORDS['Create League'])).lessThan(
-      page.indexOf(CARD_WORDS['Create Season'])
+      page.indexOf(CARD_WORDS['Create Division'])
     )
     expect(
       page
         .trim()
         .endsWith(
-          'Spring 2027, Fall 2026, or 2026 Labor Day Classic. Seasons can be standalone or managed by a league.'
+          'Spring 2027, Fall 2026, or 2026 Labor Day Classic. Divisions can be standalone or managed by a league.'
         )
     ).equals(true)
     expect(page).not.includes(CARD_WORDS['Create Team'])
@@ -1311,7 +1310,7 @@ describe('the home screen’s create cards', function () {
   it('shows one missing kind as a large card at the bottom', async function () {
     await mount({
       groups: async () => [league('lea_demo', 'Demo League')],
-      seasons: async () => [season('sea_spring', 'Demo Spring')]
+      divisions: async () => [division('sea_spring', 'Demo Spring')]
     })
     const page = text()
     largeCard('Create Team')
@@ -1319,25 +1318,25 @@ describe('the home screen’s create cards', function () {
       page.indexOf(CARD_WORDS['Create Team'])
     )
     expect(
-      page.trim().endsWith('its parent seasons, or its parent league.')
+      page.trim().endsWith('its parent divisions, or its parent league.')
     ).equals(true)
     expect(page).not.includes(CARD_WORDS['Create League'])
-    expect(page).not.includes(CARD_WORDS['Create Season'])
+    expect(page).not.includes(CARD_WORDS['Create Division'])
     await act(async () => {
       root?.unmount()
     })
 
-    // A league missing, after the teams and the seasons.
+    // A league missing, after the teams and the divisions.
     await mount({
       groups: async () => [],
       teams: async () => [team('tem_rookies', 'Demo Rookies')],
-      seasons: async () => [season('sea_spring', 'Demo Spring')]
+      divisions: async () => [division('sea_spring', 'Demo Spring')]
     })
     largeCard('Create League')
     expect(text().indexOf('Demo Spring')).lessThan(
       text().indexOf(CARD_WORDS['Create League'])
     )
-    expect(text()).not.includes(CARD_WORDS['Create Season'])
+    expect(text()).not.includes(CARD_WORDS['Create Division'])
   })
 })
 
@@ -1369,7 +1368,7 @@ describe('a player opened from Home, through the app', function () {
             isAdmin: false
           }
         : path.endsWith('/me/home')
-          ? { teams: [], seasons: [], leagues: [] }
+          ? { teams: [], divisions: [], leagues: [] }
           : path.endsWith('/me/roles')
             ? { teams: {}, guardianOf: [userIdOfGumbo(7)] }
             : url.endsWith('/users?guardedBy=me')
@@ -1425,16 +1424,16 @@ describe('home list window', function () {
 
   it('shows five rows, then More and Less, independently per section', async function () {
     const teamNames = ['North', 'East', 'South', 'West', 'Harbor', 'Island']
-    const seasonNames = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
+    const divisionNames = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
     const calls = await mount({
       teams: async () =>
         teamNames.map((name, index) => team(`tem_${index}`, name)),
-      seasons: async () =>
-        seasonNames.map((name, index) =>
-          season(`sea_${index}`, `Spring ${name}`)
+      divisions: async () =>
+        divisionNames.map((name, index) =>
+          division(`sea_${index}`, `Spring ${name}`)
         ),
       groups: async () =>
-        seasonNames.map((name, index) =>
+        divisionNames.map((name, index) =>
           league(`lea_${index}`, `League ${name}`)
         ),
       follows: async () => [
@@ -1459,7 +1458,7 @@ describe('home list window', function () {
     await press(labelled('Less teams'))
     expect(text()).not.includes('Island')
     expect(text()).includes('Harbor')
-    await press(labelled('More seasons'))
+    await press(labelled('More divisions'))
     expect(text()).includes('Spring Six')
     expect(text()).not.includes('League Six')
     expect(text()).not.includes('Island')
@@ -1535,7 +1534,7 @@ describe('the home screen with no signal', function () {
     })
     const phone = await storedHomePhone({
       teams: [team('tem_sox', 'Sox'), team('tem_owls', 'Owls')],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
     try {
@@ -1548,7 +1547,7 @@ describe('the home screen with no signal', function () {
               client={phone.client}
               now={JUST_AFTER}
               onOpenTeam={() => undefined}
-              onOpenSeason={() => undefined}
+              onOpenDivision={() => undefined}
               onOpenGame={() => undefined}
             />
           </ThemeProvider>

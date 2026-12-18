@@ -61,10 +61,10 @@ appId: app.teamstation.app
     visible: 'YOUR TEAMS'
     timeout: 30000
 
-# ---- A season --------------------------------------------------------------
+# ---- A division --------------------------------------------------------------
 #
 # Reached by the shape of the line rather than by the heading above it: a
-# season row always reads `N teams · N games · N videos` whatever the data
+# division row always reads `N teams · N games · N videos` whatever the data
 # happens to be that day, and stopping at the heading leaves the row itself
 # below the fold. A partial view is enough, because the glass header and the
 # floating capsule both overlay the content, so nothing scrolled to an edge is
@@ -80,7 +80,7 @@ appId: app.teamstation.app
 
 # ---- A team, and its four sections -----------------------------------------
 - runFlow: home.yaml
-# A team row always carries a season and a record: `QPLL Spring 2026 · 18–3`.
+# A team row always carries a division and a record: `QPLL Spring 2026 · 18–3`.
 - scrollUntilVisible:
     element: '.*·.*[0-9]+–[0-9]+.*'
     direction: DOWN

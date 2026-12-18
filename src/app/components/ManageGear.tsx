@@ -7,7 +7,7 @@ import { SettingsGear } from './SettingsGear'
 
 export interface ManageGearProps {
   client: TeamStationClient
-  scopeType: 'league' | 'season' | 'team'
+  scopeType: 'league' | 'division' | 'team'
   scopeId: string
   onPress: () => void
   accessibilityLabel?: string

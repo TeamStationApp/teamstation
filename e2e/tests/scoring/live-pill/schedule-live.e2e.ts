@@ -38,7 +38,7 @@ export default defineHarness({
   scenarios: {
     'live-after-undo': async ctx => {
       const world = await ctx.fixture('event-groups')
-      const { teamA, teamB, seasonA } = world.ids
+      const { teamA, teamB, divisionA } = world.ids
       const now = Date.now()
       const ids: Record<string, string> = {}
       for (const [name, offset, scored, status] of [
@@ -51,13 +51,13 @@ export default defineHarness({
         ids[name] = `gam_live_${name}_${world.nonce}`
         await sql(
           ctx,
-          `insert into games (id, home_team_id, away_team_id, season_id, start_at, end_at, status, "currentPlay")
+          `insert into games (id, home_team_id, away_team_id, division_id, start_at, end_at, status, "currentPlay")
            values ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             ids[name],
             teamA,
             teamB,
-            seasonA,
+            divisionA,
             new Date(now + offset).toISOString(),
             new Date(now + offset + 2 * HOUR).toISOString(),
             status,

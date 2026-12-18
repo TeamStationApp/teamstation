@@ -94,7 +94,7 @@ TEST_CASE("scores: mixes, tallies, spacing and the comparison") {
   CHECK(tally.unevenness(tally.spanDays()) == 3);
   tally.remove({102, 0, 0});
   CHECK(tally.doubleheaders == 0);
-  tally.add({90, 0, 0});  // before the season can still get games
+  tally.add({90, 0, 0});  // before the division can still get games
   CHECK(tally.spanDays().size() == 3);
   TeamTally none(0, 0, 10);
   CHECK(none.gaps().empty());
@@ -107,12 +107,12 @@ TEST_CASE("scores: mixes, tallies, spacing and the comparison") {
 TEST_CASE("placing from given slots: the polish keeps every game, and a slot that breaks a rule is refused") {
   Run run;
   const auto context = fixtures::context(run);
-  const SeasonContext& season = context->seasons[0];
+  const DivisionContext& division = context->divisions[0];
   const Input& input = *context->input;
   Matchup a{"a", "sea_demo", input.teams.find("tem_hawks"), input.teams.find("tem_owls"), false};
   Matchup b{"b", "sea_demo", input.teams.find("tem_foxes"), input.teams.find("tem_bears"), false};
-  const Slot* first = &season.slots[0];
-  const Slot* later = &season.slots[season.slots.size() / 2];
+  const Slot* first = &division.slots[0];
+  const Slot* later = &division.slots[division.slots.size() / 2];
   const auto placed = placeFrom(*context, {a, b}, {first, later}, 5, kTrueOrder);
   REQUIRE(placed);
   CHECK(placed->score[kUnplaced] == 0);
@@ -142,11 +142,11 @@ struct Open {
 // 90 minutes fit one game, 190 two.
 Run openings(const std::vector<Open>& open, int games = 1) {
   Run run;
-  run.seasons[0].participants = {"tem_hawks", "tem_owls"};
-  run.seasons[0].regularGames = games;
-  run.seasons[0].windows.clear();
+  run.divisions[0].participants = {"tem_hawks", "tem_owls"};
+  run.divisions[0].regularGames = games;
+  run.divisions[0].windows.clear();
   for (const Open& each : open)
-    run.seasons[0].windows.push_back(
+    run.divisions[0].windows.push_back(
         {each.date, each.date, {{kEveryDay, each.start, each.end}}});
   run.fields[0].hours = {{kEveryDay, "08:00", "21:00"}};
   return run;
@@ -159,8 +159,8 @@ const Open kFriday{"2027-03-12", "17:30", "19:00"};
 const int64_t kSaturdayStart = fixtures::at("2027-03-06T14:00:00Z");
 const int64_t kSaturdayEnd = fixtures::at("2027-03-06T15:30:00Z");
 
-const Slot* slotAt(const SeasonContext& season, int64_t start) {
-  for (const Slot& slot : season.slots)
+const Slot* slotAt(const DivisionContext& division, int64_t start) {
+  for (const Slot& slot : division.slots)
     if (slot.start == start) return &slot;
   FAIL("no slot then");
   return nullptr;
@@ -177,7 +177,7 @@ std::vector<std::optional<Placement>> polished(const RunContext& context,
   for (const int64_t start : starts) {
     games.push_back({"g" + std::to_string(games.size()), "sea_demo", input.teams.find("tem_hawks"),
                      input.teams.find("tem_owls"), false});
-    slots.push_back(start == 0 ? nullptr : slotAt(context.seasons[0], start));
+    slots.push_back(start == 0 ? nullptr : slotAt(context.divisions[0], start));
   }
   std::vector<std::optional<Placement>> out;
   for (uint32_t seed = 1; seed <= 4; ++seed)
@@ -218,13 +218,13 @@ TEST_CASE("a soft booking marks its field time and leaves it open; its teams and
   const auto managers = fixtures::context(run);
   run.bookings.clear();
   const auto unbooked = fixtures::context(run);
-  const SeasonContext& hard = hardly->seasons[0];
-  const SeasonContext& soft = softly->seasons[0];
-  const SeasonContext& none = unbooked->seasons[0];
+  const DivisionContext& hard = hardly->divisions[0];
+  const DivisionContext& soft = softly->divisions[0];
+  const DivisionContext& none = unbooked->divisions[0];
   CHECK(soft.hasSoft);
   CHECK(!hard.hasSoft);
   CHECK(!none.hasSoft);
-  CHECK(!managers->seasons[0].hasSoft);
+  CHECK(!managers->divisions[0].hasSoft);
   REQUIRE(soft.slots.size() == hard.slots.size());
   int over = 0;
   for (size_t i = 0; i < soft.slots.size(); ++i) {
@@ -252,9 +252,9 @@ TEST_CASE("the polish takes a game off soft time where there is free time, and n
   Run run = openings({kSaturday, kWednesday});
   run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
   const auto context = fixtures::context(run);
-  REQUIRE(context->seasons[0].slots.size() == 2);
-  const int64_t evening = context->seasons[0].slots[1].start;
-  // The season prefers weekends: the free weekday still comes first.
+  REQUIRE(context->divisions[0].slots.size() == 2);
+  const int64_t evening = context->divisions[0].slots[1].start;
+  // The division prefers weekends: the free weekday still comes first.
   for (const int64_t given : {kSaturdayStart, evening})
     for (const auto& placed : polished(*context, {given})) {
       REQUIRE(placed);
@@ -265,7 +265,7 @@ TEST_CASE("the polish takes a game off soft time where there is free time, and n
     }
 
   // A game with no slot yet goes to free time too.
-  run.seasons[0].windows = openings({kSaturday, kWednesday, kFriday}).seasons[0].windows;
+  run.divisions[0].windows = openings({kSaturday, kWednesday, kFriday}).divisions[0].windows;
   for (const auto& placed : polished(*fixtures::context(run), {evening, 0})) {
     REQUIRE(placed);
     CHECK(placed->score[kUnplaced] == 0);
@@ -299,7 +299,7 @@ TEST_CASE("the polish books over a soft booking only when no free time is left, 
   Run run = openings({kSaturday, kWednesday});
   run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
   const auto soft = fixtures::context(run);
-  const int64_t evening = soft->seasons[0].slots[1].start;
+  const int64_t evening = soft->divisions[0].slots[1].start;
   for (const int64_t given : {kSaturdayStart, int64_t{0}})
     for (const auto& placed : polished(*soft, {evening, given})) {
       REQUIRE(placed);
@@ -333,7 +333,7 @@ TEST_CASE("the polish books over a soft booking only when no free time is left, 
 
 TEST_CASE("no option books over more games than the first, or places fewer") {
   const auto context = fixtures::context(openings({kSaturday, kWednesday, kFriday}));
-  const std::vector<Slot>& slots = context->seasons[0].slots;
+  const std::vector<Slot>& slots = context->divisions[0].slots;
   REQUIRE(slots.size() == 3);
   // One game each, all in different slots, so only the scores decide.
   std::vector<Placement> candidates(3);
@@ -359,7 +359,7 @@ TEST_CASE("no option books over more games than the first, or places fewer") {
 }
 
 TEST_CASE("the build books over a soft booking only when no free time is left, a hard one never") {
-  // Free time on a day the season does not prefer, then a doubleheader.
+  // Free time on a day the division does not prefer, then a doubleheader.
   Run run = openings({kSaturday, kWednesday});
   run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
   const auto preferred = fixtures::build(run);
@@ -399,13 +399,13 @@ TEST_CASE("the build books over a soft booking only when no free time is left, a
 
 TEST_CASE("the build: options, fairness, reasons and unmet lines in the result") {
   Run run;
-  run.seasons[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
+  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
                                  "tem_wolves", "tem_lynx"};
-  run.seasons[0].exhibitionTeams = {"tem_otters"};
-  run.seasons[0].regularGames = 4;
-  run.seasons[0].exhibitionGames = 1;
-  run.seasons[0].endsOn = "2027-05-31";
-  run.seasons[0].windows = {{"2027-03-01", "2027-05-31",
+  run.divisions[0].exhibitionTeams = {"tem_otters"};
+  run.divisions[0].regularGames = 4;
+  run.divisions[0].exhibitionGames = 1;
+  run.divisions[0].endsOn = "2027-05-31";
+  run.divisions[0].windows = {{"2027-03-01", "2027-05-31",
                              {{{1, 2, 3, 4, 5}, "17:30", "21:00"}, {{6}, "08:00", "18:00"}}}};
   fixtures::Game played;
   played.key = "old";
@@ -436,10 +436,10 @@ TEST_CASE("the build: options, fairness, reasons and unmet lines in the result")
 TEST_CASE("weekday and weekend preferences, and blackouts") {
   for (const char* prefer : {"weekend", "weekdays"}) {
     Run run;
-    run.seasons[0].preferGameOn = prefer;
-    run.seasons[0].regularGames = 1;
-    run.seasons[0].blackouts = {"2027-03-13"};
-    run.seasons[0].windows = {{"2027-03-01", "2027-03-31",
+    run.divisions[0].preferGameOn = prefer;
+    run.divisions[0].regularGames = 1;
+    run.divisions[0].blackouts = {"2027-03-13"};
+    run.divisions[0].windows = {{"2027-03-01", "2027-03-31",
                                {{{1, 2, 3, 4, 5}, "17:30", "21:00"}, {{6}, "08:00", "18:00"}}}};
     run.fields[0].blackouts = {"2027-03-20"};
     const auto built = fixtures::build(run);
@@ -487,20 +487,20 @@ TEST_CASE("a blocked run answers its cause before any solve") {
     return highsSolver(7)(model, seconds);
   };
   Run run;
-  run.seasons[0].windows.clear();
+  run.divisions[0].windows.clear();
   const auto blocked = fixtures::build(run, &counting);
   CHECK(blocked.find("options")->array.empty());
   CHECK(fixtures::text(blocked.find("blocking")->find("rule")) == "capacity");
   CHECK(calls == 0);
   // Exhibitions only.
-  run.seasons[0].regularGames = 0;
-  run.seasons[0].exhibitionGames = 1;
-  run.seasons[0].exhibitionTeams = {"tem_otters"};
+  run.divisions[0].regularGames = 0;
+  run.divisions[0].exhibitionGames = 1;
+  run.divisions[0].exhibitionTeams = {"tem_otters"};
   CHECK(fixtures::text(fixtures::build(run, &counting).find("blocking")->find("kind")) ==
         "exhibition");
   // A required matchup with no open slot, and the manager who blocks it.
   Run managed;
-  managed.seasons[0].endsOn = "2027-03-06";
+  managed.divisions[0].endsOn = "2027-03-06";
   managed.fields[0].hours = {{{6}, "08:00", "18:00"}};
   managed.headCoaches = {{"tem_hawks", "coach"}, {"tem_outside", "coach"}};
   managed.bookings = {{"", {"tem_outside"}, false, fixtures::at("2027-03-06T13:00:00Z"),
@@ -515,12 +515,12 @@ TEST_CASE("a blocked run answers its cause before any solve") {
 
 TEST_CASE("a recalculation's unmet lines: placed elsewhere a manager is held, or field time") {
   Run run;
-  run.seasons[0].endsOn = "2027-03-06";
-  run.seasons[0].regularGames = 1;
+  run.divisions[0].endsOn = "2027-03-06";
+  run.divisions[0].regularGames = 1;
   run.fields = {fixtures::Field{}, fixtures::Field{}};
   run.fields[1].id = "fld_two";
   run.fields[0].hours = run.fields[1].hours = {{{6}, "08:00", "09:30"}};
-  run.seasons[0].fieldIds = {"fld_one", "fld_two"};
+  run.divisions[0].fieldIds = {"fld_one", "fld_two"};
   run.headCoaches = {{"tem_hawks", "coach"}, {"tem_foxes", "coach"}};
   run.required = true;
   run.matchups = {{"r1", "sea_demo", "tem_hawks", "tem_owls"},
@@ -535,9 +535,9 @@ TEST_CASE("a recalculation's unmet lines: placed elsewhere a manager is held, or
 
 TEST_CASE("a lowered build's unmet lines and their causes, memoised across options") {
   Run run;
-  run.seasons[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
+  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
                                  "tem_wolves", "tem_lynx", "tem_otters"};
-  run.seasons[0].regularGames = 8;
+  run.divisions[0].regularGames = 8;
   const auto built = fixtures::build(run);
   for (const auto& option : built.find("options")->array) {
     const auto& unmet = option.find("unmet")->array;
@@ -545,9 +545,9 @@ TEST_CASE("a lowered build's unmet lines and their causes, memoised across optio
     CHECK(fixtures::text(unmet[0].find("cause")->find("rule")) == "fieldTime");
     CHECK(unmet[0].find("totals")->array.size() == 7);
   }
-  // A short season whose heuristic cause names a team's own games.
+  // A short division whose heuristic cause names a team's own games.
   Run booked;
-  booked.seasons[0].regularGames = 4;
+  booked.divisions[0].regularGames = 4;
   booked.bookings = {{"", {"tem_hawks"}, false, fixtures::at("2027-03-06T13:00:00Z"),
                       fixtures::at("2027-03-07T01:00:00Z")},
                      {"", {"tem_hawks"}, false, fixtures::at("2027-03-13T13:00:00Z"),
@@ -566,25 +566,25 @@ TEST_CASE("a lowered build's unmet lines and their causes, memoised across optio
 
 TEST_CASE("capacity heuristics: field time, team time and the weekly maximums") {
   Run run;
-  run.seasons[0].regularGames = 4;
-  run.seasons[0].doubleheaders = "never";
+  run.divisions[0].regularGames = 4;
+  run.divisions[0].doubleheaders = "never";
   run.bookings = {{"fld_one", {}, false, fixtures::at("2027-03-06T17:00:00Z"),
                    fixtures::at("2027-03-06T18:00:00Z")}};
   const auto context = fixtures::context(run);
-  const SeasonContext& season = context->seasons[0];
-  CHECK(fieldCapacity(*context, season) == 22);
+  const DivisionContext& division = context->divisions[0];
+  CHECK(fieldCapacity(*context, division) == 22);
   const int hawks = context->input->teams.find("tem_hawks");
-  CHECK(teamCapacity(season, hawks, true) == 4);
-  CHECK(teamCapacity(season, 999, true) == 0);
-  const Cause cause = capacityCause(*context, season, GameKind::Regular, 4);
+  CHECK(teamCapacity(division, hawks, true) == 4);
+  CHECK(teamCapacity(division, 999, true) == 0);
+  const Cause cause = capacityCause(*context, division, GameKind::Regular, 4);
   CHECK(cause.rule == Rule::Capacity);
   CHECK(!blockingCause(*context));
   Run weekly = run;
-  weekly.seasons[0].maxWeekend = 0;
+  weekly.divisions[0].maxWeekend = 0;
   const auto capped = fixtures::context(weekly);
-  CHECK(weekPartCause(*capped, capped->seasons[0],
-                      seasonMatchups(*capped, capped->seasons[0], {4, 0}, 7)));
-  CHECK(capacityCause(*capped, capped->seasons[0], GameKind::Regular, 4).rule == Rule::WeekParts);
+  CHECK(weekPartCause(*capped, capped->divisions[0],
+                      divisionMatchups(*capped, capped->divisions[0], {4, 0}, 7)));
+  CHECK(capacityCause(*capped, capped->divisions[0], GameKind::Regular, 4).rule == Rule::WeekParts);
   CHECK(weekPartMaximum(Settings{}, true) == 1);
   CHECK(gameWeekPart(parseDate("2027-03-13")).key == gameWeekPart(parseDate("2027-03-14")).key);
   CHECK(gameWeekPart(parseDate("2027-03-14")).key != gameWeekPart(parseDate("2027-03-15")).key);
@@ -603,66 +603,66 @@ TEST_CASE("occupancy: fixed games on no run field, size switches and manager-onl
   away.start = fixtures::at("2027-03-06T14:00:00Z");
   fixtures::Game other = away;
   other.key = "h";
-  other.season = "sea_none";
+  other.division = "sea_none";
   other.field = "fld_elsewhere";
   run.fixed = {away, other};
   run.bookings = {{"fld_one", {"tem_outside"}, true, fixtures::at("2027-03-13T14:00:00Z"),
                    fixtures::at("2027-03-13T16:00:00Z")}};
   const auto context = fixtures::context(run);
-  const SeasonContext& season = context->seasons[0];
+  const DivisionContext& division = context->divisions[0];
   Occupancy occupancy(*context);
   const int hawks = context->input->teams.find("tem_hawks");
   const int owls = context->input->teams.find("tem_owls");
-  CHECK(occupancy.gamesOn(season, hawks, parseDate("2027-03-06")) == 1);
-  CHECK(occupancy.gamesOn(season, 999, 0) == 0);
+  CHECK(occupancy.gamesOn(division, hawks, parseDate("2027-03-06")) == 1);
+  CHECK(occupancy.gamesOn(division, 999, 0) == 0);
   const Slot* thirteenth = nullptr;
-  for (const Slot& slot : season.slots)
+  for (const Slot& slot : division.slots)
     if (slot.start == fixtures::at("2027-03-13T14:00:00Z")) thirteenth = &slot;
   REQUIRE(thirteenth != nullptr);
-  CHECK(occupancy.fieldFits(season, *thirteenth));
-  CHECK(occupancy.teamAvailability(season, hawks, *thirteenth) == kManagerBusy);
-  occupancy.place(0, season, hawks, owls, *thirteenth);
-  CHECK(!occupancy.fieldFits(season, *thirteenth));
-  occupancy.unplace(0, season, hawks, owls, *thirteenth);
-  CHECK(occupancy.fieldFits(season, *thirteenth));
+  CHECK(occupancy.fieldFits(division, *thirteenth));
+  CHECK(occupancy.teamAvailability(division, hawks, *thirteenth) == kManagerBusy);
+  occupancy.place(0, division, hawks, owls, *thirteenth);
+  CHECK(!occupancy.fieldFits(division, *thirteenth));
+  occupancy.unplace(0, division, hawks, owls, *thirteenth);
+  CHECK(occupancy.fieldFits(division, *thirteenth));
   DayBuckets buckets;
   buckets.remove({1, 0, 10, -1, -1});
   CHECK(buckets.near(0).empty());
 }
 
-TEST_CASE("season closures reserve participants without occupying their coach or field") {
+TEST_CASE("division closures reserve participants without occupying their coach or field") {
   Run run;
   run.headCoaches = {{"tem_hawks", "coach"}, {"tem_owls", "coach"}};
   const auto start = fixtures::at("2027-03-13T14:00:00Z");
   run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false}};
   const auto context = fixtures::context(run);
-  const auto& season = context->seasons[0];
+  const auto& division = context->divisions[0];
   Occupancy occupancy(*context);
-  const auto slot = std::find_if(season.slots.begin(), season.slots.end(),
+  const auto slot = std::find_if(division.slots.begin(), division.slots.end(),
                                  [&](const Slot& value) { return value.start == start; });
-  REQUIRE(slot != season.slots.end());
-  CHECK(occupancy.fieldFits(season, *slot));
-  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_hawks"), *slot) == kBusy);
-  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_owls"), *slot) == kFree);
+  REQUIRE(slot != division.slots.end());
+  CHECK(occupancy.fieldFits(division, *slot));
+  CHECK(occupancy.teamAvailability(division, context->input->teams.find("tem_hawks"), *slot) == kBusy);
+  CHECK(occupancy.teamAvailability(division, context->input->teams.find("tem_owls"), *slot) == kFree);
 }
 
-TEST_CASE("a season closure holds its participant only on fields in the booking's zone") {
+TEST_CASE("a division closure holds its participant only on fields in the booking's zone") {
   Run run;
   auto utc = run.fields.front();
   utc.id = "fld_east";
   utc.timezone = "UTC";
   run.fields.push_back(utc);
-  run.seasons.front().fieldIds.push_back(utc.id);
+  run.divisions.front().fieldIds.push_back(utc.id);
   const auto start = fixtures::at("2027-03-06T15:00:00Z");
   run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false, "America/Chicago"}};
   const auto context = fixtures::context(run);
-  const auto& season = context->seasons[0];
+  const auto& division = context->divisions[0];
   Occupancy occupancy(*context);
   const int hawks = context->input->teams.find("tem_hawks");
   int checked = 0;
-  for (const Slot& slot : season.slots) {
+  for (const Slot& slot : division.slots) {
     if (slot.start != start) continue;
-    CHECK(occupancy.teamAvailability(season, hawks, slot) ==
+    CHECK(occupancy.teamAvailability(division, hawks, slot) ==
           (slot.field == context->input->fieldNames.find(utc.id) ? kFree : kBusy));
     ++checked;
   }

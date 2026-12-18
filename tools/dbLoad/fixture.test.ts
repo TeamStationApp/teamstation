@@ -47,8 +47,8 @@ describe('the scale table', function () {
     expect(SCALES.full).deep.include({
       accounts: 5000,
       leagues: 2,
-      seasons: 6,
-      seasonGames: 400,
+      divisions: 6,
+      divisionGames: 400,
       teams: 100,
       liveGames: 50,
       finishedGames: 500,
@@ -59,9 +59,9 @@ describe('the scale table', function () {
       guardianChildren: 8,
       guardianChildDepth: 5,
       roleTeams: 80,
-      roleSeasons: 30,
+      roleDivisions: 30,
       roleLeagues: 6,
-      largeLeagueSeasons: 20,
+      largeLeagueDivisions: 20,
       largeLeagueTeams: 300,
       duplicateTeams: 24,
       teamChainDepth: 4,
@@ -75,9 +75,9 @@ describe('the scale table', function () {
       manySessions: 20,
       chatAddPeople: 50
     })
-    // A real season is about 200 games, and no scale holds more than double.
+    // A real division is about 200 games, and no scale holds more than double.
     for (const amounts of Object.values(SCALES))
-      expect(amounts.seasonGames).equals(400)
+      expect(amounts.divisionGames).equals(400)
   })
 })
 
@@ -88,8 +88,8 @@ describe('the fixture', function () {
   let dir: string
   let tokensPath: string
   let tokens: TokensFile
-  // Seasons small enough that the history fills several, as at full scale.
-  const overrides = { ...TEST_AMOUNTS, seasonGames: 20 }
+  // Divisions small enough that the history fills several, as at full scale.
+  const overrides = { ...TEST_AMOUNTS, divisionGames: 20 }
   const amounts = amountsFor('small', overrides)
 
   before(async function () {
@@ -155,9 +155,9 @@ describe('the fixture', function () {
       'person.scorekeeper',
       'person.guardian',
       'person.teamMember',
-      'person.seasonMember',
+      'person.divisionMember',
       'person.leagueMember',
-      'person.seasonRole',
+      'person.divisionRole',
       'person.leagueRole',
       'person.merged',
       'person.disabled',
@@ -175,17 +175,17 @@ describe('the fixture', function () {
     })
   })
 
-  it('fills no season past its limit, and has every game of the history', async function () {
+  it('fills no division past its limit, and has every game of the history', async function () {
     const shapes = await describeShapes(scratch.db, 'first', tokens)
-    expect(shapes.largestSeason).equals(amounts.seasonGames)
+    expect(shapes.largestDivision).equals(amounts.divisionGames)
     expect(shapes.historyGames).equals(amounts.historyGames)
-    const seasons = [...(await taggedIn(scratch.db, 'first', 'season')).keys()]
-    const after = seasons.filter(label => label.includes('.after')).sort()
-    // The first season's 49 games fill it and go on in two more of its
+    const divisions = [...(await taggedIn(scratch.db, 'first', 'division')).keys()]
+    const after = divisions.filter(label => label.includes('.after')).sort()
+    // The first division's 49 games fill it and go on in two more of its
     // league: 20, 20 and 9.
     expect(after).deep.equals([
-      'season00000.after00001',
-      'season00000.after00002'
+      'division00000.after00001',
+      'division00000.after00002'
     ])
     const games = [...(await taggedIn(scratch.db, 'first', 'game')).values()]
     // Live, the duplicate teams', finished, the history and its source, and
@@ -198,9 +198,9 @@ describe('the fixture', function () {
         1 +
         amounts.consumableCopies * amounts.longTeamGames
     )
-    const { rows } = await sql<{ season: string; games: string }>`
-      select s.name as season, count(g.id) as games
-      from seasons s join games g on g.season_id = s.id
+    const { rows } = await sql<{ division: string; games: string }>`
+      select s.name as division, count(g.id) as games
+      from divisions s join games g on g.division_id = s.id
       where g.id in (${sql.join(games)})
       group by s.name order by s.name
     `.execute(scratch.db)
@@ -208,15 +208,15 @@ describe('the fixture', function () {
       games.length
     )
     expect(rows.every(row => Number(row.games) <= 20)).equals(true)
-    // Each team plays only in the seasons it is in.
+    // Each team plays only in the divisions it is in.
     const { rows: strays } = await sql<{ id: string }>`
       select g.id from games g
       where g.id in (${sql.join(games)})
         and exists (
           select 1 from (values (g.home_team_id), (g.away_team_id)) t(id)
           where not exists (
-            select 1 from season_teams st
-            where st.season_id = g.season_id and st.team_id = t.id
+            select 1 from division_teams st
+            where st.division_id = g.division_id and st.team_id = t.id
           )
         )
     `.execute(scratch.db)
@@ -258,8 +258,8 @@ describe('the fixture', function () {
       verifyShapes({ ...shapes, crowdedViewers: 1 }, amounts)
     }).throws('crowded game: 1 viewers')
     expect(() => {
-      verifyShapes({ ...shapes, largestSeason: 21 }, amounts)
-    }).throws('largest season: 21 games, above 20')
+      verifyShapes({ ...shapes, largestDivision: 21 }, amounts)
+    }).throws('largest division: 21 games, above 20')
   })
 
   it('writes tokens that authenticate, at mode 0600, and dead ones that do not', async function () {
@@ -479,8 +479,8 @@ describe('the fixture', function () {
     expect(few.accounts).equals(7)
     expect(few.crowdedViewers).equals(7)
     expect(few.largeChatMembers).equals(7)
-    expect(() => amountsFor('small', { seasonGames: 0 })).throws(
-      'A season holds at least one game, not 0'
+    expect(() => amountsFor('small', { divisionGames: 0 })).throws(
+      'A division holds at least one game, not 0'
     )
     expect(systemOf('abc')).equals('dbloadabc')
     expect(() => systemOf('not valid')).throws('A run id')
@@ -605,7 +605,7 @@ describe('a cleanup beside a running server', function () {
   let quiet: typeof console.log
   let otherTokens: TokensFile
   const errors: string[] = []
-  const kinds = ['user', 'team', 'season', 'league', 'game', 'conversation']
+  const kinds = ['user', 'team', 'division', 'league', 'game', 'conversation']
 
   const deadlocks = async (): Promise<number> => {
     const { rows } = await sql<{ deadlocks: string }>`
@@ -621,7 +621,7 @@ describe('a cleanup beside a running server', function () {
       where x.system = ${systemOf(runId)} and (
         exists (select 1 from users where id = x.entity_id)
         or exists (select 1 from teams where id = x.entity_id)
-        or exists (select 1 from seasons where id = x.entity_id)
+        or exists (select 1 from divisions where id = x.entity_id)
         or exists (select 1 from leagues where id = x.entity_id)
         or exists (select 1 from games where id = x.entity_id)
         or exists (select 1 from chat_conversations where id = x.entity_id))
@@ -713,7 +713,7 @@ describe('a cleanup beside a running server', function () {
       const users = [...(await taggedIn(scratch.db, runId, 'user')).values()]
       const scopes = [
         ...(await taggedIn(scratch.db, runId, 'team')).values(),
-        ...(await taggedIn(scratch.db, runId, 'season')).values(),
+        ...(await taggedIn(scratch.db, runId, 'division')).values(),
         ...(await taggedIn(scratch.db, runId, 'league')).values()
       ]
       // The load: every game of the run owed a build as the cleanup starts.

@@ -985,7 +985,7 @@ describe('one scope for every surface of a game', function () {
         start_at: new Date('2026-01-01T00:00:00Z'),
         home_team_id: 'tem_home',
         away_team_id: 'tem_away',
-        season_id: 'sea_demo'
+        division_id: 'sea_demo'
       })
       .execute()
     const event = makeId('event')

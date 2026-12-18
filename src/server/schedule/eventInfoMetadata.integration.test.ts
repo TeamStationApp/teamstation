@@ -16,7 +16,7 @@ describe('event metadata through game consent and revisions', function () {
   const game = (): GameIntent => ({
     homeTeamId: f.teamA,
     awayTeamId: f.teamB,
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     startAt: '2027-04-10T18:00:00Z',
     endAt: '2027-04-10T20:00:00Z',
     address: '1 Demo Way',

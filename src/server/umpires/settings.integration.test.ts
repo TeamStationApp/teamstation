@@ -95,12 +95,12 @@ describe('umpire settings and independent role', function () {
         ).json()) as { settings: unknown }
       ).settings
     await put({ management: true, credits: true })
-    const saved = await put({ sort: ['-certification', 'seasonPriority'] })
+    const saved = await put({ sort: ['-certification', 'divisionPriority'] })
     expect(saved.status).equals(200)
     const answer = {
       management: true,
       credits: true,
-      sort: ['-certification', 'seasonPriority']
+      sort: ['-certification', 'divisionPriority']
     }
     expect(await saved.json()).deep.equals(answer)
     expect(await read()).deep.equals(answer)
@@ -120,8 +120,8 @@ describe('umpire settings and independent role', function () {
       'none',
       ['none'],
       ['bogus'],
-      ['date', 'season', 'certification'],
-      ['season', '-seasonPriority'],
+      ['date', 'division', 'certification'],
+      ['division', '-divisionPriority'],
       [7],
       {}
     ]) {
@@ -215,7 +215,7 @@ describe('umpire settings and independent role', function () {
             )
           ).json()) as { sort: unknown }
         ).sort
-      ).deep.equals(['date', 'season'])
+      ).deep.equals(['date', 'division'])
       // A save with sort still replaces it.
       await f.h.request('PUT', path, { sort: ['-date'] }, 101)
       expect(await stored()).deep.equals(['-date'])
@@ -237,7 +237,7 @@ describe('umpire settings and independent role', function () {
           home_team_id: f.teamA,
           away_team_id: f.teamB,
           start_at: new Date(),
-          season_id: f.seasonA
+          division_id: f.divisionA
         })
         .execute()
       await f.h.db
@@ -320,7 +320,7 @@ describe('umpire settings and independent role', function () {
             home_team_id: home,
             away_team_id: f.teamB,
             start_at: start,
-            season_id: f.seasonA,
+            division_id: f.divisionA,
             status: 'scheduled'
           })
           .execute()

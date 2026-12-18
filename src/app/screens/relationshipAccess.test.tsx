@@ -50,7 +50,7 @@ const invite = asInvite({
 function page(pending = true): ReturnType<typeof asManagePage> {
   return asManagePage({
     scope: { ...group, name: 'Demo Team' },
-    tree: { teams: [], seasons: [], leagues: [] },
+    tree: { teams: [], divisions: [], leagues: [] },
     invites: [],
     pending: pending
       ? [
@@ -221,8 +221,8 @@ describe('relationship list access regression', () => {
     await render(
       <InviteSpectatorsScreen
         client={api}
-        group={{ kind: 'season', id: 'new' }}
-        scopeName="Demo Season"
+        group={{ kind: 'division', id: 'new' }}
+        scopeName="Demo Division"
       />
     )
     const count = loads
@@ -298,7 +298,7 @@ describe('relationship list access regression', () => {
     await render(
       <InvitationsWaiting
         client={api}
-        scopeKind="season"
+        scopeKind="division"
         scopeId="next"
         onChanged={() => changes++}
       />

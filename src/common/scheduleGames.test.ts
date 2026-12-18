@@ -25,7 +25,7 @@ describe('schedule rows', function () {
         opponent: { name: '  AC Hustle 10U ' },
         side: 'home',
         startAt: START,
-        seasonId: 'sea_1',
+        divisionId: 'sea_1',
         venue: 'Lakeside',
         status: 'cancelled',
         externalId: { system: 'acme', id: 'abc', kind: 'teamEvent' },
@@ -35,7 +35,7 @@ describe('schedule rows', function () {
       opponent: { name: 'AC Hustle 10U' },
       side: 'home',
       startAt: START,
-      seasonId: 'sea_1',
+      divisionId: 'sea_1',
       venue: 'Lakeside',
       status: 'cancelled',
       externalId: { system: 'acme', id: 'abc', kind: 'teamEvent' },
@@ -173,7 +173,7 @@ describe('schedule rows', function () {
         },
         'opponent.externalId.id'
       ],
-      [{ startAt: START, seasonId: '' }, 'seasonId'],
+      [{ startAt: START, divisionId: '' }, 'divisionId'],
       [{ startAt: START, venue: 'v'.repeat(201) }, 'venue'],
       [{ startAt: START, externalId: 'x' }, 'externalId'],
       [
@@ -229,7 +229,11 @@ describe('schedule rows', function () {
     const answer = {
       results: [
         { index: 0, result: 'created', gameId: 'gam_1', status: 'scheduled' },
-        { index: 1, result: 'error', error: { code: 'noSeason', message: 'm' } }
+        {
+          index: 1,
+          result: 'error',
+          error: { code: 'noDivision', message: 'm' }
+        }
       ],
       counts: { created: 1, updated: 0, unchanged: 0, error: 1 }
     }
@@ -238,7 +242,7 @@ describe('schedule rows', function () {
       'invalid',
       'notFound',
       'conflict',
-      'noSeason',
+      'noDivision',
       'forbidden'
     ]) {
       expect(

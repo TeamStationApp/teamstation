@@ -43,29 +43,29 @@ export interface GroupHierarchy {
 }
 
 /**
- * The league → season → team tree of the server tests' group fixture, under
+ * The league → division → team tree of the server tests' group fixture, under
  * this run's nonce: every group's name ends in a space and the nonce
  * (`Demo Hawks <nonce>`), so a scenario names its own world's groups, and a
  * second seed makes a disjoint copy. Every group is made by the server's own
- * `createGroup` as its creator, in Demo City, seasons from 1 March to 31 May
+ * `createGroup` as its creator, in Demo City, divisions from 1 March to 31 May
  * 2027 in UTC.
  *
  * Accounts (role → person):
  * - `leagueAdmin`, Babe Ruth: made Demo League A, and is a direct admin of
- *   it, of its seasons Demo Regular and Demo Playoffs, and of Demo Hawks.
+ *   it, of its divisions Demo Regular and Demo Playoffs, and of Demo Hawks.
  * - `leagueBAdmin`, Lou Gehrig: made Demo League B, and is a direct admin of
- *   it, of its season Demo Tournament, and of Demo Eagles.
+ *   it, of its division Demo Tournament, and of Demo Eagles.
  * - `standaloneAdmin`, Mike Trout: made, and administers, Demo Standalone (a
- *   season of no league) and Demo Visitors (a team of no season).
+ *   division of no league) and Demo Visitors (a team of no division).
  * - `bystander`, Ichiro Suzuki, and `outsider`, Tim Raines: on no level.
  * - `nodeAdmin`, José Alvarez: the node's administrator, on no level.
  *
  * Ids (name → group):
- * - `leagueA` Demo League A; `seasonA` Demo Regular and `playoffs` Demo
- *   Playoffs, its seasons; `teamA` Demo Hawks, in Demo Regular.
- * - `leagueB` Demo League B; `seasonB` Demo Tournament, its season;
+ * - `leagueA` Demo League A; `divisionA` Demo Regular and `playoffs` Demo
+ *   Playoffs, its divisions; `teamA` Demo Hawks, in Demo Regular.
+ * - `leagueB` Demo League B; `divisionB` Demo Tournament, its division;
  *   `teamB` Demo Eagles, in Demo Tournament.
- * - `standaloneSeason` Demo Standalone; `standaloneTeam` Demo Visitors.
+ * - `standaloneDivision` Demo Standalone; `standaloneTeam` Demo Visitors.
  *
  * `world` names the accounts' addresses, so a world built on this one gives
  * its accounts its own. The signature is stable: other worlds import it.
@@ -83,9 +83,9 @@ export async function seedGroupHierarchy(
   let key = 0
   const group = async (
     by: FixtureAccount,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     const { id } = await createGroup(
       db,
@@ -125,29 +125,29 @@ export async function seedGroupHierarchy(
   const b = accounts.leagueBAdmin
   const leagueA = await group(a, 'league', 'Demo League A')
   const leagueB = await group(b, 'league', 'Demo League B')
-  const seasonA = await group(a, 'season', 'Demo Regular', {
+  const divisionA = await group(a, 'division', 'Demo Regular', {
     kind: 'league',
     id: leagueA
   })
-  const playoffs = await group(a, 'season', 'Demo Playoffs', {
+  const playoffs = await group(a, 'division', 'Demo Playoffs', {
     kind: 'league',
     id: leagueA
   })
-  const seasonB = await group(b, 'season', 'Demo Tournament', {
+  const divisionB = await group(b, 'division', 'Demo Tournament', {
     kind: 'league',
     id: leagueB
   })
   const teamA = await group(a, 'team', 'Demo Hawks', {
-    kind: 'season',
-    id: seasonA
+    kind: 'division',
+    id: divisionA
   })
   const teamB = await group(b, 'team', 'Demo Eagles', {
-    kind: 'season',
-    id: seasonB
+    kind: 'division',
+    id: divisionB
   })
-  const standaloneSeason = await group(
+  const standaloneDivision = await group(
     accounts.standaloneAdmin,
-    'season',
+    'division',
     'Demo Standalone'
   )
   const standaloneTeam = await group(
@@ -160,12 +160,12 @@ export async function seedGroupHierarchy(
     ids: {
       leagueA,
       leagueB,
-      seasonA,
+      divisionA,
       playoffs,
-      seasonB,
+      divisionB,
       teamA,
       teamB,
-      standaloneSeason,
+      standaloneDivision,
       standaloneTeam
     }
   }

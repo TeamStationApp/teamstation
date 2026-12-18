@@ -16,7 +16,7 @@ import { runSpoken } from './readerNames'
  * The affiliation line beside a person on every list (`personAffiliations`).
  *
  * From `guardianFixture`: Babe Ruth (101) administers League A, whose
- * seasons hold Demo Hawks and Demo Comets; Ichiro (104) coaches Demo Hawks
+ * divisions hold Demo Hawks and Demo Comets; Ichiro (104) coaches Demo Hawks
  * only; Hank Majeski (208) runs Demo Rookies, outside the league; Tim Raines
  * (106) guards Alfonso Soriano (201), who plays on Demo Hawks and Demo
  * Comets; Ben Chapman (202) and Cody Decker (203) play on Demo Hawks.

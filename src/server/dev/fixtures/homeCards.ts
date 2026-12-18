@@ -51,9 +51,9 @@ function day(offset: number): string {
  * - The reader guards Babe Ruth, who plays for the Comets: Your Players
  *   holds one card.
  * - The reader made the Comets, so administers them; the Comets play in a
- *   season and have won three and lost two against the Rivals, the last of
+ *   division and have won three and lost two against the Rivals, the last of
  *   them yesterday (Home's Recent game card), so their row reads
- *   `<season> · 3–2`.
+ *   `<division> · 3–2`.
  * - The reader is a member of five more teams, six in all, and follows a
  *   seventh: the teams list runs past five, and mixes member rows with a
  *   followed one.
@@ -74,8 +74,8 @@ export async function runHomeCards(
   const member = await createAccount(context, world, 'member', PEOPLE.member)
   const ids: Record<string, string> = {
     league: makeId('league'),
-    season: makeId('season'),
-    seasonName: named('Summer'),
+    division: makeId('division'),
+    divisionName: named('Summer'),
     playerName: `${CHILD.first} ${CHILD.last}`
   }
   await db
@@ -83,11 +83,11 @@ export async function runHomeCards(
     .values({ id: ids.league, name: named('Example League') })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: ids.season,
+      id: ids.division,
       league_id: ids.league,
-      name: ids.seasonName,
+      name: ids.divisionName,
       year: Number(day(0).slice(0, 4)),
       starts_on: day(-30),
       ends_on: day(90)
@@ -111,10 +111,10 @@ export async function runHomeCards(
     ).id
   ids.rivals = await byCoach('Rivals')
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: ids.season, team_id: ids.comets },
-      { season_id: ids.season, team_id: ids.rivals }
+      { division_id: ids.division, team_id: ids.comets },
+      { division_id: ids.division, team_id: ids.rivals }
     ])
     .execute()
 
@@ -186,7 +186,7 @@ export async function runHomeCards(
         id,
         home_team_id: home ? ids.comets : ids.rivals,
         away_team_id: home ? ids.rivals : ids.comets,
-        season_id: ids.season,
+        division_id: ids.division,
         start_at: new Date(Date.now() - result.daysAgo * DAY_MS),
         venue: 'Example Park',
         status: 'final',

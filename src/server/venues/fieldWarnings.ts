@@ -163,7 +163,7 @@ function upcoming(game: GameRow, now: Date): boolean {
 }
 
 /**
- * Each game's league, from its own row: its season's league, or with none
+ * Each game's league, from its own row: its division's league, or with none
  * the league both its teams belong to; null for a game of no league, which
  * holds its field for everyone.
  */
@@ -174,12 +174,12 @@ async function gameLeagues(
   if (gameIds.length === 0) return new Map()
   const rows = await db
     .selectFrom('games')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('teams as home', 'home.id', 'games.home_team_id')
     .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
       'games.id',
-      'seasons.league_id as season_league',
+      'divisions.league_id as division_league',
       'home.league_id as home_league',
       'away.league_id as away_league'
     ])
@@ -188,14 +188,14 @@ async function gameLeagues(
   return new Map(rows.map(row => [row.id, leagueOfRow(row)]))
 }
 
-/** A game's league from its season's, or its two teams' when they share one. */
+/** A game's league from its division's, or its two teams' when they share one. */
 function leagueOfRow(row: {
-  season_league: string | null
+  division_league: string | null
   home_league: string | null
   away_league: string | null
 }): string | null {
   return (
-    row.season_league ??
+    row.division_league ??
     (row.home_league != null && row.home_league === row.away_league
       ? row.home_league
       : null)
@@ -483,12 +483,12 @@ export async function gameFieldWarnings(
 ): Promise<FieldWarning[]> {
   const game = await db
     .selectFrom('games')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('teams as home', 'home.id', 'games.home_team_id')
     .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
       ...GAME_COLUMNS.map(column => `games.${column}` as const),
-      'seasons.league_id as season_league',
+      'divisions.league_id as division_league',
       'home.league_id as home_league',
       'away.league_id as away_league'
     ])

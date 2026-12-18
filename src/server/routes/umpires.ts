@@ -71,9 +71,9 @@ async function noteLeagueGames(
 ): Promise<void> {
   const games = await trx
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
     .select('games.id')
-    .where('seasons.league_id', '=', leagueId)
+    .where('divisions.league_id', '=', leagueId)
     .execute()
   for (const game of games) noteScopeChange(trx, { gameId: game.id })
 }
@@ -330,7 +330,7 @@ export function umpireRoutes(
     'get',
     '/leagues/:leagueId/umpire-requirements',
     async (trx, league) => ({
-      seasons: await admin.requirements(trx, league, now(), media)
+      divisions: await admin.requirements(trx, league, now(), media)
     })
   )
   manage(
@@ -340,17 +340,17 @@ export function umpireRoutes(
       await admin.applyRequirements(trx, league, req.body, now())
     }
   )
-  // The league's season order, written whole: the requirements screen's
-  // seasons first to last. The league's other seasons lose their position,
-  // so a season of the list that ended since it was read is left out of it.
+  // The league's division order, written whole: the requirements screen's
+  // divisions first to last. The league's other divisions lose their position,
+  // so a division of the list that ended since it was read is left out of it.
   manage(
     'put',
-    '/leagues/:leagueId/umpire-season-priority',
+    '/leagues/:leagueId/umpire-division-priority',
     async (trx, league, req) => {
       const refused = badRequest(
-        'Choose this league’s current and upcoming seasons'
+        'Choose this league’s current and upcoming divisions'
       )
-      const ids: unknown = req.body?.seasonIds
+      const ids: unknown = req.body?.divisionIds
       if (
         !Array.isArray(ids) ||
         ids.length > 500 ||
@@ -358,13 +358,13 @@ export function umpireRoutes(
         ids.some(id => typeof id !== 'string')
       )
         throw refused
-      const { current, ended } = await admin.leagueSeasons(trx, league, now())
+      const { current, ended } = await admin.leagueDivisions(trx, league, now())
       if ((ids as string[]).some(id => !current.has(id) && !ended.has(id)))
         throw refused
       const kept = (ids as string[]).filter(id => current.has(id))
       if (kept.length === 0) throw refused
       await admin.savePriority(trx, league, kept)
-      return { seasons: await admin.requirements(trx, league, now(), media) }
+      return { divisions: await admin.requirements(trx, league, now(), media) }
     }
   )
   manage(

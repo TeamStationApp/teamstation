@@ -5,10 +5,10 @@ import { createRoot } from 'react-dom/client'
 import { AccessibilityInfo, Dimensions } from 'react-native'
 
 import {
+  asDivisionGame,
   asGameDetail,
   asPlayerDetail,
   asRosterEntry,
-  asSeasonGame,
   asSessionUser,
   asTeamSummary,
   TeamStationClient
@@ -31,7 +31,7 @@ const team = asTeamSummary({
   shortName: null,
   logoPath: null
 })
-const game = asSeasonGame({
+const game = asDivisionGame({
   id: 'game_demo',
   homeTeamId: 'tem_hawks',
   awayTeamId: 'tem_owls',
@@ -39,7 +39,7 @@ const game = asSeasonGame({
   awayTeamName: 'Demo Owls',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: 'sea_regular',
+  divisionId: 'sea_regular',
   startAt: '2027-04-10T17:00:00Z',
   venue: null,
   status: 'scheduled',
@@ -55,7 +55,7 @@ const detail = asGameDetail({
   awayTeamId: game.awayTeamId,
   homeTeamName: game.homeTeamName,
   awayTeamName: game.awayTeamName,
-  seasonId: game.seasonId,
+  divisionId: game.divisionId,
   startAt: game.startAt,
   venue: null,
   status: 'scheduled',
@@ -79,9 +79,9 @@ const league = asPublicGroup({
   imageUrl: null,
   locality: null
 })
-const season = asPublicGroup({
+const division = asPublicGroup({
   id: 'sea_regular',
-  kind: 'season',
+  kind: 'division',
   name: 'Demo Regular',
   imageUrl: null,
   locality: null
@@ -125,10 +125,10 @@ describe('a navbar press clears that tab', () => {
     proto.teams = async () => [team]
     proto.home = async () => ({
       teams: [{ ...team, direct: true, source: 'member' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
-    proto.seasons = async () => []
+    proto.divisions = async () => []
     proto.ownGroups = async () => []
     proto.follows = async () => []
     proto.recentGame = async () => null
@@ -154,7 +154,7 @@ describe('a navbar press clears that tab', () => {
     proto.teamStats = async () => []
     proto.teamPitchingStats = async () => []
     proto.standings = async () => []
-    proto.seasonTeams = async () => [team]
+    proto.divisionTeams = async () => [team]
     proto.player = async () =>
       asPlayerDetail({
         userId: playerId,
@@ -164,9 +164,9 @@ describe('a navbar press clears that tab', () => {
             teamId: team.id,
             teamName: team.name,
             logoUrl: null,
-            seasonId: null,
-            seasonName: null,
-            seasonYear: null,
+            divisionId: null,
+            divisionName: null,
+            divisionYear: null,
             jersey: null,
             positions: [],
             current: true
@@ -184,10 +184,14 @@ describe('a navbar press clears that tab', () => {
         nonMemberView: false,
         canViewPrivate: ref.kind === 'team',
         group:
-          ref.kind === 'season' ? season : ref.kind === 'team' ? hawks : league,
+          ref.kind === 'division'
+            ? division
+            : ref.kind === 'team'
+              ? hawks
+              : league,
         parents: [],
-        children: ref.kind === 'league' ? [season] : [],
-        participatingSeasons: [],
+        children: ref.kind === 'league' ? [division] : [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -378,12 +382,12 @@ describe('a navbar press clears that tab', () => {
       expect(expanded(), 'league scroller').equals(false)
       await pressIn('League sections', 'Teams')
       expect(expanded(), 'changing the section of the same group').equals(false)
-      await pressIn('League sections', 'Seasons')
+      await pressIn('League sections', 'Divisions')
       await press('Open Demo Regular', 350)
-      expect(window.location.pathname).equals('/groups/season/sea_regular')
+      expect(window.location.pathname).equals('/groups/division/sea_regular')
       expect(expanded(), 'new group before it has scrolled').equals(true)
       await scrollFrom(
-        document.querySelector('[aria-label="Season sections"]'),
+        document.querySelector('[aria-label="Division sections"]'),
         260
       )
       expect(expanded(), 'first offset belongs to the new group').equals(true)
@@ -421,7 +425,7 @@ describe('a navbar press clears that tab', () => {
       await search('Demo League')
       await press('Open Demo League')
       await press('Open Demo Regular')
-      expect(window.location.pathname).equals('/groups/season/sea_regular')
+      expect(window.location.pathname).equals('/groups/division/sea_regular')
       await pressNav('Search', 350)
       expect(window.location.pathname).equals('/discover')
       expect(text()).includes('Discover')

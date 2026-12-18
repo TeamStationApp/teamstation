@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
 import { monthDay } from '../../../../src/common/calendarDates'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
 import {
@@ -9,8 +9,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
-import { calendarTo } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   must,
@@ -20,7 +18,9 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
+import { calendarTo } from '../../../rigs/schedule/schedulerSteps'
 
 async function selectDay(web: WebSession, date: string): Promise<void> {
   const first = await web.page.evaluate(() =>
@@ -55,13 +55,13 @@ async function addTime(
   await tapText(web, 'Use this range')
 }
 
-async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
+async function venueFieldDivision(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit, on } = await openPracticeWorld(ctx)
   const paths = stagePaths(ids)
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'field')
   const venuePath = `/venues/${venueId}`
-  const settingsPath = `/seasons/${ids.season}/schedule-settings`
+  const settingsPath = `/divisions/${ids.division}/schedule-settings`
   const windows = [
     {
       from: on('2027-04-04'),
@@ -117,13 +117,13 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
       end: '13:00'
     })
   })
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'Step 2: Blackout dates')
   await addDay(web, on('2027-04-11'))
   await pageHolds(web, monthDay(on('2027-04-11')))
   await addTime(web, on('2027-04-18'), '10:00 AM', '12:00 PM')
-  const seasonLabel = monthDay(on('2027-04-18')) + ', 10:00 AM – 12:00 PM'
-  await pageHolds(web, seasonLabel)
+  const divisionLabel = monthDay(on('2027-04-18')) + ', 10:00 AM – 12:00 PM'
+  await pageHolds(web, divisionLabel)
   await visit(paths.venue)
   await pageHolds(web, venueLabel)
   await visit(paths.field)
@@ -134,9 +134,9 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('field-blackouts-after.png'))
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, monthDay(on('2027-04-11')))
-  await pageHolds(web, seasonLabel)
+  await pageHolds(web, divisionLabel)
   await ctx.checkpoint('saved-closures', {
     readBack: async () => {
       const venue = await api<VenueDetail>(web, 'GET', venuePath)
@@ -207,11 +207,11 @@ export default defineHarness({
     'src/app/components/BlackoutDatesEditor.tsx',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
     'src/server/autoScheduler/blackoutBookings.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -224,5 +224,5 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  scenarios: { 'venue-field-season': venueFieldSeason }
+  scenarios: { 'venue-field-division': venueFieldDivision }
 })

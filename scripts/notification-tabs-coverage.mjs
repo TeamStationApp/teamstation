@@ -79,7 +79,7 @@ const integration = [
   'src/server/routes/chatKeys.integration.test.ts',
   'src/server/schedule/gameRefinements.integration.test.ts',
   'src/server/schedule/gameApprovals.integration.test.ts',
-  'src/server/schedule/seasonParticipantConsent.integration.test.ts',
+  'src/server/schedule/divisionParticipantConsent.integration.test.ts',
   'src/server/schedule/teamSchedulingRoles.integration.test.ts',
   'src/server/umpires/umpireNotices.integration.test.ts',
   'src/server/users/derivedNames.integration.test.ts',

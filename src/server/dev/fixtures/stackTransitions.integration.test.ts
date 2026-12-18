@@ -75,9 +75,9 @@ describe('stack-transitions world', function () {
     expect(ids.visitorsName).equals(`Demo Owls ${nonce}`)
     expect(
       await the()
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .select('team_id')
-        .where('season_id', '=', ids.seasonA)
+        .where('division_id', '=', ids.divisionA)
         .where('team_id', 'in', [ids.teamA, ids.visitors])
         .execute()
     ).length(2)
@@ -140,7 +140,7 @@ describe('stack-transitions world', function () {
       .select([
         'home_team_id',
         'away_team_id',
-        'season_id',
+        'division_id',
         'status',
         'start_at'
       ])
@@ -149,7 +149,7 @@ describe('stack-transitions world', function () {
     expect(game).deep.include({
       home_team_id: ids.teamA,
       away_team_id: ids.visitors,
-      season_id: ids.seasonA,
+      division_id: ids.divisionA,
       status: 'scheduled'
     })
     expect(game.start_at.toISOString()).equals(

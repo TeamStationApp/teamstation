@@ -12,10 +12,10 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
- * Blackouts are entered as ranges, as many as needed, for a season, a venue
+ * Blackouts are entered as ranges, as many as needed, for a division, a venue
  * and a field (legacy F4, `src/app/autoSchedulerFixes.e2e.ts`): each list
  * reads ranges with day counts and a single day alone, a field lists its
  * venue's ranges read-only above its own, and a range is removed whole.
@@ -64,21 +64,21 @@ async function rangeRows(web: Web): Promise<string[]> {
 }
 
 /** F4, from the `fields` stage (the legacy E3). */
-async function seasonVenueField(ctx: HarnessContext): Promise<void> {
+async function divisionVenueField(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields')
   const paths = stagePaths(ids)
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'field')
-  const setup = paths.season(ids.season)
-  const seasonBlackouts = async (): Promise<string[]> =>
+  const setup = paths.division(ids.division)
+  const divisionBlackouts = async (): Promise<string[]> =>
     (
       await api<{ settings: { blackouts: string[] } }>(
         web,
         'GET',
-        `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
+        `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
       )
     ).settings.blackouts
-  // The season: Apr 2 – Apr 5, then May 29 alone.
+  // The division: Apr 2 – Apr 5, then May 29 alone.
   await visit(setup)
   await pageHolds(web, 'Step 2: Blackout dates')
   await tapText(web, 'Add blackout dates')
@@ -88,13 +88,13 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
   await chooseRange(web, '2027-05-29', '2027-05-29')
   await labelled(web, 'Remove blackout Saturday, May 29, 2027')
   await pageHolds(web, 'Blackout days saved.')
-  await ctx.checkpoint('season-ranges', {
+  await ctx.checkpoint('division-ranges', {
     readBack: async () => {
       expect(await rangeRows(web)).deep.equals([
         'Apr 2 – Apr 5 · 4 days / 2027',
         'May 29 / 2027'
       ])
-      expect(await seasonBlackouts()).deep.equals([
+      expect(await divisionBlackouts()).deep.equals([
         '2027-04-02',
         '2027-04-03',
         '2027-04-04',
@@ -165,7 +165,7 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
       venue.fields.find(field => field.id === fieldId)?.blackouts
     ).to.include.members(['2027-03-10', '2027-03-11'])
   })
-  // Back on the season, the April range is removed whole.
+  // Back on the division, the April range is removed whole.
   await visit(setup)
   await pageHolds(web, 'Apr 2 – Apr 5 · 4 days')
   await web.m.tapOn({
@@ -180,7 +180,7 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('range-removed-whole', {
     readBack: async () => {
       expect(await rangeRows(web)).deep.equals(['May 29 / 2027'])
-      expect(await seasonBlackouts()).deep.equals(['2027-05-29'])
+      expect(await divisionBlackouts()).deep.equals(['2027-05-29'])
     }
   })
 }
@@ -188,17 +188,17 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/blackout-ranges',
   title:
-    'Blackout days are entered as ranges for a season, a venue and a field, listed with day counts and removed whole',
+    'Blackout days are entered as ranges for a division, a venue and a field, listed with day counts and removed whole',
   kind: 'e2e',
   covers: [
     'src/app/components/BlackoutDatesEditor.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
     'src/common/calendarDates.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -212,6 +212,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
-    'season-venue-field': seasonVenueField
+    'division-venue-field': divisionVenueField
   }
 })

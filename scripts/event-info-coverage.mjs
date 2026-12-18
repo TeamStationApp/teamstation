@@ -92,7 +92,7 @@ const serverSuites = [
   'src/server/admin/mergeTeams.integration.test.ts',
   'src/server/location/eventGeocoder.integration.test.ts',
   'src/server/routes/games.integration.test.ts',
-  'src/server/routes/seasonReaders.integration.test.ts',
+  'src/server/routes/divisionReaders.integration.test.ts',
   'src/server/schedule/eventInfoMetadata.integration.test.ts',
   'src/server/schedule/pendingProjection.integration.test.ts',
   'src/server/schedule/gameRefinements.integration.test.ts',

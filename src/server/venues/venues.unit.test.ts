@@ -538,7 +538,7 @@ describe('the leagues that use a venue they do not own', () => {
     mock.method(rights, 'currentActor', async () => who)
     mock.method(access, 'adminScopes', async () => ({
       leagueIds: new Set(leagueIds),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set(),
       isAdmin: who.isAdmin
     }))

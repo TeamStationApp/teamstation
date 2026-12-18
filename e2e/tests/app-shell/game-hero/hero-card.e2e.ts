@@ -80,7 +80,7 @@ export default defineHarness({
             ],
             readBack: async () => {
               // Each side's note is Home or Away, then its record where it
-              // has one: the world's final is seasonless, as this game is,
+              // has one: the world's final is divisionless, as this game is,
               // so it counts ("Home · 1–0"), as the legacy check's Away did.
               const note = (side: string): string =>
                 card.texts.find(

@@ -11,7 +11,7 @@ import type { StoredBlock } from './conversation'
  * `shortName`) is a person, and a player when it says so. A roster or
  * people-list entry is one in the `player` section; an entry listed for
  * another part (an admin, staff, family, a spectator, a follower) is not,
- * since only a player has a profile to open, unless it is a season's or
+ * since only a player has a profile to open, unless it is a division's or
  * league's player: those lists have no Players section and file a player by
  * their other tie, `isPlayer` and with the `teamNames` they play for. Another
  * object with `isPlayer`

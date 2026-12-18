@@ -38,7 +38,7 @@ import { scheduleRoutes } from './schedule'
 
 /**
  * Who may write a team's schedule through POST /teams/:teamId/games: an admin
- * of the team, of its season or of that season's league, or a site admin.
+ * of the team, of its division or of that division's league, or a site admin.
  */
 
 const adminUrl = testDatabaseUrl
@@ -52,8 +52,8 @@ const PEOPLE = [
   'teamRole',
   'member',
   'parent',
-  'seasonAdmin',
-  'otherSeasonAdmin',
+  'divisionAdmin',
+  'otherDivisionAdmin',
   'leagueAdmin',
   'flagged',
   'stranger'
@@ -61,7 +61,7 @@ const PEOPLE = [
 type Person = (typeof PEOPLE)[number]
 
 const MESSAGE =
-  'Only an admin of this team, its season or its league may schedule its games'
+  'Only an admin of this team, its division or its league may schedule its games'
 
 describe('scheduling a team’s games over HTTP', function () {
   this.timeout(60000)
@@ -71,8 +71,8 @@ describe('scheduling a team’s games over HTTP', function () {
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
   const league = makeId('league')
-  const spring = makeId('season')
-  const fall = makeId('season')
+  const spring = makeId('division')
+  const fall = makeId('division')
   const hawks = makeId('team')
   const gulls = makeId('team')
   const outsiders = makeId('team')
@@ -126,7 +126,7 @@ describe('scheduling a team’s games over HTTP', function () {
       .values({ id: league, name: 'League' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           id: spring,
@@ -154,16 +154,16 @@ describe('scheduling a team’s games over HTTP', function () {
           id: outsiders,
           name: 'Outsiders',
           kind: 'external',
-          custodian_type: 'season',
+          custodian_type: 'division',
           custodian_id: spring
         }
       ])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: spring, team_id: hawks },
-        { season_id: spring, team_id: gulls }
+        { division_id: spring, team_id: hawks },
+        { division_id: spring, team_id: gulls }
       ])
       .execute()
     // These explicit parents model an already completed ownership cutover.
@@ -173,11 +173,11 @@ describe('scheduling a team’s games over HTTP', function () {
       .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: spring, team_id: hawks },
-        { season_id: fall, team_id: hawks },
-        { season_id: spring, team_id: gulls }
+        { division_id: spring, team_id: hawks },
+        { division_id: fall, team_id: hawks },
+        { division_id: spring, team_id: gulls }
       ])
       .execute()
     await db
@@ -221,13 +221,13 @@ describe('scheduling a team’s games over HTTP', function () {
         (
           [
             ['teamRole', 'team', hawks],
-            ['seasonAdmin', 'season', spring],
-            ['otherSeasonAdmin', 'season', fall],
+            ['divisionAdmin', 'division', spring],
+            ['otherDivisionAdmin', 'division', fall],
             ['leagueAdmin', 'league', league],
-            ['owner', 'season', spring],
-            ['manager', 'season', spring],
-            ['teamRole', 'season', spring],
-            ['otherSeasonAdmin', 'team', hawks]
+            ['owner', 'division', spring],
+            ['manager', 'division', spring],
+            ['teamRole', 'division', spring],
+            ['otherDivisionAdmin', 'team', hawks]
           ] as const
         ).map(([person, scopeType, scopeId]) => ({
           id: makeId('scopeRole'),
@@ -248,7 +248,7 @@ describe('scheduling a team’s games over HTTP', function () {
           (
             [
               ['team', hawks],
-              ['season', spring],
+              ['division', spring],
               ['league', league]
             ] as const
           ).map(([scopeType, scopeId]) => ({
@@ -269,7 +269,7 @@ describe('scheduling a team’s games over HTTP', function () {
         id: fieldGame,
         home_team_id: gulls,
         away_team_id: hawks,
-        season_id: spring,
+        division_id: spring,
         start_at: new Date('2026-04-20T17:00:00Z')
       })
       .execute()
@@ -307,14 +307,14 @@ describe('scheduling a team’s games over HTTP', function () {
     return {
       opponent: { name: 'Dunlins' },
       side: 'home',
-      seasonId: spring,
+      divisionId: spring,
       startAt: new Date(Date.UTC(2026, 3, 1, 17, minute)).toISOString()
     }
   }
   const fallRow = (): object => ({
     ...springRow(),
     opponent: { name: 'Demo Autumn Opponent' },
-    seasonId: fall,
+    divisionId: fall,
     startAt: new Date(Date.UTC(2026, 9, 1, 17, minute)).toISOString()
   })
 
@@ -325,7 +325,7 @@ describe('scheduling a team’s games over HTTP', function () {
   ): Promise<{ status: number; body: any }> {
     await db!
       .updateTable('teams')
-      .set({ custodian_type: 'season', custodian_id: spring })
+      .set({ custodian_type: 'division', custodian_id: spring })
       .where('kind', '=', 'external')
       .where('custodian_id', 'is', null)
       .execute()
@@ -367,7 +367,7 @@ describe('scheduling a team’s games over HTTP', function () {
       'owner',
       'manager',
       'teamRole',
-      'seasonAdmin',
+      'divisionAdmin',
       'leagueAdmin'
     ] as const) {
       const answer = await schedule(person, { games: [springRow()] })
@@ -376,8 +376,8 @@ describe('scheduling a team’s games over HTTP', function () {
     }
   })
 
-  it('refuses a row into a season a season admin does not administer', async function () {
-    const answer = await schedule('otherSeasonAdmin', {
+  it('refuses a row into a division a division admin does not administer', async function () {
+    const answer = await schedule('otherDivisionAdmin', {
       games: [springRow(), fallRow()]
     })
     expect(answer.status).equals(200)
@@ -387,9 +387,9 @@ describe('scheduling a team’s games over HTTP', function () {
     expect(answer.body.results[1].result).equals('created')
   })
 
-  it('refuses a league admin a row into a season outside the league', async function () {
+  it('refuses a league admin a row into a division outside the league', async function () {
     const answer = await schedule('leagueAdmin', {
-      games: [{ ...springRow(), seasonId: fall }, springRow()]
+      games: [{ ...springRow(), divisionId: fall }, springRow()]
     })
     expect(answer.body.results[0].error.code).equals('forbidden')
     expect(answer.body.results[1].result).equals('created')
@@ -417,7 +417,11 @@ describe('scheduling a team’s games over HTTP', function () {
       games: [
         { ...springRow(), externalId: { system: 'otherLeague', id: 'mix-1' } },
         { ...springRow(), startAt: '2026-04-01 17:00' },
-        { ...springRow(), seasonId: undefined, startAt: '2027-04-01T17:00:00Z' }
+        {
+          ...springRow(),
+          divisionId: undefined,
+          startAt: '2027-04-01T17:00:00Z'
+        }
       ]
     })
     expect(answer.status).equals(200)
@@ -427,7 +431,7 @@ describe('scheduling a team’s games over HTTP', function () {
       'error'
     ])
     expect(answer.body.results[1].error.code).equals('invalid')
-    expect(answer.body.results[2].error.code).equals('noSeason')
+    expect(answer.body.results[2].error.code).equals('noDivision')
     expect(answer.body.counts).deep.equals({
       created: 1,
       updated: 0,
@@ -1314,7 +1318,7 @@ describe('scheduling a team’s games over HTTP', function () {
     expect(await awayTeamOf(gameId)).equals(copperheads.id)
   })
 
-  it('moves a game to an external team or a season team its name finds, and a full team’s game never', async function () {
+  it('moves a game to an external team or a division team its name finds, and a full team’s game never', async function () {
     const rattlers = await teamsNamed('Rattlers')
     expect(rattlers).length(1)
     const first = await placeholderGame('found-1', 'Placeholder R')
@@ -1420,7 +1424,7 @@ describe('scheduling a team’s games over HTTP', function () {
         id: twin,
         home_team_id: gulls,
         away_team_id: hawks,
-        season_id: spring,
+        division_id: spring,
         start_at: startAt
       })
       .execute()
@@ -1457,7 +1461,7 @@ describe('scheduling a team’s games over HTTP', function () {
     expect(new Date(moved).toISOString()).equals(later)
 
     // A name ending in a team's last word is another club: a new external
-    // team, never the team itself or a season team by its coach.
+    // team, never the team itself or a division team by its coach.
     for (const [index, name] of ['Coastal Hawks', 'Seaside Gulls'].entries()) {
       const { row, gameId } = await placeholderGame(
         `coach-${index}`,
@@ -1474,7 +1478,7 @@ describe('scheduling a team’s games over HTTP', function () {
     }
   })
 
-  it('renames a team its id finds to a name ending in a season team’s last word', async function () {
+  it('renames a team its id finds to a name ending in a division team’s last word', async function () {
     const gameKey = (id: string): object => ({ system: 'otherLeague', id })
     const row = {
       ...springRow(),
@@ -2130,7 +2134,7 @@ describe('scheduling a team’s games over HTTP', function () {
         'owner',
         'manager',
         'teamRole',
-        'seasonAdmin',
+        'divisionAdmin',
         'leagueAdmin'
       ] as const
     ).entries()) {
@@ -2144,13 +2148,13 @@ describe('scheduling a team’s games over HTTP', function () {
       })
       expect(await storedFence()).equals(feet)
     }
-    // Null hands the fence back to the season, then the league, then 200.
+    // Null hands the fence back to the division, then the league, then 200.
     await db!
       .updateTable('leagues')
       .set({ fence_distance_ft: 225 })
       .where('id', '=', league)
       .execute()
-    const cleared = await setField('seasonAdmin', { fenceDistanceFt: null })
+    const cleared = await setField('divisionAdmin', { fenceDistanceFt: null })
     expect(cleared.body).deep.equals({
       gameId: fieldGame,
       fenceDistanceFt: null,
@@ -2179,7 +2183,7 @@ describe('scheduling a team’s games over HTTP', function () {
   it('refuses a game’s fence to anybody who does not run the game', async function () {
     await db!
       .deleteFrom('scope_roles')
-      .where('user_id', '=', userIdOfGumbo(userOf('otherSeasonAdmin')))
+      .where('user_id', '=', userIdOfGumbo(userOf('otherDivisionAdmin')))
       .where('scope_type', '=', 'team')
       .where('scope_id', '=', hawks)
       .execute()
@@ -2187,8 +2191,8 @@ describe('scheduling a team’s games over HTTP', function () {
     expect(
       (await setField('site', { fenceDistanceFt: 200 }, makeId('game'))).status
     ).equals(404)
-    // Another season's admin sees the Hawks' games there, not this one.
-    for (const person of ['stranger', 'otherSeasonAdmin'] as const)
+    // Another division's admin sees the Hawks' games there, not this one.
+    for (const person of ['stranger', 'otherDivisionAdmin'] as const)
       expect(
         (await setField(person, { fenceDistanceFt: 200 })).status,
         person
@@ -2223,7 +2227,7 @@ describe('scheduling a team’s games over HTTP', function () {
       await connection.query(
         "select pg_advisory_xact_lock(hashtextextended('creation:parent-graph', 0))"
       )
-      const pending = setField('seasonAdmin', { fenceDistanceFt: 190 })
+      const pending = setField('divisionAdmin', { fenceDistanceFt: 190 })
       let queued = false
       for (let attempt = 0; attempt < 100 && !queued; attempt++) {
         const blocked = await connection.query<{ n: string }>(
@@ -2235,7 +2239,7 @@ describe('scheduling a team’s games over HTTP', function () {
       expect(queued).equals(true)
       await connection.query(
         'delete from scope_roles where user_id = $1 and scope_type = $2 and scope_id = $3',
-        [userIdOfGumbo(userOf('seasonAdmin')), 'season', spring]
+        [userIdOfGumbo(userOf('divisionAdmin')), 'division', spring]
       )
       await connection.query('commit')
       expect((await pending).status).equals(403)
@@ -2247,8 +2251,8 @@ describe('scheduling a team’s games over HTTP', function () {
         .insertInto('scope_roles')
         .values({
           id: makeId('scopeRole'),
-          user_id: userIdOfGumbo(userOf('seasonAdmin')),
-          scope_type: 'season',
+          user_id: userIdOfGumbo(userOf('divisionAdmin')),
+          scope_type: 'division',
           scope_id: spring,
           role: 'admin'
         })

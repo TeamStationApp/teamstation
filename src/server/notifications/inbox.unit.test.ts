@@ -78,7 +78,7 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(access, 'adminScopes', async () => ({
       isAdmin: true,
       teamIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       leagueIds: new Set()
     }))
     mock.method(names, 'userNames', async () => new Map())
@@ -176,7 +176,7 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(access, 'adminScopes', async () => ({
       isAdmin: true,
       teamIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       leagueIds: new Set()
     }))
     mock.method(pages, 'requestPages', () => yieldRows([]))

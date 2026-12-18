@@ -77,7 +77,7 @@ describe('scope-bound hero settings permission', () => {
     await mount(
       <ManageGear
         client={client}
-        scopeType="season"
+        scopeType="division"
         scopeId="second"
         onPress={() => {}}
       />

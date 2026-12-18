@@ -89,14 +89,14 @@ const hawks: FollowableTeam = {
   id: 'tem_hawks',
   name: 'Hawks',
   logoUrl: null,
-  seasons: [{ id: 'sea_spring', title: 'QPLL Spring 2027' }],
+  divisions: [{ id: 'sea_spring', title: 'QPLL Spring 2027' }],
   following: false
 }
 const owls: FollowableTeam = {
   id: 'tem_owls',
   name: 'Owls',
   logoUrl: null,
-  seasons: [],
+  divisions: [],
   following: true
 }
 
@@ -310,7 +310,7 @@ describe('following a team in the app', function () {
       group,
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       staff: [],
       games: [],
@@ -408,7 +408,7 @@ describe('following a team in the app', function () {
     await settle()
     expect(currentRoute()).deep.equals(route)
     expect(text()).contains('Discover')
-    expect(text()).contains('Follow leagues, seasons and teams')
+    expect(text()).contains('Follow leagues, divisions and teams')
     expect(labelled(SEARCH_PLACEHOLDER)).not.equals(null)
     // Follow states come with the search socket's rows, not from REST.
     await search('Haw')

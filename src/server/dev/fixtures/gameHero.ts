@@ -47,8 +47,8 @@ export const FINAL_SCORE = { home: 14, away: 5 }
  * against Monument Trails at Amber Gardens, which nobody has scored, and
  * their final against the same side, with a linescore that carries each
  * side's team stats. One account per hero role on the Badgers (`HERO_ROLES`),
- * each a member of the team. Neither game is in a season, so the record the
- * hero shows beside Home and Away is the seasonless one: the final alone
+ * each a member of the team. Neither game is in a division, so the record the
+ * hero shows beside Home and Away is the divisionless one: the final alone
  * (Badgers 1–0, Monument Trails 0–1).
  */
 export async function runGameHero(

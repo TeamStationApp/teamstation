@@ -7,9 +7,9 @@ import type { ChatKeyStore } from './keyRecord'
 const GROUP_LABELS: Record<ConversationListItem['kind'], string> = {
   leagueOrg: 'Org',
   leagueUmpires: 'Umpires',
-  seasonStaff: 'Staff',
-  seasonAllStaff: 'All Staff',
-  seasonAnnouncements: 'Announcements',
+  divisionStaff: 'Staff',
+  divisionAllStaff: 'All Staff',
+  divisionAnnouncements: 'Announcements',
   teamStaff: 'Staff',
   teamMembers: 'Members',
   teamFans: 'Fans',
