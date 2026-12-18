@@ -28,7 +28,6 @@
     "scripts/e2e/observability/distributor.ts"
   ],
   "pendingCategories": [
-    "account",
     "app-shell",
     "assistant",
     "messaging",
