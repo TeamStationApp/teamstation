@@ -452,8 +452,12 @@ export const SAMPLER = `(() => {
     forget(observer.takeRecords())
     const began = performance.now()
     const vw = innerWidth, vh = innerHeight
-    const opacity = new Map(), clip = new Map()
-    const styleOf = el => getComputedStyle(el)
+    const opacity = new Map(), clip = new Map(), styles = new Map()
+    const styleOf = el => {
+      let s = styles.get(el)
+      if (!s) { s = getComputedStyle(el); styles.set(el, s) }
+      return s
+    }
     const opacityOf = el => {
       if (!el || el === document.documentElement) return 1
       if (opacity.has(el)) return opacity.get(el)
@@ -462,11 +466,14 @@ export const SAMPLER = `(() => {
       opacity.set(el, o)
       return o
     }
-    // The rectangle the viewport and its overflow-clipping ancestors leave it.
+    // Whether an element is the containing block of its fixed descendants.
+    const holdsFixed = s => s.transform !== 'none' || s.perspective !== 'none' || s.filter !== 'none' || /paint|layout|strict|content/.test(s.contain || '')
+    // The rectangle the viewport and the overflow-clipping ancestors on its
+    // containing block chain leave an element's descendants: a fixed element
+    // starts from the viewport, or from the transformed ancestor that holds it.
     const clipOf = el => {
       if (!el || el === document.documentElement || el === document.body) return [0, 0, vw, vh]
       if (clip.has(el)) return clip.get(el)
-      let c = clipOf(el.parentElement)
       const s = styleOf(el)
       if (s.overflow !== 'visible' || s.overflowX !== 'visible' || s.overflowY !== 'visible') {
         const r = el.getBoundingClientRect()
@@ -476,6 +483,12 @@ export const SAMPLER = `(() => {
       return c
     }
     const boxes = {}
+      let c
+      if (s.position === 'fixed') {
+        let holder = el.parentElement
+        while (holder && holder !== document.body && holder !== document.documentElement && !holdsFixed(styleOf(holder))) holder = holder.parentElement
+        c = clipOf(holder)
+      } else c = clipOf(el.parentElement)
     const seen = new Set()
     const unmatched = []
     for (const el of document.body.querySelectorAll('*')) {
@@ -484,8 +497,9 @@ export const SAMPLER = `(() => {
       const id = ids.get(el)
       if (!named) { if (id !== undefined) ids.delete(el); continue }
       const r = el.getBoundingClientRect()
-      if (r.width === 0 && r.height === 0) continue
-      const c = clipOf(el.parentElement)
+      // Not drawn (display: none): it comes back as a new track, judged as an entry.
+      if (r.width === 0 && r.height === 0) { if (id !== undefined) ids.delete(el); continue }
+      const c = clipOf(el)
       const w = Math.max(0, Math.min(c[2], r.right) - Math.max(c[0], r.left))
       const h = Math.max(0, Math.min(c[3], r.bottom) - Math.max(c[1], r.top))
       const box = [r.left, r.top, r.width, r.height, opacityOf(el), r.width * r.height ? (w * h) / (r.width * r.height) : 0].map(n => Math.round(n * 100) / 100)
