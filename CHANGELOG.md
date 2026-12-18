@@ -21,9 +21,11 @@
 - added: A venue's owners' games and practices take priority on its fields: another league's builds keep off them while free time is left and book over them only when none is, each such game's Info says which league booked over which, a game outside the owners' times for a field says so, and a league's times for a field it does not own start as a copy of the owners' times.
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
+- added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
 - changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
@@ -46,6 +48,7 @@
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
 - fixed: Safari on iPhone: after a seek, the one-angle player starts again as soon as its picture is ready, instead of staying on "Waiting for the pictures to catch up…" (#242)
+- fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
 
 ## 1.6.0 (2026-12-11)
 
