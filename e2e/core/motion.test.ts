@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
+import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import {
@@ -14,6 +15,8 @@ import {
   type MotionFrame,
   type MotionPage,
   type MotionSamples,
+  SAMPLER,
+  seriesOf,
   stripFrames
 } from './motion'
 
@@ -167,6 +170,96 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('treats an element eased in from off the viewport, starting slowly, as a move', () => {
+    // Its first frame in view shows 1 px of it: not yet drawn whole.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [at(805), at(799), at(780), at(700), at(560), at(450), at(400)]
+        })
+      )
+    ).to.deep.equal([])
+    // Leaving the same way, its last step in view small: clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [at(400), at(450), at(560), at(700), at(780), at(795), at(801)]
+        })
+      )
+    ).to.deep.equal([])
+    // Arriving whole in one frame is still flagged.
+    expect(
+      analyzeMotion(samples({ sheet: [at(805), at(700), at(700)] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['snap'])
+  })
+
+  it("flags a one-frame swap of an element's text, once", () => {
+    const s: MotionSamples = {
+      viewport,
+      tracks: {
+        '0': { label: 'Saved', text: true },
+        '1': { label: 'Failed', text: true, swapOf: '0' }
+      },
+      frames: [
+        { t: -16, boxes: { '0': at(100) } },
+        { t: 0, boxes: { '1': at(100) } },
+        { t: 16, boxes: { '1': at(100) } }
+      ]
+    }
+    const flags = analyzeMotion(s)
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({ kind: 'swap' })
+    expect(flags[0].elements).to.deep.equal(['Saved', 'Failed'])
+    expect(flags[0].detail).to.equal(
+      '"Saved" became "Failed" at full opacity in one frame'
+    )
+    // Changed while faded out, then faded in: no swap.
+    const faded = analyzeMotion({
+      ...s,
+      frames: [
+        { t: -16, boxes: { '0': at(100, 0.01) } },
+        { t: 0, boxes: { '1': at(100, 0.01) } },
+        { t: 16, boxes: { '1': at(100, 0.5) } },
+        { t: 32, boxes: { '1': at(100) } }
+      ]
+    })
+    expect(faded).to.deep.equal([])
+  })
+
+  it('reads frames that hold only what changed', () => {
+    const s: MotionSamples = {
+      viewport,
+      delta: true,
+      tracks: {
+        a: { label: 'a', text: false },
+        b: { label: 'b', text: false }
+      },
+      frames: [
+        { t: -16, boxes: { a: at(500), b: at(10) } },
+        { t: 0, boxes: { a: at(100) } },
+        { t: 16 },
+        { t: 32, gone: ['b'] }
+      ]
+    }
+    expect(seriesOf(s).get('a')).to.deep.equal([
+      at(500),
+      at(100),
+      at(100),
+      at(100)
+    ])
+    expect(seriesOf(s).get('b')).to.deep.equal([
+      at(10),
+      at(10),
+      at(10),
+      undefined
+    ])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind} ${f.elements.join()}`)
+    ).to.deep.equal(['snap a', 'pop-out b'])
+  })
+
   it('calls a one-frame exit of something whose enter had frames an exit snap', () => {
     const entered = new Set<string>()
     expect(
@@ -213,7 +306,35 @@ describe('analyzeMotion', () => {
     )
     const distort = flags.filter(f => f.kind === 'distort')
     expect(distort).to.have.length(1)
-    expect(distort[0]).to.include({ edge: 'height', from: 38, to: 295 })
+    expect(distort[0]).to.include({
+      edge: 'height',
+      from: 38,
+      to: 295,
+      px: 257
+    })
+  })
+
+  it('passes a text leaf its container stretches, and measures a distortion from its first size', () => {
+    // A leaf stretched across a container that grows 200 → 300 px wide.
+    const stretched = [200, 225, 250, 275, 300, 300].map(
+      w => [10, 100, w, 20, 1, 1] as Box
+    )
+    expect(
+      analyzeMotion(samples({ Title: stretched }, ['Title']))
+    ).to.deep.equal([])
+    // Drawn past the larger of its two sizes: distorted, px from the size before.
+    const past = [200, 208, 216, 224, 232, 228, 224, 220].map(
+      w => [10, 100, w, 20, 1, 1] as Box
+    )
+    const flags = analyzeMotion(samples({ Title: past }, ['Title']))
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({
+      kind: 'distort',
+      edge: 'width',
+      from: 200,
+      to: 232,
+      px: 32
+    })
   })
 
   it('lets a container change size but not a text leaf', () => {
@@ -332,10 +453,11 @@ describe('fileSafe', () => {
 /** A page that answers the sampler's calls with canned frames. */
 function fakePage(
   frames: MotionFrame[],
-  opts: { cdp?: boolean; quiet?: number[] } = {}
-): MotionPage & { calls: string[]; shots: string[] } {
+  opts: { cdp?: boolean; quiet?: number[]; strip?: 'fails' } = {}
+): MotionPage & { calls: string[]; shots: string[]; times: number[] } {
   const calls: string[] = []
   const shots: string[] = []
+  const times: number[] = []
   const quiet = [...(opts.quiet ?? [1000])]
   let onFrame:
     | ((e: {
@@ -344,12 +466,17 @@ function fakePage(
         metadata: { timestamp?: number }
       }) => void)
     | undefined
-  const page: MotionPage & { calls: string[]; shots: string[] } = {
+  const page: MotionPage & {
+    calls: string[]
+    shots: string[]
+    times: number[]
+  } = {
     calls,
     shots,
+    times,
     evaluate: async script => {
       calls.push(script.length > 60 ? 'SAMPLER' : script)
-      if (script === 'window.__motion.frames.length') return 3
+      times.push(Date.now())
       if (script === 'performance.now()') return 1000
       if (script === 'window.__motion.quietFor()') return quiet.shift() ?? 1000
       if (script === 'window.__motion.stop()')
@@ -371,16 +498,21 @@ function fakePage(
             metadata: { timestamp: Date.now() / 1000 + 0.05 }
           })
       },
-      detach: async () => undefined
+      detach: async () => {
+        calls.push('detach')
+      }
     })
     page.browser = () => ({
-      newPage: async () => ({
-        setContent: async (html: string) => {
-          shots.push(html)
-        },
-        screenshot: async () => undefined,
-        close: async () => undefined
-      })
+      newPage: async () => {
+        if (opts.strip === 'fails') throw new Error('no page for the strip')
+        return {
+          setContent: async (html: string) => {
+            shots.push(html)
+          },
+          screenshot: async () => undefined,
+          close: async () => undefined
+        }
+      }
     })
   }
   return page
@@ -400,7 +532,7 @@ describe('checkMotion', () => {
         { t: 990, boxes: { a: at(100) } },
         { t: 1010, boxes: { a: at(100) } }
       ],
-      { quiet: [10, 1000] }
+      { quiet: [1000, 10, 1000] }
     )
     let acted = false
     const out = dir()
@@ -410,15 +542,81 @@ describe('checkMotion', () => {
       async () => {
         acted = true
       },
-      { dir: out, quietMs: 600 }
+      { dir: out, quietMs: 0 }
     )
     expect(acted).to.equal(true)
     expect(report.flags).to.deep.equal([])
     expect(report.frames).to.equal(2)
     expect(report.strip).to.equal(undefined)
-    const written = JSON.parse(readFileSync(report.report, 'utf8'))
+    const text = readFileSync(report.report, 'utf8')
+    // One line, without indentation.
+    expect(text.trimEnd().split('\n')).to.have.length(1)
+    const written = JSON.parse(text)
     expect(written.samples.frames[0].t).to.equal(-10)
     expect(page.calls[0]).to.equal('SAMPLER')
+  })
+
+  it('waits for the page to be still before the action, then samples from there', async () => {
+    // Still moving twice, then still: three reads of the quiet before the action.
+    const page = fakePage(snapFrames(), { quiet: [0, 20, 1000] })
+    await checkMotion(
+      page,
+      'close the menu',
+      async () => {
+        page.calls.push('act')
+      },
+      { dir: dir(), quietMs: 100 }
+    )
+    const before = page.calls.slice(0, page.calls.indexOf('act'))
+    expect(before).to.deep.equal([
+      'SAMPLER',
+      'window.__motion.quietFor()',
+      'window.__motion.quietFor()',
+      'window.__motion.quietFor()',
+      'window.__motion.reset()',
+      'performance.now()'
+    ])
+  })
+
+  it('counts the quiet after the action from when it returned', async () => {
+    // Quiet long before a slow action: still waits the whole quiet time after it.
+    const page = fakePage(snapFrames(), { quiet: [5000, 5000, 5000, 5000] })
+    let returned = 0
+    await checkMotion(
+      page,
+      'save',
+      async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+        returned = Date.now()
+      },
+      { dir: dir(), quietMs: 150 }
+    )
+    const stopped = page.times[page.calls.indexOf('window.__motion.stop()')]
+    expect(stopped - returned).to.be.at.least(150)
+  })
+
+  it('stops the sampler and the screencast when the action throws', async () => {
+    const page = fakePage(snapFrames(), { cdp: true })
+    let error: unknown
+    try {
+      await checkMotion(
+        page,
+        'remove',
+        async () => {
+          throw new Error('no button')
+        },
+        { dir: dir(), quietMs: 0 }
+      )
+    } catch (e) {
+      error = e
+    }
+    expect((error as Error).message).to.equal('no button')
+    expect(page.calls).to.include('window.__motion && window.__motion.halt()')
+    expect(page.calls).to.not.include('window.__motion.stop()')
+    expect(page.calls.slice(-2)).to.deep.equal([
+      'Page.stopScreencast',
+      'detach'
+    ])
   })
 
   it('draws a strip for a flag from the screencast', async () => {
@@ -427,12 +625,45 @@ describe('checkMotion', () => {
       page,
       'remove <window>',
       async () => undefined,
-      { dir: dir() }
+      { dir: dir(), quietMs: 0 }
     )
     expect(report.flags.map(f => f.kind)).to.deep.equal(['snap'])
     expect(report.strip).to.match(/remove-window-strip\.png$/)
     expect(page.shots[0]).to.include('remove &lt;window>')
     expect(page.calls).to.include('Page.stopScreencast')
+    expect(page.calls).to.not.include(
+      'window.__motion && window.__motion.halt()'
+    )
+  })
+
+  it('says why a strip could not be drawn', async () => {
+    const report = await checkMotion(
+      fakePage(snapFrames(), { cdp: true, strip: 'fails' }),
+      'remove',
+      async () => undefined,
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.strip).to.equal(undefined)
+    expect(report.stripError).to.equal('no page for the strip')
+  })
+
+  it('numbers a report whose name is taken instead of overwriting it', async () => {
+    const out = dir()
+    const check = async (label: string): Promise<string> =>
+      (
+        await checkMotion(
+          fakePage(snapFrames()),
+          label,
+          async () => undefined,
+          {
+            dir: out,
+            quietMs: 0
+          }
+        )
+      ).report
+    expect(await check('remove: row')).to.equal(join(out, 'remove-row.json'))
+    expect(await check('remove (row)')).to.equal(join(out, 'remove-row-2.json'))
+    expect(await check('remove row')).to.equal(join(out, 'remove-row-3.json'))
   })
 
   it('throws when strict and flagged', async () => {
@@ -442,7 +673,7 @@ describe('checkMotion', () => {
         fakePage(snapFrames()),
         'remove',
         async () => undefined,
-        { dir: dir(), strict: true, maxMs: 50 }
+        { dir: dir(), strict: true, quietMs: 0, maxMs: 50 }
       )
     } catch (e) {
       error = e
@@ -451,5 +682,120 @@ describe('checkMotion', () => {
     expect((error as MotionError).message).to.match(
       /motion check "remove": 1 flag/
     )
+  })
+})
+
+/**
+ * A DOM with the sampler installed: boxes come from each element's
+ * `data-rect` ("x,y,w,h"), opacity from its inline style, and animation
+ * frames run only when the test calls them.
+ */
+function samplerDom(body: string): {
+  window: JSDOM['window']
+  frames: Array<() => void>
+  install: () => {
+    sample: () => void
+    stop: () => MotionSamples
+  }
+} {
+  const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
+    runScripts: 'outside-only'
+  })
+  const { window } = dom
+  const frames: Array<() => void> = []
+  Object.assign(window, {
+    requestAnimationFrame: (cb: () => void) => frames.push(cb),
+    getComputedStyle: (el: HTMLElement) => ({
+      opacity: el.style.opacity === '' ? '1' : el.style.opacity,
+      visibility: 'visible',
+      overflow: 'visible',
+      overflowX: 'visible',
+      overflowY: 'visible'
+    })
+  })
+  window.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const [x, y, w, h] = (this.getAttribute('data-rect') ?? '0,0,0,0')
+      .split(',')
+      .map(Number)
+    const rect: DOMRect = {
+      x,
+      y,
+      left: x,
+      top: y,
+      width: w,
+      height: h,
+      right: x + w,
+      bottom: y + h,
+      toJSON: () => ({})
+    }
+    return rect
+  }
+  const install = (): { sample: () => void; stop: () => MotionSamples } => {
+    window.eval(SAMPLER)
+    return (
+      window as unknown as {
+        __motion: { sample: () => void; stop: () => MotionSamples }
+      }
+    ).__motion
+  }
+  return { window, frames, install }
+}
+
+describe('SAMPLER', () => {
+  it('flags text that changes in one frame, and text that appears where there was none', () => {
+    const { window, install } = samplerDom(
+      '<div><span id="msg" data-rect="10,100,100,20">Saved</span><span id="err" data-rect="10,200,100,20"></span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('msg')!.textContent = 'Failed'
+    window.document.getElementById('err')!.textContent = 'Network down'
+    motion.sample()
+    const s = motion.stop()
+    expect(s.delta).to.equal(true)
+    // Nothing changed in the last frame: it holds no boxes.
+    expect(s.frames[2].boxes).to.equal(undefined)
+    expect(Object.values(s.tracks).map(t => t.label)).to.deep.equal([
+      'Saved',
+      'Failed',
+      'Network down'
+    ])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join(' → ')}`)
+    ).to.deep.equal(['swap: Saved → Failed', 'pop-in: Network down'])
+  })
+
+  it('keeps the track of a node re-rendered with the same label', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Row 1</span><span data-rect="10,120,100,20">Row 2</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    const list = window.document.getElementById('list')!
+    list.innerHTML =
+      '<span data-rect="10,115,100,20">Row 2</span><span data-rect="10,100,100,20">Row 1</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.keys(s.tracks)).to.deep.equal(['0', '1'])
+    expect(
+      seriesOf(s)
+        .get('1')!
+        .map(b => b?.[1])
+    ).to.deep.equal([120, 115, 115])
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
+  it('stops a sampler left running before installing another', () => {
+    const { frames, install } = samplerDom(
+      '<span data-rect="10,100,100,20">Saved</span>'
+    )
+    install()
+    install()
+    expect(frames).to.have.length(2)
+    // The first sampler's next frame finds it halted and asks for no other.
+    frames[0]()
+    expect(frames).to.have.length(2)
+    frames[1]()
+    expect(frames).to.have.length(3)
   })
 })

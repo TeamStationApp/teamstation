@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
@@ -21,8 +21,14 @@ export type Box = [
 export interface MotionFrame {
   /** Milliseconds from the action. */
   t: number
-  /** Each sampled element's box, by its track id; an element missing from the page is missing here. */
-  boxes: Record<string, Box>
+  /**
+   * Each sampled element's box, by its track id: every element on the page,
+   * or, in samples marked `delta`, only those whose box changed since the
+   * frame before.
+   */
+  boxes?: Record<string, Box>
+  /** In samples marked `delta`: the tracks that left the page since the frame before. */
+  gone?: string[]
 }
 
 export interface MotionTrack {
@@ -30,12 +36,16 @@ export interface MotionTrack {
   label: string
   /** A text leaf: its own size never changes in a transition. */
   text: boolean
+  /** The track this one replaced: the same element, until its text or name changed. */
+  swapOf?: string
 }
 
 export interface MotionSamples {
   frames: MotionFrame[]
   tracks: Record<string, MotionTrack>
   viewport: { width: number; height: number }
+  /** Each frame holds only what changed since the one before (the sampler's form). */
+  delta?: boolean
 }
 
 export type FlagKind =
@@ -45,6 +55,7 @@ export type FlagKind =
   | 'pop-in'
   | 'pop-out'
   | 'exit-snap'
+  | 'swap'
   | 'reduced-slide'
 
 export interface MotionFlag {
@@ -99,12 +110,44 @@ function seen(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
   )
 }
 
+/** The part of a box inside the viewport. */
+function inViewShare(b: Box, v: MotionSamples['viewport']): number {
+  const w = Math.max(0, Math.min(v.width, b[0] + b[2]) - Math.max(0, b[0]))
+  const h = Math.max(0, Math.min(v.height, b[1] + b[3]) - Math.max(0, b[1]))
+  return (w * h) / (b[2] * b[3])
+}
+
 /** Drawn whole, at full strength, in the viewport. */
 function full(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
-  return seen(b, v) && b[4] >= OPAQUE && b[5] >= 0.9
+  return (
+    seen(b, v) && b[4] >= OPAQUE && Math.min(b[5], inViewShare(b, v)) >= 0.9
+  )
 }
 
 const round = (n: number): number => Math.round(n * 10) / 10
+
+/**
+ * Each track's box in every frame (undefined where it is not on the page),
+ * from full frames or from the sampler's frames of changes.
+ */
+export function seriesOf(
+  s: MotionSamples
+): Map<string, Array<Box | undefined>> {
+  const out = new Map<string, Array<Box | undefined>>()
+  for (const id of Object.keys(s.tracks))
+    out.set(id, new Array<Box | undefined>(s.frames.length).fill(undefined))
+  const now = new Map<string, Box>()
+  s.frames.forEach((f, i) => {
+    if (s.delta !== true) now.clear()
+    for (const id of f.gone ?? []) now.delete(id)
+    for (const [id, b] of Object.entries(f.boxes ?? {})) now.set(id, b)
+    for (const [id, b] of now) {
+      const series = out.get(id)
+      if (series !== undefined) series[i] = b
+    }
+  })
+  return out
+}
 
 /** Every flag in one action's samples. */
 export function analyzeMotion(
@@ -115,10 +158,25 @@ export function analyzeMotion(
   const v = s.viewport
   const flags: MotionFlag[] = []
   const ts = s.frames.map(f => Math.round(f.t))
+  const all = seriesOf(s)
+  // A track whose element changed its text or name at full strength in one
+  // frame, by the track it replaced: the frame it was replaced in.
+  const swaps = new Map<string, number>()
   for (const [id, track] of Object.entries(s.tracks)) {
-    const series: Array<Box | undefined> = s.frames.map(
-      f => f.boxes[id] as Box | undefined
+    const was = track.swapOf === undefined ? undefined : all.get(track.swapOf)
+    const now = all.get(id) ?? []
+    const i = now.findIndex(b => b !== undefined)
+    if (
+      was !== undefined &&
+      i > 0 &&
+      full(was[i - 1], v) &&
+      was[i] === undefined &&
+      full(now[i], v)
     )
+      swaps.set(track.swapOf!, i)
+  }
+  for (const [id, track] of Object.entries(s.tracks)) {
+    const series = all.get(id)!
     const present = series.flatMap((b, i) => (b !== undefined ? [i] : []))
     if (present.length === 0) continue
     // A frame index from `present` or a run of drawn frames: its box is there.
@@ -140,7 +198,18 @@ export function analyzeMotion(
         (x[5] === 0 || !inViewport(x, v)) &&
         Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) > jump
       const wasOff = hidden(a, b)
-      if (!seen(a, v) && full(b, v) && !wasOff) {
+      const swapped =
+        track.swapOf !== undefined && swaps.get(track.swapOf) === i
+      if (swapped) {
+        const before = s.tracks[track.swapOf!].label
+        flags.push({
+          kind: 'swap',
+          elements: [before, name],
+          frames: [i - 1, i],
+          times: [ts[i - 1], ts[i]],
+          detail: `"${before}" became "${name}" at full opacity in one frame`
+        })
+      } else if (!seen(a, v) && full(b, v) && !wasOff) {
         flags.push({
           kind: 'pop-in',
           elements: [name],
@@ -150,7 +219,8 @@ export function analyzeMotion(
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
       const goesOff = hidden(b, a)
-      if (full(a, v) && !seen(b, v) && !goesOff) {
+      // A swap is flagged once, on the track that replaced this one.
+      if (full(a, v) && !seen(b, v) && !goesOff && swaps.get(id) !== i) {
         const kind = opts.entered?.has(name) === true ? 'exit-snap' : 'pop-out'
         flags.push({
           kind,
@@ -230,16 +300,16 @@ export function analyzeMotion(
       }
     }
 
-    // A text leaf drawn at a size it has neither before nor after: squashed or stretched.
+    // A text leaf drawn at a size outside the run from its size before to its
+    // size after: squashed or stretched. A leaf stretched by its container
+    // passes through the sizes between.
     if (track.text) {
       for (const k of [2, 3] as const) {
+        const lo = Math.min(first[k], last[k])
+        const hi = Math.max(first[k], last[k])
         const i = present.find(j => {
           const b = box(j)
-          return (
-            seen(b, v) &&
-            Math.abs(b[k] - first[k]) > jump &&
-            Math.abs(b[k] - last[k]) > jump
-          )
+          return seen(b, v) && (b[k] < lo - jump || b[k] > hi + jump)
         })
         if (i === undefined) continue
         const dim = k === 2 ? 'width' : 'height'
@@ -251,7 +321,7 @@ export function analyzeMotion(
           edge: dim,
           from: round(first[k]),
           to: round(box(i)[k]),
-          px: round(Math.abs(box(i)[k] - last[k])),
+          px: round(Math.abs(box(i)[k] - first[k])),
           detail: `${name} drawn ${round(box(i)[k])} px in ${dim}, settled at ${round(first[k])} before and ${round(last[k])} after`
         })
       }
@@ -335,14 +405,20 @@ function groupFlags(flags: MotionFlag[]): MotionFlag[] {
 /**
  * The page's sampler: installed with `evaluate`, it records every named
  * element (a text leaf, a test id, an accessible name, a role) on each
- * animation frame until `__motion.stop()`.
+ * animation frame until `__motion.stop()`. Each frame holds only the boxes
+ * that changed since the frame before, and the tracks that left. An element
+ * whose text or name changes starts a new track that replaces its old one.
  */
 export const SAMPLER = `(() => {
+  // A sampler left running by an earlier check (one whose action threw) stops first.
+  if (window.__motion && window.__motion.halt) window.__motion.halt()
   const ROLES = new Set(['button', 'switch', 'checkbox', 'heading', 'dialog', 'link', 'progressbar', 'img', 'alert', 'tab'])
   const ids = new WeakMap()
   const tracks = {}
   const frames = []
-  let next = 0, running = true, last = '', lastChange = performance.now()
+  let next = 0, running = true, lastChange = performance.now()
+  // Every track's box in the last frame; the next frame is whole when fresh is set.
+  let prev = {}, fresh = true
   const labelOf = el => {
     const own = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim()
     const named = el.getAttribute('data-testid') || el.getAttribute('aria-label')
@@ -352,8 +428,18 @@ export const SAMPLER = `(() => {
     if (role && ROLES.has(role)) return ['[' + role + ']', false]
     return null
   }
+  // Each element's label, read again once its text, children or naming attributes change.
   const labels = new WeakMap()
+  const forget = records => {
+    for (const r of records) {
+      const el = r.target.nodeType === 1 ? r.target : r.target.parentElement
+      if (el) labels.delete(el)
+    }
+  }
+  const observer = new MutationObserver(forget)
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-testid', 'aria-label', 'role'] })
   const sample = () => {
+    forget(observer.takeRecords())
     const began = performance.now()
     const vw = innerWidth, vh = innerHeight
     const opacity = new Map(), clip = new Map()
@@ -366,9 +452,9 @@ export const SAMPLER = `(() => {
       opacity.set(el, o)
       return o
     }
-    // The rectangle its overflow-clipping ancestors leave it.
+    // The rectangle the viewport and its overflow-clipping ancestors leave it.
     const clipOf = el => {
-      if (!el || el === document.documentElement || el === document.body) return [-1e9, -1e9, 1e9, 1e9]
+      if (!el || el === document.documentElement || el === document.body) return [0, 0, vw, vh]
       if (clip.has(el)) return clip.get(el)
       let c = clipOf(el.parentElement)
       const s = styleOf(el)
@@ -385,46 +471,77 @@ export const SAMPLER = `(() => {
     for (const el of document.body.querySelectorAll('*')) {
       let named = labels.get(el)
       if (named === undefined) { named = labelOf(el); labels.set(el, named) }
-      if (!named) continue
+      const id = ids.get(el)
+      if (!named) { if (id !== undefined) ids.delete(el); continue }
       const r = el.getBoundingClientRect()
       if (r.width === 0 && r.height === 0) continue
       const c = clipOf(el.parentElement)
       const w = Math.max(0, Math.min(c[2], r.right) - Math.max(c[0], r.left))
       const h = Math.max(0, Math.min(c[3], r.bottom) - Math.max(c[1], r.top))
       const box = [r.left, r.top, r.width, r.height, opacityOf(el), r.width * r.height ? (w * h) / (r.width * r.height) : 0].map(n => Math.round(n * 100) / 100)
-      let id = ids.get(el)
       if (id === undefined) { unmatched.push([el, named, box]); continue }
+      // Its text or name changed: a new track replaces the old one.
+      if (tracks[id].label !== named[0]) { ids.delete(el); unmatched.push([el, named, box, id]); continue }
       seen.add(id)
       boxes[id] = box
     }
-    // A new node with the label of a track that just left takes that track (a leaving copy, a re-render).
-    const prev = frames.length ? frames[frames.length - 1].boxes : {}
-    for (const [el, named, box] of unmatched) {
-      let id
-      let best = Infinity
-      for (const k of Object.keys(prev)) {
-        if (seen.has(k) || tracks[k].label !== named[0]) continue
-        const d = Math.abs(prev[k][0] - box[0]) + Math.abs(prev[k][1] - box[1])
-        if (d < best) { best = d; id = k }
+    if (unmatched.length) {
+      // The last frame's tracks that are not on the page now, by label: a new
+      // node takes the nearest track of its label (a leaving copy, a re-render).
+      const leaving = new Map()
+      for (const k in prev) {
+        if (seen.has(k)) continue
+        const list = leaving.get(tracks[k].label)
+        if (list) list.push(k)
+        else leaving.set(tracks[k].label, [k])
       }
-      if (id === undefined) { id = String(next++); tracks[id] = { label: named[0], text: named[1] } }
-      ids.set(el, id)
-      seen.add(id)
-      boxes[id] = box
+      for (const [el, named, box, was] of unmatched) {
+        const list = leaving.get(named[0]) || []
+        let id, best = Infinity, at = -1
+        for (let i = 0; i < list.length; i++) {
+          const p = prev[list[i]]
+          const d = Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1])
+          if (d < best) { best = d; at = i }
+        }
+        if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
+        else {
+          id = String(next++)
+          tracks[id] = was === undefined ? { label: named[0], text: named[1] } : { label: named[0], text: named[1], swapOf: was }
+        }
+        ids.set(el, id)
+        seen.add(id)
+        boxes[id] = box
+      }
     }
+    // Only what changed since the last frame.
+    const changed = {}, gone = []
+    let moved = false
+    for (const id in boxes) {
+      const a = fresh ? undefined : prev[id], b = boxes[id]
+      if (a === undefined || a.some((n, i) => n !== b[i])) { changed[id] = b; moved = true }
+    }
+    if (!fresh) for (const id in prev) if (!(id in boxes)) { gone.push(id); moved = true }
+    prev = boxes
+    fresh = false
     const now = performance.now()
-    const key = JSON.stringify(boxes)
-    if (key !== last) { last = key; lastChange = now }
-    frames.push({ t: now, boxes, cost: Math.round(now - began) })
+    if (moved) lastChange = now
+    const frame = { t: now, cost: Math.round(now - began) }
+    if (Object.keys(changed).length) frame.boxes = changed
+    if (gone.length) frame.gone = gone
+    frames.push(frame)
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
   const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
+  const halt = () => { running = false; observer.disconnect() }
   window.__motion = {
-    tracks, frames, viewport: { width: innerWidth, height: innerHeight },
+    tracks, viewport: { width: innerWidth, height: innerHeight },
+    sample,
     quietFor: () => performance.now() - lastChange,
-    now: () => performance.now(),
-    stop: () => { running = false; sample(); return { frames, tracks, viewport: window.__motion.viewport } }
+    // Drops the frames so far and samples the page whole: the frame before the action.
+    reset: () => { frames.length = 0; fresh = true; sample() },
+    halt,
+    stop: () => { sample(); halt(); return { frames, tracks, viewport: window.__motion.viewport, delta: true } }
   }
   requestAnimationFrame(loop)
 })()`
@@ -458,9 +575,13 @@ interface StripPage {
 export interface CheckOptions extends AnalyzeOptions {
   /** Where the report and its frame strips go. */
   dir: string
-  /** Settled once nothing sampled changed for this long after the action (ms). */
+  /**
+   * Settled once nothing sampled changed for this long (ms): before the
+   * action, so the first frame is where everything rests, and after it,
+   * counted from when the action returned at the earliest.
+   */
   quietMs?: number
-  /** Gives up waiting to settle after this long (ms). */
+  /** Gives up waiting to settle, before the action and after it, after this long (ms). */
   maxMs?: number
   /** Keep screencast frames and draw a strip for each flag (default true). */
   strip?: boolean
@@ -477,6 +598,8 @@ export interface MotionReport {
   flags: MotionFlag[]
   report: string
   strip?: string
+  /** Why the strip could not be drawn. */
+  stripError?: string
 }
 
 export class MotionError extends Error {
@@ -499,9 +622,81 @@ export function fileSafe(label: string): string {
   return name === '' ? 'motion' : name
 }
 
+/** A report name in `dir` no earlier check has written: the label's, numbered when taken. */
+function freeName(dir: string, label: string): string {
+  const base = fileSafe(label)
+  let name = base
+  for (let n = 2; existsSync(join(dir, `${name}.json`)); n++)
+    name = `${base}-${n}`
+  return name
+}
+
+/**
+ * Waits until nothing sampled has changed for `quietMs`, counting from
+ * `from` at the earliest, or until `maxMs` from `from` has passed.
+ */
+async function settle(
+  page: MotionPage,
+  quietMs: number,
+  maxMs: number,
+  from: number
+): Promise<void> {
+  while (Date.now() - from < maxMs) {
+    await sleep(50)
+    const quiet = (await page.evaluate('window.__motion.quietFor()')) as number
+    if (quiet >= quietMs && Date.now() - from >= quietMs) return
+  }
+}
+
+/**
+ * Records the page around `act`: the screencast (when `cdp` is given) and
+ * the sampler, settled before the action and after it. However it ends, the
+ * screencast stops, and a sampler left by a throw is halted, so a failed
+ * step leaves nothing running on the page for the next one.
+ */
+async function record(
+  page: MotionPage,
+  act: () => Promise<unknown>,
+  quietMs: number,
+  maxMs: number,
+  cdp: CdpLike | undefined
+): Promise<{ raw: MotionSamples; at: number; wallAt: number }> {
+  try {
+    await cdp?.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: 70,
+      maxWidth: 480,
+      everyNthFrame: 1
+    })
+    await page.evaluate(SAMPLER)
+    // What the page load, setup or prepare set moving settles first, so the
+    // first sampled frame is where everything rests before the action.
+    await settle(page, quietMs, maxMs, Date.now())
+    await page.evaluate('window.__motion.reset()')
+    // The action's time on the page's clock and on the wall clock (the screencast's).
+    const at = (await page.evaluate('performance.now()')) as number
+    const wallAt = Date.now()
+    await act()
+    await settle(page, quietMs, maxMs, Date.now())
+    const raw = (await page.evaluate('window.__motion.stop()')) as MotionSamples
+    return { raw, at, wallAt }
+  } catch (error) {
+    await page
+      .evaluate('window.__motion && window.__motion.halt()')
+      .catch(() => undefined)
+    throw error
+  } finally {
+    if (cdp !== undefined) {
+      await cdp.send('Page.stopScreencast').catch(() => undefined)
+      await cdp.detach().catch(() => undefined)
+    }
+  }
+}
+
 /**
  * Samples the page from just before `act` until it settles, analyzes the
  * frames and writes `<dir>/<label>.json` (and a frame strip when flagged).
+ * Whether `act` succeeds or throws, the sampler and the screencast stop.
  */
 export async function checkMotion(
   page: MotionPage,
@@ -522,38 +717,8 @@ export async function checkMotion(
         ?.send('Page.screencastFrameAck', { sessionId: e.sessionId })
         .catch(() => undefined)
     })
-    await cdp.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 70,
-      maxWidth: 480,
-      everyNthFrame: 1
-    })
   }
-  await page.evaluate(SAMPLER)
-  // A few frames before the action, so the first sampled frame is the state before it.
-  for (
-    let i = 0;
-    i < 100 &&
-    ((await page.evaluate('window.__motion.frames.length')) as number) < 3;
-    i++
-  )
-    await sleep(20)
-  // The action's time on the page's clock and on the wall clock (the screencast's).
-  const at = (await page.evaluate('performance.now()')) as number
-  const wallAt = Date.now()
-  await act()
-  const started = Date.now()
-  await sleep(50)
-  while (Date.now() - started < maxMs) {
-    const quiet = (await page.evaluate('window.__motion.quietFor()')) as number
-    if (quiet >= quietMs) break
-    await sleep(50)
-  }
-  const raw = (await page.evaluate('window.__motion.stop()')) as MotionSamples
-  if (cdp !== undefined) {
-    await cdp.send('Page.stopScreencast').catch(() => undefined)
-    await cdp.detach().catch(() => undefined)
-  }
+  const { raw, at, wallAt } = await record(page, act, quietMs, maxMs, cdp)
   const samples: MotionSamples = {
     ...raw,
     frames: raw.frames.map(f => ({ ...f, t: f.t - at }))
@@ -563,7 +728,7 @@ export async function checkMotion(
     .slice(1)
     .map((f, i) => f.t - samples.frames[i].t)
     .sort((a, b) => a - b)
-  const name = fileSafe(label)
+  const name = freeName(opts.dir, label)
   const report: MotionReport = {
     label,
     reducedMotion: Boolean(opts.reducedMotion),
@@ -582,14 +747,13 @@ export async function checkMotion(
       report.strip,
       stripFrames(shots, wallAt, flags),
       label
-    ).catch(() => {
+    ).catch((error: unknown) => {
       report.strip = undefined
+      report.stripError = error instanceof Error ? error.message : String(error)
     })
   }
-  writeFileSync(
-    report.report,
-    JSON.stringify({ ...report, samples }, null, 1) + '\n'
-  )
+  // One line: the frames hold only what changed, and stay compact on disk.
+  writeFileSync(report.report, JSON.stringify({ ...report, samples }) + '\n')
   if (opts.strict === true && flags.length > 0) throw new MotionError(report)
   return report
 }

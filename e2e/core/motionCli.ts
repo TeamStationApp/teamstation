@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import type { Page } from 'puppeteer'
+
 import { checkMotion, type MotionPage, type MotionReport } from './motion'
 
 /**
@@ -33,17 +35,14 @@ export interface MotionJob {
   /** Signs in or seeds the page once it is open; not sampled. */
   setup?: (page: JobPage) => Promise<unknown>
   steps: MotionStep[]
+  /** How long nothing may change for the page to count as settled (ms, default 600). */
+  quietMs?: number
+  /** The longest wait to settle, before an action and after it (ms, default 6000). */
+  maxMs?: number
 }
 
-/** The puppeteer page a job drives. */
-export type JobPage = MotionPage & {
-  goto: (url: string, opts?: object) => Promise<unknown>
-  emulateMediaFeatures: (
-    f: Array<{ name: string; value: string }>
-  ) => Promise<unknown>
-  setViewport: (v: { width: number; height: number }) => Promise<unknown>
-  close: () => Promise<unknown>
-}
+/** The puppeteer page a job drives, with all of puppeteer's methods. */
+export type JobPage = Page
 
 export interface JobBrowser {
   newPage: () => Promise<JobPage>
@@ -57,6 +56,33 @@ export interface JobResult {
   error?: string
 }
 
+/** The label of a mode's result when its page could not be opened or set up. */
+export const SETUP = 'open and set up the page'
+
+/** A page for one mode, at the job's url and set up; closed again when that fails. */
+async function openPage(
+  job: MotionJob,
+  browser: JobBrowser,
+  mode: 'motion' | 'reduced'
+): Promise<JobPage> {
+  const page = await browser.newPage()
+  try {
+    await page.setViewport(job.viewport ?? { width: 402, height: 874 })
+    await page.emulateMediaFeatures([
+      {
+        name: 'prefers-reduced-motion',
+        value: mode === 'reduced' ? 'reduce' : 'no-preference'
+      }
+    ])
+    await page.goto(job.url, { waitUntil: 'networkidle2' })
+    await job.setup?.(page)
+    return page
+  } catch (error) {
+    await page.close().catch(() => undefined)
+    throw error
+  }
+}
+
 export async function runJob(
   job: MotionJob,
   browser: JobBrowser,
@@ -65,30 +91,40 @@ export async function runJob(
   log: (line: string) => void = console.log
 ): Promise<JobResult[]> {
   const results: JobResult[] = []
+  const failed = (
+    mode: 'motion' | 'reduced',
+    label: string,
+    error: unknown
+  ): void => {
+    const message = error instanceof Error ? error.message : String(error)
+    results.push({ mode, label, error: message })
+    log(`ERR  ${mode.padEnd(7)} ${label}: ${message}`)
+  }
   for (const mode of modes) {
-    const page = await browser.newPage()
+    // A page that cannot be opened fails this mode's steps; the other mode still runs.
+    const page = await openPage(job, browser, mode).catch((error: unknown) => {
+      failed(mode, SETUP, error)
+      return undefined
+    })
+    if (page === undefined) continue
+    // What entered with frames in one step, for a one-frame exit in a later one (exit-snap).
+    const entered = new Set<string>()
     try {
-      await page.setViewport(job.viewport ?? { width: 402, height: 874 })
-      await page.emulateMediaFeatures([
-        {
-          name: 'prefers-reduced-motion',
-          value: mode === 'reduced' ? 'reduce' : 'no-preference'
-        }
-      ])
-      await page.goto(job.url, { waitUntil: 'networkidle2' })
-      await job.setup?.(page)
       for (const step of job.steps) {
         if (step.modes !== undefined && !step.modes.includes(mode)) continue
         try {
           await step.prepare?.(page)
           const report = await checkMotion(
-            page,
+            page as unknown as MotionPage,
             `${step.label} (${mode})`,
             async () => await step.act(page),
             {
               dir: join(out, mode),
               reducedMotion: mode === 'reduced',
-              ignore: step.ignore
+              ignore: step.ignore,
+              entered,
+              quietMs: job.quietMs,
+              maxMs: job.maxMs
             }
           )
           results.push({ mode, label: step.label, report })
@@ -96,9 +132,7 @@ export async function runJob(
             `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${mode.padEnd(7)} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}`
           )
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          results.push({ mode, label: step.label, error: message })
-          log(`ERR  ${mode.padEnd(7)} ${step.label}: ${message}`)
+          failed(mode, step.label, error)
         }
       }
     } finally {

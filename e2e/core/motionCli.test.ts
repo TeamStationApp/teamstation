@@ -13,38 +13,49 @@ import {
   needsBrowser,
   parseArgs,
   refusal,
-  runJob
+  runJob,
+  SETUP
 } from './motionCli'
 
 const viewport = { width: 402, height: 874 }
 
-function fakeBrowser(moves: boolean): { browser: JobBrowser; log: string[] } {
+type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
+
+/** A browser whose pages answer each `stop()` with the next of `stops` (the last one repeats). */
+function fakeBrowser(
+  moves: boolean,
+  stops: Frames[] = [
+    [
+      { t: -10, boxes: { a: [0, 500, 10, 10, 1, 1] } },
+      { t: 10, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } },
+      { t: 30, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } }
+    ]
+  ]
+): { browser: JobBrowser; log: string[] } {
   const log: string[] = []
+  let stopped = 0
   const browser: JobBrowser = {
     newPage: async () => {
-      const page: JobPage = {
-        goto: async url => log.push(`goto ${url}`),
-        setViewport: async v => log.push(`viewport ${JSON.stringify(v)}`),
-        emulateMediaFeatures: async f => log.push(`media ${f[0].value}`),
+      const page = {
+        goto: async (url: string) => log.push(`goto ${url}`),
+        setViewport: async (v: object) =>
+          log.push(`viewport ${JSON.stringify(v)}`),
+        emulateMediaFeatures: async (f: Array<{ value: string }>) =>
+          log.push(`media ${f[0].value}`),
         close: async () => log.push('close'),
-        evaluate: async script => {
-          if (script === 'window.__motion.frames.length') return 3
+        evaluate: async (script: string) => {
           if (script === 'performance.now()') return 0
           if (script === 'window.__motion.quietFor()') return 1000
           if (script === 'window.__motion.stop()')
             return {
-              frames: [
-                { t: -10, boxes: { a: [0, 500, 10, 10, 1, 1] } },
-                { t: 10, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } },
-                { t: 30, boxes: { a: [0, moves ? 100 : 500, 10, 10, 1, 1] } }
-              ],
+              frames: stops[Math.min(stopped++, stops.length - 1)],
               tracks: { a: { label: 'a', text: false } },
               viewport
             }
           return undefined
         }
       }
-      return page
+      return page as unknown as JobPage
     },
     close: async () => undefined
   }
@@ -59,6 +70,7 @@ describe('motionCli', () => {
     const results = await runJob(
       {
         url: 'http://localhost/x',
+        quietMs: 0,
         setup: async () => log.push('setup'),
         steps: [
           {
@@ -104,6 +116,7 @@ describe('motionCli', () => {
       {
         url: 'u',
         viewport,
+        quietMs: 0,
         steps: [{ label: 'ok', act: async () => undefined }]
       },
       browser,
@@ -116,6 +129,7 @@ describe('motionCli', () => {
     const broken = await runJob(
       {
         url: 'u',
+        quietMs: 0,
         steps: [
           {
             label: 'bad',
@@ -135,6 +149,7 @@ describe('motionCli', () => {
     const thrown = await runJob(
       {
         url: 'u',
+        quietMs: 0,
         steps: [
           {
             label: 'bad',
@@ -150,6 +165,65 @@ describe('motionCli', () => {
       line => lines.push(line)
     )
     expect(thrown[0].error).to.equal('plain')
+  })
+
+  it('calls a one-frame exit an exit snap when an earlier step entered with frames', async () => {
+    const { browser } = fakeBrowser(false, [
+      [
+        { t: -10, boxes: {} },
+        { t: 10, boxes: { a: [0, 100, 10, 10, 0.3, 1] } },
+        { t: 30, boxes: { a: [0, 100, 10, 10, 0.8, 1] } },
+        { t: 50, boxes: { a: [0, 100, 10, 10, 1, 1] } }
+      ],
+      [
+        { t: -10, boxes: { a: [0, 100, 10, 10, 1, 1] } },
+        { t: 10, boxes: {} }
+      ]
+    ])
+    const results = await runJob(
+      {
+        url: 'u',
+        quietMs: 0,
+        steps: [
+          { label: 'open', act: async () => undefined },
+          { label: 'close', act: async () => undefined }
+        ]
+      },
+      browser,
+      mkdtempSync(join(tmpdir(), 'motion-job-')),
+      ['motion'],
+      () => undefined
+    )
+    expect(results.map(r => r.report?.flags.map(f => f.kind))).to.deep.equal([
+      [],
+      ['exit-snap']
+    ])
+  })
+
+  it('reports a page it could not set up and still runs the other mode', async () => {
+    const { browser, log } = fakeBrowser(false)
+    const lines: string[] = []
+    let opened = 0
+    const results = await runJob(
+      {
+        url: 'u',
+        quietMs: 0,
+        setup: async () => {
+          if (opened++ === 0) throw new Error('sign-in failed')
+        },
+        steps: [{ label: 'ok', act: async () => undefined }]
+      },
+      browser,
+      mkdtempSync(join(tmpdir(), 'motion-job-')),
+      ['motion', 'reduced'],
+      line => lines.push(line)
+    )
+    expect(
+      results.map(r => `${r.mode} ${r.label} ${r.error ?? 'ran'}`)
+    ).to.deep.equal([`motion ${SETUP} sign-in failed`, 'reduced ok ran'])
+    expect(lines[0]).to.equal(`ERR  motion  ${SETUP}: sign-in failed`)
+    expect(log.filter(l => l === 'close')).to.have.length(2)
+    expect(exitCode(results)).to.equal(2)
   })
 
   it('reads its arguments', () => {
