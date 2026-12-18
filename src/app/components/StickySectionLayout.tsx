@@ -71,7 +71,10 @@ export function StickySectionLayout({
     // back: the section sits where it would with no marker before it.
     if (mark != null && column != null) {
       const gap = parseFloat(getComputedStyle(column).rowGap)
-      mark.style.marginBottom = `${Number.isFinite(gap) ? -gap : 0}px`
+      const margin = `${Number.isFinite(gap) ? -gap : 0}px`
+      // Written only when it changes: a write before the reads below would
+      // lay the page out again on every scroll.
+      if (mark.style.marginBottom !== margin) mark.style.marginBottom = margin
     }
     const node = scroller.current
     const box = section.current
