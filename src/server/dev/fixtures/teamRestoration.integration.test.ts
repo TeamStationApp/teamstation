@@ -54,7 +54,7 @@ describe('team-restoration world', function () {
     }
   })
 
-  it('seeds the season’s six teams, results, scheduled games and a pending proposal, twice over, on test addresses only', async function () {
+  it('seeds the division’s six teams, results, scheduled games and a pending proposal, twice over, on test addresses only', async function () {
     const worlds: FixtureManifest[] = [
       await runTeamRestoration({
         db: the(),
@@ -81,12 +81,12 @@ describe('team-restoration world', function () {
         /^testmailbox\+team-restoration-visitorsadmin-/
       )
       expect(ids.teamAName).equals(`Demo Hawks ${world.nonce}`)
-      expect(ids.seasonAName).equals(`Demo Regular ${world.nonce}`)
+      expect(ids.divisionAName).equals(`Demo Regular ${world.nonce}`)
 
       const participants = await the()
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', ids.seasonA)
+        .where('division_id', '=', ids.divisionA)
         .execute()
       expect(participants.map(row => row.team_id).sort()).deep.equals(
         [
@@ -105,15 +105,15 @@ describe('team-restoration world', function () {
         .executeTakeFirstOrThrow()
       expect(foxes).deep.equals({
         kind: 'external',
-        custodian_type: 'season',
-        custodian_id: ids.seasonA
+        custodian_type: 'division',
+        custodian_id: ids.divisionA
       })
 
       // Six finals in the past, the two scheduled games ahead.
       const games = await the()
         .selectFrom('games')
         .select(['id', 'status', 'start_at', 'exhibition'])
-        .where('season_id', '=', ids.seasonA)
+        .where('division_id', '=', ids.divisionA)
         .execute()
       const finals = games.filter(row => row.status === 'final')
       expect(finals).lengthOf(6)
@@ -194,7 +194,7 @@ describe('team-restoration world', function () {
       )
     for (const id of [
       'leagueA',
-      'seasonA',
+      'divisionA',
       'teamA',
       'teamB',
       'visitors',

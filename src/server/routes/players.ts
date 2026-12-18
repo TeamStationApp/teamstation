@@ -80,7 +80,7 @@ import { readerOf } from '../users/readerNames'
  * they have played for.
  *
  * The teams travel with the person because the filter on their stats is built
- * from them — season, team and year are exactly the three things this list
+ * from them — division, team and year are exactly the three things this list
  * knows — so narrowing a page costs no second request.
  *
  * **No jersey number on the person.** A number belongs to a player *on a
@@ -142,7 +142,7 @@ export function playerRoutes(
       const teams = await teamsOf(db, person.userIds)
 
       // The same rule as every other read: you may see somebody if you can
-      // already see a team they are on, or a season opened up to you. Their
+      // already see a team they are on, or a division opened up to you. Their
       // own page is always theirs, and their guardian's: every team they
       // have played for, the ones they have left included.
       const ownPage =
@@ -338,7 +338,7 @@ export function playerRoutes(
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
       const limit = limitOf(req.query.limit)
       const before = highlightPlaceOf(req.query.before)
-      // The same season, team and year the page's stats are narrowed to, so
+      // The same division, team and year the page's stats are narrowed to, so
       // the Videos tab and the Stats tab answer one question.
       const filter = playerFilterOf(req.query)
 
@@ -390,7 +390,7 @@ export function playerRoutes(
           'events.gameId as gameId',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.season_id as seasonId',
+          'games.division_id as divisionId',
           'games.ingest_status as ingestStatus'
         ])
         // One array parameter: a person's plays can outnumber a statement's 65535.
@@ -402,9 +402,9 @@ export function playerRoutes(
         )
       // Narrowed before the page is cut, so a filtered page is as full as an
       // unfiltered one and `nextBefore` pages through the filtered plays.
-      const { seasonId, teamId, year } = filter
-      if (seasonId != null) {
-        plays = plays.where('games.season_id', '=', seasonId)
+      const { divisionId, teamId, year } = filter
+      if (divisionId != null) {
+        plays = plays.where('games.division_id', '=', divisionId)
       }
       if (teamId != null) {
         plays = plays.where(eb =>
@@ -456,7 +456,7 @@ export function playerRoutes(
         ownPlays ||
         scopes.teamIds.has(row.homeTeamId) ||
         scopes.teamIds.has(row.awayTeamId) ||
-        (row.seasonId != null && scopes.seasonIds.has(row.seasonId))
+        (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
 
       const settings = await highlightSettings(db)
       const standings = await teamStandings(db)
@@ -808,7 +808,7 @@ export function playerRoutes(
    * to the player and read the same on every team.
    *
    * A coach, assistant or scorekeeper of the team (set on it, or on its
-   * season or league), an administrator of any of those, a guardian of the
+   * division or league), an administrator of any of those, a guardian of the
    * player, and a site administrator (`mayManagePlayer`). Anybody else, and
    * anybody who is not a player on this team, is answered 404: the question
    * "may I change this?" is not asked of a page nobody offered. Preserve
@@ -1071,9 +1071,9 @@ export interface PlayerTeam {
   teamName: string
   /** The team's logo in the Space, which a page signs into `logoUrl`. */
   logoPath: string | null
-  seasonId: string | null
-  seasonName: string | null
-  seasonYear: number | null
+  divisionId: string | null
+  divisionName: string | null
+  divisionYear: number | null
   /** Their number on this team; null on a team they only have stats for. */
   jersey: string | null
   /** Where they play on this team; empty on a team they only have stats for. */
@@ -1095,7 +1095,7 @@ export interface PlayerTeam {
 }
 
 /**
- * Every team this person has played for, and in which season.
+ * Every team this person has played for, and in which division.
  *
  * Two sources, because neither is complete on its own: a membership is a team
  * they were put on, and a stats row is a team they actually batted for. A
@@ -1103,8 +1103,8 @@ export interface PlayerTeam {
  * games are ingested; a child who appears only in an opponent's play-by-play
  * can have the second without the first.
  *
- * A team appears once for each season it is in, belongs to or played in, and
- * without a season only when it has none. Each row carries the jersey and positions of
+ * A team appears once for each division it is in, belongs to or played in, and
+ * without a division only when it has none. Each row carries the jersey and positions of
  * their membership on that team, which a stats row has no way to know, and
  * whether they play there now.
  */
@@ -1115,19 +1115,19 @@ export async function teamsOf(
   // Every row that is this person: a child on five teams was five imports,
   // and the teams of the four that were closed are still theirs.
   if (userIds.length === 0) return []
-  // A team's seasons: those it competes in, and those it belongs to.
-  const teamSeasons = db
-    .selectFrom('season_teams')
-    .select(['season_id', 'team_id'])
+  // A team's divisions: those it competes in, and those it belongs to.
+  const teamDivisions = db
+    .selectFrom('division_teams')
+    .select(['division_id', 'team_id'])
     .union(
-      db.selectFrom('season_team_parents').select(['season_id', 'team_id'])
+      db.selectFrom('division_team_parents').select(['division_id', 'team_id'])
     )
-    .as('team_seasons')
+    .as('team_divisions')
   const fromMemberships = await db
     .selectFrom('memberships')
     .innerJoin('teams', 'teams.id', 'memberships.team_id')
-    .leftJoin(teamSeasons, 'team_seasons.team_id', 'memberships.team_id')
-    .leftJoin('seasons', 'seasons.id', 'team_seasons.season_id')
+    .leftJoin(teamDivisions, 'team_divisions.team_id', 'memberships.team_id')
+    .leftJoin('divisions', 'divisions.id', 'team_divisions.division_id')
     .select([
       'memberships.team_id as teamId',
       'memberships.user_id as userId',
@@ -1135,9 +1135,9 @@ export async function teamsOf(
       'memberships.positions as positions',
       'teams.name as teamName',
       'teams.logo_path as logoPath',
-      'seasons.id as seasonId',
-      'seasons.name as seasonName',
-      'seasons.year as seasonYear'
+      'divisions.id as divisionId',
+      'divisions.name as divisionName',
+      'divisions.year as divisionYear'
     ])
     .where('memberships.user_id', 'in', userIds)
     .where('memberships.is_player', '=', true)
@@ -1151,14 +1151,14 @@ export async function teamsOf(
     .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'game_player_stats.gumbo_id')
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
     .innerJoin('teams', 'teams.id', 'game_player_stats.team_id')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .select([
       'teams.id as teamId',
       'teams.name as teamName',
       'teams.logo_path as logoPath',
-      'seasons.id as seasonId',
-      'seasons.name as seasonName',
-      'seasons.year as seasonYear',
+      'divisions.id as divisionId',
+      'divisions.name as divisionName',
+      'divisions.year as divisionYear',
       eb =>
         eb
           .exists(
@@ -1220,7 +1220,7 @@ export async function teamsOf(
   // is one, and no membership makes it theirs.
   const poolOnly = new Map<string, boolean>()
   for (const row of fromPlays) {
-    const key = `${row.teamId} ${row.seasonId ?? ''}`
+    const key = `${row.teamId} ${row.divisionId ?? ''}`
     poolOnly.set(key, (poolOnly.get(key) ?? true) && row.pool === true)
   }
   const poolTeam = (teamId: string, key: string): boolean =>
@@ -1228,14 +1228,14 @@ export async function teamsOf(
     poolOnly.get(key) === true
   for (const row of [...fromPlays, ...fromMemberships]) {
     const place = places.get(row.teamId)
-    const key = `${row.teamId} ${row.seasonId ?? ''}`
+    const key = `${row.teamId} ${row.divisionId ?? ''}`
     byKey.set(key, {
       teamId: row.teamId,
       teamName: row.teamName,
       logoPath: row.logoPath,
-      seasonId: row.seasonId,
-      seasonName: row.seasonName,
-      seasonYear: row.seasonYear,
+      divisionId: row.divisionId,
+      divisionName: row.divisionName,
+      divisionYear: row.divisionYear,
       jersey: place?.jersey ?? null,
       positions: place?.positions ?? [],
       current: playing.has(row.teamId),
@@ -1243,19 +1243,19 @@ export async function teamsOf(
     })
   }
 
-  // A team listed in a season needs no second row without one: its games
-  // outside any season are still its games.
-  const seasoned = new Set(
+  // A team listed in a division needs no second row without one: its games
+  // outside any division are still its games.
+  const divisioned = new Set(
     [...byKey.values()]
-      .filter(team => team.seasonId != null)
+      .filter(team => team.divisionId != null)
       .map(team => team.teamId)
   )
-  for (const team of seasoned) byKey.delete(`${team} `)
+  for (const team of divisioned) byKey.delete(`${team} `)
 
-  // Newest season first, and a team with no season at the end: a page opens on
+  // Newest division first, and a team with no division at the end: a page opens on
   // what somebody is doing now, not on what they did three years ago.
   return [...byKey.values()].sort((a, b) => {
-    const byYear = (b.seasonYear ?? 0) - (a.seasonYear ?? 0)
+    const byYear = (b.divisionYear ?? 0) - (a.divisionYear ?? 0)
     if (byYear !== 0) return byYear
     return a.teamName.localeCompare(b.teamName)
   })

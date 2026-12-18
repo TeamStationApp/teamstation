@@ -15,7 +15,7 @@ it('reads whether a game field’s venue alone names it, false from a server tha
     game: {
       homeTeamId: 'tem_a',
       awayTeamId: 'tem_b',
-      seasonId: 'sea_a',
+      divisionId: 'sea_a',
       startAt: '2027-03-02T18:00:00.000Z',
       timezone: 'UTC',
       exhibition: false,

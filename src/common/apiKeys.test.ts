@@ -104,7 +104,7 @@ describe('API key permissions', function () {
       ],
       ['schedule', 'Schedule', 'View and create games and events'],
       ['league', 'League details', undefined],
-      ['season', 'Season details', undefined],
+      ['division', 'Division details', undefined],
       ['team', 'Team details', undefined],
       ['umpire', 'Umpire management', undefined],
       [

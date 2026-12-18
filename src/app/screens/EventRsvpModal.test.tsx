@@ -90,7 +90,7 @@ const game = asGameSummary({
   awayTeamId: 'away',
   homeTeamName: 'Demo Hawks',
   awayTeamName: 'Demo Eagles',
-  seasonId: null,
+  divisionId: null,
   startAt: '2027-04-10T18:00:00Z',
   venue: 'Demo Park',
   status: 'scheduled',

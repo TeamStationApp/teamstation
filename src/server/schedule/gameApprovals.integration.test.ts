@@ -59,25 +59,29 @@ describe('approved games and shared schedule ownership', function () {
   afterEach(async () => {
     await f?.h.close()
   })
-  function game(seasonId: string | null = f.seasonB): GameIntent {
+  function game(divisionId: string | null = f.divisionB): GameIntent {
     return {
       homeTeamId: f.teamB,
       awayTeamId: f.teamA,
-      seasonId,
+      divisionId,
       startAt: '2029-07-01T19:00:00.000Z',
       venue: 'Demo Field',
       outsideTournament: null,
       status: 'scheduled'
     }
   }
-  it('resends a declined team-origin season proposal with only the replacement on both inviting schedules and preserved history', async () => {
+  it('resends a declined team-origin division proposal with only the replacement on both inviting schedules and preserved history', async () => {
     const sent = await f.h.request(
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         initiatingTeamId: f.teamA,
-        game: { ...game(f.seasonA), homeTeamId: f.teamA, awayTeamId: f.teamB },
+        game: {
+          ...game(f.divisionA),
+          homeTeamId: f.teamA,
+          awayTeamId: f.teamB
+        },
         idempotencyKey: 'demo-resend-original'
       },
       101
@@ -97,7 +101,7 @@ describe('approved games and shared schedule ownership', function () {
     expect(resent.status).equals(201)
     const replacement = (await resent.json()) as { id: string }
     for (const [kind, id] of [
-      ['season', f.seasonA],
+      ['division', f.divisionA],
       ['team', f.teamA]
     ]) {
       const entries = (await (
@@ -131,7 +135,7 @@ describe('approved games and shared schedule ownership', function () {
           groups: {
             [`team:${f.teamA}`]: 'Demo Hawks',
             [`team:${f.teamB}`]: 'Demo Eagles',
-            [`season:${f.seasonA}`]: 'Demo Regular'
+            [`division:${f.divisionA}`]: 'Demo Regular'
           },
           zones: {}
         },
@@ -157,7 +161,7 @@ describe('approved games and shared schedule ownership', function () {
       .execute()
     expect(await description()).matches(/^Ken Griffey from Demo Regular /)
   })
-  it('hides declined team-origin season proposals only from the selected inviting projection with its own current administrator', async () => {
+  it('hides declined team-origin division proposals only from the selected inviting projection with its own current administrator', async () => {
     await setScopeRoles(
       f.h.db,
       'team',
@@ -171,10 +175,10 @@ describe('approved games and shared schedule ownership', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonA },
+          sender: { kind: 'division', id: f.divisionA },
           initiatingTeamId: f.teamA,
           game: {
-            ...game(f.seasonA),
+            ...game(f.divisionA),
             homeTeamId: f.teamA,
             awayTeamId: f.teamB
           },
@@ -191,7 +195,7 @@ describe('approved games and shared schedule ownership', function () {
       return id
     }
     const entries = async (
-      kind: 'team' | 'season',
+      kind: 'team' | 'division',
       id: string,
       user: number
     ): Promise<Array<{ requestId: string; canDelete: boolean }>> =>
@@ -208,7 +212,7 @@ describe('approved games and shared schedule ownership', function () {
     expect(initial).length(1)
     expect(initial[0]).includes({ requestId: first, canDelete: true })
     expect(
-      (await entries('season', f.seasonA, 101)).map(row => row.requestId)
+      (await entries('division', f.divisionA, 101)).map(row => row.requestId)
     ).deep.equals([first])
     const teamDelete = `/game-requests/${first}/schedule-entry?scopeKind=team&scopeId=${f.teamA}`
     expect(
@@ -219,7 +223,7 @@ describe('approved games and shared schedule ownership', function () {
     ).equals(200)
     expect(await entries('team', f.teamA, 106)).length(0)
     expect(
-      (await entries('season', f.seasonA, 101)).map(row => row.requestId)
+      (await entries('division', f.divisionA, 101)).map(row => row.requestId)
     ).deep.equals([first])
     expect(
       (
@@ -231,18 +235,18 @@ describe('approved games and shared schedule ownership', function () {
         )
       ).status
     ).equals(200)
-    const second = await create('projection-season-first')
+    const second = await create('projection-division-first')
     expect(
       (
         await f.h.request(
           'DELETE',
-          `/game-requests/${second}/schedule-entry?scopeKind=season&scopeId=${f.seasonA}`,
+          `/game-requests/${second}/schedule-entry?scopeKind=division&scopeId=${f.divisionA}`,
           undefined,
           101
         )
       ).status
     ).equals(200)
-    expect(await entries('season', f.seasonA, 101)).length(0)
+    expect(await entries('division', f.divisionA, 101)).length(0)
     expect(
       (await entries('team', f.teamA, 106)).map(row => row.requestId)
     ).deep.equals([second])
@@ -276,7 +280,11 @@ describe('approved games and shared schedule ownership', function () {
       userIdOfGumbo(102)
     )
     const id = await send(
-      { ...game(f.seasonA), homeTeamId: f.teamB, awayTeamId: f.standaloneTeam },
+      {
+        ...game(f.divisionA),
+        homeTeamId: f.teamB,
+        awayTeamId: f.standaloneTeam
+      },
       101,
       'pending-team-consent-withdraw'
     )
@@ -310,7 +318,7 @@ describe('approved games and shared schedule ownership', function () {
     expect(await retry.json()).property('status', 'cancelled')
     expect(await f.h.db.selectFrom('games').select('id').execute()).length(0)
   })
-  it('lets an administrator of the sending season withdraw a proposal, and not a team that has not consented', async () => {
+  it('lets an administrator of the sending division withdraw a proposal, and not a team that has not consented', async () => {
     const id = await send(game(), 102, 'sender-scope-withdraw')
     const refused = await f.h.request(
       'POST',
@@ -334,9 +342,9 @@ describe('approved games and shared schedule ownership', function () {
     key = 'game-invitation-first'
   ): Promise<string> {
     const sender =
-      intent.seasonId == null
+      intent.divisionId == null
         ? { kind: 'team', id: user === 101 ? f.teamA : f.teamB }
-        : { kind: 'season', id: intent.seasonId }
+        : { kind: 'division', id: intent.divisionId }
     const response = await f.h.request(
       'POST',
       '/game-requests',
@@ -380,14 +388,14 @@ describe('approved games and shared schedule ownership', function () {
       await f.h.db
         .selectFrom('games')
         .select('id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(0)
     const approved = await accept(id)
     expect(approved.status).equals('accepted')
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', f.teamA)
         .execute()
@@ -395,7 +403,7 @@ describe('approved games and shared schedule ownership', function () {
     for (const route of [
       `/teams/${f.teamA}`,
       `/teams/${f.teamB}`,
-      `/seasons/${f.seasonB}`
+      `/divisions/${f.divisionB}`
     ]) {
       const summary = (await (
         await f.h.request('GET', route, undefined, null)
@@ -420,11 +428,11 @@ describe('approved games and shared schedule ownership', function () {
     const approved = await accept(id, 102)
     const stored = await f.h.db
       .selectFrom('games')
-      .select(['season_id', 'outside_tournament'])
+      .select(['division_id', 'outside_tournament'])
       .where('id', '=', approved.gameId!)
       .executeTakeFirstOrThrow()
     expect(stored).deep.equals({
-      season_id: null,
+      division_id: null,
       outside_tournament: 'Demo External Classic'
     })
   })
@@ -525,7 +533,7 @@ describe('approved games and shared schedule ownership', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game: newGame,
         gameId: published.gameId,
         expected: snapshot.version,
@@ -596,7 +604,7 @@ describe('approved games and shared schedule ownership', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game: { ...game(), awayTeamId: f.standaloneTeam },
         gameId: published.gameId,
         expected: snapshot.version,
@@ -701,7 +709,7 @@ describe('approved games and shared schedule ownership', function () {
       await session.flush()
       expect(session.problem).equals(null)
     }
-    /** Game Settings' swap, sent as a season administrator of both teams. */
+    /** Game Settings' swap, sent as a division administrator of both teams. */
     async function proposeSwap(gameId: string, key: string): Promise<Response> {
       await setScopeRoles(
         f.h.db,
@@ -718,7 +726,7 @@ describe('approved games and shared schedule ownership', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: { ...game(), homeTeamId: f.teamA, awayTeamId: f.teamB },
           gameId,
           expected: snapshot.version,
@@ -899,7 +907,7 @@ describe('approved games and shared schedule ownership', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: { ...game(), homeTeamId: f.teamA, awayTeamId: f.teamB },
           gameId,
           expected: read.body.version,
@@ -1119,7 +1127,7 @@ describe('approved games and shared schedule ownership', function () {
       await f.h.db
         .selectFrom('games')
         .select('id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length.at.most(1)
   })
@@ -1171,7 +1179,7 @@ describe('approved games and shared schedule ownership', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game: game(),
         gameId: approved.gameId,
         expected: 'a'.repeat(64),
@@ -1188,7 +1196,7 @@ describe('approved games and shared schedule ownership', function () {
       {
         name: 'Demo External',
         external: true,
-        custodian: { kind: 'season', id: f.seasonB },
+        custodian: { kind: 'division', id: f.divisionB },
         locality: demoLocality,
         idempotencyKey: 'game-external-stub'
       },
@@ -1205,7 +1213,7 @@ describe('approved games and shared schedule ownership', function () {
     expect(request.game_id).not.equals(null)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', team.id)
         .execute()
@@ -1218,7 +1226,7 @@ describe('approved games and shared schedule ownership', function () {
       {
         name: 'Demo Pending External',
         external: true,
-        custodian: { kind: 'season', id: f.seasonB },
+        custodian: { kind: 'division', id: f.divisionB },
         locality: demoLocality,
         idempotencyKey: 'promotion-game-stub'
       },
@@ -1280,14 +1288,14 @@ describe('approved games and shared schedule ownership', function () {
     const id = await send()
     const approved = await accept(id)
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonB, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionB, team_id: f.teamA })
       .execute()
     expect(
       (
         await f.h.request(
           'DELETE',
-          `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+          `/divisions/${f.divisionB}/memberships/${f.teamA}`,
           undefined,
           101
         )
@@ -1330,8 +1338,8 @@ describe('approved games and shared schedule ownership', function () {
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
-        scope_type: 'season',
-        scope_id: f.seasonB,
+        scope_type: 'division',
+        scope_id: f.divisionB,
         user_id: userIdOfGumbo(103),
         role: 'admin'
       })
@@ -1350,7 +1358,7 @@ describe('approved games and shared schedule ownership', function () {
     await f.h.db
       .deleteFrom('scope_roles')
       .where('user_id', '=', userIdOfGumbo(102))
-      .where('scope_id', 'in', [f.seasonB, f.leagueB, f.teamB])
+      .where('scope_id', 'in', [f.divisionB, f.leagueB, f.teamB])
       .execute()
     expect((await accept(id, 101)).status).equals('pending')
     const blocked = await f.h.request(
@@ -1378,7 +1386,7 @@ describe('approved games and shared schedule ownership', function () {
       game: {
         homeTeamId: 'home',
         awayTeamId: 'away',
-        seasonId: null,
+        divisionId: null,
         startAt: '2027-04-01T10:00:00-07:00'
       },
       idempotencyKey: 'valid-game-intent'
@@ -1390,10 +1398,14 @@ describe('approved games and shared schedule ownership', function () {
       { ...body, game: { ...body.game, awayTeamId: 'home' } },
       { ...body, game: { ...body.game, startAt: '2027-04-01' } },
       { ...body, game: { ...body.game, startAt: '2027-02-29T17:00:00Z' } },
-      { ...body, game: { ...body.game, seasonId: undefined } },
+      { ...body, game: { ...body.game, divisionId: undefined } },
       {
         ...body,
-        game: { ...body.game, seasonId: 'season', outsideTournament: 'Other' }
+        game: {
+          ...body.game,
+          divisionId: 'division',
+          outsideTournament: 'Other'
+        }
       },
       { ...body, gameId: 'game' }
     ])
@@ -1436,7 +1448,7 @@ describe('approved games and shared schedule ownership', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game: { ...game(), venue: 'Demo Concurrent Field' },
         gameId: published.gameId,
         expected: scheduling.version,

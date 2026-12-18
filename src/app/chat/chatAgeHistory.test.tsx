@@ -77,15 +77,19 @@ describe('Not Now in the address bar', function () {
   })
 
   it('steps back to the page as it opened when that step has no tab', async () => {
-    showRoute({ name: 'season', seasonId: 'season_demo' })
-    const season = index()
-    showRoute({ name: 'season', seasonId: 'season_demo', tab: 'chats' })
+    showRoute({ name: 'division', divisionId: 'division_demo' })
+    const division = index()
+    showRoute({ name: 'division', divisionId: 'division_demo', tab: 'chats' })
     const landed = nextPop()
-    undoStep({ name: 'season', seasonId: 'season_demo', tab: 'standings' })
+    undoStep({
+      name: 'division',
+      divisionId: 'division_demo',
+      tab: 'standings'
+    })
     await landed
-    expect(index()).equals(season)
+    expect(index()).equals(division)
     expect(window.location.pathname + window.location.search).equals(
-      '/seasons/season_demo?tab=standings'
+      '/divisions/division_demo?tab=standings'
     )
   })
 

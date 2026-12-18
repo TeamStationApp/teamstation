@@ -27,8 +27,8 @@ collection that already exists**, never a new path:
 - `GET /teams?externalId=…` finds teams the same way
   ([`src/server/routes/teams.ts`](../src/server/routes/teams.ts)).
 
-So the teams a season holds are `GET /teams?season=…`, not
-`/seasons/:seasonId/opponents`, and a search is `GET /teams?…`, not
+So the teams a division holds are `GET /teams?division=…`, not
+`/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not
 `/teams/search`.
 
 The same holds for people: the players a roster manager may add to a team are
@@ -44,7 +44,7 @@ below). A search keeps only somebody every typed word finds, so each row found
 by typing lists, as `matched`, every typed word, folded: what the phone keeps to
 find them again offline.
 
-- **Repeat a parameter for several values:** `?season=a&season=b`.
+- **Repeat a parameter for several values:** `?division=a&division=b`.
 - **Leaving a parameter out keeps the collection's existing answer.** Adding
   a parameter never changes what a caller that does not send it gets. A new
   field in each item is allowed; a changed or missing one is not. The umpire
@@ -89,7 +89,7 @@ interface Page<T> {
   one the app uses, and it runs over the merged list because a team's next item
   can be a practice.
 - **`hasVideo=1`** keeps only games with a video that is not hidden.
-- **`counts`** are `{ total, upcoming, withVideo, videos, newestSeasonId }`,
+- **`counts`** are `{ total, upcoming, withVideo, videos, newestDivisionId }`,
   counted for the list's whole filter ignoring `when`, so a hero or a note is
   right with one page loaded. They come on a first page only.
 - **`scoreboard=open`** does not take `paged`, since that filter runs per row
@@ -99,7 +99,7 @@ A first page costs the server what the whole list costs, because `counts` and
 `around` need the merged list. A later page costs only its own rows.
 
 **Public lists.** `GET /teams/:teamId/games?public=1&paged=1` and
-`GET /seasons/:seasonId/games?public=1&paged=1` answer `Page<PublicGame>` to
+`GET /divisions/:divisionId/games?public=1&paged=1` answer `Page<PublicGame>` to
 anybody, signed in or not, with `when`, `order`, `hasVideo`, `cursor` and
 `limit`. Only `public=1` admits a guest, and it does not take `around`.
 
@@ -224,7 +224,7 @@ see the game.
 Event info's `replyUserIds` and attendee `canReply` are authoritative for the
 Info card, schedule and RSVP modal. Self replies require an explicit membership
 or team admin/coach (including assistant coach) role on a participating team.
-Inherited season/league access, site administration and guardianship alone do
+Inherited division/league access, site administration and guardianship alone do
 not qualify. Guardian-linked children must be current players on either game
 team, or the one team for a practice/other event. Canonical merged identities
 are deduplicated and disabled people are excluded. Saves recheck the same
@@ -269,7 +269,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `account` | Name, email addresses, photo, home, first-run setup and memberships |
 | `gameEvents` | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
 | `schedule` | Games, events, requests, schedule and practice previews, league times on a field |
-| `league`, `season`, `team` | Their details, and what belongs to each |
+| `league`, `division`, `team` | Their details, and what belongs to each |
 | `umpire` | Umpire management |
 | `people` | People, roles and invites; guardians to read only |
 | `venue` | Venues, fields, claims and place search |
@@ -297,7 +297,7 @@ When two entries match one request, the one with more of its path written out
 decides, so `/teams/search` is not `/teams/{id}`.
 
 `GET /me/api-keys` lists the permissions of the first seven areas (`account`,
-`gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
+`gameEvents`, `schedule`, `league`, `division`, `team`, `umpire`) and of those
 `?areas=` names. An app built before an area existed cannot read a list that
 holds it, so a client names the areas it knows.
 
@@ -399,18 +399,18 @@ unchanged.
 
 `GET /leagues/:leagueId/umpire-schedule` takes `sort`: up to two keys of
 different fields joined by a comma, first first. The keys are `date` (the
-calendar day in the zone the schedule is shown in), `season` (the season's
-name), `seasonPriority` (the league's season order, with seasons that have none
-after those that have one, by name, both ways) and `certification` (the season's
+calendar day in the zone the schedule is shown in), `division` (the division's
+name), `divisionPriority` (the league's division order, with divisions that have none
+after those that have one, by name, both ways) and `certification` (the division's
 required umpire level), each with an optional leading `-` for the other
-direction. `season` and `seasonPriority` are one field. Names compare naturally
+direction. `division` and `divisionPriority` are one field. Names compare naturally
 and without case ("U8" before "U10"). The date, start time and game id break
 every tie, newest first under `-date` and oldest first otherwise. `sort=none` is
 the empty sort, those tie-breakers alone. Anything else is a 400.
 
 Without `sort` the league's default applies, which an administrator saves as
 `sort` on `PUT /leagues/:leagueId/umpire-settings` (a JSON array: `[]` for the
-empty sort, `null` to go back to none saved); with none saved, `date,season`.
+empty sort, `null` to go back to none saved); with none saved, `date,division`.
 A save that leaves `sort` out keeps the stored default as it is.
 
 Every answer names the sort its rows are in as `sort`, and the league default as
@@ -419,7 +419,7 @@ are sorted too.
 
 This changes what a caller that sends no `sort` gets, paged or not: the rows
 used to run by start time across the league, and with no default saved they
-now run by calendar day, then season name, then start time. It is the one
+now run by calendar day, then division name, then start time. It is the one
 place the rule that leaving a parameter out keeps a collection's answer yields,
 on purpose: the schedule is a table read a day at a time, and its default
 (issue #348) groups each day's games by division unless the league saves
@@ -440,19 +440,19 @@ that game's place in the sort, and names it in `anchorId`, when the game is
 listed, and as `around=next` does when it is not (filtered out, or gone). That
 is how an umpire notice opens the schedule on its game. Anything else is a 400
 `around must be next or a game id`; it still needs `paged` and does not take
-`cursor`. The other lists' `around` stays `next` alone. Season priorities
+`cursor`. The other lists' `around` stays `next` alone. Division priorities
 are read live, so a priority saved between two reads can repeat or skip a row at
 a page boundary, as on the leaderboard.
 
-The season order itself is `PUT /leagues/:leagueId/umpire-season-priority` with
-`{ seasonIds }`, the league's current and upcoming seasons first to last
-(a season of the league that has ended since the list was read is left out,
-since its position is cleared anyway; another league's season is a 400), and it
-answers the seasons as `GET …/umpire-requirements` does, each with its
+The division order itself is `PUT /leagues/:leagueId/umpire-division-priority` with
+`{ divisionIds }`, the league's current and upcoming divisions first to last
+(a division of the league that has ended since the list was read is left out,
+since its position is cleared anyway; another league's division is a 400), and it
+answers the divisions as `GET …/umpire-requirements` does, each with its
 `priority`. It is a path of its own rather than a parameter, because it is not a
 filter or a search of an existing collection: it writes a league setting whole,
-one position per season, and clears the position of the league's other seasons.
-A season created later has none, so it sorts last.
+one position per division, and clears the position of the league's other divisions.
+A division created later has none, so it sorts last.
 
 ## Umpire Management Notifications
 
@@ -615,7 +615,7 @@ During draft setup, an administrator can check an entered name using both
 with `poolLeague` and `poolRole=player`. Each match supplies its `userId`,
 reader-visible `name` and `registrationVersion`. When a name matches several players,
 the draft and assessment registration previews also supply `sources` with team and
-season labels from that league. A named `addPlayer` with an
+division labels from that league. A named `addPlayer` with an
 eligible match returns HTTP 409 with the same list in `details.matches`.
 Resubmit the name and operation ID with `matchUserId` to select an existing
 player, or with `createDistinct: true` to register another player. Include the

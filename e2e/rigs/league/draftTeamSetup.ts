@@ -7,7 +7,7 @@ import { seedRoom } from './draftRoom'
 /**
  * A draft in setup whose Team order is Demo Hawks (Lou Gehrig its head
  * coach), Comets and Foxes, the last two with no manager. Owls plays in the
- * draft's season too, but is not in the draft. Comets, Foxes and Owls are
+ * draft's division too, but is not in the draft. Comets, Foxes and Owls are
  * invented teams Demo League owns.
  */
 export interface TeamSetup {
@@ -32,9 +32,9 @@ export async function seedTeamSetup(
       kind: 'full',
       league_id: world.ids.league
     })
-    await insert(sql, 'season_teams', {
+    await insert(sql, 'division_teams', {
       team_id: id,
-      season_id: world.ids.regular,
+      division_id: world.ids.regular,
       active: true
     })
     return id

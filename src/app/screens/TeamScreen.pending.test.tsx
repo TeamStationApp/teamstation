@@ -35,7 +35,7 @@ const game = (patch: Partial<GameSummary> = {}): GameSummary =>
     awayTeamId: 'tem_away',
     homeTeamName: team.name,
     awayTeamName: 'Demo Away',
-    seasonId: 'sea_demo',
+    divisionId: 'sea_demo',
     startAt: '2026-09-01T18:00:00Z',
     venue: null,
     status: 'final',

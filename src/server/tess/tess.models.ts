@@ -867,7 +867,7 @@ async function writes(db: Db): Promise<number> {
 
 /**
  * User 101 runs Demo Umpire League, whose three umpires have worked three,
- * one and no games; its Umpire Spring season has the Demo Rockets v Demo
+ * one and no games; its Umpire Spring division has the Demo Rockets v Demo
  * Comets game, while Willie Mays umpires another, and Willie and Jackie have
  * saved their availability. 101 also runs Demo Umpire League B, where Hank
  * Aaron umpires too.
@@ -899,11 +899,11 @@ async function seedUmpires(
     .execute()
   const year = new Date().getUTCFullYear()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       id: 'sea_umpires',
       league_id: league,
-      name: `Demo Umpire Season ${year}`,
+      name: `Demo Umpire Division ${year}`,
       year,
       starts_on: `${year}-01-01`,
       ends_on: `${year}-12-31`,
@@ -922,7 +922,7 @@ async function seedUmpires(
     id: `gam_umpires_${at}`,
     home_team_id: 'tem_umpires_a',
     away_team_id: 'tem_umpires_b',
-    season_id: 'sea_umpires',
+    division_id: 'sea_umpires',
     start_at: new Date(Date.UTC(year, 0, 8 + at)),
     status: 'final' as const
   }))
@@ -935,7 +935,7 @@ async function seedUmpires(
   // Umpire Spring: Demo Rockets v Demo Comets on Tuesday 2027-04-13 at
   // 18:30 in Los Angeles, and at the same time a game Willie Mays umpires.
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       id: 'sea_umpire_spring',
       league_id: league,
@@ -954,14 +954,14 @@ async function seedUmpires(
     ])
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [
         'tem_umpires_rockets',
         'tem_umpires_comets',
         'tem_umpires_a',
         'tem_umpires_b'
-      ].map(team => ({ season_id: 'sea_umpire_spring', team_id: team }))
+      ].map(team => ({ division_id: 'sea_umpire_spring', team_id: team }))
     )
     .execute()
   const springEvening = new Date('2027-04-14T01:30:00Z')
@@ -972,7 +972,7 @@ async function seedUmpires(
         id: 'gam_umpires_rockets',
         home_team_id: 'tem_umpires_rockets',
         away_team_id: 'tem_umpires_comets',
-        season_id: 'sea_umpire_spring',
+        division_id: 'sea_umpire_spring',
         start_at: springEvening,
         timezone: 'America/Los_Angeles',
         venue: 'Demo Field 1'
@@ -981,7 +981,7 @@ async function seedUmpires(
         id: 'gam_umpires_busy',
         home_team_id: 'tem_umpires_a',
         away_team_id: 'tem_umpires_b',
-        season_id: 'sea_umpire_spring',
+        division_id: 'sea_umpire_spring',
         start_at: springEvening,
         timezone: 'America/Los_Angeles',
         venue: 'Demo Field 2'
@@ -1074,7 +1074,7 @@ async function seedUmpires(
 
 /**
  * User 101 runs Demo Hawks, which has played four games against Demo Eagles
- * this season, all final, and is playing one against Demo Falcons, whose
+ * this division, all final, and is playing one against Demo Falcons, whose
  * first batter has taken a ball.
  */
 async function seed(db: Db, userId: string): Promise<void> {
@@ -1092,10 +1092,10 @@ async function seed(db: Db, userId: string): Promise<void> {
     .execute()
   const year = new Date().getUTCFullYear()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       id: 'sea_demo',
-      name: `Demo Season ${year}`,
+      name: `Demo Division ${year}`,
       year,
       starts_on: `${year}-01-01`,
       ends_on: `${year}-12-31`,
@@ -1103,11 +1103,11 @@ async function seed(db: Db, userId: string): Promise<void> {
     })
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: 'sea_demo', team_id: 'tem_account' },
-      { season_id: 'sea_demo', team_id: 'tem_eagles' },
-      { season_id: 'sea_demo', team_id: 'tem_falcons' }
+      { division_id: 'sea_demo', team_id: 'tem_account' },
+      { division_id: 'sea_demo', team_id: 'tem_eagles' },
+      { division_id: 'sea_demo', team_id: 'tem_falcons' }
     ])
     .execute()
   const day = 7 * 86400000
@@ -1124,7 +1124,7 @@ async function seed(db: Db, userId: string): Promise<void> {
         id: `gam_demo_${at + 1}`,
         home_team_id: 'tem_account',
         away_team_id: 'tem_eagles',
-        season_id: 'sea_demo',
+        division_id: 'sea_demo',
         start_at: new Date(Date.now() - (scores.length - at) * day),
         venue: 'Demo Field',
         status: 'final',
@@ -1139,7 +1139,7 @@ async function seed(db: Db, userId: string): Promise<void> {
       id: 'gam_demo_live',
       home_team_id: 'tem_account',
       away_team_id: 'tem_falcons',
-      season_id: 'sea_demo',
+      division_id: 'sea_demo',
       start_at: new Date(Date.now() - 600000),
       venue: 'Demo Field',
       status: 'inProgress',

@@ -83,7 +83,7 @@ describe('team-scoped manager projections', () => {
       name: 'Chipper J.'
     }))
     mock.method(access, 'levelsAboveTeam', async () => ({
-      seasonIds: [],
+      divisionIds: [],
       leagueIds: []
     }))
     mock.method(access, 'givenRoleLevelsAt', async () => levels)
@@ -122,7 +122,7 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       leagueIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set()
     }))
     mock.method(access, 'seesPeopleOf', async () => false)
@@ -137,7 +137,7 @@ describe('team-scoped manager projections', () => {
         if (q.sql.includes('from "draft_teams"')) {
           expect(q.sql).includes('join "teams"')
           expect(q.sql).includes('st.active')
-          expect(q.sql).includes('"d"."season_id"')
+          expect(q.sql).includes('"d"."division_id"')
           return affiliated ? [{ id: 'draft' }] : []
         }
         if (q.sql.includes('from "leagues"'))
@@ -204,7 +204,7 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       teamIds: new Set([team.id]),
-      seasonIds: new Set()
+      divisionIds: new Set()
     }))
     mock.method(rights, 'canScheduleFor', async () => false)
     await withQueryReplies(

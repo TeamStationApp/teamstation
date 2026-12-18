@@ -25,7 +25,7 @@ const games = Array.from({ length: 55 }, (_, i) =>
     awayTeamName: 'Demo Comets',
     homeTeamExternal: false,
     awayTeamExternal: false,
-    seasonId: null,
+    divisionId: null,
     startAt: new Date(
       Date.UTC(2026, i < 15 ? 9 : 8, 30 - (i % 15))
     ).toISOString(),

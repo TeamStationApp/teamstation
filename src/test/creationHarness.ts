@@ -6,6 +6,7 @@ import { type Clock, realClock } from '../server/groups/requests'
 import { eventGeocoder } from '../server/location/eventGeocoder'
 import type { GooglePlaces } from '../server/location/googlePlaces'
 import { publishPictureCatalog } from '../server/media/pictureCatalog'
+import { divisionRoutes } from '../server/routes/divisions'
 import { eventInfoRoutes } from '../server/routes/eventInfo'
 import { eventListRoutes } from '../server/routes/eventList'
 import { eventRoutes } from '../server/routes/events'
@@ -26,7 +27,6 @@ import { scheduleRoutes } from '../server/routes/schedule'
 import { schedulePreviewRoutes } from '../server/routes/schedulePreviews'
 import { schedulingSetupRoutes } from '../server/routes/schedulingSetup'
 import { scoreboardRoutes } from '../server/routes/scoreboard'
-import { seasonRoutes } from '../server/routes/seasons'
 import { statsRoutes } from '../server/routes/stats'
 import { teamMemberRoutes } from '../server/routes/teamMembers'
 import { userRoutes } from '../server/routes/users'
@@ -106,7 +106,7 @@ export async function creationHarness(
       app.use('/api/v1', gameApprovalRoutes(db, clock))
       app.use('/api/v1', scheduleRoutes(db))
       app.use('/api/v1', notificationRoutes(db, clock))
-      app.use('/api/v1', seasonRoutes(db, media))
+      app.use('/api/v1', divisionRoutes(db, media))
       app.use('/api/v1', userRoutes(db, space))
       app.use('/api/v1', statsRoutes(db, media))
       app.use('/api/v1', walkUpSongRoutes(db))

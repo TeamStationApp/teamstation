@@ -238,7 +238,7 @@ const leagueDetail = (canManage: boolean): ReturnType<typeof asGroupDetail> =>
     group: { kind: 'league', id: 'lea_a', name: 'Demo League' },
     parents: [],
     children: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     competingTeams: [],
     staff: [],
     games: [],

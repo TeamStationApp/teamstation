@@ -10,7 +10,7 @@ export const gameFixture = asGameDetail({
   homeTeamId: 'home',
   awayTeamName: 'Owls',
   homeTeamName: 'Hawks',
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   status: 'scheduled',

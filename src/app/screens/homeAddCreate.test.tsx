@@ -12,7 +12,7 @@ import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { CreateGroupScreen } from './CreateGroupScreen'
 import { HomeScreen } from './HomeScreen'
-import { seasonAllowed } from './ParentChooser'
+import { divisionAllowed } from './ParentChooser'
 import { SEARCH_PLACEHOLDER, SearchScreen } from './SearchScreen'
 
 let root: Root | undefined
@@ -76,8 +76,8 @@ const group = (
     name,
     imageUrl: null,
     locality: null,
-    startsOn: kind === 'season' ? '2026-03-01' : null,
-    endsOn: kind === 'season' ? '2026-05-31' : null,
+    startsOn: kind === 'division' ? '2026-03-01' : null,
+    endsOn: kind === 'division' ? '2026-05-31' : null,
     leagueId
   })
 
@@ -103,7 +103,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
           source: 'follow'
         }
       ],
-      seasons: [],
+      divisions: [],
       leagues: [
         {
           ...group('league', 'league_fan', 'Demo Followed League'),
@@ -120,7 +120,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       <HomeScreen
         client={api}
         onOpenTeam={() => {}}
-        onOpenSeason={() => {}}
+        onOpenDivision={() => {}}
         onOpenGame={() => {}}
         onCreateGroup={kind => created.push(kind)}
         onOpenGroup={ref => opened.push(ref)}
@@ -132,25 +132,25 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     expect(text).includes('Following')
     expect(text).includes('Demo Followed League')
     // Finding something to follow is the Search tab's job: Home has no Add.
-    for (const label of ['Add team', 'Add league', 'Add Season', 'Add Team'])
+    for (const label of ['Add team', 'Add league', 'Add Division', 'Add Team'])
       expect(control(label), label).equals(undefined)
     await press('Create Team')
     await press('Create League')
-    // No seasons at all: their Create waits at the bottom.
-    await press('Create Season')
-    expect(created).deep.equals(['team', 'league', 'season'])
+    // No divisions at all: their Create waits at the bottom.
+    await press('Create Division')
+    expect(created).deep.equals(['team', 'league', 'division'])
     await press('Demo Followed Team')
     expect(opened.at(-1)).deep.equals({ kind: 'team', id: 'team_fan' })
   })
   it('follows and unfollows from Search, except what is already on Home', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
-    const hawks = group('season', 'season_demo', 'Demo Spring')
+    const hawks = group('division', 'division_demo', 'Demo Spring')
     const row = (
       id: string,
       name: string,
       follow: SearchGroupResult['follow']
     ): SearchGroupResult => ({
-      kind: 'season',
+      kind: 'division',
       id,
       name,
       imageUrl: null,
@@ -158,11 +158,11 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       associations: '',
       follow
     })
-    // The reader's own season comes with no Follow pill.
+    // The reader's own division comes with no Follow pill.
     const server = new FakeSearchServer(() => ({
       results: [
-        row('season_demo', 'Demo Spring', 'follow'),
-        row('season_mine', 'Demo Mine', null)
+        row('division_demo', 'Demo Spring', 'follow'),
+        row('division_mine', 'Demo Mine', null)
       ]
     }))
     const calls: string[] = []
@@ -188,7 +188,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       />
     )
     expect(document.body.textContent).includes(
-      'Follow leagues, seasons and teams to keep them on your Home.'
+      'Follow leagues, divisions and teams to keep them on your Home.'
     )
     await fill(SEARCH_PLACEHOLDER, 'Demo')
     await settle(60)
@@ -197,35 +197,42 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     await press('Follow Demo Spring')
     expect(control('Unfollow Demo Spring')).not.equals(undefined)
     await press('Unfollow Demo Spring')
-    expect(calls).deep.equals(['follow:season_demo', 'unfollow:season_demo'])
+    expect(calls).deep.equals([
+      'follow:division_demo',
+      'unfollow:division_demo'
+    ])
     expect(landed).equals(2)
   })
-  it('keeps a team’s seasons in one league', () => {
-    const seasons = [
-      group('season', 'a1', 'A One', 'league_a'),
-      group('season', 'a2', 'A Two', 'league_a'),
-      group('season', 'b1', 'B One', 'league_b'),
-      group('season', 'solo', 'Solo')
+  it('keeps a team’s divisions in one league', () => {
+    const divisions = [
+      group('division', 'a1', 'A One', 'league_a'),
+      group('division', 'a2', 'A Two', 'league_a'),
+      group('division', 'b1', 'B One', 'league_b'),
+      group('division', 'solo', 'Solo')
     ]
     const allowed = (choice: {
       leagueId?: string
-      seasonIds: string[]
+      divisionIds: string[]
     }): string[] =>
-      seasons.filter(s => seasonAllowed(s, choice, seasons)).map(s => s.id)
-    expect(allowed({ seasonIds: [] })).deep.equals(['a1', 'a2', 'b1', 'solo'])
-    expect(allowed({ seasonIds: ['a1'] })).deep.equals(['a1', 'a2'])
-    expect(allowed({ seasonIds: ['solo'] })).deep.equals(['solo'])
-    expect(allowed({ leagueId: 'league_b', seasonIds: [] })).deep.equals(['b1'])
+      divisions
+        .filter(s => divisionAllowed(s, choice, divisions))
+        .map(s => s.id)
+    expect(allowed({ divisionIds: [] })).deep.equals(['a1', 'a2', 'b1', 'solo'])
+    expect(allowed({ divisionIds: ['a1'] })).deep.equals(['a1', 'a2'])
+    expect(allowed({ divisionIds: ['solo'] })).deep.equals(['solo'])
+    expect(allowed({ leagueId: 'league_b', divisionIds: [] })).deep.equals([
+      'b1'
+    ])
   })
-  it('ends team creation by choosing administered leagues and seasons', async () => {
+  it('ends team creation by choosing administered leagues and divisions', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.ownGroups = async role => {
       expect(role).equals('admin')
       return [
         group('league', 'league_a', 'Demo League A'),
-        group('season', 'a1', 'Demo A Spring', 'league_a'),
-        group('season', 'a2', 'Demo A Fall', 'league_a'),
-        group('season', 'b1', 'Demo B Spring', 'league_b')
+        group('division', 'a1', 'Demo A Spring', 'league_a'),
+        group('division', 'a2', 'Demo A Fall', 'league_a'),
+        group('division', 'b1', 'Demo B Spring', 'league_b')
       ]
     }
     api.pictures = async () => []
@@ -269,9 +276,9 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     await press('Continue')
     await press('Use initials')
     await press('Continue')
-    expect(document.body.textContent).includes('Add Team to Season or League')
+    expect(document.body.textContent).includes('Add Team to Division or League')
     expect(document.body.textContent).includes('LEAGUES')
-    expect(document.body.textContent).includes('SEASONS')
+    expect(document.body.textContent).includes('DIVISIONS')
     await press('Demo League A')
     const b1 = control('Demo B Spring') as HTMLInputElement
     expect(b1.disabled || b1.getAttribute('aria-disabled') === 'true').equals(
@@ -280,13 +287,13 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     await press('Demo A Spring')
     await press('Demo A Fall')
     await press('Create Team')
-    expect(body?.parent).deep.equals({ kind: 'season', id: 'a1' })
+    expect(body?.parent).deep.equals({ kind: 'division', id: 'a1' })
     expect(previewed).deep.equals([
       [
         {
           operation: 'attach',
           child: { kind: 'team', id: 'team_new' },
-          parent: { kind: 'season', id: 'a2' }
+          parent: { kind: 'division', id: 'a2' }
         }
       ]
     ])

@@ -27,4 +27,10 @@ describe('the card spacing preview', () => {
     expect(document.body.textContent).includes('Comets')
     expect(tile('CF')).equals(rgb(teamTint('tem_copperFoxes')))
   })
+
+  it('opens a division from Home', async () => {
+    await mount(<CardSpacingFixture />)
+    await press('Example Division')
+    expect(document.body.textContent).includes('Light / Normal / Division')
+  })
 })

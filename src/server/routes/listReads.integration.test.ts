@@ -34,7 +34,7 @@ describe('list reads without a transaction', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date()
       })
       .execute()
@@ -83,7 +83,7 @@ describe('list reads without a transaction', function () {
       '/events',
       '/events?when=upcoming',
       '/teams',
-      '/seasons',
+      '/divisions',
       '/me/home',
       '/me/roles',
       '/me/groups',

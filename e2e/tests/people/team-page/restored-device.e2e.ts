@@ -24,7 +24,7 @@ import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
  * The restored team page in the phone app: Home's team row opening the
  * five-section shell, the standings' placeholder key in both filters with
  * the name column frozen, gear-only management with Back leaving a typed
- * name unsaved, a visitor's restricted sections, the league and season
+ * name unsaved, a visitor's restricted sections, the league and division
  * heroes' gears, and a game's settings: a swap canceled without a change, a
  * placeholder opponent made and kept by Demo Hawks, the original game
  * canceled for a distinct replacement, and Demo Hawks' withdrawal from it.
@@ -287,7 +287,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids, hawks } = p
   await p.show(`.*${hawks}.*`)
-  await m.tapOn({ text: `${hawks}, ${ids.seasonAName} · 2–1–1` })
+  await m.tapOn({ text: `${hawks}, ${ids.divisionAName} · 2–1–1` })
   await p.show('Team')
   await p.show('Stats')
   await p.show('GAME VIDEO LIBRARY')
@@ -301,7 +301,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
   await p.tap('Team')
   await p.tap('Stats')
   await p.tap('Videos')
-  await p.visit(`groups/season/${ids.seasonA}`)
+  await p.visit(`groups/division/${ids.divisionA}`)
   await p.show('Standings')
   await ctx.checkpoint('ph-after', { expect: [{ text: 'Standings' }] }, m)
   await m.scrollUntilVisible({
@@ -409,8 +409,8 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   )
 }
 
-/** N3: the league and season heroes' gears, and the Unscheduled explanation. */
-async function leagueSeasonHeroes(ctx: HarnessContext): Promise<void> {
+/** N3: the league and division heroes' gears, and the Unscheduled explanation. */
+async function leagueDivisionHeroes(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids } = p
   await m.tapOn({ id: navTabId('search') })
@@ -419,20 +419,20 @@ async function leagueSeasonHeroes(ctx: HarnessContext): Promise<void> {
   await p.show('League settings')
   await p.tap('League settings')
   await p.show('Save name')
-  await p.visit(`groups/season/${ids.seasonA}`)
-  await p.tap('Season settings')
+  await p.visit(`groups/division/${ids.divisionA}`)
+  await p.tap('Division settings')
   await p.show('Save name')
-  await p.visit(`groups/season/${ids.seasonA}?tab=teams`)
+  await p.visit(`groups/division/${ids.divisionA}?tab=teams`)
   await p.show('Teams')
   await m.scrollUntilVisible({
     element: { text: 'Unscheduled' },
     centerElement: true,
     timeout: 15000
   })
-  await p.show('.*These teams are in the season.*')
+  await p.show('.*These teams are in the division.*')
   await ctx.checkpoint(
     'unscheduled',
-    { expect: [{ text: '.*These teams are in the season.*' }] },
+    { expect: [{ text: '.*These teams are in the division.*' }] },
     m
   )
 }
@@ -548,8 +548,8 @@ export default defineHarness({
     'src/app/screens/TeamScreen.tsx',
     'src/app/screens/PublicTeamContent.tsx',
     'src/app/screens/HomeScreen.tsx',
-    'src/app/screens/SeasonScreen.tsx',
-    'src/app/screens/SeasonStandings.tsx',
+    'src/app/screens/DivisionScreen.tsx',
+    'src/app/screens/DivisionStandings.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/app/screens/ManagementCard.tsx',
     'src/server/schedule/gameApprovals.ts'
@@ -579,7 +579,7 @@ export default defineHarness({
   scenarios: {
     'home-shell': homeShell,
     'gear-management': gearManagement,
-    'league-season-heroes': leagueSeasonHeroes,
+    'league-division-heroes': leagueDivisionHeroes,
     'settings-swap': settingsSwap
   }
 })

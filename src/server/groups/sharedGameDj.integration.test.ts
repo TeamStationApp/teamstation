@@ -27,11 +27,11 @@ describe('raw guest game DJ fallback privacy', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-03-20T19:00:00.000Z',
           venue: null,
           outsideTournament: null,

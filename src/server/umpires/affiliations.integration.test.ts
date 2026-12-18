@@ -8,7 +8,7 @@ import { umpireAffiliations } from './affiliations'
 import { umpireIdentity } from './context'
 import { schedule } from './schedule'
 
-describe('season-specific umpire affiliations and destinations', function () {
+describe('division-specific umpire affiliations and destinations', function () {
   this.timeout(60000)
   let f: GroupFixture, old: string | undefined
   before(async () => {
@@ -25,18 +25,22 @@ describe('season-specific umpire affiliations and destinations', function () {
       )
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         ['member', 'admin', 'nonplayer', 'inactive', 'family'].map(id => ({
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           team_id: `tem_aff_${id}`,
           active: id !== 'inactive'
         }))
       )
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.playoffs, team_id: 'tem_aff_other', active: true })
+      .insertInto('division_teams')
+      .values({
+        division_id: f.playoffs,
+        team_id: 'tem_aff_other',
+        active: true
+      })
       .execute()
     await db
       .insertInto('memberships')
@@ -115,18 +119,18 @@ describe('season-specific umpire affiliations and destinations', function () {
     if (old == null) delete process.env.TS_UMPIRE_NOW
     else process.env.TS_UMPIRE_NOW = old
   })
-  it('includes direct nonplayer members and guardians of players, excludes roles alone and other seasons', async () => {
+  it('includes direct nonplayer members and guardians of players, excludes roles alone and other divisions', async () => {
     const resolver = await umpireAffiliations(f.h.db, f.leagueA)
     const p = await umpireIdentity(f.h.db, userIdOfGumbo(103))
-    const teams = await resolver(p, f.seasonA)
+    const teams = await resolver(p, f.divisionA)
     expect(teams.map(t => t.id).sort()).deep.equals(
       [f.teamA, 'tem_aff_member'].sort()
     )
-    expect(await resolver(p, f.seasonA)).equals(teams)
+    expect(await resolver(p, f.divisionA)).equals(teams)
     expect((await resolver(p, f.playoffs)).map(t => t.id)).deep.equals([
       'tem_aff_other'
     ])
-    expect(await resolver(p, f.seasonB)).deep.equals([])
+    expect(await resolver(p, f.divisionB)).deep.equals([])
   })
   it('unions merged membership and guardian identities, deduplicates teams and omits disabled children', async () => {
     await f.h.db
@@ -149,7 +153,7 @@ describe('season-specific umpire affiliations and destinations', function () {
       .execute()
     const p = await umpireIdentity(f.h.db, userIdOfGumbo(105))
     expect(
-      (await (await umpireAffiliations(f.h.db, f.leagueA))(p, f.seasonA))
+      (await (await umpireAffiliations(f.h.db, f.leagueA))(p, f.divisionA))
         .map(t => t.id)
         .sort()
     ).deep.equals([f.teamA, 'tem_aff_member'].sort())
@@ -159,12 +163,12 @@ describe('season-specific umpire affiliations and destinations', function () {
       .where('id', '=', userIdOfGumbo(104))
       .execute()
     expect(
-      (await (await umpireAffiliations(f.h.db, f.leagueA))(p, f.seasonA)).map(
+      (await (await umpireAffiliations(f.h.db, f.leagueA))(p, f.divisionA)).map(
         t => t.id
       )
     ).deep.equals(['tem_aff_member'])
   })
-  it('returns real team ids, season affiliations and coordinates, address or venue fallback', async () => {
+  it('returns real team ids, division affiliations and coordinates, address or venue fallback', async () => {
     await f.h.db
       .updateTable('games')
       .set({ latitude: 34.1, longitude: -118.2, address: 'Demo Park & Field' })

@@ -80,7 +80,7 @@ describe('screen scopes on the game socket', function () {
   const homeTeam = makeId('team')
   const awayTeam = makeId('team')
   const strangers = makeId('team')
-  const season = makeId('season')
+  const division = makeId('division')
   const seen = makeId('game')
   const hidden = makeId('game')
   const failingGame = makeId('game')
@@ -417,8 +417,8 @@ describe('screen scopes on the game socket', function () {
     const marks = [member, outsider, event].map(l => l.frames.length)
     await commit({ teamId: homeTeam })
     await member.next(frame => frame.type === 'changed', marks[0])
-    // A season, or nothing at all, that this person is not in.
-    await commit({ seasonId: season })
+    // A division, or nothing at all, that this person is not in.
+    await commit({ divisionId: division })
     await commit({})
     await wait(250)
     expect(changes(member, marks[0])).deep.equals([

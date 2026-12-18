@@ -2,26 +2,26 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  division,
   EXHIBITION_TEAMS,
   fixedGame,
-  PARTICIPANTS,
-  season
+  PARTICIPANTS
 } from './fixtures.test'
 import {
   buildMatchups,
+  divisionNeeds,
+  divisionTeams,
   exhibitionOpponents,
   fixedCounts,
   type Matchup,
   orient,
-  regularPairs,
-  seasonNeeds,
-  seasonTeams
+  regularPairs
 } from './matchups'
 import { mulberry32 } from './random'
-import type { EngineSeason, FixedGame } from './types'
+import type { EngineDivision, FixedGame } from './types'
 
 function matchups(
-  of: EngineSeason,
+  of: EngineDivision,
   fixed: FixedGame[] = [],
   active: Set<string> | null = null,
   seed = 1
@@ -60,7 +60,7 @@ const teams = (n: number): string[] =>
 
 describe('buildMatchups', () => {
   it('gives every participant its regular and exhibition games', () => {
-    const list = matchups(season())
+    const list = matchups(division())
     expect(list).length(14 + 7)
     for (const team of PARTICIPANTS) {
       expect(gamesOf(list, team, false)).equals(4)
@@ -77,7 +77,7 @@ describe('buildMatchups', () => {
     ]) {
       for (const seed of [1, 2, 3]) {
         const list = matchups(
-          season(
+          division(
             { regularGames: games, exhibitionGames: 0 },
             { participants: teams(n), exhibitionTeams: [] }
           ),
@@ -101,7 +101,7 @@ describe('buildMatchups', () => {
   })
 
   it('spreads exhibition games over the exhibition teams, never pairing two of them', () => {
-    const list = matchups(season())
+    const list = matchups(division())
     expect(gamesOf(list, 'tem_otters', true)).equals(4)
     expect(gamesOf(list, 'tem_herons', true)).equals(3)
     for (const game of list) {
@@ -112,7 +112,7 @@ describe('buildMatchups', () => {
       expect(flagged.length === 1).equals(game.exhibition)
     }
     const three = matchups(
-      season(
+      division(
         { exhibitionGames: 3 },
         { exhibitionTeams: ['tem_x1', 'tem_x2', 'tem_x3'] }
       )
@@ -140,7 +140,7 @@ describe('buildMatchups', () => {
       [5, 6, 0]
     ]) {
       const list = matchups(
-        season(
+        division(
           { regularGames: games, exhibitionGames: exhibition },
           { participants: teams(n) }
         )
@@ -160,10 +160,10 @@ describe('buildMatchups', () => {
         exhibition: true
       }),
       fixedGame('g3', 'tem_bears', 'tem_owls', '2027-04-17T15:00:00Z', 90, {
-        seasonId: 'sea_other'
+        divisionId: 'sea_other'
       })
     ]
-    const list = matchups(season(), fixed)
+    const list = matchups(division(), fixed)
     expect(gamesOf(list, 'tem_hawks', false)).equals(3)
     expect(gamesOf(list, 'tem_owls', false)).equals(3)
     expect(gamesOf(list, 'tem_bears', false)).equals(4)
@@ -175,7 +175,7 @@ describe('buildMatchups', () => {
 
   it('gives teams left out of a partial run no new games', () => {
     const active = new Set(['tem_hawks', 'tem_owls', 'tem_otters'])
-    const list = matchups(season({ regularGames: 2 }), [], active)
+    const list = matchups(division({ regularGames: 2 }), [], active)
     for (const game of list) {
       expect(active.has(game.homeTeamId)).equals(true)
       expect(active.has(game.awayTeamId)).equals(true)
@@ -189,7 +189,7 @@ describe('buildMatchups', () => {
 
   it('keys games stably and repeats for the same seed', () => {
     const list = matchups(
-      season(
+      division(
         { regularGames: 6, exhibitionGames: 0 },
         { participants: teams(3), exhibitionTeams: [] }
       )
@@ -197,25 +197,25 @@ describe('buildMatchups', () => {
     expect(new Set(list.map(game => game.key)).size).equals(list.length)
     expect(list[0].key).match(/^sea_demo:tem_\d:tem_\d:1$/)
     expect(list.some(game => game.key.endsWith(':2'))).equals(true)
-    expect(matchups(season(), [], null, 5)).deep.equals(
-      matchups(season(), [], null, 5)
+    expect(matchups(division(), [], null, 5)).deep.equals(
+      matchups(division(), [], null, 5)
     )
   })
 
   it('has no exhibition games without exhibition teams', () => {
-    const list = matchups(season({}, { exhibitionTeams: [] }))
+    const list = matchups(division({}, { exhibitionTeams: [] }))
     expect(list.filter(game => game.exhibition)).length(0)
     expect(exhibitionOpponents(0, 2, [], [], 2)).deep.equals([])
   })
 })
 
 describe('matchup helpers', () => {
-  it('lists the season’s teams and counts its fixed games', () => {
-    expect(seasonTeams(season())).deep.equals([
+  it('lists the division’s teams and counts its fixed games', () => {
+    expect(divisionTeams(division())).deep.equals([
       ...PARTICIPANTS,
       ...EXHIBITION_TEAMS
     ])
-    const counts = fixedCounts(season(), [
+    const counts = fixedCounts(division(), [
       fixedGame('g1', 'tem_hawks', 'tem_outside', '2027-04-10T15:00:00Z')
     ])
     expect(counts.get('tem_hawks')).deep.equals({ regular: 1, exhibition: 0 })
@@ -224,8 +224,8 @@ describe('matchup helpers', () => {
 
   it('never lets a fixed count make a need negative', () => {
     const counts = new Map([['tem_hawks', { regular: 6, exhibition: 0 }]])
-    const needs = seasonNeeds(
-      season(),
+    const needs = divisionNeeds(
+      division(),
       { regular: 4, exhibition: 1 },
       counts,
       null

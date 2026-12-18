@@ -193,8 +193,8 @@ describe('independent account and scoring identities', function () {
       .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: 'sea_demo', team_id: 'tem_away' })
+      .insertInto('division_team_parents')
+      .values({ division_id: 'sea_demo', team_id: 'tem_away' })
       .execute()
     await db
       .insertInto('memberships')
@@ -248,20 +248,20 @@ describe('independent account and scoring identities', function () {
     expect(
       same[0].members.find(row => row.userId === userIdOfGumbo(ids[0]))?.plays
     ).equals(1)
-    // Members of the season, so its list holds them: nobody is on it only
+    // Members of the division, so its list holds them: nobody is on it only
     // for playing.
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values(
         ids.slice(0, 2).map(id => ({
           id: `smb_mapping_${id}`,
           user_id: userIdOfGumbo(id),
-          season_id: 'sea_demo'
+          division_id: 'sea_demo'
         }))
       )
       .execute()
     const roster = await levelPeople(db, undefined, {
-      kind: 'season',
+      kind: 'division',
       id: 'sea_demo'
     })
     expect(

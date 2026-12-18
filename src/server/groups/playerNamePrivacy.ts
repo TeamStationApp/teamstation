@@ -28,9 +28,9 @@ import { fullNamesFor, isSpoken, type Reader } from '../users/readerNames'
 
 /**
  * A level's player name privacy, read from what manages it. Inheritance
- * follows management only: a team's managing seasons are its
- * `season_team_parents` rows, and its managing leagues its own league and
- * theirs. `season_teams` is competition, never read here, so a season a team
+ * follows management only: a team's managing divisions are its
+ * `division_team_parents` rows, and its managing leagues its own league and
+ * theirs. `division_teams` is competition, never read here, so a division a team
  * only competes in contributes nothing.
  */
 
@@ -73,16 +73,20 @@ async function resolveTeams(
       .where('id', '=', anyOf(teamIds))
       .execute(),
     db
-      .selectFrom('season_team_parents')
-      .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
+      .selectFrom('division_team_parents')
+      .innerJoin(
+        'divisions',
+        'divisions.id',
+        'division_team_parents.division_id'
+      )
       .select([
-        'season_team_parents.team_id as teamId',
-        'seasons.id as id',
-        'seasons.name as name',
-        'seasons.league_id as leagueId',
-        'seasons.player_name_privacy as player_name_privacy'
+        'division_team_parents.team_id as teamId',
+        'divisions.id as id',
+        'divisions.name as name',
+        'divisions.league_id as leagueId',
+        'divisions.player_name_privacy as player_name_privacy'
       ])
-      .where('season_team_parents.team_id', '=', anyOf(teamIds))
+      .where('division_team_parents.team_id', '=', anyOf(teamIds))
       .execute()
   ])
   const leagues = await leagueSources(db, [
@@ -91,16 +95,18 @@ async function resolveTeams(
   ])
   return new Map(
     teams.map(team => {
-      const seasons = parents.filter(parent => parent.teamId === team.id)
+      const divisions = parents.filter(parent => parent.teamId === team.id)
       const managing = new Set([
         team.league_id,
-        ...seasons.map(season => season.leagueId)
+        ...divisions.map(division => division.leagueId)
       ])
       return [
         team.id,
         resolvePlayerNamePrivacy({
           self: sourceOf('team', team),
-          managingSeasons: seasons.map(season => sourceOf('season', season)),
+          managingDivisions: divisions.map(division =>
+            sourceOf('division', division)
+          ),
           managingLeagues: [...leagues.values()].filter(league =>
             managing.has(league.id)
           )
@@ -123,19 +129,19 @@ export async function loadPlayerNamePrivacy(
     const league = (await leagueSources(db, [ref.id])).get(ref.id)!
     return resolvePlayerNamePrivacy({
       self: league,
-      managingSeasons: [],
+      managingDivisions: [],
       managingLeagues: []
     })
   }
-  const season = await db
-    .selectFrom('seasons')
+  const division = await db
+    .selectFrom('divisions')
     .select(['id', 'name', 'league_id', 'player_name_privacy'])
     .where('id', '=', ref.id)
     .executeTakeFirstOrThrow()
-  const leagues = await leagueSources(db, [season.league_id])
+  const leagues = await leagueSources(db, [division.league_id])
   return resolvePlayerNamePrivacy({
-    self: sourceOf('season', season),
-    managingSeasons: [],
+    self: sourceOf('division', division),
+    managingDivisions: [],
     managingLeagues: [...leagues.values()]
   })
 }
@@ -146,23 +152,23 @@ export async function teamsFormattedBy(
   ref: GroupRef
 ): Promise<string[]> {
   if (ref.kind === 'team') return [ref.id]
-  const seasons =
-    ref.kind === 'season'
+  const divisions =
+    ref.kind === 'division'
       ? [ref.id]
       : (
           await db
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select('id')
             .where('league_id', '=', ref.id)
             .execute()
         ).map(row => row.id)
   const parented =
-    seasons.length === 0
+    divisions.length === 0
       ? []
       : await db
-          .selectFrom('season_team_parents')
+          .selectFrom('division_team_parents')
           .select('team_id')
-          .where('season_id', 'in', seasons)
+          .where('division_id', 'in', divisions)
           .execute()
   const direct =
     ref.kind !== 'league'

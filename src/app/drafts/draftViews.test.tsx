@@ -58,8 +58,8 @@ function board(): DraftBoard {
     id: 'draft',
     name: 'Spring draft',
     leagueId: 'league',
-    seasonId: 'season',
-    seasonName: 'Spring',
+    divisionId: 'division',
+    divisionName: 'Spring',
     canAdmin: true,
     state: 'live',
     version: 3,
@@ -398,7 +398,7 @@ describe('league draft screens', () => {
   })
   it('saves the league-wide cutoff from an admin draft and reloads the board', async () => {
     const b = board()
-    b.seasonYear = 2031
+    b.divisionYear = 2031
     b.leagueAgeCutoff = null
     let reads = 0
     const writes: unknown[] = []
@@ -538,12 +538,12 @@ describe('league draft screens', () => {
           )
         ).eq('16px')
         expect(() => button('Rod C, Existing player')).to.throw()
-        expect(text()).includes('Find by team or season')
+        expect(text()).includes('Find by team or division')
         const choice = selectExisting
           ? 'Rod C, Existing player · Comets'
           : 'Create a different player with this name'
         if (!selectExisting) {
-          await click('Find by team or season')
+          await click('Find by team or division')
           expect(calls).length(1)
           expect(text()).includes('Add players')
           await click('Create player')
@@ -1308,8 +1308,8 @@ describe('draft administration from the league', () => {
       },
       group: async () => ({
         children: [
-          { id: 'spring', name: 'Spring', kind: 'season' },
-          { id: 'fall', name: 'Fall', kind: 'season' }
+          { id: 'spring', name: 'Spring', kind: 'division' },
+          { id: 'fall', name: 'Fall', kind: 'division' }
         ]
       })
     } as unknown as TeamStationClient
@@ -1324,7 +1324,7 @@ describe('draft administration from the league', () => {
       />
     )
   }
-  it('creates a new draft as snake, with no pick order in the dialog and its season list as a page inside it', async () => {
+  it('creates a new draft as snake, with no pick order in the dialog and its division list as a page inside it', async () => {
     const created: unknown[][] = []
     close = await mountAssessment(creator(created, []))
     await click('Create draft')
@@ -1333,15 +1333,15 @@ describe('draft administration from the league', () => {
     expect(text()).not.contains('Snake order')
     expect(text()).not.contains('Round robin')
     await changeField('Draft name', 'Fixed draft')
-    await click('Choose season')
-    // The season list replaces the form inside the same dialog, the form
+    await click('Choose division')
+    // The division list replaces the form inside the same dialog, the form
     // collapsing as the list grows.
     await wait(REDUCED_MS + 80)
     expect(text()).contains('Spring')
     expect(document.querySelector('[aria-label="Draft name"]')).eq(null)
     await click('Back')
     expect((field('Draft name') as HTMLInputElement).value).eq('Fixed draft')
-    await click('Choose season')
+    await click('Choose division')
     await click('Spring')
     expect(button('Spring')).not.eq(null)
     await click('Create')
@@ -1349,7 +1349,7 @@ describe('draft administration from the league', () => {
       ['Fixed draft', 'spring', 'snake']
     ])
   })
-  it('creates a named draft in the selected season and navigates to the saved record', async () => {
+  it('creates a named draft in the selected division and navigates to the saved record', async () => {
     const created: unknown[][] = []
     const opened: string[] = []
     const client = {
@@ -1362,8 +1362,8 @@ describe('draft administration from the league', () => {
       },
       group: async () => ({
         children: [
-          { id: 'spring', name: 'Spring', kind: 'season' },
-          { id: 'fall', name: 'Fall', kind: 'season' }
+          { id: 'spring', name: 'Spring', kind: 'division' },
+          { id: 'fall', name: 'Fall', kind: 'division' }
         ]
       })
     } as unknown as TeamStationClient
@@ -1378,11 +1378,11 @@ describe('draft administration from the league', () => {
       />
     )
     await click('Create draft')
-    // A gap between the name and the season, and above Create.
-    expect(stackGap(field('Draft name'), button('Choose season'))).eq('16px')
+    // A gap between the name and the division, and above Create.
+    expect(stackGap(field('Draft name'), button('Choose division'))).eq('16px')
     expect(stackGap(field('Draft name'), button('Create'))).eq('16px')
     await changeField('Draft name', 'Junior draft')
-    await click('Choose season')
+    await click('Choose division')
     await click('Spring')
     await click('Create')
     expect(created).length(1)
@@ -2446,7 +2446,7 @@ describe('draft setup lists', () => {
     await f.mount()
     await click('Add teams')
     await pause()
-    // Those in the draft first, then the season's teams, as Search draws them.
+    // Those in the draft first, then the division's teams, as Search draws them.
     expect(searchRows()).deep.eq(['Foxes', 'Comets', 'Owls'])
     expect(text()).contains('Demo City')
     expect(text()).contains('Spring · Demo League')
@@ -2514,7 +2514,7 @@ describe('draft setup lists', () => {
             node.querySelector('[data-testid="search-result-name"]')
               ?.textContent === name
         )!
-      // Foxes is drawn from what choices read; Comets, which the season's
+      // Foxes is drawn from what choices read; Comets, which the division's
       // team search also answers, as that answer draws it.
       expect(row('Foxes').textContent).contains('Home of Foxes')
       expect(row('Foxes').textContent).contains('Foxes Spring · Demo League')
@@ -2913,7 +2913,7 @@ describe('the Draft3 setup and started board', () => {
   it('numbers the setup steps 1–4 with the cutoff, closes them up to 1–3 without it, and draws Start draft last', async () => {
     const b = board()
     b.state = 'setup'
-    b.seasonYear = 2031
+    b.divisionYear = 2031
     b.leagueAgeCutoff = null
     close = await mountAssessment(screen(reading(b)))
     expectInOrder(
@@ -2940,7 +2940,7 @@ describe('the Draft3 setup and started board', () => {
     await close()
     const bare = board()
     bare.state = 'setup'
-    delete bare.seasonYear
+    delete bare.divisionYear
     close = await mountAssessment(screen(reading(bare)))
     expect(text()).not.contains('league age cutoff')
     expectInOrder(
@@ -3343,7 +3343,7 @@ describe('the Draft3 setup and started board', () => {
 
   it('puts Draft settings at the bottom of a started draft, with the commands and their icons above the pool', async () => {
     const b = live()
-    b.seasonYear = 2031
+    b.divisionYear = 2031
     b.leagueAgeCutoff = '2031-08-31'
     b.picks = [
       {
@@ -3702,7 +3702,7 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     for (const year of [2031, undefined]) {
       const b = board()
       b.state = 'setup'
-      b.seasonYear = year
+      b.divisionYear = year
       close = await mountAssessment(screen(reading(b)))
       const step = expanding('draft-cutoff-step').props
       expect(step.open).eq(year != null)

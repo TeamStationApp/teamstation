@@ -89,7 +89,7 @@ const context = {
 /** Rows as the app draws them: the name in a box of its own beside the tile. */
 const LIST =
   '<div data-top="0" data-height="200">' +
-  // A season drawing its league's picture, as React Native Web does: a
+  // A division drawing its league's picture, as React Native Web does: a
   // background and an image.
   '<div data-top="0" data-height="40">' +
   `<div><div style="background-image: url(&quot;${PICTURE}&quot;)"></div>` +
@@ -228,12 +228,12 @@ describe('the display names pages', function () {
       configurable: true
     })
     const slept = await sleeps(async () => {
-      await openSettled(context, web, '/groups/season/s_1', 'Demo Regular')
+      await openSettled(context, web, '/groups/division/s_1', 'Demo Regular')
     })
     expect(slept).deep.equals([500])
     expect(web.clock.now).equals(1000)
     const loaded = here(web)
-    await openSettled(context, loaded, '/groups/season/s_1', 'Demo Regular')
+    await openSettled(context, loaded, '/groups/division/s_1', 'Demo Regular')
   })
 
   it('fails a settled page after 10 s, naming each picture that did not load', async function () {
@@ -241,7 +241,7 @@ describe('the display names pages', function () {
     let error: unknown
     const slept = await sleeps(async () => {
       try {
-        await openSettled(context, web, '/groups/season/s_1', 'Demo Regular')
+        await openSettled(context, web, '/groups/division/s_1', 'Demo Regular')
       } catch (caught) {
         error = caught
       }

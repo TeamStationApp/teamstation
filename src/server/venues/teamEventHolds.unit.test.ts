@@ -17,7 +17,7 @@ const practice = {
   timezone: 'America/New_York'
 }
 const rows = [
-  { ...practice, season_id: 'spring', season_timezone: 'America/Chicago' },
+  { ...practice, division_id: 'spring', division_timezone: 'America/Chicago' },
   {
     ...practice,
     id: 'meeting',
@@ -58,7 +58,7 @@ describe('published and hand-made events hold team and field time', () => {
           teamIds: ['local', 'outside'],
           fieldIds: ['field']
         })
-        // A practice's holds name its team, field and season, where it has
+        // A practice's holds name its team, field and division, where it has
         // them.
         expect(holds.fieldHolds).deep.equals([
           {
@@ -67,7 +67,7 @@ describe('published and hand-made events hold team and field time', () => {
             start: +start,
             end: +end,
             practice: true,
-            seasonId: 'spring',
+            divisionId: 'spring',
             teamId: 'local'
           },
           {
@@ -86,7 +86,7 @@ describe('published and hand-made events hold team and field time', () => {
             start: +start,
             end: +end,
             fieldId: 'field',
-            seasonId: 'spring'
+            divisionId: 'spring'
           },
           {
             key: 'meeting',
@@ -105,8 +105,8 @@ describe('published and hand-made events hold team and field time', () => {
         expect(holds.practiceDays).deep.equals([
           {
             teamId: 'local',
-            seasonId: 'spring',
-            seasonTimezone: 'America/Chicago',
+            divisionId: 'spring',
+            divisionTimezone: 'America/Chicago',
             start: +start,
             date: '2027-03-14',
             timezone: 'America/New_York'

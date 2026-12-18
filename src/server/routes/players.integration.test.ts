@@ -36,7 +36,7 @@ import { teamRoutes } from './teams'
  *
  * The app draws `Jordan P` for everybody. The whole name, to read and to
  * change, goes to the staff of the child's team — anybody holding a role on
- * it, set there or on its season or league — a parent, the child and a site
+ * it, set there or on its division or league — a parent, the child and a site
  * administrator. It fails silently in the wrong direction — nobody
  * complains that a name was shortened, so a gate that had quietly opened
  * would stay open.
@@ -66,12 +66,12 @@ describe('a player, and who may change their name', function () {
 
   const teamId = makeId('team')
   const otherTeamId = makeId('team')
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   const childId = mintUser()
   const parentId = mintUser()
   const coachId = mintUser()
   const strangerId = mintUser()
-  const seasonAdminId = mintUser()
+  const divisionAdminId = mintUser()
   const leagueId = makeId('league')
   // One person per flag on the Badgers, a coach of the league above them, a
   // coach of the Legends only, and a site administrator with no role at all.
@@ -112,11 +112,11 @@ describe('a player, and who may change their name', function () {
       .values({ id: leagueId, name: 'Spring league' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: seasonId,
+        id: divisionId,
         name: 'Spring 2026',
         year: 2026,
         league_id: leagueId
@@ -130,8 +130,8 @@ describe('a player, and who may change their name', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: seasonId, team_id: teamId })
+      .insertInto('division_teams')
+      .values({ division_id: divisionId, team_id: teamId })
       .execute()
     // This fixture explicitly models management in addition to competition.
     await db
@@ -140,8 +140,8 @@ describe('a player, and who may change their name', function () {
       .where('id', '=', teamId)
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: seasonId, team_id: teamId })
+      .insertInto('division_team_parents')
+      .values({ division_id: divisionId, team_id: teamId })
       .execute()
     await insertFixtureUsers(db, [
       {
@@ -197,9 +197,9 @@ describe('a player, and who may change their name', function () {
         display_name: 'Somebody Else'
       },
       {
-        id: userIdOfGumbo(seasonAdminId),
-        legacyId: legacyId(seasonAdminId),
-        display_name: 'A Season Admin'
+        id: userIdOfGumbo(divisionAdminId),
+        legacyId: legacyId(divisionAdminId),
+        display_name: 'A Division Admin'
       }
     ])
     await db
@@ -279,7 +279,7 @@ describe('a player, and who may change their name', function () {
       .execute()
     const flag = (
       userId: number,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string,
       role: Role
     ): Insertable<ScopeRolesTable> => ({
@@ -357,9 +357,9 @@ describe('a player, and who may change their name', function () {
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
-        user_id: userIdOfGumbo(seasonAdminId),
-        scope_type: 'season',
-        scope_id: seasonId
+        user_id: userIdOfGumbo(divisionAdminId),
+        scope_type: 'division',
+        scope_id: divisionId
       })
       .execute()
   })
@@ -418,7 +418,7 @@ describe('a player, and who may change their name', function () {
   it('lets the roster managers of the child’s team change it, and nobody else', async function () {
     for (const staff of [
       coachId,
-      seasonAdminId,
+      divisionAdminId,
       teamCoachId,
       assistantId,
       scorekeeperId,
@@ -834,7 +834,7 @@ describe('a player, and who may change their name', function () {
         scorekeeperId,
         leagueCoachId,
         coachId,
-        seasonAdminId,
+        divisionAdminId,
         siteAdminId,
         parentId
       ]) {
@@ -950,7 +950,7 @@ describe('a player, and who may change their name', function () {
       [assistantId, '7'],
       [leagueCoachId, '5'],
       [coachId, '6'],
-      [seasonAdminId, '8'],
+      [divisionAdminId, '8'],
       [siteAdminId, '12']
     ] as const) {
       const answer = await put(settingsOf(teamId, childId), viewer, { jersey })
@@ -1339,15 +1339,15 @@ describe('a player, and who may change their name', function () {
     expect(Array.isArray(roster.body)).equals(true)
   })
 
-  it('lists the teams a player has been on, with the season and their number', async function () {
+  it('lists the teams a player has been on, with the division and their number', async function () {
     const teams = await teamsOf(db, [userIdOfGumbo(childId)])
     expect(teams).deep.equals([
       {
         teamId,
         teamName: 'Badgers',
-        seasonId,
-        seasonName: 'Spring 2026',
-        seasonYear: 2026,
+        divisionId,
+        divisionName: 'Spring 2026',
+        divisionYear: 2026,
         jersey: '12',
         positions: [],
         current: true,
@@ -1357,7 +1357,7 @@ describe('a player, and who may change their name', function () {
   })
 
   // A membership that is not a playing one is not a team they played for. The
-  // filter on their stats is built from this list, and a season nobody batted
+  // filter on their stats is built from this list, and a division nobody batted
   // in is an option that can only ever answer "nothing".
   it('leaves out a team they are only a spectator on', async function () {
     expect(await teamsOf(db, [userIdOfGumbo(strangerId)])).deep.equals([])
@@ -1583,15 +1583,15 @@ describe('a player, and who may change their name', function () {
       await rename(kept.first_name ?? 'Jordan', kept.last_name ?? 'Pacheco')
     }
   })
-  it('shows a season member to the season’s coach in full, and grants no change', async function () {
+  it('shows a division member to the division’s coach in full, and grants no change', async function () {
     // Mike Trout is a member of Spring and plays on no team of it, but on the
     // Legends, in Fall. Joe Girardi coaches Spring and is a plain member of
     // Fall, so the player page is his to see through the Legends.
-    const fall = makeId('season')
+    const fall = makeId('division')
     const trout = mintUser()
     const girardi = mintUser()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: '2026-09-01',
         ends_on: '2026-11-30',
@@ -1601,12 +1601,12 @@ describe('a player, and who may change their name', function () {
       })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: fall, team_id: otherTeamId })
+      .insertInto('division_teams')
+      .values({ division_id: fall, team_id: otherTeamId })
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: fall, team_id: otherTeamId })
+      .insertInto('division_team_parents')
+      .values({ division_id: fall, team_id: otherTeamId })
       .execute()
     await insertFixtureUsers(db, [
       {
@@ -1633,18 +1633,18 @@ describe('a player, and who may change their name', function () {
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values([
         {
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: userIdOfGumbo(trout),
-          season_id: seasonId,
+          division_id: divisionId,
           joined_at: new Date()
         },
         {
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: userIdOfGumbo(girardi),
-          season_id: fall,
+          division_id: fall,
           joined_at: new Date()
         }
       ])
@@ -1654,8 +1654,8 @@ describe('a player, and who may change their name', function () {
       .values({
         id: makeId('scopeRole'),
         user_id: userIdOfGumbo(girardi),
-        scope_type: 'season',
-        scope_id: seasonId,
+        scope_type: 'division',
+        scope_id: divisionId,
         role: 'coach',
         granted_at: new Date()
       })
@@ -1683,10 +1683,13 @@ describe('a player, and who may change their name', function () {
     expect(child.body).property('canEditName', true)
 
     // Spring's people list and the profile opened from it read him in full.
-    const people = await get(`/seasons/${seasonId}/people`, girardi)
+    const people = await get(`/divisions/${divisionId}/people`, girardi)
     expect(people.status).equals(200)
     expect(JSON.stringify(people.body)).include('"shortName":"Mike Trout"')
-    const profile = await get(`/seasons/${seasonId}/people/${troutId}`, girardi)
+    const profile = await get(
+      `/divisions/${divisionId}/people/${troutId}`,
+      girardi
+    )
     expect(profile.status).equals(200)
     expect(profile.body).nested.property('person.fullName').equals('Mike Trout')
   })

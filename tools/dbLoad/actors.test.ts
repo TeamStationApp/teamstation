@@ -897,7 +897,7 @@ describe('the actors', function () {
     })
 
     it('read a team only for somebody on one', function () {
-      const game = { id: 'g', seasonId: 's' }
+      const game = { id: 'g', divisionId: 's' }
       expect(
         readsFor({ teamId: null }, game).map(row => row.route)
       ).not.include('/teams/:id/roster')
