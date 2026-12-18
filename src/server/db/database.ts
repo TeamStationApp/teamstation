@@ -160,8 +160,17 @@ export interface DivisionsTable {
   logo_updated_at: Timestamp | null
   year: number
   term: string | null
+  /**
+   * The dates that apply to the division: its season's, copied by
+   * `157thinSeasons`'s triggers, while `dates_overridden` is false; its own
+   * while true.
+   */
   starts_on: string
   ends_on: string
+  /** Its league's season; null exactly when it has no league (157thinSeasons). */
+  season_id: string | null
+  /** True when its dates are its own rather than its season's. */
+  dates_overridden: Generated<boolean>
   /**
    * The innings a game here runs, which is what an ERA divides by. Set by hand
    * in the database; nothing writes it. Null takes the league's, and six where
@@ -171,6 +180,21 @@ export interface DivisionsTable {
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'division'>
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
+/**
+ * A league's season, which groups its divisions and holds the dates they take
+ * unless one overrides them (157thinSeasons).
+ */
+export interface SeasonsTable {
+  id: string
+  league_id: string
+  name: string
+  starts_on: string
+  ends_on: string
+  timezone: string
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -2091,6 +2115,7 @@ export interface Database extends DraftTables {
   scoreboard_log: ScoreboardLogTable
   division_teams: DivisionTeamsTable
   divisions: DivisionsTable
+  seasons: SeasonsTable
   sponsor_logos: SponsorLogosTable
   sponsor_media: SponsorMediaTable
   sponsor_reels: SponsorReelsTable

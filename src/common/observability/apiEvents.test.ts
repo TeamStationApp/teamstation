@@ -72,6 +72,45 @@ describe('Private API analytics', () => {
     expect(JSON.stringify(rows)).not.matches(/canary|private-name/)
   })
 
+  it('records a season as a season', async () => {
+    const rows: Array<{
+      event: EventName
+      properties: Record<string, Property>
+    }> = []
+    const sink: AnalyticsSink = (event, properties) => {
+      rows.push({ event, properties })
+    }
+    await observeApi(
+      'GET',
+      '/seasons/szn_example',
+      async () => ({}),
+      () => sink
+    )
+    await observeApi(
+      'POST',
+      '/seasons',
+      async () => ({ id: 'szn_example', name: 'private-name' }),
+      () => sink
+    )
+    // A league's list names no season.
+    await observeApi(
+      'GET',
+      '/seasons?league=lea_example',
+      async () => ({}),
+      () => sink
+    )
+    expect(rows).deep.equals([
+      {
+        event: 'group_viewed',
+        properties: { id: 'szn_example', ty: 'season' }
+      },
+      {
+        event: 'group_created',
+        properties: { ty: 'season', id: 'szn_example', ok: true }
+      }
+    ])
+  })
+
   it('preserves failures and results even when observers fail, excluding chat entirely', async () => {
     const events: string[] = []
     const capture = (): AnalyticsSink => event => {
