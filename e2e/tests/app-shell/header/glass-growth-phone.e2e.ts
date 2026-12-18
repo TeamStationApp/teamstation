@@ -12,7 +12,7 @@ import {
   readHierarchy,
   stepOnPhone
 } from '../../../rigs/app/glassGrowth'
-import { prove } from '../../../rigs/app/keyboardDock'
+import { prove, proveLog } from '../../../rigs/app/keyboardDock'
 import {
   openPath,
   openPhone,
@@ -81,12 +81,23 @@ async function stickyOnAndroid(
   const first = pngSize(await png())
   // The hierarchy's units are the screenshot's pixels on Android.
   const density = unitsPerPoint(false, first.width)
+  // A screen just opened may not have drawn its stack yet, as
+  // `phoneFrame` waits on iOS: read again for up to 15 seconds, and keep the
+  // last dump that lacked it.
   const frame = async (): Promise<
     NonNullable<ReturnType<typeof bandFrameOf>>
   > => {
-    const read = bandFrameOf(await readHierarchy(m), 'sticky')
-    if (read == null) throw new Error(`${name}: no sticky section on screen`)
-    return read
+    const end = Date.now() + 15000
+    for (;;) {
+      const root = await readHierarchy(m)
+      const read = bandFrameOf(root, 'sticky')
+      if (read != null) return read
+      if (Date.now() > end) {
+        proveLog(ctx, `${name}-missing.json`, JSON.stringify(root, null, 2))
+        throw new Error(`${name}: no sticky section on screen`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
   }
   // From the top: a page that opens anchored starts pinned, and its rows
   // scroll under the pinned stack until the top comes into view.
