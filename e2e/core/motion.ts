@@ -86,6 +86,8 @@ export interface AnalyzeOptions {
 }
 
 const OPAQUE = 0.95
+/** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
+const HOLD = 3
 const GONE = 0.02
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 type Edge = (typeof EDGES)[number]
@@ -333,41 +335,47 @@ export function analyzeMotion(
       }
     }
 
-    // With Reduce Motion, a move at full strength is a slide where a cross-fade belongs.
+    // With Reduce Motion, a move at full strength is a slide where a cross-fade
+    // belongs. A slide drawn slower than the sampler repeats positions, so up
+    // to HOLD unchanged frames between two moves keep it one run.
     if (opts.reducedMotion === true) {
       for (const edge of ['top', 'left'] as const) {
+        // The run's first frame, then each frame in which the edge moved.
         let run: number[] = []
+        let still = 0
         for (let i = 0; i <= series.length; i++) {
           const b = series[i]
-          if (
-            b !== undefined &&
-            full(b, v) &&
-            (run.length === 0 ||
-              edgeOf(b, edge) !== edgeOf(box(run[run.length - 1]), edge))
-          )
-            run.push(i)
-          else {
-            const moved =
-              run.length >= 3
-                ? Math.abs(
-                    edgeOf(box(run[run.length - 1]), edge) -
-                      edgeOf(box(run[0]), edge)
-                  )
-                : 0
-            if (moved > 40) {
-              flags.push({
-                kind: 'reduced-slide',
-                elements: [name],
-                frames: [run[0], run[run.length - 1]],
-                times: [ts[run[0]], ts[run[run.length - 1]]],
-                edge,
-                px: round(moved),
-                detail: `${name} slid ${round(moved)} px at full opacity over ${run.length} frames with Reduce Motion on`
-              })
-              break
+          const on = b !== undefined && full(b, v)
+          if (on && run.length > 0) {
+            if (edgeOf(b, edge) !== edgeOf(box(i - 1), edge)) {
+              run.push(i)
+              still = 0
+              continue
             }
-            run = b !== undefined && full(b, v) ? [i] : []
+            if (++still <= HOLD) continue
           }
+          const moved =
+            run.length >= 3
+              ? Math.abs(
+                  edgeOf(box(run[run.length - 1]), edge) -
+                    edgeOf(box(run[0]), edge)
+                )
+              : 0
+          if (moved > 40) {
+            const frames = run[run.length - 1] - run[0] + 1
+            flags.push({
+              kind: 'reduced-slide',
+              elements: [name],
+              frames: [run[0], run[run.length - 1]],
+              times: [ts[run[0]], ts[run[run.length - 1]]],
+              edge,
+              px: round(moved),
+              detail: `${name} slid ${round(moved)} px at full opacity over ${frames} frames with Reduce Motion on`
+            })
+            break
+          }
+          run = on ? [i] : []
+          still = 0
         }
       }
     }

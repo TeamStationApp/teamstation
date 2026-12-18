@@ -380,6 +380,26 @@ describe('analyzeMotion', () => {
       expect(flags[0].px).to.equal(300)
     })
 
+    it('flags a slide drawn slower than the sampler, which repeats positions', () => {
+      // A 30 fps slide sampled at 60 fps: each position twice, each step too small to be a snap.
+      const ys = [
+        100, 100, 108, 108, 116, 116, 124, 124, 132, 132, 140, 140, 148, 148
+      ]
+      const flags = analyzeMotion(samples({ sheet: ys.map(y => at(y)) }), {
+        reducedMotion: true
+      })
+      expect(flags.map(f => f.kind)).to.deep.equal(['reduced-slide'])
+      expect(flags[0].px).to.equal(48)
+      expect(flags[0].frames).to.deep.equal([0, 12])
+      // Held longer than a slow frame between two moves: two separate moves.
+      const held = [100, 108, 116, 124, 124, 124, 124, 124, 132, 140, 148, 156]
+      expect(
+        analyzeMotion(samples({ sheet: held.map(y => at(y)) }), {
+          reducedMotion: true
+        })
+      ).to.deep.equal([])
+    })
+
     it('passes a short drift', () => {
       expect(
         analyzeMotion(samples({ a: [at(100), at(105), at(110), at(112)] }), {
