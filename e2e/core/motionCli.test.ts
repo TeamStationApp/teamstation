@@ -9,6 +9,7 @@ import {
   exitCode,
   type JobBrowser,
   type JobPage,
+  launchError,
   launchOptions,
   needsBrowser,
   parseArgs,
@@ -346,10 +347,23 @@ describe('motionCli', () => {
     expect(refusal('linux', {})).to.equal(null)
   })
 
-  it('launches without the sandbox only as root', () => {
-    expect(launchOptions(0).args).to.deep.equal(['--no-sandbox'])
-    expect(launchOptions(501).args).to.deep.equal([])
-    expect(launchOptions(undefined).headless).to.equal(true)
+  it('launches without the sandbox only as root or when asked', () => {
+    expect(launchOptions(0, {}).args).to.deep.equal(['--no-sandbox'])
+    expect(launchOptions(501, {}).args).to.deep.equal([])
+    expect(
+      launchOptions(501, { MOTION_CHECK_NO_SANDBOX: '1' }).args
+    ).to.deep.equal(['--no-sandbox'])
+    expect(
+      launchOptions(501, { MOTION_CHECK_NO_SANDBOX: '0' }).args
+    ).to.deep.equal([])
+    expect(launchOptions(undefined, {}).headless).to.equal(true)
+  })
+
+  it('names the sandbox opt-in in a launch error about the sandbox', () => {
+    expect(launchError('No usable sandbox!')).to.equal(
+      'No usable sandbox! (MOTION_CHECK_NO_SANDBOX=1 runs Chrome without its sandbox)'
+    )
+    expect(launchError('Failed to launch')).to.equal('Failed to launch')
   })
 
   it('installs Chrome only when it is missing and none is named', () => {
