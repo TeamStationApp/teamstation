@@ -34,8 +34,10 @@ export interface MotionFrame {
 export interface MotionTrack {
   /** Its test id, accessible name or own text. */
   label: string
-  /** A text leaf: its own size never changes in a transition. */
+  /** A text leaf (its own text and no child elements, named or not): its own size never changes in a transition. */
   text: boolean
+  /** A named element's own text, when it has any: a change of it replaces the track too. */
+  content?: string
   /** The track this one replaced: the same element, until its text or name changed. */
   swapOf?: string
 }
@@ -126,6 +128,10 @@ function full(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
 
 const round = (n: number): number => Math.round(n * 10) / 10
 
+/** A track as a person reads it: its label, and a named element's own text. */
+const shown = (t: MotionTrack): string =>
+  t.content === undefined ? t.label : `${t.label}: ${t.content}`
+
 /**
  * Each track's box in every frame (undefined where it is not on the page),
  * from full frames or from the sampler's frames of changes.
@@ -201,13 +207,13 @@ export function analyzeMotion(
       const swapped =
         track.swapOf !== undefined && swaps.get(track.swapOf) === i
       if (swapped) {
-        const before = s.tracks[track.swapOf!].label
+        const was = s.tracks[track.swapOf!]
         flags.push({
           kind: 'swap',
-          elements: [before, name],
+          elements: [was.label, name],
           frames: [i - 1, i],
           times: [ts[i - 1], ts[i]],
-          detail: `"${before}" became "${name}" at full opacity in one frame`
+          detail: `"${shown(was)}" became "${shown(track)}" at full opacity in one frame`
         })
       } else if (!seen(a, v) && full(b, v) && !wasOff) {
         flags.push({
@@ -419,15 +425,19 @@ export const SAMPLER = `(() => {
   let next = 0, running = true, lastChange = performance.now()
   // Every track's box in the last frame; the next frame is whole when fresh is set.
   let prev = {}, fresh = true
+  // [label, a text leaf, a named element's own text]: the label keeps a
+  // track's identity, and a change of either text replaces the track.
   const labelOf = el => {
-    const own = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim()
+    const own = Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim().slice(0, 80)
+    const leaf = own !== '' && el.children.length === 0
     const named = el.getAttribute('data-testid') || el.getAttribute('aria-label')
     const role = el.getAttribute('role')
-    if (named) return [named.slice(0, 80), false]
-    if (own) return [own.slice(0, 80), el.children.length === 0]
-    if (role && ROLES.has(role)) return ['[' + role + ']', false]
+    if (named) return [named.slice(0, 80), leaf, own]
+    if (own) return [own, leaf, '']
+    if (role && ROLES.has(role)) return ['[' + role + ']', false, '']
     return null
   }
+  const keyOf = (label, content) => label + '\\n' + (content || '')
   // Each element's label, read again once its text, children or naming attributes change.
   const labels = new WeakMap()
   const forget = records => {
@@ -481,22 +491,23 @@ export const SAMPLER = `(() => {
       const box = [r.left, r.top, r.width, r.height, opacityOf(el), r.width * r.height ? (w * h) / (r.width * r.height) : 0].map(n => Math.round(n * 100) / 100)
       if (id === undefined) { unmatched.push([el, named, box]); continue }
       // Its text or name changed: a new track replaces the old one.
-      if (tracks[id].label !== named[0]) { ids.delete(el); unmatched.push([el, named, box, id]); continue }
+      if (tracks[id].label !== named[0] || (tracks[id].content || '') !== named[2]) { ids.delete(el); unmatched.push([el, named, box, id]); continue }
       seen.add(id)
       boxes[id] = box
     }
     if (unmatched.length) {
-      // The last frame's tracks that are not on the page now, by label: a new
-      // node takes the nearest track of its label (a leaving copy, a re-render).
+      // The last frame's tracks that are not on the page now, by label and
+      // text: a new node takes the nearest such track (a leaving copy, a re-render).
       const leaving = new Map()
       for (const k in prev) {
         if (seen.has(k)) continue
-        const list = leaving.get(tracks[k].label)
+        const key = keyOf(tracks[k].label, tracks[k].content)
+        const list = leaving.get(key)
         if (list) list.push(k)
-        else leaving.set(tracks[k].label, [k])
+        else leaving.set(key, [k])
       }
       for (const [el, named, box, was] of unmatched) {
-        const list = leaving.get(named[0]) || []
+        const list = leaving.get(keyOf(named[0], named[2])) || []
         let id, best = Infinity, at = -1
         for (let i = 0; i < list.length; i++) {
           const p = prev[list[i]]
@@ -506,7 +517,9 @@ export const SAMPLER = `(() => {
         if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
         else {
           id = String(next++)
-          tracks[id] = was === undefined ? { label: named[0], text: named[1] } : { label: named[0], text: named[1], swapOf: was }
+          tracks[id] = { label: named[0], text: named[1] }
+          if (named[2]) tracks[id].content = named[2]
+          if (was !== undefined) tracks[id].swapOf = was
         }
         ids.set(el, id)
         seen.add(id)
@@ -600,6 +613,13 @@ export interface MotionReport {
   strip?: string
   /** Why the strip could not be drawn. */
   stripError?: string
+  /**
+   * Whether the page went still within `maxMs`, before the action (so the
+   * first frame is where things rest) and after it (so the last one is).
+   * When either is false, the flags that measure from those frames
+   * (`backwards`, `distort`) may be wrong.
+   */
+  settled: { before: boolean; after: boolean }
 }
 
 export class MotionError extends Error {
@@ -633,19 +653,21 @@ function freeName(dir: string, label: string): string {
 
 /**
  * Waits until nothing sampled has changed for `quietMs`, counting from
- * `from` at the earliest, or until `maxMs` from `from` has passed.
+ * `from` at the earliest (true), or until `maxMs` from `from` has passed
+ * (false: the page never went still).
  */
 async function settle(
   page: MotionPage,
   quietMs: number,
   maxMs: number,
   from: number
-): Promise<void> {
+): Promise<boolean> {
   while (Date.now() - from < maxMs) {
     await sleep(50)
     const quiet = (await page.evaluate('window.__motion.quietFor()')) as number
-    if (quiet >= quietMs && Date.now() - from >= quietMs) return
+    if (quiet >= quietMs && Date.now() - from >= quietMs) return true
   }
+  return false
 }
 
 /**
@@ -660,7 +682,12 @@ async function record(
   quietMs: number,
   maxMs: number,
   cdp: CdpLike | undefined
-): Promise<{ raw: MotionSamples; at: number; wallAt: number }> {
+): Promise<{
+  raw: MotionSamples
+  at: number
+  wallAt: number
+  settled: MotionReport['settled']
+}> {
   try {
     await cdp?.send('Page.startScreencast', {
       format: 'jpeg',
@@ -671,15 +698,15 @@ async function record(
     await page.evaluate(SAMPLER)
     // What the page load, setup or prepare set moving settles first, so the
     // first sampled frame is where everything rests before the action.
-    await settle(page, quietMs, maxMs, Date.now())
+    const before = await settle(page, quietMs, maxMs, Date.now())
     await page.evaluate('window.__motion.reset()')
     // The action's time on the page's clock and on the wall clock (the screencast's).
     const at = (await page.evaluate('performance.now()')) as number
     const wallAt = Date.now()
     await act()
-    await settle(page, quietMs, maxMs, Date.now())
+    const after = await settle(page, quietMs, maxMs, Date.now())
     const raw = (await page.evaluate('window.__motion.stop()')) as MotionSamples
-    return { raw, at, wallAt }
+    return { raw, at, wallAt, settled: { before, after } }
   } catch (error) {
     await page
       .evaluate('window.__motion && window.__motion.halt()')
@@ -718,7 +745,13 @@ export async function checkMotion(
         .catch(() => undefined)
     })
   }
-  const { raw, at, wallAt } = await record(page, act, quietMs, maxMs, cdp)
+  const { raw, at, wallAt, settled } = await record(
+    page,
+    act,
+    quietMs,
+    maxMs,
+    cdp
+  )
   const samples: MotionSamples = {
     ...raw,
     frames: raw.frames.map(f => ({ ...f, t: f.t - at }))
@@ -738,7 +771,8 @@ export async function checkMotion(
       max: round(gaps[gaps.length - 1] ?? 0)
     },
     flags,
-    report: join(opts.dir, `${name}.json`)
+    report: join(opts.dir, `${name}.json`),
+    settled
   }
   if (flags.length > 0 && shots.length > 0 && page.browser !== undefined) {
     report.strip = join(opts.dir, `${name}-strip.png`)
