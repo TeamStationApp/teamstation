@@ -69,7 +69,8 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
     resizeMode = 'contain',
     opacity = 1,
     buffer,
-    live = false
+    live = false,
+    openAtSec
   } = props
 
   // A counter, not the props object: the handle owns those and mutates them,
@@ -105,10 +106,32 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
     }
   }, [handle, onHandle])
 
+  // Where this source opens, kept with it: a caller clears its resume once
+  // the restore has run, and a changed `startPosition` is a new source to
+  // ExoPlayer, which would load it again. Android only: AVPlayer shows no
+  // first frame ahead of the restore, and its `startPosition` is a seek at
+  // ready-to-play whose position the load can report before it lands.
+  const openFor = useRef<{
+    source: string | null
+    atSec: number | null
+  } | null>(null)
+  if (openFor.current?.source !== source) {
+    openFor.current = {
+      source,
+      atSec:
+        Platform.OS === 'android' && openAtSec != null && openAtSec > 0
+          ? openAtSec
+          : null
+    }
+  }
+  const openSec = openFor.current.atSec
+
   // Everything known about the old recording is wrong the moment the source
-  // changes — its length, its shape, and where the playhead was.
+  // changes — its length, its shape, and where the playhead was, which is
+  // now where it opens.
   useEffect(() => {
     handle.source = source
+    handle.opening = openFor.current?.atSec ?? null
     handle.reset()
   }, [handle, source])
 
@@ -130,12 +153,13 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
         aheadSec,
         startSec,
         behindSec,
-        heapShare
+        heapShare,
+        openAtSec: openSec
       }),
-    [source, liveSource, aheadSec, startSec, behindSec, heapShare]
+    [source, liveSource, aheadSec, startSec, behindSec, heapShare, openSec]
   )
 
-  // A reload asks for exactly this again, settings and all.
+  // A reload asks for exactly this again, settings and all, from the start.
   handle.sourceConfig = source == null || source === '' ? null : videoSource
 
   if (source == null || source === '') {

@@ -172,6 +172,51 @@ export class NativeVideoHandle implements VideoHandle {
   sourceConfig: ReactVideoSource | null = null
 
   /**
+   * The moment, in seconds, the current source was opened at
+   * (`startPosition`), or null for its start. Set by the view with the
+   * source, on Android.
+   *
+   * Until the first write to `currentTime` claims it, the playhead reads it
+   * before the load, a load reported at 0 does not take the playhead back
+   * there, and a first write to where the player already stands is answered
+   * in place rather than sent as a seek that fills the buffer a second time.
+   */
+  opening: number | null = null
+
+  /** The first write since the source opened has been made. */
+  private openingClaimed = false
+
+  /**
+   * Whether the player stands at the opening as far as it has said: true
+   * until its load reports where it is, then whether that report was the
+   * opening. A load at 0 for a source opened at a moment is read as the
+   * moment, but the first write still seeks, in case the player really is
+   * at its start.
+   */
+  private loadedAtOpening = true
+
+  /**
+   * A first write answered in place before the load: the load that comes
+   * next has to confirm it, or it is sent as a seek after all.
+   */
+  private answeredInPlace: number | null = null
+
+  /**
+   * The player ended while the opening was unclaimed, past the file's end,
+   * and that end was not said. A player in that state may not report its end
+   * again when it is sought to it, so a write to the end ends it here.
+   */
+  private endHeld = false
+
+  /**
+   * The player has reported a position past the opening while it was still
+   * unclaimed: it has played on from there, so an end it reaches now is the
+   * file's real end, said as any other, not an open past it held for a
+   * restore that may never write.
+   */
+  private playedOnFromOpening = false
+
+  /**
    * Whether `reload` has to clear the player's source before handing it the
    * same one again. Set by the view on Android.
    *
@@ -247,9 +292,57 @@ export class NativeVideoHandle implements VideoHandle {
 
   set currentTime(seconds: number) {
     const next = Number.isFinite(seconds) ? Math.max(0, seconds) : 0
+    const opening = this.unclaimedOpening()
+    const standing = this.currentTime
+    const endHeld = this.endHeld
+    this.openingClaimed = true
+    this.answeredInPlace = null
+    this.endHeld = false
     this.time = next
     this.timeAt = this.clock()
     if (next < this.length - 0.5) this.over = false
+    // The restore after an open at the moment asks for where the player
+    // already stands: answered as a browser's element answers a seek to
+    // where it is, without a seek that would fill the buffer again. Only
+    // while it still stands there: a player that has played on since, or
+    // whose load put it somewhere else, is sought as any other.
+    if (
+      opening != null &&
+      this.loadedAtOpening &&
+      Math.abs(next - opening) <= SEEK_TOLERANCE &&
+      Math.abs(next - standing) <= SEEK_TOLERANCE
+    ) {
+      if (!this.readiness.loaded) this.answeredInPlace = next
+      this.pendingSeekTo = null
+      this.emit('seeking')
+      this.emit('seeked')
+      return
+    }
+    // Already at the file's end, from an end that was held: ended as a
+    // browser's element would end there, since the player may not say so.
+    // Ended after the writer's own code has run, as the player's end arrives
+    // after a seek: a restore that writes the moment and then plays is left
+    // ended and paused, not playing on a frame that will never move.
+    if (endHeld && Number.isFinite(this.length) && next >= this.length - 0.5) {
+      this.time = this.length
+      this.pendingSeekTo = null
+      this.emit('seeking')
+      this.emit('seeked')
+      const source = this.source
+      queueMicrotask(() => {
+        // Only if nothing since has moved it off that end or opened anew.
+        if (
+          this.source !== source ||
+          this.over ||
+          this.pendingSeekTo != null ||
+          this.time !== this.length
+        ) {
+          return
+        }
+        this.finish()
+      })
+      return
+    }
     this.pendingSeekTo = next
     this.pendingSeekAt = Date.now()
     this.actuallyPlaying = false
@@ -414,12 +507,31 @@ export class NativeVideoHandle implements VideoHandle {
     // frozen on their first frame until somebody scrubbed.
     this.advance('load')
     // A fresh source starts where it says it does, and a seek aimed at the
-    // *previous* one will never be answered now.
+    // *previous* one will never be answered now. One opened at a moment and
+    // reported at 0 has not gone back to the start: the report is early.
     this.pendingSeekTo = null
-    this.time = data.currentTime
+    const opening = this.unclaimedOpening()
+    this.loadedAtOpening =
+      opening != null && Math.abs(data.currentTime - opening) <= SEEK_TOLERANCE
+    this.time =
+      opening != null && data.currentTime < SEEK_TOLERANCE
+        ? opening
+        : data.currentTime
     this.timeAt = this.clock()
     this.emit('loadedmetadata')
     if (lengthChanged) this.emit('durationchange')
+    // A write answered in place before this load, which puts the player
+    // somewhere else: sent now, as it would have been. Kept through the
+    // events above so that a listener's own write, which clears it, wins: a
+    // restore or a `?t=` jump made on the load is where the player goes.
+    const inPlace = this.answeredInPlace
+    this.answeredInPlace = null
+    if (
+      inPlace != null &&
+      Math.abs(data.currentTime - inPlace) > SEEK_TOLERANCE
+    ) {
+      this.currentTime = inPlace
+    }
   }
 
   /** The newest moment the player could seek to, or null while unknown. */
@@ -465,6 +577,9 @@ export class NativeVideoHandle implements VideoHandle {
         this.emit('durationchange')
       }
     }
+    const opening = this.unclaimedOpening()
+    if (opening != null && data.currentTime > opening + SEEK_TOLERANCE)
+      this.playedOnFromOpening = true
     const adopt = shouldAdoptProgress({
       target: this.pendingSeekTo,
       reported: data.currentTime,
@@ -624,6 +739,31 @@ export class NativeVideoHandle implements VideoHandle {
   handleEnd = (): void => {
     this.actuallyPlaying = false
     this.reportedPlaying = false
+    // Opened at a moment the file does not reach (a video row can run past
+    // its file): that is not the viewer's end, so nothing is paused or said,
+    // and the caller's restore seeks as it would have from the start. Not
+    // once the player has played on from the moment: that end is real.
+    if (this.unclaimedOpening() != null && !this.playedOnFromOpening) {
+      this.opening = null
+      this.buffering = false
+      this.playerStoppedAt = null
+      // Never loaded, the player may say nothing more and the restore, which
+      // waits for the load, would never run: it is opened again from the
+      // start instead.
+      if (!this.readiness.loaded) {
+        this.reopenFromStart()
+        return
+      }
+      if (Number.isFinite(this.length)) this.time = this.length
+      this.timeAt = this.clock()
+      this.endHeld = true
+      return
+    }
+    this.finish()
+  }
+
+  /** Played to its end: ended and paused, as a browser's element is. */
+  private finish(): void {
     this.emit('ended')
     this.rebase()
     this.over = true
@@ -696,11 +836,37 @@ export class NativeVideoHandle implements VideoHandle {
     this.failed = false
     this.bufferedEnd = null
     this.advance('reopen')
+    // From the start, as before the source opened at a moment: the recovery
+    // in `attachHls.native.ts` puts the moment back itself.
+    this.opening = null
+    this.handOver()
+  }
+
+  /**
+   * Opens the source again from its start, for an open at a moment past the
+   * file's end that ended before it loaded. Unlike `reload` nothing is said
+   * and the player plays on if it was meant to: the caller is still waiting
+   * for its first load, which now comes as it would have without the moment.
+   */
+  private reopenFromStart(): void {
+    this.opening = null
+    this.time = 0
+    this.timeAt = this.clock()
+    this.advance('reopen')
+    this.handOver()
+  }
+
+  /**
+   * Hands the player its source again, without `startPosition`.
+   *
+   * The whole source, not only its address: on Android the buffer and the
+   * live offset travel with it, and a bare address put ExoPlayer back on its
+   * defaults after every reload.
+   */
+  private handOver(): void {
+    if (this.source == null) return
     if (this.clearBeforeReload) this.player?.setSource(undefined)
-    // The whole source, not only its address: on Android the buffer and the
-    // live offset travel with it, and a bare address put ExoPlayer back on
-    // its defaults after every reload.
-    this.player?.setSource(this.sourceConfig ?? { uri: this.source })
+    this.player?.setSource(fromStart(this.sourceConfig) ?? { uri: this.source })
   }
 
   /** A new source: everything known about the last one is now wrong. */
@@ -709,7 +875,13 @@ export class NativeVideoHandle implements VideoHandle {
     this.actuallyPlaying = false
     this.emit('emptied')
     this.advance('reopen')
-    this.time = 0
+    // Where it opens: the moment it was opened at, until written.
+    this.openingClaimed = false
+    this.loadedAtOpening = true
+    this.answeredInPlace = null
+    this.endHeld = false
+    this.playedOnFromOpening = false
+    this.time = this.opening ?? 0
     this.timeAt = this.clock()
     this.length = Number.POSITIVE_INFINITY
     this.width = 0
@@ -753,6 +925,11 @@ export class NativeVideoHandle implements VideoHandle {
     )
   }
 
+  /** The moment the source opened at, while no write has claimed it. */
+  private unclaimedOpening(): number | null {
+    return this.openingClaimed ? null : this.opening
+  }
+
   /**
    * Moves the readiness on for what the player reported. The carried
    * playhead reads it, so the playhead is fixed first whenever it changes.
@@ -789,4 +966,11 @@ export class NativeVideoHandle implements VideoHandle {
       entry.fn()
     }
   }
+}
+
+/** A source as the view built it, opened from its start. */
+function fromStart(config: ReactVideoSource | null): ReactVideoSource | null {
+  if (config?.startPosition == null) return config
+  const { startPosition: _opened, ...rest } = config
+  return rest
 }

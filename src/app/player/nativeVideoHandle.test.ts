@@ -856,3 +856,348 @@ describe('NativeVideoHandle’s seekable end, from a player gone quiet', functio
     expect(handle.seekableQuiet).equals(false)
   })
 })
+
+describe('NativeVideoHandle opened at a moment', function () {
+  const URI = 'https://media.example.test/a/index.m3u8'
+  const SOURCE = {
+    uri: URI,
+    startPosition: 30_000,
+    bufferConfig: { minBufferMs: 30_000, maxBufferMs: 30_000 }
+  }
+
+  /** A handle opened at `at` seconds on a still clock, with what it says. */
+  function opened(at: number | null): {
+    handle: NativeVideoHandle
+    calls: string[]
+    sources: unknown[]
+    heard: string[]
+  } {
+    const handle = new NativeVideoHandle(
+      () => undefined,
+      () => 1000
+    )
+    const calls: string[] = []
+    const sources: unknown[] = []
+    handle.attach({
+      seek: (to: number) => {
+        calls.push(`seek ${to}`)
+      },
+      resume: () => {
+        calls.push('resume')
+      },
+      setSource: (source?: unknown) => {
+        calls.push(source == null ? 'clear' : 'source')
+        sources.push(source)
+      }
+    } as unknown as VideoRef)
+    const heard: string[] = []
+    for (const type of [
+      'seeking',
+      'seeked',
+      'ended',
+      'pause',
+      'emptied',
+      'loadedmetadata'
+    ] as const) {
+      handle.addEventListener(type, () => heard.push(type))
+    }
+    handle.source = URI
+    handle.sourceConfig = SOURCE
+    handle.opening = at
+    handle.reset()
+    heard.length = 0
+    return { handle, calls, sources, heard }
+  }
+
+  function load(
+    handle: NativeVideoHandle,
+    currentTime: number,
+    duration = 600
+  ): void {
+    handle.handleLoad({
+      currentTime,
+      duration,
+      naturalSize: { width: 1920, height: 1080, orientation: 'landscape' }
+    } as unknown as Parameters<NativeVideoHandle['handleLoad']>[0])
+  }
+
+  it('reads the moment before it loads, and keeps it through a load reported at 0', function () {
+    const { handle } = opened(30)
+    expect(handle.currentTime).equals(30)
+    load(handle, 0)
+    expect(handle.currentTime).equals(30)
+    load(handle, 30.02)
+    expect(handle.currentTime).equals(30.02)
+  })
+
+  it('answers the first write to where it stands in place, with no seek', function () {
+    const { handle, calls, heard } = opened(30)
+    load(handle, 30)
+    heard.length = 0
+    handle.currentTime = 30.03
+    expect(calls).deep.equals([])
+    expect(handle.seeking).equals(false)
+    expect(handle.currentTime).equals(30.03)
+    expect(heard).deep.equals(['seeking', 'seeked'])
+    // Claimed once: the next write near the moment is a seek.
+    handle.currentTime = 30
+    expect(calls).deep.equals(['seek 30'])
+    expect(handle.seeking).equals(true)
+  })
+
+  it('seeks a first write elsewhere as before, and every write after it', function () {
+    const { handle, calls } = opened(30)
+    load(handle, 30)
+    handle.currentTime = 50
+    expect(calls).deep.equals(['seek 50'])
+    handle.currentTime = 30
+    expect(calls).deep.equals(['seek 50', 'seek 30'])
+  })
+
+  it('seeks every frame of a crawl after the first', function () {
+    const { handle, calls } = opened(30)
+    load(handle, 30)
+    for (let frame = 0; frame < 10; frame += 1) {
+      handle.currentTime = 30 - frame / 240
+    }
+    expect(calls.filter(call => call.startsWith('seek'))).length(9)
+  })
+
+  it('reloads from the start, the moment cleared, so the recovery seeks', function () {
+    const { handle, calls, sources } = opened(30)
+    handle.clearBeforeReload = true
+    handle.reload()
+    expect(calls).deep.equals(['clear', 'source'])
+    expect(sources[1]).deep.equals({
+      uri: URI,
+      bufferConfig: SOURCE.bufferConfig
+    })
+    expect(sources[1]).not.have.property('startPosition')
+    expect(handle.opening).equals(null)
+    load(handle, 0)
+    expect(handle.currentTime).equals(0)
+    calls.length = 0
+    handle.currentTime = 30
+    expect(calls).deep.equals(['seek 30'])
+  })
+
+  it('keeps the moment through a remount of the same source', function () {
+    const { handle } = opened(30)
+    handle.currentTime = 50
+    handle.attach(null)
+    expect(handle.opening).equals(30)
+    expect(handle.currentTime).equals(30)
+  })
+
+  it('holds at the file’s end, unpaused and unsaid, when the moment is past it', async function () {
+    const { handle, calls, heard } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    heard.length = 0
+    handle.handleEnd()
+    expect(handle.paused).equals(false)
+    expect(handle.ended).equals(false)
+    expect(heard).deep.equals([])
+    expect(handle.currentTime).equals(100)
+    expect(handle.opening).equals(null)
+    // The restore, clamped to the file, lands on that end, which the player
+    // may not report a second time: ended and paused here, with no seek.
+    handle.currentTime = 100
+    await Promise.resolve()
+    expect(calls).deep.equals([])
+    expect(handle.ended).equals(true)
+    expect(handle.paused).equals(true)
+    expect(heard).deep.equals(['seeking', 'seeked', 'ended', 'pause'])
+    expect(handle.currentTime).equals(100)
+  })
+
+  it('ends a held end after the restore’s play, so it is left ended and paused', async function () {
+    const { handle, heard } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    handle.handleEnd()
+    heard.length = 0
+    // The restore writes the moment and plays on the same tick, as
+    // GameScreen's land and apply do.
+    handle.currentTime = 100
+    await handle.play()
+    await Promise.resolve()
+    expect(handle.ended).equals(true)
+    expect(handle.paused).equals(true)
+    expect(heard[heard.length - 1]).equals('pause')
+  })
+
+  it('does not end a held end that a later write moved off', async function () {
+    const { handle, calls } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    handle.handleEnd()
+    handle.currentTime = 100
+    handle.currentTime = 80
+    await Promise.resolve()
+    expect(calls).deep.equals(['seek 80'])
+    expect(handle.ended).equals(false)
+    expect(handle.paused).equals(false)
+  })
+
+  it('seeks a restore short of a held end, which ends only when the player says', async function () {
+    const { handle, calls, heard } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    handle.handleEnd()
+    heard.length = 0
+    handle.currentTime = 80
+    expect(calls).deep.equals(['seek 80'])
+    expect(handle.ended).equals(false)
+    expect(heard).deep.equals(['seeking'])
+    // Held once: a later write to the end is an ordinary seek.
+    handle.currentTime = 100
+    expect(calls).deep.equals(['seek 80', 'seek 100'])
+    expect(handle.ended).equals(false)
+  })
+
+  it('seeks the restore when the player has played on from the moment', async function () {
+    const { handle, calls, heard } = opened(30)
+    await handle.play()
+    load(handle, 30)
+    handle.handleProgress({
+      currentTime: 31.2,
+      playableDuration: 40,
+      seekableDuration: 600
+    })
+    heard.length = 0
+    handle.currentTime = 30
+    expect(calls).deep.equals(['seek 30'])
+    expect(handle.seeking).equals(true)
+    expect(heard).deep.equals(['seeking'])
+  })
+
+  it('seeks the restore when the load says the player is at its start', function () {
+    const { handle, calls } = opened(30)
+    load(handle, 0)
+    expect(handle.currentTime).equals(30)
+    handle.currentTime = 30
+    expect(calls).deep.equals(['seek 30'])
+  })
+
+  it('sends a write answered before the load once the load puts the player elsewhere', function () {
+    const { handle, calls, heard } = opened(30)
+    handle.currentTime = 30
+    expect(calls).deep.equals([])
+    heard.length = 0
+    load(handle, 0)
+    expect(calls).deep.equals(['seek 30'])
+    expect(handle.currentTime).equals(30)
+    expect(heard).deep.equals(['loadedmetadata', 'seeking'])
+  })
+
+  it('lets a write made on the load win over one answered before it', function () {
+    const { handle, calls } = opened(30)
+    handle.currentTime = 30
+    expect(calls).deep.equals([])
+    handle.addEventListener('loadedmetadata', () => {
+      handle.currentTime = 45
+    })
+    load(handle, 0)
+    expect(calls).deep.equals(['seek 45'])
+    expect(handle.currentTime).equals(45)
+  })
+
+  it('keeps a write answered before the load that the load confirms', function () {
+    const { handle, calls } = opened(30)
+    handle.currentTime = 30
+    load(handle, 30.01)
+    expect(calls).deep.equals([])
+    expect(handle.seeking).equals(false)
+  })
+
+  it('ends as before when it plays on from the moment with no write', async function () {
+    const { handle, calls, heard } = opened(30)
+    await handle.play()
+    load(handle, 30, 40)
+    handle.handleProgress({
+      currentTime: 40,
+      playableDuration: 40,
+      seekableDuration: 40
+    })
+    heard.length = 0
+    handle.handleEnd()
+    expect(calls).deep.equals([])
+    expect(handle.ended).equals(true)
+    expect(handle.paused).equals(true)
+    expect(heard).deep.equals(['ended', 'pause'])
+  })
+
+  it('still holds an end past the file when progress stays short of the moment', async function () {
+    const { handle, heard } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    handle.handleProgress({
+      currentTime: 100,
+      playableDuration: 100,
+      seekableDuration: 100
+    })
+    heard.length = 0
+    handle.handleEnd()
+    expect(handle.ended).equals(false)
+    expect(handle.paused).equals(false)
+    expect(heard).deep.equals([])
+  })
+
+  it('ends as before once the moment is claimed', async function () {
+    const { handle, heard } = opened(120)
+    await handle.play()
+    load(handle, 100, 100)
+    handle.currentTime = 99
+    heard.length = 0
+    handle.handleEnd()
+    expect(handle.ended).equals(true)
+    expect(handle.paused).equals(true)
+    expect(heard).deep.equals(['ended', 'pause'])
+  })
+
+  it('opens again from the start when it ends before any load, and says nothing', async function () {
+    const { handle, calls, sources, heard } = opened(120)
+    handle.clearBeforeReload = true
+    await handle.play()
+    heard.length = 0
+    handle.handleEnd()
+    expect(calls).deep.equals(['clear', 'source'])
+    expect(sources[0]).equals(undefined)
+    expect(sources[1]).deep.equals({
+      uri: URI,
+      bufferConfig: SOURCE.bufferConfig
+    })
+    expect(handle.paused).equals(false)
+    expect(handle.ended).equals(false)
+    expect(heard).deep.equals([])
+    expect(handle.currentTime).equals(0)
+    expect(handle.opening).equals(null)
+    load(handle, 0, 100)
+    expect(handle.currentTime).equals(0)
+    expect(heard).deep.equals(['loadedmetadata'])
+    handle.currentTime = 100
+    expect(calls).deep.equals(['clear', 'source', 'seek 100'])
+  })
+
+  it('leaves a paused player paused when it opens again from the start', function () {
+    const { handle, calls, heard } = opened(120)
+    expect(handle.paused).equals(true)
+    handle.handleEnd()
+    expect(calls).deep.equals(['source'])
+    expect(handle.paused).equals(true)
+    expect(heard).deep.equals([])
+  })
+
+  it('takes a load at 0 for the start, and seeks every write, with no moment', function () {
+    const { handle, calls, heard } = opened(null)
+    load(handle, 0)
+    expect(handle.currentTime).equals(0)
+    handle.currentTime = 0.01
+    expect(calls).deep.equals(['seek 0.01'])
+    heard.length = 0
+    handle.handleEnd()
+    expect(handle.ended).equals(true)
+    expect(heard).deep.equals(['ended'])
+  })
+})

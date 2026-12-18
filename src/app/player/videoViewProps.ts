@@ -81,6 +81,19 @@ export interface VideoViewProps {
    * while it plays keeps the player it has rather than being loaded afresh.
    */
   live?: boolean
+  /**
+   * Where in the recording a new source should open, in seconds: the moment
+   * being watched, for an angle switch or a grid tile.
+   *
+   * Only a phone reads this, and only Android acts on it. ExoPlayer prepares a
+   * source at its start, draws that first frame and fills its buffer there
+   * before the caller's restore can seek, so the viewer saw the recording's
+   * first frame for as long as a second fill took. Told the moment, it opens
+   * there. Read once per source, like `live`: a caller clearing its resume
+   * after the restore does not reload the player. A browser's source is
+   * attached by `attachHls`, which ignores it.
+   */
+  openAtSec?: number | null
 }
 
 /**

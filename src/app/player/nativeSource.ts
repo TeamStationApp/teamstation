@@ -11,6 +11,11 @@ export interface NativeSourceOptions {
   startSec?: number
   behindSec?: number
   heapShare?: number
+  /**
+   * Where to open the source, in seconds; at or below 0, or null, it opens
+   * at its start as the player chooses.
+   */
+  openAtSec?: number | null
 }
 
 /**
@@ -18,7 +23,7 @@ export interface NativeSourceOptions {
  *
  * Android takes its buffer and live settings with the source, so they are
  * built here once per address and setting — and a reload hands back this same
- * object, so ExoPlayer keeps them.
+ * object, less its `startPosition`, so ExoPlayer keeps them.
  */
 export function nativeSource(
   uri: string,
@@ -29,10 +34,17 @@ export function nativeSource(
     aheadSec = AHEAD_SEC,
     startSec,
     behindSec = BEHIND_SEC,
-    heapShare
+    heapShare,
+    openAtSec
   } = options
   return {
     uri,
+    // ExoPlayer prepares the source here, so its first picture and its start
+    // buffer are at the moment rather than at 0. It counts this in the
+    // source's equality, so the view builds it once per address.
+    ...(openAtSec != null && openAtSec > 0
+      ? { startPosition: Math.round(openAtSec * 1000) }
+      : {}),
     bufferConfig: {
       // The same number twice keeps it topping up all the time, the way
       // hls.js does, rather than filling, draining to the lower mark and

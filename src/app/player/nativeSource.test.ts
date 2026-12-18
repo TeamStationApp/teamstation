@@ -42,4 +42,29 @@ describe('the source a phone’s player is given (U30)', function () {
       maxHeapAllocationPercent: 0.15
     })
   })
+
+  it('opens at the moment it is given, in milliseconds, and at its start for none', function () {
+    const plain = nativeSource(URI, { live: false, ...TILE_BUFFER })
+    const opened = nativeSource(URI, {
+      live: false,
+      ...TILE_BUFFER,
+      openAtSec: 12.5
+    })
+    expect(opened.startPosition).equals(12_500)
+    // Rounded to the millisecond ExoPlayer takes.
+    expect(
+      nativeSource(URI, { live: false, openAtSec: 7.0004 }).startPosition
+    ).equals(7000)
+    // The buffer and the live settings beside it are untouched.
+    expect(opened.uri).equals(URI)
+    expect(opened.bufferConfig).deep.equals(plain.bufferConfig)
+    expect(
+      nativeSource(URI, { live: true, openAtSec: 3 }).bufferConfig
+    ).deep.equals(nativeSource(URI, { live: true }).bufferConfig)
+    for (const openAtSec of [0, -4, null, undefined]) {
+      const source = nativeSource(URI, { live: false, openAtSec })
+      expect(source).not.have.property('startPosition')
+      expect(source).deep.equals(nativeSource(URI, { live: false }))
+    }
+  })
 })
