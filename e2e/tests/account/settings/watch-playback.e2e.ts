@@ -1,6 +1,13 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import { defineHarness, type WebSession } from '../../../core/spec'
+import {
+  MEDIA_COUNTERS_SCRIPT,
+  type MediaCounters,
+  untilPlayed
+} from '../../../core/video'
 import { stackMedia } from '../../../rigs/media/stackSpace'
 import {
   control,
@@ -22,9 +29,40 @@ import {
  * The world's Owls–Eagles final gets two cameras' recordings on the stack
  * itself (`stackMedia`'s single-file programme, HEVC), with a play in each,
  * where the legacy run answered the page with a local HLS stream.
+ *
+ * Its playlists pass through the fault server, so the stream faults reach
+ * it: under `frozen-video` the picture stops after the one segment served,
+ * and under `no-audio` the tapped, heard video decodes no sound. Both are
+ * `VideoCheckError`s at the video layer, from `untilPlayed`.
  */
 
 const PLAYING_FOR = 3
+
+/** The stack's recordings' HLS target duration (`remuxToHlsArgs`' 6 s). */
+const TARGET_MS = 6000
+
+/** The page's video's counters, as `MEDIA_COUNTERS_SCRIPT` reads them. */
+async function counters(web: WebSession): Promise<MediaCounters> {
+  const read = (await web.page.evaluate(
+    MEDIA_COUNTERS_SCRIPT
+  )) as MediaCounters | null
+  if (read == null) throw new Error('No video')
+  return read
+}
+
+/**
+ * The stream fault's pieces the page fetched, from its resource timing: the
+ * maps and segments a rewritten playlist sent to `/__e2e/stream/`, none
+ * without a stream fault.
+ */
+async function streamPieces(web: WebSession): Promise<string[]> {
+  return await web.page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .map(entry => entry.name)
+      .filter(name => name.includes('/__e2e/stream/'))
+  )
+}
 
 async function videoState(web: WebSession): Promise<{
   ready: number
@@ -144,7 +182,7 @@ export default defineHarness({
   costUsd: 0.05,
   minutes: 6,
   guards: [],
-  faults: [],
+  faults: ['frozen-video', 'no-audio'],
   manual: false,
   scenarios: {
     'pinned-watch-through-rotation': async ctx => {
@@ -185,11 +223,25 @@ export default defineHarness({
         await waitFor(web, state => state.time > 0.5, 'started')
         await scrollPageDown(web)
         await web.m.waitForAnimationToEnd().catch(() => undefined)
-        const playingAt = (await videoState(web)).time
-        await waitFor(
-          web,
-          state => state.time >= playingAt + PLAYING_FOR,
-          'played on'
+        // Its picture and sound keep moving across two target durations, so
+        // one served segment cannot cover it: frames that stop are `frozen`,
+        // sound that never decodes is "no audio decoded", both caught at the
+        // video layer.
+        const played = await untilPlayed(
+          'the video, scrolled',
+          async () => await counters(web),
+          {
+            seconds: PLAYING_FOR,
+            spanMs: 2 * TARGET_MS,
+            targetMs: TARGET_MS,
+            expectAudio: true,
+            ms: 5 * TARGET_MS
+          }
+        )
+        expect(played.muted, 'the tapped video is heard').equals(false)
+        writeFileSync(
+          ctx.artifact('stream-pieces.json'),
+          JSON.stringify(await streamPieces(web))
         )
         const positions = await web.page.evaluate(() => {
           const tabs = document.querySelector('[aria-label="Game sections"]')
