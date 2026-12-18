@@ -84,6 +84,29 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('passes a move drawn slower than the sampler, and flags jumps held apart', () => {
+    // Drawn at half and a quarter of the sampler's rate: each position repeated.
+    for (const ys of [
+      [100, 100, 120, 120, 140, 140],
+      [100, 100, 100, 100, 120, 120, 120, 120, 140, 140, 140, 140]
+    ])
+      expect(analyzeMotion(samples({ a: ys.map(y => at(y)) }))).to.deep.equal(
+        []
+      )
+    // Held longer than a slow frame between two jumps: each one a snap.
+    const held = [100, 120, 120, 120, 120, 120, 140]
+    expect(
+      analyzeMotion(samples({ a: held.map(y => at(y)) })).map(f => f.frames)
+    ).to.deep.equal([
+      [0, 1],
+      [5, 6]
+    ])
+    // Moving back the other way after a held frame does not excuse a jump.
+    expect(
+      analyzeMotion(samples({ a: [100, 120, 120, 100].map(y => at(y)) })).length
+    ).to.be.greaterThan(0)
+  })
+
   it('groups elements that jumped together into one flag', () => {
     const flags = analyzeMotion(
       samples({

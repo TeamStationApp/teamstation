@@ -349,7 +349,17 @@ export function analyzeMotion(
         }
         const same = (x: number | undefined): boolean =>
           x !== undefined && Math.abs(x) > 0.5 && Math.sign(x) === Math.sign(d)
-        if (same(step(i - 1)) || same(step(i + 1))) continue
+        // The nearest step that moved, before or after this one, past up to
+        // HOLD repeated positions: a move drawn slower than the sampler.
+        const near = (dir: 1 | -1): boolean => {
+          for (let k = i + dir, n = 0; n <= HOLD; k += dir, n++) {
+            const x = step(k)
+            if (x === undefined) return false
+            if (Math.abs(x) > 0.5) return same(x)
+          }
+          return false
+        }
+        if (near(-1) || near(1)) continue
         // With Reduce Motion a move is expected inside a cross-fade, while faded.
         if (opts.reducedMotion === true && (a[4] < OPAQUE || b[4] < OPAQUE))
           continue
