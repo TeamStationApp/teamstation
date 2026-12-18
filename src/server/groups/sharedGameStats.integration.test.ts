@@ -231,6 +231,127 @@ describe('game-bounded historical box-score averages', function () {
       expect(read.get(userIdOfGumbo(switcher.userId))).equals(0)
     })
 
+    it('names the division each line counts in, and the Player screen it opens there agrees with its average', async () => {
+      // A last game of the season, c1 at b1 filed in B: each batter's line
+      // counts in his own team's division, so c1's in C.
+      const lastInB = 'gam_xd_lastinb'
+      await f.h.db
+        .insertInto('games')
+        .values({
+          id: lastInB,
+          home_team_id: world.teams.b1,
+          away_team_id: world.teams.c1,
+          division_id: world.b,
+          start_at: new Date('2027-04-20T17:00:00Z'),
+          status: 'final'
+        })
+        .execute()
+      await f.h.db
+        .insertInto('game_player_stats')
+        .values([
+          {
+            id: `gps_${lastInB}_c`,
+            game_id: lastInB,
+            team_id: world.teams.c1,
+            gumbo_id: cBatter.userId,
+            pa: 2,
+            ab: 2,
+            h: 1
+          },
+          {
+            id: `gps_${lastInB}_b`,
+            game_id: lastInB,
+            team_id: world.teams.b1,
+            gumbo_id: bBatter.userId,
+            pa: 1,
+            ab: 1,
+            h: 1
+          }
+        ] as never)
+        .execute()
+      const response = await f.h.request(
+        'GET',
+        `/games/${lastInB}/box-score`,
+        undefined,
+        105
+      )
+      expect(response.status).equals(200)
+      const box = (await response.json()) as {
+        batting: Array<{
+          userId: string
+          teamId: string
+          divisionAvg: number | null
+          countedDivisionId: string | null
+        }>
+        pitching: Array<{ countedDivisionId: string | null }>
+      }
+      const lineOf = (batter: {
+        userId: number
+      }): (typeof box.batting)[number] => {
+        const found = box.batting.find(
+          line => line.userId === userIdOfGumbo(batter.userId)
+        )
+        expect(found).not.equals(undefined)
+        return found!
+      }
+      const c = lineOf(cBatter)
+      const b = lineOf(bBatter)
+      expect(c.countedDivisionId).equals(world.c)
+      expect(b.countedDivisionId).equals(world.b)
+      // C's lines to the end: 6 hits in 12 at-bats; B's: 3 in 5.
+      expect(c.divisionAvg).equals(6 / 12)
+      expect(b.divisionAvg).equals(3 / 5)
+
+      // The Player screen the box score opens asks for the line's division,
+      // read by the site admin who read the box score.
+      const playerAvg = async (
+        batter: { userId: number },
+        divisionId: string,
+        teamId?: string
+      ): Promise<number | undefined> => {
+        const team = teamId == null ? '' : `&teamId=${teamId}`
+        const read = await f.h.request(
+          'GET',
+          `/players/${userIdOfGumbo(batter.userId)}/stats?divisionId=${divisionId}${team}`,
+          undefined,
+          105
+        )
+        expect(read.status).equals(200)
+        const stats = (await read.json()) as {
+          batting: { ab: number; h: number } | null
+        }
+        return stats.batting == null
+          ? undefined
+          : stats.batting.h / stats.batting.ab
+      }
+      expect(await playerAvg(cBatter, world.c)).equals(c.divisionAvg)
+      expect(await playerAvg(bBatter, world.b)).equals(b.divisionAvg)
+      // The game's own division and the side's team, which the box score
+      // used to open, read only c1's games filed in B: 2 hits in 6, not the
+      // .500 beside it.
+      expect(await playerAvg(cBatter, world.b, world.teams.c1)).equals(2 / 6)
+
+      // c1's Team screen reads its stats in the division its newest game
+      // counts in for it, C, though that game is filed in B. The world's
+      // later game in another season's division goes before it here.
+      await f.h.db
+        .updateTable('games')
+        .set({ start_at: new Date('2027-04-01T17:00:00Z') })
+        .where('id', '=', world.games.cdInD)
+        .execute()
+      const schedule = await f.h.request(
+        'GET',
+        `/teams/${world.teams.c1}/games?paged=1&when=all`,
+        undefined,
+        105
+      )
+      expect(schedule.status).equals(200)
+      const page = (await schedule.json()) as {
+        counts: { newestDivisionId: string | null } | null
+      }
+      expect(page.counts?.newestDivisionId).equals(world.c)
+    })
+
     it('reads one division for a game between two of its teams, and for one against an external team', async () => {
       const inC = await averages(ccInC)
       expect(inC.get(userIdOfGumbo(cBatter.userId))).equals(5 / 10)
