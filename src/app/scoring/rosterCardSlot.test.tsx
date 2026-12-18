@@ -1,11 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
   RosterCardSlot,
   rosterSlotCardStyle,
+  rosterSlotDrag,
   rosterSlotLayout
 } from './RosterCardSlot'
 import { RosterContext } from './RosterDragContext'
@@ -204,5 +205,98 @@ describe('roster card slot', function () {
       (vacated.firstElementChild as HTMLElement).style.position
     ).not.equals('absolute')
     expect(vacated.textContent).equals('SS')
+  })
+
+  it('reads only what it draws of a drag: a move past other rows draws none of them', function () {
+    const moved = (
+      y: number,
+      over: Partial<RosterPreview> = {}
+    ): RosterPreview =>
+      lifted({ y, target: 'draft-team-2', edge: 'after', ...over })
+    // A row the drag is not about sees the same thing at every move.
+    expect(rosterSlotDrag(moved(10), 'other', 'draft-team-5')).deep.equals(
+      rosterSlotDrag(moved(90, { edge: 'before' }), 'other', 'draft-team-5')
+    )
+    expect(rosterSlotDrag(moved(10), 'other', 'draft-team-5')).deep.equals({
+      live: true,
+      collapsed: false,
+      extent: 0
+    })
+    expect(rosterSlotDrag(moved(10), 'held', 'draft-team-0')).includes({
+      collapsed: true,
+      extent: 0
+    })
+    // A lineup target opens a gap, on the side the point is.
+    expect(
+      rosterSlotDrag(
+        lifted({ target: 'lineup-1', edge: 'after' }),
+        'other',
+        'lineup-1'
+      )
+    ).deep.equals({
+      live: true,
+      collapsed: false,
+      extent: card.height + ROSTER_CARD_GAP,
+      edge: 'after'
+    })
+    expect(rosterSlotDrag(null, 'held', 'lineup-1')).deep.equals({
+      live: false,
+      collapsed: false,
+      extent: 0
+    })
+  })
+
+  it('draws a slot again at a lift and a drop, not at every move of the drag', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const commits = { held: 0, other: 0 }
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <Profiler
+            id="held"
+            onRender={() => {
+              commits.held++
+            }}
+          >
+            <RosterCardSlot source="held" target="draft-team-0" player={1}>
+              <span>One</span>
+            </RosterCardSlot>
+          </Profiler>
+          <Profiler
+            id="other"
+            onRender={() => {
+              commits.other++
+            }}
+          >
+            <RosterCardSlot source="other" target="draft-team-1" player={2}>
+              <span>Two</span>
+            </RosterCardSlot>
+          </Profiler>
+        </RosterContext.Provider>
+      )
+    })
+    const publish = async (preview: RosterPreview | null): Promise<void> => {
+      await act(async () => {
+        engine.preview = preview
+        for (const listen of engine.listeners) listen(preview)
+      })
+    }
+    await publish(lifted({ y: 0, target: 'draft-team-1', edge: 'before' }))
+    const lift = { ...commits }
+    for (let y = 1; y <= 20; y++)
+      await publish(
+        lifted({
+          y,
+          target: y % 2 === 0 ? 'draft-team-1' : undefined,
+          edge: y % 3 === 0 ? 'after' : 'before'
+        })
+      )
+    expect(commits).deep.equals(lift)
+    await publish(null)
+    expect(commits.held).greaterThan(lift.held)
+    expect(commits.other).greaterThan(lift.other)
   })
 })
