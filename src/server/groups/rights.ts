@@ -105,6 +105,26 @@ export async function requireGroupAdmin(
 }
 
 /**
+ * A season is its league's to manage: 404 when there is no such season, 403
+ * for anybody who does not administer its league, an administrator of one of
+ * its divisions included. Answers the season's league.
+ */
+export async function requireSeasonAdmin(
+  db: Kysely<Database>,
+  actor: Actor,
+  seasonId: string
+): Promise<string> {
+  const season = await db
+    .selectFrom('seasons')
+    .select('league_id')
+    .where('id', '=', seasonId)
+    .executeTakeFirst()
+  if (season == null) throw notFound()
+  await requireGroupAdmin(db, actor, { kind: 'league', id: season.league_id })
+  return season.league_id
+}
+
+/**
  * Whether somebody may manage this level's people: give and take away every
  * role but Admin, and membership. Its administrators, coaches and assistants,
  * set on the level or carried down from one above it. Who is an

@@ -14,7 +14,9 @@ import {
   seedUmpireTypes
 } from '../../test/umpireTypes'
 import * as access from '../access'
+import { atomic } from '../db/atomic'
 import { umpireRoutes } from '../routes/umpires'
+import { reorderDivisions } from '../seasons/order'
 import { grant, people, requirements } from './admin'
 
 describe('umpire levels, needs and certification', function () {
@@ -566,6 +568,14 @@ describe('umpire levels, needs and certification', function () {
         { divisionIds },
         as
       )
+    const endedPosition = async (): Promise<number | undefined> =>
+      (
+        await f.h.db
+          .selectFrom('division_umpire_priorities')
+          .select('position')
+          .where('division_id', '=', ended)
+          .executeTakeFirst()
+      )?.position
     // An ended division of the league, which holds a priority from before.
     await f.h.db
       .insertInto('divisions')
@@ -584,7 +594,7 @@ describe('umpire levels, needs and certification', function () {
       .values({ division_id: ended, position: 1 })
       .execute()
     try {
-      // None saved: by start date, then name.
+      // None saved: by name.
       expect(await listed()).deep.equals([
         [f.playoffs, null],
         [f.divisionA, null]
@@ -594,22 +604,23 @@ describe('umpire levels, needs and certification', function () {
       const answer = (await saved.json()) as {
         divisions: Array<{ id: string; priority: number | null }>
       }
+      // New slots after the league's last, which the ended division holds.
       expect(answer.divisions.map(s => [s.id, s.priority])).deep.equals([
-        [f.divisionA, 1],
-        [f.playoffs, 2]
+        [f.divisionA, 2],
+        [f.playoffs, 3]
       ])
       expect(await listed()).deep.equals([
-        [f.divisionA, 1],
-        [f.playoffs, 2]
+        [f.divisionA, 2],
+        [f.playoffs, 3]
       ])
-      // The ended division's old position is gone.
+      // The ended division keeps its position.
       expect(
         await f.h.db
           .selectFrom('division_umpire_priorities')
-          .select('division_id')
+          .select(['division_id', 'position'])
           .where('division_id', '=', ended)
           .execute()
-      ).length(0)
+      ).deep.equals([{ division_id: ended, position: 1 }])
       // Someone who does not administer the league cannot.
       expect((await save([f.playoffs, f.divisionA], 102)).status).equals(403)
       for (const divisionIds of [
@@ -628,11 +639,11 @@ describe('umpire levels, needs and certification', function () {
         )
       }
       expect(await listed()).deep.equals([
-        [f.divisionA, 1],
-        [f.playoffs, 2]
+        [f.divisionA, 2],
+        [f.playoffs, 3]
       ])
       // A division of the list that ended since it was read is left out, and
-      // the rest saves.
+      // the rest saves: the two swap the slots they held.
       const stale = await save([f.playoffs, ended, f.divisionA])
       expect(stale.status).equals(200)
       expect(
@@ -641,9 +652,10 @@ describe('umpire levels, needs and certification', function () {
         ).divisions.map(s => s.id)
       ).deep.equals([f.playoffs, f.divisionA])
       expect(await listed()).deep.equals([
-        [f.playoffs, 1],
-        [f.divisionA, 2]
+        [f.playoffs, 2],
+        [f.divisionA, 3]
       ])
+      expect(await endedPosition()).equals(1)
       expect((await save([f.divisionA, f.playoffs])).status).equals(200)
       // A division created after the save has none, and lists last.
       await f.h.db
@@ -659,23 +671,128 @@ describe('umpire levels, needs and certification', function () {
         })
         .execute()
       expect(await listed()).deep.equals([
-        [f.divisionA, 1],
-        [f.playoffs, 2],
+        [f.divisionA, 2],
+        [f.playoffs, 3],
         [later, null]
       ])
-      // A save of part of the list clears the rest.
+      // A save of part of the list keeps the rest.
       expect((await save([later])).status).equals(200)
       expect(await listed()).deep.equals([
-        [later, 1],
-        [f.playoffs, null],
-        [f.divisionA, null]
+        [f.divisionA, 2],
+        [f.playoffs, 3],
+        [later, 4]
       ])
+      expect(await endedPosition()).equals(1)
     } finally {
       await f.h.db.deleteFrom('division_umpire_priorities').execute()
       await f.h.db
         .deleteFrom('divisions')
         .where('id', 'in', [ended, later])
         .execute()
+    }
+  })
+
+  it('lists divisions with no position by name, and keeps an ended season’s order through a save', async () => {
+    const winter = 'sea_admin_priority_winter'
+    const endedSeason = 'szn_admin_priority_ended'
+    const endedOne = 'sea_admin_priority_ended_one'
+    const endedTwo = 'sea_admin_priority_ended_two'
+    const listed = async (): Promise<Array<[string, number | null]>> =>
+      (
+        (await (await request('GET', 'umpire-requirements')).json()) as {
+          divisions: Array<{ id: string; priority: number | null }>
+        }
+      ).divisions.map(s => [s.id, s.priority])
+    const positions = async (): Promise<Array<[string, number]>> =>
+      (
+        await f.h.db
+          .selectFrom('division_umpire_priorities')
+          .select(['division_id', 'position'])
+          .where('division_id', 'in', [endedOne, endedTwo])
+          .orderBy('position')
+          .execute()
+      ).map(row => [row.division_id, row.position])
+    // A current division starting before the other two, and ending with them.
+    await f.h.db
+      .insertInto('divisions')
+      .values({
+        id: winter,
+        league_id: f.leagueA,
+        name: 'Demo Winter',
+        year: 2027,
+        starts_on: '2027-01-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    // An ended season of the league with two divisions.
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: endedSeason,
+        league_id: f.leagueA,
+        name: 'Demo Ended Season',
+        starts_on: '2025-03-01',
+        ends_on: '2025-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    for (const [id, name] of [
+      [endedOne, 'Demo Ended One'],
+      [endedTwo, 'Demo Ended Two']
+    ])
+      await f.h.db
+        .insertInto('divisions')
+        .values({
+          id,
+          league_id: f.leagueA,
+          season_id: endedSeason,
+          name,
+          year: 2025,
+          starts_on: '2025-03-01',
+          ends_on: '2025-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+    try {
+      // None has a position: by name, not by start date.
+      expect(await listed()).deep.equals([
+        [f.playoffs, null],
+        [f.divisionA, null],
+        [winter, null]
+      ])
+      // The ended season is sorted, as its Season screen does.
+      await atomic(f.h.db, async trx => {
+        await reorderDivisions(trx, f.leagueA, [endedTwo, endedOne])
+      })
+      expect(await positions()).deep.equals([
+        [endedTwo, 1],
+        [endedOne, 2]
+      ])
+      const saved = await f.h.request(
+        'PUT',
+        `/leagues/${f.leagueA}/umpire-division-priority`,
+        { divisionIds: [f.divisionA, f.playoffs] },
+        101
+      )
+      expect(saved.status).equals(200)
+      expect(await listed()).deep.equals([
+        [f.divisionA, 3],
+        [f.playoffs, 4],
+        [winter, null]
+      ])
+      // The ended season's positions, and their order, hold.
+      expect(await positions()).deep.equals([
+        [endedTwo, 1],
+        [endedOne, 2]
+      ])
+    } finally {
+      await f.h.db.deleteFrom('division_umpire_priorities').execute()
+      await f.h.db
+        .deleteFrom('divisions')
+        .where('id', 'in', [winter, endedOne, endedTwo])
+        .execute()
+      await f.h.db.deleteFrom('seasons').where('id', '=', endedSeason).execute()
     }
   })
 })
