@@ -6,7 +6,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import { asMyRoles } from '../../common/api'
+import { asHomeLists, asMyRoles } from '../../common/api'
 import { makeId } from '../../common/ids'
 import { ROLES } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
@@ -268,5 +268,26 @@ describe('what the signed-in person may do', function () {
     expect(await rolesOf('nobody')).deep.equals({})
     const response = await fetch(`${base}/me/roles`)
     expect(response.status).equals(401)
+  })
+
+  it('lists a division on Home with its season and the end that applies to it, as the app reads them', async function () {
+    const { season_id: season } = await db!
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', 'sea_me')
+      .executeTakeFirstOrThrow()
+    const response = await fetch(`${base}/me/home`, {
+      headers: { authorization: `Bearer ${token('assistant')}` }
+    })
+    expect(response.status).equals(200)
+    const home = asHomeLists(await response.json())
+    expect(home.divisions).length(1)
+    expect(home.divisions[0]).deep.include({
+      id: 'sea_me',
+      direct: true,
+      source: 'member',
+      season: { id: season, name: 'S' },
+      endsOn: '2026-05-31'
+    })
   })
 })

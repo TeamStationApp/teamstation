@@ -195,11 +195,12 @@
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
 - changed: On Create Player, the line that says why a player was not made opens into place and closes again, moving the buttons with it; with Reduce Motion on it only fades
-- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
-- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
+- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
+- added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
 - fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored

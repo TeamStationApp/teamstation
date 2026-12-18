@@ -55,6 +55,40 @@ describe('a league page lists its divisions, its teams and where they play', fun
       detail.teamDivisions.some(row => row.teamId === 'tem_kept_demo')
     ).equals(false)
   })
+  it("carries each of its divisions' seasons, for the chips that name them", async () => {
+    const { season_id: season } = await f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', f.divisionA)
+      .executeTakeFirstOrThrow()
+    await f.h.db
+      .updateTable('seasons')
+      .set({ name: 'Spring 2027' })
+      .where('id', '=', season!)
+      .execute()
+    // Demo Playoffs joins Demo Regular's season.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', f.playoffs)
+      .execute()
+    const detail = asGroupDetail(
+      await (
+        await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+      ).json()
+    )
+    expect(detail.group).deep.include({ season: null, datesOverridden: false })
+    const divisions = detail.children
+      .filter(child => child.kind === 'division')
+      .map(child => [child.id, child.season, child.datesOverridden])
+    // In the league's order: their dates, then their names.
+    expect(divisions).deep.equals([
+      [f.playoffs, { id: season, name: 'Spring 2027' }, false],
+      [f.divisionA, { id: season, name: 'Spring 2027' }, false]
+    ])
+    for (const team of detail.children.filter(child => child.kind === 'team'))
+      expect(team).deep.include({ season: null, datesOverridden: false })
+  })
   it('leaves division and team detail without league-only lists', async () => {
     for (const path of [`/divisions/${f.divisionA}`, `/teams/${f.teamA}`]) {
       const detail = asGroupDetail(
