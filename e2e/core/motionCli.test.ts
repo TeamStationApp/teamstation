@@ -25,6 +25,7 @@ type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
 /**
  * A browser whose pages answer each `stop()` with the next of `stops` (the
  * last one repeats): by default `a` snaps (`moves`), or eases a few pixels.
+ * Its contexts are numbered in the log as they are created.
  */
 function fakeBrowser(
   moves: boolean,
@@ -38,28 +39,36 @@ function fakeBrowser(
 ): { browser: JobBrowser; log: string[] } {
   const log: string[] = []
   let stopped = 0
-  const browser: JobBrowser = {
-    newPage: async () => {
-      const page = {
-        goto: async (url: string) => log.push(`goto ${url}`),
-        setViewport: async (v: object) =>
-          log.push(`viewport ${JSON.stringify(v)}`),
-        emulateMediaFeatures: async (f: Array<{ value: string }>) =>
-          log.push(`media ${f[0].value}`),
-        close: async () => log.push('close'),
-        evaluate: async (script: string) => {
-          if (script === 'performance.now()') return 0
-          if (script === 'window.__motion.quietFor()') return 1000
-          if (script === 'window.__motion.stop()')
-            return {
-              frames: stops[Math.min(stopped++, stops.length - 1)],
-              tracks: { a: { label: 'a', text: false } },
-              viewport
-            }
-          return undefined
-        }
+  let contexts = 0
+  const newPage = async (context: number): Promise<JobPage> => {
+    const page = {
+      goto: async (url: string) => log.push(`goto ${url} in ${context}`),
+      setViewport: async (v: object) =>
+        log.push(`viewport ${JSON.stringify(v)}`),
+      emulateMediaFeatures: async (f: Array<{ value: string }>) =>
+        log.push(`media ${f[0].value}`),
+      close: async () => log.push('close page'),
+      evaluate: async (script: string) => {
+        if (script === 'performance.now()') return 0
+        if (script === 'window.__motion.quietFor()') return 1000
+        if (script === 'window.__motion.stop()')
+          return {
+            frames: stops[Math.min(stopped++, stops.length - 1)],
+            tracks: { a: { label: 'a', text: false } },
+            viewport
+          }
+        return undefined
       }
-      return page as unknown as JobPage
+    }
+    return page as unknown as JobPage
+  }
+  const browser: JobBrowser = {
+    createBrowserContext: async () => {
+      const context = ++contexts
+      return {
+        newPage: async () => await newPage(context),
+        close: async () => log.push(`close ${context}`)
+      }
     },
     close: async () => undefined
   }
@@ -106,6 +115,13 @@ describe('motionCli', () => {
       'media reduce'
     ])
     expect(log).to.include(`viewport ${JSON.stringify(viewport)}`)
+    // Each mode in a fresh browser context, closed after its steps.
+    expect(log.filter(l => /^(goto|close)/.test(l))).to.deep.equal([
+      'goto http://localhost/x in 1',
+      'close 1',
+      'goto http://localhost/x in 2',
+      'close 2'
+    ])
     expect(lines[0]).to.match(
       /^FLAG motion {2}remove: snap: a's top jumped 400 px/
     )
@@ -298,7 +314,11 @@ describe('motionCli', () => {
       results.map(r => `${r.mode} ${r.label} ${r.error ?? 'ran'}`)
     ).to.deep.equal([`motion ${SETUP} sign-in failed`, 'reduced ok ran'])
     expect(lines[0]).to.equal(`ERR  motion  ${SETUP}: sign-in failed`)
-    expect(log.filter(l => l === 'close')).to.have.length(2)
+    // The failed mode's context is closed at once, the other's after its steps.
+    expect(log.filter(l => l.startsWith('close'))).to.deep.equal([
+      'close 1',
+      'close 2'
+    ])
     expect(exitCode(results)).to.equal(2)
   })
 
