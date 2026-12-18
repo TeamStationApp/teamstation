@@ -12,7 +12,9 @@ import {
   parseArgs,
   refusal,
   runJob,
-  SETUP
+  SETUP,
+  summaryOf,
+  unsettled
 } from './motionCli'
 
 const viewport = { width: 402, height: 874 }
@@ -104,6 +106,44 @@ describe('motionCli', () => {
       /^FLAG motion {2}remove: snap: a's top jumped 400 px/
     )
     expect(exitCode(results)).to.equal(1)
+  })
+
+  it('says in its line and its summary when the page never went still', async () => {
+    const { browser } = fakeBrowser(false)
+    const lines: string[] = []
+    const out = mkdtempSync(join(tmpdir(), 'motion-job-'))
+    // No time to settle: both waits give up at once.
+    const results = await runJob(
+      {
+        url: 'u',
+        maxMs: 0,
+        steps: [{ label: 'spin', act: async () => undefined }]
+      },
+      browser,
+      out,
+      ['motion'],
+      line => lines.push(line)
+    )
+    expect(lines[0]).to.equal(
+      'ok   motion  spin: 3 frames, clean (never settled before or after the action: its first or last frame may be mid-motion)'
+    )
+    expect(summaryOf(results)).to.deep.equal([
+      {
+        mode: 'motion',
+        label: 'spin',
+        error: undefined,
+        flags: 0,
+        settled: { before: false, after: false },
+        report: join(out, 'motion', 'spin-motion.json'),
+        strip: undefined
+      }
+    ])
+    const report = results[0].report!
+    const said = (before: boolean, after: boolean): string =>
+      unsettled({ ...report, settled: { before, after } })
+    expect(said(true, true)).to.equal('')
+    expect(said(false, true)).to.match(/never settled before the action:/)
+    expect(said(true, false)).to.match(/never settled after the action:/)
   })
 
   it('passes a clean job and reports a step that throws', async () => {

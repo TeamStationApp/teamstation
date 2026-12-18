@@ -554,6 +554,31 @@ describe('checkMotion', () => {
     const written = JSON.parse(text)
     expect(written.samples.frames[0].t).to.equal(-10)
     expect(page.calls[0]).to.equal('SAMPLER')
+    expect(report.settled).to.deep.equal({ before: true, after: true })
+  })
+
+  it('says when the page never went still, before the action or after it', async () => {
+    // Never quiet for 100 ms: each wait gives up at maxMs.
+    const never = fakePage(snapFrames(), { quiet: Array(100).fill(10) })
+    const report = await checkMotion(never, 'spin', async () => undefined, {
+      dir: dir(),
+      quietMs: 100,
+      maxMs: 120
+    })
+    expect(report.settled).to.deep.equal({ before: false, after: false })
+    expect(
+      JSON.parse(readFileSync(report.report, 'utf8')).settled
+    ).to.deep.equal({ before: false, after: false })
+    // Still before the action (by its second or third read), moving on after it.
+    const after = fakePage(snapFrames(), {
+      quiet: [1000, 1000, 1000, ...Array(100).fill(10)]
+    })
+    const late = await checkMotion(after, 'load', async () => undefined, {
+      dir: dir(),
+      quietMs: 100,
+      maxMs: 400
+    })
+    expect(late.settled).to.deep.equal({ before: true, after: false })
   })
 
   it('waits for the page to be still before the action, then samples from there', async () => {
@@ -763,6 +788,46 @@ describe('SAMPLER', () => {
     expect(
       analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join(' → ')}`)
     ).to.deep.equal(['swap: Saved → Failed', 'pop-in: Network down'])
+  })
+
+  it('flags the text of a test id changing in one frame, keeping its name', () => {
+    const { window, install } = samplerDom(
+      '<span id="status" data-testid="status" data-rect="10,100,100,20">Saved</span>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('status')!.textContent = 'Failed'
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.values(s.tracks)).to.deep.equal([
+      { label: 'status', text: true, content: 'Saved' },
+      { label: 'status', text: true, content: 'Failed', swapOf: '0' }
+    ])
+    const flags = analyzeMotion(s)
+    expect(flags.map(f => f.kind)).to.deep.equal(['swap'])
+    expect(flags[0].elements).to.deep.equal(['status', 'status'])
+    expect(flags[0].detail).to.equal(
+      '"status: Saved" became "status: Failed" at full opacity in one frame'
+    )
+  })
+
+  it('flags a text under a test id drawn squashed', () => {
+    const { window, install } = samplerDom(
+      '<span id="status" data-testid="status" data-rect="10,100,100,20">Saved</span>'
+    )
+    const motion = install()
+    const status = window.document.getElementById('status')!
+    motion.sample()
+    // Squashed by a scale and back, in steps too small to be snaps.
+    for (const h of [16, 11, 16, 20]) {
+      status.setAttribute('data-rect', `10,100,100,${h}`)
+      motion.sample()
+    }
+    const flags = analyzeMotion(motion.stop())
+    expect(flags.map(f => `${f.kind} ${f.edge}`)).to.deep.equal([
+      'distort height'
+    ])
+    expect(flags[0].elements).to.deep.equal(['status'])
   })
 
   it('keeps the track of a node re-rendered with the same label', () => {
