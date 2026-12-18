@@ -45,7 +45,7 @@ import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 const golden = { mask: OFFLINE_MASK }
 
-/** The initials tiles the online screens draw: the scorer, Bruce Bochy, and the world's teams, league and season. */
+/** The initials tiles the online screens draw: the scorer, Bruce Bochy, and the world's teams, league and division. */
 const INITIALS = ['BB', 'OO', 'OF', 'OH', 'OD']
 
 /** The texts of an online screen that follow the run's clock: times, days, months. */
@@ -59,7 +59,7 @@ const CLOCK_TEXTS = [
 /**
  * An online screen's golden, read off the phone just before the checkpoint:
  * a mask for each drawn text the run's clock or world makes (none asked for
- * that is not drawn, which a real phone fails as not found), the season's
+ * that is not drawn, which a real phone fails as not found), the division's
  * row, whose dates (a month back to three ahead of the run) a phone reads
  * only inside the row's own label, and the phone's own status bar, which no
  * selector reaches.
@@ -71,9 +71,9 @@ async function onlineGolden(
   return {
     ...(await seedGolden(phone.m, {
       nonce: world.manifest.nonce,
-      // The season's row reads its run-relative dates under this one label;
+      // The division's row reads its run-relative dates under this one label;
       // the initials tiles take their tint from the world's ids.
-      texts: [`Open ${NAMES.season}`, ...INITIALS],
+      texts: [`Open ${NAMES.division}`, ...INITIALS],
       // The past game's poster is the frame the player stopped on.
       ids: ['emblem', 'gameVideoZones'],
       patterns: CLOCK_TEXTS
@@ -83,8 +83,8 @@ async function onlineGolden(
 }
 const ROW = { text: `.*${GAME_ROW.source}.*` }
 
-/** The season's own Home row: a team row's subtitle starts with its name too. */
-const SEASON_ROW = new RegExp(`^${NAMES.season}($|, )`)
+/** The division's own Home row: a team row's subtitle starts with its name too. */
+const DIVISION_ROW = new RegExp(`^${NAMES.division}($|, )`)
 
 /** Step 2 of the legacy story: every screen the offline relaunch paints. */
 async function warm(phone: OfflinePhone, world: OfflineWorld): Promise<void> {
@@ -99,12 +99,16 @@ async function warm(phone: OfflinePhone, world: OfflineWorld): Promise<void> {
     `teams/${world.openedTeam}`,
     'Schedule'
   )
-  await phone.openFromHome(SEASON_ROW, `seasons/${world.season}`, 'Schedule')
+  await phone.openFromHome(
+    DIVISION_ROW,
+    `divisions/${world.division}`,
+    'Schedule'
+  )
   await phone.openFromHome(
     new RegExp(`^${NAMES.league}$`),
     `leagues/${world.league}`
   )
-  await phone.waitFor(new RegExp(`^Open ${NAMES.season}$`), 20000)
+  await phone.waitFor(new RegExp(`^Open ${NAMES.division}$`), 20000)
   await scoringOnline(phone)
   await searchCandidate(phone)
   await cancelRosters(phone)
@@ -183,8 +187,8 @@ export default offlineSpec({
         'Schedule'
       )
       await phone.openFromHome(
-        SEASON_ROW,
-        `seasons/${world.season}`,
+        DIVISION_ROW,
+        `divisions/${world.division}`,
         'Schedule'
       )
       await phone.openFromHome(
@@ -248,11 +252,11 @@ export default offlineSpec({
         new RegExp(`^${NAMES.league}$`),
         `leagues/${world.league}`
       )
-      await phone.waitFor(new RegExp(`^Open ${NAMES.season}$`), 20000)
+      await phone.waitFor(new RegExp(`^Open ${NAMES.division}$`), 20000)
       await ctx.checkpoint(
         'league-online',
         {
-          expect: [{ text: `Open ${NAMES.season}` }],
+          expect: [{ text: `Open ${NAMES.division}` }],
           golden: await onlineGolden(phone, world)
         },
         phone.m
@@ -343,7 +347,7 @@ export default offlineSpec({
           phone.m
         )
 
-        // The opened team, the unopened team, the season, the league
+        // The opened team, the unopened team, the division, the league
         await phone.openFromHome(
           new RegExp(`^${NAMES.opened}`),
           `teams/${world.openedTeam}`,
@@ -389,13 +393,13 @@ export default offlineSpec({
           phone.m
         )
         await phone.openFromHome(
-          SEASON_ROW,
-          `seasons/${world.season}`,
+          DIVISION_ROW,
+          `divisions/${world.division}`,
           'Schedule'
         )
-        await phone.waitFor(new RegExp(`^${NAMES.season}$`), SLOW)
+        await phone.waitFor(new RegExp(`^${NAMES.division}$`), SLOW)
         await pauseMs(3000)
-        const seasonRows = (await phone.nodes()).filter(
+        const divisionRows = (await phone.nodes()).filter(
           n =>
             /Offline Owls @ Offline Falcons|Offline Falcons/.test(label(n)) &&
             (n.type ?? '').includes('Button') &&
@@ -403,13 +407,13 @@ export default offlineSpec({
             (n.bounds?.y ?? 0) > phone.screen.height * 0.4
         ).length
         await ctx.checkpoint(
-          'season-offline',
+          'division-offline',
           {
-            expect: [{ text: NAMES.season }],
+            expect: [{ text: NAMES.division }],
             readBack: async () => {
               expect(
-                seasonRows,
-                'the season’s schedule rows'
+                divisionRows,
+                'the division’s schedule rows'
               ).greaterThanOrEqual(1)
             },
             golden
@@ -424,7 +428,10 @@ export default offlineSpec({
         await ctx.checkpoint(
           'league-offline',
           {
-            expect: [{ text: NAMES.league }, { text: `Open ${NAMES.season}` }],
+            expect: [
+              { text: NAMES.league },
+              { text: `Open ${NAMES.division}` }
+            ],
             golden
           },
           phone.m

@@ -10,7 +10,7 @@ import type { Reader } from '../users/readerNames'
 
 /**
  * Stats split by anything a plate appearance records, worked out in one SQL
- * query over `plate_appearances`: by player, team, opponent, season or game,
+ * query over `plate_appearances`: by player, team, opponent, division or game,
  * home or away, the outs and the runners each began with, and how its first
  * pitch went, from the batter's side or the pitcher's.
  *
@@ -26,7 +26,7 @@ export type SplitGroup =
   | 'player'
   | 'team'
   | 'opponent'
-  | 'season'
+  | 'division'
   | 'game'
   | 'side'
   | 'outs'
@@ -41,7 +41,7 @@ export interface SplitFilter {
   /** The batting side's team, or the pitching side's when pitching. */
   teamId?: string
   opponentId?: string
-  seasonId?: string
+  divisionId?: string
   /** Games starting at or after this time, and before `to`. */
   from?: Date
   to?: Date
@@ -60,8 +60,8 @@ export interface SplitKey {
   teamName?: string | null
   opponentId?: string | null
   opponentName?: string | null
-  seasonId?: string | null
-  seasonName?: string | null
+  divisionId?: string | null
+  divisionName?: string | null
   gameId?: string | null
   side?: 'home' | 'away' | null
   outs?: number | null
@@ -331,9 +331,9 @@ export async function statSplits(
     q = q.select(opponent.as('opponentId'))
     grouped.push(opponent)
   }
-  if (groups.has('season')) {
-    q = q.select('games.season_id as seasonId')
-    grouped.push(sql`games.season_id`)
+  if (groups.has('division')) {
+    q = q.select('games.division_id as divisionId')
+    grouped.push(sql`games.division_id`)
   }
   if (groups.has('game')) {
     q = q.select('plate_appearances.game_id as gameId')
@@ -393,8 +393,8 @@ export async function statSplits(
     q = q.where(sql<SqlBool>`${team} = ${filter.teamId}`)
   if (filter.opponentId != null)
     q = q.where(sql<SqlBool>`${opponent} = ${filter.opponentId}`)
-  if (filter.seasonId != null)
-    q = q.where('games.season_id', '=', filter.seasonId)
+  if (filter.divisionId != null)
+    q = q.where('games.division_id', '=', filter.divisionId)
   if (filter.from != null) q = q.where('games.start_at', '>=', filter.from)
   if (filter.to != null) q = q.where('games.start_at', '<', filter.to)
   if (filter.side === 'home')
@@ -464,7 +464,7 @@ export async function statSplits(
         row.userId,
         row.teamId,
         row.opponentId,
-        row.seasonId,
+        row.divisionId,
         row.gameId,
         row.side,
         row.outs,
@@ -538,7 +538,7 @@ const isCount = (name: string): boolean =>
 
 /**
  * Each line's names: the player's, as the reader may read it, and the teams'
- * and season's.
+ * and division's.
  */
 async function named(
   db: Kysely<Database>,
@@ -590,21 +590,21 @@ async function named(
             .execute()
         ).map(team => [team.id, team.name])
   )
-  const seasonIds = [
+  const divisionIds = [
     ...new Set(
-      rows.flatMap(row => (row.seasonId == null ? [] : [row.seasonId]))
+      rows.flatMap(row => (row.divisionId == null ? [] : [row.divisionId]))
     )
   ]
-  const seasons = new Map(
-    seasonIds.length === 0
+  const divisions = new Map(
+    divisionIds.length === 0
       ? []
       : (
           await db
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select(['id', 'name'])
-            .where('id', 'in', seasonIds)
+            .where('id', 'in', divisionIds)
             .execute()
-        ).map(season => [season.id, season.name])
+        ).map(division => [division.id, division.name])
   )
   return rows.map(row => ({
     ...row,
@@ -624,11 +624,13 @@ async function named(
           opponentName:
             row.opponentId == null ? null : (teams.get(row.opponentId) ?? null)
         }),
-    ...(row.seasonId === undefined
+    ...(row.divisionId === undefined
       ? {}
       : {
-          seasonName:
-            row.seasonId == null ? null : (seasons.get(row.seasonId) ?? null)
+          divisionName:
+            row.divisionId == null
+              ? null
+              : (divisions.get(row.divisionId) ?? null)
         })
   }))
 }

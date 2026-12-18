@@ -26,14 +26,14 @@ describe('management parents independent of competition and games', function () 
       {
         operation: 'attach',
         child: { kind: 'team', id: f.teamA },
-        parent: { kind: 'season', id: f.playoffs }
+        parent: { kind: 'division', id: f.playoffs }
       }
     ])
     const preview = await previewParents(f.h.db, actions)
     await applyParents(f.h.db, [actor(101)], preview)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', f.teamA)
         .execute()
@@ -44,7 +44,7 @@ describe('management parents independent of competition and games', function () 
         {
           operation: 'attach',
           child: { kind: 'team', id: f.teamA },
-          parent: { kind: 'season', id: f.seasonB }
+          parent: { kind: 'division', id: f.divisionB }
         }
       ])
     ).then(
@@ -58,13 +58,13 @@ describe('management parents independent of competition and games', function () 
         {
           operation: 'attach',
           child: { kind: 'team', id: f.standaloneTeam },
-          parent: { kind: 'season', id: f.standaloneSeason }
+          parent: { kind: 'division', id: f.standaloneDivision }
         }
       ])
     )
     await applyParents(f.h.db, [actor(103)], first)
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2027-03-01`,
         ends_on: `2027-05-31`,
@@ -81,7 +81,7 @@ describe('management parents independent of competition and games', function () 
           {
             operation: 'attach',
             child: { kind: 'team', id: f.standaloneTeam },
-            parent: { kind: 'season', id: 'anotherStandalone' }
+            parent: { kind: 'division', id: 'anotherStandalone' }
           }
         ])
       ).then(
@@ -102,8 +102,8 @@ describe('management parents independent of competition and games', function () 
   })
   it('allows either endpoint admin to break only the permission edges', async () => {
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamA, season_id: f.seasonB })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamA, division_id: f.divisionB })
       .execute()
     await f.h.db
       .insertInto('games')
@@ -111,12 +111,12 @@ describe('management parents independent of competition and games', function () 
         id: 'fixture-history',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date()
       })
       .execute()
     const beforeMembership = await f.h.db
-      .selectFrom('season_teams')
+      .selectFrom('division_teams')
       .selectAll()
       .where('team_id', '=', f.teamA)
       .execute()
@@ -136,7 +136,7 @@ describe('management parents independent of competition and games', function () 
       ])
     )
     expect(
-      preview.effects.filter(effect => effect.parent.kind === 'season')
+      preview.effects.filter(effect => effect.parent.kind === 'division')
     ).length(2)
     // The changes lead, one line per effect, ahead of what is preserved.
     const changes = preview.explanation.slice(0, preview.effects.length)
@@ -158,14 +158,14 @@ describe('management parents independent of competition and games', function () 
     await applyParents(f.h.db, [actor(101)], preview)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', f.teamA)
         .execute()
     ).length(0)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', f.teamA)
         .execute()
@@ -180,9 +180,9 @@ describe('management parents independent of competition and games', function () 
   })
   it('never widens private scopes through competition, even with spectator settings', async () => {
     await f.h.db
-      .updateTable('seasons')
-      .set({ spectator_access: 'season' })
-      .where('id', '=', f.seasonB)
+      .updateTable('divisions')
+      .set({ spectator_access: 'division' })
+      .where('id', '=', f.divisionB)
       .execute()
     await f.h.db
       .updateTable('leagues')
@@ -191,7 +191,7 @@ describe('management parents independent of competition and games', function () 
       .execute()
     const scopes = await visibleScopes(f.h.db, userIdOfGumbo(101), false)
     expect(scopes.teamIds.has(f.teamB)).equals(false)
-    expect(scopes.seasonIds.has(f.seasonB)).equals(false)
+    expect(scopes.divisionIds.has(f.divisionB)).equals(false)
     const rights = await roleScopes(f.h.db, userIdOfGumbo(101), false)
     expect(rights.admin.teamIds.has(f.teamB)).equals(false)
     expect(rights.admin.teamIds.has(f.teamA)).equals(true) // direct creator grant survives unlink.
@@ -212,30 +212,30 @@ describe('management parents independent of competition and games', function () 
         (error: unknown) => error
       )
     ).property('code', 'conflict')
-    const detachSeason = await previewParents(
+    const detachDivision = await previewParents(
       f.h.db,
       asParentActions([
         {
           operation: 'detach',
-          child: { kind: 'season', id: f.seasonA },
+          child: { kind: 'division', id: f.divisionA },
           parent: { kind: 'league', id: f.leagueA }
         }
       ])
     )
-    await applyParents(f.h.db, [actor(101)], detachSeason)
+    await applyParents(f.h.db, [actor(101)], detachDivision)
     expect(
       (
         await f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('league_id')
-          .where('id', '=', f.seasonA)
+          .where('id', '=', f.divisionA)
           .executeTakeFirstOrThrow()
       ).league_id
     ).equals(null)
   })
-  it('applies removals before additions for team and season moves in both identity sort directions', async () => {
+  it('applies removals before additions for team and division moves in both identity sort directions', async () => {
     const memberships = await f.h.db
-      .selectFrom('season_teams')
+      .selectFrom('division_teams')
       .selectAll()
       .execute()
     const games = await f.h.db.selectFrom('games').selectAll().execute()
@@ -247,7 +247,7 @@ describe('management parents independent of competition and games', function () 
         asParentActions([
           {
             operation: 'attach',
-            child: { kind: 'season', id: f.seasonA },
+            child: { kind: 'division', id: f.divisionA },
             parent: { kind: 'league', id: f.leagueA }
           }
         ])
@@ -259,7 +259,7 @@ describe('management parents independent of competition and games', function () 
     ]) {
       const children = [
         { kind: 'team' as const, id: f.teamA },
-        { kind: 'season' as const, id: f.seasonA }
+        { kind: 'division' as const, id: f.divisionA }
       ]
       const preview = await previewParents(
         f.h.db,
@@ -281,7 +281,7 @@ describe('management parents independent of competition and games', function () 
         expect(
           (
             await f.h.db
-              .selectFrom(child.kind === 'team' ? 'teams' : 'seasons')
+              .selectFrom(child.kind === 'team' ? 'teams' : 'divisions')
               .select('league_id')
               .where('id', '=', child.id)
               .executeTakeFirstOrThrow()
@@ -289,25 +289,25 @@ describe('management parents independent of competition and games', function () 
         ).equals(to)
     }
     expect(
-      await f.h.db.selectFrom('season_teams').selectAll().execute()
+      await f.h.db.selectFrom('division_teams').selectAll().execute()
     ).deep.equals(memberships)
     expect(await f.h.db.selectFrom('games').selectAll().execute()).deep.equals(
       games
     )
   })
-  it('drops a moved season’s place in its old league’s season order', async () => {
+  it('drops a moved division’s place in its old league’s division order', async () => {
     await f.h.db
-      .insertInto('season_umpire_priorities')
+      .insertInto('division_umpire_priorities')
       .values([
-        { season_id: f.seasonA, position: 1 },
-        { season_id: f.playoffs, position: 2 },
-        { season_id: f.seasonB, position: 1 }
+        { division_id: f.divisionA, position: 1 },
+        { division_id: f.playoffs, position: 2 },
+        { division_id: f.divisionB, position: 1 }
       ])
       .execute()
     const move = async (from: string, to: string): Promise<void> => {
       const children = [
         { kind: 'team' as const, id: f.teamA },
-        { kind: 'season' as const, id: f.seasonA }
+        { kind: 'division' as const, id: f.divisionA }
       ]
       await applyParents(
         f.h.db,
@@ -333,27 +333,27 @@ describe('management parents independent of competition and games', function () 
       await move(f.leagueA, f.leagueB)
       expect(
         await f.h.db
-          .selectFrom('season_umpire_priorities')
-          .select(['season_id', 'position'])
+          .selectFrom('division_umpire_priorities')
+          .select(['division_id', 'position'])
           .orderBy('position')
           .execute()
       ).deep.equals([
-        { season_id: f.seasonB, position: 1 },
-        { season_id: f.playoffs, position: 2 }
+        { division_id: f.divisionB, position: 1 },
+        { division_id: f.playoffs, position: 2 }
       ])
-      // League B lists it after its own season, with no priority.
+      // League B lists it after its own division, with no priority.
       expect(
-        (await requirements(f.h.db, f.leagueB, Date.now())).map(season => [
-          season.id,
-          season.priority
+        (await requirements(f.h.db, f.leagueB, Date.now())).map(division => [
+          division.id,
+          division.priority
         ])
       ).deep.equals([
-        [f.seasonB, 1],
-        [f.seasonA, null]
+        [f.divisionB, 1],
+        [f.divisionA, null]
       ])
     } finally {
       await move(f.leagueB, f.leagueA)
-      await f.h.db.deleteFrom('season_umpire_priorities').execute()
+      await f.h.db.deleteFrom('division_umpire_priorities').execute()
     }
   })
 })

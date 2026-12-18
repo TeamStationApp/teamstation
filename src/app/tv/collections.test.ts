@@ -18,7 +18,7 @@ const game = (i: number): ReturnType<typeof asVideoGame> =>
     awayTeamName: 'Visitors',
     homeTeamExternal: false,
     awayTeamExternal: false,
-    seasonId: null,
+    divisionId: null,
     startAt: new Date(2026, 8, 30 - i).toISOString(),
     venue: null,
     status: 'final',
@@ -90,7 +90,7 @@ describe('TV collection layout and ranking', () => {
     const teams = Array.from({ length: 101 }, (_, i) => team(`team-${i}`))
     const followed = teams
       .slice(0, 5)
-      .map(t => ({ ...t, seasons: [], following: true }))
+      .map(t => ({ ...t, divisions: [], following: true }))
     const requests: object[] = []
     const client = {
       videoGames: async (options: Record<string, unknown> = {}) => {

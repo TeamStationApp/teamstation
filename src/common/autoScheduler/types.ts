@@ -1,5 +1,5 @@
+import type { ScheduleSettings } from '../divisionScheduling'
 import type { Availability } from '../fieldAvailability'
-import type { ScheduleSettings } from '../seasonScheduling'
 import type { FieldSize } from '../venues'
 
 /**
@@ -11,11 +11,11 @@ import type { FieldSize } from '../venues'
  */
 
 /**
- * A season of the run, with the teams it schedules. A season is only dates:
+ * A division of the run, with the teams it schedules. A division is only dates:
  * its days, blackouts and game windows are read in the zone of the field a
  * game is placed on.
  */
-export interface EngineSeason {
+export interface EngineDivision {
   id: string
   name: string
   settings: ScheduleSettings
@@ -44,7 +44,7 @@ export interface EngineField {
 /**
  * Something already holding a field or teams for a while that the run does
  * not count: another league's game on a chosen field, or a team's game in
- * another season. It only blocks time.
+ * another division. It only blocks time.
  */
 export interface EngineBooking {
   /** Restrict this participant hold to games on fields in this time zone. */
@@ -75,14 +75,14 @@ export interface EngineBooking {
 }
 
 /**
- * A game of a run's season that stays where it is and counts toward its
+ * A game of a run's division that stays where it is and counts toward its
  * teams' totals: a played game, one kept by Work around, one a team outside
  * the league consented to, one added by hand, or a scheduler proposal still
  * waiting for consent. It also holds its field and teams.
  */
 export interface FixedGame {
   key: string
-  seasonId: string
+  divisionId: string
   homeTeamId: string
   awayTeamId: string
   exhibition: boolean
@@ -95,7 +95,7 @@ export interface FixedGame {
 export interface EngineInput {
   /** Teams sharing a manager in this run, including their teams outside the league. */
   headCoaches?: Record<string, string>
-  seasons: EngineSeason[]
+  divisions: EngineDivision[]
   fields: EngineField[]
   bookings: EngineBooking[]
   fixed: FixedGame[]
@@ -103,7 +103,7 @@ export interface EngineInput {
    * Pending changes replace their game's weekly holding. Older inputs use fixed.
    */
   weeklyGames?: Array<{
-    seasonId: string
+    divisionId: string
     fieldId: string | null
     teamIds: string[]
     start: number
@@ -127,7 +127,7 @@ export interface EngineInput {
    */
   required?: Array<{
     key: string
-    seasonId: string
+    divisionId: string
     homeTeamId: string
     awayTeamId: string
     exhibition: boolean
@@ -138,7 +138,7 @@ export interface EngineInput {
 export interface PlannedGame {
   /** Stable within the option, e.g. `sea_a:tem_x:tem_y:2`. */
   key: string
-  seasonId: string
+  divisionId: string
   homeTeamId: string
   awayTeamId: string
   exhibition: boolean
@@ -152,7 +152,7 @@ export interface PlannedGame {
 /** One team's line in an option's fairness summary. */
 export interface FairnessRow {
   teamId: string
-  seasonId: string
+  divisionId: string
   exhibitionTeam: boolean
   /** Its games in the option, fixed ones included. */
   regularGames: number
@@ -171,7 +171,7 @@ export interface FairnessRow {
 
 /** A count the option couldn't give, and why. */
 export interface UnmetConstraint {
-  seasonId: string
+  divisionId: string
   /** "every team gets 11 of the 12 requested regular-season games" */
   message: string
   /** "not enough 50/70 field time to give every team 12 games" */

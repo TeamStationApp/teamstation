@@ -24,8 +24,8 @@ function publicLabel(web: PrivacyWeb, label: string): () => Promise<void> {
  * settings, and the public names follow it: a league on Default has nothing
  * to inherit from, the wheel has five stops and Cancel stores nothing, and a
  * coach has no row (1, 2, 9). A league's value reaches its teams, a
- * managing season replaces it, the stricter of two managing seasons wins, a
- * season the team only competes in changes nothing, and the team's own
+ * managing division replaces it, the stricter of two managing divisions wins, a
+ * division the team only competes in changes nothing, and the team's own
  * value replaces everything above it (3–8), as a teammate, who may read no
  * full name, sees on the roster and the player's page.
  */
@@ -100,13 +100,13 @@ async function inheritance(ctx: HarnessContext): Promise<void> {
     // 4. The team inherits it.
     await admin.open(team, 'Full name, inherited from Lakeshore')
 
-    // 5. A managing season replaces the league.
+    // 5. A managing division replaces the league.
     await admin.open(spring, 'Full name, inherited from Lakeshore')
     await admin.setOn(spring, 'Default', 1, 'First name, last initial')
     await admin.open(team, 'First name, last initial, inherited from Spring')
     await teammate.open(roster, 'Alex L')
 
-    // 6. The more restrictive of two managing seasons wins.
+    // 6. The more restrictive of two managing divisions wins.
     await admin.setOn(fall, 'Default', 3, 'First initial, last initial')
     await admin.setOn(spring, 'First name, last initial', 4, 'Full name')
     await admin.open(team, 'First initial, last initial, inherited from Fall')
@@ -126,7 +126,7 @@ async function inheritance(ctx: HarnessContext): Promise<void> {
     await teammate.shot('player-page-initials', [{ text: anywhere('A L') }])
     await web.publicNames('Demo Hawks inherits First initial, last initial')
 
-    // 7. A season the team only competes in changes nothing.
+    // 7. A division the team only competes in changes nothing.
     const rival = await web.as('rivalAdmin')
     await rival.setOn(competing, 'Default', 4, 'Full name')
     await admin.open(team, 'First initial, last initial, inherited from Fall')

@@ -11,7 +11,7 @@ import {
 const split = (fields: Partial<StatSplit>): StatSplit => ({
   teamId: 'hawks',
   teamName: 'Hawks',
-  seasonName: 'Spring 2026',
+  divisionName: 'Spring 2026',
   gameId: null,
   startAt: '2026-05-16T18:00:00.000Z',
   opponentName: null,
@@ -23,14 +23,14 @@ const split = (fields: Partial<StatSplit>): StatSplit => ({
 const date = (startAt: string): string => startAt.slice(5, 10)
 
 describe('player stat split labels', function () {
-  it('names a team row by its team, and adds the season only to a shared name', function () {
+  it('names a team row by its team, and adds the division only to a shared name', function () {
     expect(
       splitLabels(
         [
           split({ teamId: 'hawks26' }),
-          split({ teamId: 'ravens', teamName: 'Ravens', seasonName: 'Fall' }),
-          split({ teamId: 'hawks25', seasonName: 'Fall 2025' }),
-          split({ teamId: null, teamName: null, seasonName: null })
+          split({ teamId: 'ravens', teamName: 'Ravens', divisionName: 'Fall' }),
+          split({ teamId: 'hawks25', divisionName: 'Fall 2025' }),
+          split({ teamId: null, teamName: null, divisionName: null })
         ],
         'team',
         date
@@ -43,10 +43,10 @@ describe('player stat split labels', function () {
     ])
   })
 
-  it('keeps a shared name bare when the row has no season to tell it by', function () {
+  it('keeps a shared name bare when the row has no division to tell it by', function () {
     expect(
       splitLabels(
-        [split({ teamId: 'a', seasonName: null }), split({ teamId: 'b' })],
+        [split({ teamId: 'a', divisionName: null }), split({ teamId: 'b' })],
         'team',
         date
       )
@@ -149,8 +149,8 @@ describe('player stat split labels', function () {
   })
 
   it('tells a page’s tables apart the same way', function () {
-    const hawks = split({ teamId: 'a', seasonName: 'Spring 2026' })
-    const others = split({ teamId: 'b', seasonName: 'Fall 2025' })
+    const hawks = split({ teamId: 'a', divisionName: 'Spring 2026' })
+    const others = split({ teamId: 'b', divisionName: 'Fall 2025' })
     expect(splitLabels([hawks], 'team', date, [hawks, others])).deep.equals([
       'Hawks · Spring 2026'
     ])
@@ -189,11 +189,11 @@ describe('player stat split labels', function () {
     expect(compareSplits(team(null), team('a'))).lessThan(0)
   })
 
-  it('ties on the side and opponent, then the team and its season', function () {
+  it('ties on the side and opponent, then the team and its division', function () {
     expect(splitTieKey(split({ opponentName: 'Ravens', home: true }))).equals(
       'vs Ravens\u0000Hawks\u0000Spring 2026'
     )
-    expect(splitTieKey(split({ teamName: null, seasonName: null }))).equals(
+    expect(splitTieKey(split({ teamName: null, divisionName: null }))).equals(
       '\u0000\u0000'
     )
   })

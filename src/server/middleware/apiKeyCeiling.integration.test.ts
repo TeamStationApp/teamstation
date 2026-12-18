@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, describe, it } from 'mocha'
 
 import {
   API_KEY_AREAS,
@@ -57,6 +57,11 @@ describe('the API key ceiling', function () {
         token_hash: hashToken(machineToken)
       })
       .execute()
+  })
+
+  // An account holds only so many keys: each test's go when it ends.
+  afterEach(async function () {
+    await f.h.db.deleteFrom('user_api_keys').execute()
   })
 
   after(async function () {
@@ -117,7 +122,7 @@ describe('the API key ceiling', function () {
         {
           opponent: { name: 'Demo Owls' },
           side: 'home',
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2026-09-27T18:00:00.000Z'
         }
       ]
@@ -175,7 +180,7 @@ describe('the API key ceiling', function () {
       'gameEvents:write',
       'schedule:write',
       'league:write',
-      'season:write',
+      'division:write',
       'team:write',
       'umpire:write'
     ])
@@ -279,18 +284,18 @@ describe('the API key ceiling', function () {
     expect(after.fields.map(each => each.name)).not.includes('Field 2')
   })
 
-  it('flags a season’s team as exhibition with season write', async function () {
-    const path = `/seasons/${f.seasonA}/memberships/${f.teamA}`
-    await refusal('PUT', path, await keyFor(101, ['season:read']), {
+  it('flags a division’s team as exhibition with division write', async function () {
+    const path = `/divisions/${f.divisionA}/memberships/${f.teamA}`
+    await refusal('PUT', path, await keyFor(101, ['division:read']), {
       exhibition: true
     })
-    const writer = await keyFor(101, ['season:write'])
+    const writer = await keyFor(101, ['division:write'])
     const flagged = await f.h.request('PUT', path, { exhibition: true }, writer)
     expect(flagged.status, await flagged.clone().text()).equals(200)
     const row = await f.h.db
-      .selectFrom('season_team_flags')
+      .selectFrom('division_team_flags')
       .select('exhibition')
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .where('team_id', '=', f.teamA)
       .executeTakeFirstOrThrow()
     expect(row.exhibition).equals(true)

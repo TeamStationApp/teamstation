@@ -34,7 +34,7 @@ import { ensureGumboId, insertUser } from '../users/insertUser'
  * The data the player-name end-to-end scenarios run against, in a
  * development database, with major leaguers' names only:
  *
- * - a league, a season (with its date range) and two teams, the visitors
+ * - a league, a division (with its date range) and two teams, the visitors
  *   run by two administrators who sign in (the second one makes the first
  *   deletable, since a team keeps one administrator), so the first play's
  *   batter, credited in the video's first highlight, is a player they
@@ -135,7 +135,7 @@ export interface FixturePerson {
 
 export interface NamesFixture {
   leagueId: string
-  seasonId: string
+  divisionId: string
   teams: Record<Side, string>
   gameId: string
   outsideGameId: string
@@ -452,7 +452,7 @@ export async function createNamesFixture(
     options.address?.(who) ?? `names.${who.toLowerCase()}.${stamp}@example.test`
 
   const leagueId = makeId('league')
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   const teams: Record<Side, string> = {
     away: makeId('team'),
     home: makeId('team')
@@ -462,11 +462,11 @@ export async function createNamesFixture(
     .values({ id: leagueId, name: `Names League ${stamp}`, short_name: 'NAM' })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: seasonId,
+      id: divisionId,
       league_id: leagueId,
-      name: 'Names Season 2026',
+      name: 'Names Division 2026',
       year: 2026,
       term: 'Fall',
       starts_on: '2026-03-01',
@@ -481,10 +481,10 @@ export async function createNamesFixture(
     ])
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: seasonId, team_id: teams.away },
-      { season_id: seasonId, team_id: teams.home }
+      { division_id: divisionId, team_id: teams.away },
+      { division_id: divisionId, team_id: teams.home }
     ])
     .execute()
 
@@ -587,7 +587,7 @@ export async function createNamesFixture(
       id: gameId,
       home_team_id: teams.home,
       away_team_id: teams.away,
-      season_id: seasonId,
+      division_id: divisionId,
       start_at: GAME_START,
       venue: 'Names Field',
       status: 'scheduled'
@@ -646,7 +646,7 @@ export async function createNamesFixture(
       id: outsideGameId,
       home_team_id: teams.home,
       away_team_id: teams.away,
-      season_id: seasonId,
+      division_id: divisionId,
       start_at: OUTSIDE_START,
       venue: 'Names Field',
       status: 'scheduled'
@@ -753,7 +753,7 @@ export async function createNamesFixture(
   }: FixturePlayer): FixturePlayer => ({ userId, gumboId, name, jersey })
   return {
     leagueId,
-    seasonId,
+    divisionId,
     teams,
     gameId,
     outsideGameId,

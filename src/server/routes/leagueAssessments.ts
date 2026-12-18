@@ -33,7 +33,7 @@ import { withRolesRead } from '../db/readOnce'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { valuesAmong } from './seasons'
+import { valuesAmong } from './divisions'
 
 const ctx = (req: Request): { actor: Actor; leagueId: string; id: string } => {
   if (req.actor == null) throw unauthorized()

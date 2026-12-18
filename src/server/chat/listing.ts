@@ -28,7 +28,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { survivors } from '../teams/teamStaff'
 import { personAffiliations } from '../users/personAffiliations'
 import type { Reader } from '../users/readerNames'
-import { isEligible, seasonStaffIds, teamGuardianRows } from './audiences'
+import { divisionStaffIds, isEligible, teamGuardianRows } from './audiences'
 import { blockedSenderIds } from './blocks'
 import { DmFacts } from './dms'
 import { defaultPreferences, preferencesFor } from './preferences'
@@ -40,12 +40,12 @@ import { scopeIdentities, scopeKey, scopesOf, titlesOf } from './titles'
  *
  * - **Moderators** may delete anyone's message: in team chats whoever holds
  *   `admin` or `coach` on the team (`hasRole`, inherited roles and site
- *   administrators included); in season chats the season staff; in
+ *   administrators included); in division chats the division staff; in
  *   `leagueOrg` and `leagueUmpires` the league's direct administrators; in
  *   a DM nobody. Every route checks membership first, so in the umpire chat
  *   only an administrator who is one of its umpires moderates.
  * - **Approvers** approve history for a member whose identity was reset:
- *   the moderators in `teamMembers`, `teamFans` and `seasonAnnouncements`,
+ *   the moderators in `teamMembers`, `teamFans` and `divisionAnnouncements`,
  *   and any member in every other kind.
  *
  * Fields that depend on keys are read from the key tables as they stand
@@ -56,13 +56,13 @@ import { scopeIdentities, scopeKey, scopesOf, titlesOf } from './titles'
 const MODERATED_APPROVALS: readonly ChatKind[] = [
   'teamMembers',
   'teamFans',
-  'seasonAnnouncements'
+  'divisionAnnouncements'
 ]
 
 interface ConversationRow {
   id: string
   kind: ChatKind
-  scope_type: 'team' | 'season' | 'league' | null
+  scope_type: 'team' | 'division' | 'league' | null
   scope_id: string | null
   closed_at: Date | null
   last_seq: number
@@ -293,7 +293,7 @@ async function describe(
     .execute()
   const lastPost = new Map(posts.map(post => [post.conversation_id, post]))
   // Each scope's row, read once: the title, the scope name, the picture
-  // and a season's league all come from it.
+  // and a division's league all come from it.
   const titled = rows.map(row => ({
     id: row.id,
     kind: row.kind,
@@ -389,9 +389,12 @@ async function describe(
   const holdsOn = (type: string, id: string | null | undefined): boolean =>
     id != null &&
     direct.some(role => role.scope_type === type && role.scope_id === id)
-  const seasonStaff = (seasonId: string): boolean =>
-    holdsOn('season', seasonId) ||
-    holdsOn('league', identities.get(scopeKey('season', seasonId))?.leagueId)
+  const divisionStaff = (divisionId: string): boolean =>
+    holdsOn('division', divisionId) ||
+    holdsOn(
+      'league',
+      identities.get(scopeKey('division', divisionId))?.leagueId
+    )
 
   return rows.map(row => {
     const scopeId = row.scope_id ?? ''
@@ -399,8 +402,8 @@ async function describe(
     if (row.scope_type === 'team') {
       canModerate =
         hasRole(scopes, 'admin', scopeId) || hasRole(scopes, 'coach', scopeId)
-    } else if (row.scope_type === 'season') {
-      canModerate = seasonStaff(scopeId)
+    } else if (row.scope_type === 'division') {
+      canModerate = divisionStaff(scopeId)
     } else if (row.scope_type === 'league') {
       canModerate = direct.some(
         role =>
@@ -411,7 +414,8 @@ async function describe(
     }
     const closed = row.closed_at != null
     const canPost =
-      !closed && (row.kind !== 'seasonAnnouncements' || seasonStaff(scopeId))
+      !closed &&
+      (row.kind !== 'divisionAnnouncements' || divisionStaff(scopeId))
     const key = keys.get(row.id)
     const scope =
       row.scope_type == null ? undefined : scopeKey(row.scope_type, scopeId)
@@ -604,12 +608,12 @@ export async function moderatorsOf(
     // members' site administrators. A grant left on an account since merged
     // counts for its survivor, as the chat audience does; a suspended
     // survivor holds no role (`roleScopesForUsers`).
-    const { seasonIds, leagueIds } = await levelsAboveTeam(db, scopeId)
+    const { divisionIds, leagueIds } = await levelsAboveTeam(db, scopeId)
     const { rows } = await sql<{ userId: string }>`
       select user_id as "userId" from scope_roles
       where role in ('admin', 'coach') and (
         (scope_type = 'team' and scope_id = ${scopeId})
-        or (scope_type = 'season' and scope_id = any(${seasonIds}::text[]))
+        or (scope_type = 'division' and scope_id = any(${divisionIds}::text[]))
         or (scope_type = 'league' and scope_id = any(${leagueIds}::text[]))
       )
       union
@@ -638,8 +642,8 @@ export async function moderatorsOf(
       .where('disabled_at', 'is', null)
       .execute()
     return new Set(open.map(row => row.id))
-  } else if (conversation.kind.startsWith('season')) {
-    raw = await seasonStaffIds(db, [scopeId])
+  } else if (conversation.kind.startsWith('division')) {
+    raw = await divisionStaffIds(db, [scopeId])
   } else {
     const rows = await db
       .selectFrom('scope_roles')
@@ -656,7 +660,7 @@ export async function moderatorsOf(
 /**
  * Whether `userId` approves history for a member whose identity was reset
  * in this conversation: a moderator in `teamMembers`, `teamFans` and
- * `seasonAnnouncements`, any member in every other kind.
+ * `divisionAnnouncements`, any member in every other kind.
  */
 export async function isApprover(
   db: Kysely<Database>,
@@ -747,19 +751,19 @@ async function labelsOf(
         .execute(),
       () => 'Fan'
     )
-  } else if (conversation.scope_type === 'season' && scopeId != null) {
-    const season = await db
-      .selectFrom('seasons')
+  } else if (conversation.scope_type === 'division' && scopeId != null) {
+    const division = await db
+      .selectFrom('divisions')
       .select(['league_id'])
       .where('id', '=', scopeId)
       .executeTakeFirst()
-    if (season?.league_id != null) {
+    if (division?.league_id != null) {
       await resolve(
         await db
           .selectFrom('scope_roles')
           .select(['user_id'])
           .where('scope_type', '=', 'league')
-          .where('scope_id', '=', season.league_id)
+          .where('scope_id', '=', division.league_id)
           .execute(),
         () => 'League'
       )
@@ -768,16 +772,16 @@ async function labelsOf(
       await db
         .selectFrom('scope_roles')
         .select(['user_id'])
-        .where('scope_type', '=', 'season')
+        .where('scope_type', '=', 'division')
         .where('scope_id', '=', scopeId)
         .execute(),
-      () => 'Season staff'
+      () => 'Division staff'
     )
     const teams = await db
-      .selectFrom('season_teams')
-      .innerJoin('teams', 'teams.id', 'season_teams.team_id')
+      .selectFrom('division_teams')
+      .innerJoin('teams', 'teams.id', 'division_teams.team_id')
       .select(['teams.id', 'teams.name'])
-      .where('season_teams.season_id', '=', scopeId)
+      .where('division_teams.division_id', '=', scopeId)
       .execute()
     const teamIds = teams.map(team => team.id)
     const teamName = new Map(teams.map(team => [team.id, team.name]))

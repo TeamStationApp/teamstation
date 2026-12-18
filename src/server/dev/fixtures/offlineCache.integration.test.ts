@@ -109,24 +109,24 @@ describe('the offline-cache world', function () {
       .where('id', '=', ids.league)
       .executeTakeFirstOrThrow()
     expect(league.name).equals(OFFLINE_NAMES.league)
-    const season = await the()
-      .selectFrom('seasons')
+    const division = await the()
+      .selectFrom('divisions')
       .select(['name', 'league_id'])
-      .where('id', '=', ids.season)
+      .where('id', '=', ids.division)
       .executeTakeFirstOrThrow()
-    expect(season).deep.equals({
-      name: OFFLINE_NAMES.season,
+    expect(division).deep.equals({
+      name: OFFLINE_NAMES.division,
       league_id: ids.league
     })
-    const inSeason = await the()
-      .selectFrom('season_teams')
+    const inDivision = await the()
+      .selectFrom('division_teams')
       .select('team_id')
-      .where('season_id', '=', ids.season)
+      .where('division_id', '=', ids.division)
       .execute()
-    expect(inSeason).length(4)
+    expect(inDivision).length(4)
   })
 
-  it('puts the two teams, the league and the season on the scorer’s Home, with their roles', async function () {
+  it('puts the two teams, the league and the division on the scorer’s Home, with their roles', async function () {
     const { accounts, ids } = await seed()
     const user = accounts.scorer.userId as never
     const memberships = await the()
@@ -156,12 +156,12 @@ describe('the offline-cache world', function () {
       .where('user_id', '=', user)
       .execute()
     expect(league).deep.equals([{ league_id: ids.league }])
-    const season = await the()
-      .selectFrom('season_members')
-      .select('season_id')
+    const division = await the()
+      .selectFrom('division_members')
+      .select('division_id')
       .where('user_id', '=', user)
       .execute()
-    expect(season).deep.equals([{ season_id: ids.season }])
+    expect(division).deep.equals([{ division_id: ids.division }])
     const rosters = await the()
       .selectFrom('memberships')
       .select(['team_id'])

@@ -94,7 +94,7 @@ describe('walk-up songs', function () {
   let base = ''
 
   const leagueId = makeId('league')
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   const teamId = makeId('team')
   const rivalId = makeId('team')
   const otherId = makeId('team')
@@ -109,7 +109,7 @@ describe('walk-up songs', function () {
   const leaverId = mintUser()
   // People: one per flag on the team, songkeepers at each level, admins.
   const songkeeperId = mintUser()
-  const seasonSongkeeperId = mintUser()
+  const divisionSongkeeperId = mintUser()
   const leagueSongkeeperId = mintUser()
   const teamAdminId = mintUser()
   const managerId = mintUser()
@@ -168,7 +168,7 @@ describe('walk-up songs', function () {
   const scopeOf = (home: string, away: string): GameScope => ({
     homeTeamId: home,
     awayTeamId: away,
-    seasonId
+    divisionId
   })
 
   before(async function () {
@@ -192,11 +192,11 @@ describe('walk-up songs', function () {
       .values({ id: leagueId, name: 'Spring league' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: seasonId,
+        id: divisionId,
         name: 'Spring 2026',
         year: 2026,
         league_id: leagueId
@@ -211,10 +211,10 @@ describe('walk-up songs', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: seasonId, team_id: teamId },
-        { season_id: seasonId, team_id: rivalId }
+        { division_id: divisionId, team_id: teamId },
+        { division_id: divisionId, team_id: rivalId }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -224,10 +224,10 @@ describe('walk-up songs', function () {
       .where('id', 'in', [teamId, rivalId])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: seasonId, team_id: teamId },
-        { season_id: seasonId, team_id: rivalId }
+        { division_id: divisionId, team_id: teamId },
+        { division_id: divisionId, team_id: rivalId }
       ])
       .execute()
     await insertFixtureUsers(
@@ -272,7 +272,7 @@ describe('walk-up songs', function () {
       .execute()
     const flag = (
       userId: number,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string,
       role: Role
     ): Insertable<ScopeRolesTable> => ({
@@ -288,7 +288,7 @@ describe('walk-up songs', function () {
       .insertInto('scope_roles')
       .values([
         flag(songkeeperId, 'team', teamId, 'songkeeper'),
-        flag(seasonSongkeeperId, 'season', seasonId, 'songkeeper'),
+        flag(divisionSongkeeperId, 'division', divisionId, 'songkeeper'),
         flag(leagueSongkeeperId, 'league', leagueId, 'songkeeper'),
         flag(teamAdminId, 'team', teamId, 'admin'),
         flag(scorekeeperId, 'team', teamId, 'scorekeeper'),
@@ -313,7 +313,7 @@ describe('walk-up songs', function () {
           id: finalGame,
           home_team_id: teamId,
           away_team_id: rivalId,
-          season_id: seasonId,
+          division_id: divisionId,
           start_at: new Date(now - 30 * 86_400_000),
           status: 'final'
         },
@@ -321,14 +321,14 @@ describe('walk-up songs', function () {
           id: laterGame,
           home_team_id: rivalId,
           away_team_id: teamId,
-          season_id: seasonId,
+          division_id: divisionId,
           start_at: new Date(now + 21 * 86_400_000)
         },
         {
           id: elsewhereGame,
           home_team_id: otherId,
           away_team_id: rivalId,
-          season_id: seasonId,
+          division_id: divisionId,
           start_at: new Date(now)
         }
       ])
@@ -377,10 +377,10 @@ describe('walk-up songs', function () {
     }
   })
 
-  it('lets songkeepers of the team, season and league, scorekeepers, and admins, set a song', async function () {
+  it('lets songkeepers of the team, division and league, scorekeepers, and admins, set a song', async function () {
     for (const viewer of [
       songkeeperId,
-      seasonSongkeeperId,
+      divisionSongkeeperId,
       leagueSongkeeperId,
       scorekeeperId,
       teamAdminId,

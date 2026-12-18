@@ -19,11 +19,11 @@ const GAMES = 2
 
 /**
  * What the scoring screen's server tests score: `npm run scoring-game`'s
- * league, season and two teams of twelve (`Host 01` … and `Visitor 01` …,
+ * league, division and two teams of twelve (`Host 01` … and `Visitor 01` …,
  * the first nine batting one to nine and playing P to RF), with two
- * scheduled games and no plays. The teams belong to the season's league and
- * are parented by the season, and the scorer, an administrator as `npm run
- * seed` makes one, keeps score for the season. The viewer is a member of the
+ * scheduled games and no plays. The teams belong to the division's league and
+ * are parented by the division, and the scorer, an administrator as `npm run
+ * seed` makes one, keeps score for the division. The viewer is a member of the
  * home team and nothing more. `away` and `home` are the first nine of each
  * side's gumbo ids, in batting order, and `awayUsers` and `homeUsers` their
  * user ids.
@@ -40,9 +40,9 @@ export async function runScoringGame(
     const mint = await userMinter(trx)
     const fixture = await createScoringGame(trx, mint, { games: GAMES })
     const leagueOf = await trx
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', '=', fixture.seasonId)
+      .where('id', '=', fixture.divisionId)
       .executeTakeFirstOrThrow()
     await trx
       .updateTable('teams')
@@ -50,17 +50,17 @@ export async function runScoringGame(
       .where('id', 'in', [fixture.homeTeamId, fixture.awayTeamId])
       .execute()
     await sql`
-      INSERT INTO season_team_parents (team_id, season_id)
-      VALUES (${fixture.homeTeamId}, ${fixture.seasonId}),
-             (${fixture.awayTeamId}, ${fixture.seasonId})
+      INSERT INTO division_team_parents (team_id, division_id)
+      VALUES (${fixture.homeTeamId}, ${fixture.divisionId}),
+             (${fixture.awayTeamId}, ${fixture.divisionId})
       ON CONFLICT DO NOTHING`.execute(trx)
     await trx
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
         user_id: scorer.userId,
-        scope_type: 'season',
-        scope_id: fixture.seasonId,
+        scope_type: 'division',
+        scope_id: fixture.divisionId,
         role: 'scorekeeper'
       })
       .execute()
@@ -90,7 +90,7 @@ export async function runScoringGame(
     ids: {
       game: made.games[0],
       games: made.games.join(','),
-      season: made.seasonId,
+      division: made.divisionId,
       league: made.leagueId,
       homeTeam: made.homeTeamId,
       awayTeam: made.awayTeamId,

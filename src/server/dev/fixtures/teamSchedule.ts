@@ -1,6 +1,6 @@
 import { makeId } from '../../../common/ids'
 import {
-  type FixtureSeason,
+  type FixtureDivision,
   TEAM_ID,
   TEAM_NAME,
   teamScheduleGames
@@ -51,12 +51,12 @@ const SPECTATORS: Person[] = [
   { first: 'Cal', last: 'Ripken' }
 ]
 
-/** The four teams, one per season state, by the fixture's season names. */
-const STATES: Array<{ key: FixtureSeason; season: string }> = [
-  { key: 'normal', season: 'Spring' },
-  { key: 'live', season: 'Summer' },
-  { key: 'over', season: 'Fall' },
-  { key: 'empty', season: 'Winter' }
+/** The four teams, one per division state, by the fixture's division names. */
+const STATES: Array<{ key: FixtureDivision; division: string }> = [
+  { key: 'normal', division: 'Spring' },
+  { key: 'live', division: 'Summer' },
+  { key: 'over', division: 'Fall' },
+  { key: 'empty', division: 'Winter' }
 ]
 
 /** How many highlights the player has, enough to run Videos past a screen. */
@@ -79,16 +79,16 @@ function dayOf(at: number): string {
  * (`people/team-screen/pinned-head`, `pinned-head-device`).
  *
  * - Four teams named as the team-schedule fixture's team (`Mudcats`), each
- *   alone in a season of its own: `normal` (eight games behind the seed
+ *   alone in a division of its own: `normal` (eight games behind the seed
  *   time, six ahead, a week apart), `live` (the same, the last of the eight
  *   being scored now), `over` (the fourteen games, all behind) and `empty`
  *   (no games). The opponents are the fixture's, one team each, in every
- *   season with games. The games are `teamScheduleGames`'s, at the seed time.
+ *   division with games. The games are `teamScheduleGames`'s, at the seed time.
  * - On `normal`: three coaches, fourteen players and three members who do
  *   not play. The first player (`player`) bats and throws right, has a
  *   batting line in each of the team's finals and sixteen highlights, in the
  *   finals that have a program video. He is also on `over`, where he pitched
- *   each game: a season filter to `Spring` leaves his page without pitching.
+ *   each game: a division filter to `Spring` leaves his page without pitching.
  * - `member` is a member of all four teams, with no role.
  * - `coach` administers and coaches `normal`, so its gear and a player's
  *   Walk-up are theirs.
@@ -129,12 +129,12 @@ export async function runTeamSchedule(
     )
     .execute()
 
-  const games = new Map<FixtureSeason, Array<{ id: string; index: number }>>()
-  for (const { key, season } of STATES) {
+  const games = new Map<FixtureDivision, Array<{ id: string; index: number }>>()
+  for (const { key, division } of STATES) {
     const teamId = makeId('team')
-    const seasonId = makeId('season')
+    const divisionId = makeId('division')
     ids[`${key}Team`] = teamId
-    ids[`${key}Season`] = seasonId
+    ids[`${key}Division`] = divisionId
     const schedule = teamScheduleGames(now, key)
     const times = schedule.map(game => Date.parse(game.startAt))
     const first = Math.min(now - 30 * DAY_MS, ...times)
@@ -150,11 +150,11 @@ export async function runTeamSchedule(
       })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: seasonId,
+        id: divisionId,
         league_id: ids.league,
-        name: season,
+        name: division,
         timezone: 'UTC',
         year: new Date(first).getUTCFullYear(),
         starts_on: dayOf(first - DAY_MS),
@@ -162,11 +162,11 @@ export async function runTeamSchedule(
       })
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: seasonId, team_id: teamId },
+        { division_id: divisionId, team_id: teamId },
         ...(schedule.length === 0 ? [] : [...opponents.values()]).map(id => ({
-          season_id: seasonId,
+          division_id: divisionId,
           team_id: id
         }))
       ])
@@ -188,7 +188,7 @@ export async function runTeamSchedule(
       index,
       home_team_id: teamOf(game.homeTeamId, game.homeTeamName),
       away_team_id: teamOf(game.awayTeamId, game.awayTeamName),
-      season_id: seasonId,
+      division_id: divisionId,
       start_at: new Date(game.startAt),
       venue: game.venue,
       timezone: 'UTC',
@@ -323,7 +323,7 @@ export async function runTeamSchedule(
       .execute()
     gumbo.set(index, await ensureGumboId(db, userId))
   }
-  // The player is on the finished season's team too, where he pitched.
+  // The player is on the finished division's team too, where he pitched.
   await db
     .insertInto('memberships')
     .values({
@@ -366,7 +366,7 @@ export async function runTeamSchedule(
       )
     )
     .execute()
-  // The player's pitching, all of it for the finished season's team.
+  // The player's pitching, all of it for the finished division's team.
   const overGames = games.get('over')!
   await db
     .insertInto('game_player_stats')

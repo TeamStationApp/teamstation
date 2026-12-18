@@ -50,7 +50,7 @@ describe('league association asked about one user', function () {
       .values({
         id: 'access-draft',
         league_id: f.leagueA,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         name: 'Spring draft'
       })
       .execute()

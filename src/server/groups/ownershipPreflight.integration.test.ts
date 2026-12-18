@@ -12,19 +12,19 @@ import {
 function fixture(): OwnershipInput {
   return {
     teams: [{ id: 't', kind: 'full' }],
-    seasons: [
+    divisions: [
       { id: 's1', leagueId: 'l' },
       { id: 's2', leagueId: 'l' }
     ],
     leagues: [{ id: 'l' }],
     memberships: [
-      { teamId: 't', seasonId: 's1' },
-      { teamId: 't', seasonId: 's2' }
+      { teamId: 't', divisionId: 's1' },
+      { teamId: 't', divisionId: 's2' }
     ],
     directAdmins: [
       { kind: 'team', id: 't' },
-      { kind: 'season', id: 's1' },
-      { kind: 'season', id: 's2' },
+      { kind: 'division', id: 's1' },
+      { kind: 'division', id: 's2' },
       { kind: 'league', id: 'l' }
     ]
   }
@@ -39,30 +39,30 @@ describe('ownership decisions', () => {
   })
   it('requires a choice for mixed lineages and multiple standalone parents', () => {
     const input = fixture()
-    input.seasons[0].leagueId = null
+    input.divisions[0].leagueId = null
     expect(analyzeOwnership(input).ready).equals(false)
-    input.seasons[1].leagueId = null
+    input.divisions[1].leagueId = null
     expect(analyzeOwnership(input).ready).equals(false)
     const result = analyzeOwnership(input, [
-      { teamId: 't', parentSeasonIds: ['s1'] }
+      { teamId: 't', parentDivisionIds: ['s1'] }
     ])
     expect(result.ready).equals(true)
     expect(result.parents).deep.equals([
-      { teamId: 't', seasonId: 's1', leagueId: null }
+      { teamId: 't', divisionId: 's1', leagueId: null }
     ])
     expect(
-      analyzeOwnership(input, [{ teamId: 't', parentSeasonIds: [] }]).parents
+      analyzeOwnership(input, [{ teamId: 't', parentDivisionIds: [] }]).parents
     ).deep.equals([])
   })
   it('rejects duplicate, unrelated and unknown decisions without creating parents', () => {
     for (const choices of [
-      [{ teamId: 'missing', parentSeasonIds: [] }],
-      [{ teamId: 't', parentSeasonIds: ['s1', 's1'] }],
-      [{ teamId: 't', parentSeasonIds: ['other'] }]
+      [{ teamId: 'missing', parentDivisionIds: [] }],
+      [{ teamId: 't', parentDivisionIds: ['s1', 's1'] }],
+      [{ teamId: 't', parentDivisionIds: ['other'] }]
     ])
       expect(analyzeOwnership(fixture(), choices).ready).equals(false)
     const input = fixture()
-    input.seasons = []
+    input.divisions = []
     expect(analyzeOwnership(input).ready).equals(false)
   })
   it('requires external custody without inventing a direct account', () => {
@@ -72,7 +72,7 @@ describe('ownership decisions', () => {
     input.teams[0].custodianId = 'l'
     input.teams[0].custodianType = 'league'
     expect(analyzeOwnership(input).ready).equals(true)
-    input.teams[0].custodianType = 'season'
+    input.teams[0].custodianType = 'division'
     input.teams[0].custodianId = 's1'
     expect(analyzeOwnership(input).ready).equals(true)
     input.teams.push({ id: 't', kind: 'full' })
@@ -98,7 +98,7 @@ describe('ownership cutover in PostgreSQL', function () {
     const missing = await ownershipPreflight(h.db, { dryRun: false })
     expect(missing.ready).equals(false)
     expect(
-      await h.db.selectFrom('season_team_parents').selectAll().execute()
+      await h.db.selectFrom('division_team_parents').selectAll().execute()
     ).length(0)
     await h.db
       .updateTable('memberships')
@@ -110,7 +110,7 @@ describe('ownership cutover in PostgreSQL', function () {
       .values({ id: 'l', name: 'Demo League' })
       .execute()
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2027-03-01`,
         ends_on: `2027-05-31`,
@@ -121,8 +121,8 @@ describe('ownership cutover in PostgreSQL', function () {
       })
       .execute()
     await h.db
-      .insertInto('season_teams')
-      .values({ team_id: 'tem_account', season_id: 's' })
+      .insertInto('division_teams')
+      .values({ team_id: 'tem_account', division_id: 's' })
       .execute()
     await h.db
       .insertInto('scope_roles')
@@ -136,7 +136,7 @@ describe('ownership cutover in PostgreSQL', function () {
         },
         {
           id: 'r2',
-          scope_type: 'season',
+          scope_type: 'division',
           scope_id: 's',
           user_id: userIdOfGumbo(101),
           role: 'admin'
@@ -146,7 +146,7 @@ describe('ownership cutover in PostgreSQL', function () {
     const dry = await ownershipPreflight(h.db, { dryRun: true })
     expect(dry.ready).equals(true)
     expect(
-      await h.db.selectFrom('season_team_parents').selectAll().execute()
+      await h.db.selectFrom('division_team_parents').selectAll().execute()
     ).length(0)
     const applied = await ownershipPreflight(h.db, { dryRun: false })
     expect(applied).property('alreadyApplied', false)
@@ -159,15 +159,15 @@ describe('ownership cutover in PostgreSQL', function () {
           .executeTakeFirstOrThrow()
       ).league_id
     ).equals('l')
-    expect(await h.db.selectFrom('season_teams').selectAll().execute()).length(
-      1
-    )
+    expect(
+      await h.db.selectFrom('division_teams').selectAll().execute()
+    ).length(1)
     expect(await ownershipPreflight(h.db, { dryRun: false })).property(
       'alreadyApplied',
       true
     )
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2027-03-01`,
         ends_on: `2027-05-31`,
@@ -182,17 +182,17 @@ describe('ownership cutover in PostgreSQL', function () {
       .values({
         id: 'guestAdmin',
         user_id: userIdOfGumbo(102),
-        scope_type: 'season',
+        scope_type: 'division',
         scope_id: 'guest',
         role: 'admin'
       })
       .execute()
     await h.db
-      .insertInto('season_teams')
-      .values({ team_id: 'tem_account', season_id: 'guest' })
+      .insertInto('division_teams')
+      .values({ team_id: 'tem_account', division_id: 'guest' })
       .execute()
     const repeated = await ownershipPreflight(h.db, { dryRun: false })
     expect(repeated).property('alreadyApplied', true)
-    expect(repeated.parents.map(parent => parent.seasonId)).deep.equals(['s'])
+    expect(repeated.parents.map(parent => parent.divisionId)).deep.equals(['s'])
   })
 })

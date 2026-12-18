@@ -7,7 +7,7 @@ import { groupFixture } from '../../test/groupFixtures'
 import { googlePlaces } from './googlePlaces'
 
 describe('selected city time-zone storage', () => {
-  it('keeps the border-town zone through lookup, league storage and season creation', async () => {
+  it('keeps the border-town zone through lookup, league storage and division creation', async () => {
     const stub = await googlePlacesStub()
     stub.controls.timeZoneFail = true
     const f = await groupFixture(
@@ -46,26 +46,26 @@ describe('selected city time-zone storage', () => {
         .where('id', '=', league.id)
         .executeTakeFirstOrThrow()
       expect(stored.locality).deep.equals(locality)
-      const season = await f.h.request(
+      const division = await f.h.request(
         'POST',
-        '/seasons',
+        '/divisions',
         {
           name: 'Spring 2027',
           parent: { kind: 'league', id: league.id },
           startsOn: '2027-03-01',
           endsOn: '2027-05-31',
           timezone: asLocality(stored.locality).timezone,
-          idempotencyKey: 'border-zone-season'
+          idempotencyKey: 'border-zone-division'
         },
         101
       )
-      expect(season.status).equals(201)
+      expect(division.status).equals(201)
       expect(
         (
           await f.h.db
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select('timezone')
-            .where('id', '=', (await season.json()).id)
+            .where('id', '=', (await division.json()).id)
             .executeTakeFirstOrThrow()
         ).timezone
       ).equals('Europe/Lisbon')

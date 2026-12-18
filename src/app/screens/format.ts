@@ -192,7 +192,7 @@ export function matchupTitle(lines: { first: string; second: string }): string {
  * already know that the away team conventionally comes first.
  *
  * With a `fromTeamId` the row is written from that team's point of view, which
- * is what a team's own page wants. Without one — the all-seasons feed, the
+ * is what a team's own page wants. Without one — the all-divisions feed, the
  * schedule — there is no side to take, so it states the fixture: away first.
  *
  * One helper rather than a format at each call site, because that is how the

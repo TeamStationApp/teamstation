@@ -38,7 +38,7 @@ const labelOf = (locality: Partial<Locality> | null): string =>
       })
 
 /**
- * The places of the reader's own teams and leagues (a season's, its
+ * The places of the reader's own teams and leagues (a division's, its
  * league's), each a point with its locality's label, region and country.
  */
 export async function groupPoints(
@@ -47,8 +47,8 @@ export async function groupPoints(
 ): Promise<ReaderPoint[]> {
   const teams = [...reach.teamIds]
   const leagues = [...reach.leagueIds]
-  const seasons = [...reach.seasonIds]
-  if (teams.length + leagues.length + seasons.length === 0) return []
+  const divisions = [...reach.divisionIds]
+  if (teams.length + leagues.length + divisions.length === 0) return []
   const { rows } = await sql<{
     latitude: number
     longitude: number
@@ -60,7 +60,7 @@ export async function groupPoints(
       union all
       select 1 as kind, id, latitude, longitude, locality from leagues
         where (id = any(${leagues}::text[])
-          or id in (select league_id from seasons where id = any(${seasons}::text[])))
+          or id in (select league_id from divisions where id = any(${divisions}::text[])))
           and latitude is not null
     ) as placed
     -- The same rows each time for a reader who reaches more than fit.

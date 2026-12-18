@@ -9,7 +9,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { PlayerCannotLoad } from './PlayerCannotLoad'
 
 export interface PlayerTeamsTabProps {
-  /** The player's teams, newest season first, as the server orders them. */
+  /** The player's teams, newest division first, as the server orders them. */
   teams?: PlayerTeam[]
   /** The player could not be read: said where the teams would be. */
   failed?: boolean
@@ -27,8 +27,8 @@ interface Panel {
 const panelKey = (panel: Panel): string => String(panel.key)
 
 /**
- * Every team a player has played for, one row per team and season: the
- * team with its logo, the season, the number they wore there and the positions they
+ * Every team a player has played for, one row per team and division: the
+ * team with its logo, the division, the number they wore there and the positions they
  * played. A number belongs to a player on a team, so it is only ever shown
  * beside the team it was worn on. Until they are in it says that they are
  * loading, or that they could not be, each giving way to the next as the
@@ -88,13 +88,13 @@ function Teams(props: {
   return (
     <ListCard>
       {teams.map(team => {
-        const subtitle = [team.seasonName, ...team.positions]
+        const subtitle = [team.divisionName, ...team.positions]
           .filter(part => part != null && part !== '')
           .join(' · ')
         const jersey = team.jersey?.trim() ?? ''
         return (
           <ListRow
-            key={`${team.teamId} ${team.seasonId ?? ''}`}
+            key={`${team.teamId} ${team.divisionId ?? ''}`}
             title={team.teamName}
             subtitle={subtitle === '' ? undefined : subtitle}
             group={{

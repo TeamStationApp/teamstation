@@ -17,7 +17,7 @@ describe('legacy creation and person reads respect current authority', function 
     await f?.h.close()
   })
 
-  it('serializes legacy team and named-season creation with suspension while external identity resolution waits', async () => {
+  it('serializes legacy team and named-division creation with suspension while external identity resolution waits', async () => {
     let release!: () => void
     let ready!: () => void
     const locked = new Promise<void>(resolve => {
@@ -42,7 +42,7 @@ describe('legacy creation and person reads respect current authority', function 
         '/teams',
         {
           name: 'Demo Pending Team',
-          season: { name: 'Demo Pending Season', year: 2027 },
+          division: { name: 'Demo Pending Division', year: 2027 },
           externalIds: [{ system: 'demo', kind: 'team', id: 'pending' }]
         },
         104
@@ -79,12 +79,12 @@ describe('legacy creation and person reads respect current authority', function 
       expect(response.status).equals(201)
       const made = (await response.json()) as {
         id: string
-        season: { id: string }
+        division: { id: string }
       }
       expect((await suspension).status).equals(409)
       for (const ref of [
         { kind: 'team' as const, id: made.id },
-        { kind: 'season' as const, id: made.season.id }
+        { kind: 'division' as const, id: made.division.id }
       ])
         expect(await directAdminIds(f.h.db, ref)).deep.equals(
           [104].map(userIdOfGumbo)
@@ -169,17 +169,17 @@ describe('legacy creation and person reads respect current authority', function 
       ).json()
     expect(await profile(102)).equals(404)
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonB, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionB, team_id: f.teamA })
       .execute()
     expect(await profile(102)).equals(404)
     expect(await lookup(102)).deep.equals([])
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'membership_demo_spectator',
         user_id: userIdOfGumbo(104),
-        season_id: f.seasonB
+        division_id: f.divisionB
       })
       .execute()
     await f.h.db
@@ -188,7 +188,7 @@ describe('legacy creation and person reads respect current authority', function 
         id: 'gam_demo_profile_boundary',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date('2027-04-01T19:00:00Z'),
         status: 'final'
       })
@@ -213,17 +213,17 @@ describe('legacy creation and person reads respect current authority', function 
     expect(await profile(102)).equals(404)
     expect(await lookup(102)).deep.equals([])
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'membership_demo_parent_coach',
         user_id: userIdOfGumbo(103),
-        season_id: f.seasonA
+        division_id: f.divisionA
       })
       .execute()
     await setScopeRoles(
       f.h.db,
-      'season',
-      f.seasonA,
+      'division',
+      f.divisionA,
       userIdOfGumbo(103),
       { admin: false, flags: ['coach'] },
       userIdOfGumbo(101)

@@ -152,7 +152,7 @@ export async function withTessNative(
     toWire(
       tessScript({
         teamA: id('teamA'),
-        seasonA: id('season'),
+        divisionA: id('division'),
         may3: games.may3,
         scheduled: games.scheduled,
         links,

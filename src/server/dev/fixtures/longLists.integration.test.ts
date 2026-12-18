@@ -79,7 +79,7 @@ describe('the long-lists world', function () {
     for (const { ids, nonce } of seeded) {
       const games = await the()
         .selectFrom('games')
-        .select(['id', 'start_at', 'status', 'season_id'])
+        .select(['id', 'start_at', 'status', 'division_id'])
         .where('id', 'like', `${ids.gamePrefix}%`)
         .execute()
       // 276 of the Hawks', eight at one start, and the highlights game.
@@ -96,7 +96,7 @@ describe('the long-lists world', function () {
       )
       expect(new Date(before!.start_at).getTime()).lessThan(Date.now())
       expect(
-        games.filter(game => game.season_id === ids.playoffs).length
+        games.filter(game => game.division_id === ids.playoffs).length
       ).greaterThan(0)
       expect(ids.tiedGames.split(',')).length(8)
       // The tied games stand between the seeded games either side of tiedPlace.
@@ -187,13 +187,13 @@ describe('the long-lists world', function () {
         .where('id', '=', ids.league)
         .executeTakeFirstOrThrow()
       expect(league.umpire_management).equals(true)
-      const seasons = await the()
-        .selectFrom('seasons')
+      const divisions = await the()
+        .selectFrom('divisions')
         .select('name')
         .where('league_id', '=', ids.league)
         .orderBy('name')
         .execute()
-      expect(seasons.map(row => row.name)).deep.equals([
+      expect(divisions.map(row => row.name)).deep.equals([
         'Demo Playoffs',
         'Demo Regular'
       ])
@@ -234,7 +234,7 @@ describe('the long-lists world', function () {
     const people = (manifest: FixtureManifest): string[] =>
       Object.values(manifest.accounts).map(account => account.userId)
     expect(people(one).filter(id => people(two).includes(id))).deep.equals([])
-    for (const key of ['team', 'opponentTeam', 'league', 'season', 'player'])
+    for (const key of ['team', 'opponentTeam', 'league', 'division', 'player'])
       expect(one.ids[key]).not.equals(two.ids[key])
     const teams = async (manifest: FixtureManifest): Promise<string[]> =>
       (

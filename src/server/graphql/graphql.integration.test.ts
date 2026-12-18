@@ -248,14 +248,14 @@ describe('the GraphQL API', function () {
     it('gives a short name and a year only where a listing carried them, and says so', async function () {
       const answer = await ask(
         101,
-        `{ team(id: "${f.teamA}") { shortName } seasons { id year } season(id: "${f.seasonA}") { year }
+        `{ team(id: "${f.teamA}") { shortName } divisions { id year } division(id: "${f.divisionA}") { year }
            shortName: __type(name: "Team") { fields { name description } }
-           year: __type(name: "Season") { fields { name description } } }`
+           year: __type(name: "Division") { fields { name description } } }`
       )
       expect(answer.body.data.team.shortName).equals(null)
-      expect(answer.body.data.season.year).equals(null)
-      const listed = answer.body.data.seasons.find(
-        (season: { id: string }) => season.id === f.seasonA
+      expect(answer.body.data.division.year).equals(null)
+      const listed = answer.body.data.divisions.find(
+        (division: { id: string }) => division.id === f.divisionA
       )
       expect(listed.year).to.be.a('number')
       const described = (type: string, field: string): string =>
@@ -351,6 +351,81 @@ describe('the GraphQL API', function () {
       expect(answer.body.data.team.games).to.have.length(2)
       for (const game of answer.body.data.team.games)
         expect(game).deep.include({ nonMemberView: true, notes: null })
+    })
+  })
+
+  describe('divisions', function () {
+    it('reads a division’s teams, standings and lines as the division routes give them, and a game’s division', async function () {
+      const answer = await ask(
+        101,
+        `query ($division: ID!, $game: ID!, $team: ID!) {
+          division(id: $division) {
+            teams { id name }
+            standings { team { id name } wins losses ties }
+            batting { name h }
+            pitching { name outs }
+          }
+          game(id: $game) { division { id name } }
+          team(id: $team) { pitching(divisionId: $division) { name outs } }
+        }`,
+        { division: f.divisionA, game: f.games[0].id, team: f.teamA }
+      )
+      expect(answer.body.errors).equals(undefined)
+      const { division, game, team } = answer.body.data
+      const rest = async <T>(path: string): Promise<T> =>
+        (await (await f.h.request('GET', path, undefined, 101)).json()) as T
+      interface Line {
+        shortName: string
+        h: number
+        outs: number
+      }
+      const teams = await rest<Array<{ id: string; name: string }>>(
+        `/divisions/${f.divisionA}/teams`
+      )
+      expect(division.teams).deep.equals(
+        teams.map(row => ({ id: row.id, name: row.name }))
+      )
+      const standings = await rest<
+        Array<{
+          teamId: string
+          teamName: string
+          w: number
+          l: number
+          t: number
+        }>
+      >(`/divisions/${f.divisionA}/standings`)
+      expect(division.standings).to.have.length.above(0)
+      expect(division.standings).deep.equals(
+        standings.map(row => ({
+          team: { id: row.teamId, name: row.teamName },
+          wins: row.w,
+          losses: row.l,
+          ties: row.t
+        }))
+      )
+      const stats = await rest<{ batting: Line[]; pitching: Line[] }>(
+        `/divisions/${f.divisionA}/stats`
+      )
+      expect(division.batting).deep.equals(
+        stats.batting.map(line => ({ name: line.shortName, h: line.h }))
+      )
+      expect(division.pitching).deep.equals(
+        stats.pitching.map(line => ({ name: line.shortName, outs: line.outs }))
+      )
+      const detail = await rest<{ group: { name: string } }>(
+        `/divisions/${f.divisionA}`
+      )
+      expect(game.division).deep.equals({
+        id: f.divisionA,
+        name: detail.group.name
+      })
+      const pitching = await rest<Line[]>(
+        `/teams/${f.teamA}/stats?kind=pitching&divisionId=${f.divisionA}`
+      )
+      expect(team.pitching).to.have.length.above(0)
+      expect(team.pitching).deep.equals(
+        pitching.map(line => ({ name: line.shortName, outs: line.outs }))
+      )
     })
   })
 
@@ -484,7 +559,7 @@ describe('the GraphQL API', function () {
   describe('stats from the database', function () {
     const STATS = `query ($filter: StatsFilter, $groupBy: [StatsGroup!], $perspective: StatsPerspective!, $orderBy: StatsOrder, $limit: Int) {
       stats(filter: $filter, groupBy: $groupBy, perspective: $perspective, orderBy: $orderBy, limit: $limit) {
-        player { id name } team { id name } opponent { id name } season { id name }
+        player { id name } team { id name } opponent { id name } division { id name }
         side outs runners firstPitch games pa ab h hr k rbi avg slg ops kRate
         firstPitchKnown firstPitchStrikeRate firstPitchBallRate whip ip outsMade
         pitches pitchedPa pitchesPerPa
@@ -554,7 +629,7 @@ describe('the GraphQL API', function () {
       expect(firstBall.body.data.stats[0]).deep.include({ pa: 3, h: 2, k: 1 })
     })
 
-    it('splits by home and away, by opponent, by season and by dates', async function () {
+    it('splits by home and away, by opponent, by division and by dates', async function () {
       const filter = { playerId: alfonso }
       const byOpponent = await stats(105, {
         filter,
@@ -582,12 +657,12 @@ describe('the GraphQL API', function () {
         filter: { ...filter, from: '2026-09-10T00:00:00Z' }
       })
       expect(since.body.data.stats[0]).deep.include({ pa: 4, games: 1 })
-      const bySeason = await stats(105, { filter, groupBy: ['SEASON'] })
+      const byDivision = await stats(105, { filter, groupBy: ['DIVISION'] })
       expect(
-        (bySeason.body.data.stats as Array<{ season: { id: string } }>)
-          .map(line => line.season.id)
+        (byDivision.body.data.stats as Array<{ division: { id: string } }>)
+          .map(line => line.division.id)
           .sort()
-      ).deep.equals([f.playoffs, f.seasonA].sort())
+      ).deep.equals([f.playoffs, f.divisionA].sort())
       const team = await stats(105, {
         filter: { teamId: f.teamA },
         groupBy: ['PLAYER', 'TEAM']
@@ -978,7 +1053,7 @@ describe('the GraphQL API', function () {
       expect(long.status).equals(400)
       const tooDeep = await ask(
         207,
-        `{ season(id: "${f.seasonA}") { teams { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { games { id } } } } } } } } } } } }`
+        `{ division(id: "${f.divisionA}") { teams { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { games { id } } } } } } } } } } } }`
       )
       expect(tooDeep.status).equals(400)
       expect(tooDeep.body.errors?.[0].message).includes(`${MAX_DEPTH} levels`)
@@ -987,7 +1062,7 @@ describe('the GraphQL API', function () {
       const throughFragments = await ask(
         207,
         `fragment Side on Team { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { id } } } } } } } } }
-        { season(id: "${f.seasonA}") { teams { ...Side ... on Team { id } } } }`
+        { division(id: "${f.divisionA}") { teams { ...Side ... on Team { id } } } }`
       )
       expect(throughFragments.status).equals(400)
       expect(throughFragments.body.errors?.[0].message).includes('levels')
@@ -996,7 +1071,7 @@ describe('the GraphQL API', function () {
       const chain = Array.from(
         { length: 25 },
         (_, i) =>
-          `fragment F${i} on Query { seasons { id } ${i < 24 ? `...F${i + 1} ...F${i + 1}` : ''} }`
+          `fragment F${i} on Query { divisions { id } ${i < 24 ? `...F${i + 1} ...F${i + 1}` : ''} }`
       ).join(' ')
       const started = Date.now()
       const doubled = await ask(207, `query { ...F0 } ${chain}`)

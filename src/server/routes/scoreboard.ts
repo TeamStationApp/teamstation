@@ -91,7 +91,7 @@ export function scoreboardRoutes(
       .select([
         'home_team_id as homeTeamId',
         'away_team_id as awayTeamId',
-        'season_id as seasonId',
+        'division_id as divisionId',
         'start_at as startAt'
       ])
       .where('id', '=', gameId)

@@ -191,7 +191,7 @@ async function coarsePointerHold(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * A reader of the season's announcements may copy, pin and react to a
+ * A reader of the division's announcements may copy, pin and react to a
  * post, never reply to or delete it, and has no composer to drop a file on.
  */
 async function readerRestrictions(ctx: HarnessContext): Promise<void> {
@@ -217,7 +217,7 @@ async function readerRestrictions(ctx: HarnessContext): Promise<void> {
       timeout: 60000
     })
     const found = (await m.evalBrowserScript({
-      script: `const r=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});const chat=(await r.json()).find(x=>x.kind==='seasonAnnouncements'&&!x.canPost&&x.lastSeq>0);if(!chat)throw new Error('Existing reader fixture unavailable');return JSON.stringify(chat.id)`
+      script: `const r=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});const chat=(await r.json()).find(x=>x.kind==='divisionAnnouncements'&&!x.canPost&&x.lastSeq>0);if(!chat)throw new Error('Existing reader fixture unavailable');return JSON.stringify(chat.id)`
     })) as { data: string }
     const id = JSON.parse(found.data) as string
     await m.openLink({ link: chat.origin + '/chat/' + id })

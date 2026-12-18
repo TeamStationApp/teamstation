@@ -24,12 +24,12 @@ import { serverConfig } from '../serverConfig'
  *
  * Use counts come with them, so a link that families have already used does
  * not read as new. The people who used them are already here: the migration
- * brought PeerTube's channel allow-lists across as season members, and this is
+ * brought PeerTube's channel allow-lists across as division members, and this is
  * about the door staying open, not about who came through it.
  *
- * Which channel maps to which team or season is operational fact, not program
+ * Which channel maps to which team or division is operational fact, not program
  * logic, so it lives in a JSON file passed with `--map` and kept outside this
- * repository: the channels are real teams and seasons. A channel is named by
+ * repository: the channels are real teams and divisions. A channel is named by
  * what it is called, never by its id: the development and production
  * databases number the same team differently.
  *
@@ -63,6 +63,14 @@ function readMap(file: string): ChannelMapping[] {
   if (!Array.isArray(channels)) {
     throw new Error(`${file}: needs a "channels" array`)
   }
+  // A mapping written before seasons became divisions would otherwise be
+  // looked up as a league, so the whole file is refused before anything is
+  // written.
+  for (const mapping of channels as ChannelMapping[])
+    if ((mapping.scopeType as string | undefined) === 'season')
+      throw new Error(
+        `${file}: channel "${mapping.channel}" has scopeType "season", which is now "division"`
+      )
   return channels as ChannelMapping[]
 }
 
@@ -181,7 +189,7 @@ async function main(): Promise<void> {
   }
 }
 
-/** The team, season or league this channel's invite belongs to. */
+/** The team, division or league this channel's invite belongs to. */
 async function resolveScope(
   db: ReturnType<typeof makeDatabase>,
   mapping: ChannelMapping
@@ -199,9 +207,9 @@ async function resolveScope(
       .executeTakeFirst()
     return row?.id
   }
-  if (mapping.scopeType === 'season') {
+  if (mapping.scopeType === 'division') {
     const row = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select(['id'])
       .where('name', '=', mapping.scopeName)
       .executeTakeFirst()

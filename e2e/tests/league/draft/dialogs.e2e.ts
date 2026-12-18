@@ -28,8 +28,8 @@ const SORTS = 12
 /** Ratings enough for the list of sorts to run past a phone's screen. */
 const RATINGS = 24
 
-/** Seasons enough to run past a short phone's screen several times over. */
-const SEASONS = 24
+/** Divisions enough to run past a short phone's screen several times over. */
+const DIVISIONS = 24
 
 /**
  * On a phone the draft goes on taking touches after each of its dialogs that
@@ -153,16 +153,16 @@ async function takesTouches(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * A league with more seasons than a short, narrow phone shows: the create
- * dialog's season list scrolls to its last season and to Back under it, and
+ * A league with more divisions than a short, narrow phone shows: the create
+ * dialog's division list scrolls to its last division and to Back under it, and
  * the form after it to Cancel.
  */
-async function manySeasons(ctx: HarnessContext): Promise<void> {
+async function manyDivisions(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const sql = stackSql(ctx)
-  for (let one = 1; one <= SEASONS; one++)
-    await insert(sql, 'seasons', {
-      id: newId('season'),
+  for (let one = 1; one <= DIVISIONS; one++)
+    await insert(sql, 'divisions', {
+      id: newId('division'),
       league_id: world.ids.league,
       name: 'Autumn Division ' + String(one).padStart(2, '0'),
       year: Number(moved(world, '2027')),
@@ -204,26 +204,26 @@ async function manySeasons(ctx: HarnessContext): Promise<void> {
         (target.contains(top) || top.contains(target))
       )
     }, css)
-  const back = '[data-testid="draft-create-season-back"]'
-  const seasons = '[data-testid="draft-create-seasons"]'
+  const back = '[data-testid="draft-create-division-back"]'
+  const divisions = '[data-testid="draft-create-divisions"]'
   const form = '[data-testid="draft-create-form"]'
   await web.m.tapOn({ text: '^Create draft$', timeout: 20000 })
   await element(web, form)
-  await web.m.tapOn({ text: '^Choose season$', timeout: 15000 })
-  await element(web, seasons)
+  await web.m.tapOn({ text: '^Choose division$', timeout: 15000 })
+  await element(web, divisions)
   await element(web, form, true)
   await new Promise(resolve => setTimeout(resolve, 600))
-  expect(await atTheEnd(back), 'Back in reach under the seasons').eq(true)
+  expect(await atTheEnd(back), 'Back in reach under the divisions').eq(true)
   expect(await fitsWidth(web), 'no sideways scrolling').eq(true)
-  await web.m.takeScreenshot({ path: ctx.artifact('many-seasons-end.png') })
+  await web.m.takeScreenshot({ path: ctx.artifact('many-divisions-end.png') })
   await tapCss(web, back)
   await element(web, form)
-  await element(web, seasons, true)
-  // The last season, which only the scroll brings into reach.
-  await web.m.tapOn({ text: '^Choose season$', timeout: 15000 })
-  await element(web, seasons)
+  await element(web, divisions, true)
+  // The last division, which only the scroll brings into reach.
+  await web.m.tapOn({ text: '^Choose division$', timeout: 15000 })
+  await element(web, divisions)
   await new Promise(resolve => setTimeout(resolve, 600))
-  const last = seasons + ' [role="button"][aria-label*="Division 24"]'
+  const last = divisions + ' [role="button"][aria-label*="Division 24"]'
   await atTheEnd(last)
   await tapCss(web, last)
   await element(web, form)
@@ -282,7 +282,7 @@ async function teamName(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/dialogs',
   title:
-    'The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name',
+    'The draft takes touches after a sort is chosen and a publication confirmed, a long division list scrolls to its end, and a team opens from its name',
   kind: 'e2e',
   covers: [
     'src/app/drafts/DraftSort.tsx',
@@ -313,12 +313,12 @@ export default defineHarness({
   manual: false,
   scenarioOn: {
     'takes-touches': ['ios-app', 'android-app'],
-    'many-seasons': ['web-chromium'],
+    'many-divisions': ['web-chromium'],
     'team-name': ['web-chromium']
   },
   scenarios: {
     'takes-touches': takesTouches,
-    'many-seasons': manySeasons,
+    'many-divisions': manyDivisions,
     'team-name': teamName
   }
 })

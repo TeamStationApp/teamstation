@@ -231,7 +231,7 @@ describe('the phone shell offline', () => {
       }
       if (path.endsWith('/me/home'))
         return new Response(
-          JSON.stringify({ teams: [], seasons: [], leagues: [] }),
+          JSON.stringify({ teams: [], divisions: [], leagues: [] }),
           { status: 200 }
         )
       if (path.endsWith('/auth/me'))
@@ -306,7 +306,7 @@ describe('the phone shell offline', () => {
       'no form'
     ).equals(null)
     expect(find('Create Team'), 'still on Home').not.equals(undefined)
-    for (const label of ['Create Season', 'Create League']) {
+    for (const label of ['Create Division', 'Create League']) {
       await press(label)
       expect(find(label), label).not.equals(undefined)
     }

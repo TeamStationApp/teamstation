@@ -127,9 +127,9 @@ describe('the umpire-league world', function () {
       { id: ids.field, name: 'Field', position: 1 }
     ])
     const counts = await the()
-      .selectFrom('season_umpire_type_requirements')
+      .selectFrom('division_umpire_type_requirements')
       .select(['type_id', 'required_count', 'optional_count'])
-      .where('season_id', '=', ids.regular)
+      .where('division_id', '=', ids.regular)
       .execute()
     const legacyId = { [ids.plate]: 'uty_plate', [ids.field]: 'uty_field' }
     expect(
@@ -146,9 +146,9 @@ describe('the umpire-league world', function () {
       )
     ).deep.equals(fixturePositions())
     const required = await the()
-      .selectFrom('season_umpire_requirements')
+      .selectFrom('division_umpire_requirements')
       .select('level_id')
-      .where('season_id', '=', ids.regular)
+      .where('division_id', '=', ids.regular)
       .execute()
     expect(required).deep.equals([{ level_id: ids.majors }])
     const umpires = await the()
@@ -172,29 +172,29 @@ describe('the umpire-league world', function () {
     ])
     const game = await the()
       .selectFrom('games')
-      .select(['season_id', 'home_team_id', 'away_team_id', 'start_at'])
+      .select(['division_id', 'home_team_id', 'away_team_id', 'start_at'])
       .where('id', '=', ids.game)
       .executeTakeFirstOrThrow()
     expect(game).deep.equals({
-      season_id: ids.regular,
+      division_id: ids.regular,
       home_team_id: ids.hawks,
       away_team_id: ids.eagles,
       start_at: new Date('2038-04-04T00:00:00Z')
     })
-    const seasons = await the()
-      .selectFrom('seasons')
+    const divisions = await the()
+      .selectFrom('divisions')
       .select(['id', 'name', 'ends_on'])
       .where('league_id', '=', ids.league)
       .orderBy('name')
       .execute()
-    expect(seasons.map(s => s.name)).deep.equals([
+    expect(divisions.map(s => s.name)).deep.equals([
       'Demo Playoffs',
       'Demo Regular'
     ])
     // Demo Playoffs has ended at any real date; Demo Regular has not.
     const today = new Date().toISOString().slice(0, 10)
     const ends = (id: string): string => {
-      const value = seasons.find(s => s.id === id)?.ends_on as unknown
+      const value = divisions.find(s => s.id === id)?.ends_on as unknown
       return value instanceof Date
         ? value.toISOString().slice(0, 10)
         : String(value)

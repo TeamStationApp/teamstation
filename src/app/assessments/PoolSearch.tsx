@@ -100,7 +100,7 @@ export interface RemovalWarning {
 interface Props {
   client: TeamStationClient
   leagueId: string
-  seasonId?: string
+  divisionId?: string
   role: Role
   /** Those already added, listed with their red X. */
   selected: readonly PoolChoice[]
@@ -404,7 +404,7 @@ function rowOfResult(result: SearchPersonResult): Row {
 export function PoolSearch({
   client,
   leagueId,
-  seasonId,
+  divisionId,
   role,
   selected,
   removable = true,
@@ -546,10 +546,10 @@ export function PoolSearch({
       const params = new URLSearchParams({ q: text, limit: '50' })
       if (after != null) params.set('after', after)
       if (role === 'team')
-        return await client.drafts.teams(leagueId, seasonId!, params)
+        return await client.drafts.teams(leagueId, divisionId!, params)
       return await client.assessments.search(leagueId, role, params)
     },
-    [client, leagueId, seasonId, text, role]
+    [client, leagueId, divisionId, text, role]
   )
   useEffect(() => {
     if (!viaHttp) return

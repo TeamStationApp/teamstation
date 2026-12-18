@@ -7,6 +7,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { effectiveAdminIds } from '../../server/groups/adminGuard'
 import { ownershipPreflight } from '../../server/groups/ownershipPreflight'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { withSeasonNames } from '../testDatabase'
 import { migration123CoveredAdmins as migration } from './123coveredAdmins'
 
 describe('covered administrator migration', function () {
@@ -18,9 +19,13 @@ describe('covered administrator migration', function () {
   afterEach(async () => {
     await f?.h.close()
   })
+  // 123's SQL meets the tables and values it was written for.
   async function run(): Promise<void> {
     await f.h.db.transaction().execute(async trx => {
-      await sql.raw(migration.up).execute(trx)
+      await withSeasonNames(
+        async text => await sql.raw(text).execute(trx),
+        async () => await sql.raw(migration.up).execute(trx)
+      )
     })
   }
   const roles = async (): Promise<unknown[]> =>
@@ -56,7 +61,7 @@ describe('covered administrator migration', function () {
       ])
       .execute()
     await run()
-    for (const id of [f.seasonA, f.playoffs, f.teamA])
+    for (const id of [f.divisionA, f.playoffs, f.teamA])
       expect(
         await f.h.db
           .selectFrom('scope_roles')
@@ -67,7 +72,7 @@ describe('covered administrator migration', function () {
           .execute()
       ).length(0)
     for (const group of [
-      { kind: 'season' as const, id: f.seasonA },
+      { kind: 'division' as const, id: f.divisionA },
       { kind: 'team' as const, id: f.teamA }
     ])
       expect(await effectiveAdminIds(f.h.db, group)).includes(
@@ -92,12 +97,15 @@ describe('covered administrator migration', function () {
       await f.h.db
         .selectFrom('scope_roles')
         .select('id')
-        .where('scope_id', 'in', [f.standaloneSeason, f.standaloneTeam])
+        .where('scope_id', 'in', [f.standaloneDivision, f.standaloneTeam])
         .execute()
     ).length(2)
     const first = await roles()
     await run()
-    await sql.raw(migration.down).execute(f.h.db)
+    await withSeasonNames(
+      async text => await sql.raw(text).execute(f.h.db),
+      async () => await sql.raw(migration.down).execute(f.h.db)
+    )
     expect(await roles()).deep.equals(first)
   })
   it('preserves inactive, merged and login-disabled grants', async () => {
@@ -142,7 +150,7 @@ describe('covered administrator migration', function () {
         .where('key', '=', 'creation.hierarchyReady')
         .execute()
       await f.h.db
-        .deleteFrom('season_team_parents')
+        .deleteFrom('division_team_parents')
         .where('team_id', '=', f.teamA)
         .execute()
       await f.h.db
@@ -151,8 +159,8 @@ describe('covered administrator migration', function () {
         .where('id', '=', f.teamA)
         .execute()
       await f.h.db
-        .insertInto('season_teams')
-        .values({ team_id: f.teamA, season_id: f.seasonA })
+        .insertInto('division_teams')
+        .values({ team_id: f.teamA, division_id: f.divisionA })
         .execute()
       await run()
       expect(
@@ -170,14 +178,14 @@ describe('covered administrator migration', function () {
       .where('key', '=', 'creation.hierarchyReady')
       .execute()
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { team_id: f.teamA, season_id: f.seasonA },
-        { team_id: f.teamA, season_id: f.playoffs },
-        { team_id: f.teamB, season_id: f.seasonB }
+        { team_id: f.teamA, division_id: f.divisionA },
+        { team_id: f.teamA, division_id: f.playoffs },
+        { team_id: f.teamB, division_id: f.divisionB }
       ])
       .execute()
-    await f.h.db.deleteFrom('season_team_parents').execute()
+    await f.h.db.deleteFrom('division_team_parents').execute()
     await f.h.db
       .updateTable('teams')
       .set({ league_id: null })
@@ -187,7 +195,7 @@ describe('covered administrator migration', function () {
     // The cutover may still choose no parent for a team, so its grant stays.
     const standalone = await ownershipPreflight(f.h.db, {
       dryRun: true,
-      choices: [{ teamId: f.teamA, parentSeasonIds: [] }]
+      choices: [{ teamId: f.teamA, parentDivisionIds: [] }]
     })
     expect(standalone.conflicts).deep.equals([])
     const safe = await ownershipPreflight(f.h.db, { dryRun: false })

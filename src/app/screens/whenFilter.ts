@@ -9,7 +9,7 @@ export { endsAt, LIVE_GRACE_MS, nextGameIndex } from '../../common/nextGame'
  * ever scored does not stay upcoming for ever: the app was offering a game
  * from February as something still to come, which is what §19 of the plan was
  * written to stop. Splitting on the score alone is what did that, and the
- * season page went on doing it after the schedule stopped, because the rule
+ * division page went on doing it after the schedule stopped, because the rule
  * lived at the call site. It lives here now.
  */
 export type When = 'past' | 'upcoming' | 'all'
@@ -67,7 +67,7 @@ export function gamesFor<T extends Datable>(
   })
 }
 
-/** Oldest first, the way a season is read; a game with no date goes last. */
+/** Oldest first, the way a division is read; a game with no date goes last. */
 export function chronological<T extends Datable>(games: readonly T[]): T[] {
   return [...games].sort((a, b) => {
     if (a.startAt == null || b.startAt == null) {

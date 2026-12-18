@@ -49,16 +49,16 @@ import {
 
 const scopes = (
   teamIds: string[],
-  seasonIds: string[],
+  divisionIds: string[],
   isAdmin = false
 ): VisibleScopes => ({
   teamIds: new Set(teamIds),
-  seasonIds: new Set(seasonIds),
+  divisionIds: new Set(divisionIds),
   isAdmin
 })
 
 /**
- * The role flags against a real tree: two leagues, three seasons, four teams.
+ * The role flags against a real tree: two leagues, three divisions, four teams.
  *
  * `lea_a` holds `sea_a1` (teams `tem_a1`, `tem_a2`) and `sea_a2` (`tem_a3`);
  * `lea_b` holds `sea_b1` (`tem_b1`). Every flag is set at each height by a
@@ -90,7 +90,7 @@ describe('role flags', function () {
   /** Where each height's row is set, and which teams it must reach. */
   const HEIGHTS = [
     { type: 'league', id: 'lea_a', teams: ['tem_a1', 'tem_a2', 'tem_a3'] },
-    { type: 'season', id: 'sea_a1', teams: ['tem_a1', 'tem_a2'] },
+    { type: 'division', id: 'sea_a1', teams: ['tem_a1', 'tem_a2'] },
     { type: 'team', id: 'tem_a2', teams: ['tem_a2'] }
   ] as const
 
@@ -118,7 +118,7 @@ describe('role flags', function () {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
@@ -157,28 +157,28 @@ describe('role flags', function () {
       )
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: 'sea_a1', team_id: 'tem_a1' },
-        { season_id: 'sea_a1', team_id: 'tem_a2' },
-        { season_id: 'sea_a2', team_id: 'tem_a3' },
-        { season_id: 'sea_b1', team_id: 'tem_b1' }
+        { division_id: 'sea_a1', team_id: 'tem_a1' },
+        { division_id: 'sea_a1', team_id: 'tem_a2' },
+        { division_id: 'sea_a2', team_id: 'tem_a3' },
+        { division_id: 'sea_b1', team_id: 'tem_b1' }
       ])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: 'sea_a1', team_id: 'tem_a1' },
-        { season_id: 'sea_a1', team_id: 'tem_a2' },
-        { season_id: 'sea_a2', team_id: 'tem_a3' },
-        { season_id: 'sea_b1', team_id: 'tem_b1' }
+        { division_id: 'sea_a1', team_id: 'tem_a1' },
+        { division_id: 'sea_a1', team_id: 'tem_a2' },
+        { division_id: 'sea_a2', team_id: 'tem_a3' },
+        { division_id: 'sea_b1', team_id: 'tem_b1' }
       ])
       .execute()
 
     const rows: Array<{
       name: string
       roles: Array<{
-        type: 'league' | 'season' | 'team'
+        type: 'league' | 'division' | 'team'
         id: string
         role: Role
       }>
@@ -197,7 +197,7 @@ describe('role flags', function () {
         name: 'union',
         roles: [
           { type: 'league', id: 'lea_b', role: 'coach' },
-          { type: 'season', id: 'sea_a2', role: 'coach' },
+          { type: 'division', id: 'sea_a2', role: 'coach' },
           { type: 'team', id: 'tem_a1', role: 'coach' },
           { type: 'team', id: 'tem_a1', role: 'songkeeper' }
         ]
@@ -212,9 +212,9 @@ describe('role flags', function () {
       { name: 'player', roles: [] },
       { name: 'guardian', roles: [] },
       { name: 'member', roles: [] },
-      { name: 'seasonMember', roles: [] },
+      { name: 'divisionMember', roles: [] },
       { name: 'leagueMember', roles: [] },
-      { name: 'otherSeasonMember', roles: [] },
+      { name: 'otherDivisionMember', roles: [] },
       { name: 'survivor', roles: [] },
       { name: 'closedMember', roles: [] }
     ]
@@ -278,25 +278,25 @@ describe('role flags', function () {
         kind: 'guardian'
       })
       .execute()
-    // Members of a level above the team: of a season, of a league, of the
-    // other league's season, and of a season through a row since closed.
+    // Members of a level above the team: of a division, of a league, of the
+    // other league's division, and of a division through a row since closed.
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values([
         {
-          id: makeId('seasonMember'),
-          user_id: userIdOfGumbo(idOf('seasonMember')),
-          season_id: 'sea_a1'
+          id: makeId('divisionMember'),
+          user_id: userIdOfGumbo(idOf('divisionMember')),
+          division_id: 'sea_a1'
         },
         {
-          id: makeId('seasonMember'),
-          user_id: userIdOfGumbo(idOf('otherSeasonMember')),
-          season_id: 'sea_b1'
+          id: makeId('divisionMember'),
+          user_id: userIdOfGumbo(idOf('otherDivisionMember')),
+          division_id: 'sea_b1'
         },
         {
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: userIdOfGumbo(idOf('closedMember')),
-          season_id: 'sea_a2'
+          division_id: 'sea_a2'
         }
       ])
       .execute()
@@ -332,7 +332,7 @@ describe('role flags', function () {
     return TEAMS.filter(teamId => hasRole(scopes, role, teamId))
   }
 
-  it('carries each flag down from a league, a season or a team, and never across', async function () {
+  it('carries each flag down from a league, a division or a team, and never across', async function () {
     for (const flag of ROLE_FLAGS) {
       for (const height of HEIGHTS) {
         expect(
@@ -342,7 +342,7 @@ describe('role flags', function () {
       }
     }
     const league = await scopesOf('scorekeeper@lea_a')
-    expect([...league.scorekeeper.seasonIds].sort()).deep.equals([
+    expect([...league.scorekeeper.divisionIds].sort()).deep.equals([
       'sea_a1',
       'sea_a2'
     ])
@@ -434,7 +434,7 @@ describe('role flags', function () {
             given.get(userIdOfGumbo(made.userId)) ?? []
           ])
       )
-    // Everything set on the team, its season and its league; no implied
+    // Everything set on the team, its division and its league; no implied
     // songkeeper for the scorekeeper, no flags for the admin.
     expect(named(await givenRolesOnTeam(db, 'tem_a2'))).deep.equals(
       Object.fromEntries([
@@ -480,7 +480,7 @@ describe('role flags', function () {
         false
       )
       expect(
-        scopes.leagueIds.size + scopes.seasonIds.size + scopes.teamIds.size
+        scopes.leagueIds.size + scopes.divisionIds.size + scopes.teamIds.size
       ).equals(0)
     }
     const league = await adminScopes(
@@ -490,12 +490,12 @@ describe('role flags', function () {
     )
     expect({
       leagueIds: [...league.leagueIds],
-      seasonIds: [...league.seasonIds].sort(),
+      divisionIds: [...league.divisionIds].sort(),
       teamIds: [...league.teamIds].sort(),
       isAdmin: league.isAdmin
     }).deep.equals({
       leagueIds: ['lea_a'],
-      seasonIds: ['sea_a1', 'sea_a2'],
+      divisionIds: ['sea_a1', 'sea_a2'],
       teamIds: ['tem_a1', 'tem_a2', 'tem_a3'],
       isAdmin: false
     })
@@ -505,56 +505,56 @@ describe('role flags', function () {
     expect(site.isAdmin).equals(true)
   })
 
-  it('makes a season or league member a member of every team below it', async function () {
-    // A team of League A in none of its seasons, there only by its league.
+  it('makes a division or league member a member of every team below it', async function () {
+    // A team of League A in none of its divisions, there only by its league.
     await db
       .insertInto('teams')
       .values({ id: 'tem_a9', name: 'tem_a9', league_id: 'lea_a' })
       .execute()
     const reach = async (
       name: string
-    ): Promise<{ teams: string[]; seasons: string[] }> => {
+    ): Promise<{ teams: string[]; divisions: string[] }> => {
       const scopes = await visibleScopes(db, userIdOfGumbo(idOf(name)), false)
       return {
         teams: [...scopes.teamIds].sort(),
-        seasons: [...scopes.seasonIds].sort()
+        divisions: [...scopes.divisionIds].sort()
       }
     }
     try {
-      expect(await reach('seasonMember')).deep.equals({
+      expect(await reach('divisionMember')).deep.equals({
         teams: ['tem_a1', 'tem_a2'],
-        seasons: ['sea_a1']
+        divisions: ['sea_a1']
       })
       expect(await reach('leagueMember')).deep.equals({
         teams: ['tem_a1', 'tem_a2', 'tem_a3', 'tem_a9'],
-        seasons: ['sea_a1', 'sea_a2']
+        divisions: ['sea_a1', 'sea_a2']
       })
-      // A member of another league's season reaches none of League A's
+      // A member of another league's division reaches none of League A's
       // teams, and a team member no team beside their own.
-      expect(await reach('otherSeasonMember')).deep.equals({
+      expect(await reach('otherDivisionMember')).deep.equals({
         teams: ['tem_b1'],
-        seasons: ['sea_b1']
+        divisions: ['sea_b1']
       })
       expect(await reach('member')).deep.equals({
         teams: ['tem_a2'],
-        seasons: []
+        divisions: []
       })
       const scopes = await visibleScopes(
         db,
-        userIdOfGumbo(idOf('seasonMember')),
+        userIdOfGumbo(idOf('divisionMember')),
         false
       )
       expect(canSeeTeam(scopes, 'tem_a2')).equals(true)
       expect(canSeeTeam(scopes, 'tem_a3')).equals(false)
-      // A season membership written under a row since merged is the
+      // A division membership written under a row since merged is the
       // survivor's; the closed row itself reaches nothing.
       expect(await reach('survivor')).deep.equals({
         teams: ['tem_a3'],
-        seasons: ['sea_a2']
+        divisions: ['sea_a2']
       })
       expect(await reach('closedMember')).deep.equals({
         teams: [],
-        seasons: []
+        divisions: []
       })
       // Membership is not a role, and no name comes with it.
       expect(rolesOnTeam(await scopesOf('leagueMember'), 'tem_a1')).deep.equals(
@@ -563,7 +563,7 @@ describe('role flags', function () {
       expect(
         await mayEditName(
           db,
-          userIdOfGumbo(idOf('seasonMember')),
+          userIdOfGumbo(idOf('divisionMember')),
           userIdOfGumbo(idOf('player')),
           {
             isAdmin: false
@@ -579,7 +579,7 @@ describe('role flags', function () {
     const player = idOf('player')
     const about = { isAdmin: false }
     // An admin, coach, assistant or scorekeeper, set on the team or carried
-    // down from its season or league: a scorekeeper may keep the roster alone.
+    // down from its division or league: a scorekeeper may keep the roster alone.
     for (const role of ['admin', 'coach', 'assistant', 'scorekeeper']) {
       for (const height of HEIGHTS) {
         const name = `${role}@${height.id}`
@@ -1044,7 +1044,7 @@ describe('guardians', function () {
  * Who reads a person's full name without being able to change it: the people
  * managers of a level whose people list holds them.
  *
- * League `lea_v` holds season `sea_v1` (teams `tem_v1` and `tem_v2`);
+ * League `lea_v` holds division `sea_v1` (teams `tem_v1` and `tem_v2`);
  * `tem_vold` was merged into `tem_v1`. League `lea_w` holds `sea_w1`
  * (`tem_w1`). Placeholder `tem_vx` is kept by `sea_v1`, `tem_vy` by
  * `tem_v1`, and `tem_vz` by `tem_vx`, a placeholder, so by nobody.
@@ -1138,7 +1138,7 @@ describe('mayViewFullNames', function () {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: '2026-03-01',
@@ -1174,7 +1174,7 @@ describe('mayViewFullNames', function () {
           id: 'tem_vx',
           name: 'Demo Visitors',
           kind: 'external',
-          custodian_type: 'season',
+          custodian_type: 'division',
           custodian_id: 'sea_v1'
         },
         {
@@ -1194,16 +1194,16 @@ describe('mayViewFullNames', function () {
       ])
       .execute()
     const links = [
-      { season_id: 'sea_v1', team_id: 'tem_v1' },
-      { season_id: 'sea_v1', team_id: 'tem_v2' },
-      { season_id: 'sea_w1', team_id: 'tem_w1' }
+      { division_id: 'sea_v1', team_id: 'tem_v1' },
+      { division_id: 'sea_v1', team_id: 'tem_v2' },
+      { division_id: 'sea_w1', team_id: 'tem_w1' }
     ]
-    await db.insertInto('season_teams').values(links).execute()
-    await db.insertInto('season_team_parents').values(links).execute()
+    await db.insertInto('division_teams').values(links).execute()
+    await db.insertInto('division_team_parents').values(links).execute()
 
     const role = (
       name: string,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string,
       given: Role
     ): Insertable<ScopeRolesTable> => ({
@@ -1218,7 +1218,7 @@ describe('mayViewFullNames', function () {
       .insertInto('scope_roles')
       .values([
         role('Tony La Russa', 'league', 'lea_v', 'admin'),
-        role('Joe Torre', 'season', 'sea_v1', 'coach'),
+        role('Joe Torre', 'division', 'sea_v1', 'coach'),
         role('Dusty Baker', 'team', 'tem_v1', 'assistant'),
         role('Bruce Bochy', 'team', 'tem_v1', 'admin'),
         role('Terry Francona', 'team', 'tem_v1', 'scorekeeper'),
@@ -1256,18 +1256,18 @@ describe('mayViewFullNames', function () {
       ])
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values([
         {
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: idOf('Mike Trout'),
-          season_id: 'sea_v1',
+          division_id: 'sea_v1',
           joined_at: new Date()
         },
         {
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: idOf('Rickey Henderson'),
-          season_id: 'sea_v1',
+          division_id: 'sea_v1',
           joined_at: new Date()
         }
       ])
@@ -1296,7 +1296,7 @@ describe('mayViewFullNames', function () {
         },
         {
           user_id: idOf('Edgar Martinez'),
-          group_type: 'season',
+          group_type: 'division',
           group_id: 'sea_v1'
         }
       ])
@@ -1376,7 +1376,7 @@ describe('mayViewFullNames', function () {
     expect(await sees('Bobby Cox', 'Mookie Betts', true)).equals(true)
   })
 
-  it('reads in full whom a team, a season and a league people manager has on a list of theirs', async function () {
+  it('reads in full whom a team, a division and a league people manager has on a list of theirs', async function () {
     // A team's assistant: its adults and players, and the league's members,
     // role holders and the team's followers shown on its list.
     for (const person of [
@@ -1391,10 +1391,10 @@ describe('mayViewFullNames', function () {
       'Craig Biggio'
     ])
       expect(await sees('Dusty Baker', person), person).equals(true)
-    // Not another team's adult, nor the season's follower.
+    // Not another team's adult, nor the division's follower.
     for (const person of ['Aaron Judge', 'Edgar Martinez', 'Chipper Jones'])
       expect(await sees('Dusty Baker', person), person).equals(false)
-    // A season's coach: an adult on a team the season reaches, its member,
+    // A division's coach: an adult on a team the division reaches, its member,
     // follower, and the league's members and role holders.
     for (const person of [
       'Aaron Judge',
@@ -1407,7 +1407,7 @@ describe('mayViewFullNames', function () {
     ])
       expect(await sees('Joe Torre', person), person).equals(true)
     // A league's administrator: all of those, and the league's umpire, whose
-    // profile they open; a season's coach is not shown the umpire.
+    // profile they open; a division's coach is not shown the umpire.
     for (const person of [
       'Aaron Judge',
       'Mike Trout',
@@ -1484,7 +1484,7 @@ describe('mayViewFullNames', function () {
   })
 
   it("gives a placeholder team's people to its custodian's administrators", async function () {
-    // Kept by the season: its league's administrator, not its coach.
+    // Kept by the division: its league's administrator, not its coach.
     expect(await sees('Tony La Russa', 'Javy Lopez')).equals(true)
     expect(await sees('Joe Torre', 'Javy Lopez')).equals(false)
     // Kept by a full team: its administrator, not its assistant.

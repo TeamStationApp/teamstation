@@ -13,7 +13,7 @@ import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { schedulesFor } from '../groups/rights'
 import { practiceSettingsOf } from '../scheduler/practiceSettings'
-import { seasonRows } from '../scheduler/setup'
+import { divisionRows } from '../scheduler/setup'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
@@ -32,7 +32,7 @@ export interface SoftBooking {
 export interface PracticeSnapshot {
   input: PracticeInput
   teamNames: Record<string, string>
-  seasonNames: Record<string, string>
+  divisionNames: Record<string, string>
   /**
    * Each of the input's soft busy times, by its `ref`: the league whose
    * booking it is and what kind. Kept here, beside the input, so the device
@@ -44,21 +44,21 @@ export interface PracticeSnapshot {
 /** Published starts in these blocks guide recurring and rotating schedules, even after their dates pass. */
 async function publishedSlots(
   db: Db,
-  season: PracticeInput['seasons'][number]
-): Promise<NonNullable<typeof season.publishedSlots>> {
-  const { blocks } = season.settings
-  if (blocks.length === 0 || season.teamIds.length === 0) return []
+  division: PracticeInput['divisions'][number]
+): Promise<NonNullable<typeof division.publishedSlots>> {
+  const { blocks } = division.settings
+  if (blocks.length === 0 || division.teamIds.length === 0) return []
   const rows = await db
     .selectFrom('team_events')
     .select([
       'team_id as teamId',
       'field_id as fieldId',
-      sql<string>`to_char(start_at at time zone ${season.timezone}, 'YYYY-MM-DD HH24:MI')`.as(
+      sql<string>`to_char(start_at at time zone ${division.timezone}, 'YYYY-MM-DD HH24:MI')`.as(
         'localStart'
       )
     ])
-    .where('season_id', '=', season.id)
-    .where('team_id', 'in', season.teamIds)
+    .where('division_id', '=', division.id)
+    .where('team_id', 'in', division.teamIds)
     .where('status', '=', 'scheduled')
     .where('event_type', '=', 'practice')
     .where('practice_preview_id', 'is not', null)
@@ -70,12 +70,12 @@ async function publishedSlots(
             eb(
               'start_at',
               '>=',
-              new Date(wallInstant(block.from, '00:00', season.timezone))
+              new Date(wallInstant(block.from, '00:00', division.timezone))
             ),
             eb(
               'start_at',
               '<',
-              new Date(wallInstant(block.until, '24:00', season.timezone))
+              new Date(wallInstant(block.until, '24:00', division.timezone))
             )
           ])
         )
@@ -97,37 +97,37 @@ export async function practiceInput(
   db: Db,
   actor: Actor,
   leagueId: string,
-  seasonIds: string[],
+  divisionIds: string[],
   clock: Clock,
   purpose: 'prepare' | 'recheck' = 'recheck'
 ): Promise<PracticeSnapshot> {
-  const rows = await seasonRows(db, seasonIds)
+  const rows = await divisionRows(db, divisionIds)
   if (
-    seasonIds.length === 0 ||
-    rows.length !== seasonIds.length ||
+    divisionIds.length === 0 ||
+    rows.length !== divisionIds.length ||
     rows.some(row => row.league_id !== leagueId)
   )
-    throw badRequest('Choose seasons of this league')
+    throw badRequest('Choose divisions of this league')
   const byId = new Map(rows.map(row => [row.id, row]))
-  const membersOfSeasons = await db
-    .selectFrom('season_teams')
-    .innerJoin('teams', 'teams.id', 'season_teams.team_id')
-    .select(['season_teams.season_id', 'teams.id', 'teams.name'])
-    .where('season_teams.season_id', 'in', seasonIds)
-    .where('season_teams.active', '=', true)
+  const membersOfDivisions = await db
+    .selectFrom('division_teams')
+    .innerJoin('teams', 'teams.id', 'division_teams.team_id')
+    .select(['division_teams.division_id', 'teams.id', 'teams.name'])
+    .where('division_teams.division_id', 'in', divisionIds)
+    .where('division_teams.active', '=', true)
     .where('teams.kind', '=', 'full')
     .where('teams.merged_into', 'is', null)
-    .orderBy('season_teams.season_id')
+    .orderBy('division_teams.division_id')
     .orderBy('teams.id')
     .execute()
   const scopes = await roleScopes(db, actor.userId, actor.isAdmin)
-  const teams = membersOfSeasons.filter(({ id }) => {
+  const teams = membersOfDivisions.filter(({ id }) => {
     // Full teams have their own calendars and administer themselves.
     const team = { kind: 'team' as const, id }
     return schedulesFor(scopes, team, team)
   })
-  const seasons = await Promise.all(
-    seasonIds.map(async id => {
+  const divisions = await Promise.all(
+    divisionIds.map(async id => {
       const practiceDates: Record<string, string[]> = {}
       const occupiedPracticeDates: Record<string, string[]> = {}
       return {
@@ -135,19 +135,20 @@ export async function practiceInput(
         timezone: byId.get(id)!.timezone,
         practiceDates,
         occupiedPracticeDates,
-        teamIds: teams.filter(row => row.season_id === id).map(t => t.id),
+        teamIds: teams.filter(row => row.division_id === id).map(t => t.id),
         settings: await practiceSettingsOf(db, id)
       }
     })
   )
   try {
-    for (const season of seasons) checkPracticeHorizon(season.settings.blocks)
+    for (const division of divisions)
+      checkPracticeHorizon(division.settings.blocks)
   } catch (error) {
     if (error instanceof TypeError) throw badRequest(error.message)
     throw error
   }
   const fields = [
-    ...new Set(seasons.flatMap(season => season.settings.fieldIds))
+    ...new Set(divisions.flatMap(division => division.settings.fieldIds))
   ]
   const facts = await fieldFacts(db, fields)
   const leagueHours = await leagueFieldWindowsOf(db, leagueId, fields)
@@ -207,7 +208,7 @@ export async function practiceInput(
       ? {}
       : await headCoachesOf(db, members)
   const teamIds = [...new Set([...members, ...Object.keys(headCoaches)])]
-  // Practices earlier in this season-local week still count against its targets.
+  // Practices earlier in this division-local week still count against its targets.
   const now = clock.now()
   const query = {
     fieldIds: fields,
@@ -217,32 +218,34 @@ export async function practiceInput(
   }
   const games = await occupancy(db, query, clock)
   const events = await teamEventHolds(db, query)
-  const gameSeasons = [
-    ...new Set(games.flatMap(g => (g.seasonId === null ? [] : [g.seasonId])))
+  const gameDivisions = [
+    ...new Set(
+      games.flatMap(g => (g.divisionId === null ? [] : [g.divisionId]))
+    )
   ]
   const bufferRows =
-    gameSeasons.length === 0
+    gameDivisions.length === 0
       ? []
       : await db
-          .selectFrom('season_schedule_settings')
-          .select(['season_id', 'buffer_minutes'])
-          .where('season_id', 'in', gameSeasons)
+          .selectFrom('division_schedule_settings')
+          .select(['division_id', 'buffer_minutes'])
+          .where('division_id', 'in', gameDivisions)
           .execute()
   const buffers = new Map(
-    bufferRows.map(row => [row.season_id, row.buffer_minutes])
+    bufferRows.map(row => [row.division_id, row.buffer_minutes])
   )
-  const zones = [...new Set(seasons.map(season => season.timezone))]
+  const zones = [...new Set(divisions.map(division => division.timezone))]
   const daysByZone = new Map(
     zones.map(zone => [zone, new Map<string, Set<string>>()])
   )
   function addDay(
     team: string,
     start: number,
-    practiceSeason?: string | null
+    practiceDivision?: string | null
   ): void {
-    for (const season of seasons) {
-      if (!season.teamIds.includes(team)) continue
-      const teams = daysByZone.get(season.timezone)!
+    for (const division of divisions) {
+      if (!division.teamIds.includes(team)) continue
+      const teams = daysByZone.get(division.timezone)!
       let dates = teams.get(team)
       if (dates === undefined) {
         dates = new Set()
@@ -250,32 +253,32 @@ export async function practiceInput(
       }
       const date = gameCalendarDay(
         new Date(start).toISOString(),
-        season.timezone
+        division.timezone
       )
       dates.add(date)
-      if (practiceSeason !== undefined) {
-        const occupied = (season.occupiedPracticeDates[team] ??= [])
+      if (practiceDivision !== undefined) {
+        const occupied = (division.occupiedPracticeDates[team] ??= [])
         occupied.push(date)
       }
-      if (practiceSeason === null || practiceSeason === season.id) {
-        const existing = (season.practiceDates[team] ??= [])
+      if (practiceDivision === null || practiceDivision === division.id) {
+        const existing = (division.practiceDates[team] ??= [])
         existing.push(date)
       }
     }
   }
   const datesOf = (teams: Map<string, Set<string>>): Record<string, string[]> =>
     Object.fromEntries([...teams].map(([id, dates]) => [id, [...dates].sort()]))
-  // A published practice of a season this build places is one team in its
-  // slot, and its coach's slot, which the season's other teams may share.
-  // Only those name their season, team and field: the teams are this
-  // league's own, and no other season's id reaches the device.
-  const building = new Set(seasonIds)
+  // A published practice of a division this build places is one team in its
+  // slot, and its coach's slot, which the division's other teams may share.
+  // Only those name their division, team and field: the teams are this
+  // league's own, and no other division's id reaches the device.
+  const building = new Set(divisionIds)
   const fieldBusy: PracticeInput['fieldBusy'] = []
   for (const {
     fieldId,
     start,
     end,
-    seasonId,
+    divisionId,
     teamId,
     leagueId: other
   } of events.fieldHolds) {
@@ -284,12 +287,12 @@ export async function practiceInput(
     if (hold === 'soft') soft(fieldId, start, end, other!, 'practice')
     else
       fieldBusy.push(
-        seasonId !== undefined && building.has(seasonId)
+        divisionId !== undefined && building.has(divisionId)
           ? {
               fieldId,
               start,
               end,
-              seasonId,
+              divisionId,
               ...(teamId !== undefined && { teamId })
             }
           : { fieldId, start, end }
@@ -300,16 +303,16 @@ export async function practiceInput(
     start: hold.start,
     end: hold.end,
     ...(hold.fieldId !== undefined &&
-      hold.seasonId !== undefined &&
-      building.has(hold.seasonId) && {
+      hold.divisionId !== undefined &&
+      building.has(hold.divisionId) && {
         fieldId: hold.fieldId,
-        seasonId: hold.seasonId
+        divisionId: hold.divisionId
       })
   }))
   // The preview names the team of a published practice another team joins,
   // which need not be one this build schedules.
   const teamNames = Object.fromEntries(teams.map(t => [t.id, t.name]))
-  const memberNames = new Map(membersOfSeasons.map(t => [t.id, t.name]))
+  const memberNames = new Map(membersOfDivisions.map(t => [t.id, t.name]))
   for (const { teamId } of fieldBusy) {
     if (teamId === undefined || teamId in teamNames) continue
     const name = memberNames.get(teamId)
@@ -317,9 +320,9 @@ export async function practiceInput(
   }
   const practiceDayHolds: NonNullable<PracticeInput['practiceDayHolds']> = []
   for (const practice of events.practiceDays) {
-    addDay(practice.teamId, practice.start, practice.seasonId ?? null)
+    addDay(practice.teamId, practice.start, practice.divisionId ?? null)
     if (!members.includes(practice.teamId)) continue
-    const zone = practice.seasonTimezone ?? practice.timezone
+    const zone = practice.divisionTimezone ?? practice.timezone
     const day = gameCalendarDay(new Date(practice.start).toISOString(), zone)
     practiceDayHolds.push({
       teamId: practice.teamId,
@@ -334,7 +337,7 @@ export async function practiceInput(
       fields.includes(game.fieldId)
     ) {
       const minutes =
-        game.seasonId === null ? 0 : (buffers.get(game.seasonId) ?? 15)
+        game.divisionId === null ? 0 : (buffers.get(game.divisionId) ?? 15)
       const hold = holdOf(game.fieldId, game.leagueId)
       if (hold === 'soft')
         soft(
@@ -372,15 +375,15 @@ export async function practiceInput(
   )
   return {
     input: {
-      seasons:
+      divisions:
         purpose === 'prepare'
           ? await Promise.all(
-              seasons.map(async season => ({
-                ...season,
-                publishedSlots: await publishedSlots(db, season)
+              divisions.map(async division => ({
+                ...division,
+                publishedSlots: await publishedSlots(db, division)
               }))
             )
-          : seasons,
+          : divisions,
       fields: selected,
       fieldBusy,
       ...(softFieldBusy.length > 0 && { softFieldBusy }),
@@ -396,7 +399,7 @@ export async function practiceInput(
       notBefore: now.getTime()
     },
     teamNames,
-    seasonNames: Object.fromEntries(rows.map(row => [row.id, row.name])),
+    divisionNames: Object.fromEntries(rows.map(row => [row.id, row.name])),
     ...(softLeagues.length > 0 && {
       softBookings: Object.fromEntries(
         softLeagues.map(({ ref, leagueId: other, kind }) => [
@@ -413,7 +416,7 @@ export async function practiceInput(
  * server.
  */
 export function practiceDeviceInput(input: PracticeInput): PracticeInput {
-  const participants = new Set(input.seasons.flatMap(s => s.teamIds))
+  const participants = new Set(input.divisions.flatMap(s => s.teamIds))
   const outside = new Map<string, string>()
   const coaches = new Map<string, string>()
   function token(map: Map<string, string>, prefix: string, id: string): string {

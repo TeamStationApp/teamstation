@@ -36,10 +36,10 @@ const away = asPublicGroup({
   external: true
 })
 const third = asPublicGroup({ ...team, id: 'team_third', name: 'Demo Owls' })
-const season = asPublicGroup({
+const division = asPublicGroup({
   ...team,
-  id: 'season_demo',
-  kind: 'season',
+  id: 'division_demo',
+  kind: 'division',
   name: 'Demo Spring',
   startsOn: '2027-03-01',
   endsOn: '2027-05-31'
@@ -61,7 +61,7 @@ interface Fixture {
   created: CreateGroup[]
   saved: GameSettingsResult[]
   events: string[]
-  anchors: Array<{ teamId?: string; seasonId?: string }>
+  anchors: Array<{ teamId?: string; divisionId?: string }>
   canceled: number[]
 }
 function api(
@@ -79,23 +79,23 @@ function api(
     canceled: []
   }
   client.discoverGroups = async kind =>
-    kind === 'season' ? [season] : [team, away, third]
+    kind === 'division' ? [division] : [team, away, third]
   client.relatedTeams = async anchor => {
     f.anchors.push(anchor)
     return [team, away, third]
   }
-  client.ownGroups = async () => [season, team]
+  client.ownGroups = async () => [division, team]
   client.group = async ref =>
     asGroupDetail({
       nonMemberView: false,
       group:
-        ref.kind === 'season'
-          ? season
+        ref.kind === 'division'
+          ? division
           : ([team, away, third].find(group => group.id === ref.id) ?? team),
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: manage(ref),
@@ -118,7 +118,7 @@ function api(
 }
 async function open(
   f: Fixture,
-  source: { kind: 'team' | 'season'; id: string } = {
+  source: { kind: 'team' | 'division'; id: string } = {
     kind: 'team',
     id: team.id
   }
@@ -147,32 +147,32 @@ const arrival = (): string =>
   )!.value
 
 describe('create game in the shared game scene', () => {
-  it('uses active season participation for immediate consent without team management', async () => {
-    const f = api(ref => ref.kind === 'season')
+  it('uses active division participation for immediate consent without team management', async () => {
+    const f = api(ref => ref.kind === 'division')
     const load = f.client.group.bind(f.client)
     f.client.group = async ref => ({
       ...(await load(ref)),
-      competingTeams: ref.kind === 'season' ? [team, third] : []
+      competingTeams: ref.kind === 'division' ? [team, third] : []
     })
     f.client.proposeGame = async body => {
       f.sent.push(body)
       return { ...proposal('request_demo', 'accepted'), gameId: 'game_demo' }
     }
-    await open(f, { kind: 'season', id: season.id })
+    await open(f, { kind: 'division', id: division.id })
     await choose('Home', team.name)
     await choose('Away', third.name)
     expect(text()).includes(
-      'You can schedule this game for both season participants'
+      'You can schedule this game for both division participants'
     )
     expect(text()).not.includes('must approve this game')
     await press('Save')
     expect(f.saved[0].notice)
       .includes(team.name)
       .and.includes(third.name)
-      .and.includes(season.name)
+      .and.includes(division.name)
     expect(f.saved[0].status).equals('accepted')
   })
-  it('lets a team coach propose a game and keeps a season source administrator-only', async () => {
+  it('lets a team coach propose a game and keeps a division source administrator-only', async () => {
     const f = api(
       () => false,
       ref => ref.kind === 'team' && ref.id === team.id
@@ -182,13 +182,13 @@ describe('create game in the shared game scene', () => {
     await press('Save')
     expect(f.sent[0].sender).deep.equals({ kind: 'team', id: team.id })
     await unmount()
-    const seasonCoach = api(
+    const divisionCoach = api(
       () => false,
       () => true
     )
-    await open(seasonCoach, { kind: 'season', id: season.id })
+    await open(divisionCoach, { kind: 'division', id: division.id })
     expect(text()).includes('administrator')
-    expect(seasonCoach.sent).length(0)
+    expect(divisionCoach.sent).length(0)
   })
   afterEach(unmount)
 
@@ -217,11 +217,11 @@ describe('create game in the shared game scene', () => {
     expect(find('Demo Hawks, Home')).equals(undefined)
     expect(text()).includes('Demo Hawks')
     expect(find('Choose Away Team')).not.equals(undefined)
-    // A team page's game is always a scrimmage or exhibition, in no season.
+    // A team page's game is always a scrimmage or exhibition, in no division.
     expect(document.querySelector('input[aria-label="Exhibition"]')).equals(
       null
     )
-    expect(find('Choose a different season')).equals(undefined)
+    expect(find('Choose a different division')).equals(undefined)
     expect(text()).includes(TEAM_GAME_NOTE)
     expect(text().indexOf(TEAM_GAME_NOTE)).lessThan(text().lastIndexOf('Save'))
     expect(disabled('Save')).equals(true)
@@ -256,7 +256,7 @@ describe('create game in the shared game scene', () => {
     expect(f.sent[0].initiatingTeamId).equals(team.id)
   })
 
-  it('sends a team page’s game as an exhibition in no season, and reports what was sent', async () => {
+  it('sends a team page’s game as an exhibition in no division, and reports what was sent', async () => {
     const f = api()
     await open(f)
     await choose('Away', 'Demo Owls')
@@ -264,7 +264,7 @@ describe('create game in the shared game scene', () => {
     await press('Save')
     expect(f.sent[0].game).includes({
       exhibition: true,
-      seasonId: null,
+      divisionId: null,
       outsideTournament: 'Demo Classic'
     })
     expect(f.saved.map(({ notice, ...result }) => result)).deep.equals([
@@ -278,9 +278,9 @@ describe('create game in the shared game scene', () => {
     ])
   })
 
-  it('lets a season page make a game counting for standings or an exhibition', async () => {
-    const f = api(ref => ref.kind === 'season')
-    await open(f, { kind: 'season', id: season.id })
+  it('lets a division page make a game counting for standings or an exhibition', async () => {
+    const f = api(ref => ref.kind === 'division')
+    await open(f, { kind: 'division', id: division.id })
     expect(text()).not.includes(TEAM_GAME_NOTE)
     expect(text()).includes('In Demo Spring.')
     expect(
@@ -300,10 +300,10 @@ describe('create game in the shared game scene', () => {
     })
     await press('Save')
     expect(
-      f.sent.map(body => [body.game.seasonId, body.game.exhibition])
+      f.sent.map(body => [body.game.divisionId, body.game.exhibition])
     ).deep.equals([
-      [season.id, false],
-      [season.id, true]
+      [division.id, false],
+      [division.id, true]
     ])
     expect(f.sent[1].idempotencyKey).not.equals(f.sent[0].idempotencyKey)
   })
@@ -350,27 +350,27 @@ describe('create game in the shared game scene', () => {
     expect(g.created).length(0)
   })
 
-  it('lets an administered season place a game between two guest teams, either side replaceable', async () => {
-    const f = api(ref => ref.kind === 'season')
-    await open(f, { kind: 'season', id: season.id })
+  it('lets an administered division place a game between two guest teams, either side replaceable', async () => {
+    const f = api(ref => ref.kind === 'division')
+    await open(f, { kind: 'division', id: division.id })
     expect(find('Choose Home Team')).not.equals(undefined)
     await press('Choose Home Team')
     await settle()
-    expect(f.anchors.at(-1)).deep.equals({ seasonId: season.id })
+    expect(f.anchors.at(-1)).deep.equals({ divisionId: division.id })
     await press('Choose Demo Hawks')
     await choose('Away', 'Demo Owls')
     expect(f.anchors.at(-1)).deep.equals({
       teamId: team.id,
-      seasonId: season.id
+      divisionId: division.id
     })
     await press('Swap home and away')
     await press('Demo Hawks, Away')
     await settle()
     await press('Choose Demo Eagles')
     await press('Save')
-    expect(f.sent[0].sender).deep.equals({ kind: 'season', id: season.id })
+    expect(f.sent[0].sender).deep.equals({ kind: 'division', id: division.id })
     expect(f.sent[0].game).includes({
-      seasonId: season.id,
+      divisionId: division.id,
       homeTeamId: third.id,
       awayTeamId: away.id
     })
@@ -380,9 +380,9 @@ describe('create game in the shared game scene', () => {
     )
   })
 
-  it('suggests around the season when the other side is a placeholder not made yet', async () => {
+  it('suggests around the division when the other side is a placeholder not made yet', async () => {
     const f = api()
-    await open(f, { kind: 'season', id: season.id })
+    await open(f, { kind: 'division', id: division.id })
     await press('Choose Home Team')
     await settle()
     await press('Create Placeholder Team')
@@ -392,7 +392,7 @@ describe('create game in the shared game scene', () => {
     await press('Skip')
     await press('Choose Away Team')
     await settle()
-    expect(f.anchors.at(-1)).deep.equals({ seasonId: season.id })
+    expect(f.anchors.at(-1)).deep.equals({ divisionId: division.id })
   })
 
   it('keeps title events on the source team after changing a game participant', async () => {
@@ -582,33 +582,33 @@ describe('create game in the shared game scene', () => {
     expect(text()).includes('Create Game')
   })
 
-  it('rechecks the season’s authority before submitting and keeps the draft on refusal', async () => {
-    let seasonAdmin = true
-    const f = api(ref => ref.kind !== 'season' || seasonAdmin)
-    await open(f, { kind: 'season', id: season.id })
+  it('rechecks the division’s authority before submitting and keeps the draft on refusal', async () => {
+    let divisionAdmin = true
+    const f = api(ref => ref.kind !== 'division' || divisionAdmin)
+    await open(f, { kind: 'division', id: division.id })
     await choose('Home', 'Demo Hawks')
     await choose('Away', 'Demo Eagles')
-    seasonAdmin = false
+    divisionAdmin = false
     await press('Save')
     expect(f.sent).length(0)
     expect(text()).includes(
-      'You need administrator access to host this game in that season.'
+      'You need administrator access to host this game in that division.'
     )
     expect(find('Demo Eagles, Away · Placeholder')).not.equals(undefined)
   })
 
-  it('warns of a date outside the season’s time frame until dismissed', async () => {
+  it('warns of a date outside the division’s time frame until dismissed', async () => {
     const f = api()
-    await open(f, { kind: 'season', id: season.id })
+    await open(f, { kind: 'division', id: division.id })
     await fill('Date', '2029-07-01')
-    expect(text()).includes('outside the season’s reference')
+    expect(text()).includes('outside the division’s reference')
     await press('Dismiss date warning')
-    expect(text()).not.includes('outside the season’s reference')
+    expect(text()).not.includes('outside the division’s reference')
     expect(
       document.querySelector('[data-testid="event-schedule-date"]')!.textContent
     ).includes('2029-07-01')
     await fill('Date', '2029-07-02')
-    expect(text()).includes('outside the season’s reference')
+    expect(text()).includes('outside the division’s reference')
   })
 
   it('keeps game choices and retry identity after a sending failure; changes retry identity with material terms', async () => {
@@ -643,7 +643,7 @@ describe('create game in the shared game scene', () => {
     }
     await press('Save')
     expect(f.sent[0].game).includes({
-      seasonId: null,
+      divisionId: null,
       exhibition: true,
       outsideTournament: 'Demo Classic'
     })
@@ -690,7 +690,7 @@ describe('create game in the shared game scene', () => {
     let asked = 0
     f.client.ownGroups = async () => {
       asked++
-      return [season, team]
+      return [division, team]
     }
     await open(f)
     await choose('Away', 'Demo Owls')
@@ -719,7 +719,7 @@ describe('create game in the shared game scene', () => {
 
   it('orders placeholder keepers from the game it is made for', async () => {
     const f = api()
-    const own: PublicGroup[] = [season, third, team]
+    const own: PublicGroup[] = [division, third, team]
     f.client.ownGroups = async () => own
     await open(f)
     await press('Choose Away Team')

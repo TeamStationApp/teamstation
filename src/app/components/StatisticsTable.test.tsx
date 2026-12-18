@@ -28,7 +28,7 @@ const buttons = (): string[] =>
     node => node.getAttribute('aria-label') ?? ''
   )
 
-describe('a season’s statistics table', function () {
+describe('a division’s statistics table', function () {
   it('opens a player from their name, and gives a withdrawn or unopenable line nothing to open', async function () {
     interface Row {
       userId: string | null

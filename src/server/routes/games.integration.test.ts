@@ -53,8 +53,8 @@ describe('every game somebody can see', function () {
   let db: Kysely<Database> | undefined
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
-  const spring = makeId('season')
-  const fall = makeId('season')
+  const spring = makeId('division')
+  const fall = makeId('division')
   const hawks = makeId('team')
   const gulls = makeId('team')
   const rivals = makeId('team')
@@ -62,7 +62,7 @@ describe('every game somebody can see', function () {
   const olderGame = makeId('game')
   const fallGame = makeId('game')
   const looseGame = makeId('game')
-  const summer = makeId('season')
+  const summer = makeId('division')
   const owls = makeId('team')
   const crows = makeId('team')
   const owlsGame = makeId('game')
@@ -120,7 +120,7 @@ describe('every game somebody can see', function () {
       )
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         // Open to everybody on its teams, as a schedule needs.
         {
@@ -129,7 +129,7 @@ describe('every game somebody can see', function () {
           id: spring,
           name: 'Spring 2026',
           year: 2026,
-          spectator_access: 'season'
+          spectator_access: 'division'
         },
         {
           starts_on: `2026-03-01`,
@@ -159,12 +159,12 @@ describe('every game somebody can see', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: spring, team_id: hawks },
-        { season_id: fall, team_id: gulls },
-        { season_id: summer, team_id: owls },
-        { season_id: summer, team_id: crows }
+        { division_id: spring, team_id: hawks },
+        { division_id: fall, team_id: gulls },
+        { division_id: summer, team_id: owls },
+        { division_id: summer, team_id: crows }
       ])
       .execute()
     await db
@@ -187,14 +187,14 @@ describe('every game somebody can see', function () {
       .values([
         {
           id: springGame,
-          season_id: spring,
+          division_id: spring,
           home_team_id: hawks,
           away_team_id: rivals,
           start_at: new Date('2026-05-02T17:00:00Z')
         },
         {
           id: olderGame,
-          season_id: spring,
+          division_id: spring,
           home_team_id: rivals,
           away_team_id: hawks,
           start_at: new Date('2026-04-11T17:00:00Z'),
@@ -203,7 +203,7 @@ describe('every game somebody can see', function () {
         },
         {
           id: fallGame,
-          season_id: fall,
+          division_id: fall,
           home_team_id: gulls,
           away_team_id: rivals,
           start_at: new Date('2026-09-19T17:00:00Z')
@@ -216,7 +216,7 @@ describe('every game somebody can see', function () {
         },
         {
           id: owlsGame,
-          season_id: summer,
+          division_id: summer,
           home_team_id: owls,
           away_team_id: rivals,
           start_at: new Date('2026-07-04T17:00:00Z'),
@@ -225,7 +225,7 @@ describe('every game somebody can see', function () {
         },
         {
           id: crowsGame,
-          season_id: summer,
+          division_id: summer,
           home_team_id: crows,
           away_team_id: rivals,
           start_at: new Date('2026-07-05T17:00:00Z'),
@@ -319,35 +319,35 @@ describe('every game somebody can see', function () {
   it('lists every game a member can see, newest first, in one answer', async function () {
     const seen = await games(MEMBER)
     expect(seen.status).equals(200)
-    // The game in no season is the member's team's, so it is theirs to see.
+    // The game in no division is the member's team's, so it is theirs to see.
     expect(seen.ids).deep.equals([looseGame, springGame, olderGame])
     const [, first] = seen.body as Array<Record<string, unknown>>
     expect(first).deep.include({
       homeTeamName: 'Hawks',
       awayTeamName: 'Rivals',
       awayTeamExternal: true,
-      seasonId: spring,
+      divisionId: spring,
       videoCount: 0,
       isLive: false
     })
   })
 
-  it('lists a team’s games in a season not opened to spectators', async function () {
+  it('lists a team’s games in a division not opened to spectators', async function () {
     // Summer is left at `team`: the Owls' people see the Owls' game, and not
-    // the Crows' game in the same season.
+    // the Crows' game in the same division.
     expect((await games(TEAMMATE)).ids).deep.equals([owlsGame])
     expect((await games(LONER)).ids).deep.equals([])
     expect((await games(MEMBER)).ids).not.include(owlsGame)
   })
 
-  it('keeps a participating team member out of the private season schedule', async function () {
-    const response = await fetch(`${base}/events?season=${spring}`, {
+  it('keeps a participating team member out of the private division schedule', async function () {
+    const response = await fetch(`${base}/events?division=${spring}`, {
       headers: { authorization: `Bearer ${MEMBER}` }
     })
     expect(response.status).equals(404)
   })
 
-  it('gives an administrator every game, in a season or not', async function () {
+  it('gives an administrator every game, in a division or not', async function () {
     expect((await games(ADMIN)).ids).deep.equals([
       fallGame,
       crowsGame,
@@ -500,7 +500,7 @@ describe('every game somebody can see', function () {
  * `canScore` on one game: whether this viewer may post its plays, which is
  * what decides whether the app offers Score Game at all.
  *
- * A scorekeeper of either team may, set on the team, its season or its
+ * A scorekeeper of either team may, set on the team, its division or its
  * league, and so may every administrator of either. Every other flag reads
  * as a plain member.
  */
@@ -514,7 +514,7 @@ describe('whether a viewer may score a game', function () {
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const home = makeId('team')
   const away = makeId('team')
   const game = makeId('game')
@@ -524,7 +524,7 @@ describe('whether a viewer may score a game', function () {
   const NAMES = [
     'homeScorekeeper',
     'awayScorekeeper',
-    'seasonScorekeeper',
+    'divisionScorekeeper',
     'leagueScorekeeper',
     'awayManager',
     'siteAdmin',
@@ -567,11 +567,11 @@ describe('whether a viewer may score a game', function () {
     }
     await db.insertInto('leagues').values({ id: league, name: 'L' }).execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         name: 'S',
         year: 2026,
         league_id: league
@@ -585,10 +585,10 @@ describe('whether a viewer may score a game', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: season, team_id: home },
-        { season_id: season, team_id: away }
+        { division_id: division, team_id: home },
+        { division_id: division, team_id: away }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -598,10 +598,10 @@ describe('whether a viewer may score a game', function () {
       .where('id', 'in', [home, away])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: season, team_id: home },
-        { season_id: season, team_id: away }
+        { division_id: division, team_id: home },
+        { division_id: division, team_id: away }
       ])
       .execute()
     await db
@@ -610,7 +610,7 @@ describe('whether a viewer may score a game', function () {
         id: game,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date()
       })
       .execute()
@@ -633,7 +633,7 @@ describe('whether a viewer may score a game', function () {
       .execute()
     const role = (
       name: string,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string,
       flag: RoleFlag
     ): Insertable<ScopeRolesTable> => ({
@@ -648,7 +648,7 @@ describe('whether a viewer may score a game', function () {
       .values([
         role('homeScorekeeper', 'team', home, 'scorekeeper'),
         role('awayScorekeeper', 'team', away, 'scorekeeper'),
-        role('seasonScorekeeper', 'season', season, 'scorekeeper'),
+        role('divisionScorekeeper', 'division', division, 'scorekeeper'),
         role('leagueScorekeeper', 'league', league, 'scorekeeper'),
         role('coach', 'team', home, 'coach'),
         role('assistant', 'team', home, 'assistant'),
@@ -656,7 +656,7 @@ describe('whether a viewer may score a game', function () {
         role('bothCoach', 'team', away, 'coach'),
         role('songkeeper', 'league', league, 'songkeeper'),
         role('awaySongkeeper', 'team', away, 'songkeeper'),
-        role('videographer', 'season', season, 'videographer')
+        role('videographer', 'division', division, 'videographer')
       ])
       .execute()
 
@@ -717,7 +717,7 @@ describe('whether a viewer may score a game', function () {
       ['assistant', [], ['assistant']],
       ['homeScorekeeper', [], ['scorekeeper']],
       ['awayScorekeeper', ['scorekeeper'], []],
-      ['seasonScorekeeper', ['scorekeeper'], ['scorekeeper']],
+      ['divisionScorekeeper', ['scorekeeper'], ['scorekeeper']],
       ['leagueScorekeeper', ['scorekeeper'], ['scorekeeper']],
       ['songkeeper', ['songkeeper'], ['songkeeper']],
       ['awaySongkeeper', ['songkeeper'], []],
@@ -744,7 +744,7 @@ describe('whether a viewer may score a game', function () {
     for (const name of [
       'homeScorekeeper',
       'awayScorekeeper',
-      'seasonScorekeeper',
+      'divisionScorekeeper',
       'leagueScorekeeper',
       'awayManager',
       'siteAdmin'

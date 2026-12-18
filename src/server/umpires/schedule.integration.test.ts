@@ -29,7 +29,7 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { actor, type GroupFixture } from '../../test/groupFixtures'
 import {
-  addAcceptanceSeasons,
+  addAcceptanceDivisions,
   freshUmpire,
   grantScopeRole
 } from '../../test/umpireAcceptance'
@@ -430,9 +430,9 @@ describe('umpire schedule involvement and availability', function () {
     }
   })
   it('omits zero needs, cancelled and withdrawn games, and keeps admin-only full visibility', async () => {
-    await seedUmpireCounts(f.h.db, f.seasonA, false, 0)
+    await seedUmpireCounts(f.h.db, f.divisionA, false, 0)
     expect((await (await get()).json()).games).length(0)
-    await seedUmpireCounts(f.h.db, f.seasonA, true, 1)
+    await seedUmpireCounts(f.h.db, f.divisionA, true, 1)
     for (const patch of [
       { status: 'cancelled' as const },
       { status: 'scheduled' as const, withdrawn_at: new Date() }
@@ -479,7 +479,7 @@ describe('umpire schedule author query bounds', function () {
         id: `gam_authors_${i}`,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(
           Date.parse('2026-01-01T12:00:00Z') + i * 24 * 3600000
         )
@@ -643,10 +643,10 @@ describe('umpire schedule pages (U9)', function () {
     old = process.env.TS_UMPIRE_NOW
     process.env.TS_UMPIRE_NOW = UMPIRE_TEST_NOW
     f = await umpireFixture()
-    // A season where the second field position is required, and another
+    // A division where the second field position is required, and another
     // where it is optional and only the third, which only this one has, is.
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: mixed,
         league_id: f.leagueA,
@@ -657,10 +657,10 @@ describe('umpire schedule pages (U9)', function () {
         timezone: 'UTC'
       })
       .execute()
-    for (const season of [mixed, f.playoffs])
+    for (const division of [mixed, f.playoffs])
       await f.h.db
-        .insertInto('season_umpire_requirements')
-        .values({ season_id: season, level_id: 'ulv_majors' })
+        .insertInto('division_umpire_requirements')
+        .values({ division_id: division, level_id: 'ulv_majors' })
         .execute()
     await seedUmpireCounts(f.h.db, mixed, true, 2, 1)
     await seedUmpireCounts(f.h.db, f.playoffs, true, 1, 1)
@@ -673,7 +673,7 @@ describe('umpire schedule pages (U9)', function () {
         .replace('.', '_')}`,
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date(NOW + offset),
       status: offset < 0 ? 'final' : 'scheduled',
       ...fields
@@ -690,9 +690,9 @@ describe('umpire schedule pages (U9)', function () {
       .values([
         ...rows,
         ...ties,
-        game(1.5 * DAY, { season_id: f.playoffs }),
+        game(1.5 * DAY, { division_id: f.playoffs }),
         // On a Saturday, as nothing else is.
-        game(16.25 * DAY, { id: 'gam_pages_mixed', season_id: mixed })
+        game(16.25 * DAY, { id: 'gam_pages_mixed', division_id: mixed })
       ])
       .execute()
   })
@@ -705,8 +705,8 @@ describe('umpire schedule pages (U9)', function () {
   it('walks to the rows of the unpaged schedule, with no others', async () => {
     const whole: { games: UmpireGameRow[]; sort: string[] } = await read()
     expect(whole.games.length).greaterThan(15)
-    // Date 1→9, then Season A→Z, with no league default saved.
-    expect(whole.sort).deep.equals(['date', 'season'])
+    // Date 1→9, then Division A→Z, with no league default saved.
+    expect(whole.sort).deep.equals(['date', 'division'])
     const pages = await walk('&paged=1&limit=4')
     expect(pages.flatMap(page => ids(page.items))).deep.equals(ids(whole.games))
     for (const page of pages) expect(page.items.length).most(4)
@@ -978,7 +978,7 @@ describe('umpire schedule acceptance', function () {
     old = process.env.TS_UMPIRE_NOW
     process.env.TS_UMPIRE_NOW = UMPIRE_TEST_NOW
     f = await umpireFixture()
-    await addAcceptanceSeasons(f)
+    await addAcceptanceDivisions(f)
   })
   afterEach(async () => {
     await f.h.db
@@ -993,7 +993,7 @@ describe('umpire schedule acceptance', function () {
   })
   const all = ['gam_umpire', 'gam_umpire_other', 'gam_umpire_past']
 
-  it('lists every league game for a league member, who signs up in a season no family plays in', async () => {
+  it('lists every league game for a league member, who signs up in a division no family plays in', async () => {
     const [id, userId] = await fresh()
     await f.h.db
       .insertInto('league_members')
@@ -1010,8 +1010,8 @@ describe('umpire schedule acceptance', function () {
   for (const [label, scope, role] of [
     ['a league administrator role', 'league', 'admin'],
     ['a direct league role', 'league', 'coach'],
-    ['a direct role on one season', 'season', 'coach'],
-    ['a coach role on a team active in one season', 'team', 'coach']
+    ['a direct role on one division', 'division', 'coach'],
+    ['a coach role on a team active in one division', 'team', 'coach']
   ] as const)
     it(`lists every league game for ${label}`, async () => {
       const [id, userId] = await fresh()
@@ -1021,21 +1021,21 @@ describe('umpire schedule acceptance', function () {
         scope,
         scope === 'league'
           ? f.leagueA
-          : scope === 'season'
-            ? f.seasonA
+          : scope === 'division'
+            ? f.divisionA
             : f.teamA,
         role
       )
       expect(await games(id)).members(all)
       expect((await signUp(id, userId)).status).equals(200)
     })
-  it('lists every league game for a season member of one season', async () => {
+  it('lists every league game for a division member of one division', async () => {
     const [id, userId] = await fresh()
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: `smb_acceptance_${id}`,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         user_id: userId,
         role: 'member'
       })
@@ -1146,7 +1146,7 @@ describe('umpire schedule acceptance', function () {
       .execute()
     expect(await games(id)).length(0)
   })
-  it('lists nothing for the coach of a team inactive in its only league season', async () => {
+  it('lists nothing for the coach of a team inactive in its only league division', async () => {
     const [id, userId] = await fresh()
     const team = 'tem_acceptance_inactive'
     await f.h.db
@@ -1154,8 +1154,8 @@ describe('umpire schedule acceptance', function () {
       .values({ id: team, name: 'Demo Withdrawn' })
       .execute()
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: team, active: false })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: team, active: false })
       .execute()
     await grantScopeRole(f, userId, 'team', team)
     expect(await games(id)).length(0)
@@ -1208,13 +1208,13 @@ describe('umpire schedule acceptance', function () {
       'Not an umpire for this league'
     )
   })
-  it('lists a past game of another season for the accepted only', async () => {
+  it('lists a past game of another division for the accepted only', async () => {
     const [accepted, acceptedId] = await fresh()
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: `smb_acceptance_${accepted}`,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         user_id: acceptedId,
         role: 'member'
       })
@@ -1243,7 +1243,7 @@ describe('umpire schedule acceptance', function () {
         }
       },
       async (userId: string) => {
-        const role = await grantScopeRole(f, userId, 'season', f.seasonA)
+        const role = await grantScopeRole(f, userId, 'division', f.divisionA)
         return async () => {
           await f.h.db
             .deleteFrom('scope_roles')
@@ -1301,11 +1301,11 @@ describe('umpire schedule sort (#348)', function () {
     `&cursor=${encodeURIComponent(cursor)}`
   const sorts = [
     ...UMPIRE_SORT_KEYS.map(key => key as string),
-    'season,certification',
-    '-date,seasonPriority'
+    'division,certification',
+    '-date,divisionPriority'
   ]
   // The rows the server answers, in the order the common comparator gives
-  // their keys, read from each row, its season's priority and its day.
+  // their keys, read from each row, its division's priority and its day.
   const expected = (
     rows: UmpireGameRow[],
     sort: UmpireSortKey[],
@@ -1317,9 +1317,9 @@ describe('umpire schedule sort (#348)', function () {
         id: row.id,
         start: Date.parse(row.startAt),
         day: localDate(Date.parse(row.startAt), zone ?? row.timezone),
-        seasonId: row.seasonId,
-        seasonName: row.seasonName,
-        seasonPriority: priorities[row.seasonId] ?? null,
+        divisionId: row.divisionId,
+        divisionName: row.divisionName,
+        divisionPriority: priorities[row.divisionId] ?? null,
         levelName: row.levelName
       }))
       .sort(umpireRowOrder(sort))
@@ -1352,7 +1352,7 @@ describe('umpire schedule sort (#348)', function () {
     f = await umpireFixture()
     const db = f.h.db
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: fall,
         league_id: f.leagueA,
@@ -1373,22 +1373,22 @@ describe('umpire schedule sort (#348)', function () {
       })
       .execute()
     await db
-      .insertInto('season_umpire_requirements')
-      .values({ season_id: fall, level_id: 'ulv_sort_minors' })
+      .insertInto('division_umpire_requirements')
+      .values({ division_id: fall, level_id: 'ulv_sort_minors' })
       .execute()
     await seedUmpireCounts(db, fall)
-    // A game of each season on each of four days in Los Angeles, Fall
+    // A game of each division on each of four days in Los Angeles, Fall
     // Minors' first, and a Fall Minors game at 23:30 there, which is the
     // next day in New York.
     const game = (
       id: string,
-      season: string,
+      division: string,
       startAt: string
     ): Record<string, unknown> => ({
       id,
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: season,
+      division_id: division,
       start_at: new Date(startAt),
       timezone: 'America/Los_Angeles',
       status: 'scheduled'
@@ -1398,7 +1398,7 @@ describe('umpire schedule sort (#348)', function () {
       .values([
         ...[4, 5, 6, 7].flatMap(day => [
           game(`gam_sort_fall_${day}`, fall, `2027-04-0${day}T16:00:00Z`),
-          game(`gam_sort_reg_${day}`, f.seasonA, `2027-04-0${day}T18:00:00Z`)
+          game(`gam_sort_reg_${day}`, f.divisionA, `2027-04-0${day}T18:00:00Z`)
         ]),
         game('gam_sort_late', fall, '2027-04-06T06:30:00Z')
       ] as any)
@@ -1410,12 +1410,12 @@ describe('umpire schedule sort (#348)', function () {
     await f?.h.close()
   })
 
-  it('defaults to Date 1→9 then Season A→Z, with no league default saved', async () => {
+  it('defaults to Date 1→9 then Division A→Z, with no league default saved', async () => {
     const whole = await read()
     expect(whole.settings.sort).equals(null)
-    expect(whole.sort).deep.equals(['date', 'season'])
+    expect(whole.sort).deep.equals(['date', 'division'])
     expect(ids(whole.games)).deep.equals(
-      expected(whole.games, ['date', 'season'], {})
+      expected(whole.games, ['date', 'division'], {})
     )
     // On one day, Demo Regular before Fall Minors although it starts later.
     const days = ids(whole.games).filter(id => id.endsWith('_5'))
@@ -1443,9 +1443,9 @@ describe('umpire schedule sort (#348)', function () {
 
   it('reads the day in the zone the schedule is shown in', async () => {
     const zone = async (timezone: string): Promise<string[]> =>
-      ids((await read(`&sort=date,-season&timezone=${timezone}`)).games).filter(
-        id => ['gam_sort_late', 'gam_sort_reg_5'].includes(id)
-      )
+      ids(
+        (await read(`&sort=date,-division&timezone=${timezone}`)).games
+      ).filter(id => ['gam_sort_late', 'gam_sort_reg_5'].includes(id))
     // The same day in Los Angeles, so Fall Minors first; in New York the
     // late game is the next day.
     expect(await zone('America/Los_Angeles')).deep.equals([
@@ -1501,7 +1501,7 @@ describe('umpire schedule sort (#348)', function () {
   })
 
   it('opens on a notice’s game, at its place in each sort, or on the next game when it is not listed', async () => {
-    for (const text of ['date,season', '-certification']) {
+    for (const text of ['date,division', '-certification']) {
       const whole = await read(`&sort=${text}`)
       const page = await read(
         `&sort=${text}&paged=1&limit=4&around=gam_sort_fall_6`
@@ -1533,55 +1533,56 @@ describe('umpire schedule sort (#348)', function () {
     )
   })
 
-  it('follows the league season order under Season 1→9 and 9→1', async () => {
+  it('follows the league division order under Division 1→9 and 9→1', async () => {
     const saved = await f.h.request(
       'PUT',
-      `/leagues/${f.leagueA}/umpire-season-priority`,
-      { seasonIds: [fall, f.seasonA] },
+      `/leagues/${f.leagueA}/umpire-division-priority`,
+      { divisionIds: [fall, f.divisionA] },
       101
     )
     expect(saved.status).equals(200)
     try {
-      const priorities = { [fall]: 1, [f.seasonA]: 2 }
-      const first = await read('&sort=seasonPriority')
-      expect(first.games[0].seasonName).equals('Fall Minors')
+      const priorities = { [fall]: 1, [f.divisionA]: 2 }
+      const first = await read('&sort=divisionPriority')
+      expect(first.games[0].divisionName).equals('Fall Minors')
       expect(ids(first.games)).deep.equals(
-        expected(first.games, ['seasonPriority'], priorities)
+        expected(first.games, ['divisionPriority'], priorities)
       )
-      const last = await read('&sort=-seasonPriority')
-      expect(last.games[0].seasonName).equals('Demo Regular')
-      expect(await walk('&sort=-seasonPriority&paged=1&limit=4')).deep.equals(
+      const last = await read('&sort=-divisionPriority')
+      expect(last.games[0].divisionName).equals('Demo Regular')
+      expect(await walk('&sort=-divisionPriority&paged=1&limit=4')).deep.equals(
         ids(last.games)
       )
     } finally {
-      await f.h.db.deleteFrom('season_umpire_priorities').execute()
+      await f.h.db.deleteFrom('division_umpire_priorities').execute()
     }
   })
 
   it('applies the league default, and a cursor keeps its own sort after it changes', async () => {
     expect(
-      (await putSettings({ sort: ['-certification', 'seasonPriority'] })).status
+      (await putSettings({ sort: ['-certification', 'divisionPriority'] }))
+        .status
     ).equals(200)
     try {
       const whole = await read()
       expect(whole.settings.sort).deep.equals([
         '-certification',
-        'seasonPriority'
+        'divisionPriority'
       ])
-      expect(whole.sort).deep.equals(['-certification', 'seasonPriority'])
+      expect(whole.sort).deep.equals(['-certification', 'divisionPriority'])
       expect(ids(whole.games)).deep.equals(
-        expected(whole.games, ['-certification', 'seasonPriority'], {})
+        expected(whole.games, ['-certification', 'divisionPriority'], {})
       )
       const first = await read('&paged=1&limit=3')
-      expect(first.sort).deep.equals(['-certification', 'seasonPriority'])
+      expect(first.sort).deep.equals(['-certification', 'divisionPriority'])
       // The default changes in the middle of the walk.
       expect((await putSettings({ sort: ['date'] })).status).equals(200)
       const next = await read(`&paged=1&limit=3${withCursor(first.nextCursor)}`)
-      expect(next.sort).deep.equals(['-certification', 'seasonPriority'])
+      expect(next.sort).deep.equals(['-certification', 'divisionPriority'])
       expect(ids(next.items)).deep.equals(ids(whole.games).slice(3, 6))
       // The same sort, spelled out, reads on; another is refused.
       const spelled = await read(
-        `&paged=1&limit=3&sort=-certification,seasonPriority${withCursor(first.nextCursor)}`
+        `&paged=1&limit=3&sort=-certification,divisionPriority${withCursor(first.nextCursor)}`
       )
       expect(ids(spelled.items)).deep.equals(ids(next.items))
       expect(
@@ -1591,7 +1592,7 @@ describe('umpire schedule sort (#348)', function () {
             400
           )
         ).message
-      ).equals('sort must be -certification,seasonPriority with this cursor')
+      ).equals('sort must be -certification,divisionPriority with this cursor')
       // A fresh read takes the new default.
       expect((await read('&paged=1&limit=3')).sort).deep.equals(['date'])
     } finally {
@@ -1602,16 +1603,16 @@ describe('umpire schedule sort (#348)', function () {
   it('refuses a sort it cannot read', async () => {
     for (const bad of [
       '&sort=bogus',
-      '&sort=date,season,certification',
-      '&sort=season,seasonPriority',
-      '&sort=date&sort=season',
+      '&sort=date,division,certification',
+      '&sort=division,divisionPriority',
+      '&sort=date&sort=division',
       '&sort=none,date'
     ])
       expect((await read(bad, 400)).message, bad).equals(
-        'Choose up to two sorts of different fields: date, season, seasonPriority or certification, each with an optional leading -, or none'
+        'Choose up to two sorts of different fields: date, division, divisionPriority or certification, each with an optional leading -, or none'
       )
     // An empty sort is no sort.
-    expect((await read('&sort=')).sort).deep.equals(['date', 'season'])
+    expect((await read('&sort=')).sort).deep.equals(['date', 'division'])
   })
 
   it('sorts through the functions as the route does', async () => {
@@ -1622,10 +1623,10 @@ describe('umpire schedule sort (#348)', function () {
       'schedule',
       {},
       undefined,
-      ['-season']
+      ['-division']
     )
-    expect(whole.sort).deep.equals(['-season'])
-    expect(whole.games[0].seasonName).equals('Fall Minors')
+    expect(whole.sort).deep.equals(['-division'])
+    expect(whole.games[0].divisionName).equals('Fall Minors')
     expect(parseUmpireSortQuery({})).equals(undefined)
     expect(parseUmpireSortQuery({ sort: 'none' })).deep.equals([])
     expect(() => parseUmpireSortQuery({ sort: ['date'] })).throws(

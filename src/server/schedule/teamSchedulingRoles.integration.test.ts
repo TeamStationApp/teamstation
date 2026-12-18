@@ -90,7 +90,7 @@ describe('team scheduling by coaches and assistants', function () {
     game: {
       homeTeamId: home,
       awayTeamId: away,
-      seasonId: null,
+      divisionId: null,
       startAt: '2027-04-10T18:00:00.000Z',
       venue: null,
       status: 'scheduled'
@@ -235,13 +235,13 @@ describe('team scheduling by coaches and assistants', function () {
         ).status
       ).equals(200)
     })
-  it('allows an inherited coach and retains administrator authority for a season source', async () => {
+  it('allows an inherited coach and retains administrator authority for a division source', async () => {
     await f.h.db
       .insertInto('scope_roles')
       .values({
         id: 'role_schedule_inherited',
-        scope_type: 'season',
-        scope_id: f.seasonA,
+        scope_type: 'division',
+        scope_id: f.divisionA,
         user_id: userIdOfGumbo(106),
         role: 'coach'
       })
@@ -251,8 +251,8 @@ describe('team scheduling by coaches and assistants', function () {
     ).equals(true)
     expect(
       await canScheduleFor(f.h.db, actor(106), {
-        kind: 'season',
-        id: f.seasonA
+        kind: 'division',
+        id: f.divisionA
       })
     ).equals(false)
     expect(
@@ -283,8 +283,8 @@ describe('team scheduling by coaches and assistants', function () {
           '/game-requests',
           {
             ...proposal(),
-            idempotencyKey: 'refused-season-source',
-            sender: { kind: 'season', id: f.seasonA }
+            idempotencyKey: 'refused-division-source',
+            sender: { kind: 'division', id: f.divisionA }
           },
           106
         )
@@ -309,7 +309,7 @@ describe('team scheduling by coaches and assistants', function () {
       '/game-requests',
       {
         ...proposal(f.teamB, f.teamB, f.standaloneTeam, 'unmanaged-initiator'),
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         initiatingTeamId: f.teamB
       },
       101

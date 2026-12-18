@@ -49,22 +49,22 @@ std::pair<int, int> pairKey(int a, int b) {
 }
 
 std::vector<const FixedGame*> fixedOf(const RunContext& context,
-                                      const std::string& seasonId) {
+                                      const std::string& divisionId) {
   std::vector<const FixedGame*> out;
   for (const FixedGame& game : context.input->fixed)
-    if (game.seasonId == seasonId) out.push_back(&game);
+    if (game.divisionId == divisionId) out.push_back(&game);
   return out;
 }
 
 }  // namespace
 
-std::unordered_map<int, TeamCounts> fixedCounts(const Season& season,
+std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
                                                 const RunContext& context) {
   std::unordered_map<int, TeamCounts> counts;
-  for (const int team : season.participants) counts[team];
-  for (const int team : season.exhibitionTeams) counts[team];
+  for (const int team : division.participants) counts[team];
+  for (const int team : division.exhibitionTeams) counts[team];
   for (const FixedGame& game : context.input->fixed) {
-    if (game.seasonId != season.id) continue;
+    if (game.divisionId != division.id) continue;
     for (const int team : {game.home, game.away}) {
       const auto found = counts.find(team);
       if (found == counts.end()) continue;
@@ -77,12 +77,12 @@ std::unordered_map<int, TeamCounts> fixedCounts(const Season& season,
   return counts;
 }
 
-std::vector<std::pair<int, TeamCounts>> seasonNeeds(
-    const Season& season, const Targets& targets,
+std::vector<std::pair<int, TeamCounts>> divisionNeeds(
+    const Division& division, const Targets& targets,
     const std::unordered_map<int, TeamCounts>& counts,
     const RunContext& context) {
   std::vector<std::pair<int, TeamCounts>> needs;
-  for (const int team : season.participants) {
+  for (const int team : division.participants) {
     const auto found = counts.find(team);
     const TeamCounts count = found == counts.end() ? TeamCounts{} : found->second;
     const bool playing = context.isActive(team);
@@ -268,7 +268,7 @@ std::vector<std::pair<int, int>> orient(
   return out;
 }
 
-std::vector<Matchup> keyMatchups(const Input& input, const std::string& seasonId,
+std::vector<Matchup> keyMatchups(const Input& input, const std::string& divisionId,
                                  const std::vector<std::pair<int, int>>& oriented,
                                  size_t regularCount) {
   std::unordered_map<std::string, int> seen;
@@ -276,21 +276,21 @@ std::vector<Matchup> keyMatchups(const Input& input, const std::string& seasonId
   for (size_t i = 0; i < oriented.size(); ++i) {
     const auto [home, away] = oriented[i];
     const std::string base =
-        seasonId + ":" + input.teams.name(home) + ":" + input.teams.name(away);
+        divisionId + ":" + input.teams.name(home) + ":" + input.teams.name(away);
     const int n = ++seen[base];
-    out.push_back({base + ":" + std::to_string(n), seasonId, home, away,
+    out.push_back({base + ":" + std::to_string(n), divisionId, home, away,
                    i >= regularCount});
   }
   return out;
 }
 
-std::vector<Matchup> seasonMatchups(const RunContext& context,
-                                    const SeasonContext& seasonContext,
+std::vector<Matchup> divisionMatchups(const RunContext& context,
+                                    const DivisionContext& divisionContext,
                                     const Targets& targets, uint32_t seed) {
-  const Season& season = *seasonContext.season;
-  const std::vector<const FixedGame*> own = fixedOf(context, season.id);
+  const Division& division = *divisionContext.division;
+  const std::vector<const FixedGame*> own = fixedOf(context, division.id);
   const auto needs =
-      seasonNeeds(season, targets, fixedCounts(season, context), context);
+      divisionNeeds(division, targets, fixedCounts(division, context), context);
   std::map<std::pair<int, int>, int> met;
   std::unordered_map<int, std::vector<int>> played;
   for (const FixedGame* game : own) {
@@ -304,21 +304,21 @@ std::vector<Matchup> seasonMatchups(const RunContext& context,
   const Random random = mulberry32(seed ^ 0x5eedu);
   std::unordered_map<int, int> regularNeeds;
   for (const auto& [team, need] : needs) regularNeeds[team] = need.regular;
-  const int participants = static_cast<int>(season.participants.size());
+  const int participants = static_cast<int>(division.participants.size());
   const int cap = std::max(
       1, static_cast<int>(std::ceil(static_cast<double>(targets.regular) /
                                     std::max(1, participants - 1))));
   std::vector<std::pair<int, int>> pairs =
-      regularPairs(shuffled(season.participants, random), regularNeeds, met, cap);
+      regularPairs(shuffled(division.participants, random), regularNeeds, met, cap);
   const size_t regularCount = pairs.size();
   std::vector<int> exhibitionTeams;
-  for (const int team : season.exhibitionTeams)
+  for (const int team : division.exhibitionTeams)
     if (context.isActive(team)) exhibitionTeams.push_back(team);
-  for (size_t i = 0; i < season.participants.size(); ++i) {
-    const int team = season.participants[i];
+  for (size_t i = 0; i < division.participants.size(); ++i) {
+    const int team = division.participants[i];
     const auto playedBy = played.find(team);
     const std::vector<int> opponents = exhibitionOpponents(
-        static_cast<int>(i), targets.exhibition, season.exhibitionTeams,
+        static_cast<int>(i), targets.exhibition, division.exhibitionTeams,
         playedBy == played.end() ? std::vector<int>{} : playedBy->second,
         needs[i].second.exhibition);
     for (const int opponent : opponents)
@@ -326,21 +326,21 @@ std::vector<Matchup> seasonMatchups(const RunContext& context,
           exhibitionTeams.end())
         pairs.emplace_back(team, opponent);
   }
-  return keyMatchups(*context.input, season.id, orient(pairs, own), regularCount);
+  return keyMatchups(*context.input, division.id, orient(pairs, own), regularCount);
 }
 
 // ---------------------------------------------------------------- counts
 
-Targets requestedTargets(const SeasonContext& season) {
-  return {season.settings().regularGames, season.settings().exhibitionGames};
+Targets requestedTargets(const DivisionContext& division) {
+  return {division.settings().regularGames, division.settings().exhibitionGames};
 }
 
-Targets floorTargets(const RunContext& context, const SeasonContext& season) {
-  const Targets requested = requestedTargets(season);
-  const auto counts = fixedCounts(*season.season, context);
+Targets floorTargets(const RunContext& context, const DivisionContext& division) {
+  const Targets requested = requestedTargets(division);
+  const auto counts = fixedCounts(*division.division, context);
   int regular = 0;
   int exhibition = 0;
-  for (const int team : season.season->participants) {
+  for (const int team : division.division->participants) {
     const auto found = counts.find(team);
     if (found == counts.end()) continue;
     regular = std::max(regular, found->second.regular);
@@ -350,23 +350,23 @@ Targets floorTargets(const RunContext& context, const SeasonContext& season) {
           std::min(exhibition, requested.exhibition)};
 }
 
-bool oddTotal(const RunContext& context, const SeasonContext& season,
+bool oddTotal(const RunContext& context, const DivisionContext& division,
               const Targets& targets) {
   int total = 0;
-  for (const auto& [team, need] : seasonNeeds(
-           *season.season, targets, fixedCounts(*season.season, context), context))
+  for (const auto& [team, need] : divisionNeeds(
+           *division.division, targets, fixedCounts(*division.division, context), context))
     total += need.regular;
   return total % 2 == 1;
 }
 
-bool lowerTargets(const RunContext& context, const SeasonContext& season,
+bool lowerTargets(const RunContext& context, const DivisionContext& division,
                   Targets& targets) {
-  const Targets floor = floorTargets(context, season);
+  const Targets floor = floorTargets(context, division);
   if (targets.regular > floor.regular) {
-    const bool oddAsked = oddTotal(context, season, requestedTargets(season));
+    const bool oddAsked = oddTotal(context, division, requestedTargets(division));
     targets.regular--;
     if (!oddAsked)
-      while (targets.regular > floor.regular && oddTotal(context, season, targets))
+      while (targets.regular > floor.regular && oddTotal(context, division, targets))
         targets.regular--;
     return true;
   }
@@ -377,22 +377,22 @@ bool lowerTargets(const RunContext& context, const SeasonContext& season,
   return false;
 }
 
-Targets startingTargets(const RunContext& context, const SeasonContext& season,
+Targets startingTargets(const RunContext& context, const DivisionContext& division,
                         uint32_t seed, const Targets* from) {
-  Targets targets = from != nullptr ? *from : requestedTargets(season);
-  const int capacity = fieldCapacity(context, season);
+  Targets targets = from != nullptr ? *from : requestedTargets(division);
+  const int capacity = fieldCapacity(context, division);
   std::unordered_map<int, int> open;
-  for (const int team : season.season->participants)
-    open[team] = teamCapacity(season, team, true);
-  const auto counts = fixedCounts(*season.season, context);
+  for (const int team : division.division->participants)
+    open[team] = teamCapacity(division, team, true);
+  const auto counts = fixedCounts(*division.division, context);
   auto fits = [&]() {
-    if (static_cast<int>(seasonMatchups(context, season, targets, seed).size()) > capacity)
+    if (static_cast<int>(divisionMatchups(context, division, targets, seed).size()) > capacity)
       return false;
-    for (const auto& [team, need] : seasonNeeds(*season.season, targets, counts, context))
+    for (const auto& [team, need] : divisionNeeds(*division.division, targets, counts, context))
       if (need.regular + need.exhibition > open[team]) return false;
     return true;
   };
-  while (!fits() && lowerTargets(context, season, targets)) {
+  while (!fits() && lowerTargets(context, division, targets)) {
   }
   return targets;
 }

@@ -37,7 +37,7 @@ const specs = [
   'src/server/teams/teamRoster.integration.test.ts',
   'src/server/groups/noticePolicy.integration.test.ts',
   'src/server/games/poolVisibility.integration.test.ts',
-  'src/server/routes/seasonReaders.integration.test.ts',
+  'src/server/routes/divisionReaders.integration.test.ts',
   'src/server/graphql/graphql.integration.test.ts',
   'src/server/routes/rosterManagement.integration.test.ts',
   'src/app/scoring/currentSetup.test.ts',

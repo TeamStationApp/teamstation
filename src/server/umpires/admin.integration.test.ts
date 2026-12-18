@@ -78,7 +78,7 @@ describe('umpire levels, needs and certification', function () {
       'uty_field:2'
     ])
   })
-  it('adds unique levels, lists upcoming seasons, and refuses cross-league or malformed needs', async () => {
+  it('adds unique levels, lists upcoming divisions, and refuses cross-league or malformed needs', async () => {
     major = (
       await (await request('POST', 'umpire-levels', { name: 'majors' })).json()
     ).id
@@ -95,14 +95,24 @@ describe('umpire levels, needs and certification', function () {
       (await (await request('GET', 'umpire-levels')).json()).levels
     ).length(2)
     expect(
-      (await (await request('GET', 'umpire-requirements')).json()).seasons.some(
-        (s: any) => s.id === f.seasonA && s.requirement == null
+      (
+        await (await request('GET', 'umpire-requirements')).json()
+      ).divisions.some(
+        (s: any) => s.id === f.divisionA && s.requirement == null
       )
     ).equals(true)
     for (const body of [
       {},
-      { seasonIds: [f.seasonB], levelId: major, types: fixtureCounts(true, 1) },
-      { seasonIds: [f.seasonA], levelId: major, types: fixtureCounts(true, 7) }
+      {
+        divisionIds: [f.divisionB],
+        levelId: major,
+        types: fixtureCounts(true, 1)
+      },
+      {
+        divisionIds: [f.divisionA],
+        levelId: major,
+        types: fixtureCounts(true, 7)
+      }
     ])
       expect((await request('PUT', 'umpire-requirements', body)).status).equals(
         400
@@ -110,7 +120,7 @@ describe('umpire levels, needs and certification', function () {
     expect(
       (
         await request('PUT', 'umpire-requirements', {
-          seasonIds: [f.seasonA],
+          divisionIds: [f.divisionA],
           levelId: 'missing',
           types: fixtureCounts(true, 1)
         })
@@ -119,7 +129,7 @@ describe('umpire levels, needs and certification', function () {
     expect(
       (
         await request('PUT', 'umpire-requirements', {
-          seasonIds: [f.seasonA],
+          divisionIds: [f.divisionA],
           levelId: major,
           types: fixtureCounts(true, 2)
         })
@@ -129,26 +139,28 @@ describe('umpire levels, needs and certification', function () {
     expect(usage.find((l: any) => l.id === major).inUse).equals(true)
     expect(usage.find((l: any) => l.id === minor).inUse).equals(false)
     const rows = (await (await request('GET', 'umpire-requirements')).json())
-      .seasons
-    // Each season carries its league, whose colour and picture its tile takes.
-    for (const season of rows) {
-      expect(season.leagueId).equals(f.leagueA)
-      expect(season.leaguePictureUrl).equals(null)
+      .divisions
+    // Each division carries its league, whose colour and picture its tile takes.
+    for (const division of rows) {
+      expect(division.leagueId).equals(f.leagueA)
+      expect(division.leaguePictureUrl).equals(null)
     }
-    expect(rows.find((s: any) => s.id === f.seasonA).requirement).deep.equals({
-      levelId: major,
-      levelName: 'majors',
-      types: fixtureCounts(true, 2)
-    })
+    expect(rows.find((s: any) => s.id === f.divisionA).requirement).deep.equals(
+      {
+        levelId: major,
+        levelName: 'majors',
+        types: fixtureCounts(true, 2)
+      }
+    )
   })
-  it("signs each season's league picture, for a season with none of its own", async () => {
+  it("signs each division's league picture, for a division with none of its own", async () => {
     await f.h.db
       .updateTable('leagues')
       .set({ logo_path: 'fixtures/league-a' })
       .where('id', '=', f.leagueA)
       .execute()
     try {
-      const seasons = await requirements(f.h.db, f.leagueA, Date.now(), {
+      const divisions = await requirements(f.h.db, f.leagueA, Date.now(), {
         mediaRoot: '/tmp',
         ffmpegPath: 'ffmpeg',
         mediaSecret: 'secret',
@@ -162,10 +174,10 @@ describe('umpire levels, needs and certification', function () {
           pathStyle: true
         }
       })
-      expect(seasons.length).greaterThan(0)
-      for (const season of seasons) {
-        expect(season.leagueId).equals(f.leagueA)
-        const picture = new URL(String(season.leaguePictureUrl))
+      expect(divisions.length).greaterThan(0)
+      for (const division of divisions) {
+        expect(division.leagueId).equals(f.leagueA)
+        const picture = new URL(String(division.leaguePictureUrl))
         expect(picture.hostname).equals('media.example.test')
         expect(picture.pathname.endsWith('/fixtures/league-a-96.png')).equals(
           true
@@ -174,7 +186,7 @@ describe('umpire levels, needs and certification', function () {
       // Without media to sign with, nothing is signed.
       expect(
         (await requirements(f.h.db, f.leagueA, Date.now())).every(
-          season => season.leaguePictureUrl == null
+          division => division.leaguePictureUrl == null
         )
       ).equals(true)
     } finally {
@@ -272,7 +284,7 @@ describe('umpire levels, needs and certification', function () {
         id: 'gam_needs',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date()
       })
       .execute()
@@ -289,7 +301,7 @@ describe('umpire levels, needs and certification', function () {
       )
       .execute()
     await request('PUT', 'umpire-requirements', {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       levelId: minor,
       types: fixtureCounts(false, 1)
     })
@@ -308,7 +320,7 @@ describe('umpire levels, needs and certification', function () {
     ).length(0)
     expect(
       await f.h.db
-        .selectFrom('season_umpire_requirements')
+        .selectFrom('division_umpire_requirements')
         .selectAll()
         .execute()
     ).length(0)
@@ -397,10 +409,10 @@ describe('umpire levels, needs and certification', function () {
     }
   })
 
-  it('finds whoever holds a role on the league, its seasons or its teams, but not their relatives through them', async () => {
+  it('finds whoever holds a role on the league, its divisions or its teams, but not their relatives through them', async () => {
     const holders = [
       [141, 'Lena Leaguer', 'league', f.leagueA, 'admin'],
-      [142, 'Sal Seasoner', 'season', f.seasonA, 'scorekeeper'],
+      [142, 'Sal Divisioner', 'division', f.divisionA, 'scorekeeper'],
       [143, 'Tom Teamer', 'team', f.teamA, 'coach']
     ] as const
     const relative = userIdOfGumbo(144)
@@ -538,25 +550,25 @@ describe('umpire levels, needs and certification', function () {
         .execute()
     }
   })
-  it('orders the seasons by the league’s priority, which administrators save', async () => {
+  it('orders the divisions by the league’s priority, which administrators save', async () => {
     const ended = 'sea_admin_priority_ended'
     const later = 'sea_admin_priority_later'
     const listed = async (): Promise<Array<[string, number | null]>> =>
       (
         (await (await request('GET', 'umpire-requirements')).json()) as {
-          seasons: Array<{ id: string; priority: number | null }>
+          divisions: Array<{ id: string; priority: number | null }>
         }
-      ).seasons.map(s => [s.id, s.priority])
-    const save = async (seasonIds: unknown, as = 101): Promise<Response> =>
+      ).divisions.map(s => [s.id, s.priority])
+    const save = async (divisionIds: unknown, as = 101): Promise<Response> =>
       await f.h.request(
         'PUT',
-        `/leagues/${f.leagueA}/umpire-season-priority`,
-        { seasonIds },
+        `/leagues/${f.leagueA}/umpire-division-priority`,
+        { divisionIds },
         as
       )
-    // An ended season of the league, which holds a priority from before.
+    // An ended division of the league, which holds a priority from before.
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: ended,
         league_id: f.leagueA,
@@ -568,74 +580,74 @@ describe('umpire levels, needs and certification', function () {
       })
       .execute()
     await f.h.db
-      .insertInto('season_umpire_priorities')
-      .values({ season_id: ended, position: 1 })
+      .insertInto('division_umpire_priorities')
+      .values({ division_id: ended, position: 1 })
       .execute()
     try {
       // None saved: by start date, then name.
       expect(await listed()).deep.equals([
         [f.playoffs, null],
-        [f.seasonA, null]
+        [f.divisionA, null]
       ])
-      const saved = await save([f.seasonA, f.playoffs])
+      const saved = await save([f.divisionA, f.playoffs])
       expect(saved.status).equals(200)
       const answer = (await saved.json()) as {
-        seasons: Array<{ id: string; priority: number | null }>
+        divisions: Array<{ id: string; priority: number | null }>
       }
-      expect(answer.seasons.map(s => [s.id, s.priority])).deep.equals([
-        [f.seasonA, 1],
+      expect(answer.divisions.map(s => [s.id, s.priority])).deep.equals([
+        [f.divisionA, 1],
         [f.playoffs, 2]
       ])
       expect(await listed()).deep.equals([
-        [f.seasonA, 1],
+        [f.divisionA, 1],
         [f.playoffs, 2]
       ])
-      // The ended season's old position is gone.
+      // The ended division's old position is gone.
       expect(
         await f.h.db
-          .selectFrom('season_umpire_priorities')
-          .select('season_id')
-          .where('season_id', '=', ended)
+          .selectFrom('division_umpire_priorities')
+          .select('division_id')
+          .where('division_id', '=', ended)
           .execute()
       ).length(0)
       // Someone who does not administer the league cannot.
-      expect((await save([f.playoffs, f.seasonA], 102)).status).equals(403)
-      for (const seasonIds of [
+      expect((await save([f.playoffs, f.divisionA], 102)).status).equals(403)
+      for (const divisionIds of [
         [],
-        [f.seasonA, f.seasonA],
-        [f.seasonB],
+        [f.divisionA, f.divisionA],
+        [f.divisionB],
         [ended],
         ['missing'],
         [7],
-        f.seasonA
+        f.divisionA
       ]) {
-        const refused = await save(seasonIds)
-        expect(refused.status, JSON.stringify(seasonIds)).equals(400)
+        const refused = await save(divisionIds)
+        expect(refused.status, JSON.stringify(divisionIds)).equals(400)
         expect(((await refused.json()) as { message: string }).message).equals(
-          'Choose this league’s current and upcoming seasons'
+          'Choose this league’s current and upcoming divisions'
         )
       }
       expect(await listed()).deep.equals([
-        [f.seasonA, 1],
+        [f.divisionA, 1],
         [f.playoffs, 2]
       ])
-      // A season of the list that ended since it was read is left out, and
+      // A division of the list that ended since it was read is left out, and
       // the rest saves.
-      const stale = await save([f.playoffs, ended, f.seasonA])
+      const stale = await save([f.playoffs, ended, f.divisionA])
       expect(stale.status).equals(200)
       expect(
         (
-          (await stale.json()) as { seasons: Array<{ id: string }> }
-        ).seasons.map(s => s.id)
-      ).deep.equals([f.playoffs, f.seasonA])
+          (await stale.json()) as { divisions: Array<{ id: string }> }
+        ).divisions.map(s => s.id)
+      ).deep.equals([f.playoffs, f.divisionA])
       expect(await listed()).deep.equals([
         [f.playoffs, 1],
-        [f.seasonA, 2]
+        [f.divisionA, 2]
       ])
-      expect((await save([f.seasonA, f.playoffs])).status).equals(200)
-      // A season created after the save has none, and lists last.
+      expect((await save([f.divisionA, f.playoffs])).status).equals(200)
+      // A division created after the save has none, and lists last.
       await f.h.db
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values({
           id: later,
           league_id: f.leagueA,
@@ -647,7 +659,7 @@ describe('umpire levels, needs and certification', function () {
         })
         .execute()
       expect(await listed()).deep.equals([
-        [f.seasonA, 1],
+        [f.divisionA, 1],
         [f.playoffs, 2],
         [later, null]
       ])
@@ -656,12 +668,12 @@ describe('umpire levels, needs and certification', function () {
       expect(await listed()).deep.equals([
         [later, 1],
         [f.playoffs, null],
-        [f.seasonA, null]
+        [f.divisionA, null]
       ])
     } finally {
-      await f.h.db.deleteFrom('season_umpire_priorities').execute()
+      await f.h.db.deleteFrom('division_umpire_priorities').execute()
       await f.h.db
-        .deleteFrom('seasons')
+        .deleteFrom('divisions')
         .where('id', 'in', [ended, later])
         .execute()
     }

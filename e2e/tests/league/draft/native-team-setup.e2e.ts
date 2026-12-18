@@ -77,7 +77,7 @@ const REFUSAL = 'Pool search cannot be combined with other collection filters'
 
 /**
  * Add teams on the Android app: two letters of a team in the league's
- * season list it with no error line, a tap stages it with its row's switch
+ * division list it with no error line, a tap stages it with its row's switch
  * on, and Save saves it into the draft's team order.
  */
 async function addTeamsNative(ctx: HarnessContext): Promise<void> {

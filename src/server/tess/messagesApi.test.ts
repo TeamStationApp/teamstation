@@ -603,7 +603,7 @@ const THOUGHT = {
       type: 'tool_use',
       id: 'toolu_01',
       name: 'api_get',
-      input: { path: '/teams/tem_1/games', query: { season: 'sea_1' } }
+      input: { path: '/teams/tem_1/games', query: { division: 'sea_1' } }
     },
     {
       type: 'tool_use',

@@ -14,7 +14,7 @@ export async function seedRoom(
     id: draft,
     name,
     league_id: league,
-    season_id: regular
+    division_id: regular
   })
   await insert(sql, 'draft_teams', {
     draft_id: draft,

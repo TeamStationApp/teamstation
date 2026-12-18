@@ -8,8 +8,8 @@ export type GroupEmblemProps = GroupTileSource &
   Pick<EmblemProps, 'size' | 'fitInitials'>
 
 /**
- * A team, league or season tile: its picture, or its initials on the colour
- * its id gives it (`groupTile`). A season without a picture of its own draws
+ * A team, league or division tile: its picture, or its initials on the colour
+ * its id gives it (`groupTile`). A division without a picture of its own draws
  * its league's, and sits on its league's colour.
  */
 export function GroupEmblem(props: GroupEmblemProps): React.ReactElement {
