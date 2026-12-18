@@ -20,6 +20,14 @@ fi
 # The tree is the one this commit writes, from the index git hands the hook
 # (GIT_INDEX_FILE), so a `git commit -a` or a partial commit is checked as made.
 tree=$(git write-tree) || exit 1
+# A commit that adds nothing to HEAD (a reworded or amended message, a rebase's
+# reword, --allow-empty) writes HEAD's own tree: it needs no pass of its own.
+# Only the tree is compared, so an amend or an `edit` stop that changes content
+# is still checked.
+if [ "$tree" = "$(git rev-parse -q --verify 'HEAD^{tree}')" ]; then
+  echo "tree $tree is HEAD's: the commit adds no content, so it needs no gate pass"
+  exit 0
+fi
 # Kit is handed the tree and the directory, so git's hook-local variables
 # (GIT_INDEX_FILE, GIT_DIR, ...) go: a git call kit makes reads its own index.
 unset $(git rev-parse --local-env-vars)

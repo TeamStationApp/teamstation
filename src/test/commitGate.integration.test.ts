@@ -232,6 +232,57 @@ process.exit(${kitExit})
     }
   })
 
+  /**
+   * Commits the fixture first, past the hooks, as a rebase writes a commit
+   * (no pass on record), and leaves a loop-kit that refuses everything, so a
+   * commit that reaches either check is refused.
+   */
+  const commitFirst = (
+    root: string,
+    env: NodeJS.ProcessEnv,
+    change: boolean
+  ): void => {
+    execFileSync('git', ['commit', '--no-verify', '-q', '-m', 'First'], {
+      cwd: root,
+      env
+    })
+    const kit = join(root, 'kit.mjs')
+    writeFileSync(kit, 'process.exit(1)\n')
+    env.LOOP_KIT = kit
+    if (change) {
+      writeFileSync(join(root, 'fixture.txt'), 'changed in the amend\n')
+      execFileSync('git', ['add', 'fixture.txt'], { cwd: root, env })
+    }
+  }
+
+  it("commits a message-only amend of a commit with no pass: HEAD's tree adds nothing", () => {
+    const commit = commitThroughHook(
+      (root, _tree, env) => commitFirst(root, env, false),
+      ['--amend', '-m', 'Reworded']
+    )
+    try {
+      expect(commit.ranChecks).equals(false)
+      expect(commit.status, commit.stderr).equals(0)
+      expect(commit.message).equals('Reworded')
+    } finally {
+      rmSync(commit.root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an amend that changes content without a pass', () => {
+    const commit = commitThroughHook(
+      (root, _tree, env) => commitFirst(root, env, true),
+      ['--amend', '-m', 'Reworded']
+    )
+    try {
+      expect(commit.ranChecks).equals(false)
+      expect(commit.status).equals(1)
+      expect(commit.message).equals('First')
+    } finally {
+      rmSync(commit.root, { recursive: true, force: true })
+    }
+  })
+
   for (const passed of ['committed', 'staged'] as const) {
     it(`checks the tree a git commit -a writes, not the staged one (pass for the ${passed} tree)`, () => {
       const commit = commitThroughHook(
