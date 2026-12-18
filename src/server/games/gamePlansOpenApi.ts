@@ -66,7 +66,7 @@ const sidePlan = {
     rules: {
       ...playingTimeRulesSchema,
       description:
-        "The Playing Time Rules the plan is judged by: the team's own; else those of the game's season; else those of the latest-starting managing season with rules; else null"
+        "The Playing Time Rules the plan is judged by: the team's own; else those of the game's division; else those of the latest-starting managing division with rules; else null"
     },
     sameDay: {
       type: 'object',
@@ -98,7 +98,7 @@ export function gamePlanPaths(errorResponse: unknown): Record<string, unknown> {
       get: {
         summary: "Both sides' per-inning game plans",
         description:
-          'Needs somebody who can see the game; 404 for anybody else. A side is answered only to a coach or assistant of that team: somebody given the coach or the assistant flag on the team, a season it belongs to or its league, head coach or not. It is null for anybody else, administrators of every level and scorekeepers included; a scorer reads the inning in play from `/games/{gameId}/plans/{teamId}/innings/{inning}`.',
+          'Needs somebody who can see the game; 404 for anybody else. A side is answered only to a coach or assistant of that team: somebody given the coach or the assistant flag on the team, a division it belongs to or its league, head coach or not. It is null for anybody else, administrators of every level and scorekeepers included; a scorer reads the inning in play from `/games/{gameId}/plans/{teamId}/innings/{inning}`.',
         security: [{ bearer: [] }],
         parameters: [gameId],
         responses: {

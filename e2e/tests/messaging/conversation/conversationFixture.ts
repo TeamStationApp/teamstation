@@ -306,7 +306,11 @@ export async function conversationRun(
     }
     const message = ({ view: _view, ...rest }: Message): Chat2Message => rest
     const group = ids.group
-    const oldest = await post(sender, group, 'Season opener notes are posted.')
+    const oldest = await post(
+      sender,
+      group,
+      'Division opener notes are posted.'
+    )
     // Enough earlier posts that the oldest is pages back: more than the
     // engine's first page of 100, so opening at the latest leaves it unloaded.
     for (let index = 1; index <= 110; index++)
@@ -682,18 +686,18 @@ export async function conversationRun(
           return { ok: true, cursor }
         }
         case 'set-lao': {
-          // The leagues of the seasons the player's teams play in.
+          // The leagues of the divisions the player's teams play in.
           const { rows } = await control.sql(
             `update leagues set safesport_lao = $2
            where id in (
-             select s.league_id from seasons s
-             join season_teams st on st.season_id = s.id
+             select s.league_id from divisions s
+             join division_teams st on st.division_id = s.id
              join memberships m on m.team_id = st.team_id
              where m.user_id = $1 and m.is_player and s.league_id is not null)
            returning id`,
             [String(detail.playerId), detail.on === true]
           )
-          assert(rows.length > 0, 'The player is on no season')
+          assert(rows.length > 0, 'The player is on no division')
           return { ok: true, leagues: rows.map(row => String(row.id)) }
         }
         case 'claim-locked': {

@@ -72,13 +72,19 @@ describe('the stats-tables world', function () {
     }
   })
 
-  it('gives Mookie his stored lines across three seasons, one of them empty', async function () {
+  it('gives Mookie his stored lines across three divisions, one of them empty', async function () {
     for (const seed of seeds) {
       const rows = await statRows(the(), { userIds: [seed.ids.playerId] })
-      const seasons = new Set(rows.map(row => row.seasonId))
-      for (const season of ['springSeason', 'fallSeason', 'summerSeason'])
-        expect(seasons.has(seed.ids[season]), season).equals(true)
-      const summer = rows.filter(row => row.seasonId === seed.ids.summerSeason)
+      const divisions = new Set(rows.map(row => row.divisionId))
+      for (const division of [
+        'springDivision',
+        'fallDivision',
+        'summerDivision'
+      ])
+        expect(divisions.has(seed.ids[division]), division).equals(true)
+      const summer = rows.filter(
+        row => row.divisionId === seed.ids.summerDivision
+      )
       expect(summer).has.length(1)
       expect(battingLines(summer)).deep.equals([])
       expect(pitchingLines(summer)).deep.equals([])
@@ -107,14 +113,14 @@ describe('the stats-tables world', function () {
     }
   })
 
-  it('scores the nine-inning game into the replay season, left in progress', async function () {
+  it('scores the nine-inning game into the replay division, left in progress', async function () {
     for (const seed of seeds) {
       const game = await the()
         .selectFrom('games')
-        .select(['season_id', 'home_team_id', 'away_team_id', 'status'])
+        .select(['division_id', 'home_team_id', 'away_team_id', 'status'])
         .where('id', '=', seed.ids.nineInnings)
         .executeTakeFirstOrThrow()
-      expect(game.season_id).equals(seed.ids.season)
+      expect(game.division_id).equals(seed.ids.division)
       expect(game.home_team_id).equals(seed.ids.homeTeam)
       expect(game.away_team_id).equals(seed.ids.awayTeam)
       expect(game.status).not.equals('final')

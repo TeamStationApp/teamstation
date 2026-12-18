@@ -8,8 +8,8 @@ import { serverConfig } from '../serverConfig'
 import { ensureGumboId, insertUser } from '../users/insertUser'
 import { sampleBatter } from './demoStats'
 
-// Builds a league, two seasons, two teams, a roster, a finished game in each
-// season and a video of the first, and prints tokens so the schedule, roster
+// Builds a league, two divisions, two teams, a roster, a finished game in each
+// division and a video of the first, and prints tokens so the schedule, roster
 // and video routes can be walked with `curl`.
 //
 // The first game gets three plays, written as TeamStation's own, so its line
@@ -83,8 +83,8 @@ async function main(): Promise<void> {
   const db = makeDatabase(serverConfig.databaseUrl)
   try {
     const leagueId = makeId('league')
-    const seasonId = makeId('season')
-    const seasonBId = makeId('season')
+    const divisionId = makeId('division')
+    const divisionBId = makeId('division')
     const gameBId = makeId('game')
     const homeTeamId = makeId('team')
     const awayTeamId = makeId('team')
@@ -94,15 +94,15 @@ async function main(): Promise<void> {
       .insertInto('leagues')
       .values({ id: leagueId, name: 'Demo League', short_name: 'DEMO' })
       .execute()
-    // Two seasons that overlap in time and share a team, which is the case a
+    // Two divisions that overlap in time and share a team, which is the case a
     // career total has to get right: the same child, two sets of games.
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
           ends_on: `2026-05-31`,
-          id: seasonId,
+          id: divisionId,
           league_id: leagueId,
           name: 'Demo Spring 2026',
           age_group: '11U',
@@ -112,7 +112,7 @@ async function main(): Promise<void> {
         {
           starts_on: `2026-03-01`,
           ends_on: `2026-05-31`,
-          id: seasonBId,
+          id: divisionBId,
           league_id: leagueId,
           name: 'Demo Summer 2026',
           age_group: '11U',
@@ -129,12 +129,12 @@ async function main(): Promise<void> {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: seasonId, team_id: homeTeamId },
-        { season_id: seasonId, team_id: awayTeamId },
-        { season_id: seasonBId, team_id: homeTeamId },
-        { season_id: seasonBId, team_id: awayTeamId }
+        { division_id: divisionId, team_id: homeTeamId },
+        { division_id: divisionId, team_id: awayTeamId },
+        { division_id: divisionBId, team_id: homeTeamId },
+        { division_id: divisionBId, team_id: awayTeamId }
       ])
       .execute()
 
@@ -176,7 +176,7 @@ async function main(): Promise<void> {
         id: gameId,
         home_team_id: homeTeamId,
         away_team_id: awayTeamId,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: startAt,
         venue: 'Demo Field',
         status: 'final',
@@ -207,15 +207,15 @@ async function main(): Promise<void> {
       })
       .execute()
 
-    // The same teams play again in the other season, so once both games have
-    // stat lines a career total has two seasons to add.
+    // The same teams play again in the other division, so once both games have
+    // stat lines a career total has two divisions to add.
     await db
       .insertInto('games')
       .values({
         id: gameBId,
         home_team_id: homeTeamId,
         away_team_id: awayTeamId,
-        season_id: seasonBId,
+        division_id: divisionBId,
         start_at: new Date(startAt.getTime() + 60 * 24 * 3600 * 1000),
         venue: 'Demo Field',
         status: 'final'
@@ -244,10 +244,10 @@ async function main(): Promise<void> {
           strangerId,
           viewerId,
           samplePlayerId,
-          seasonBId,
+          divisionBId,
           gameBId,
           leagueId,
-          seasonId,
+          divisionId,
           homeTeamId,
           awayTeamId,
           gameId,

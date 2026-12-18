@@ -12,9 +12,9 @@ the people who use TeamStation can help shape its future.
 
 ## Before, during, and after game day
 
-- **Your whole season, organized.** Manage leagues, seasons, and teams with
+- **Your whole season, organized.** Manage leagues, divisions, and teams with
   distinct roles for administrators, coaches, staff, parents, guardians,
-  players, and fans. Staff permissions carry from league to season to team.
+  players, and fans. Staff permissions carry from league to division to team.
 - **Scheduling and lineups.** Put games on the calendar, build lineups, and
   adjust as the season unfolds.
 - **Visual and voice-powered scoring.** Track balls, strikes, launch angle and

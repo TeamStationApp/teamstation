@@ -1,6 +1,6 @@
 /**
  * The `step-down` world (`runStepDown`): `league-pair` (`leaguePair.ts`, whose top
- * comment lists its people and groups) plus the team, season and league roles the
+ * comment lists its people and groups) plus the team, division and league roles the
  * step-down checks give up, granted as the legacy check's `POST
  * /manage/<level>/<id>/people` did, by Demo League A's administrator, through the
  * server's own `addPersonByAddress` (with no mailer, so nothing is sent).
@@ -17,7 +17,7 @@
  *   (`is_player`), and a member of Demo Regular.
  * - `coach` [new, Cal Ripken]: Demo Hawks' coach.
  *
- * Ids are `league-pair`'s (`teamA`, `seasonA`, `leagueA`, … and their `<key>Name`),
+ * Ids are `league-pair`'s (`teamA`, `divisionA`, `leagueA`, … and their `<key>Name`),
  * plus `playerMembership`, the player's Demo Hawks membership.
  */
 import type { Actor } from '../../auth/sessions'
@@ -48,18 +48,18 @@ const NEW_PEOPLE: Record<string, Person> = {
 /** Who gets what, in the legacy check's order: role, level id key, flags. */
 const GRANTS: Array<{
   role: string
-  level: 'league' | 'season' | 'team'
+  level: 'league' | 'division' | 'team'
   of: string
   flags: string[]
 }> = [
   { role: 'scorekeeper', level: 'team', of: 'teamA', flags: ['scorekeeper'] },
   { role: 'videographer', level: 'team', of: 'teamA', flags: ['videographer'] },
   { role: 'songkeeper', level: 'team', of: 'teamA', flags: ['songkeeper'] },
-  { role: 'scorekeeper', level: 'season', of: 'seasonA', flags: [] },
+  { role: 'scorekeeper', level: 'division', of: 'divisionA', flags: [] },
   {
     role: 'songkeeper',
-    level: 'season',
-    of: 'seasonA',
+    level: 'division',
+    of: 'divisionA',
     flags: ['videographer']
   },
   {
@@ -74,7 +74,7 @@ const GRANTS: Array<{
     of: 'teamA',
     flags: ['scorekeeper']
   },
-  { role: 'playerScorekeeper', level: 'season', of: 'seasonA', flags: [] },
+  { role: 'playerScorekeeper', level: 'division', of: 'divisionA', flags: [] },
   { role: 'coach', level: 'team', of: 'teamA', flags: ['coach'] }
 ]
 

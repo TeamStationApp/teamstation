@@ -5,11 +5,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
 import {
-  asSeasonGame,
+  asDivisionGame,
+  type DivisionGame,
   type GamesPageQuery,
   type ListCounts,
   type Page,
-  type SeasonGame,
   type TeamStationClient
 } from '../../common/api'
 import { ACK_GIVE_UP_MS } from '../../common/screenScope'
@@ -37,8 +37,8 @@ const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-function game(id: string, patch: Partial<SeasonGame> = {}): SeasonGame {
-  return asSeasonGame({
+function game(id: string, patch: Partial<DivisionGame> = {}): DivisionGame {
+  return asDivisionGame({
     id,
     homeTeamId: 'tem_sox',
     awayTeamId: 'tem_badgers',
@@ -46,7 +46,7 @@ function game(id: string, patch: Partial<SeasonGame> = {}): SeasonGame {
     awayTeamName: 'Badgers',
     homeTeamExternal: false,
     awayTeamExternal: false,
-    seasonId: 'sea_spring',
+    divisionId: 'sea_spring',
     startAt: START,
     venue: 'Field 2',
     status: 'final',
@@ -71,10 +71,10 @@ interface Opened {
 }
 
 /** What a read answers, before the server cuts it into pages. */
-type GamesRead = (query: GamesPageQuery) => Promise<SeasonGame[]>
+type GamesRead = (query: GamesPageQuery) => Promise<DivisionGame[]>
 
 /** As the server reads a list: its filter applied, in its pill's order. */
-function served(games: SeasonGame[], query: GamesPageQuery): SeasonGame[] {
+function served(games: DivisionGame[], query: GamesPageQuery): DivisionGame[] {
   return query.hasVideo === true
     ? gamesFor(
         games.filter(item => item.videoCount > 0),
@@ -85,7 +85,7 @@ function served(games: SeasonGame[], query: GamesPageQuery): SeasonGame[] {
 
 async function mount(
   mode: 'videos' | 'schedule',
-  games: SeasonGame[],
+  games: DivisionGame[],
   initialWhen?: When,
   onWhen?: (when: When) => void,
   load?: GamesRead,
@@ -94,7 +94,7 @@ async function mount(
 ): Promise<Opened[]> {
   const opened: Opened[] = []
   const client = {
-    gamesPage: async (query: GamesPageQuery): Promise<Page<SeasonGame>> =>
+    gamesPage: async (query: GamesPageQuery): Promise<Page<DivisionGame>> =>
       pageOf(
         load == null ? served(games, query) : await load(query),
         query,
@@ -414,7 +414,7 @@ describe('the games feed', function () {
     AccessibilityInfo.isReduceMotionEnabled = async () => false
     clock = installFrameClock()
     try {
-      let answer!: (games: SeasonGame[]) => void
+      let answer!: (games: DivisionGame[]) => void
       const asked: Array<string | undefined> = []
       const past = game('gam_past', { venue: 'Past field' })
       const later = game('gam_later', { venue: 'All field' })
@@ -760,7 +760,7 @@ describe('the games feed', function () {
       upcoming: 30,
       withVideo: 12,
       videos: 40,
-      newestSeasonId: 'sea_spring'
+      newestDivisionId: 'sea_spring'
     }
     const one = [game('gam_final')]
     await mount('schedule', one, 'past', undefined, undefined, counts)
@@ -798,7 +798,7 @@ describe('U34 the games feed’s sponsored rows', function () {
   const DAY = 24 * 60 * 60 * 1000
   const at = (days: number): string =>
     new Date(Date.now() + days * DAY).toISOString()
-  const ahead = (id: string, days: number, venue: string): SeasonGame =>
+  const ahead = (id: string, days: number, venue: string): DivisionGame =>
     game(id, {
       startAt: at(days),
       venue,
@@ -807,7 +807,7 @@ describe('U34 the games feed’s sponsored rows', function () {
       homeScore: null,
       videoCount: 0
     })
-  const played = (id: string, days: number, venue: string): SeasonGame =>
+  const played = (id: string, days: number, venue: string): DivisionGame =>
     game(id, { startAt: at(days), venue })
   const row = (id: string, days: number, title: string): SponsoredRow => ({
     id,

@@ -5,32 +5,32 @@ import { expect } from 'chai'
 import type { ClearCounts } from '../../../../src/common/scheduleClearing'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  api,
+  must,
+  pageHolds,
+  sqlRows
+} from '../../../rigs/schedule/divisionStages'
+import {
   buildAndPublishGames,
   buildPracticeRun,
   clearPracticeCalendar,
   openPracticeWorld,
   publishPracticeRun,
-  selectSeasons
+  selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import { DESKTOP } from '../../../rigs/schedule/schedulerSteps'
-import {
-  api,
-  must,
-  pageHolds,
-  sqlRows
-} from '../../../rigs/schedule/seasonStages'
 
 async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
   const { on } = world
   const { web, ids, manifest } = world
-  const seasons = [ids.season, ids.playoffs]
+  const divisions = [ids.division, ids.playoffs]
   await buildAndPublishGames(world)
-  await selectSeasons(world, seasons)
+  await selectDivisions(world, divisions)
   const prepared = await buildPracticeRun(world)
   await publishPracticeRun(web, prepared.id)
-  expect(new Set(prepared.practices.map(p => p.seasonId))).deep.equals(
-    new Set(seasons)
+  expect(new Set(prepared.practices.map(p => p.divisionId))).deep.equals(
+    new Set(divisions)
   )
   const guest = await ctx.browser(DESKTOP)
   await guest.m.openLink({ link: ctx.stack.origin + '/' })
@@ -43,11 +43,11 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
     'POST',
     '/game-requests',
     {
-      sender: { kind: 'season', id: ids.season },
+      sender: { kind: 'division', id: ids.division },
       game: {
         homeTeamId: ids.team('Owls'),
         awayTeamId: visitor,
-        seasonId: ids.season,
+        divisionId: ids.division,
         startAt,
         endAt: on('2027-03-01T15:00:00Z'),
         timezone: 'America/New_York',
@@ -57,18 +57,18 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
       idempotencyKey: 'clear-interleague-' + manifest.nonce
     }
   )
-  // Active membership delegates consent to this game's season administrator.
+  // Active membership delegates consent to this game's division administrator.
   expect(proposal.status).equals('accepted')
   const playoffGame = await api<{ gameId: string; status: string }>(
     web,
     'POST',
     '/game-requests',
     {
-      sender: { kind: 'season', id: ids.playoffs },
+      sender: { kind: 'division', id: ids.playoffs },
       game: {
         homeTeamId: ids.team('Kestrels'),
         awayTeamId: ids.team('Terns'),
-        seasonId: ids.playoffs,
+        divisionId: ids.playoffs,
         startAt: on('2027-04-20T17:00:00Z'),
         endAt: on('2027-04-20T19:00:00Z'),
         timezone: 'America/New_York',
@@ -83,19 +83,19 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   await guest.m.openLink({ link: ctx.stack.origin + teamPath })
   await pageHolds(guest, 'Clearing comparison park')
   const filter =
-    "season_id=any($1::text[]) and (start_at at time zone coalesce(timezone,'UTC'))::date between $2::date and $3::date"
+    "division_id=any($1::text[]) and (start_at at time zone coalesce(timezone,'UTC'))::date between $2::date and $3::date"
   const games = await sqlRows(
     ctx,
-    'select id,status,season_id from games where ' + filter,
-    [seasons, on('2027-03-01'), on('2027-04-30')]
+    'select id,status,division_id from games where ' + filter,
+    [divisions, on('2027-03-01'), on('2027-04-30')]
   )
   expect(
-    new Set(games.filter(g => g.status === 'scheduled').map(g => g.season_id))
-  ).deep.equals(new Set(seasons))
+    new Set(games.filter(g => g.status === 'scheduled').map(g => g.division_id))
+  ).deep.equals(new Set(divisions))
   const practices = await sqlRows(
     ctx,
     "select id from team_events where event_type='practice' and " + filter,
-    [seasons, on('2027-03-01'), on('2027-04-30')]
+    [divisions, on('2027-03-01'), on('2027-04-30')]
   )
   const assigned = await sqlRows(
     ctx,
@@ -124,7 +124,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   const result = await clearPracticeCalendar(
     world,
     {
-      seasonIds: seasons,
+      divisionIds: divisions,
       from: on('2027-03-01'),
       until: on('2027-04-30'),
       games: true,
@@ -146,7 +146,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   const after = await sqlRows(
     ctx,
     'select id,status,cancellation_reason from games where ' + filter,
-    [seasons, on('2027-03-01'), on('2027-04-30')]
+    [divisions, on('2027-03-01'), on('2027-04-30')]
   )
   expect(after.filter(g => g.status === 'scheduled')).deep.equals([])
   expect(after.find(g => g.id === visitorGame)).includes({
@@ -161,7 +161,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
     await sqlRows(
       ctx,
       "select id from team_events where event_type='practice' and " + filter,
-      [seasons, on('2027-03-01'), on('2027-04-30')]
+      [divisions, on('2027-03-01'), on('2027-04-30')]
     )
   ).deep.equals([])
   expect(
@@ -201,10 +201,10 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
 
 export default defineHarness({
   id: 'schedule/auto-scheduler/clear',
-  title: 'Clear games and practices across seasons and preserve played games',
+  title: 'Clear games and practices across divisions and preserve played games',
   kind: 'e2e',
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

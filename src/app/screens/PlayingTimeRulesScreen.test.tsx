@@ -16,36 +16,36 @@ const rules = (changes: Partial<PlayingTimeRules> = {}): PlayingTimeRules => ({
   ...changes
 })
 
-/** The season's set the Hawks follow: Defensive Playing Time on, two sits. */
-const SEASON_RULES = rules({ defensivePlayingTime: true, maxSitsPerGame: 2 })
+/** The division's set the Hawks follow: Defensive Playing Time on, two sits. */
+const DIVISION_RULES = rules({ defensivePlayingTime: true, maxSitsPerGame: 2 })
 
 function detail(
-  kind: 'season' | 'team',
+  kind: 'division' | 'team',
   own: PlayingTimeRules | null,
-  season: PlayingTimeRules | null
+  division: PlayingTimeRules | null
 ): GroupDetail {
   return asGroupDetail({
     group: {
       kind,
-      id: kind === 'season' ? 'sea1' : 'tem1',
-      name: kind === 'season' ? 'Demo Regular' : 'Demo Hawks',
+      id: kind === 'division' ? 'sea1' : 'tem1',
+      name: kind === 'division' ? 'Demo Regular' : 'Demo Hawks',
       imageUrl: null,
       locality: null
     },
     parents: [],
     children: [],
     competingTeams: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     games: [],
     staff: [],
     canManage: true,
     nonMemberView: false,
     canViewPrivate: true,
     playingTimeRules: own,
-    seasonPlayingTimeRules:
-      season == null
+    divisionPlayingTimeRules:
+      division == null
         ? null
-        : { season: { id: 'sea1', name: 'Demo Regular' }, rules: season }
+        : { division: { id: 'sea1', name: 'Demo Regular' }, rules: division }
   })
 }
 
@@ -75,7 +75,7 @@ function fake(read: GroupDetail): Fake {
 }
 
 async function open(
-  kind: 'season' | 'team',
+  kind: 'division' | 'team',
   f: Fake,
   events: string[] = []
 ): Promise<void> {
@@ -83,7 +83,7 @@ async function open(
     <PlayingTimeRulesScreen
       client={f.client}
       kind={kind}
-      id={kind === 'season' ? 'sea1' : 'tem1'}
+      id={kind === 'division' ? 'sea1' : 'tem1'}
       onSaved={() => events.push('saved')}
       onCancel={() => events.push('cancelled')}
     />
@@ -158,15 +158,15 @@ const save = async (): Promise<void> => {
 describe('Playing Time Rules screen', function () {
   afterEach(unmount)
 
-  it('says a season’s screen configures the season’s rules, and saves its whole set', async function () {
-    const f = fake(detail('season', null, null))
+  it('says a division’s screen configures the division’s rules, and saves its whole set', async function () {
+    const f = fake(detail('division', null, null))
     const events: string[] = []
-    await open('season', f, events)
+    await open('division', f, events)
     expect(text()).includes('Playing Time Rules')
     expect(text()).includes(
-      'Configures the playing time rules for this season.'
+      'Configures the playing time rules for this division.'
     )
-    expect(text()).not.includes('Override season rules')
+    expect(text()).not.includes('Override division rules')
     // The issue's groups, in its order.
     inOrder([
       'DEFENSIVE PLAYING TIME',
@@ -196,7 +196,7 @@ describe('Playing Time Rules screen', function () {
     await save()
     expect(f.saved).deep.equals([
       [
-        { kind: 'season', id: 'sea1' },
+        { kind: 'division', id: 'sea1' },
         {
           playingTimeRules: rules({
             defensivePlayingTime: true,
@@ -209,13 +209,13 @@ describe('Playing Time Rules screen', function () {
     expect(events).deep.equals(['saved'])
   })
 
-  it('grays a team’s rows at its season’s values until Override is on, then saves the whole set', async function () {
-    const f = fake(detail('team', null, SEASON_RULES))
+  it('grays a team’s rows at its division’s values until Override is on, then saves the whole set', async function () {
+    const f = fake(detail('team', null, DIVISION_RULES))
     await open('team', f)
     expect(text()).includes('Configures the playing time rules for this team.')
-    expect(on('Override season rules')).equals(false)
+    expect(on('Override division rules')).equals(false)
     expect(text()).includes('Following Demo Regular')
-    // Every row is the season's, and none can be changed.
+    // Every row is the division's, and none can be changed.
     expect(on('Require Defensive Playing Time')).equals(true)
     expect(stepped('Max Sits Per Game: 2')).equals('2')
     for (const label of [
@@ -235,13 +235,13 @@ describe('Playing Time Rules screen', function () {
       ).opacity
     ).equals('0.4')
     // Following, with nothing changed, there is nothing to save, and a team
-    // under its season's rules has no turn-off of its own.
+    // under its division's rules has no turn-off of its own.
     expect(disabled('Save')).equals(true)
     expect(text()).not.includes('Turn Off Playing Time Rules')
 
-    await press('Override season rules')
+    await press('Override division rules')
     expect(disabled('Save')).equals(false)
-    expect(on('Override season rules')).equals(true)
+    expect(on('Override division rules')).equals(true)
     expect(text()).not.includes('Following Demo Regular')
     expect(disabled('Require Defensive Playing Time')).equals(false)
     expect(disabled('Reduced Requirement for Large Rosters')).equals(false)
@@ -254,35 +254,35 @@ describe('Playing Time Rules screen', function () {
       { kind: 'team', id: 'tem1' },
       {
         playingTimeRules: {
-          ...SEASON_RULES,
+          ...DIVISION_RULES,
           enforceSittingLimits: true,
           maxSitsPerGame: 3
         }
       }
     ])
 
-    // Off again, the season's values are back in view, and grayed.
-    await press('Override season rules')
+    // Off again, the division's values are back in view, and grayed.
+    await press('Override division rules')
     expect(on('Enforce Sitting Limits')).equals(false)
     expect(stepped('Max Sits Per Game: 2')).equals('2')
     expect(disabled('Require Defensive Playing Time')).equals(true)
-    // On again, the team starts over from the season's.
-    await press('Override season rules')
+    // On again, the team starts over from the division's.
+    await press('Override division rules')
     expect(on('Enforce Sitting Limits')).equals(false)
   })
 
   it('opens a team’s own override as it was saved', async function () {
     const own = rules({ continuousBatting: true })
-    const f = fake(detail('team', own, SEASON_RULES))
+    const f = fake(detail('team', own, DIVISION_RULES))
     await open('team', f)
-    expect(on('Override season rules')).equals(true)
+    expect(on('Override division rules')).equals(true)
     expect(on('Continuous Batting Order')).equals(true)
     expect(on('Require Defensive Playing Time')).equals(false)
     expect(disabled('Late Arrivals Added to End')).equals(false)
     expect(text()).not.includes('Turn Off Playing Time Rules')
     // Turning the override off is the change: the team follows again.
     expect(disabled('Save')).equals(true)
-    await press('Override season rules')
+    await press('Override division rules')
     await save()
     expect(f.saved).deep.equals([
       [{ kind: 'team', id: 'tem1' }, { playingTimeRules: null }]
@@ -290,9 +290,9 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('keeps Save off until the draft differs from what the screen opened with', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
-    // A season with no rules starts from the defaults, which are not saved
+    const f = fake(detail('division', null, null))
+    await open('division', f)
+    // A division with no rules starts from the defaults, which are not saved
     // until something changes, and has no rules to turn off.
     expect(disabled('Save')).equals(true)
     expect(text()).not.includes('Turn Off Playing Time Rules')
@@ -305,14 +305,14 @@ describe('Playing Time Rules screen', function () {
     expect(disabled('Save')).equals(true)
     await unmount()
 
-    const stored = fake(detail('season', SEASON_RULES, null))
-    await open('season', stored)
+    const stored = fake(detail('division', DIVISION_RULES, null))
+    await open('division', stored)
     expect(disabled('Save')).equals(true)
     await press('Continuous Batting Order')
     expect(disabled('Save')).equals(false)
   })
 
-  it('turns a season’s or team’s own rules off, to none, once confirmed', async function () {
+  it('turns a division’s or team’s own rules off, to none, once confirmed', async function () {
     const inSheet = (label: string): HTMLElement => {
       const sheet = document.querySelector('[aria-label="Confirm change"]')
       expect(sheet, 'confirmation').not.equals(null)
@@ -329,9 +329,9 @@ describe('Playing Time Rules screen', function () {
       })
       await settle(0)
     }
-    const f = fake(detail('season', SEASON_RULES, null))
+    const f = fake(detail('division', DIVISION_RULES, null))
     const events: string[] = []
-    await open('season', f, events)
+    await open('division', f, events)
     await press('Turn Off Playing Time Rules')
     expect(text()).includes('Turn off playing time rules for Demo Regular?')
     // Cancelling the confirmation changes nothing.
@@ -345,12 +345,12 @@ describe('Playing Time Rules screen', function () {
     await pressInSheet('Turn Off')
     await settle(0)
     expect(f.saved).deep.equals([
-      [{ kind: 'season', id: 'sea1' }, { playingTimeRules: null }]
+      [{ kind: 'division', id: 'sea1' }, { playingTimeRules: null }]
     ])
     expect(events).deep.equals(['saved'])
     await unmount()
 
-    // A team whose seasons have no rules turns its own set off the same way.
+    // A team whose divisions have no rules turns its own set off the same way.
     const team = fake(detail('team', rules({ continuousBatting: true }), null))
     const left: string[] = []
     await open('team', team, left)
@@ -364,10 +364,10 @@ describe('Playing Time Rules screen', function () {
     expect(left).deep.equals(['saved'])
   })
 
-  it('lets a team whose seasons have no rules edit its own set, from the defaults', async function () {
+  it('lets a team whose divisions have no rules edit its own set, from the defaults', async function () {
     const f = fake(detail('team', null, null))
     await open('team', f)
-    expect(text()).not.includes('Override season rules')
+    expect(text()).not.includes('Override division rules')
     expect(disabled('Require Defensive Playing Time')).equals(false)
     await press('Continuous Batting Order')
     await save()
@@ -380,8 +380,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('keeps each dependent row off while the row it depends on is off', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     // Each in turn, from all off: the outfield's two shared rows also come
     // on with the outfield minimum alone.
     const pairs: Array<[string, string[]]> = [
@@ -471,8 +471,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('shows the rows of the unit Defensive Playing Time is measured in, its own and a large roster’s', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     const inningsRows = [
       'Minimum Full Innings',
       'Must Complete by Inning',
@@ -566,8 +566,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('stops each stepper at its ends, Unlimited and Off included, and saves what it shows', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     await press('Enforce Sitting Limits')
     await press('Limit Innings at One Position')
     await press('Decrease Max Sits Per Game')
@@ -620,8 +620,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('chooses a long choice from rows, and a short one from the pill', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     await press('Enforce Sitting Limits')
     expect(control('Equal Sitting Order').textContent).includes(
       'No 2nd sit until all have sat once'
@@ -701,8 +701,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('orders Infield and Outfield’s rows, the exemption last, and describes the sitting exemption', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     inOrder([
       'INFIELD AND OUTFIELD',
       'Require Minimum Infield',
@@ -734,8 +734,8 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('limits the catcher at 3, 4, 5 or None, and blocks pitching at 3, 4, 5 or Disable, both off by default', async function () {
-    const f = fake(detail('season', null, null))
-    await open('season', f)
+    const f = fake(detail('division', null, null))
+    await open('division', f)
     for (const label of ['3', '4', '5', 'None'])
       expect(chosen('Catcher Inning Limit', label), label).equals(
         label === 'None'
@@ -759,13 +759,13 @@ describe('Playing Time Rules screen', function () {
       catcherMaxInnings: 4,
       catcherBlocksPitching: 3
     })
-    // No fourth-inning toggle, Shortened Games or Season Tracking.
+    // No fourth-inning toggle, Shortened Games or Division Tracking.
     for (const gone of [
       'Also block if catcher catches any part of 4th inning',
       'Apply in Shortened Games',
-      'Season Tracking',
-      'SEASON TRACKING',
-      'Track Season Infield Balance',
+      'Division Tracking',
+      'DIVISION TRACKING',
+      'Track Division Infield Balance',
       'Rotate Leadoff Spot',
       'Must Play Next',
       'Infield Positions',
@@ -775,16 +775,16 @@ describe('Playing Time Rules screen', function () {
   })
 
   it('says when the rules do not load or save, and Cancel leaves', async function () {
-    const failing = fake(detail('season', null, null))
+    const failing = fake(detail('division', null, null))
     failing.fail.load = true
-    await open('season', failing)
+    await open('division', failing)
     expect(text()).includes('The team did not load')
     expect(disabled('Save')).equals(true)
     await unmount()
 
-    const f = fake(detail('season', null, null))
+    const f = fake(detail('division', null, null))
     const events: string[] = []
-    await open('season', f, events)
+    await open('division', f, events)
     f.fail.save = true
     await press('Require Defensive Playing Time')
     await save()

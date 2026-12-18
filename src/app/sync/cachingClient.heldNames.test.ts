@@ -18,7 +18,7 @@ const team = (id: string, name: string): Record<string, unknown> => ({
   logoUrl: null,
   record: null,
   kind: 'full',
-  seasonCategory: 'inSeason'
+  divisionCategory: 'inSeason'
 })
 
 describe('CachingClient.heldNames', function () {
@@ -117,7 +117,7 @@ describe('CachingClient.heldNames', function () {
       awayTeamName: 'Rivals',
       homeTeamExternal: false,
       awayTeamExternal: false,
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-11-22T18:00:00Z',
       venue: null,
       status: 'scheduled',

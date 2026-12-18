@@ -65,8 +65,8 @@ describe('the bell answers what the inbox answers, without building it', functio
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
-        sender: { kind: 'season', id: f.seasonB },
+        divisionId: f.divisionB,
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: key
       },
       102

@@ -24,7 +24,7 @@ export interface BreakParentSheetProps {
  *
  * The preview's first lines are the links that will go, one per effect, and
  * those lead in bold: they are what the person is deciding. What stays the
- * same and the seasons' time frames follow in the quieter style.
+ * same and the divisions' time frames follow in the quieter style.
  */
 export function BreakParentSheet(
   props: BreakParentSheetProps

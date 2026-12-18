@@ -21,7 +21,7 @@ import { currentActor, requireGroupAdmin } from './rights'
 
 export interface CreatedGroup {
   id: string
-  kind: 'league' | 'season' | 'team'
+  kind: 'league' | 'division' | 'team'
   name: string
   imageUrl: string | null
 }
@@ -77,10 +77,10 @@ export async function createGroup(
     const id = makeId(body.kind)
     let leagueId: string | null = null
     if (body.parent?.kind === 'league') leagueId = body.parent.id
-    if (body.parent?.kind === 'season')
+    if (body.parent?.kind === 'division')
       leagueId = (
         await trx
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('league_id')
           .where('id', '=', body.parent.id)
           .executeTakeFirstOrThrow()
@@ -106,9 +106,9 @@ export async function createGroup(
         .execute()
       // 300 game logos, 1,000 reel broadcasts and 10 event stream slots.
       await grantStartingCredits(trx, id)
-    } else if (body.kind === 'season')
+    } else if (body.kind === 'division')
       await trx
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values({
           id,
           name: body.name,
@@ -142,10 +142,10 @@ export async function createGroup(
           custodian_id: body.custodian?.id ?? null
         })
         .execute()
-      if (body.parent?.kind === 'season')
+      if (body.parent?.kind === 'division')
         await trx
-          .insertInto('season_team_parents')
-          .values({ team_id: id, season_id: body.parent.id })
+          .insertInto('division_team_parents')
+          .values({ team_id: id, division_id: body.parent.id })
           .execute()
     }
     if (

@@ -402,10 +402,10 @@ export async function prepareChat2Scene(
       }
     }
 
-    // Read-only: the season announcements, which a parent may only read.
+    // Read-only: the division announcements, which a parent may only read.
     const announcements = (
       await (await get('N')).client.chatConversations()
-    ).find(row => row.kind === 'seasonAnnouncements')
+    ).find(row => row.kind === 'divisionAnnouncements')
     assert(announcements != null && !announcements.canPost)
 
     // Former, switch, empty attention and the avatar probes.

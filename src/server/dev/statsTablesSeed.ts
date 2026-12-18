@@ -30,7 +30,7 @@ import { REPLAY_SEED, seedReplay } from './replaySeed'
  * - Mookie Betts, of the replay's Valley Pines, also has stored lines for two
  *   teams both called Hawks (one in Spring 2026, one in Fall 2025) and for
  *   the Ravens (Fall 2025), two of the Spring games sharing a start, and a
- *   Summer 2024 game with a stored row and no line, so that season is offered
+ *   Summer 2024 game with a stored row and no line, so that division is offered
  *   in his filter and answers with nothing.
  * - A game nine innings long between the replay's two teams, scored play by
  *   play and still in progress, for a line score wider than a phone and a
@@ -51,7 +51,7 @@ import { REPLAY_SEED, seedReplay } from './replaySeed'
  */
 export const STATS_TABLES_SEED = {
   email: 'stats-tables@example.test',
-  seasons: {
+  divisions: {
     spring: 'sea_statsTablesSpring2026',
     fall: 'sea_statsTablesFall2025',
     summer: 'sea_statsTablesSummer2024'
@@ -69,7 +69,7 @@ export interface StatsTablesSeed {
   playerId: UserId
   readerId: UserId
   teams: typeof STATS_TABLES_SEED.teams
-  seasons: typeof STATS_TABLES_SEED.seasons
+  divisions: typeof STATS_TABLES_SEED.divisions
   boxScoreGame: string
   coachTeam: string
   nineInnings: string
@@ -81,7 +81,7 @@ type Db = Kysely<Database>
 /** One of his stored games: who it was for, against whom, and his line. */
 interface Line {
   id: string
-  season: string
+  division: string
   team: string
   opponent: string
   home: boolean
@@ -91,11 +91,11 @@ interface Line {
   pitching?: { outs: number; er: number }
 }
 
-const { seasons, teams } = STATS_TABLES_SEED
+const { divisions, teams } = STATS_TABLES_SEED
 const LINES: Line[] = [
   {
     id: 'gam_statsTablesSpring1',
-    season: seasons.spring,
+    division: divisions.spring,
     team: teams.hawksSpring,
     opponent: teams.owls,
     home: true,
@@ -105,7 +105,7 @@ const LINES: Line[] = [
   },
   {
     id: 'gam_statsTablesSpring2',
-    season: seasons.spring,
+    division: divisions.spring,
     team: teams.hawksSpring,
     opponent: teams.owls,
     home: false,
@@ -114,7 +114,7 @@ const LINES: Line[] = [
   },
   {
     id: 'gam_statsTablesSpring3',
-    season: seasons.spring,
+    division: divisions.spring,
     team: teams.hawksSpring,
     opponent: teams.ravens,
     home: true,
@@ -124,7 +124,7 @@ const LINES: Line[] = [
   },
   {
     id: 'gam_statsTablesFall1',
-    season: seasons.fall,
+    division: divisions.fall,
     team: teams.hawksFall,
     opponent: teams.owls,
     home: true,
@@ -134,7 +134,7 @@ const LINES: Line[] = [
   },
   {
     id: 'gam_statsTablesFall2',
-    season: seasons.fall,
+    division: divisions.fall,
     team: teams.ravens,
     opponent: teams.owls,
     home: false,
@@ -143,7 +143,7 @@ const LINES: Line[] = [
   },
   {
     id: 'gam_statsTablesFall3',
-    season: seasons.fall,
+    division: divisions.fall,
     team: teams.ravens,
     opponent: teams.hawksFall,
     home: true,
@@ -154,7 +154,7 @@ const LINES: Line[] = [
   {
     // Rostered, in the book, and never batted or pitched.
     id: 'gam_statsTablesSummer1',
-    season: seasons.summer,
+    division: divisions.summer,
     team: teams.ravens,
     opponent: teams.owls,
     home: true,
@@ -250,20 +250,20 @@ export async function seedStatsTables(
   await clear(db)
 
   for (const [id, name, year, starts, ends] of [
-    [seasons.spring, 'Spring 2026', 2026, '2026-03-01', '2026-06-30'],
-    [seasons.fall, 'Fall 2025', 2025, '2025-09-01', '2025-11-30'],
-    [seasons.summer, 'Summer 2024', 2024, '2024-06-01', '2024-08-31']
+    [divisions.spring, 'Spring 2026', 2026, '2026-03-01', '2026-06-30'],
+    [divisions.fall, 'Fall 2025', 2025, '2025-09-01', '2025-11-30'],
+    [divisions.summer, 'Summer 2024', 2024, '2024-06-01', '2024-08-31']
   ] as const)
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({ id, name, year, starts_on: starts, ends_on: ends })
       .onConflict(oc => oc.column('id').doNothing())
       .execute()
-  for (const [id, name, season] of [
-    [teams.hawksSpring, 'Hawks', seasons.spring],
-    [teams.hawksFall, 'Hawks', seasons.fall],
-    [teams.ravens, 'Ravens', seasons.fall],
-    [teams.owls, 'Owls', seasons.fall]
+  for (const [id, name, division] of [
+    [teams.hawksSpring, 'Hawks', divisions.spring],
+    [teams.hawksFall, 'Hawks', divisions.fall],
+    [teams.ravens, 'Ravens', divisions.fall],
+    [teams.owls, 'Owls', divisions.fall]
   ] as const) {
     await db
       .insertInto('teams')
@@ -271,9 +271,9 @@ export async function seedStatsTables(
       .onConflict(oc => oc.column('id').doNothing())
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
-      .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
       .execute()
   }
 
@@ -296,7 +296,7 @@ export async function seedStatsTables(
       id: STATS_TABLES_SEED.nineInnings,
       home_team_id: REPLAY_TEAMS.home.id,
       away_team_id: REPLAY_TEAMS.away.id,
-      season_id: REPLAY_SEED.seasonId,
+      division_id: REPLAY_SEED.divisionId,
       start_at: clock(),
       venue: 'Replay Field',
       status: 'scheduled'
@@ -346,7 +346,7 @@ export async function seedStatsTables(
         id: line.id,
         home_team_id: line.home ? line.team : line.opponent,
         away_team_id: line.home ? line.opponent : line.team,
-        season_id: line.season,
+        division_id: line.division,
         start_at: new Date(line.start),
         status: 'final'
       })
@@ -388,7 +388,7 @@ export async function seedStatsTables(
     playerId,
     readerId,
     teams,
-    seasons,
+    divisions,
     boxScoreGame: REPLAY_SEED.games.final,
     coachTeam: REPLAY_TEAMS.home.id,
     nineInnings: STATS_TABLES_SEED.nineInnings,

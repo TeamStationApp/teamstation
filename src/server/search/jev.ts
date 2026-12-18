@@ -28,7 +28,7 @@ export const JEV_MAX_LOCATIONS = 4
 
 /** What Jev reads about one result candidate, as `jevFacts` gathers it. */
 export interface JevCandidateFacts {
-  kind: 'league' | 'season' | 'team' | 'person'
+  kind: 'league' | 'division' | 'team' | 'person'
   /**
    * The name. A person's is the one `runSpoken(readerNaming)` gives, the
    * narrowed name models get, never more than the reader is shown.
@@ -46,7 +46,7 @@ export interface JevCandidateFacts {
   coverage: number
   /** A group's most recent game or team event, `YYYY-MM-DD`. */
   lastActivityOn?: string
-  /** A season's dates, `YYYY-MM-DD`. */
+  /** A division's dates, `YYYY-MM-DD`. */
   startsOn?: string
   endsOn?: string
   /** With a city pill, the miles from that city. */
@@ -61,8 +61,8 @@ export interface JevCandidateFacts {
     sharesTeam?: boolean
     /** The reader is the person's guardian. */
     guardian?: boolean
-    /** Mode `people`: the person is in the target team's season. */
-    inTargetSeason?: boolean
+    /** Mode `people`: the person is in the target team's division. */
+    inTargetDivision?: boolean
     /** Mode `people`: the person is in the target team's league. */
     inTargetLeague?: boolean
   }
@@ -122,9 +122,9 @@ interface NoulQuestion {
 }
 
 const CANDIDATE_TRUE =
-  'The name matches the typed words closely (a perfect word match over starts-with over substring, more typed words over fewer, a name the query covers more fully), and the candidate is active recently: a team or season with events this year, a current season, a group inside the chosen location or near it, or a group or person the user is connected to.'
+  'The name matches the typed words closely (a perfect word match over starts-with over substring, more typed words over fewer, a name the query covers more fully), and the candidate is active recently: a team or division with events this year, a current division, a group inside the chosen location or near it, or a group or person the user is connected to.'
 const CANDIDATE_FALSE =
-  'A weak or partial name match, or a team or season whose last event was years ago, a past season, or a place far from the chosen location.'
+  'A weak or partial name match, or a team or division whose last event was years ago, a past division, or a place far from the chosen location.'
 const LOCATION_TRUE =
   'The place name matches the typed words closely (a perfect word match over starts-with over substring, more typed words over fewer), and it is the well-known or more populous place of that name. Among places that match equally well, one near the reader (`reader.place`) ranks first.'
 const LOCATION_FALSE =

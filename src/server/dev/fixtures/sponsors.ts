@@ -68,7 +68,7 @@ export const SPONSOR_ROSTERS = {
  * sponsor features already has, so the same world seeds a stack of the base
  * and one of the branch: the "American League" and the "National League";
  * the Yankees (AL, 10 players), Red Sox (AL, 9), Dodgers (NL, 12) and Cubs
- * (NL, 8); an AL season holding Yankees @ Red Sox and the interleague
+ * (NL, 8); an AL division holding Yankees @ Red Sox and the interleague
  * Dodgers @ Yankees; and five accounts — an administrator of each league, a
  * Yankees player, a Dodgers player and a user on neither team. It writes no
  * videos, cameras or sponsor rows: those come from the scenario, through the
@@ -176,11 +176,11 @@ export async function runSponsors(
       .execute()
   }
 
-  const season = makeId('season')
+  const division = makeId('division')
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: americanLeague,
       name: 'AL Regular Season',
       timezone: 'UTC',
@@ -191,10 +191,10 @@ export async function runSponsors(
     })
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [teams.yankees, teams.redSox, teams.dodgers].map(team => ({
-        season_id: season,
+        division_id: division,
         team_id: team.id,
         active: true
       }))
@@ -213,7 +213,7 @@ export async function runSponsors(
     .values([
       {
         id: yankeesAtRedSox,
-        season_id: season,
+        division_id: division,
         home_team_id: teams.redSox.id,
         away_team_id: teams.yankees.id,
         start_at: startOf(2),
@@ -222,7 +222,7 @@ export async function runSponsors(
       },
       {
         id: dodgersAtYankees,
-        season_id: season,
+        division_id: division,
         home_team_id: teams.yankees.id,
         away_team_id: teams.dodgers.id,
         start_at: startOf(26),
@@ -239,7 +239,7 @@ export async function runSponsors(
     ids: {
       americanLeague,
       nationalLeague,
-      season,
+      division,
       yankees: teams.yankees.id,
       redSox: teams.redSox.id,
       dodgers: teams.dodgers.id,

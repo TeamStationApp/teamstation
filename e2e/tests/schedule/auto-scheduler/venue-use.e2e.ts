@@ -3,6 +3,10 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { addDays, monthDay } from '../../../../src/common/calendarDates'
+import type {
+  ScheduleSettings,
+  ScheduleSetup
+} from '../../../../src/common/divisionScheduling'
 import {
   wallInstant,
   weekdayOf
@@ -18,10 +22,6 @@ import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type {
-  ScheduleSettings,
-  ScheduleSetup
-} from '../../../../src/common/seasonScheduling'
-import type {
   VenueDetail,
   VenueSummary,
   VenueUse
@@ -33,17 +33,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import {
-  buildPracticeRun,
-  openPracticeWorld,
-  selectSeasons
-} from '../../../rigs/schedule/practiceRuns'
-import {
-  element,
-  leaveWeek,
-  typeTime,
-  weekSaved
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   apiCall,
@@ -67,7 +56,18 @@ import {
   stageWorld,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  buildPracticeRun,
+  openPracticeWorld,
+  selectDivisions
+} from '../../../rigs/schedule/practiceRuns'
+import {
+  element,
+  leaveWeek,
+  typeTime,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A league uses a venue it has not claimed through its fields: the venue's
@@ -75,7 +75,7 @@ import {
  * more, the field's own on its screen, and a League row for an admin of
  * two such leagues. What a league uses is offered for its games and
  * practices, and builds place them there; what it stops using leaves every
- * season's choices.
+ * division's choices.
  */
 
 const VENUE = 'Use this venue for scheduling'
@@ -213,19 +213,19 @@ async function openHarbor(world: StageWeb): Promise<void> {
   await openVenue(world, world.names.harbor, DIAMOND)
 }
 
-/** Opens the season's constraints, at its Step 4's field rows. */
+/** Opens the division's constraints, at its Step 4's field rows. */
 async function stepFour(world: StageWeb): Promise<void> {
   const { web, visit, ids, names } = world
-  await visit(stagePaths(ids).season(ids.season))
+  await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Step 4: Select fields to use')
   // The league's own field is always listed: the rows have drawn.
   await labelled(web, `${names.park}/Field 1`)
 }
 
-/** Opens the season's Schedule Practices, at its Step 1's field rows. */
+/** Opens the division's Schedule Practices, at its Step 1's field rows. */
 async function practiceFields(world: StageWeb): Promise<void> {
   const { web, visit, ids, names } = world
-  await visit(stagePaths(ids).season(ids.season))
+  await visit(stagePaths(ids).division(ids.division))
   await pageHolds(web, 'Schedule practices')
   await openPractices(web)
   await pageHolds(web, 'Step 1: Select practice fields')
@@ -233,7 +233,7 @@ async function practiceFields(world: StageWeb): Promise<void> {
 }
 
 /**
- * Whether the season's Step 4 and Schedule Practices' Step 1 each offer
+ * Whether the division's Step 4 and Schedule Practices' Step 1 each offer
  * these fields, by their rows' names.
  */
 async function offered(
@@ -248,31 +248,31 @@ async function offered(
     await labelled(world.web, row, there)
 }
 
-/** The paths of the season's game and practice settings. */
-function seasonPaths(world: StageWeb): { games: string; practices: string } {
-  const season = `/seasons/${encodeURIComponent(world.ids.season)}`
+/** The paths of the division's game and practice settings. */
+function divisionPaths(world: StageWeb): { games: string; practices: string } {
+  const division = `/divisions/${encodeURIComponent(world.ids.division)}`
   return {
-    games: `${season}/schedule-settings`,
-    practices: `${season}/practice-settings`
+    games: `${division}/schedule-settings`,
+    practices: `${division}/practice-settings`
   }
 }
 
-/** The fields the season's games are chosen on, as the server reads them. */
+/** The fields the division's games are chosen on, as the server reads them. */
 async function gameFields(world: StageWeb): Promise<string[]> {
   const { settings } = await api<{ settings: ScheduleSettings }>(
     world.web,
     'GET',
-    seasonPaths(world).games
+    divisionPaths(world).games
   )
   return settings.fieldIds ?? []
 }
 
-/** Chooses the season's games' fields through the API. */
+/** Chooses the division's games' fields through the API. */
 async function chooseGameFields(
   world: StageWeb,
   fieldIds: string[]
 ): Promise<void> {
-  const path = seasonPaths(world).games
+  const path = divisionPaths(world).games
   const { settings } = await api<{ settings: ScheduleSettings }>(
     world.web,
     'GET',
@@ -281,16 +281,20 @@ async function chooseGameFields(
   await api(world.web, 'PUT', path, { ...settings, fieldIds })
 }
 
-/** The fields the season's practices are chosen on. */
+/** The fields the division's practices are chosen on. */
 async function practiceFieldIds(world: StageWeb): Promise<string[]> {
   return (
-    await api<PracticeSettings>(world.web, 'GET', seasonPaths(world).practices)
+    await api<PracticeSettings>(
+      world.web,
+      'GET',
+      divisionPaths(world).practices
+    )
   ).fieldIds
 }
 
 /**
- * The season's practices on these fields: one hour, one a weekend, Saturdays
- * 09:00–12:00, for four weeks from the later of the season's start and the
+ * The division's practices on these fields: one hour, one a weekend, Saturdays
+ * 09:00–12:00, for four weeks from the later of the division's start and the
  * Monday of this week, since a build skips every week already past.
  */
 async function choosePracticeFields(
@@ -300,7 +304,7 @@ async function choosePracticeFields(
   const { settings } = await api<{ settings: ScheduleSettings }>(
     world.web,
     'GET',
-    seasonPaths(world).games
+    divisionPaths(world).games
   )
   const today = new Date()
   const monday = new Date(
@@ -327,7 +331,7 @@ async function choosePracticeFields(
     blackouts: [],
     timedBlackouts: []
   }
-  await api(world.web, 'PUT', seasonPaths(world).practices, practice)
+  await api(world.web, 'PUT', divisionPaths(world).practices, practice)
 }
 
 /** The league's setup, as its admin reads it. */
@@ -438,14 +442,14 @@ async function unclaimedVenue(ctx: HarnessContext): Promise<void> {
   expect(listed(await logSetup())).includes.members([diamondRow, annexRow])
   await offered(world, { [diamondRow]: true, [annexRow]: true })
 
-  // The switches write only the league's list: the season's games are
+  // The switches write only the league's list: the division's games are
   // chosen on the new field alone, which no hours of its own leave open.
   await chooseGameFields(world, [annex])
   expect(await gameFields(world)).deep.equals([annex])
   await world.visit(stagePaths(ids).scheduler)
   await pageHolds(web, 'Build schedule')
   await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These seasons already have 2 upcoming games')
+  await pageHolds(web, 'These divisions already have 2 upcoming games')
   await tapLabel(web, 'Work around them')
   const gamePreview = await openedPreview(web)
   await pageHolds(web, 'Publish this option')
@@ -521,7 +525,7 @@ async function fieldSwitches(ctx: HarnessContext): Promise<void> {
   await labelled(web, VENUE, false)
   await labelled(web, 'Use Field 1 for scheduling', false)
 
-  // One field off: it leaves every choice the season made.
+  // One field off: it leaves every choice the division made.
   await openHarbor(world)
   await labelled(web, VENUE, false)
   await reads(web, `Use ${DIAMOND} for scheduling`, true)
@@ -608,7 +612,7 @@ async function fieldSwitches(ctx: HarnessContext): Promise<void> {
 /** The owned venue's one field, renamed so warnings read `<field> at <venue>`. */
 const LANTERN = 'Lantern Diamond'
 const SIZE = '50/70'
-/** Every game here is 90 minutes, as both Regular seasons' settings play. */
+/** Every game here is 90 minutes, as both Regular divisions' settings play. */
 const GAME_MINUTES = 90
 const MINUTE_MS = 60_000
 const WARNINGS = '[data-testid="event-field-warnings"]'
@@ -728,7 +732,7 @@ interface OwnedField {
  * Main field `Lantern Diamond` (a Main field takes its name only once a claim
  * counts), sets it up as 50/70 and gives it `fieldWindows`. The venue's zone
  * is read back rather than assumed: it is what the stack's Places stand-in
- * answers for a new place, not the seasons' zone.
+ * answers for a new place, not the divisions' zone.
  */
 async function ownedField(
   ctx: HarnessContext,
@@ -794,8 +798,8 @@ async function ownedField(
 }
 
 /**
- * A game published through the API as its season, as `field-warnings.e2e.ts`
- * books its second game: between two teams the season's league manages, so
+ * A game published through the API as its division, as `field-warnings.e2e.ts`
+ * books its second game: between two teams the division's league manages, so
  * the league's admin sending it publishes it at once. Its zone is the
  * venue's, so the Info tab reads the field's clock.
  */
@@ -803,7 +807,7 @@ async function publish(
   web: WebSession,
   place: OwnedField,
   game: {
-    seasonId: string
+    divisionId: string
     homeTeamId: string
     awayTeamId: string
     start: number
@@ -815,11 +819,11 @@ async function publish(
     'POST',
     '/game-requests',
     {
-      sender: { kind: 'season', id: game.seasonId },
+      sender: { kind: 'division', id: game.divisionId },
       game: {
         homeTeamId: game.homeTeamId,
         awayTeamId: game.awayTeamId,
-        seasonId: game.seasonId,
+        divisionId: game.divisionId,
         startAt: new Date(game.start).toISOString(),
         endAt: new Date(game.start + GAME_MINUTES * MINUTE_MS).toISOString(),
         timezone: place.zone,
@@ -846,19 +850,19 @@ async function warningsOf(web: WebSession, gameId: string): Promise<string[]> {
 }
 
 /**
- * A season's games on the field alone, from `from` to `until`, in `hours`,
- * and the league's run that season and field. A run reads a season's
+ * A division's games on the field alone, from `from` to `until`, in `hours`,
+ * and the league's run that division and field. A run reads a division's
  * windows on the field's own calendar, so its days and hours are the
  * venue's.
  */
 async function gamesOnly(
   web: WebSession,
   league: string,
-  season: string,
+  division: string,
   fieldId: string,
   window: { from?: string; until?: string; hours: WindowPeriod['hours'] }
 ): Promise<void> {
-  const path = `/seasons/${encodeURIComponent(season)}/schedule-settings`
+  const path = `/divisions/${encodeURIComponent(division)}/schedule-settings`
   const { settings } = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
@@ -877,7 +881,7 @@ async function gamesOnly(
     web,
     'PUT',
     `/leagues/${encodeURIComponent(league)}/schedule-setup`,
-    { seasonIds: [season], fieldIds: [fieldId] }
+    { divisionIds: [division], fieldIds: [fieldId] }
   )
 }
 
@@ -945,17 +949,17 @@ async function publishShown(web: WebSession): Promise<void> {
   await pageHolds(web, 'Choose Send notifications in the Auto-Scheduler')
 }
 
-/** The id of a season's one game on the field starting at `start`. */
+/** The id of a division's one game on the field starting at `start`. */
 async function gameAt(
   ctx: HarnessContext,
-  season: string,
+  division: string,
   fieldId: string,
   start: number
 ): Promise<string> {
   const rows = await sqlRows(
     ctx,
-    'select id from games where season_id = $1 and field_id = $2 and start_at = $3',
-    [season, fieldId, new Date(start).toISOString()]
+    'select id from games where division_id = $1 and field_id = $2 and start_at = $3',
+    [division, fieldId, new Date(start).toISOString()]
   )
   expect(rows, `the game at ${new Date(start).toISOString()}`).length(1)
   return String(rows[0].id)
@@ -1000,22 +1004,22 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     `/leagues/${encodeURIComponent(ids.league)}/venues/${encodeURIComponent(venueId)}/use`,
     { addedFieldIds: [fieldId] }
   )
-  // The Visitors leave both Regular seasons. A build gives every team the
+  // The Visitors leave both Regular divisions. A build gives every team the
   // same count of games, so a game goes into a narrow window only when it
-  // raises that count: in A's season, where G1 and the second game leave
+  // raises that count: in A's division, where G1 and the second game leave
   // out the Foxes and the Rockets, one game does; in B's, where the Foxes
   // and the Rockets then play G1 here, two more do.
   for (const each of [world, owner])
     await api(
       each.web,
       'DELETE',
-      `/seasons/${encodeURIComponent(each.ids.season)}/memberships/${encodeURIComponent(each.ids.team('Visitors'))}`
+      `/divisions/${encodeURIComponent(each.ids.division)}/memberships/${encodeURIComponent(each.ids.team('Visitors'))}`
     )
 
-  // B builds before it opens its times: its season's Saturdays on the field
+  // B builds before it opens its times: its division's Saturdays on the field
   // run to 9:00 PM, yet its games keep to A's Saturday 08:00–18:00.
   const saturdays = [{ weekday: 6, start: '08:00', end: '21:00' }]
-  await gamesOnly(web, ids.league, ids.season, fieldId, { hours: saturdays })
+  await gamesOnly(web, ids.league, ids.division, fieldId, { hours: saturdays })
   const first = onField((await buildGames(ctx, web, ids.league)).games)
   expect(first.length).greaterThan(0)
   for (const game of first) {
@@ -1099,26 +1103,26 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   const saturday = on('2027-03-20')
   const ten = wallInstant(saturday, '10:00', zone)
   const g1 = await publish(web, place, {
-    seasonId: ids.season,
+    divisionId: ids.division,
     homeTeamId: ids.team('Foxes'),
     awayTeamId: ids.team('Rockets'),
     start: ten,
     key: `ps7-g1-${manifest.nonce}`
   })
   const g2 = await publish(web, place, {
-    seasonId: ids.season,
+    divisionId: ids.division,
     homeTeamId: ids.team('Comets'),
     awayTeamId: ids.team('Bears'),
     start: wallInstant(saturday, '19:00', zone),
     key: `ps7-g2-${manifest.nonce}`
   })
 
-  // A's build, whose season allows only that Saturday's 10:00–11:30 on the
+  // A's build, whose division allows only that Saturday's 10:00–11:30 on the
   // field, places its one game over G1, and A publishes it.
   await gamesOnly(
     owner.web,
     owner.ids.league,
-    owner.ids.season,
+    owner.ids.division,
     fieldId,
     tenOn(saturday)
   )
@@ -1127,7 +1131,7 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   )
   expect(built.map(game => Date.parse(game.startAt))).deep.equals([ten])
   await publishShown(owner.web)
-  const ownerGame = await gameAt(ctx, owner.ids.season, fieldId, ten)
+  const ownerGame = await gameAt(ctx, owner.ids.division, fieldId, ten)
   log.push(
     `G1 ${g1} and G2 ${g2} published by B`,
     `${ownerName}’s build: ${span(built[0])}, published as ${ownerGame}`
@@ -1183,13 +1187,13 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     ['Foxes', 'Rockets']
   ].entries())
     await publish(owner.web, place, {
-      seasonId: owner.ids.season,
+      divisionId: owner.ids.division,
       homeTeamId: owner.ids.team(home),
       awayTeamId: owner.ids.team(away),
       start: held[i],
       key: `ps7-owner-held-${i}-${manifest.nonce}`
     })
-  await gamesOnly(web, ids.league, ids.season, fieldId, { hours: saturdays })
+  await gamesOnly(web, ids.league, ids.division, fieldId, { hours: saturdays })
   const roomy = onField((await buildGames(ctx, web, ids.league)).games)
   expect(roomy.length).greaterThan(0)
   expect(
@@ -1199,12 +1203,12 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     `B's build with room: ${roomy.length} games on ${LANTERN}, none over ${ownerName}’s games at ${held.map(start => new Date(start).toISOString()).join(', ')}`
   )
 
-  // When those games hold the only hours B's season allows, B's build books
+  // When those games hold the only hours B's division allows, B's build books
   // over them for the two games it needs, and each of B's games says why.
   await gamesOnly(
     web,
     ids.league,
-    ids.season,
+    ids.division,
     fieldId,
     tenOn(firstSaturday, lastSaturday)
   )
@@ -1215,34 +1219,34 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   await publishShown(web)
   const noTime = `Booked over ${ownerName}’s game: no free time was left.`
   for (const start of held) {
-    const overGame = await gameAt(ctx, ids.season, fieldId, start)
+    const overGame = await gameAt(ctx, ids.division, fieldId, start)
     expect(await warningsOf(web, overGame)).deep.equals([noTime])
     log.push(
       `B's game over ${ownerName}’s at ${new Date(start).toISOString()}: ${overGame}, its warnings ${JSON.stringify(await warningsOf(web, overGame))}`
     )
   }
 
-  // B's practice build: the Playoffs season alone (three teams), as the
+  // B's practice build: the Playoffs division alone (three teams), as the
   // before builds, on the field alone, one week with one weekday hour. The
   // hour is Wednesday 16:00–17:00 at the field; a block's hours are read in
-  // the season's zone (UTC for Playoffs), so it is written there, the same
+  // the division's zone (UTC for Playoffs), so it is written there, the same
   // instants, on the same day.
-  await selectSeasons(world, [ids.playoffs])
+  await selectDivisions(world, [ids.playoffs])
   const setup = await api<ScheduleSetup>(
     web,
     'GET',
     `/leagues/${encodeURIComponent(ids.league)}/schedule-setup`
   )
-  const seasonZone = must(
-    setup.seasons.find(season => season.id === ids.playoffs)?.timezone,
-    'the Playoffs season’s zone'
+  const divisionZone = must(
+    setup.divisions.find(division => division.id === ids.playoffs)?.timezone,
+    'the Playoffs division’s zone'
   )
   const hour = wallInstant(on('2027-03-03'), '16:00', zone)
-  const opens = wallOf(hour, seasonZone)
-  const closes = wallOf(hour + 60 * MINUTE_MS, seasonZone)
+  const opens = wallOf(hour, divisionZone)
+  const closes = wallOf(hour + 60 * MINUTE_MS, divisionZone)
   if (opens.day !== closes.day || opens.time >= closes.time)
     throw new Error(
-      `The practice hour ${opens.day} ${opens.time}–${closes.time} crosses midnight in ${seasonZone}`
+      `The practice hour ${opens.day} ${opens.time}–${closes.time} crosses midnight in ${divisionZone}`
     )
   const weekday = weekdayOf(opens.day)
   const monday = addDays(opens.day, -((weekday + 6) % 7))
@@ -1266,14 +1270,14 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   await api(
     web,
     'PUT',
-    `/seasons/${encodeURIComponent(ids.playoffs)}/practice-settings`,
+    `/divisions/${encodeURIComponent(ids.playoffs)}/practice-settings`,
     practices
   )
   // An A game over that hour: Wednesday 16:00–17:30 at the field, inside its
   // weekday hours. Wednesday keeps clear of the Tuesday practice the Hawks'
   // head coach has with another team.
   await publish(owner.web, place, {
-    seasonId: owner.ids.season,
+    divisionId: owner.ids.division,
     homeTeamId: owner.ids.team('Comets'),
     awayTeamId: owner.ids.team('Bears'),
     start: hour,
@@ -2008,7 +2012,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

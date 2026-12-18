@@ -7,10 +7,13 @@ import { gamesBookedOver, packedLeagueRun } from './packedLeagueRun'
 describe('the synthetic packed league', function () {
   const asked = (input: EngineInput): Record<string, number> =>
     Object.fromEntries(
-      input.seasons.map(season => [season.name, season.settings.regularGames])
+      input.divisions.map(division => [
+        division.name,
+        division.settings.regularGames
+      ])
     )
 
-  it('asks one game more of a season that settles at its request', function () {
+  it('asks one game more of a division that settles at its request', function () {
     const plain = asked(packedLeagueRun())
     expect(asked(packedLeagueRun({ shortCount: true }))).deep.equals({
       ...plain,
@@ -47,9 +50,9 @@ describe('the synthetic packed league', function () {
     ])
   })
 
-  it('counts the games over a soft field hold, the season’s buffer included', function () {
+  it('counts the games over a soft field hold, the division’s buffer included', function () {
     const run = packedLeagueRun({ softBookings: true })
-    const s4 = run.seasons[3]
+    const s4 = run.divisions[3]
     expect(s4.settings.bufferMinutes).equals(30)
     const game = (
       startAt: string,
@@ -57,7 +60,7 @@ describe('the synthetic packed league', function () {
       fieldId = 'fld_f3'
     ): PlannedGame => ({
       key: startAt,
-      seasonId: s4.id,
+      divisionId: s4.id,
       homeTeamId: s4.participants[0],
       awayTeamId: s4.participants[1],
       exhibition: false,

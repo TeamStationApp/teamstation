@@ -63,7 +63,7 @@ export function offsetShowing(
  * A table with a name column does not use this: `FrozenNameTable` keeps the
  * names outside the scroll, which holds on the phone as well as in a browser.
  *
- * A cell that opens in place, such as the season grid's number cells, holds
+ * A cell that opens in place, such as the division grid's number cells, holds
  * the table's offset through `useWideTableHold`. Android's horizontal scroll
  * view can jump back to an offset from an earlier fling when a row's height
  * changes, which put the opened cell at the table's right edge; the hold

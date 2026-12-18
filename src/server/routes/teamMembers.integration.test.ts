@@ -58,7 +58,7 @@ const BUCKET = 'example-media-bkt'
 const ADMIN = 'tok_members_admin_000000000000000000'
 const TEAM_ADMIN = 'tok_members_teamadmin_00000000000000'
 const MEMBER = 'tok_members_member_00000000000000000'
-const SEASON_ADMIN = 'tok_members_seasonadmin_000000000000'
+const DIVISION_ADMIN = 'tok_members_divisionadmin_000000000000'
 const LEAGUE_ADMIN = 'tok_members_leagueadmin_000000000000'
 const STRANGER = 'tok_members_stranger_000000000000000'
 
@@ -92,7 +92,7 @@ describe('a team’s people by external id', function () {
   let db: Kysely<Database> | undefined
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
-  const season = makeId('season')
+  const division = makeId('division')
   const league = makeId('league')
   const hawks = makeId('team')
   const gulls = makeId('team')
@@ -105,7 +105,7 @@ describe('a team’s people by external id', function () {
   }
   const admin = person()
   const teamAdmin = person()
-  const seasonAdmin = person()
+  const divisionAdmin = person()
   const leagueAdmin = person()
   const member = person()
   const stranger = person()
@@ -146,7 +146,7 @@ describe('a team’s people by external id', function () {
       [
         { made: admin, name: 'Adam Dunn', isAdmin: true },
         { made: teamAdmin, name: 'Ted Williams', isAdmin: false },
-        { made: seasonAdmin, name: 'Sam Fuld', isAdmin: false },
+        { made: divisionAdmin, name: 'Sam Fuld', isAdmin: false },
         { made: leagueAdmin, name: 'Lee Smith', isAdmin: false },
         { made: member, name: 'Cam Bedrosian', isAdmin: false },
         { made: stranger, name: 'Sal Bando', isAdmin: false }
@@ -166,7 +166,7 @@ describe('a team’s people by external id', function () {
           [
             [ADMIN, admin.userId],
             [TEAM_ADMIN, teamAdmin.userId],
-            [SEASON_ADMIN, seasonAdmin.userId],
+            [DIVISION_ADMIN, divisionAdmin.userId],
             [LEAGUE_ADMIN, leagueAdmin.userId],
             [MEMBER, member.userId],
             [STRANGER, stranger.userId]
@@ -185,11 +185,11 @@ describe('a team’s people by external id', function () {
       .values({ id: league, name: 'Spring league' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         name: 'Spring 2026',
         year: 2026,
         league_id: league
@@ -203,10 +203,10 @@ describe('a team’s people by external id', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: season, team_id: hawks },
-        { season_id: season, team_id: gulls }
+        { division_id: division, team_id: hawks },
+        { division_id: division, team_id: gulls }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -216,10 +216,10 @@ describe('a team’s people by external id', function () {
       .where('id', 'in', [hawks, gulls])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: season, team_id: hawks },
-        { season_id: season, team_id: gulls }
+        { division_id: division, team_id: hawks },
+        { division_id: division, team_id: gulls }
       ])
       .execute()
     await db
@@ -230,7 +230,7 @@ describe('a team’s people by external id', function () {
         team_id: hawks
       })
       .execute()
-    // An administrator of the Hawks, of the season every team here is in,
+    // An administrator of the Hawks, of the division every team here is in,
     // and of the league above it. None is a site administrator.
     await db
       .insertInto('scope_roles')
@@ -238,7 +238,7 @@ describe('a team’s people by external id', function () {
         (
           [
             [teamAdmin, 'team', hawks],
-            [seasonAdmin, 'season', season],
+            [divisionAdmin, 'division', division],
             [leagueAdmin, 'league', league]
           ] as const
         ).map(([made, scopeType, scopeId]) => ({
@@ -255,7 +255,7 @@ describe('a team’s people by external id', function () {
       .insertInto('games')
       .values({
         id: game,
-        season_id: season,
+        division_id: division,
         home_team_id: hawks,
         away_team_id: gulls,
         start_at: new Date('2026-05-02T17:00:00Z')
@@ -419,8 +419,8 @@ describe('a team’s people by external id', function () {
     const id = makeId('team')
     await database().insertInto('teams').values({ id, name }).execute()
     await database()
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
     // This fixture explicitly models management in addition to competition.
     await database()
@@ -429,8 +429,8 @@ describe('a team’s people by external id', function () {
       .where('id', '=', id)
       .execute()
     await database()
-      .insertInto('season_team_parents')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_team_parents')
+      .values({ division_id: division, team_id: id })
       .execute()
     return id
   }
@@ -688,8 +688,8 @@ describe('a team’s people by external id', function () {
       })
     })
 
-    it('lets an administrator of the team’s season or league in, and adds a player from a team they do not administer', async function () {
-      // A player of a team neither administrator runs, in the same season:
+    it('lets an administrator of the team’s division or league in, and adds a player from a team they do not administer', async function () {
+      // A player of a team neither administrator runs, in the same division:
       // somebody an add reaches, as an import's does.
       const elsewhere = makeId('team')
       await database()
@@ -697,8 +697,8 @@ describe('a team’s people by external id', function () {
         .values({ id: elsewhere, name: 'Elsewhere' })
         .execute()
       await database()
-        .insertInto('season_teams')
-        .values({ season_id: season, team_id: elsewhere })
+        .insertInto('division_teams')
+        .values({ division_id: division, team_id: elsewhere })
         .execute()
       const traveller = await existingUser('traveller')
       await database()
@@ -711,11 +711,11 @@ describe('a team’s people by external id', function () {
         })
         .execute()
 
-      const teamId = await newTeam('Run by the season')
-      const bySeason = await ask(
+      const teamId = await newTeam('Run by the division')
+      const byDivision = await ask(
         'POST',
         `/teams/${teamId}/players`,
-        SEASON_ADMIN,
+        DIVISION_ADMIN,
         {
           players: [
             {
@@ -726,8 +726,8 @@ describe('a team’s people by external id', function () {
           ]
         }
       )
-      expect(bySeason.status).equals(200)
-      expect(bySeason.body.results).deep.equals([
+      expect(byDivision.status).equals(200)
+      expect(byDivision.body.results).deep.equals([
         { index: 0, result: 'joined', userId: fixtureUserId(traveller) }
       ])
       expect(await membershipOf(teamId, traveller)).deep.include({
@@ -1474,10 +1474,10 @@ describe('a team’s people by external id', function () {
       expect(answer.body.results[0].result).equals('created')
     })
 
-    it('lets an administrator of the team’s season or league in', async function () {
-      const teamId = await newTeam('Adults by season and league')
+    it('lets an administrator of the team’s division or league in', async function () {
+      const teamId = await newTeam('Adults by division and league')
       for (const [token, id] of [
-        [SEASON_ADMIN, 'by-season-admin'],
+        [DIVISION_ADMIN, 'by-division-admin'],
         [LEAGUE_ADMIN, 'by-league-admin']
       ]) {
         const answer = await adults(
@@ -1665,7 +1665,7 @@ describe('a team’s people by external id', function () {
       const teamId = await newTeam('Second address')
       const known = await existingUser('second-1', {}, 'member')
       await giveEmail(known, 'first@example.test', true)
-      for (const token of [ADMIN, SEASON_ADMIN]) {
+      for (const token of [ADMIN, DIVISION_ADMIN]) {
         const answer = await adults(
           teamId,
           [
@@ -1697,7 +1697,7 @@ describe('a team’s people by external id', function () {
         email: 'nia@example.test',
         externalId: ext('no-address-1', 'member')
       }
-      const first = await adults(teamId, [row], SEASON_ADMIN)
+      const first = await adults(teamId, [row], DIVISION_ADMIN)
       expect(first.body.results[0]).deep.include({
         result: 'matched',
         userId: fixtureUserId(known),
@@ -1707,7 +1707,7 @@ describe('a team’s people by external id', function () {
       expect(await emailsOf(known)).deep.equals([])
 
       // Gaining nothing else, they are unchanged.
-      const again = await adults(teamId, [row], SEASON_ADMIN)
+      const again = await adults(teamId, [row], DIVISION_ADMIN)
       expect(again.body.results[0]).deep.include({
         result: 'unchanged',
         emailNotAttached: true
@@ -1739,7 +1739,7 @@ describe('a team’s people by external id', function () {
             externalId: ext('new-with-address', 'member')
           }
         ],
-        SEASON_ADMIN
+        DIVISION_ADMIN
       )
       const [row] = answer.body.results
       expect(row.result).equals('created')
@@ -1841,7 +1841,7 @@ describe('a team’s people by external id', function () {
             externalId: ext('by-address-2', 'member')
           }
         ],
-        SEASON_ADMIN
+        DIVISION_ADMIN
       )
       expect(answer.body.results[0]).deep.include({
         result: 'matched',
@@ -2121,7 +2121,7 @@ describe('a team’s people by external id', function () {
             guardianOf: [ext('grd-1')]
           }
         ],
-        SEASON_ADMIN
+        DIVISION_ADMIN
       )
       expect(both.status).equals(200)
       expect(links(both)).deep.equals([
@@ -2135,7 +2135,7 @@ describe('a team’s people by external id', function () {
 
       // Later, a third for that child is refused, and so is the caller for a
       // child with none; a parent already linked is neither.
-      await giveEmail(seasonAdmin.userId, 'sam.season@example.test', true)
+      await giveEmail(divisionAdmin.userId, 'sam.division@example.test', true)
       const uncle = {
         firstName: 'Uncle',
         externalId: ext('grd-uncle', 'member'),
@@ -2143,11 +2143,11 @@ describe('a team’s people by external id', function () {
       }
       const sam = {
         firstName: 'Sam',
-        email: 'sam.season@example.test',
+        email: 'sam.division@example.test',
         externalId: ext('grd-sam', 'member'),
         guardianOf: [ext('grd-2')]
       }
-      const later = await adults(teamId, [uncle, sam, ma], SEASON_ADMIN)
+      const later = await adults(teamId, [uncle, sam, ma], DIVISION_ADMIN)
       expect(later.status).equals(200)
       expect(links(later)).deep.equals([
         [0, 1],
@@ -2159,9 +2159,9 @@ describe('a team’s people by external id', function () {
         guardiansRefused: 2
       })
       expect(later.body.results[1].userId).equals(
-        fixtureUserId(seasonAdmin.userId)
+        fixtureUserId(divisionAdmin.userId)
       )
-      expect(await linksOf(seasonAdmin.userId)).deep.equals([])
+      expect(await linksOf(divisionAdmin.userId)).deep.equals([])
       expect(await linksOf(later.body.results[0].userId)).deep.equals([])
 
       // A site administrator's import is held to neither.
@@ -2177,7 +2177,7 @@ describe('a team’s people by external id', function () {
           can_manage: true
         }
       ])
-      expect(await linksOf(seasonAdmin.userId)).deep.equals([
+      expect(await linksOf(divisionAdmin.userId)).deep.equals([
         {
           related_user_id: fixtureUserId(second),
           kind: 'guardian',
@@ -2199,7 +2199,7 @@ describe('a team’s people by external id', function () {
         externalId: ext('nsy-gran', 'member'),
         guardianOf: [ext('nsy-1')]
       }
-      const first = await adults(teamId, [gran], SEASON_ADMIN)
+      const first = await adults(teamId, [gran], DIVISION_ADMIN)
       expect(links(first)).deep.equals([[1, 0]])
       const granId = first.body.results[0].userId
       expect(await linksOf(granId)).deep.equals([
@@ -2218,7 +2218,7 @@ describe('a team’s people by external id', function () {
         externalId: ext('nsy-mom', 'member'),
         guardianOf: [ext('nsy-1')]
       }
-      const later = await adults(teamId, [mom, gran], SEASON_ADMIN)
+      const later = await adults(teamId, [mom, gran], DIVISION_ADMIN)
       expect(later.status).equals(200)
       expect(links(later)).deep.equals([
         [1, 0],
@@ -2236,7 +2236,7 @@ describe('a team’s people by external id', function () {
         externalId: ext('nsy-aunt', 'member'),
         guardianOf: [ext('nsy-1')]
       }
-      const third = await adults(teamId, [aunt], SEASON_ADMIN)
+      const third = await adults(teamId, [aunt], DIVISION_ADMIN)
       expect(links(third)).deep.equals([[0, 1]])
     })
 
@@ -2740,11 +2740,12 @@ describe('a team’s people by external id', function () {
     it('lets only a site administrator upload over an uploaded headshot, and any administrator over an uploaded logo', async function () {
       const { teamId, userId } = await teamWithPlayer('Uploaded faces')
       expect(
-        (await avatar(teamId, userId, body(red, 'upload'), SEASON_ADMIN)).body
+        (await avatar(teamId, userId, body(red, 'upload'), DIVISION_ADMIN)).body
           .stored
       ).equals(true)
       expect(
-        (await avatar(teamId, userId, body(blue, 'upload'), SEASON_ADMIN)).body
+        (await avatar(teamId, userId, body(blue, 'upload'), DIVISION_ADMIN))
+          .body
       ).deep.equals({ stored: false, kept: 'upload' })
       const kept = await database()
         .selectFrom('users')
@@ -2762,10 +2763,10 @@ describe('a team’s people by external id', function () {
       expect(replaced.avatar_sha256).not.equals(kept.avatar_sha256)
 
       expect(
-        (await logo(teamId, body(red, 'upload'), SEASON_ADMIN)).body.stored
+        (await logo(teamId, body(red, 'upload'), DIVISION_ADMIN)).body.stored
       ).equals(true)
       expect(
-        (await logo(teamId, body(blue, 'upload'), SEASON_ADMIN)).body.stored
+        (await logo(teamId, body(blue, 'upload'), DIVISION_ADMIN)).body.stored
       ).equals(true)
     })
 
@@ -2982,11 +2983,11 @@ describe('a team’s people by external id', function () {
       expect((await logo('tem_nothere', body(red))).status).equals(404)
     })
 
-    it('lets an administrator of the team’s season or league store its pictures', async function () {
-      const { teamId, userId } = await teamWithPlayer('Season pictures')
-      const bySeason = await logo(teamId, body(blue), SEASON_ADMIN)
-      expect(bySeason.status).equals(200)
-      expect(bySeason.body.stored).equals(true)
+    it('lets an administrator of the team’s division or league store its pictures', async function () {
+      const { teamId, userId } = await teamWithPlayer('Division pictures')
+      const byDivision = await logo(teamId, body(blue), DIVISION_ADMIN)
+      expect(byDivision.status).equals(200)
+      expect(byDivision.body.stored).equals(true)
       const byLeague = await avatar(teamId, userId, body(blue), LEAGUE_ADMIN)
       expect(byLeague.status).equals(200)
       expect(byLeague.body.stored).equals(true)

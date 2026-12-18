@@ -7,7 +7,7 @@ import { afterEach, describe, it } from 'mocha'
 import { asClearSelection } from '../../common/scheduleClearing'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
-import * as consent from '../schedule/seasonGameConsent'
+import * as consent from '../schedule/divisionGameConsent'
 import * as setup from '../scheduler/setup'
 import * as sync from '../socket/syncRevision'
 import * as warnings from '../venues/fieldWarnings'
@@ -20,7 +20,7 @@ import * as publication from './publish'
 const actor = { userId: 'admin', scopes: [], isAdmin: false }
 const clock = { now: () => new Date('2027-03-01T15:00:00Z') }
 const choice = {
-  seasonIds: ['regular', 'playoffs', 'untouched'],
+  divisionIds: ['regular', 'playoffs', 'untouched'],
   from: '2027-03-01',
   until: '2027-04-30',
   games: true,
@@ -31,10 +31,10 @@ describe('clearing a league schedule', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('keeps started and played games, releases umpires, resolves proposals and deletes only practices of the selected seasons and teams', async () => {
+  it('keeps started and played games, releases umpires, resolves proposals and deletes only practices of the selected divisions and teams', async () => {
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
-    mock.method(setup, 'seasonRows', async () =>
-      choice.seasonIds.map(id => ({ id, league_id: 'league' }))
+    mock.method(setup, 'divisionRows', async () =>
+      choice.divisionIds.map(id => ({ id, league_id: 'league' }))
     )
     mock.method(
       rights,
@@ -42,7 +42,7 @@ describe('clearing a league schedule', () => {
       async (_db: unknown, _actor: unknown, team: { id: string }) =>
         team.id === 'away'
     )
-    mock.method(consent, 'seasonGameConsent', async () => false)
+    mock.method(consent, 'divisionGameConsent', async () => false)
     const cancel = mock.method(
       cancellation,
       'cancelAsRescheduled',
@@ -76,12 +76,14 @@ describe('clearing a league schedule', () => {
     await withQueryReplies(
       q => {
         if (
-          q.sql.startsWith('select distinct "season_id" from "season_teams"')
+          q.sql.startsWith(
+            'select distinct "division_id" from "division_teams"'
+          )
         ) {
           expect(q.parameters).deep.includes(['away'])
-          return [{ season_id: 'playoffs' }]
+          return [{ division_id: 'playoffs' }]
         }
-        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+        if (q.sql.startsWith('insert into "division_schedule_sends"')) {
           expect(q.parameters).to.have.deep.members([
             clock.now(),
             'playoffs',
@@ -105,7 +107,7 @@ describe('clearing a league schedule', () => {
           return [
             {
               id: 'independent',
-              season_id: 'regular',
+              division_id: 'regular',
               home_team_id: 'visitor-one',
               away_team_id: 'visitor-two',
               status: 'scheduled',
@@ -113,7 +115,7 @@ describe('clearing a league schedule', () => {
             },
             {
               id: 'open',
-              season_id: 'regular',
+              division_id: 'regular',
               home_team_id: 'visitor',
               away_team_id: 'away',
               status: 'scheduled',
@@ -131,7 +133,7 @@ describe('clearing a league schedule', () => {
             },
             {
               id: 'played',
-              season_id: 'untouched',
+              division_id: 'untouched',
               status: 'final',
               start_at: new Date('2027-03-01T08:00:00Z')
             }
@@ -141,7 +143,7 @@ describe('clearing a league schedule', () => {
           q.sql.startsWith('select') &&
           q.sql.includes('from "group_requests"')
         ) {
-          expect(q.sql).includes("terms->'game'->>'seasonId'")
+          expect(q.sql).includes("terms->'game'->>'divisionId'")
           expect(q.sql).includes("terms->'game'->>'startAt'")
           expect(q.parameters).includes.members([
             'pending',
@@ -160,13 +162,13 @@ describe('clearing a league schedule', () => {
               held: true,
               terms: {
                 game: {
-                  seasonId: 'regular',
+                  divisionId: 'regular',
                   homeTeamId: 'hidden-home',
                   awayTeamId: 'hidden-away',
                   status: 'scheduled'
                 }
               },
-              proposal_season_id: 'regular'
+              proposal_division_id: 'regular'
             },
             {
               id: proposedMove,
@@ -174,10 +176,10 @@ describe('clearing a league schedule', () => {
               sender_scope_id: 'visitor-one',
               kind: 'game',
               held: false,
-              proposal_season_id: 'regular',
+              proposal_division_id: 'regular',
               terms: {
                 game: {
-                  seasonId: 'regular',
+                  divisionId: 'regular',
                   status: 'scheduled',
                   homeTeamId: 'a',
                   awayTeamId: 'b',
@@ -186,7 +188,7 @@ describe('clearing a league schedule', () => {
                 previous: { fieldId: 'original-field' },
                 gameId: 'moving-game',
                 affectedTeamIds: ['a', 'b', 'original'],
-                hostSeasonIds: ['regular', 'previous']
+                hostDivisionIds: ['regular', 'previous']
               }
             },
             {
@@ -213,8 +215,8 @@ describe('clearing a league schedule', () => {
           q.sql.startsWith('select') &&
           q.sql.includes('from "team_events"')
         ) {
-          expect(q.sql).includes('"season_id" is null')
-          expect(q.sql).includes('from "season_teams"')
+          expect(q.sql).includes('"division_id" is null')
+          expect(q.sql).includes('from "division_teams"')
           expect(q.sql).includes('"active" =')
           expect(q.sql).includes('start_at at time zone timezone')
           expect(q.parameters).includes.members([
@@ -229,20 +231,25 @@ describe('clearing a league schedule', () => {
               id: 'scheduler',
               team_id: 'home',
               field_id: 'field',
-              season_id: 'regular'
+              division_id: 'regular'
             },
             {
               id: 'scheduler-next-week',
               team_id: 'home',
               field_id: 'field',
-              season_id: 'regular'
+              division_id: 'regular'
             },
-            { id: 'manual', team_id: 'away', field_id: null, season_id: null },
+            {
+              id: 'manual',
+              team_id: 'away',
+              field_id: null,
+              division_id: null
+            },
             {
               id: 'visitor-event',
               team_id: 'visitor',
               field_id: null,
-              season_id: null
+              division_id: null
             }
           ]
         }
@@ -260,7 +267,7 @@ describe('clearing a league schedule', () => {
         if (q.sql.startsWith('insert into "pending_schedule_summary_teams"')) {
           summaryTeams.push(q.parameters)
           expect(q.sql).includes(
-            'on conflict ("season_id", "team_id") do nothing'
+            'on conflict ("division_id", "team_id") do nothing'
           )
         } else if (q.sql.startsWith('delete from "umpire_assignments"'))
           expect(q.parameters).deep.includes(['open'])
@@ -332,14 +339,14 @@ describe('clearing a league schedule', () => {
           { teamId: 'a' },
           { teamId: 'b' },
           { teamId: 'original' },
-          { seasonId: 'regular' },
-          { seasonId: 'previous' },
+          { divisionId: 'regular' },
+          { divisionId: 'previous' },
           { teamId: 'home' },
           { teamId: 'away' }
         ])
         expect(
           queries.filter(sql =>
-            sql.startsWith('insert into "season_schedule_sends"')
+            sql.startsWith('insert into "division_schedule_sends"')
           )
         ).length(1)
         expect(summaryTeams).deep.equals([
@@ -361,22 +368,22 @@ describe('clearing a league schedule', () => {
   })
   it('validates dates, choices and league membership, and leaves the unchecked kind alone', async () => {
     expect(
-      asClearSelection({ ...choice, seasonIds: ['regular', 'regular'] })
-    ).deep.equals({ ...choice, seasonIds: ['regular'] })
+      asClearSelection({ ...choice, divisionIds: ['regular', 'regular'] })
+    ).deep.equals({ ...choice, divisionIds: ['regular'] })
     for (const bad of [
       null,
       {},
       { ...choice, from: '2027-03-32' },
       { ...choice, until: '2027-02-28' },
-      { ...choice, seasonIds: Array(401).fill('a') },
+      { ...choice, divisionIds: Array(401).fill('a') },
       { ...choice, games: false, practices: false },
       { ...choice, practices: 'yes' }
     ])
       expect(() => asClearSelection(bad)).throws()
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
     let league = 'other'
-    mock.method(setup, 'seasonRows', async () =>
-      choice.seasonIds.map(id => ({ id, league_id: league }))
+    mock.method(setup, 'divisionRows', async () =>
+      choice.divisionIds.map(id => ({ id, league_id: league }))
     )
     const kinds: string[] = []
     await withQueryReplies(

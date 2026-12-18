@@ -60,7 +60,7 @@ describe('the scheduler TurboModule spec', function () {
   })
 })
 
-const RUN = input({ seasons: [], fields: [] })
+const RUN = input({ divisions: [], fields: [] })
 
 const NOTHING = JSON.stringify({
   kind: 'options',

@@ -6,7 +6,7 @@ export interface UmpireInterval {
   endAt: string | null
 }
 export interface UmpireFilters {
-  priorSeasons?: boolean
+  priorDivisions?: boolean
   /** The reader's own zone: rows and conflict lines are dated in it. */
   timezone?: string
   /**

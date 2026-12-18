@@ -4,6 +4,14 @@ import React, { act } from 'react'
 import { Keyboard, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import type {
+  ScheduleSettings,
+  ScheduleSetup,
+  ScheduleSetupChoice,
+  SetupDivision,
+  SetupField
+} from '../../common/divisionScheduling'
+import { setupFieldDetail } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
 import { asPracticeSettings } from '../../common/practiceSettings'
 import type { ClearSelection } from '../../common/scheduleClearing'
@@ -14,14 +22,6 @@ import type {
   PreviewRequest
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
-import type {
-  ScheduleSettings,
-  ScheduleSetup,
-  ScheduleSetupChoice,
-  SetupField,
-  SetupSeason
-} from '../../common/seasonScheduling'
-import { setupFieldDetail } from '../../common/seasonScheduling'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import {
@@ -44,10 +44,10 @@ import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
   AutoSchedulerScreen,
-  chosenSeasons,
+  chosenDivisions,
   latestLabel
 } from './AutoSchedulerScreen'
-import { SeasonPracticesScreen } from './SeasonPracticesScreen'
+import { DivisionPracticesScreen } from './DivisionPracticesScreen'
 
 const SETTINGS: ScheduleSettings = {
   fieldSize: '50/70',
@@ -68,7 +68,7 @@ const SETTINGS: ScheduleSettings = {
   ]
 }
 
-function season(overrides: Partial<SetupSeason> = {}): SetupSeason {
+function division(overrides: Partial<SetupDivision> = {}): SetupDivision {
   return {
     id: 'sea_a',
     name: 'Demo Regular',
@@ -126,12 +126,12 @@ const HARBOR: VenueSummary = {
 function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
   return {
     leagueId: 'lea_a',
-    seasonIds: ['sea_a'],
+    divisionIds: ['sea_a'],
     fieldIds: ['fld_one'],
     addedFieldIds: [],
-    seasons: [
-      season(),
-      season({
+    divisions: [
+      division(),
+      division({
         id: 'sea_c',
         name: 'Demo Fall',
         participants: 4,
@@ -163,7 +163,7 @@ function fakeClient(
     holdFirstSave?: Promise<void>
     /**
      * What each setup choice waits for before it answers. Its answer has
-     * the seasons' first settings, as a choice read before a save would.
+     * the divisions' first settings, as a choice read before a save would.
      */
     holdChoice?: Promise<void>
   } = {}
@@ -173,7 +173,7 @@ function fakeClient(
   sent: Array<'save' | 'build' | 'fieldManager'>
   choices: ScheduleSetupChoice[]
   saves: Array<[string, ScheduleSettings]>
-  /** Anything a save sent beyond the season and its settings. */
+  /** Anything a save sent beyond the division and its settings. */
   extras: unknown[][]
   builds: PreviewRequest[]
 } {
@@ -220,7 +220,7 @@ function fakeClient(
       if (options.existing != null && request.existing == null)
         throw new HttpError(
           'conflict',
-          'These seasons already have upcoming games',
+          'These divisions already have upcoming games',
           {
             existingGames: options.existing
           }
@@ -254,7 +254,7 @@ function fakeClient(
         )
       setup = {
         ...setup,
-        seasonIds: choice.seasonIds ?? setup.seasonIds,
+        divisionIds: choice.divisionIds ?? setup.divisionIds,
         fieldIds: choice.fieldIds ?? setup.fieldIds,
         avoidHeadCoachConflicts:
           choice.avoidHeadCoachConflicts ?? setup.avoidHeadCoachConflicts,
@@ -269,16 +269,16 @@ function fakeClient(
       return setup
     },
     saveScheduleSettings: async (
-      seasonId: string,
+      divisionId: string,
       settings: ScheduleSettings,
       ...extra: unknown[]
     ) => {
       record.sent.push('save')
-      record.saves.push([seasonId, settings])
+      record.saves.push([divisionId, settings])
       record.extras.push(extra)
       if (record.saves.length === 1) await options.holdFirstSave
       if (options.failSave === true) throw new Error('')
-      return { seasonId, saved: true, settings }
+      return { divisionId, saved: true, settings }
     }
   } as unknown as TeamStationClient
   return record
@@ -288,7 +288,7 @@ async function show(
   client: TeamStationClient,
   calls: {
     fieldManager: number
-    seasons: string[]
+    divisions: string[]
     builds: number
     pages?: string[]
   }
@@ -301,11 +301,11 @@ async function show(
       onFieldManager={() => {
         calls.fieldManager++
       }}
-      onOpenSeason={seasonId => {
-        calls.seasons.push(seasonId)
+      onOpenDivision={divisionId => {
+        calls.divisions.push(divisionId)
       }}
-      onOpenSeasonPage={seasonId => {
-        calls.pages?.push(seasonId)
+      onOpenDivisionPage={divisionId => {
+        calls.pages?.push(divisionId)
       }}
       onOpenPracticePreview={() => undefined}
       onOpenPreview={() => {
@@ -330,8 +330,8 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         leagueId="lea_a"
         leagueName="Demo League A"
         onFieldManager={() => undefined}
-        onOpenSeason={() => undefined}
-        onOpenSeasonPage={() => undefined}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={() => undefined}
       />
@@ -374,7 +374,7 @@ const FIELD_MANAGER =
 /** The screen's section headers, top to bottom. */
 const HEADERS = [
   'Step 1: Select fields to use in your schedule',
-  'Step 2: Select season schedule constraints',
+  'Step 2: Select division schedule constraints',
   'Other constraints',
   'Early warnings',
   'Needs rescheduling'
@@ -386,7 +386,7 @@ const TO_RESCHEDULE: GameToReschedule[] = [
     previewId: 'spv_old',
     gameKey: 'g1',
     gameId: 'gam_1',
-    seasonId: 'sea_a',
+    divisionId: 'sea_a',
     homeTeamId: 'tem_hawks',
     awayTeamId: 'tem_owls',
     homeTeamName: 'Demo Hawks',
@@ -402,7 +402,7 @@ const TO_RESCHEDULE: GameToReschedule[] = [
     previewId: 'spv_old',
     gameKey: 'g2',
     gameId: null,
-    seasonId: 'sea_a',
+    divisionId: 'sea_a',
     homeTeamId: 'tem_foxes',
     awayTeamId: 'tem_hawks',
     homeTeamName: 'Demo Foxes',
@@ -428,7 +428,7 @@ describe('the Auto-Scheduler setup', () => {
     else process.env.TZ = zone
   })
 
-  it('shows the changed season after publication, sends checked seasons, and reloads their status', async () => {
+  it('shows the changed division after publication, sends checked divisions, and reloads their status', async () => {
     let setup = setupOf()
     const fake = fakeClient(setup)
     let reads = 0
@@ -442,7 +442,7 @@ describe('the Auto-Scheduler setup', () => {
       sends.push(ids)
       setup = {
         ...setup,
-        seasons: setup.seasons.map(s =>
+        divisions: setup.divisions.map(s =>
           ids.includes(s.id) ? { ...s, sentAt: '2027-03-01T15:10:00Z' } : s
         )
       }
@@ -453,7 +453,7 @@ describe('the Auto-Scheduler setup', () => {
     await coverAndReveal(() => {
       setup = {
         ...setup,
-        seasons: setup.seasons.map(s =>
+        divisions: setup.divisions.map(s =>
           s.id === 'sea_a'
             ? { ...s, changedAt: '2027-03-01T10:00:00-05:00' }
             : s
@@ -461,7 +461,7 @@ describe('the Auto-Scheduler setup', () => {
       }
     })
     const names = (): string =>
-      document.querySelector('[data-testid="season-schedule-names"]')!
+      document.querySelector('[data-testid="division-schedule-names"]')!
         .textContent!
     expect(names()).includes('Demo RegularChanges not sent')
     expect(names()).not.includes('Demo FallChanges not sent')
@@ -474,7 +474,7 @@ describe('the Auto-Scheduler setup', () => {
       sheet().querySelector('[aria-label="Demo Regular"]')?.textContent
     ).includes('Changes not sent')
     await tapLabel('Demo Fall')
-    await tapLabel('Send seasonal notifications')
+    await tapLabel('Send divisional notifications')
     await settle(20)
     expect(sends).deep.equals([['sea_a', 'sea_c']])
     expect(reads).equals(3)
@@ -482,12 +482,12 @@ describe('the Auto-Scheduler setup', () => {
     expect(text()).includes('Schedule notifications sent.')
     await tapText('Send notifications…')
     expect(sheet().textContent).not.includes('Changes not sent')
-    await tapLabel('Send seasonal notifications')
+    await tapLabel('Send divisional notifications')
     expect(sends).deep.equals([['sea_a', 'sea_c'], ['sea_a']])
     await coverAndReveal(() => {
       setup = {
         ...setup,
-        seasons: setup.seasons.map(s =>
+        divisions: setup.divisions.map(s =>
           s.id === 'sea_a'
             ? { ...s, changedAt: '2027-03-01T08:00:00-08:00' }
             : s
@@ -498,8 +498,8 @@ describe('the Auto-Scheduler setup', () => {
     expect(names()).not.includes('Demo FallChanges not sent')
   })
 
-  it('requires a selected season, guards repeat taps while sending and permits retry or cancellation', async () => {
-    const fake = fakeClient(setupOf({ seasonIds: [] }))
+  it('requires a selected division, guards repeat taps while sending and permits retry or cancellation', async () => {
+    const fake = fakeClient(setupOf({ divisionIds: [] }))
     let attempts = 0
     let rejectSend: (cause: unknown) => void = () => undefined
     fake.client.sendSchedules = async () => {
@@ -508,11 +508,11 @@ describe('the Auto-Scheduler setup', () => {
         rejectSend = reject
       })
     }
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     await tapText('Send notifications…')
     const confirm = (): HTMLElement =>
       document.querySelector<HTMLElement>(
-        '[aria-label="Send seasonal notifications"]'
+        '[aria-label="Send divisional notifications"]'
       )!
     expect(disabled(confirm())).equals(true)
     await tapLabel('Demo Fall')
@@ -529,17 +529,17 @@ describe('the Auto-Scheduler setup', () => {
       rejectSend(new Error('Try again shortly'))
     })
     expect(text()).includes('Try again shortly')
-    await tapLabel('Send seasonal notifications')
+    await tapLabel('Send divisional notifications')
     await act(async () => {
       rejectSend('Unavailable')
     })
     expect(text()).includes('Could not send the schedule notifications.')
     await tapText('Cancel')
-    expect(hasLabel('Send seasonal notifications')).equals(false)
+    expect(hasLabel('Send divisional notifications')).equals(false)
     expect(attempts).equals(2)
   })
 
-  it('reviews a multi-season clearing, lets the administrator change its range, and clears only after confirmation', async () => {
+  it('reviews a multi-division clearing, lets the administrator change its range, and clears only after confirmation', async () => {
     const fake = fakeClient(setupOf())
     const requests: Array<[ClearSelection, string | undefined]> = []
     const counts = {
@@ -559,7 +559,7 @@ describe('the Auto-Scheduler setup', () => {
       requests.push([selection, reviewToken])
       return counts
     }
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     await tapText('Clear games and practices…')
     await tapLabel('Demo Fall')
     await tapLabel('Clear date range')
@@ -568,7 +568,7 @@ describe('the Auto-Scheduler setup', () => {
     await tapText('Use this range')
     await tapText('Review clearing')
     const both = {
-      seasonIds: ['sea_a', 'sea_c'],
+      divisionIds: ['sea_a', 'sea_c'],
       from: '2027-03-02',
       until: '2027-03-05',
       games: true,
@@ -596,8 +596,8 @@ describe('the Auto-Scheduler setup', () => {
     expect(refreshes).equals(2)
   })
 
-  it('requires a season and event kind, keeps a failed clear available for retry, and permits cancel', async () => {
-    const fake = fakeClient(setupOf({ seasonIds: [] }))
+  it('requires a division and event kind, keeps a failed clear available for retry, and permits cancel', async () => {
+    const fake = fakeClient(setupOf({ divisionIds: [] }))
     let attempts = 0
     fake.client.clearSchedule = async () => {
       attempts++
@@ -611,7 +611,7 @@ describe('the Auto-Scheduler setup', () => {
         reviewToken: 'review'
       }
     }
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     await tapText('Clear games and practices…')
     const reviewDisabled = (): boolean =>
       [...document.querySelectorAll<HTMLElement>('[role="button"]')].some(
@@ -641,14 +641,14 @@ describe('the Auto-Scheduler setup', () => {
   })
 
   it('waits for edits from a closed practice editor and surfaces a rejected save before building', async () => {
-    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+    const fake = fakeClient(setupOf({ divisionIds: ['sea_c'] }))
     const saved = asPracticeSettings({})
     fake.client.practiceSettings = async () => ({
       ...saved,
       selectedFields: []
     })
     const finish: Array<(failure?: Error) => void> = []
-    fake.client.savePracticeSettings = async (_season, next) => {
+    fake.client.savePracticeSettings = async (_division, next) => {
       await new Promise<void>((resolve, reject) => {
         finish.push(failure => {
           if (failure == null) resolve()
@@ -663,10 +663,10 @@ describe('the Auto-Scheduler setup', () => {
       throw new Error('Build reached')
     }
     await mount(
-      <SeasonPracticesScreen
+      <DivisionPracticesScreen
         client={fake.client}
         leagueId="lea_a"
-        seasonId="sea_c"
+        divisionId="sea_c"
       />
     )
     await settle(30)
@@ -674,7 +674,7 @@ describe('the Auto-Scheduler setup', () => {
     await tapLabel('Prefer same day each week')
     expect(finish).length(1)
     await unmount()
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     await tapText('Build practices')
     await act(async () => {
       finish[0]()
@@ -690,12 +690,16 @@ describe('the Auto-Scheduler setup', () => {
     expect(builds).equals(1)
   })
 
-  it('builds practices for the chosen seasons and opens their practice preview', async () => {
-    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+  it('builds practices for the chosen divisions and opens their practice preview', async () => {
+    const fake = fakeClient(setupOf({ divisionIds: ['sea_c'] }))
     const calls: string[][] = []
     const opened: string[] = []
-    fake.client.buildPracticePreview = async (leagueId, seasonIds, session) => {
-      calls.push([leagueId, ...seasonIds])
+    fake.client.buildPracticePreview = async (
+      leagueId,
+      divisionIds,
+      session
+    ) => {
+      calls.push([leagueId, ...divisionIds])
       session?.onProgress?.({ kind: 'phase', phase: 'upload', ms: 1 })
       return {
         id: 'ppv_ready',
@@ -704,7 +708,7 @@ describe('the Auto-Scheduler setup', () => {
         practices: [],
         shortfalls: [],
         teamNames: {},
-        seasonNames: {},
+        divisionNames: {},
         fieldNames: {},
         timezones: {}
       }
@@ -714,8 +718,8 @@ describe('the Auto-Scheduler setup', () => {
         client={fake.client}
         leagueId="lea_a"
         onFieldManager={() => undefined}
-        onOpenSeason={() => undefined}
-        onOpenSeasonPage={() => undefined}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
         onOpenPreview={() => {
           throw new Error('Opened a game preview')
         }}
@@ -731,15 +735,17 @@ describe('the Auto-Scheduler setup', () => {
     expect(opened).deep.equals(['ppv_ready'])
   })
 
-  it('lists the chosen seasons', () => {
-    expect(chosenSeasons(setupOf()).map(item => item.id)).deep.equals(['sea_a'])
+  it('lists the chosen divisions', () => {
+    expect(chosenDivisions(setupOf()).map(item => item.id)).deep.equals([
+      'sea_a'
+    ])
   })
 
   it('loads after a failure, and shows the grid, warnings and fields', async () => {
     const fake = fakeClient(new Error('down'))
     const calls = {
       fieldManager: 0,
-      seasons: [] as string[],
+      divisions: [] as string[],
       builds: 0,
       pages: [] as string[]
     }
@@ -766,30 +772,32 @@ describe('the Auto-Scheduler setup', () => {
     )
     expect(calls.fieldManager).equals(1)
     await tapLabel('Demo Regular: Set constraints')
-    // The team count opens nothing; the season's name opens its own page.
+    // The team count opens nothing; the division's name opens its own page.
     await tapLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
     await tapLabel('Open Demo Regular')
     await settle(20)
-    expect(calls.seasons).deep.equals(['sea_a'])
+    expect(calls.divisions).deep.equals(['sea_a'])
     expect(calls.pages).deep.equals(['sea_a'])
   })
 
-  it('numbers its steps above the fields and the season grid, and heads the rest unnumbered as written', async () => {
+  it('numbers its steps above the fields and the division grid, and heads the rest unnumbered as written', async () => {
     const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     expect(
       [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
         .map(node => node.textContent ?? '')
         .filter(words => HEADERS.includes(words))
     ).deep.equals(HEADERS)
-    const [fields, seasons, others, warnings, reschedule] = HEADERS.map(drawn)
+    const [fields, divisions, others, warnings, reschedule] = HEADERS.map(drawn)
     // Step 1 sits under the league's name and heads the Field Manager row.
     expect(above(drawn('Demo League A'), fields)).equals(true)
     expect(above(fields, find(FIELD_MANAGER)!)).equals(true)
-    // Step 2 heads the season grid.
-    expect(above(find(FIELD_MANAGER)!, seasons)).equals(true)
-    const grid = document.querySelector('[data-testid="season-schedule-grid"]')!
-    expect(above(seasons, grid)).equals(true)
+    // Step 2 heads the division grid.
+    expect(above(find(FIELD_MANAGER)!, divisions)).equals(true)
+    const grid = document.querySelector(
+      '[data-testid="division-schedule-grid"]'
+    )!
+    expect(above(divisions, grid)).equals(true)
     // The rest follow in their order, each heading its own content.
     const coach = document.querySelector(
       '[aria-label="Avoid manager/head coach double bookings"]'
@@ -808,7 +816,7 @@ describe('the Auto-Scheduler setup', () => {
     ).deep.equals(['2', '2'])
     // Drawn as written, and nothing past Step 2 is numbered.
     for (const capitals of [
-      'SELECT SEASONS TO AUTO SCHEDULE.',
+      'SELECT DIVISIONS TO AUTO SCHEDULE.',
       'OTHER CONSTRAINTS',
       'EARLY WARNINGS',
       'NEEDS RESCHEDULING',
@@ -817,21 +825,21 @@ describe('the Auto-Scheduler setup', () => {
       expect(text()).not.includes(capitals)
   })
 
-  it('keeps Step 2 over a league with no seasons', async () => {
+  it('keeps Step 2 over a league with no divisions', async () => {
     await show(
       fakeClient(
-        setupOf({ seasons: [], fields: [], seasonIds: [], fieldIds: [] })
+        setupOf({ divisions: [], fields: [], divisionIds: [], fieldIds: [] })
       ).client,
-      { fieldManager: 0, seasons: [], builds: 0 }
+      { fieldManager: 0, divisions: [], builds: 0 }
     )
     expect(
       above(
-        drawn('Step 2: Select season schedule constraints'),
-        drawn('This league has no seasons yet.')
+        drawn('Step 2: Select division schedule constraints'),
+        drawn('This league has no divisions yet.')
       )
     ).equals(true)
     expect(
-      document.querySelector('[data-testid="season-schedule-grid"]')
+      document.querySelector('[data-testid="division-schedule-grid"]')
     ).equals(null)
   })
 
@@ -844,8 +852,8 @@ describe('the Auto-Scheduler setup', () => {
           leagueId="lea_a"
           leagueName="Demo League A"
           onFieldManager={() => undefined}
-          onOpenSeason={() => undefined}
-          onOpenSeasonPage={() => undefined}
+          onOpenDivision={() => undefined}
+          onOpenDivisionPage={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -887,7 +895,7 @@ describe('the Auto-Scheduler setup', () => {
 
   it('defaults the manager constraint on and writes only its change', async () => {
     const fake = fakeClient(setupOf())
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     const button = document.querySelector<HTMLInputElement>(
       '[aria-label="Avoid manager/head coach double bookings"]'
     )!
@@ -903,7 +911,7 @@ describe('the Auto-Scheduler setup', () => {
 
   it('saves the preferred days, and moves them off a maximum set to 0', async () => {
     const fake = fakeClient(setupOf())
-    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     await tapLabel('Demo Regular Preferred days: Weekend')
     await settle(20)
     expect(fake.saves.at(-1)?.[1].preferGameOn).equals('weekdays')
@@ -949,7 +957,7 @@ describe('the Auto-Scheduler setup', () => {
           release = resolve
         })
       })
-      await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+      await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
       const button = document.querySelector<HTMLInputElement>(
         '[aria-label="Avoid manager/head coach double bookings"]'
       )!
@@ -966,16 +974,16 @@ describe('the Auto-Scheduler setup', () => {
     })
   }
 
-  it('chooses seasons and fields, and blocks building without a field of the size', async () => {
+  it('chooses divisions and fields, and blocks building without a field of the size', async () => {
     const fake = fakeClient(setupOf())
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Auto-schedule Demo Fall')
     await settle(20)
     expect(fake.choices.at(-1)).deep.equals({
-      seasonIds: ['sea_a', 'sea_c'],
+      divisionIds: ['sea_a', 'sea_c'],
       fieldIds: ['fld_one'],
-      // Choosing seasons adds and removes no field.
+      // Choosing divisions adds and removes no field.
       addedFieldIds: [],
       removedFieldIds: []
     })
@@ -985,12 +993,12 @@ describe('the Auto-Scheduler setup', () => {
     expect(disabled(buildButton())).equals(true)
     await tapLabel('Auto-schedule Demo Fall')
     await settle(20)
-    expect(fake.choices.at(-1)?.seasonIds).deep.equals(['sea_a'])
+    expect(fake.choices.at(-1)?.divisionIds).deep.equals(['sea_a'])
     expect(disabled(buildButton())).equals(false)
     expect(hasLabel('Example Park/Field 1')).equals(false)
   })
 
-  it('reads the setup again on coming back, so a cell’s save keeps what the season’s screen saved', async () => {
+  it('reads the setup again on coming back, so a cell’s save keeps what the division’s screen saved', async () => {
     const fake = fakeClient(setupOf())
     await mount(
       <CoverableScene>
@@ -999,20 +1007,20 @@ describe('the Auto-Scheduler setup', () => {
           leagueId="lea_a"
           leagueName="Demo League A"
           onFieldManager={() => undefined}
-          onOpenSeason={() => undefined}
-          onOpenSeasonPage={() => undefined}
+          onOpenDivision={() => undefined}
+          onOpenDivisionPage={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       </CoverableScene>
     )
     await settle(50)
-    // Windows, on the season's own screen, pushed over this one.
+    // Windows, on the division's own screen, pushed over this one.
     const blackouts = ['2027-05-01']
     await coverAndReveal(() => {
       fake.client.scheduleSetup = async () =>
         setupOf({
-          seasons: [season({ settings: { ...SETTINGS, blackouts } })]
+          divisions: [division({ settings: { ...SETTINGS, blackouts } })]
         })
     })
     await settle(50)
@@ -1034,7 +1042,7 @@ describe('the Auto-Scheduler setup', () => {
           answer = resolve
         })
         return setupOf({
-          seasons: [season({ settings: { ...SETTINGS, blackouts } })]
+          divisions: [division({ settings: { ...SETTINGS, blackouts } })]
         })
       }
     })
@@ -1076,7 +1084,7 @@ describe('the Auto-Scheduler setup', () => {
 
   it('edits a size, doubleheaders, a number and the dates from the grid', async () => {
     const fake = fakeClient(setupOf())
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Size: 50/70')
     await press('60/90')
@@ -1098,7 +1106,7 @@ describe('the Auto-Scheduler setup', () => {
     await key('Enter')
     expect(fake.saves.at(-1)?.[1].gameMinutes).equals(75)
     expect(hasLabel('Demo Regular Game length in minutes: 75')).equals(true)
-    // Each cell's save sends the season's other settings unchanged.
+    // Each cell's save sends the division's other settings unchanged.
     await tapLabel('Demo Regular Regular-season games: 3')
     await fill('Edit Demo Regular Regular-season games', '4')
     await key('Tab')
@@ -1122,17 +1130,17 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.saves.length).equals(4)
   })
 
-  it('saves and builds a season at the UTC default with no zone, as every other', async () => {
+  it('saves and builds a division at the UTC default with no zone, as every other', async () => {
     const fake = fakeClient(
       setupOf({
-        seasons: [
-          season({ timezone: 'UTC' }),
-          season({ id: 'sea_c', name: 'Demo Fall' })
+        divisions: [
+          division({ timezone: 'UTC' }),
+          division({ id: 'sea_c', name: 'Demo Fall' })
         ],
-        seasonIds: ['sea_a', 'sea_c']
+        divisionIds: ['sea_a', 'sea_c']
       })
     )
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
@@ -1143,12 +1151,12 @@ describe('the Auto-Scheduler setup', () => {
     await tapLabel('Demo Fall Game length in minutes: 90')
     await fill('Edit Demo Fall Game length in minutes', '80')
     await key('Enter')
-    expect(fake.saves.map(([seasonId]) => seasonId)).deep.equals([
+    expect(fake.saves.map(([divisionId]) => divisionId)).deep.equals([
       'sea_a',
       'sea_a',
       'sea_c'
     ])
-    // A season is only dates: no save or build names a zone.
+    // A division is only dates: no save or build names a zone.
     expect(fake.extras).deep.equals([[], [], []])
     for (const [, saved] of fake.saves)
       expect(saved).not.have.property('timezone')
@@ -1160,14 +1168,14 @@ describe('the Auto-Scheduler setup', () => {
   it('saves a sheet’s choice after a cell’s save still in flight, onto what that save stored', async () => {
     let release = (): void => undefined
     const fake = fakeClient(
-      setupOf({ seasons: [season({ timezone: 'UTC' })] }),
+      setupOf({ divisions: [division({ timezone: 'UTC' })] }),
       {
         holdFirstSave: new Promise(resolve => {
           release = resolve
         })
       }
     )
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
@@ -1195,7 +1203,7 @@ describe('the Auto-Scheduler setup', () => {
         release = resolve
       })
     })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
@@ -1225,7 +1233,7 @@ describe('the Auto-Scheduler setup', () => {
         })
       }
     })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
@@ -1256,7 +1264,7 @@ describe('the Auto-Scheduler setup', () => {
     let release = (): void => undefined
     const fake = fakeClient(
       setupOf({
-        seasons: [season({ settings: { ...SETTINGS, exhibitionGames: 0 } })]
+        divisions: [division({ settings: { ...SETTINGS, exhibitionGames: 0 } })]
       }),
       {
         holdFirstSave: new Promise(resolve => {
@@ -1264,7 +1272,7 @@ describe('the Auto-Scheduler setup', () => {
         })
       }
     )
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Regular-season games: 3')
     await fill('Edit Demo Regular Regular-season games', '0')
@@ -1296,7 +1304,7 @@ describe('the Auto-Scheduler setup', () => {
         })
       }
     )
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Demo Regular Regular-season games: 3')
     await fill('Edit Demo Regular Regular-season games', '8')
@@ -1305,7 +1313,7 @@ describe('the Auto-Scheduler setup', () => {
     // reads the old count, and answers after the save.
     await tapLabel('Auto-schedule Demo Fall')
     await settle(20)
-    expect(fake.choices.at(-1)?.seasonIds).deep.equals(['sea_a', 'sea_c'])
+    expect(fake.choices.at(-1)?.divisionIds).deep.equals(['sea_a', 'sea_c'])
     releaseSave()
     await settle(50)
     expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
@@ -1314,7 +1322,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
   })
 
-  it('saves a cell still open before a native build or a season’s screen, and goes nowhere when it refuses', async () => {
+  it('saves a cell still open before a native build or a division’s screen, and goes nowhere when it refuses', async () => {
     // A native tap on a button leaves the cell focused: no blur saves it.
     const was = Platform.OS
     try {
@@ -1325,7 +1333,7 @@ describe('the Auto-Scheduler setup', () => {
             previewId: 'spv_old',
             gameKey: 'g1',
             gameId: 'gam_1',
-            seasonId: 'sea_a',
+            divisionId: 'sea_a',
             homeTeamId: 'tem_hawks',
             awayTeamId: 'tem_owls',
             homeTeamName: 'Demo Hawks',
@@ -1339,7 +1347,7 @@ describe('the Auto-Scheduler setup', () => {
           }
         ]
       })
-      const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+      const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
       await show(fake.client, calls)
       await tapLabel('Demo Regular Game length in minutes: 90')
       await fill('Edit Demo Regular Game length in minutes', '75')
@@ -1359,14 +1367,14 @@ describe('the Auto-Scheduler setup', () => {
       await settle(20)
       expect(fake.sent).deep.equals(['save', 'build'])
       expect(text()).includes('Game MINS: choose')
-      expect(calls.seasons).deep.equals([])
-      // Fixed, it saves before the season's screen opens.
+      expect(calls.divisions).deep.equals([])
+      // Fixed, it saves before the division's screen opens.
       await fill('Edit Demo Regular Game length in minutes', '80')
       await tapLabel('Demo Regular: Set constraints')
       await settle(50)
       expect(fake.sent).deep.equals(['save', 'build', 'save'])
       expect(fake.saves[1][1].gameMinutes).equals(80)
-      expect(calls.seasons).deep.equals(['sea_a'])
+      expect(calls.divisions).deep.equals(['sea_a'])
       // And before a recalculation.
       await tapLabel('Demo Regular Game length in minutes: 80')
       await fill('Edit Demo Regular Game length in minutes', '85')
@@ -1395,8 +1403,8 @@ describe('the Auto-Scheduler setup', () => {
           onFieldManager={() => {
             fake.sent.push('fieldManager')
           }}
-          onOpenSeason={() => undefined}
-          onOpenSeasonPage={() => undefined}
+          onOpenDivision={() => undefined}
+          onOpenDivisionPage={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -1464,7 +1472,7 @@ describe('the Auto-Scheduler setup', () => {
         }
       })
       const fake = fakeClient(setupOf())
-      await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+      await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
       // The outermost scroll view is the screen's own.
       const page = [...document.querySelectorAll('div')].find(
         node => 'scrollResponderScrollNativeHandleToKeyboard' in node
@@ -1522,7 +1530,7 @@ describe('the Auto-Scheduler setup', () => {
       }),
       { failSave: true }
     )
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     expect(hasLabel('Example Park/Field 2')).equals(false)
     await tapLabel('Auto-schedule Demo Fall')
@@ -1534,7 +1542,7 @@ describe('the Auto-Scheduler setup', () => {
     // The cell stays open with the reason under the grid, and the rest of
     // the screen stays usable.
     expect(
-      document.querySelector('[data-testid="season-schedule-grid"]')!
+      document.querySelector('[data-testid="division-schedule-grid"]')!
         .textContent
     ).includes('That could not be saved. Try again.')
     expect(hasLabel('Edit Demo Regular Game length in minutes')).equals(true)
@@ -1556,7 +1564,7 @@ describe('the Auto-Scheduler setup', () => {
 
   it('names a refused choice, and an empty league', async () => {
     const fake = fakeClient(setupOf(), { failChoice: true })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapLabel('Auto-schedule Demo Fall')
     await settle(20)
@@ -1564,23 +1572,23 @@ describe('the Auto-Scheduler setup', () => {
     await unmount()
     await show(
       fakeClient(
-        setupOf({ seasons: [], fields: [], seasonIds: [], fieldIds: [] })
+        setupOf({ divisions: [], fields: [], divisionIds: [], fieldIds: [] })
       ).client,
       calls
     )
-    expect(text()).includes('This league has no seasons yet.')
+    expect(text()).includes('This league has no divisions yet.')
     expect(text()).not.includes('Fields for this run')
     expect(text()).not.includes('Your league has no fields yet.')
-    expect(text()).includes('Must fix: Choose a season to schedule.')
+    expect(text()).includes('Must fix: Choose a division to schedule.')
   })
 
   it('asks whether to replace or work around existing games, and says when a build fails', async () => {
     const fake = fakeClient(setupOf(), { existing: 2 })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapText('Build schedule')
     await settle(20)
-    expect(text()).includes('These seasons already have 2 upcoming games')
+    expect(text()).includes('These divisions already have 2 upcoming games')
     await press('Work around them')
     await settle(20)
     expect(fake.builds).deep.equals([
@@ -1613,7 +1621,7 @@ describe('the Auto-Scheduler setup', () => {
         previewId: 'spv_old',
         gameKey: 'g1',
         gameId: 'gam_1',
-        seasonId: 'sea_a',
+        divisionId: 'sea_a',
         homeTeamId: 'tem_hawks',
         awayTeamId: 'tem_owls',
         homeTeamName: 'Demo Hawks',
@@ -1629,7 +1637,7 @@ describe('the Auto-Scheduler setup', () => {
         previewId: 'spv_old',
         gameKey: 'g2',
         gameId: null,
-        seasonId: 'sea_a',
+        divisionId: 'sea_a',
         homeTeamId: 'tem_foxes',
         awayTeamId: 'tem_hawks',
         homeTeamName: 'Demo Foxes',
@@ -1643,7 +1651,7 @@ describe('the Auto-Scheduler setup', () => {
       }
     ]
     const fake = fakeClient(setupOf(), { listed })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     expect(text()).includes('Needs rescheduling')
     expect(text()).includes('Demo Owls at Demo Hawks')
@@ -1677,7 +1685,7 @@ describe('the Auto-Scheduler setup', () => {
         })
       }
     })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapText('Build schedule')
     await settle(20)
@@ -1717,7 +1725,7 @@ describe('the Auto-Scheduler setup', () => {
         })
       }
     })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapText('Build schedule')
     await settle(20)
@@ -1738,7 +1746,7 @@ describe('the Auto-Scheduler setup', () => {
         )
       }
     })
-    const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
+    const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
     await tapText('Build schedule')
     await settle(20)
@@ -1755,7 +1763,7 @@ describe('the Auto-Scheduler setup', () => {
       id: 'spv_last',
       status: 'open',
       createdAt: '2027-03-02T20:15:00.000Z',
-      seasonIds: ['sea_a'],
+      divisionIds: ['sea_a'],
       publishedAt: null
     }
     const opened: string[] = []
@@ -1765,8 +1773,8 @@ describe('the Auto-Scheduler setup', () => {
         leagueId="lea_a"
         leagueName="Demo League A"
         onFieldManager={() => undefined}
-        onOpenSeason={() => undefined}
-        onOpenSeasonPage={() => undefined}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={id => {
           opened.push(id)
@@ -1789,7 +1797,7 @@ describe('the Auto-Scheduler setup', () => {
     for (const latest of [null, new Error('down')]) {
       await show(fakeClient(setupOf(), { latest }).client, {
         fieldManager: 0,
-        seasons: [],
+        divisions: [],
         builds: 0
       })
       expect(text()).includes('Build schedule')
@@ -1803,7 +1811,7 @@ describe('the Auto-Scheduler setup', () => {
       id: 'spv_last',
       status: 'published',
       createdAt: '2027-03-01T20:15:00.000Z',
-      seasonIds: [],
+      divisionIds: [],
       publishedAt: '2027-03-02T20:15:00.000Z'
     }
     expect(latestLabel(latest)).equals('Published Mar 2')

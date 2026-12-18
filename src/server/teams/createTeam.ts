@@ -1,7 +1,7 @@
 import { type Kysely, sql, type Transaction } from 'kysely'
 
 import type {
-  CreatedTeamSeason,
+  CreatedTeamDivision,
   CreateTeamBody,
   CreateTeamResponse
 } from '../../common/createTeam'
@@ -37,17 +37,17 @@ export interface TeamCreator {
   isAdmin: boolean
 }
 
-/** What the caller may do with a team or season, read under the locks. */
+/** What the caller may do with a team or division, read under the locks. */
 interface CreatorAccess {
   maySee: (teamId: string) => Promise<boolean>
   mayManage: (teamId: string) => Promise<boolean>
-  administersSeason: (seasonId: string) => Promise<boolean>
+  administersDivision: (divisionId: string) => Promise<boolean>
 }
 
 /**
  * The caller's access, read in the transaction and only when a question is
  * asked: a site administrator's never, and their visible teams only when a
- * held team needs it. Read after the locks, a team or season another post
+ * held team needs it. Read after the locks, a team or division another post
  * made for them while this one waited is already theirs.
  */
 function creatorAccess(
@@ -70,31 +70,31 @@ function creatorAccess(
         await visibleScopes(trx, creator.userId, creator.isAdmin),
         teamId
       ),
-    administersSeason: async seasonId =>
-      creator.isAdmin || (await adminOf()).seasonIds.has(seasonId)
+    administersDivision: async divisionId =>
+      creator.isAdmin || (await adminOf()).divisionIds.has(divisionId)
   }
 }
 
 /**
- * Makes a full team, puts it in a season when one is asked for, and records
+ * Makes a full team, puts it in a division when one is asked for, and records
  * the ids another system knows it by — or, when one of those ids already
  * names a team the caller can see, makes no team and answers with that one,
  * recording on it the body's ids nothing holds yet. It is not moved into the
- * asked season. An id on a team the caller cannot see is a conflict, and
+ * asked division. An id on a team the caller cannot see is a conflict, and
  * nothing is made.
  *
- * Anybody may make a standalone team. Putting it in a season takes an
- * administrator of that season or of its league; a season asked for by name
+ * Anybody may make a standalone team. Putting it in a division takes an
+ * administrator of that division or of its league; a division asked for by name
  * is one the caller administers, else a new one. The caller administers a
- * season this call makes, and owns the team unless they are a site
- * administrator. The team joins its season as a competition, which is a
- * permission parent only before the ownership cutover: until then a season or
+ * division this call makes, and owns the team unless they are a site
+ * administrator. The team joins its division as a competition, which is a
+ * permission parent only before the ownership cutover: until then a division or
  * league role that covers the team spares an owner the explicit team grant,
  * and after it every creator gets one.
  *
- * All in one transaction. Each external id, and a season asked for by name,
+ * All in one transaction. Each external id, and a division asked for by name,
  * is locked first, so two posts of the same team at once make one team and
- * one season rather than two.
+ * one division rather than two.
  */
 export async function createTeam(
   db: Kysely<Database>,
@@ -106,9 +106,9 @@ export async function createTeam(
     // before external-ID locks so every writer keeps one lock order.
     await lockKeys(trx, ['creation:parent-graph'])
     const keys = body.externalIds.map(externalIdLockKey)
-    if (body.season != null && 'name' in body.season) {
+    if (body.division != null && 'name' in body.division) {
       keys.push(
-        `season:${body.season.name.toLowerCase()}:${String(body.season.year)}`
+        `division:${body.division.name.toLowerCase()}:${String(body.division.year)}`
       )
     }
     await lockKeys(trx, keys)
@@ -129,8 +129,10 @@ export async function createTeam(
     const { held, orphans } = await heldTeam(trx, body, access)
     if (held != null) return held
 
-    const season =
-      body.season == null ? null : await resolveSeason(trx, body.season, access)
+    const division =
+      body.division == null
+        ? null
+        : await resolveDivision(trx, body.division, access)
     const teamId = makeId('team')
     await trx
       .insertInto('teams')
@@ -141,11 +143,11 @@ export async function createTeam(
         created_from: 'api'
       })
       .execute()
-    if (season != null) {
+    if (division != null) {
       await trx
-        .insertInto('season_teams')
-        .values({ season_id: season.id, team_id: teamId })
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .insertInto('division_teams')
+        .values({ division_id: division.id, team_id: teamId })
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
     }
     if (orphans.length > 0) {
@@ -158,10 +160,10 @@ export async function createTeam(
     for (const externalId of body.externalIds) {
       await recordExternalId(trx, 'team', teamId, externalId)
     }
-    if (season?.created === true)
-      await makeAdmin(trx, creator.userId, 'season', season.id)
-    // The team has no league and joins its season as a competition, so only
-    // that season's coverage before the ownership cutover can reach it. The
+    if (division?.created === true)
+      await makeAdmin(trx, creator.userId, 'division', division.id)
+    // The team has no league and joins its division as a competition, so only
+    // that division's coverage before the ownership cutover can reach it. The
     // owner membership written below is then a direct administrator the
     // cutover cannot take away; a site administrator gets none, so keeps the
     // grant.
@@ -193,9 +195,9 @@ export async function createTeam(
     noteScopeChange(trx, {
       userId: creator.userId,
       teamId,
-      ...(season == null ? {} : { seasonId: season.id })
+      ...(division == null ? {} : { divisionId: division.id })
     })
-    return { id: teamId, name: body.name, created: true, season }
+    return { id: teamId, name: body.name, created: true, division }
   })
 }
 
@@ -203,7 +205,7 @@ export async function createTeam(
 async function makeAdmin(
   trx: Transaction<Database>,
   userId: string,
-  scopeType: 'season' | 'team',
+  scopeType: 'division' | 'team',
   scopeId: string
 ): Promise<void> {
   await trx
@@ -299,7 +301,7 @@ async function heldTeam(
       }
     }
     return {
-      held: { id: team.id, name: team.name, created: false, season: null },
+      held: { id: team.id, name: team.name, created: false, division: null },
       orphans
     }
   }
@@ -307,33 +309,33 @@ async function heldTeam(
 }
 
 /**
- * The season named by id, which must exist and which the caller must
- * administer, as a season or league administrator; or by name and year: the
+ * The division named by id, which must exist and which the caller must
+ * administer, as a division or league administrator; or by name and year: the
  * first one called that in that year, ignoring case and outer spaces, that
  * the caller administers, else a new one in no league.
  */
-async function resolveSeason(
+async function resolveDivision(
   trx: Transaction<Database>,
-  asked: NonNullable<CreateTeamBody['season']>,
+  asked: NonNullable<CreateTeamBody['division']>,
   caller: CreatorAccess
-): Promise<CreatedTeamSeason> {
+): Promise<CreatedTeamDivision> {
   if ('id' in asked) {
-    const season = await trx
-      .selectFrom('seasons')
+    const division = await trx
+      .selectFrom('divisions')
       .select(['id', 'name', 'year'])
       .where('id', '=', asked.id)
       .executeTakeFirst()
-    if (season == null) throw notFound(`No season ${asked.id}`)
-    if (!(await caller.administersSeason(season.id))) {
+    if (division == null) throw notFound(`No division ${asked.id}`)
+    if (!(await caller.administersDivision(division.id))) {
       throw forbidden(
-        'Only an administrator of the season or its league may add a team to it'
+        'Only an administrator of the division or its league may add a team to it'
       )
     }
-    return { ...season, created: false }
+    return { ...division, created: false }
   }
 
   const named = await trx
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select(['id', 'name', 'year'])
     .where(sql<boolean>`lower(btrim(name)) = lower(${asked.name})`)
     .where('year', '=', asked.year)
@@ -341,18 +343,18 @@ async function resolveSeason(
     .orderBy('id')
     .execute()
   for (const held of named) {
-    if (await caller.administersSeason(held.id)) {
+    if (await caller.administersDivision(held.id)) {
       return { ...held, created: false }
     }
   }
 
-  const id = makeId('season')
+  const id = makeId('division')
   await trx
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       id,
       // Null on purpose: a league is something a person makes and moves
-      // seasons into, not something a team implies.
+      // divisions into, not something a team implies.
       league_id: null,
       name: asked.name,
       year: asked.year,

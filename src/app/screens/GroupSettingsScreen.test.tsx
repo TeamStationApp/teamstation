@@ -46,7 +46,7 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
       name: 'Bluebirds',
       imageUrl: null,
       locality:
-        kind === 'season'
+        kind === 'division'
           ? null
           : {
               city: 'Toronto',
@@ -55,13 +55,13 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
               placeId: null,
               timezone: 'America/Toronto'
             },
-      startsOn: kind === 'season' ? '2027-03-01' : null,
-      endsOn: kind === 'season' ? '2027-05-31' : null
+      startsOn: kind === 'division' ? '2027-03-01' : null,
+      endsOn: kind === 'division' ? '2027-05-31' : null
     },
     parents: [],
     children: [],
     competingTeams: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     games: [],
     staff: [],
     canManage: true,
@@ -80,7 +80,7 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
   client.managePage = async (asked, id) =>
     asManagePage({
       scope: { kind: asked, id, name: 'Bluebirds' },
-      tree: { leagues: [], seasons: [], teams: [] },
+      tree: { leagues: [], divisions: [], teams: [] },
       people: [],
       pending: [],
       invites: []
@@ -106,7 +106,7 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
   return { client, calls, controls }
 }
 
-/** Season settings' Time frame row, whatever it reads. */
+/** Division settings' Time frame row, whatever it reads. */
 const timeFrameRow = (): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
     node => node.getAttribute('aria-label')?.startsWith('Time frame: ') === true
@@ -114,9 +114,9 @@ const timeFrameRow = (): HTMLElement | undefined =>
 const timeFrame = (): string | null | undefined =>
   timeFrameRow()?.getAttribute('aria-label')
 
-describe('a season’s time frame', () => {
+describe('a division’s time frame', () => {
   afterEach(unmount)
-  const season = { kind: 'season' as const, id: 'canonical' }
+  const division = { kind: 'division' as const, id: 'canonical' }
   async function open(
     f: ReturnType<typeof fixture>,
     onChanged?: () => void
@@ -124,13 +124,13 @@ describe('a season’s time frame', () => {
     await mount(
       <GroupSettingsScreen
         client={f.client}
-        groupRef={{ kind: 'season', id: 'alias' }}
+        groupRef={{ kind: 'division', id: 'alias' }}
         onChanged={onChanged}
       />
     )
     await settle()
   }
-  async function chooseSeason(label: string): Promise<void> {
+  async function chooseDivision(label: string): Promise<void> {
     await act(async () => {
       document
         .querySelector<HTMLElement>(`[role="tab"][aria-label="${label}"]`)!
@@ -138,8 +138,8 @@ describe('a season’s time frame', () => {
     })
   }
 
-  it('saves a season and a custom range as their dates alone, and reads the season again', async () => {
-    const f = fixture('season')
+  it('saves a division and a custom range as their dates alone, and reads the division again', async () => {
+    const f = fixture('division')
     let changed = 0
     await open(f, () => {
       changed++
@@ -149,13 +149,13 @@ describe('a season’s time frame', () => {
       'Editing this reference time frame does not move scheduled games.'
     )
     await press('Time frame: Spring 2027')
-    await chooseSeason('Fall 2027')
-    // A season alone saves nothing.
+    await chooseDivision('Fall 2027')
+    // A division alone saves nothing.
     expect(f.calls).deep.equals([])
     await press('Use this range')
     await settle()
     expect(f.calls).deep.equals([
-      [season, { startsOn: '2027-09-01', endsOn: '2027-11-30' }]
+      [division, { startsOn: '2027-09-01', endsOn: '2027-11-30' }]
     ])
     expect(changed).equals(1)
     expect(timeFrame()).equals('Time frame: Fall 2027')
@@ -166,7 +166,7 @@ describe('a season’s time frame', () => {
     await press('Use this range')
     await settle()
     expect(f.calls[1]).deep.equals([
-      season,
+      division,
       { startsOn: '2027-09-07', endsOn: '2027-09-20' }
     ])
     expect(changed).equals(2)
@@ -176,7 +176,7 @@ describe('a season’s time frame', () => {
   })
 
   it('says Not set with no dates', async () => {
-    const f = fixture('season')
+    const f = fixture('division')
     const group = f.client.group.bind(f.client)
     f.client.group = async ref => {
       const detail = await group(ref)
@@ -190,12 +190,12 @@ describe('a season’s time frame', () => {
   })
 
   it('is locked while its save is out, and keeps the stored dates when it is refused', async () => {
-    const f = fixture('season')
+    const f = fixture('division')
     let refuse: () => void = () => undefined
     f.client.updateGroup = async () =>
       await new Promise((_resolve, reject) => {
         refuse = () => {
-          reject(new Error('The season could not be saved'))
+          reject(new Error('The division could not be saved'))
         }
       })
     let changed = 0
@@ -203,7 +203,7 @@ describe('a season’s time frame', () => {
       changed++
     })
     await press('Time frame: Spring 2027')
-    await chooseSeason('Fall 2027')
+    await chooseDivision('Fall 2027')
     await press('Use this range')
     expect(timeFrameRow()!.getAttribute('aria-disabled')).equals('true')
     await press('Time frame: Spring 2027')
@@ -215,13 +215,13 @@ describe('a season’s time frame', () => {
     // Said under the row it was chosen in, not at the foot of the screen.
     const alerts = document.querySelectorAll('[role="alert"]')
     expect(alerts).length(1)
-    expect(alerts[0].textContent).equals('The season could not be saved')
+    expect(alerts[0].textContent).equals('The division could not be saved')
     expect(
       timeFrameRow()!.compareDocumentPosition(alerts[0]) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
     expect(text()).includes(
-      'The season could not be savedEditing this reference time frame'
+      'The division could not be savedEditing this reference time frame'
     )
     // Inset as the card's content, not against its edge.
     expect(getComputedStyle(alerts[0].parentElement!).paddingLeft).equals(
@@ -290,13 +290,13 @@ describe("team management's player rows", () => {
     expect(find('Save name')).equals(undefined)
   })
 
-  it('offers no player rows on a season, on an external team, or to a viewer', async () => {
-    const season = fixture('season')
-    season.controls.roster = true
+  it('offers no player rows on a division, on an external team, or to a viewer', async () => {
+    const division = fixture('division')
+    division.controls.roster = true
     await mount(
       <GroupSettingsScreen
-        client={season.client}
-        groupRef={{ kind: 'season', id: 'canonical' }}
+        client={division.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
         onAddPlayer={() => undefined}
         onCreatePlayer={() => undefined}
       />
@@ -505,7 +505,7 @@ describe('group settings identity and individual saves', () => {
     expect(text()).not.includes('Name saved')
   })
   it('keeps participation above parents and ends only the chosen participation, with retry', async () => {
-    for (const kind of ['team', 'season'] as const) {
+    for (const kind of ['team', 'division'] as const) {
       const f = fixture(kind)
       const own = await f.client.group({ kind, id: 'canonical' })
       const parent = asPublicGroup({
@@ -516,7 +516,7 @@ describe('group settings identity and individual saves', () => {
         imageUrl: null
       })
       const counterpart = asPublicGroup({
-        kind: kind === 'team' ? 'season' : 'team',
+        kind: kind === 'team' ? 'division' : 'team',
         id: 'participant',
         name: 'Spring Bluebirds',
         locality: null,
@@ -527,12 +527,12 @@ describe('group settings identity and individual saves', () => {
       f.client.group = async () => ({
         ...own,
         parents: [parent],
-        participatingSeasons: kind === 'team' && !ended ? [counterpart] : [],
-        competingTeams: kind === 'season' && !ended ? [counterpart] : []
+        participatingDivisions: kind === 'team' && !ended ? [counterpart] : [],
+        competingTeams: kind === 'division' && !ended ? [counterpart] : []
       })
       const calls: unknown[] = []
-      f.client.endParticipation = async (season, team) => {
-        calls.push([season, team])
+      f.client.endParticipation = async (division, team) => {
+        calls.push([division, team])
         if (fail) throw new Error('Participation unavailable')
         ended = true
       }
@@ -545,10 +545,10 @@ describe('group settings identity and individual saves', () => {
       )
       const label =
         kind === 'team'
-          ? 'Leave season Spring Bluebirds'
+          ? 'Leave division Spring Bluebirds'
           : 'End participation for Spring Bluebirds'
       if (kind === 'team')
-        expect(text().indexOf('SEASON PARTICIPATION')).lessThan(
+        expect(text().indexOf('DIVISION PARTICIPATION')).lessThan(
           text().indexOf('PARENT ORGANIZATIONS')
         )
       await press(label)
@@ -571,7 +571,7 @@ describe('group settings identity and individual saves', () => {
       await unmount()
     }
   })
-  for (const kind of ['team', 'season', 'league'] as const)
+  for (const kind of ['team', 'division', 'league'] as const)
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)
       const opened: GroupRef[] = []
@@ -605,9 +605,9 @@ describe('group settings identity and individual saves', () => {
       ])
       expect(changed).equals(1)
       expect(text()).includes('Name saved').and.includes('Wrens')
-      if (kind === 'season') {
+      if (kind === 'division') {
         expect(text()).not.includes('Toronto')
-        // The row reads the season, and nothing is open until it is tapped.
+        // The row reads the division, and nothing is open until it is tapped.
         expect(text()).not.includes('Use this range')
         await press('Time frame: Spring 2027')
         expect(text()).includes('Use this range')
@@ -715,23 +715,26 @@ describe('group settings identity and individual saves', () => {
 describe('the Playing Time Rules row on settings', () => {
   afterEach(unmount)
   const set = DEFAULT_PLAYING_TIME_RULES
-  const season = { season: { id: 'sea1', name: 'Demo Regular' }, rules: set }
+  const division = {
+    division: { id: 'sea1', name: 'Demo Regular' },
+    rules: set
+  }
 
-  it('opens a team’s and a season’s rules from a chevron row that says whose apply', async () => {
+  it('opens a team’s and a division’s rules from a chevron row that says whose apply', async () => {
     for (const [kind, own, inherited, line] of [
       ['team', null, null, 'Off'],
-      ['team', null, season, 'Season rules'],
-      ['team', set, season, 'Overridden for this team'],
+      ['team', null, division, 'Division rules'],
+      ['team', set, division, 'Overridden for this team'],
       ['team', set, null, 'Team rules'],
-      ['season', null, null, 'Off'],
-      ['season', set, null, 'Season rules']
+      ['division', null, null, 'Off'],
+      ['division', set, null, 'Division rules']
     ] as const) {
       const f = fixture(kind)
       const read = f.client.group.bind(f.client)
       f.client.group = async ref => ({
         ...(await read(ref)),
         playingTimeRules: own,
-        seasonPlayingTimeRules: inherited
+        divisionPlayingTimeRules: inherited
       })
       const opened: unknown[] = []
       await mount(
@@ -768,7 +771,7 @@ describe('the Playing Time Rules row on settings', () => {
     expect(text()).includes('Player Name Privacy')
     expect(text()).not.includes('Playing Time Rules')
     await unmount()
-    for (const kind of ['team', 'season'] as const) {
+    for (const kind of ['team', 'division'] as const) {
       const viewer = fixture(kind)
       viewer.controls.allowed = false
       await mount(
@@ -818,7 +821,7 @@ describe('a league’s SafeSport switch', () => {
           name: 'Bluebirds',
           ...(lao == null ? {} : { safesportLao: lao })
         },
-        tree: { leagues: [], seasons: [], teams: [] },
+        tree: { leagues: [], divisions: [], teams: [] },
         people: [],
         pending: [],
         invites: []
@@ -955,8 +958,8 @@ describe('U13 a league’s Sponsor features row', () => {
       expect(opened).deep.equals(['sponsors'])
     })
 
-  it('is absent on a team, on a season, and for a league viewer who cannot manage it', async () => {
-    for (const kind of ['team', 'season'] as const) {
+  it('is absent on a team, on a division, and for a league viewer who cannot manage it', async () => {
+    for (const kind of ['team', 'division'] as const) {
       const f = fixture(kind)
       await mount(
         <GroupSettingsScreen

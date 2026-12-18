@@ -414,7 +414,7 @@ export default defineHarness({
         expect: [
           { text: holding('Head coach') },
           { text: 'Unverified' },
-          { text: exactly('Season · Member') },
+          { text: exactly('Division · Member') },
           { text: exactly('League · Following') }
         ],
         golden: await worldGolden(web, world)

@@ -1,5 +1,5 @@
-// The coverage gate for the Season Auto-Scheduler: venues and fields, games
-// on fields, season scheduling settings and the scheduler. Every changed
+// The coverage gate for the Division Auto-Scheduler: venues and fields, games
+// on fields, division scheduling settings and the scheduler. Every changed
 // runtime line of `src/**/*.ts(x)` since TS_COVERAGE_BASE is measured, each
 // file and the total, and every file the branch adds on its own.
 //
@@ -79,7 +79,7 @@ const tsSuites = [
   'src/server/routes/practicePreviewRoutes.unit.test.ts',
   'src/server/middleware/apiRateLimits.test.ts',
   'src/server/routes/eventInfoWarnings.unit.test.ts',
-  'src/server/events/teamEventSeasons.unit.test.ts',
+  'src/server/events/teamEventDivisions.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
   // Practice Scheduling 2: the week of schedule blocks' geometry.
@@ -134,12 +134,12 @@ const tsSuites = [
   'src/server/events/eventInfo.integration.test.ts',
   'src/server/routes/schedule.integration.test.ts',
   'src/app/screens/gameDraft.fields.test.ts',
-  // M5: exhibition teams, season settings and the setup.
+  // M5: exhibition teams, division settings and the setup.
   'src/migrate/migrations/079seasonScheduling.integration.test.ts',
   'src/common/schedulingChecks.test.ts',
   'src/server/routes/schedulingSetup.integration.test.ts',
-  'src/server/routes/seasonReaders.integration.test.ts',
-  'src/server/admin/mergeTeamsSeasonFlags.integration.test.ts',
+  'src/server/routes/divisionReaders.integration.test.ts',
+  'src/server/admin/mergeTeamsDivisionFlags.integration.test.ts',
   'src/common/api.scheduling.test.ts',
   // M6: the scheduler.
   'src/migrate/migrations/080schedulePreviews.integration.test.ts',
@@ -161,9 +161,9 @@ const tsSuites = [
   'src/common/observability/errors.test.ts',
   'src/server/routes/deviceScheduling.integration.test.ts',
   'src/server/routes/devicePreviews.integration.test.ts',
-  // Fixes M2: a season is dates, scheduled in each field’s local time.
+  // Fixes M2: a division is dates, scheduled in each field’s local time.
   'src/common/eventTime.test.ts',
-  'src/common/seasonScheduling.test.ts',
+  'src/common/divisionScheduling.test.ts',
   'src/server/groups/authority.integration.test.ts',
   'src/server/groups/parentTerms.integration.test.ts',
   // Fixes M5: T-ball as a size of its own, and the add icon in the phone font.
@@ -203,10 +203,10 @@ const tsSuites = [
   'src/server/umpires/assignments.unit.test.ts',
   'src/server/umpires/revalidation.integration.test.ts',
   // Practice Scheduling 3: the dark button's colours, and the address a
-  // season's date range once had.
+  // division's date range once had.
   'src/app/theme/tokens.test.ts',
   'src/app/navigation/routes.test.ts',
-  // Practice Scheduling 4: who owns a venue, and a season's practice saves
+  // Practice Scheduling 4: who owns a venue, and a division's practice saves
   // waited for before their count is read back.
   'src/server/venues/ownership.unit.test.ts',
   'src/app/screens/practiceSettingsWrites.test.ts',
@@ -257,12 +257,12 @@ const appSuites = [
   'src/app/screens/GameFormScreen.create.test.tsx',
   'src/app/screens/GameFormScreen.edit.test.tsx',
   'src/app/components/EventVenueFields.test.tsx',
-  // M5: the setup, its grid and a season's detail.
+  // M5: the setup, its grid and a division's detail.
   'src/app/screens/AutoSchedulerScreen.test.tsx',
-  'src/app/screens/SeasonScheduleGrid.test.tsx',
-  'src/app/screens/ScheduleSeasonScreen.test.tsx',
+  'src/app/screens/DivisionScheduleGrid.test.tsx',
+  'src/app/screens/ScheduleDivisionScreen.test.tsx',
   'src/app/screens/PracticePreviewScreen.test.tsx',
-  'src/app/screens/SeasonPracticesScreen.test.tsx',
+  'src/app/screens/DivisionPracticesScreen.test.tsx',
   'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
   'src/app/screens/SchedulePreviewScreen.test.tsx',
@@ -334,7 +334,7 @@ if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {
     'src/common/eventInfo.test.ts',
     'src/common/autoScheduler/*.test.ts',
     'src/common/api.scheduling.test.ts',
-    'src/common/seasonScheduling.test.ts',
+    'src/common/divisionScheduling.test.ts',
     'src/common/api.test.ts'
   ]
   const integrationSuites = [

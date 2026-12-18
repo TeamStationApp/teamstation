@@ -57,7 +57,7 @@ describe('the full-screen player in the shell (U12)', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
     api.follows = async () => []
     api.ownGroups = async () => []
     api.teamGamesPage = async (_id, query) => pageOfGames([], query)
@@ -184,11 +184,11 @@ describe('the full-screen player in the shell (U12)', () => {
         })
         api.playerStats = async () => ({
           userId: player,
-          filter: { seasonId: null, teamId: null, year: null },
+          filter: { divisionId: null, teamId: null, year: null },
           games: 1,
           batting: null,
           pitching: null,
-          options: { seasons: [], teams: [], years: [] }
+          options: { divisions: [], teams: [], years: [] }
         })
         showRoute({ name: 'player', userId: player }, true)
         await mount(<App />)

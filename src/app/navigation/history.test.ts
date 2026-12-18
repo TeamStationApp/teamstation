@@ -119,27 +119,29 @@ describe('clearing a tab drops only a straight-line suffix', function () {
     expect(history.current()).deep.equals({ name: 'team', teamId: 'id' })
   })
 
-  it('drops a season and an encoded group back to Discover', function () {
+  it('drops a division and an encoded group back to Discover', function () {
     const frames = [
       { name: 'group', kind: 'league', id: 'a/b' },
-      { name: 'season', season: { id: 'sea_1' } }
+      { name: 'division', division: { id: 'sea_1' } }
     ]
     expect(
       frameMatchesPath(
-        { name: 'season', season: { id: 'sea_1' } },
-        '/seasons/sea_1?tab=standings'
+        { name: 'division', division: { id: 'sea_1' } },
+        '/divisions/sea_1?tab=standings'
       )
     ).equals(true)
     expect(
       frameMatchesPath(
         { name: 'group', kind: 'league', id: 'a/b' },
-        '/groups/league/a%2Fb?tab=seasons'
+        '/groups/league/a%2Fb?tab=divisions'
       )
     ).equals(true)
     expect(frameMatchesPath({ name: 'team' }, '/teams/id')).equals(false)
     expect(frameMatchesPath({ name: 'game' }, '/games/id')).equals(false)
     expect(frameMatchesPath({ name: 'player' }, '/players/id')).equals(false)
-    expect(frameMatchesPath({ name: 'season' }, '/seasons/sea_1')).equals(false)
+    expect(frameMatchesPath({ name: 'division' }, '/divisions/sea_1')).equals(
+      false
+    )
     expect(
       frameMatchesPath(
         { name: 'group', kind: 'league' },
@@ -155,7 +157,7 @@ describe('clearing a tab drops only a straight-line suffix', function () {
     history.show({ name: 'team', teamId: 'id' })
     history.show({ name: 'discover' })
     history.show({ name: 'group', kind: 'league', id: 'a/b' })
-    history.show({ name: 'season', seasonId: 'sea_1', tab: 'standings' })
+    history.show({ name: 'division', divisionId: 'sea_1', tab: 'standings' })
     expect(history.dropSuffix(frames, '/discover')).equals(2)
     expect(history.current()).deep.equals({ name: 'discover' })
     expect(history.back()).equals(true)

@@ -14,9 +14,9 @@ import {
 } from './accounts'
 
 /**
- * The leagues, seasons and teams the event and game form tests open, as
- * the old in-process group fixture made them: two leagues, three seasons
- * and two teams under them, a standalone season and team, and the people
+ * The leagues, divisions and teams the event and game form tests open, as
+ * the old in-process group fixture made them: two leagues, three divisions
+ * and two teams under them, a standalone division and team, and the people
  * who run and play on them. Every world here starts from it:
  *
  * - `event-groups`: the groups alone;
@@ -117,10 +117,10 @@ async function makeGroups(
     accounts[role] = await person(context, world, role, who)
   let key = 0
   const create = async (
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
     role: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     const userId = accounts[role].userId
     const made = await createGroup(
@@ -159,39 +159,39 @@ async function makeGroups(
   const names = {
     leagueAName: `Demo League A ${tag}`,
     leagueBName: `Demo League B ${tag}`,
-    seasonAName: 'Demo Regular',
+    divisionAName: 'Demo Regular',
     playoffsName: 'Demo Playoffs',
-    seasonBName: 'Demo Tournament',
+    divisionBName: 'Demo Tournament',
     teamAName: `Demo Hawks ${tag}`,
     teamBName: `Demo Eagles ${tag}`,
-    standaloneSeasonName: 'Demo Standalone',
+    standaloneDivisionName: 'Demo Standalone',
     standaloneTeamName: `Demo Visitors ${tag}`
   }
   const leagueA = await create('league', names.leagueAName, 'owner')
   const leagueB = await create('league', names.leagueBName, 'rival')
-  const seasonA = await create('season', names.seasonAName, 'owner', {
+  const divisionA = await create('division', names.divisionAName, 'owner', {
     kind: 'league',
     id: leagueA
   })
-  const playoffs = await create('season', names.playoffsName, 'owner', {
+  const playoffs = await create('division', names.playoffsName, 'owner', {
     kind: 'league',
     id: leagueA
   })
-  const seasonB = await create('season', names.seasonBName, 'rival', {
+  const divisionB = await create('division', names.divisionBName, 'rival', {
     kind: 'league',
     id: leagueB
   })
   const teamA = await create('team', names.teamAName, 'owner', {
-    kind: 'season',
-    id: seasonA
+    kind: 'division',
+    id: divisionA
   })
   const teamB = await create('team', names.teamBName, 'rival', {
-    kind: 'season',
-    id: seasonB
+    kind: 'division',
+    id: divisionB
   })
-  const standaloneSeason = await create(
-    'season',
-    names.standaloneSeasonName,
+  const standaloneDivision = await create(
+    'division',
+    names.standaloneDivisionName,
     'trout'
   )
   const standaloneTeam = await create('team', names.standaloneTeamName, 'trout')
@@ -220,12 +220,12 @@ async function makeGroups(
       city: locality.city,
       leagueA,
       leagueB,
-      seasonA,
+      divisionA,
       playoffs,
-      seasonB,
+      divisionB,
       teamA,
       teamB,
-      standaloneSeason,
+      standaloneDivision,
       standaloneTeam,
       accountTeam,
       ...names
@@ -286,7 +286,7 @@ async function eventGame(db: Db, groups: Groups): Promise<string> {
       id,
       home_team_id: groups.ids.teamA,
       away_team_id: groups.ids.teamB,
-      season_id: null,
+      division_id: null,
       start_at: new Date(EVENT_GAME.startAt),
       end_at: new Date(EVENT_GAME.endAt),
       venue: EVENT_GAME.venue,
@@ -332,7 +332,7 @@ export async function runEventInfo(
 /**
  * The Info tab's people: coaches, players with positions, a guardian of a
  * Hawks child who is on neither team, a child of the owner's outside the
- * Hawks, a season member, a league member, and their replies.
+ * Hawks, a division member, a league member, and their replies.
  */
 export async function runEventInfoPeople(
   context: WorldContext
@@ -378,11 +378,11 @@ export async function runEventInfoPeople(
   await guardian(db, id('alvarez'), id('trout'))
   await guardian(db, id('owner'), id('rodriguez'))
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: id('griffey'),
-      season_id: groups.ids.seasonA
+      division_id: groups.ids.divisionA
     })
     .execute()
   await db
@@ -472,9 +472,9 @@ function monthsBefore(now: Date, months: number): Date {
 }
 
 /**
- * What Create Game suggests and lists: a same-season team with a coach, an
+ * What Create Game suggests and lists: a same-division team with a coach, an
  * opponent from five months ago and one from seven, a same-region team, a
- * game in no season to edit and a season's game, the owner keeping the
+ * game in no division to edit and a division's game, the owner keeping the
  * Eagles too, and a practice and an Other event on the Hawks schedule.
  */
 export async function runGameForm(
@@ -495,7 +495,7 @@ export async function runGameForm(
     name: string,
     role: string,
     locality: Locality,
-    parent?: { kind: 'season'; id: string }
+    parent?: { kind: 'division'; id: string }
   ): Promise<string> =>
     (
       await createGroup(
@@ -512,18 +512,18 @@ export async function runGameForm(
       )
     ).id
   const names = {
-    sameSeasonName: `Demo Owls ${groups.tag}`,
+    sameDivisionName: `Demo Owls ${groups.tag}`,
     recentOpponentName: `Demo Falcons ${groups.tag}`,
     staleOpponentName: `Demo Ravens ${groups.tag}`,
     sameRegionName: `Demo Herons ${groups.tag}`
   }
-  const sameSeason = await team(
-    names.sameSeasonName,
+  const sameDivision = await team(
+    names.sameDivisionName,
     'owner',
     groups.locality,
     {
-      kind: 'season',
-      id: groups.ids.seasonA
+      kind: 'division',
+      id: groups.ids.divisionA
     }
   )
   await db
@@ -531,7 +531,7 @@ export async function runGameForm(
     .values({
       id: makeId('scopeRole'),
       scope_type: 'team',
-      scope_id: sameSeason,
+      scope_id: sameDivision,
       user_id: groups.accounts.ichiro.userId,
       role: 'coach',
       granted_by: groups.accounts.owner.userId,
@@ -553,7 +553,7 @@ export async function runGameForm(
         id: makeId('game'),
         home_team_id: groups.ids.teamA,
         away_team_id: opponent,
-        season_id: null,
+        division_id: null,
         start_at: startAt,
         end_at: new Date(startAt.getTime() + 2 * 3600_000),
         venue: 'Demo Field',
@@ -570,21 +570,21 @@ export async function runGameForm(
       id: settingsGame,
       home_team_id: groups.ids.teamA,
       away_team_id: groups.ids.teamB,
-      season_id: null,
+      division_id: null,
       start_at: new Date('2026-11-14T19:00:00Z'),
       end_at: new Date('2026-11-14T21:00:00Z'),
       venue: 'Riverside Park',
       exhibition: true
     })
     .execute()
-  const seasonGame = makeId('game')
+  const divisionGame = makeId('game')
   await db
     .insertInto('games')
     .values({
-      id: seasonGame,
-      home_team_id: sameSeason,
+      id: divisionGame,
+      home_team_id: sameDivision,
       away_team_id: groups.ids.teamB,
-      season_id: groups.ids.seasonA,
+      division_id: groups.ids.divisionA,
       start_at: new Date('2026-11-21T19:00:00Z'),
       end_at: new Date('2026-11-21T21:00:00Z'),
       venue: 'Riverside Park',
@@ -619,12 +619,12 @@ export async function runGameForm(
       })
       .execute()
   return manifestOf(world, context, groups, {
-    sameSeason,
+    sameDivision,
     recentOpponent,
     staleOpponent,
     sameRegion,
     settingsGame,
-    seasonGame,
+    divisionGame,
     farCity: far.city,
     ...names
   })

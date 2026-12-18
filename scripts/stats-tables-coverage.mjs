@@ -73,8 +73,8 @@ const appSuites = [
   'src/app/components/FrozenNameTable.test.tsx',
   'src/app/screens/TeamScreen.test.tsx',
   'src/app/screens/expandedStats.test.tsx',
-  'src/app/screens/SeasonStandings.test.tsx',
-  'src/app/screens/SeasonScreen.test.tsx',
+  'src/app/screens/DivisionStandings.test.tsx',
+  'src/app/screens/DivisionScreen.test.tsx',
   'src/app/components/WideTable.test.tsx',
   // The box score and the coach's (M3, M4).
   'src/app/screens/BoxScore.test.tsx',

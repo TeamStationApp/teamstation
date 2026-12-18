@@ -13,12 +13,12 @@ import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
+import { divisionGameConsent } from '../schedule/divisionGameConsent'
 import {
   canWithdrawGameRequest,
   noteProposalScheduleScopes
 } from '../schedule/gameApprovals'
-import { seasonGameConsent } from '../schedule/seasonGameConsent'
-import { seasonRows } from '../scheduler/setup'
+import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { cancelAsRescheduled, type Tallies, tally } from './cancel'
@@ -34,30 +34,30 @@ async function selectedGames(
   actor: Actor,
   now: Date
 ): Promise<{
-  games: Array<{ id: string; season_id: string | null }>
+  games: Array<{ id: string; division_id: string | null }>
   upcoming: string[]
   requests: Array<
     Pick<
       Selectable<Database['group_requests']>,
       'id' | 'held' | 'kind' | 'terms'
-    > & { proposal_season_id: string | null }
+    > & { proposal_division_id: string | null }
   >
 }> {
   const games = await trx
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
     .select([
       'games.id',
-      'games.season_id',
+      'games.division_id',
       'games.start_at',
       'games.status',
       'games.home_team_id',
       'games.away_team_id'
     ])
-    .where('games.season_id', 'in', choice.seasonIds)
+    .where('games.division_id', 'in', choice.divisionIds)
     .where('games.status', '!=', 'cancelled')
     .where(
-      sql<boolean>`(games.start_at at time zone coalesce(games.timezone,seasons.timezone,'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
+      sql<boolean>`(games.start_at at time zone coalesce(games.timezone,divisions.timezone,'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
     )
     .orderBy('games.id')
     .forNoKeyUpdate('games')
@@ -67,12 +67,12 @@ async function selectedGames(
     for (const game of games) {
       if (game.status !== 'scheduled' || game.start_at <= now) continue
       const sides = {
-        seasonId: game.season_id,
+        divisionId: game.division_id,
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id
       }
       if (
-        (await seasonGameConsent(trx, actor, sides)) ||
+        (await divisionGameConsent(trx, actor, sides)) ||
         (await canScheduleFor(trx, actor, {
           kind: 'team',
           id: sides.homeTeamId
@@ -97,7 +97,9 @@ async function selectedGames(
       'held',
       'kind',
       'terms',
-      sql<string | null>`terms->'game'->>'seasonId'`.as('proposal_season_id')
+      sql<string | null>`terms->'game'->>'divisionId'`.as(
+        'proposal_division_id'
+      )
     ])
     .where('kind', 'in', ['game', 'gameChange'])
     .where('status', '=', 'pending')
@@ -108,8 +110,12 @@ async function selectedGames(
       eb.or([
         eb.and([
           eb('kind', '=', 'game'),
-          eb(sql<string>`terms->'game'->>'seasonId'`, 'in', choice.seasonIds),
-          sql<boolean>`((terms->'game'->>'startAt')::timestamptz at time zone coalesce(terms->'game'->>'timezone',(select timezone from seasons where id=terms->'game'->>'seasonId'),'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
+          eb(
+            sql<string>`terms->'game'->>'divisionId'`,
+            'in',
+            choice.divisionIds
+          ),
+          sql<boolean>`((terms->'game'->>'startAt')::timestamptz at time zone coalesce(terms->'game'->>'timezone',(select timezone from divisions where id=terms->'game'->>'divisionId'),'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
         ]),
         ...(upcoming.length === 0 ? [] : [eb('game_id', '=', anyOf(upcoming))])
       ])
@@ -140,27 +146,27 @@ async function selectedPractices(
   practices: Array<
     Pick<
       Selectable<Database['team_events']>,
-      'id' | 'team_id' | 'field_id' | 'season_id'
+      'id' | 'team_id' | 'field_id' | 'division_id'
     >
   >
   manageable: Set<string>
 }> {
   const inRange = await trx
     .selectFrom('team_events')
-    .select(['id', 'team_id', 'field_id', 'season_id'])
+    .select(['id', 'team_id', 'field_id', 'division_id'])
     .where('event_type', '=', 'practice')
     .where(eb =>
       eb.or([
-        eb('season_id', 'in', choice.seasonIds),
+        eb('division_id', 'in', choice.divisionIds),
         eb.and([
-          eb('season_id', 'is', null),
+          eb('division_id', 'is', null),
           eb(
             'team_id',
             'in',
             trx
-              .selectFrom('season_teams')
+              .selectFrom('division_teams')
               .select('team_id')
-              .where('season_id', 'in', choice.seasonIds)
+              .where('division_id', 'in', choice.divisionIds)
               .where('active', '=', true)
           )
         ])
@@ -173,7 +179,7 @@ async function selectedPractices(
     .forNoKeyUpdate()
     .execute()
   const manualTeams = new Set(
-    inRange.filter(p => p.season_id == null).map(p => p.team_id)
+    inRange.filter(p => p.division_id == null).map(p => p.team_id)
   )
   const manageable = await withRolesRead(trx, async () => {
     const allowed = new Set<string>()
@@ -183,12 +189,12 @@ async function selectedPractices(
     return allowed
   })
   const practices = inRange.filter(
-    p => p.season_id != null || manageable.has(p.team_id)
+    p => p.division_id != null || manageable.has(p.team_id)
   )
   return { practices, manageable }
 }
 
-/** Count or clear the chosen seasons using the calendar day at the event. */
+/** Count or clear the chosen divisions using the calendar day at the event. */
 export async function clearSchedule(
   db: Db,
   actor: Actor,
@@ -199,12 +205,12 @@ export async function clearSchedule(
 ): Promise<ClearReview> {
   return await atomic(db, async trx => {
     await lockScheduleForWrite(trx, actor, leagueId)
-    const seasons = await seasonRows(trx, choice.seasonIds)
+    const divisions = await divisionRows(trx, choice.divisionIds)
     if (
-      seasons.length !== choice.seasonIds.length ||
-      seasons.some(s => s.league_id !== leagueId)
+      divisions.length !== choice.divisionIds.length ||
+      divisions.some(s => s.league_id !== leagueId)
     )
-      throw badRequest('Choose seasons of this league')
+      throw badRequest('Choose divisions of this league')
 
     const now = clock.now()
     const { games, upcoming, requests } = choice.games
@@ -222,7 +228,7 @@ export async function clearSchedule(
         JSON.stringify([
           leagueId,
           actor.userId,
-          [...choice.seasonIds].sort(),
+          [...choice.divisionIds].sort(),
           choice.from,
           choice.until,
           choice.games,
@@ -245,7 +251,7 @@ export async function clearSchedule(
       throw conflict(
         'The schedule changed. Review the clearing again before confirming.'
       )
-    const changedSeasons = new Set<string>()
+    const changedDivisions = new Set<string>()
     const affectedFields = new Set<string>()
     const affectedGames = new Set<string>()
     if (choice.games) {
@@ -260,8 +266,8 @@ export async function clearSchedule(
       )
       const removedIds = new Set(removed)
       for (const game of games)
-        if (game.season_id != null && removedIds.has(game.id))
-          changedSeasons.add(game.season_id)
+        if (game.division_id != null && removedIds.has(game.id))
+          changedDivisions.add(game.division_id)
       for (const request of requests) {
         if (request.kind === 'game') {
           const terms = request.terms as GameRequestTerms
@@ -269,10 +275,10 @@ export async function clearSchedule(
             noteProposalScheduleScopes(trx, terms)
             if (
               terms.game.status !== 'cancelled' &&
-              terms.game.seasonId != null
+              terms.game.divisionId != null
             )
               for (const id of [terms.game.homeTeamId, terms.game.awayTeamId])
-                tally(tallies, id, terms.game.seasonId)
+                tally(tallies, id, terms.game.divisionId)
           }
           if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
           if (terms.previous?.fieldId != null)
@@ -280,15 +286,15 @@ export async function clearSchedule(
           if (terms.gameId != null) affectedGames.add(terms.gameId)
         }
         if (
-          request.proposal_season_id != null &&
-          choice.seasonIds.includes(request.proposal_season_id)
+          request.proposal_division_id != null &&
+          choice.divisionIds.includes(request.proposal_division_id)
         )
-          changedSeasons.add(request.proposal_season_id)
+          changedDivisions.add(request.proposal_division_id)
       }
       // A visitor whose last game or proposal was cleared still needs its next summary.
       const recipients = [...tallies].flatMap(([teamId, tally]) =>
-        [...tally.seasonIds].map(seasonId => ({
-          season_id: seasonId,
+        [...tally.divisionIds].map(divisionId => ({
+          division_id: divisionId,
           team_id: teamId
         }))
       )
@@ -296,7 +302,7 @@ export async function clearSchedule(
         await trx
           .insertInto('pending_schedule_summary_teams')
           .values(run)
-          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
           .execute()
       counts.games.cleared = removed.length
       if (removed.length > 0)
@@ -343,16 +349,16 @@ export async function clearSchedule(
         .deleteFrom('team_events')
         .where('id', '=', anyOf(practiceIds))
         .execute()
-      // A team that left the season still needs its next summary once its last practice goes.
+      // A team that left the division still needs its next summary once its last practice goes.
       const recipients = new Map<
         string,
-        { season_id: string; team_id: string }
+        { division_id: string; team_id: string }
       >()
-      for (const { season_id: seasonId, team_id: teamId } of practices)
-        if (seasonId != null) {
-          changedSeasons.add(seasonId)
-          recipients.set(seasonId + ' ' + teamId, {
-            season_id: seasonId,
+      for (const { division_id: divisionId, team_id: teamId } of practices)
+        if (divisionId != null) {
+          changedDivisions.add(divisionId)
+          recipients.set(divisionId + ' ' + teamId, {
+            division_id: divisionId,
             team_id: teamId
           })
         }
@@ -360,19 +366,19 @@ export async function clearSchedule(
         await trx
           .insertInto('pending_schedule_summary_teams')
           .values(run)
-          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
           .execute()
       if (manageable.size > 0) {
         const memberships = await trx
-          .selectFrom('season_teams')
-          .select('season_id')
+          .selectFrom('division_teams')
+          .select('division_id')
           .distinct()
           .where('team_id', '=', anyOf([...manageable]))
           .where('active', '=', true)
-          .where('season_id', 'in', choice.seasonIds)
+          .where('division_id', 'in', choice.divisionIds)
           .execute()
         for (const membership of memberships)
-          changedSeasons.add(membership.season_id)
+          changedDivisions.add(membership.division_id)
       }
       for (const practice of practices)
         if (practice.field_id != null) affectedFields.add(practice.field_id)
@@ -387,7 +393,7 @@ export async function clearSchedule(
         [...affectedGames],
         'ignore'
       )
-    await markSchedulesChanged(trx, changedSeasons, now)
+    await markSchedulesChanged(trx, changedDivisions, now)
     return counts
   })
 }

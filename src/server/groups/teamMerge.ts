@@ -49,24 +49,26 @@ export async function mergeParents(
       'Resolve conflicting management parents before merging these teams'
     )
   const edges = await db
-    .selectFrom('season_team_parents')
-    .select(['season_id', 'team_id'])
+    .selectFrom('division_team_parents')
+    .select(['division_id', 'team_id'])
     .where('team_id', 'in', [fromId, intoId])
     .execute()
-  const seasons = [...new Set(edges.map(row => row.season_id))]
-  if (seasons.length > 1 && into.league_id == null)
-    throw conflict('Multiple parent seasons require one common non-null league')
+  const divisions = [...new Set(edges.map(row => row.division_id))]
+  if (divisions.length > 1 && into.league_id == null)
+    throw conflict(
+      'Multiple parent divisions require one common non-null league'
+    )
   if (!apply) return
   await db
-    .deleteFrom('season_team_parents')
+    .deleteFrom('division_team_parents')
     .where('team_id', '=', fromId)
     .execute()
   if (from.kind === 'full') {
-    if (seasons.length > 0)
+    if (divisions.length > 0)
       await db
-        .insertInto('season_team_parents')
-        .values(seasons.map(id => ({ season_id: id, team_id: intoId })))
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .insertInto('division_team_parents')
+        .values(divisions.map(id => ({ division_id: id, team_id: intoId })))
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
     const roles = await db
       .selectFrom('scope_roles')

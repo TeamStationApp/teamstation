@@ -46,7 +46,7 @@ const PICTURE_COLUMNS: ReadonlyArray<{
 }> = [
   { table: 'users', column: 'avatar_path', kind: 'user' },
   { table: 'leagues', column: 'logo_path', kind: 'league' },
-  { table: 'seasons', column: 'logo_path', kind: 'league' },
+  { table: 'divisions', column: 'logo_path', kind: 'league' },
   { table: 'teams', column: 'logo_path', kind: 'team' },
   { table: 'venues', column: 'photo_path', kind: 'venue' },
   { table: 'venue_fields', column: 'photo_path', kind: 'field' }

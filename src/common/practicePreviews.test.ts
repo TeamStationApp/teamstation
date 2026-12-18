@@ -8,13 +8,13 @@ const preview = {
   leagueId: 'league',
   status: 'open',
   teamNames: { a: 'Hawks' },
-  seasonNames: { s: 'Spring' },
+  divisionNames: { s: 'Spring' },
   fieldNames: { f: 'Demo Park/North' },
   timezones: { s: 'UTC' },
   practices: [
     {
       key: 'one',
-      seasonId: 's',
+      divisionId: 's',
       teamId: 'a',
       fieldId: 'f',
       startAt: '2027-03-01T16:00:00.000Z',

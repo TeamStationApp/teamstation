@@ -39,8 +39,8 @@ describe('parent-safe team identity merging', function () {
           id: stub,
           name: 'Demo Duplicate Opponent',
           kind: 'external',
-          custodian_type: 'season',
-          custodian_id: f.seasonB
+          custodian_type: 'division',
+          custodian_id: f.divisionB
         })
         .execute()
       const startAt = '2029-07-01T19:00:00.000Z'
@@ -48,11 +48,11 @@ describe('parent-safe team identity merging', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: {
             homeTeamId: f.teamB,
             awayTeamId: stub,
-            seasonId: f.seasonB,
+            divisionId: f.divisionB,
             startAt,
             venue: null,
             outsideTournament: null,
@@ -78,7 +78,7 @@ describe('parent-safe team identity merging', function () {
             id: 'richCanonical',
             home_team_id: f.teamB,
             away_team_id: f.teamA,
-            season_id: f.seasonB,
+            division_id: f.divisionB,
             start_at: new Date(startAt),
             status: 'final',
             home_score: 3,
@@ -132,8 +132,8 @@ describe('parent-safe team identity merging', function () {
         id: 'mergeExternal',
         name: 'Demo External',
         kind: 'external',
-        custodian_type: 'season',
-        custodian_id: f.seasonB
+        custodian_type: 'division',
+        custodian_id: f.divisionB
       })
       .execute()
     await rejects(mergeParents(f.h.db, f.teamA, 'mergeExternal'), 'conflict')
@@ -158,6 +158,48 @@ describe('parent-safe team identity merging', function () {
       ).merged_into
     ).equals(null)
   })
+  it('refuses to join two teams parented by different divisions of no league', async () => {
+    await f.h.db
+      .insertInto('divisions')
+      .values({
+        id: 'mergeOtherStandalone',
+        name: 'Demo Other Standalone',
+        year: 2027,
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        league_id: null
+      })
+      .execute()
+    await f.h.db
+      .insertInto('teams')
+      .values([
+        { id: 'mergeUnleaguedA', name: 'Demo Unleagued A', kind: 'full' },
+        { id: 'mergeUnleaguedB', name: 'Demo Unleagued B', kind: 'full' }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('division_team_parents')
+      .values([
+        { division_id: f.standaloneDivision, team_id: 'mergeUnleaguedA' },
+        { division_id: 'mergeOtherStandalone', team_id: 'mergeUnleaguedB' }
+      ])
+      .execute()
+    await rejects(
+      mergeParents(f.h.db, 'mergeUnleaguedA', 'mergeUnleaguedB', true),
+      'conflict'
+    )
+    expect(
+      await f.h.db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', ['mergeUnleaguedA', 'mergeUnleaguedB'])
+        .orderBy('team_id')
+        .execute()
+    ).deep.equals([
+      { division_id: f.standaloneDivision, team_id: 'mergeUnleaguedA' },
+      { division_id: 'mergeOtherStandalone', team_id: 'mergeUnleaguedB' }
+    ])
+  })
   it('unions compatible parents, direct roles and overlapping active competition without dropping administration', async () => {
     const response = await f.h.request(
       'POST',
@@ -165,7 +207,7 @@ describe('parent-safe team identity merging', function () {
       {
         name: 'Demo Same Identity',
         locality: demoLocality,
-        parent: { kind: 'season', id: f.playoffs },
+        parent: { kind: 'division', id: f.playoffs },
         idempotencyKey: 'compatible-merge-team'
       },
       101
@@ -189,10 +231,10 @@ describe('parent-safe team identity merging', function () {
       ])
       .execute()
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: f.seasonB, team_id: f.teamA, active: true },
-        { season_id: f.seasonB, team_id: into, active: false }
+        { division_id: f.divisionB, team_id: f.teamA, active: true },
+        { division_id: f.divisionB, team_id: into, active: false }
       ])
       .execute()
     const report = await mergeTeams(f.h.db, {
@@ -208,14 +250,14 @@ describe('parent-safe team identity merging', function () {
     expect(
       (
         await f.h.db
-          .selectFrom('season_team_parents')
-          .select('season_id')
+          .selectFrom('division_team_parents')
+          .select('division_id')
           .where('team_id', '=', into)
           .execute()
       )
-        .map(row => row.season_id)
+        .map(row => row.division_id)
         .sort()
-    ).deep.equals([f.seasonA, f.playoffs].sort())
+    ).deep.equals([f.divisionA, f.playoffs].sort())
     expect(
       (
         await f.h.db
@@ -229,10 +271,10 @@ describe('parent-safe team identity merging', function () {
     expect(
       (
         await f.h.db
-          .selectFrom('season_teams')
+          .selectFrom('division_teams')
           .select('active')
           .where('team_id', '=', into)
-          .where('season_id', '=', f.seasonB)
+          .where('division_id', '=', f.divisionB)
           .executeTakeFirstOrThrow()
       ).active
     ).equals(true)
@@ -255,7 +297,7 @@ describe('parent-safe team identity merging', function () {
         {
           name: 'Demo Combined',
           locality: demoLocality,
-          parent: { kind: 'season', id: f.seasonA },
+          parent: { kind: 'division', id: f.divisionA },
           idempotencyKey: 'manager-merge'
         },
         101
@@ -317,8 +359,8 @@ describe('parent-safe team identity merging', function () {
           id: stub,
           name: 'Demo Placeholder',
           kind: 'external',
-          custodian_type: 'season',
-          custodian_id: f.seasonB
+          custodian_type: 'division',
+          custodian_id: f.divisionB
         })
         .execute()
       const teams = destinationCoach ? [stub, f.teamA] : [stub]
@@ -368,8 +410,8 @@ describe('parent-safe team identity merging', function () {
         id: 'mergePlaceholder',
         name: 'Demo Duplicate',
         kind: 'external',
-        custodian_type: 'season',
-        custodian_id: f.seasonB
+        custodian_type: 'division',
+        custodian_id: f.divisionB
       })
       .execute()
     const sent = await f.h.request(

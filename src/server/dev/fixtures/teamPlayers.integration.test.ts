@@ -112,7 +112,7 @@ describe('the team-players world', function () {
     }
   })
 
-  it('puts Kershaw on the team, Burnes in its season and Ramirez in another league', async function () {
+  it('puts Kershaw on the team, Burnes in its division and Ramirez in another league', async function () {
     for (const { accounts, ids } of seeds) {
       const kershaw = await the()
         .selectFrom('memberships')
@@ -136,17 +136,17 @@ describe('the team-players world', function () {
         bats: 'left',
         first_name: 'Clayton'
       })
-      const seasonOf = async (teamId: string): Promise<string[]> =>
+      const divisionOf = async (teamId: string): Promise<string[]> =>
         (
           await the()
-            .selectFrom('season_teams')
-            .select('season_id')
+            .selectFrom('division_teams')
+            .select('division_id')
             .where('team_id', '=', teamId)
             .execute()
-        ).map(row => row.season_id)
-      expect(await seasonOf(ids.team)).deep.equals([ids.season])
-      expect(await seasonOf(ids.bears)).deep.equals([ids.season])
-      expect(await seasonOf(ids.gulls)).deep.equals([ids.otherSeason])
+        ).map(row => row.division_id)
+      expect(await divisionOf(ids.team)).deep.equals([ids.division])
+      expect(await divisionOf(ids.bears)).deep.equals([ids.division])
+      expect(await divisionOf(ids.gulls)).deep.equals([ids.otherDivision])
       const teamOf = async (userId: string): Promise<string> =>
         (
           await the()
@@ -191,9 +191,15 @@ describe('the team-players world', function () {
       seed.ids.ramirez
     ]
     const groups = (seed: FixtureManifest): string[] =>
-      ['team', 'bears', 'owls', 'gulls', 'league', 'otherLeague', 'season'].map(
-        key => seed.ids[key]
-      )
+      [
+        'team',
+        'bears',
+        'owls',
+        'gulls',
+        'league',
+        'otherLeague',
+        'division'
+      ].map(key => seed.ids[key])
     expect(users(first)).to.not.include.any.members(users(second))
     expect(groups(first)).to.not.include.any.members(groups(second))
     expect(first.ids.teamName).not.equals(second.ids.teamName)

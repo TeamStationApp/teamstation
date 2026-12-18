@@ -60,6 +60,8 @@
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 - fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
 - fixed: Searching for people by name no longer waits about two seconds on each search
+- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
+- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 
 ## 1.6.2 (2026-12-18)
 

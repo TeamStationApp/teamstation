@@ -53,10 +53,10 @@ describe('U15 game sponsor logos', function () {
       .execute()
     return id
   }
-  const season = async (leagueId: string): Promise<string> => {
+  const division = async (leagueId: string): Promise<string> => {
     const id = `sea_logos_${key()}`
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name: id,
@@ -71,7 +71,7 @@ describe('U15 game sponsor logos', function () {
   const game = async (
     home: string,
     away: string,
-    seasonId: string | null = null
+    divisionId: string | null = null
   ): Promise<string> => {
     const id = makeId('game')
     await f.h.db
@@ -80,7 +80,7 @@ describe('U15 game sponsor logos', function () {
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: NOW
       })
       .execute()
@@ -273,7 +273,7 @@ describe('U15 game sponsor logos', function () {
       expect(await assignGameLogos(f.h.db, gameId, NOW)).deep.equals([])
     })
 
-    it('gives an interleague game one logo a league, keeps a team’s own league in another league’s season, and none for a team in no league', async function () {
+    it('gives an interleague game one logo a league, keeps a team’s own league in another league’s division, and none for a team in no league', async function () {
       const american = await league()
       const national = await league()
       const al = await logo(american, 1)
@@ -292,15 +292,15 @@ describe('U15 game sponsor logos', function () {
           [national, nl.id]
         ].sort((a, b) => a[0].localeCompare(b[0]))
       )
-      // In the National League's season, the Yankees keep their own league's.
-      const nlSeason = await season(national)
+      // In the National League's division, the Yankees keep their own league's.
+      const nlDivision = await division(national)
       const nobody = await team(null)
-      const visiting = await game(yankees, nobody, nlSeason)
+      const visiting = await game(yankees, nobody, nlDivision)
       await assignGameLogos(f.h.db, visiting, NOW)
       expect(
         (await placements(visiting)).map(row => row.league_id)
       ).deep.equals([american])
-      const neither = await game(nobody, await team(null), nlSeason)
+      const neither = await game(nobody, await team(null), nlDivision)
       expect(await assignGameLogos(f.h.db, neither, NOW)).deep.equals([])
       expect(await assignGameLogos(f.h.db, 'gam_missing', NOW)).deep.equals([])
     })
@@ -723,7 +723,7 @@ describe('U15 game sponsor logos', function () {
       const { gameId } = await leagueGame(await league())
       expect((await read(gameId, null)).status).equals(401)
       expect((await read('gam_missing')).status).equals(404)
-      // 104 is on no team of the game and in no season of it.
+      // 104 is on no team of the game and in no division of it.
       expect((await read(gameId, 104)).status).equals(404)
     })
   })

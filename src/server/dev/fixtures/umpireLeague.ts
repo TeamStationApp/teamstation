@@ -33,11 +33,11 @@ import {
  *
  * The legacy fixture ran its server at UMPIRE_BROWSER_NOW (TS_UMPIRE_NOW),
  * 2027-04-01. A stack's server runs on the real clock, which decides which
- * seasons are current (`seasonCurrent`, the schedule's ended seasons) and
+ * divisions are current (`divisionCurrent`, the schedule's ended divisions) and
  * which assignments may still be withdrawn. So every legacy date is moved
  * YEAR_SHIFT years on, to a year whose calendar is 2027's (Apr 3 is still a
  * Saturday, and in daylight saving time), which a real clock will not reach
- * for years: the seasons stay current, the games stay ahead. Demo Playoffs,
+ * for years: the divisions stay current, the games stay ahead. Demo Playoffs,
  * which had ended by UMPIRE_BROWSER_NOW, is put in 2025 instead, so it has
  * ended at any real date. A page that decides by date pins its clock to
  * `browserNow`, the moved UMPIRE_BROWSER_NOW. Names keep the legacy text the
@@ -84,7 +84,7 @@ export async function runUmpireLeague(
   const { ada, lou, uma, billy, bobby } = accounts
   const admin = async (
     userId: string,
-    scope: 'league' | 'season' | 'team',
+    scope: 'league' | 'division' | 'team',
     id: string
   ): Promise<void> => {
     await db
@@ -108,15 +108,15 @@ export async function runUmpireLeague(
     await admin(by, 'league', id)
     return id
   }
-  const season = async (
+  const division = async (
     name: string,
     by: string,
     leagueId: string | null,
     dates: { starts: string; ends: string; timezone: string }
   ): Promise<string> => {
-    const id = makeId('season')
+    const id = makeId('division')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name,
@@ -127,7 +127,7 @@ export async function runUmpireLeague(
         timezone: dates.timezone
       })
       .execute()
-    await admin(by, 'season', id)
+    await admin(by, 'division', id)
     return id
   }
   const team = async (
@@ -150,8 +150,8 @@ export async function runUmpireLeague(
       .execute()
     if (parent != null)
       await db
-        .insertInto('season_team_parents')
-        .values({ team_id: id, season_id: parent })
+        .insertInto('division_team_parents')
+        .values({ team_id: id, division_id: parent })
         .execute()
     await admin(by, 'team', id)
     return id
@@ -176,26 +176,31 @@ export async function runUmpireLeague(
 
   const demoLeague = await league('Demo League', ada.userId)
   const visitors = await league('Demo Visitors', lou.userId)
-  const regular = await season('Demo Regular', ada.userId, demoLeague, {
+  const regular = await division('Demo Regular', ada.userId, demoLeague, {
     starts: shifted('2027-03-02'),
     ends: shifted('2027-06-30'),
     timezone: 'America/Los_Angeles'
   })
-  const playoffs = await season('Demo Playoffs', ada.userId, demoLeague, {
+  const playoffs = await division('Demo Playoffs', ada.userId, demoLeague, {
     starts: '2025-09-01',
     ends: '2025-12-22',
     timezone: 'UTC'
   })
-  const tournament = await season('Demo Tournament', lou.userId, visitors, {
+  const tournament = await division('Demo Tournament', lou.userId, visitors, {
     starts: shifted('2027-03-01'),
     ends: shifted('2027-05-31'),
     timezone: 'UTC'
   })
-  const standaloneSeason = await season('Demo Standalone', uma.userId, null, {
-    starts: shifted('2027-03-01'),
-    ends: shifted('2027-05-31'),
-    timezone: 'UTC'
-  })
+  const standaloneDivision = await division(
+    'Demo Standalone',
+    uma.userId,
+    null,
+    {
+      starts: shifted('2027-03-01'),
+      ends: shifted('2027-05-31'),
+      timezone: 'UTC'
+    }
+  )
   const hawks = await team('Demo Hawks', ada.userId, demoLeague, regular)
   const eagles = await team('Demo Eagles', lou.userId, visitors, tournament)
   const visitorsTeam = await team('Demo Visitors', uma.userId, null, null)
@@ -231,11 +236,11 @@ export async function runUmpireLeague(
     })
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [hawks, eagles].flatMap(teamId =>
-        [regular, playoffs].map(seasonId => ({
-          season_id: seasonId,
+        [regular, playoffs].map(divisionId => ({
+          division_id: divisionId,
           team_id: teamId,
           active: true
         }))
@@ -247,7 +252,7 @@ export async function runUmpireLeague(
     .insertInto('games')
     .values({
       id: game,
-      season_id: regular,
+      division_id: regular,
       home_team_id: hawks,
       away_team_id: eagles,
       start_at: new Date(shifted('2027-04-04T00:00:00Z')),
@@ -288,20 +293,20 @@ export async function runUmpireLeague(
     .values({ id: majors, league_id: demoLeague, name: 'majors', position: 0 })
     .execute()
   await db
-    .insertInto('season_umpire_requirements')
-    .values({ season_id: regular, level_id: majors })
+    .insertInto('division_umpire_requirements')
+    .values({ division_id: regular, level_id: majors })
     .execute()
   await db
-    .insertInto('season_umpire_type_requirements')
+    .insertInto('division_umpire_type_requirements')
     .values([
       {
-        season_id: regular,
+        division_id: regular,
         type_id: plate,
         required_count: 1,
         optional_count: 0
       },
       {
-        season_id: regular,
+        division_id: regular,
         type_id: field,
         required_count: 1,
         optional_count: 0
@@ -336,7 +341,7 @@ export async function runUmpireLeague(
       regular,
       playoffs,
       tournament,
-      standaloneSeason,
+      standaloneDivision,
       hawks,
       eagles,
       visitorsTeam,

@@ -19,8 +19,8 @@ const NONE: SponsoredRow[] = []
 function keyOf(query: SponsorRowsQuery | null): string | null {
   if (query == null) return null
   if ('scope' in query) return 'scope:me'
-  const kind = 'team' in query ? 'team' : 'season'
-  const id = 'team' in query ? query.team : query.season
+  const kind = 'team' in query ? 'team' : 'division'
+  const id = 'team' in query ? query.team : query.division
   return `${kind}:${id}:${query.public === true ? 'public' : 'own'}`
 }
 

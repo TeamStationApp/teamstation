@@ -16,7 +16,7 @@ describe('direct action relationship consent', function () {
   afterEach(async () => {
     await f?.h.close()
   })
-  it('gives a league created through POST /leagues 300 game logos, 1,000 reel broadcasts and 10 slots, and a season or team none', async () => {
+  it('gives a league created through POST /leagues 300 game logos, 1,000 reel broadcasts and 10 slots, and a division or team none', async () => {
     const credits = await f.h.db
       .selectFrom('league_sponsor_credits')
       .select([
@@ -42,21 +42,21 @@ describe('direct action relationship consent', function () {
   })
   it('describes completed actions without copying invitation or proposal language', async () => {
     const team = { kind: 'team' as const, id: f.teamA }
-    const season = { kind: 'season' as const, id: f.seasonA }
+    const division = { kind: 'division' as const, id: f.divisionA }
     const terms: Array<Exclude<RequestTerms, { kind: 'guardian' }>> = [
-      ...[f.seasonA, null].map(seasonId => ({
+      ...[f.divisionA, null].map(divisionId => ({
         kind: 'game' as const,
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId,
+          divisionId,
           status: 'scheduled' as const,
           startAt: '2027-04-10T19:00:00Z',
           venue: null,
           outsideTournament: null
         },
         affectedTeamIds: [],
-        hostSeasonIds: [],
+        hostDivisionIds: [],
         gameId: null,
         expected: null,
         previous: null
@@ -64,7 +64,7 @@ describe('direct action relationship consent', function () {
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         range: { startsOn: null, endsOn: null, timezone: 'UTC' }
       },
       {
@@ -84,7 +84,7 @@ describe('direct action relationship consent', function () {
         kind: 'parent' as const,
         preview: {
           actions: [],
-          effects: [{ operation, parent: season, child: team }],
+          effects: [{ operation, parent: division, child: team }],
           expected: {},
           explanation: []
         }
@@ -136,9 +136,9 @@ describe('direct action relationship consent', function () {
       })
       const sent = await api.inviteRelationship({
         kind: 'participation',
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         teamId: f.standaloneTeam,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         idempotencyKey: 'direct-resend-before'
       })
       expect(sent.status).equals('pending')
@@ -160,7 +160,7 @@ describe('direct action relationship consent', function () {
       )
       expect(result.status).equals(both ? 'accepted' : 'pending')
       expect(result.source).deep.equals(
-        both ? { kind: 'season', id: f.seasonA } : undefined
+        both ? { kind: 'division', id: f.divisionA } : undefined
       )
       if (both)
         expect(result.notice)
@@ -179,7 +179,7 @@ describe('direct action relationship consent', function () {
       })
       const sent = await api.inviteRelationship({
         kind: 'person',
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         recipientEmail: 'new-access@example.test',
         admin: true,
         flags: [],
@@ -210,11 +210,11 @@ describe('direct action relationship consent', function () {
       token: f.h.tokens.get(101)
     })
     const sent = await api.proposeGame({
-      sender: { kind: 'season', id: f.seasonA },
+      sender: { kind: 'division', id: f.divisionA },
       game: {
         homeTeamId: f.teamB,
         awayTeamId: f.standaloneTeam,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         startAt: '2027-04-10T19:00:00Z',
         status: 'scheduled',
         venue: null,
@@ -224,16 +224,16 @@ describe('direct action relationship consent', function () {
     })
     expect(sent.status).equals('pending')
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         [f.teamB, f.standaloneTeam].map(teamId => ({
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           team_id: teamId,
           active: true
         }))
       )
       .onConflict(oc =>
-        oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
       )
       .execute()
     const saved = await api.decideGameRequest(
@@ -261,7 +261,7 @@ describe('direct action relationship consent', function () {
         kind: 'team',
         external: true,
         name: 'Demo Promotion',
-        custodian: { kind: 'season', id: f.seasonA },
+        custodian: { kind: 'division', id: f.divisionA },
         idempotencyKey: 'direct-create-placeholder'
       })
       const body = {
@@ -281,7 +281,7 @@ describe('direct action relationship consent', function () {
         .where('id', '=', created.id)
         .executeTakeFirstOrThrow()
       expect(team.kind).equals(self ? 'full' : 'external')
-      expect(team.custodian_id).equals(self ? null : f.seasonA)
+      expect(team.custodian_id).equals(self ? null : f.divisionA)
       if (!self) {
         const recipient = new TeamStationClient({
           baseUrl: f.h.origin + '/api/v1',

@@ -84,7 +84,7 @@ async function markAdult(
  * - `empty`: the Quarry Quails' Members chat, which nobody has posted in.
  * - `attention`: the Cedar Cranes' Members chat, the attention loop's room
  *   (the viewer and the peer).
- * - `readOnly`: the season's announcements, where only season staff post;
+ * - `readOnly`: the division's announcements, where only division staff post;
  *   the viewer is in it through the Herons.
  * - `locked`: the Lantern Larks' Members chat, of the holder and a person
  *   who has never opened chat: its history is written before that person
@@ -94,12 +94,12 @@ async function markAdult(
  * - `former`: the holder's direct conversation with the former member, who
  *   met the holder on the Driftwood Dippers and has left it.
  * - `bitterns`: the Beacon Bitterns, the holder's team with the viewer and
- *   the switcher, in no season. Its Members chat is how the holder and the
+ *   the switcher, in no division. Its Members chat is how the holder and the
  *   viewer name each other, and the holder the switcher, when the history
  *   scenarios open direct conversations between them.
  * - The authorization probe: the youth (a minor) plays for the Tidewater
  *   Terns, which the coach made, in the Bayside Youth Baseball league's
- *   season; the guardian is the youth's, an included adult. The coach is
+ *   division; the guardian is the youth's, an included adult. The coach is
  *   the youth's staff, so #351's pair rule lets the coach name the youth.
  *   The league is no SafeSport LAO until the probe makes it one; then the
  *   MAAPP rule refuses the coach's DM with the youth alone.
@@ -137,15 +137,15 @@ export async function runConversation(
     .where('id', '=', accounts.youth.userId as never)
     .execute()
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   await db
     .insertInto('leagues')
     .values({ id: league, name: `Bayside Adult Baseball ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
       name: 'Spring League',
       year: Number(day(0).slice(0, 4)),
@@ -154,15 +154,15 @@ export async function runConversation(
     })
     .execute()
   const youthLeague = makeId('league')
-  const youthSeason = makeId('season')
+  const youthDivision = makeId('division')
   await db
     .insertInto('leagues')
     .values({ id: youthLeague, name: `Bayside Youth Baseball ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: youthSeason,
+      id: youthDivision,
       league_id: youthLeague,
       name: 'Spring Youth League',
       year: Number(day(0).slice(0, 4)),
@@ -174,8 +174,8 @@ export async function runConversation(
     name: string,
     creator: FixtureAccount,
     members: FixtureAccount[],
-    inSeason: boolean,
-    home = { league, season }
+    inDivision: boolean,
+    home = { league, division }
   ): Promise<string> => {
     const created = await createTeam(
       db,
@@ -200,10 +200,10 @@ export async function runConversation(
           }))
         )
         .execute()
-    if (inSeason)
+    if (inDivision)
       await db
-        .insertInto('season_teams')
-        .values({ season_id: home.season, team_id: created.id })
+        .insertInto('division_teams')
+        .values({ division_id: home.division, team_id: created.id })
         .execute()
     await reconcileScope(db, 'teamMembers', created.id)
     return created.id
@@ -253,7 +253,7 @@ export async function runConversation(
   )
   const terns = await team('Tidewater Terns', coach, [youth], true, {
     league: youthLeague,
-    season: youthSeason
+    division: youthDivision
   })
   await db
     .insertInto('user_links')
@@ -264,12 +264,12 @@ export async function runConversation(
       kind: 'guardian'
     })
     .execute()
-  await reconcileScope(db, 'seasonAnnouncements', season)
+  await reconcileScope(db, 'divisionAnnouncements', division)
   const announcements = await db
     .selectFrom('chat_conversations')
     .select(['id'])
-    .where('kind', '=', 'seasonAnnouncements')
-    .where('scope_id', '=', season)
+    .where('kind', '=', 'divisionAnnouncements')
+    .where('scope_id', '=', division)
     .executeTakeFirstOrThrow()
   const dm = await createDm(db, peer.userId, [viewer.userId])
   const switchDm = await createDm(db, peer.userId, [switcher.userId])
@@ -311,7 +311,7 @@ export async function runConversation(
     accounts,
     ids: {
       league,
-      season,
+      division,
       herons,
       quails,
       cranes,
@@ -320,7 +320,7 @@ export async function runConversation(
       bitterns,
       terns,
       youthLeague,
-      youthSeason,
+      youthDivision,
       group: await conversationOf(herons),
       empty: await conversationOf(quails),
       attention: await conversationOf(cranes),

@@ -12,7 +12,7 @@ export type GameKind = 'regular' | 'exhibition'
 
 /** The cause a binding weekday or weekend maximum gives. */
 export const WEEK_PARTS_CAUSE =
-  'this season’s weekday/weekend game maximums leave too few available games'
+  'this division’s weekday/weekend game maximums leave too few available games'
 
 /** The cause the never-doubleheaders rule gives. */
 export const DOUBLEHEADERS_CAUSE = 'teams may not play twice in a day'
@@ -77,7 +77,7 @@ export function requiredLine(unplaced: number, required: number): string {
   return `${unplaced} of the ${required} ${required === 1 ? 'game' : 'games'} to place again couldn’t be placed`
 }
 
-/** The cause of every short season in a schedule taken at the time limit. */
+/** The cause of every short division in a schedule taken at the time limit. */
 export const TIME_LIMIT_CAUSE = 'Not proven optimal: stopped at the time limit'
 
 /** The rule a structured cause names, as the C++ engine reports it. */
@@ -92,14 +92,14 @@ export type CauseRule =
   | 'timeLimit'
 
 /**
- * Why a season stops short, as the C++ engine (native/scheduler) gives it:
+ * Why a division stops short, as the C++ engine (native/scheduler) gives it:
  * a rule proven by relaxing it in the model, or found by its capacity
  * heuristics (`capacity`, worded as field time), or, for a schedule the admin
  * took at the time limit, `timeLimit`. `requested` is the count the
- * season asked for, or, for required matchups, how many it had to place.
+ * division asked for, or, for required matchups, how many it had to place.
  */
 export interface Cause {
-  seasonId: string
+  divisionId: string
   kind: GameKind | 'required'
   rule: CauseRule
   teamId?: string

@@ -2,27 +2,14 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { GameIntent } from '../../../../src/common/gameApprovals'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import { makeId } from '../../../../src/common/ids'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
 import { wallInstant } from '../../../../src/common/weeklyHours'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import {
-  buildAndPublishGames,
-  buildPracticeRun,
-  clearPracticeCalendar,
-  openPracticeWorld,
-  publishPracticeRun,
-  selectSeasons
-} from '../../../rigs/schedule/practiceRuns'
-import {
-  DESKTOP,
-  tapUncovered,
-  toPageEnd
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   fillLabel,
@@ -35,13 +22,26 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  buildAndPublishGames,
+  buildPracticeRun,
+  clearPracticeCalendar,
+  openPracticeWorld,
+  publishPracticeRun,
+  selectDivisions
+} from '../../../rigs/schedule/practiceRuns'
+import {
+  DESKTOP,
+  tapUncovered,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
   const { ids, manifest } = world
   await buildAndPublishGames(world)
-  await selectSeasons(world, [ids.season, ids.playoffs])
+  await selectDivisions(world, [ids.division, ids.playoffs])
   // The Visitors give this admin a team scheduling role for this scenario.
   const grant = makeId('scopeRole')
   await sqlRows(
@@ -71,8 +71,8 @@ async function verifyPublishedTeamCalendars(
   expect(preview.practices.some(p => p.teamId === ids.team('Visitors'))).equals(
     true
   )
-  expect(new Set(preview.practices.map(p => p.seasonId))).deep.equals(
-    new Set([ids.season, ids.playoffs])
+  expect(new Set(preview.practices.map(p => p.divisionId))).deep.equals(
+    new Set([ids.division, ids.playoffs])
   )
   expect(preview.practices.length).greaterThan(0)
   expect(
@@ -129,14 +129,14 @@ async function verifyPublishedTeamCalendars(
   )
   const games = await sqlRows(
     ctx,
-    `select home_team_id,away_team_id,start_at from games where season_id=any($1::text[]) and status<>'cancelled'
+    `select home_team_id,away_team_id,start_at from games where division_id=any($1::text[]) and status<>'cancelled'
     union all select terms->'game'->>'homeTeamId',terms->'game'->>'awayTeamId',(terms->'game'->>'startAt')::timestamptz
-    from group_requests where kind='game' and status='pending' and terms->'game'->>'seasonId'=any($1::text[])`,
-    [[ids.season, ids.playoffs]]
+    from group_requests where kind='game' and status='pending' and terms->'game'->>'divisionId'=any($1::text[])`,
+    [[ids.division, ids.playoffs]]
   )
   const stored = await sqlRows(
     ctx,
-    'select id,team_id,season_id,field_id,start_at,end_at,venue from team_events where practice_preview_id=$1 order by start_at,id',
+    'select id,team_id,division_id,field_id,start_at,end_at,venue from team_events where practice_preview_id=$1 order by start_at,id',
     [preview.id]
   )
   expect(stored).length(preview.practices.length)
@@ -144,7 +144,7 @@ async function verifyPublishedTeamCalendars(
   const fieldIds = [manifest.ids.practiceNorth, manifest.ids.practiceSouth]
   for (const p of stored) {
     expect(fieldIds).includes(p.field_id)
-    const zone = preview.timezones[String(p.season_id)]
+    const zone = preview.timezones[String(p.division_id)]
     const start = new Date(String(p.start_at))
     const end = new Date(String(p.end_at))
     const day = gameCalendarDay(start.toISOString(), zone)
@@ -214,8 +214,8 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
   const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
-  const season = ids.playoffs
-  await selectSeasons(world, [season])
+  const division = ids.playoffs
+  await selectDivisions(world, [division])
   const hours = [1, 2, 3, 4, 5].map(weekday => ({
     weekday,
     start: '16:00',
@@ -237,7 +237,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     blackouts: [],
     timedBlackouts: []
   }
-  const path = '/seasons/' + season + '/practice-settings'
+  const path = '/divisions/' + division + '/practice-settings'
   // Publish Fridays first. Extending the block opens earlier weekdays while
   // keeping each team's original local time and field available.
   await api(web, 'PUT', path, {
@@ -255,11 +255,11 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await api(web, 'PUT', path, settings)
   const fixed = await buildPracticeRun(world)
   const weekdays = new Intl.DateTimeFormat('en-US', {
-    timeZone: fixed.timezones[season],
+    timeZone: fixed.timezones[division],
     weekday: 'short'
   })
   const times = new Intl.DateTimeFormat('en-GB', {
-    timeZone: fixed.timezones[season],
+    timeZone: fixed.timezones[division],
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23'
@@ -281,7 +281,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('same-night-on.png'))
   await publishPracticeRun(web, fixed.id)
-  await visit(stagePaths(ids).season(season))
+  await visit(stagePaths(ids).division(division))
   await openPractices(web)
   await tapUncovered(web.m, labelCss('Prefer same day each week'))
   await web.page.waitForFunction(
@@ -295,7 +295,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   // Refill only the last week. Five published Fridays should tip the
   // replacement toward a different weekday and the opposite time band.
   await clearPracticeCalendar(world, {
-    seasonIds: [season],
+    divisionIds: [division],
     from: calendarDate('2027-04-05'),
     until: calendarDate('2027-04-11'),
     games: false,
@@ -313,7 +313,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     )
   }
   await clearPracticeCalendar(world, {
-    seasonIds: [season],
+    divisionIds: [division],
     from: calendarDate('2027-03-01'),
     until: calendarDate('2027-04-11'),
     games: false,
@@ -354,7 +354,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   expect(new Date(String(external[0].end_at)).toISOString()).equals(end)
   // Three simultaneous slots for three participants. The only constraint on
   // putting the Hawks in the third slot is their head coach's other league.
-  await api(web, 'PUT', '/seasons/' + ids.playoffs + '/practice-settings', {
+  await api(web, 'PUT', '/divisions/' + ids.playoffs + '/practice-settings', {
     fieldIds: [
       manifest.ids.practiceNorth,
       manifest.ids.practiceSouth,
@@ -374,7 +374,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
     blackouts: [],
     timedBlackouts: []
   })
-  await selectSeasons(world, [ids.playoffs])
+  await selectDivisions(world, [ids.playoffs])
   async function switchCoachRule(enabled: boolean): Promise<void> {
     await visit(paths.scheduler)
     await tapUncovered(
@@ -435,11 +435,11 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   await publishPracticeRun(web, off.id)
   await switchCoachRule(true)
 
-  // Give the regular season only the Owls and Rockets, and the playoffs only
-  // the Hawks and Kestrels. Each pair must play once. Both seasons can play
+  // Give the regular division only the Owls and Rockets, and the playoffs only
+  // the Hawks and Kestrels. Each pair must play once. Both divisions can play
   // Tuesday, and neither playoff team can play then because it has practice.
   // The scheduler includes parent-managed teams even after they leave a
-  // season. Exhibition flags determine which of them receive regular games.
+  // division. Exhibition flags determine which of them receive regular games.
   for (const name of [
     'Hawks',
     'Foxes',
@@ -454,7 +454,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
     await api(
       web,
       'PUT',
-      '/seasons/' + ids.season + '/memberships/' + ids.team(name),
+      '/divisions/' + ids.division + '/memberships/' + ids.team(name),
       {
         exhibition: name !== 'Owls' && name !== 'Rockets'
       }
@@ -463,7 +463,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   await api(
     web,
     'PUT',
-    '/seasons/' + ids.playoffs + '/memberships/' + ids.team('Terns'),
+    '/divisions/' + ids.playoffs + '/memberships/' + ids.team('Terns'),
     {
       exhibition: true
     }
@@ -476,12 +476,12 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   await api(web, 'PUT', '/venues/' + ids.venue + '/fields/' + gameField, {
     windows: [{ from: date, until: calendarDate('2027-03-03'), hours: broad }]
   })
-  for (const seasonId of [ids.season, ids.playoffs]) {
-    const path = '/seasons/' + seasonId + '/schedule-settings'
+  for (const divisionId of [ids.division, ids.playoffs]) {
+    const path = '/divisions/' + divisionId + '/schedule-settings'
     const existing = await api<{ settings: ScheduleSettings }>(web, 'GET', path)
-    const days = seasonId === ids.season ? [2] : [2, 3]
+    const days = divisionId === ids.division ? [2] : [2, 3]
     const time =
-      seasonId === ids.season
+      divisionId === ids.division
         ? { start: '09:00', end: '16:00' }
         : { start: '17:00', end: '18:00' }
     await api(web, 'PUT', path, {
@@ -490,7 +490,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
       fieldSize: '50/70',
       gameMinutes: 60,
       bufferMinutes: 0,
-      regularGames: seasonId === ids.season ? 2 : 1,
+      regularGames: divisionId === ids.division ? 2 : 1,
       exhibitionGames: 0,
       startsOn: date,
       endsOn: calendarDate('2027-03-03'),
@@ -504,7 +504,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
       ]
     })
   }
-  await selectSeasons(world, [ids.season, ids.playoffs])
+  await selectDivisions(world, [ids.division, ids.playoffs])
   await visit(paths.scheduler)
   await tapText(web, 'Build schedule')
   await tapText(web, 'Work around them')
@@ -577,11 +577,11 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
     await api(
       web,
       'DELETE',
-      '/seasons/' + ids.playoffs + '/memberships/' + ids.team(n)
+      '/divisions/' + ids.playoffs + '/memberships/' + ids.team(n)
     )
-  await selectSeasons(world, [ids.playoffs])
+  await selectDivisions(world, [ids.playoffs])
   async function selectPracticeDate(date: string): Promise<void> {
-    await api(web, 'PUT', '/seasons/' + ids.playoffs + '/practice-settings', {
+    await api(web, 'PUT', '/divisions/' + ids.playoffs + '/practice-settings', {
       fieldIds: [field],
       practiceMinutes: 90,
       sameSlot: true,
@@ -634,7 +634,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
         homeTeamId: home,
         awayTeamId: ids.team('Visitors'),
         // A hand-made interleague friendly needs the visiting club's consent.
-        seasonId: null,
+        divisionId: null,
         startAt: date + 'T14:00:00Z',
         endAt: date + 'T15:30:00Z',
         timezone: 'America/New_York',
@@ -760,7 +760,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   await acceptMove(await proposeMove('14:00', '15:30'))
   await checkWarning(original, second)
   const removed = await clearPracticeCalendar(world, {
-    seasonIds: [ids.playoffs],
+    divisionIds: [ids.playoffs],
     from: calendarDate('2027-04-17'),
     until: calendarDate('2027-04-17'),
     games: false,
@@ -785,9 +785,9 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
 async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
   const { on: calendarDate, web, ids, manifest } = world
-  const season = ids.playoffs
+  const division = ids.playoffs
   const field = must(manifest.ids.practiceNorth, 'practiceNorth')
-  await selectSeasons(world, [season])
+  await selectDivisions(world, [division])
   type Hours = Array<{ weekday: number; start: string; end: string }>
   const hours = (weekdays: number[]): Hours =>
     weekdays.map(weekday => ({ weekday, start: '16:00', end: '19:00' }))
@@ -807,11 +807,11 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
     blackouts: [],
     timedBlackouts: []
   })
-  const path = '/seasons/' + season + '/practice-settings'
+  const path = '/divisions/' + division + '/practice-settings'
   // Thursdays and Fridays first: four slots a week for three teams.
   await api(web, 'PUT', path, settings(hours([4, 5])))
   const first = await buildPracticeRun(world)
-  const zone = first.timezones[season]
+  const zone = first.timezones[division]
   const weekday = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
     weekday: 'short'
@@ -861,7 +861,7 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   await publishPracticeRun(web, first.id)
   // Monday to Friday: the second week's first free slot is nobody's.
   await api(web, 'PUT', path, settings(hours([1, 2, 3, 4, 5])))
-  // A game of two teams from outside the season, with no season of its own,
+  // A game of two teams from outside the division, with no division of its own,
   // takes the moved team's usual time in the second week. Its teams are the
   // neighbour league's Visitors and a team of no league, so it is no one
   // league's and holds the field for every league: this league owns the
@@ -891,7 +891,7 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   )
   log.push(`$ game on ${thursday} 16:00 – 17:30, ${field}`)
   await clearPracticeCalendar(world, {
-    seasonIds: [season],
+    divisionIds: [division],
     from: weeks[1],
     until: calendarDate('2027-03-21'),
     games: false,
@@ -923,10 +923,10 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/practices/build',
   title:
-    'Build and publish season practices around games, other practices and head coaches',
+    'Build and publish division practices around games, other practices and head coaches',
   kind: 'e2e',
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

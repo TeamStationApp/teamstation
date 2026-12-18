@@ -23,7 +23,7 @@ import {
 } from './gameDraft'
 import type { TeamChoice } from './PlaceholderTeamForm'
 
-const group = (id: string, kind: 'team' | 'season' = 'team'): PublicGroup =>
+const group = (id: string, kind: 'team' | 'division' = 'team'): PublicGroup =>
   asPublicGroup({
     id,
     kind,
@@ -48,21 +48,21 @@ const staged: TeamChoice = {
     idempotencyKey: 'placeholder-key'
   }
 }
-const season = group('spring', 'season')
+const division = group('spring', 'division')
 const fromTeam: Extract<GameFormMode, { kind: 'create' }> = {
   kind: 'create',
   source: { kind: 'team', id: 'hawks' }
 }
-const fromSeason: Extract<GameFormMode, { kind: 'create' }> = {
+const fromDivision: Extract<GameFormMode, { kind: 'create' }> = {
   kind: 'create',
-  source: { kind: 'season', id: 'spring' }
+  source: { kind: 'division', id: 'spring' }
 }
 const editing: GameFormMode = { kind: 'edit', gameId: 'game_demo' }
 const loaded: LoadedGame = {
   game: asGameIntent({
     homeTeamId: 'hawks',
     awayTeamId: 'eagles',
-    seasonId: 'spring',
+    divisionId: 'spring',
     startAt: '2027-04-10T18:00:00.000Z',
     endAt: '2027-04-10T20:00:00.000Z',
     venue: 'Demo Field',
@@ -84,31 +84,34 @@ const ready = (draft: GameDraft): GameDraft => ({
 })
 
 describe('game draft rules', () => {
-  it('starts a team game at home as an exhibition, and a season game in its season', () => {
+  it('starts a team game at home as an exhibition, and a division game in its division', () => {
     const team = newGameDraft(fromTeam, hawks)
     expect(team.home).equals(hawks)
     expect(team.away).equals(undefined)
-    expect(team.season).equals(undefined)
+    expect(team.division).equals(undefined)
     expect(team).includes({ arrival: '45', exhibition: true })
-    const hosted = newGameDraft(fromSeason, { group: season, canManage: true })
+    const hosted = newGameDraft(fromDivision, {
+      group: division,
+      canManage: true
+    })
     expect(hosted.home).equals(undefined)
-    expect(hosted.season).equals(season)
+    expect(hosted.division).equals(division)
     expect(hosted.exhibition).equals(false)
     expect(choosesExhibition(fromTeam)).equals(false)
-    expect(choosesExhibition(fromSeason)).equals(true)
+    expect(choosesExhibition(fromDivision)).equals(true)
     expect(choosesExhibition(editing, loaded)).equals(true)
     expect(
       choosesExhibition(editing, {
         ...loaded,
-        game: { ...loaded.game, seasonId: null }
+        game: { ...loaded.game, divisionId: null }
       })
     ).equals(false)
     expect(choosesExhibition(editing)).equals(false)
     expect(TEAM_GAME_NOTE).equals(
-      'Creating a game from within the team interface always creates a scrimmage/exhibition game. To create a game that counts for season standings within a season, create the game from the season interface.'
+      'Creating a game from within the team interface always creates a scrimmage/exhibition game. To create a game that counts for division standings within a division, create the game from the division interface.'
     )
     expect(sourceTeamId(fromTeam)).equals('hawks')
-    expect(sourceTeamId(fromSeason)).equals(undefined)
+    expect(sourceTeamId(fromDivision)).equals(undefined)
     expect(sourceTeamId(editing)).equals(undefined)
     expect(otherSide('home')).equals('away')
     expect(otherSide('away')).equals('home')
@@ -130,7 +133,7 @@ describe('game draft rules', () => {
         game: asGameIntent({
           homeTeamId: 'hawks',
           awayTeamId: 'eagles',
-          seasonId: null,
+          divisionId: null,
           startAt: '2027-04-10T18:00:00.000Z',
           venue: null,
           outsideTournament: 'Demo Classic',
@@ -159,8 +162,8 @@ describe('game draft rules', () => {
     expect(replaceableSides(swapped, fromTeam)).deep.equals(['home'])
     expect(
       replaceableSides(
-        newGameDraft(fromSeason, { group: season, canManage: true }),
-        fromSeason
+        newGameDraft(fromDivision, { group: division, canManage: true }),
+        fromDivision
       )
     ).deep.equals(['home', 'away'])
     expect(replaceableSides(draft, editing, loaded)).deep.equals([
@@ -188,13 +191,19 @@ describe('game draft rules', () => {
   })
 
   it('names the first thing stopping Save', () => {
-    const empty = newGameDraft(fromSeason, { group: season, canManage: true })
-    expect(draftProblem(empty, fromSeason)).equals('Choose the home team')
-    expect(draftProblem({ ...empty, home: hawks }, fromSeason)).equals(
+    const empty = newGameDraft(fromDivision, {
+      group: division,
+      canManage: true
+    })
+    expect(draftProblem(empty, fromDivision)).equals('Choose the home team')
+    expect(draftProblem({ ...empty, home: hawks }, fromDivision)).equals(
       'Choose the away team'
     )
     expect(
-      draftProblem({ ...empty, home: hawks, away: choice('hawks') }, fromSeason)
+      draftProblem(
+        { ...empty, home: hawks, away: choice('hawks') },
+        fromDivision
+      )
     ).equals('Choose two different teams')
     expect(
       draftProblem(
@@ -211,28 +220,36 @@ describe('game draft rules', () => {
     ).equals(undefined)
   })
 
-  it('suggests around saved teams and the season, never a placeholder not made yet', () => {
+  it('suggests around saved teams and the division, never a placeholder not made yet', () => {
     const team = newGameDraft(fromTeam, hawks)
     expect(selectorAnchor(team, 'away', fromTeam, undefined)).deep.equals({
       teamId: 'hawks'
     })
-    const hosted = newGameDraft(fromSeason, { group: season, canManage: true })
-    expect(selectorAnchor(hosted, 'home', fromSeason, 'spring')).deep.equals({
-      seasonId: 'spring'
+    const hosted = newGameDraft(fromDivision, {
+      group: division,
+      canManage: true
+    })
+    expect(selectorAnchor(hosted, 'home', fromDivision, 'spring')).deep.equals({
+      divisionId: 'spring'
     })
     expect(
-      selectorAnchor({ ...hosted, home: hawks }, 'away', fromSeason, 'spring')
-    ).deep.equals({ teamId: 'hawks', seasonId: 'spring' })
+      selectorAnchor({ ...hosted, home: hawks }, 'away', fromDivision, 'spring')
+    ).deep.equals({ teamId: 'hawks', divisionId: 'spring' })
     expect(
-      selectorAnchor({ ...hosted, home: staged }, 'away', fromSeason, 'spring')
-    ).deep.equals({ seasonId: 'spring' })
+      selectorAnchor(
+        { ...hosted, home: staged },
+        'away',
+        fromDivision,
+        'spring'
+      )
+    ).deep.equals({ divisionId: 'spring' })
     expect(
-      selectorAnchor({ ...hosted, home: staged }, 'away', fromSeason, null)
+      selectorAnchor({ ...hosted, home: staged }, 'away', fromDivision, null)
     ).deep.equals({})
     const edit = loadedGameDraft(loaded, hawks, eagles)
     expect(selectorAnchor(edit, 'away', editing, 'spring')).deep.equals({
       teamId: 'hawks',
-      seasonId: 'spring'
+      divisionId: 'spring'
     })
     expect(
       selectorAnchor({ ...edit, home: staged }, 'away', editing, null)
@@ -247,7 +264,7 @@ describe('game draft rules', () => {
     ).deep.equals({})
   })
 
-  it('proposes a team page’s game as its team, always an exhibition in no season', () => {
+  it('proposes a team page’s game as its team, always an exhibition in no division', () => {
     const draft = ready({
       ...newGameDraft(fromTeam, hawks),
       away: eagles,
@@ -264,7 +281,7 @@ describe('game draft rules', () => {
     expect(outside.game).deep.include({
       homeTeamId: 'hawks',
       awayTeamId: 'eagles',
-      seasonId: null,
+      divisionId: null,
       venue: 'North Field',
       notes: 'Gate B',
       arrivalTimeDelta: 45,
@@ -274,36 +291,36 @@ describe('game draft rules', () => {
       status: 'scheduled'
     })
     expect(outside.game).not.have.property('address')
-    // Even a draft carrying a season is never placed in it from a team page.
-    const seasoned = gameProposalFields(
-      { ...draft, season, address: '1 Demo Way' },
+    // Even a draft carrying a division is never placed in it from a team page.
+    const divisioned = gameProposalFields(
+      { ...draft, division, address: '1 Demo Way' },
       fromTeam,
       owls,
       eagles
     )
-    expect(seasoned.sender).deep.equals({ kind: 'team', id: 'hawks' })
-    expect(seasoned).not.have.property('initiatingTeamId')
-    expect(seasoned.game).deep.include({
-      seasonId: null,
+    expect(divisioned.sender).deep.equals({ kind: 'team', id: 'hawks' })
+    expect(divisioned).not.have.property('initiatingTeamId')
+    expect(divisioned.game).deep.include({
+      divisionId: null,
       exhibition: true,
       address: '1 Demo Way'
     })
   })
 
-  it('proposes a season page’s game as the season, in the season, counting or exhibition', () => {
+  it('proposes a division page’s game as the division, in the division, counting or exhibition', () => {
     const draft = ready({
-      ...newGameDraft(fromSeason, { group: season, canManage: true }),
+      ...newGameDraft(fromDivision, { group: division, canManage: true }),
       home: hawks,
       away: eagles,
       venue: '',
       notes: '',
       arrival: ''
     })
-    const hosted = gameProposalFields(draft, fromSeason, hawks, eagles)
-    expect(hosted.sender).deep.equals({ kind: 'season', id: 'spring' })
+    const hosted = gameProposalFields(draft, fromDivision, hawks, eagles)
+    expect(hosted.sender).deep.equals({ kind: 'division', id: 'spring' })
     expect(hosted).not.have.property('initiatingTeamId')
     expect(hosted.game).deep.include({
-      seasonId: 'spring',
+      divisionId: 'spring',
       exhibition: false,
       outsideTournament: null,
       venue: null,
@@ -313,12 +330,12 @@ describe('game draft rules', () => {
     expect(
       gameProposalFields(
         { ...draft, exhibition: true, outsideTournament: 'Demo Classic' },
-        fromSeason,
+        fromDivision,
         hawks,
         eagles
       ).game
     ).deep.include({
-      seasonId: 'spring',
+      divisionId: 'spring',
       exhibition: true,
       outsideTournament: null
     })
@@ -337,7 +354,7 @@ describe('game draft rules', () => {
       homeTeamId: 'eagles',
       awayTeamId: 'hawks',
       address: '1 Demo Way',
-      seasonId: 'spring',
+      divisionId: 'spring',
       exhibition: true
     })
     expect(same.game).not.have.property('latitude')

@@ -18,7 +18,7 @@ export function InvitationsWaiting({
   onChanged
 }: {
   client: TeamStationClient
-  scopeKind: 'team' | 'season' | 'league'
+  scopeKind: 'team' | 'division' | 'league'
   scopeId: string
   onChanged?: () => void
 }): React.ReactElement | null {

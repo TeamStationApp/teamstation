@@ -132,9 +132,9 @@ describe('umpire notices', function () {
       expect(daysOut(now, start, 'America/New_York')).equals(0)
     })
 
-    it('dates and counts an away game in its own zone, not its season’s', function () {
+    it('dates and counts an away game in its own zone, not its division’s', function () {
       // 10:00 PDT on 18 April; the game is 11:30 pm on the 18th in Honolulu,
-      // its own zone, and 5:30 am on the 19th in New York, its season's.
+      // its own zone, and 5:30 am on the 19th in New York, its division's.
       const now = at('2027-04-18T17:00:00Z')
       const startAt = at('2027-04-19T09:30:00Z')
       expect(daysOut(now, startAt, 'Pacific/Honolulu')).equals(0)
@@ -144,7 +144,7 @@ describe('umpire notices', function () {
         home: 'Demo Eagles',
         away: 'Demo Visitors',
         startAt,
-        seasonName: 'Demo Regular',
+        divisionName: 'Demo Regular',
         zone: 'Pacific/Honolulu',
         venue: '',
         field: '',
@@ -167,7 +167,7 @@ describe('umpire notices', function () {
       away: 'Demo Eagles',
       // 4:00 pm in Los Angeles.
       startAt: at('2027-03-03T00:00:00Z'),
-      seasonName: 'Fall Minors',
+      divisionName: 'Fall Minors',
       zone: 'America/Los_Angeles',
       venue: '',
       field: 'Field 1',
@@ -181,7 +181,7 @@ describe('umpire notices', function () {
       expect(digestTitle(12)).equals('12 games still need umpires')
     })
 
-    it('says one line a game: teams, time in the game’s zone, season, place, positions and days out', function () {
+    it('says one line a game: teams, time in the game’s zone, division, place, positions and days out', function () {
       expect(digestLine(game)).equals(
         'Demo Hawks vs Demo Eagles · Mar 2, 4:00 pm · Fall Minors · Field 1 — Plate and Base (3 days out)'
       )

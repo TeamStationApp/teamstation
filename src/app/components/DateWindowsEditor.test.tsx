@@ -491,7 +491,7 @@ describe('the date windows editor', () => {
   })
 
   it('gives every window an end date when the windows require one', async () => {
-    // Given without ends, as windows copied from another season can be.
+    // Given without ends, as windows copied from another division can be.
     await open(
       [
         ...weeklyWindow(hours),
@@ -511,7 +511,7 @@ describe('the date windows editor', () => {
       undefined
     ])
     // At the first edit each runs to the day before the next, and the last
-    // to the season's own last day.
+    // to the division's own last day.
     await toggleDay(MAY, 'Saturday')
     await leaveWeek()
     await settle(1600)

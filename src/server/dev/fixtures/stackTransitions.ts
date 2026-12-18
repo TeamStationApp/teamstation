@@ -74,7 +74,7 @@ export async function runStackTransitions(
   const team = async (
     name: string,
     key: string,
-    parent?: { kind: 'season'; id: string }
+    parent?: { kind: 'division'; id: string }
   ): Promise<string> =>
     (
       await createGroup(
@@ -92,8 +92,8 @@ export async function runStackTransitions(
     ).id
   ids.visitorsName = `Demo Owls ${nonce}`
   ids.visitors = await team(ids.visitorsName, 'visitors', {
-    kind: 'season',
-    id: ids.seasonA
+    kind: 'division',
+    id: ids.divisionA
   })
   const extra: string[] = []
   for (let index = 0; index < EXTRA_TEAMS; index++)
@@ -128,7 +128,7 @@ export async function runStackTransitions(
       id: ids.game,
       home_team_id: ids.teamA,
       away_team_id: ids.visitors,
-      season_id: ids.seasonA,
+      division_id: ids.divisionA,
       start_at: new Date(GAME_START),
       status: 'scheduled',
       timezone: 'UTC'
