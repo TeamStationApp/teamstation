@@ -10,9 +10,9 @@ export interface LegacyList {
   tests: string[]
   helpers: string[]
   parked: string[]
-  /** Categories still holding unconverted tests, so the fault rule waits for them. */
+  /** Categories whose specs are not yet held to the full fault catalogue, so the fault rule waits for them (independent of `tests`). */
   pendingCategories?: string[]
-  /** Runnable `tests` paths, other than `tsconfig.e2e.json`, each mapped to a module. */
+  /** Runnable `tests` paths, each mapped to a module. */
   modules?: Record<string, string>
 }
 
@@ -23,8 +23,9 @@ export function readLegacy(root: string): LegacyList {
 }
 
 // A mocha `*.integration.test.ts(x)` file is the integration tier's, which
-// `npm run test.integration` runs; it is not a legacy script.
-export const SUITE_FILE = /\.(?:e2e|integration)\.(?!test\.)[^/]+$/
+// `npm run test.integration` runs; it is not a legacy script. Nor is a JSON
+// file such as `tsconfig.e2e.json`, the suite's typecheck configuration.
+export const SUITE_FILE = /\.(?:e2e|integration)\.(?!test\.)(?!json$)[^/]+$/
 
 export interface LegacyReport {
   legacy: string[]

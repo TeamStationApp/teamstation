@@ -12,10 +12,10 @@ import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import {
   FIELD_SCENE_PROBE,
   maestroDriver,
+  measuredBoard,
   placeOffered,
   setTrajectory
 } from '../../../rigs/fieldPointer'
-import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
 import { toneWav } from '../../../rigs/tessWeb'
@@ -276,7 +276,7 @@ export default defineHarness({
               a.bottom <= b.top ||
               b.bottom <= a.top
             expect(apart(mic, menu), 'the microphone clears ☰').equals(true)
-            const board = await measuredBoard(page)
+            const board = await measuredBoard(maestroDriver(m))
             expect(deck.top - card.bottom).closeTo(4, 1)
             expect(deck.top - row.bottom).closeTo(8, 1)
             expect(board.top - menu.bottom).closeTo(8, 1)

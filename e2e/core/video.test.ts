@@ -35,6 +35,7 @@ import {
   type PictureState,
   pictureStateScript,
   recordScreen,
+  runFfmpeg,
   type RunTool,
   SCREEN_STREAM_GAP,
   SCREEN_STREAM_STOP_MS,
@@ -405,6 +406,56 @@ describe('the video layer: FFmpeg’s log', function () {
       failed = String(error)
     }
     expect(failed).contains('exit 1: b.mp4: Invalid data found')
+  })
+})
+
+describe('the video layer: runFfmpeg', function () {
+  it('runs the run’s FFmpeg with the arguments, and names its log when it fails', async function () {
+    const handed = process.env.TS_E2E_FFMPEG
+    process.env.TS_E2E_FFMPEG = '/runner/ffmpeg'
+    try {
+      const commands: string[] = []
+      const ok = fakeSpawn(new Uint8Array(0))
+      await runFfmpeg(['-y', 'out.mp4'], ((command: string, args: string[]) => {
+        commands.push(command)
+        return ok.run(command, args)
+      }) as any)
+      expect(commands).deep.equals(['/runner/ffmpeg'])
+      expect(ok.calls).deep.equals([['-y', 'out.mp4']])
+      let failed = ''
+      try {
+        await runFfmpeg(
+          ['-y', 'out.mp4'],
+          fakeSpawn(new Uint8Array(0), 1, 'Unknown encoder libx264').run
+        )
+      } catch (error) {
+        failed = String(error)
+      }
+      expect(failed).contains(
+        'FFmpeg (/runner/ffmpeg) failed: exit 1: Unknown encoder libx264'
+      )
+    } finally {
+      if (handed === undefined) delete process.env.TS_E2E_FFMPEG
+      else process.env.TS_E2E_FFMPEG = handed
+    }
+  })
+
+  it('rejects when FFmpeg cannot be started', async function () {
+    const missing = (() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stderr: PassThrough
+      }
+      child.stderr = new PassThrough()
+      setImmediate(() => child.emit('error', new Error('spawn ENOENT')))
+      return child
+    }) as any
+    let failed = ''
+    try {
+      await runFfmpeg(['-y', 'out.mp4'], missing)
+    } catch (error) {
+      failed = String(error)
+    }
+    expect(failed).contains('could not start: spawn ENOENT')
   })
 })
 
