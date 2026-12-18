@@ -15,7 +15,7 @@ export async function assignedUmpireGames(
   const rows = await db
     .selectFrom('umpire_assignments as a')
     .innerJoin('games as g', 'g.id', 'a.game_id')
-    .innerJoin('seasons as s', 's.id', 'g.season_id')
+    .innerJoin('divisions as s', 's.id', 'g.division_id')
     .innerJoin('leagues as l', 'l.id', 's.league_id')
     .select('a.game_id')
     .where('a.game_id', 'in', gameIds)

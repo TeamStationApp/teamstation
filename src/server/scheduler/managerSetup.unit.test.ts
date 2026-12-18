@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import type { CompiledQuery } from 'kysely'
 import { describe, it } from 'mocha'
 
-import { asScheduleSetupChoice } from '../../common/seasonScheduling'
+import { asScheduleSetupChoice } from '../../common/divisionScheduling'
 import { withQueryReplies } from '../../test/queryReplies'
 import { saveScheduleSetup, setupFields } from './setup'
 
@@ -20,7 +20,7 @@ describe('separate scheduler constraint writes', () => {
         const error = await saveScheduleSetup(
           db,
           'league',
-          asScheduleSetupChoice({ seasonIds: [], fieldIds: ['field'] })
+          asScheduleSetupChoice({ divisionIds: [], fieldIds: ['field'] })
         ).catch((caught: unknown) => caught)
         expect(String(error)).includes('Practice area is for practices only')
       }
@@ -30,7 +30,7 @@ describe('separate scheduler constraint writes', () => {
     it(`updates only the submitted columns (selections=${withSelections})`, async () => {
       const request = asScheduleSetupChoice(
         withSelections
-          ? { seasonIds: ['season'], fieldIds: ['field'] }
+          ? { divisionIds: ['division'], fieldIds: ['field'] }
           : { avoidHeadCoachConflicts: false }
       )
       let written = false
@@ -38,15 +38,15 @@ describe('separate scheduler constraint writes', () => {
         ({ sql }) => {
           if (sql.startsWith('insert into "league_schedule_setups"')) {
             const updates = sql.split('do update set ')[1]
-            expect(updates.includes('"season_ids"')).equals(withSelections)
+            expect(updates.includes('"division_ids"')).equals(withSelections)
             expect(updates.includes('"field_ids"')).equals(withSelections)
             expect(updates.includes('"avoid_head_coach_conflicts"')).equals(
               !withSelections
             )
             written = true
           }
-          if (sql.startsWith('select "id" from "seasons"'))
-            return [{ id: 'season' }]
+          if (sql.startsWith('select "id" from "divisions"'))
+            return [{ id: 'division' }]
           if (
             sql.startsWith(
               'select "id", "name", "sizes", "venue_id" from "venue_fields"'
@@ -63,7 +63,7 @@ describe('separate scheduler constraint writes', () => {
           if (sql.includes('from "league_schedule_setups"'))
             return [
               {
-                season_ids: [],
+                division_ids: [],
                 field_ids: [],
                 avoid_head_coach_conflicts: false
               }
@@ -203,7 +203,7 @@ const ownDiamond: WorldField = {
 }
 
 /**
- * What a setup save wrote: the row's columns, and each season list it cut;
+ * What a setup save wrote: the row's columns, and each division list it cut;
  * and how often it read the league's claims before writing.
  */
 interface Written {
@@ -245,9 +245,9 @@ async function saveOver(
       }
       if (sql.startsWith('update ')) {
         expect(sql).includes(
-          '"season_id" in (select "id" from "seasons" where "league_id" = $'
+          '"division_id" in (select "id" from "divisions" where "league_id" = $'
         )
-        // Only the seasons whose choices hold a field taken off.
+        // Only the divisions whose choices hold a field taken off.
         expect(sql).matches(/ and field_ids && \$3::text\[\]$/)
         expect(query.parameters[2]).deep.equals(query.parameters[0])
         written.cuts.push({
@@ -288,8 +288,8 @@ async function saveOver(
           }
         ]
       }
-      if (sql.startsWith('select "id" from "seasons"'))
-        return [{ id: 'season' }]
+      if (sql.startsWith('select "id" from "divisions"'))
+        return [{ id: 'division' }]
       return []
     },
     async db => {
@@ -302,7 +302,7 @@ async function saveOver(
 describe('practice-only fields in the league’s list', () => {
   it('keeps one already listed on a save that names its removals', async () => {
     const written = await saveOver([practiceArea.id, diamond.id], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [diamond.id],
       addedFieldIds: [],
       removedFieldIds: []
@@ -316,7 +316,7 @@ describe('practice-only fields in the league’s list', () => {
 
   it('keeps one already listed on an older client’s whole list, which never held it', async () => {
     const written = await saveOver([practiceArea.id, diamond.id], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [diamond.id],
       addedFieldIds: [diamond.id]
     })
@@ -326,7 +326,7 @@ describe('practice-only fields in the league’s list', () => {
     ])
     // A sized field the whole list leaves out is taken off it, as before.
     const dropped = await saveOver([practiceArea.id, diamond.id], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [],
       addedFieldIds: []
     })
@@ -335,7 +335,7 @@ describe('practice-only fields in the league’s list', () => {
 
   it('takes one in addedFieldIds, for practices', async () => {
     const written = await saveOver([], {
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [],
       addedFieldIds: [practiceArea.id],
       removedFieldIds: []
@@ -345,9 +345,9 @@ describe('practice-only fields in the league’s list', () => {
 })
 
 describe('a field taken off the league’s list by name', () => {
-  it('leaves every season’s game and practice fields, one statement each, and an owned field stays', async () => {
+  it('leaves every division’s game and practice fields, one statement each, and an owned field stays', async () => {
     const written = await saveOver([diamond.id, practiceArea.id], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [],
       addedFieldIds: [],
       removedFieldIds: [diamond.id, ownDiamond.id]
@@ -355,18 +355,18 @@ describe('a field taken off the league’s list by name', () => {
     expect(written.row?.added_field_ids).deep.equals([practiceArea.id])
     expect(written.cuts).deep.equals([
       {
-        table: 'season_schedule_settings',
+        table: 'division_schedule_settings',
         dropped: [diamond.id],
         league: 'league'
       },
       {
-        table: 'season_practice_settings',
+        table: 'division_practice_settings',
         dropped: [diamond.id],
         league: 'league'
       }
     ])
     const owned = await saveOver([], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [],
       addedFieldIds: [],
       removedFieldIds: [ownDiamond.id]
@@ -376,9 +376,9 @@ describe('a field taken off the league’s list by name', () => {
 })
 
 describe('a run choice read before a field was turned off', () => {
-  /** A season's checkbox, resending the run as its screen last read it. */
+  /** A division's checkbox, resending the run as its screen last read it. */
   const toggle = {
-    seasonIds: ['season'],
+    divisionIds: ['division'],
     fieldIds: [diamond.id, ownDiamond.id],
     addedFieldIds: [],
     removedFieldIds: []
@@ -439,7 +439,7 @@ describe('a run choice read before a field was turned off', () => {
 
   it('takes an older client’s whole list as it is', async () => {
     const written = await saveOver([], {
-      seasonIds: ['season'],
+      divisionIds: ['division'],
       fieldIds: [diamond.id],
       addedFieldIds: []
     })

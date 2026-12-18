@@ -39,19 +39,19 @@ describe('league page access to assessments and drafts', function () {
         .execute()
       expect(await flags(104)).deep.eq([true, false])
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: f.teamA })
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: f.teamA })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db
-        .insertInto('season_team_parents')
-        .values({ season_id: f.seasonA, team_id: f.teamA })
+        .insertInto('division_team_parents')
+        .values({ division_id: f.divisionA, team_id: f.teamA })
         .onConflict(oc => oc.doNothing())
         .execute()
       await createDraft(f.h.db, actor(101), f.leagueA, {
         id: 'draft-row',
         name: 'Fall draft',
-        seasonId: f.seasonA
+        divisionId: f.divisionA
       })
       await f.h.db
         .insertInto('draft_teams')
@@ -64,17 +64,17 @@ describe('league page access to assessments and drafts', function () {
         .execute()
       expect(await flags(104)).deep.eq([true, true])
       await f.h.db
-        .updateTable('season_teams')
+        .updateTable('division_teams')
         .set({ active: false })
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .execute()
       expect(await flags(104)).deep.eq([true, false])
       await f.h.db
-        .updateTable('season_teams')
+        .updateTable('division_teams')
         .set({ active: true })
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .execute()
       await f.h.db
         .updateTable('scope_roles')

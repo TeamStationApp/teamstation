@@ -103,11 +103,11 @@ export async function seedEventInfo2People(
     ])
     .execute()
   await f.h.db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: 'member_info2_season',
+      id: 'member_info2_division',
       user_id: userIdOfGumbo(109),
-      season_id: f.seasonA
+      division_id: f.divisionA
     })
     .execute()
   await f.h.db

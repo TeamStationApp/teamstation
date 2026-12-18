@@ -62,7 +62,8 @@ async function restrictedComposers(ctx: HarnessContext): Promise<void> {
   await blocked(r, unlinked, 'Link this device', 'unlinked-blocked.png')
   await r.close(unlinked)
   const readOnly = (await (await r.as('B')).chatConversations()).find(
-    chat => chat.kind === 'seasonAnnouncements' && !chat.canPost && !chat.closed
+    chat =>
+      chat.kind === 'divisionAnnouncements' && !chat.canPost && !chat.closed
   )
   assert(readOnly != null, 'A genuinely read-only audience is required')
   const reader = await r.attach('B', 'read-only-recipient')
@@ -70,7 +71,7 @@ async function restrictedComposers(ctx: HarnessContext): Promise<void> {
   await blocked(
     r,
     reader,
-    'Only season staff post here. You can react.',
+    'Only division staff post here. You can react.',
     'read-only-blocked.png'
   )
   await r.close(reader)

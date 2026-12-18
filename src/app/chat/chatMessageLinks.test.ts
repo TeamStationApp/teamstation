@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { userIdOfGumbo } from '../../common/userId'
 import {
   chatLinkAddress,
   chatLinkRoute,
@@ -337,6 +338,33 @@ describe('chat message links', () => {
       ['/account/tv', 'teamStationTv']
     ])
       expect(route(origin + path)?.name, path).equals(name)
+  })
+
+  it('opens a 1.x division link in the app, as the division it names', () => {
+    expect(route(active + '/seasons/sea_1?tab=standings')).deep.equals({
+      name: 'division',
+      divisionId: 'sea_1',
+      tab: 'standings',
+      when: undefined
+    })
+    expect(route(active + '/seasons/sea_1/people/2')).deep.equals({
+      name: 'person',
+      kind: 'division',
+      id: 'sea_1',
+      userId: userIdOfGumbo(2)
+    })
+    expect(
+      route(active + `/seasons/sea_1/people/${userIdOfGumbo(2)}`)?.name
+    ).equals('person')
+    for (const [path, name] of [
+      ['/seasons/sea_1/manage', 'groupSettings'],
+      ['/groups/season/sea_1/settings', 'groupSettings'],
+      ['/groups/league/lea_1/scheduler/seasons/sea_1', 'scheduleDivision']
+    ])
+      expect(route(active + path)?.name, path).equals(name)
+    // Not a division's id, or not a path the router reads: the browser's.
+    for (const path of ['/seasons/szn_1', '/seasons/sea_1/unrecognized'])
+      expect(route(active + path), path).equals(undefined)
   })
 
   it('drops tokens from production links when a native build has no verified origin', () => {

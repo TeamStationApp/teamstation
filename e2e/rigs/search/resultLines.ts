@@ -15,7 +15,7 @@ import { moved } from '../umpires/session'
  * - Quorra Longline guards all six and plays for Demo Hawks and four
  *   Quorra teams: that line is long.
  * - Quorra Shortline plays for Demo Hawks only: that line is short.
- * - Quorra Comets plays in eight seasons: its line is long.
+ * - Quorra Comets plays in eight divisions: its line is long.
  * - `crowd` more people, Quorra Crowd 01…, each guarding the six wards:
  *   with them the term answers the most rows a search gives.
  * - `members` people, Hundred Member 001…, each guarding the six wards, on
@@ -126,7 +126,7 @@ export async function guarding(
   )
 }
 
-/** A team Demo League owns, in its regular season. */
+/** A team Demo League owns, in its regular division. */
 export async function leagueTeam(
   sql: Sql,
   world: FixtureManifest,
@@ -136,8 +136,8 @@ export async function leagueTeam(
   await insertRows(sql, 'teams', [
     { id, name, kind: 'full', league_id: world.ids.league }
   ])
-  await insertRows(sql, 'season_teams', [
-    { team_id: id, season_id: world.ids.regular, active: true }
+  await insertRows(sql, 'division_teams', [
+    { team_id: id, division_id: world.ids.regular, active: true }
   ])
   return id
 }
@@ -175,9 +175,9 @@ export async function seedResultLines(
     await onTeam(sql, await leagueTeam(sql, world, 'Quorra ' + name), [
       longline
     ])
-  // A team in eight seasons.
+  // A team in eight divisions.
   const comets = await leagueTeam(sql, world, 'Quorra Comets')
-  const seasons = Array.from({ length: 8 }, (_, at) => ({
+  const divisions = Array.from({ length: 8 }, (_, at) => ({
     id: newId('sea'),
     league_id: world.ids.league,
     name: `Quorra ${2020 + at} Championship Series`,
@@ -186,13 +186,13 @@ export async function seedResultLines(
     ends_on: moved(world, '2027-06-30'),
     timezone: 'America/Los_Angeles'
   }))
-  await insertRows(sql, 'seasons', seasons)
+  await insertRows(sql, 'divisions', divisions)
   await insertRows(
     sql,
-    'season_teams',
-    seasons.map(season => ({
+    'division_teams',
+    divisions.map(division => ({
       team_id: comets,
-      season_id: season.id,
+      division_id: division.id,
       active: true
     }))
   )

@@ -1242,7 +1242,7 @@ export default defineHarness({
       const press = async (): Promise<void> => {
         await m.tapOn({ css: box, timeout: 15000 })
       }
-      // The screen's own button, which comes with the first season chosen.
+      // The screen's own button, which comes with the first division chosen.
       const NEXT = ['Next', 'text-width-button-pill']
       for (const way of ['checked', 'unchecked']) {
         await colorsCross(page, square, press, ['fill', 'border'])

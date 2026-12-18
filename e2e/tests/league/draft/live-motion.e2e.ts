@@ -310,9 +310,9 @@ async function startSwap(ctx: HarnessContext): Promise<void> {
         kind: 'full',
         league_id: world.ids.league
       })
-      await insert(sql, 'season_teams', {
+      await insert(sql, 'division_teams', {
         team_id: third,
-        season_id: world.ids.regular,
+        division_id: world.ids.regular,
         active: true
       })
       await eased(
@@ -1151,7 +1151,7 @@ async function warnings(ctx: HarnessContext): Promise<void> {
 
 /**
  * On a draft being set up, the league age cutoff's step grows in above the
- * others and collapses, as the season gains and loses the year it needs,
+ * others and collapses, as the division gains and loses the year it needs,
  * the steps below moving with it and their numbers cross-fading.
  */
 async function cutoffStep(ctx: HarnessContext): Promise<void> {
@@ -1173,7 +1173,7 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
           run,
           'the cutoff step collapses',
           async () => {
-            answers.set({ seasonYear: null })
+            answers.set({ divisionYear: null })
             await contains(run.web, 'Step 1: Choose players')
             await element(run.web, step, true)
           },
@@ -1198,7 +1198,7 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The create dialog's form and its season page swap, the dialog's height
+ * The create dialog's form and its division page swap, the dialog's height
  * easing, and a failed create's error grows in and collapses.
  */
 async function createDialog(ctx: HarnessContext): Promise<void> {
@@ -1217,28 +1217,28 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
       const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
       await tap(run, '^Create draft$')
       await element(web, '[data-testid="draft-create-form"]')
-      // The season control reads the season's name when the league has one,
-      // else Choose season: the form's first button.
-      const season = await web.web.evaluate(() => {
+      // The division control reads the division's name when the league has one,
+      // else Choose division: the form's first button.
+      const division = await web.web.evaluate(() => {
         const form = document.querySelector('[data-testid="draft-create-form"]')
         const button =
           form === null ? null : form.querySelector('[role="button"]')
         return button === null ? '' : String(button.textContent).trim()
       })
-      expect(season, 'the season control').not.eq('')
-      await eased(run, 'the season page swaps in', async () => {
+      expect(division, 'the division control').not.eq('')
+      await eased(run, 'the division page swaps in', async () => {
         await web.m.tapOn({
-          text: '^' + season.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
+          text: '^' + division.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
           timeout: 15000
         })
-        await element(web, '[data-testid="draft-create-seasons"]')
+        await element(web, '[data-testid="draft-create-divisions"]')
         await element(web, '[data-testid="draft-create-form"]', true)
       })
       await eased(run, 'the form swaps back', async () => {
         // The dialog's own Back: the page's header has one too, under it.
-        await tapCss(run, '[data-testid="draft-create-season-back"]')
+        await tapCss(run, '[data-testid="draft-create-division-back"]')
         await element(web, '[data-testid="draft-create-form"]')
-        await element(web, '[data-testid="draft-create-seasons"]', true)
+        await element(web, '[data-testid="draft-create-divisions"]', true)
       })
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
@@ -1248,12 +1248,15 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
         reduced ? 'Quiet draft' : 'Moving draft'
       )
       await web.m.tapOn({
-        text: '^' + season.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
+        text: '^' + division.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
         timeout: 15000
       })
       await element(web, '[data-testid="draft-create-form"]', true)
-      await tapCss(run, '[data-testid="draft-create-seasons"] [role="button"]')
-      await element(web, '[data-testid="draft-create-seasons"]', true)
+      await tapCss(
+        run,
+        '[data-testid="draft-create-divisions"] [role="button"]'
+      )
+      await element(web, '[data-testid="draft-create-divisions"]', true)
       await new Promise(resolve => setTimeout(resolve, 600))
       const creates = await holdRequests(web, '*/drafts', 'POST')
       try {

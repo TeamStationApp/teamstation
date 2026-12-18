@@ -1,4 +1,4 @@
-import type { GameWeekPart, ScheduleSettings } from './seasonScheduling'
+import type { GameWeekPart, ScheduleSettings } from './divisionScheduling'
 
 /** Calendar day numbers count dates, independently of timezone offsets and DST. */
 export function gameWeekPart(day: number): {

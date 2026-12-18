@@ -30,7 +30,10 @@ function heldClient(): {
     draft: PracticeSettings
   }> = []
   const client = {
-    savePracticeSettings: async (_seasonId: string, draft: PracticeSettings) =>
+    savePracticeSettings: async (
+      _divisionId: string,
+      draft: PracticeSettings
+    ) =>
       await new Promise<PracticeSettings>((resolve, reject) => {
         held.push({ resolve, reject, draft })
       })
@@ -62,7 +65,7 @@ const settledYet = async (promise: Promise<unknown>): Promise<boolean> => {
 }
 
 describe('practiceSettingsSettled', () => {
-  it('answers at once, with nothing, when no save is on its way, for a client that never saved or a season it did not', async () => {
+  it('answers at once, with nothing, when no save is on its way, for a client that never saved or a division it did not', async () => {
     const { client, answer } = heldClient()
     expect(await practiceSettingsSettled(client, 'sea_a')).equals(undefined)
     savePracticeDraft(client, 'sea_b', DRAFT).catch(() => undefined)
@@ -73,7 +76,7 @@ describe('practiceSettingsSettled', () => {
     await flush()
   })
 
-  it('waits for the season’s save, and for one sent while it waits, and answers with what the last one stored', async () => {
+  it('waits for the division’s save, and for one sent while it waits, and answers with what the last one stored', async () => {
     const { client, answer } = heldClient()
     savePracticeDraft(client, 'sea_a', DRAFT).catch(() => undefined)
     const settled = practiceSettingsSettled(client, 'sea_a')

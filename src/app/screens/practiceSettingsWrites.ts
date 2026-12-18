@@ -14,21 +14,21 @@ const writes = new WeakMap<
  */
 export async function savePracticeDraft(
   client: TeamStationClient,
-  seasonId: string,
+  divisionId: string,
   draft: PracticeSettings,
   addedFieldIds?: string[]
 ): Promise<PracticeSettings> {
-  const seasons =
+  const divisions =
     writes.get(client) ?? new Map<string, Promise<PracticeSettings>>()
-  writes.set(client, seasons)
-  const previous = seasons.get(seasonId)
+  writes.set(client, divisions)
+  const previous = divisions.get(divisionId)
   const save = async (): Promise<PracticeSettings> =>
-    await client.savePracticeSettings(seasonId, draft, addedFieldIds)
+    await client.savePracticeSettings(divisionId, draft, addedFieldIds)
   const current = previous == null ? save() : previous.then(save, save)
-  seasons.set(seasonId, current)
+  divisions.set(divisionId, current)
   current.then(
     () => {
-      if (seasons.get(seasonId) === current) seasons.delete(seasonId)
+      if (divisions.get(divisionId) === current) divisions.delete(divisionId)
     },
     () => {
       // Keep the failure until the next reader sees it or a later snapshot saves.
@@ -38,7 +38,7 @@ export async function savePracticeDraft(
 }
 
 /**
- * Waits until no save of the season's practice settings is on its way, for a
+ * Waits until no save of the division's practice settings is on its way, for a
  * screen that shows what was saved. Answers with the settings the last save
  * stored, or undefined when there was no save to wait for or the last one
  * failed, for the screen to read them itself. A save that failed is left
@@ -47,38 +47,41 @@ export async function savePracticeDraft(
  */
 export async function practiceSettingsSettled(
   client: TeamStationClient,
-  seasonId: string
+  divisionId: string
 ): Promise<PracticeSettings | undefined> {
-  const seasons = writes.get(client)
-  if (seasons == null) return undefined
+  const divisions = writes.get(client)
+  if (divisions == null) return undefined
   let saved: PracticeSettings | undefined
   for (;;) {
-    const current = seasons.get(seasonId)
+    const current = divisions.get(divisionId)
     if (current == null) return saved
     saved = await current.catch(() => undefined)
     // Still the same save: it failed, and stays for its reader. A later
     // save sent meanwhile is waited for too.
-    if (seasons.get(seasonId) === current) return undefined
+    if (divisions.get(divisionId) === current) return undefined
   }
 }
 
 export async function waitForPracticeSettings(
   client: TeamStationClient,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<void> {
-  const seasons = writes.get(client)
-  if (seasons == null) return
+  const divisions = writes.get(client)
+  if (divisions == null) return
   await Promise.all(
-    seasonIds.map(async seasonId => {
+    divisionIds.map(async divisionId => {
       for (;;) {
-        const current = seasons.get(seasonId)
+        const current = divisions.get(divisionId)
         if (current == null) return
         try {
           await current
         } catch (error) {
-          if (seasons.has(seasonId) && seasons.get(seasonId) !== current)
+          if (
+            divisions.has(divisionId) &&
+            divisions.get(divisionId) !== current
+          )
             continue
-          seasons.delete(seasonId)
+          divisions.delete(divisionId)
           throw error
         }
       }

@@ -6,10 +6,10 @@ import { UMPIRE_SORT_KEYS } from '../../common/umpireSort'
 
 const sortKeys =
   '`date` (the calendar day in the zone the schedule is shown in), ' +
-  '`season` (the season name), `seasonPriority` (the league season order, ' +
-  'seasons with none after, by name) or `certification` (the season’s ' +
+  '`division` (the division name), `divisionPriority` (the league division order, ' +
+  'divisions with none after, by name) or `certification` (the division’s ' +
   'required umpire level), each with an optional leading `-` for the other ' +
-  'direction; `season` and `seasonPriority` are one field. Date, start time ' +
+  'direction; `division` and `divisionPriority` are one field. Date, start time ' +
   'and game id break every tie, newest first under `-date`'
 
 /** A saved umpire availability filter, or null when none is saved. */
@@ -49,7 +49,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
           'different fields, ' +
           sortKeys +
           '. `[]` is the empty sort (date, start time and id alone); null ' +
-          'is none saved, which sorts by `date` then `season`. Saving it ' +
+          'is none saved, which sorts by `date` then `division`. Saving it ' +
           'never changes the other settings.'
       }
     }
@@ -229,7 +229,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
     [
       '/leagues/{leagueId}/umpire-requirements',
       ['get', 'put'],
-      'Read or replace current and upcoming season umpire requirements'
+      'Read or replace current and upcoming division umpire requirements'
     ],
     [
       '/leagues/{leagueId}/umpire-candidates',
@@ -455,23 +455,23 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
     '/leagues/{leagueId}/umpire-requirements'
   ] as Record<string, Record<string, unknown>>
   requirementsPath.get.description =
-    'Each of `seasons` is `{ id, name, logoUrl, leagueId, leaguePictureUrl, ' +
+    'Each of `divisions` is `{ id, name, logoUrl, leagueId, leaguePictureUrl, ' +
     'requirement, priority }`. `leaguePictureUrl` is the league\u2019s signed picture, ' +
-    'or null, which a season with no `logoUrl` is drawn with. `priority` is ' +
-    'the season\u2019s position in the league season order, 1 first, or null ' +
-    'for none; seasons run in that order, those with none after by start ' +
+    'or null, which a division with no `logoUrl` is drawn with. `priority` is ' +
+    'the division\u2019s position in the league division order, 1 first, or null ' +
+    'for none; divisions run in that order, those with none after by start ' +
     'date and name.'
-  paths['/leagues/{leagueId}/umpire-season-priority'] = {
+  paths['/leagues/{leagueId}/umpire-division-priority'] = {
     put: {
       summary:
-        'Save the league season order the umpire schedule’s seasonPriority sort follows',
+        'Save the league division order the umpire schedule’s divisionPriority sort follows',
       description:
-        'Writes the order whole, as an administrator: `seasonIds` are ' +
-        'current and upcoming seasons of the league, as ' +
+        'Writes the order whole, as an administrator: `divisionIds` are ' +
+        'current and upcoming divisions of the league, as ' +
         '`GET /leagues/{leagueId}/umpire-requirements` lists them, first to ' +
-        'last, and take positions 1…N. The league\u2019s other seasons lose ' +
-        'their position, and a season created later has none, so it sorts ' +
-        'last. Answers `seasons` as the requirements read does.',
+        'last, and take positions 1…N. The league\u2019s other divisions lose ' +
+        'their position, and a division created later has none, so it sorts ' +
+        'last. Answers `divisions` as the requirements read does.',
       security: [{ bearer: [] }],
       parameters,
       requestBody: {
@@ -480,9 +480,9 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['seasonIds'],
+              required: ['divisionIds'],
               properties: {
-                seasonIds: {
+                divisionIds: {
                   type: 'array',
                   minItems: 1,
                   maxItems: 500,
@@ -498,7 +498,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
         ...responses,
         200: {
           description:
-            'The league\u2019s current and upcoming seasons in their new order'
+            'The league\u2019s current and upcoming divisions in their new order'
         }
       }
     }
@@ -509,9 +509,9 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
       'application/json': {
         schema: {
           type: 'object',
-          required: ['seasonIds', 'levelId', 'types'],
+          required: ['divisionIds', 'levelId', 'types'],
           properties: {
-            seasonIds: {
+            divisionIds: {
               type: 'array',
               minItems: 1,
               items: { type: 'string' }
@@ -560,7 +560,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
             default: 'umpire'
           },
           description:
-            'Legacy umpire involvement or administrator league view; schedule admits league admins and umpires and defaults to seasons whose end date has not passed in the season timezone'
+            'Legacy umpire involvement or administrator league view; schedule admits league admins and umpires and defaults to divisions whose end date has not passed in the division timezone'
         },
         {
           name: 'paged',
@@ -577,7 +577,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
             'Up to two comma-separated keys of different fields, ' +
             sortKeys +
             '; `none` sorts by date, start time and id alone. Omitted takes ' +
-            'the league default (`settings.sort`), else `date,season`. The ' +
+            'the league default (`settings.sort`), else `date,division`. The ' +
             'answer names the sort it applied as `sort`. Anything else is a 400'
         },
         {
@@ -605,11 +605,11 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
             'Page size. Only with `paged`. Every page computes the whole schedule, so a page may hold up to 500 rows'
         },
         {
-          name: 'priorSeasons',
+          name: 'priorDivisions',
           in: 'query',
           schema: { type: 'boolean', default: false },
           description:
-            'Requires view=schedule. Only league administrators may enable this to include ended seasons; false retains current and upcoming seasons'
+            'Requires view=schedule. Only league administrators may enable this to include ended divisions; false retains current and upcoming divisions'
         },
         {
           name: 'timezone',

@@ -3,10 +3,10 @@ import { asArray, type Cleaner } from 'cleaners'
 import { asLiteral } from './asLiteral'
 
 /**
- * What somebody may do on a league, a season or a team, besides watch.
+ * What somebody may do on a league, a division or a team, besides watch.
  *
  * Five flags and one role above them all. A flag set on a league reaches its
- * seasons and their teams, a season's reaches its teams, and a team's reaches
+ * divisions and their teams, a division's reaches its teams, and a team's reaches
  * that team alone. An administrator of any of those holds every flag without
  * having one set: `admin` is the role that can do everything, and the flags
  * are the pieces of it that can be handed out one at a time.

@@ -2,7 +2,7 @@ import { mostRestrictive, type PlayerNamePrivacy } from './playerNamePrivacy'
 
 /**
  * How a person's name is written anywhere in the app: first name, last
- * initial, `Jordan P`, unless the player's league, season or team has chosen
+ * initial, `Jordan P`, unless the player's league, division or team has chosen
  * another public format (`playerNamePrivacy.ts`), which only the server picks.
  *
  * The full name is stored — it is what the import sent, what a parent would
@@ -10,7 +10,7 @@ import { mostRestrictive, type PlayerNamePrivacy } from './playerNamePrivacy'
  * sends it to nobody except whoever may see it — `mayViewFullNames` on the
  * server: whoever may edit it (`mayEditName`: a guardian, the player, a site
  * administrator, and an administrator, coach, assistant or scorekeeper of a
- * team the player plays for, set on the team or carried down from its season
+ * team the player plays for, set on the team or carried down from its division
  * or league, or that team's owner or manager), and an administrator, coach
  * or assistant of a level whose people list holds the person. To them every
  * read that names the person to them names them in full. Its halves, which

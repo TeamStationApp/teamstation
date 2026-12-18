@@ -99,30 +99,30 @@ export function leagueTint(leagueId: string): string {
 }
 
 /**
- * A season's tile colour: its league's, so every season of a league reads as
+ * A division's tile colour: its league's, so every division of a league reads as
  * that league, or by its own id when it has no league.
  */
-export function seasonTint(season: {
+export function divisionTint(division: {
   id: string
   leagueId?: string | null
 }): string {
-  return season.leagueId != null && season.leagueId !== ''
-    ? leagueTint(season.leagueId)
-    : tintOf(season.id)
+  return division.leagueId != null && division.leagueId !== ''
+    ? leagueTint(division.leagueId)
+    : tintOf(division.id)
 }
 
 /**
- * The picture a season is drawn with: its own, or else its league's, or null
- * for initials on `seasonTint`.
+ * The picture a division is drawn with: its own, or else its league's, or null
+ * for initials on `divisionTint`.
  */
-export function seasonPicture(season: {
+export function divisionPicture(division: {
   pictureUrl?: string | null
   leaguePictureUrl?: string | null
 }): string | null {
-  if (season.pictureUrl != null && season.pictureUrl !== '')
-    return season.pictureUrl
-  if (season.leaguePictureUrl != null && season.leaguePictureUrl !== '')
-    return season.leaguePictureUrl
+  if (division.pictureUrl != null && division.pictureUrl !== '')
+    return division.pictureUrl
+  if (division.leaguePictureUrl != null && division.leaguePictureUrl !== '')
+    return division.leaguePictureUrl
   return null
 }
 
@@ -152,17 +152,17 @@ export function personTile(person: { userId: string; name: string }): {
   }
 }
 
-/** A team, league or season, as its tile draws it. */
+/** A team, league or division, as its tile draws it. */
 export interface GroupTileSource {
-  kind: 'team' | 'league' | 'season'
+  kind: 'team' | 'league' | 'division'
   /** Null only for a group not saved yet: the theme's untinted tile. */
   id: string | null
-  /** A season's league. */
+  /** A division's league. */
   leagueId?: string | null
   name: string
   /** The group's own picture. */
   uri?: string | null
-  /** A season's league's picture. */
+  /** A division's league's picture. */
   leagueUri?: string | null
 }
 
@@ -174,7 +174,7 @@ export interface GroupTile {
   uri: string | null
 }
 
-/** A saved team's, league's or season's colour, by its id. */
+/** A saved team's, league's or division's colour, by its id. */
 export function groupTint(
   group: Pick<GroupTileSource, 'kind' | 'leagueId'> & { id: string }
 ): string {
@@ -182,12 +182,12 @@ export function groupTint(
     ? teamTint(group.id)
     : group.kind === 'league'
       ? leagueTint(group.id)
-      : seasonTint({ id: group.id, leagueId: group.leagueId })
+      : divisionTint({ id: group.id, leagueId: group.leagueId })
 }
 
 /**
  * What a group's tile shows: its initials, its colour and its picture. One
- * answer for every surface, chat included, so a team, league or season is the
+ * answer for every surface, chat included, so a team, league or division is the
  * same tile everywhere.
  */
 export function groupTile(group: GroupTileSource): GroupTile {
@@ -209,7 +209,7 @@ export function groupTile(group: GroupTileSource): GroupTile {
     uri:
       kind === 'league'
         ? (group.uri ?? null)
-        : seasonPicture({
+        : divisionPicture({
             pictureUrl: group.uri,
             leaguePictureUrl: group.leagueUri
           })

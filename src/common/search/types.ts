@@ -187,7 +187,7 @@ export const asLocation: Cleaner<Location> = raw => {
 export type SearchMode = 'all' | 'people'
 
 /**
- * Whether a search's rows draw their kind pill (Person, Team, Season,
+ * Whether a search's rows draw their kind pill (Person, Team, Division,
  * League): only where the search can answer more than one kind, as the
  * Search screen's general search (`all`) can. A one-kind search, such as a
  * league pool's people search, draws none.
@@ -223,18 +223,18 @@ export interface SearchAsk {
 }
 
 /** What kind of organization a group result is. */
-export type SearchGroupKind = 'league' | 'season' | 'team'
+export type SearchGroupKind = 'league' | 'division' | 'team'
 
-/** A league, season or team found by a search. */
+/** A league, division or team found by a search. */
 export interface SearchGroupResult {
   kind: SearchGroupKind
   id: string
   name: string
   imageUrl: string | null
-  /** The middle line: a team's or season's city; null for a league. */
+  /** The middle line: a team's or division's city; null for a league. */
   cityLine: string | null
   /**
-   * A team's seasons and leagues, a season's league, a league's city; empty
+   * A team's divisions and leagues, a division's league, a league's city; empty
    * when there are none.
    */
   associations: string
@@ -246,7 +246,7 @@ export interface SearchGroupResult {
 }
 
 /** How near a person found for Add Existing Player is, nearest first. */
-export type SearchPersonTier = 'mine' | 'season' | 'league'
+export type SearchPersonTier = 'mine' | 'division' | 'league'
 
 /**
  * What Add Existing Player's card needs of a person beside the row, carried
@@ -268,7 +268,7 @@ export interface SearchRosterFields {
   shortParts: { first: string; last: string }
   bats: 'left' | 'right' | 'switch' | null
   throws: 'left' | 'right' | null
-  /** The teams they play for in a current or future season, as seen. */
+  /** The teams they play for in a current or future division, as seen. */
   teams: Array<{ teamId: string; name: string }>
   tier: SearchPersonTier
   /**
@@ -299,7 +299,7 @@ const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
   asEither(asNull, cleaner)
 
 export const asSearchGroupResult: Cleaner<SearchGroupResult> = asObject({
-  kind: asLiteral('league', 'season', 'team'),
+  kind: asLiteral('league', 'division', 'team'),
   id: asWord(ID_MAX),
   name: asText(TEXT_MAX),
   imageUrl: asNullable(asText(2048)),
@@ -318,7 +318,7 @@ const asSearchRosterShape = asObject({
   bats: asLiteral('left', 'right', 'switch', null),
   throws: asLiteral('left', 'right', null),
   teams: asArray(asObject({ teamId: asWord(ID_MAX), name: asText(TEXT_MAX) })),
-  tier: asLiteral('mine', 'season', 'league'),
+  tier: asLiteral('mine', 'division', 'league'),
   matched: asOptional(asArray(asText(TEXT_MAX)))
 })
 

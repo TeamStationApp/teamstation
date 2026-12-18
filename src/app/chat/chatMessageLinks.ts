@@ -4,7 +4,7 @@ import tlds from 'tlds'
 import { MAX_BODY } from '../../common/chatContent'
 import { PRIMARY_HOST, WEB_HOST } from '../../common/primaryUrl'
 import { routeOfUrl } from '../navigation/deepLink'
-import { type Route, routePath } from '../navigation/routes'
+import { legacyDivisionPath, type Route, routePath } from '../navigation/routes'
 import { CacheUrl } from '../sync/cacheUrl'
 import { chatLinkOrigins, openChatBrowser } from './chatBrowser'
 
@@ -240,8 +240,18 @@ function normalizedPath(path: string): string {
   return normalized === '' ? '/' : normalized
 }
 
-/** Canonical share paths and the complete older spellings the router still reads. */
+/**
+ * Whether `path` is `route`'s, as written now or as an older build wrote it:
+ * a 1.x division address (`legacyDivisionPath`) is read as the one it names.
+ */
 function matchesRoute(path: string, route: Route): boolean {
+  if (matchesSpelling(path, route)) return true
+  const upgraded = normalizedPath(legacyDivisionPath(path))
+  return upgraded !== path && matchesSpelling(upgraded, route)
+}
+
+/** Canonical share paths and the complete older spellings the router still reads. */
+function matchesSpelling(path: string, route: Route): boolean {
   const canonical = normalizedPath(routePath(route).split('?')[0])
   if (canonical === path) return true
   switch (route.name) {
@@ -265,7 +275,9 @@ function matchesRoute(path: string, route: Route): boolean {
     case 'player':
       return /^\/players\/[1-9]\d*$/.test(path)
     case 'person':
-      return /^\/(?:leagues|seasons|teams)\/[^/]+\/people\/[1-9]\d*$/.test(path)
+      return /^\/(?:leagues|divisions|teams)\/[^/]+\/people\/[1-9]\d*$/.test(
+        path
+      )
     default:
       return false
   }

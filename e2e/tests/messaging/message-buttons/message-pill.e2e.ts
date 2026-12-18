@@ -334,7 +334,7 @@ async function coach(run: Run): Promise<void> {
  */
 async function game(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('chat-league')
-  const { league, season, hawksNext } = world.ids
+  const { league, division, hawksNext } = world.ids
   const blair = world.accounts.parentBlair
   const lena = world.accounts.leagueAdmin
   const type = makeId('umpireType')
@@ -355,14 +355,14 @@ async function game(ctx: HarnessContext): Promise<void> {
   )
   await sql(
     ctx,
-    'insert into season_umpire_requirements (season_id, level_id) values ($1, $2)',
-    [season, level]
+    'insert into division_umpire_requirements (division_id, level_id) values ($1, $2)',
+    [division, level]
   )
   await sql(
     ctx,
-    `insert into season_umpire_type_requirements (season_id, type_id, required_count, optional_count)
+    `insert into division_umpire_type_requirements (division_id, type_id, required_count, optional_count)
      values ($1, $2, 1, 0)`,
-    [season, type]
+    [division, type]
   )
   await sql(
     ctx,

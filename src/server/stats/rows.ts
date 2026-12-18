@@ -13,7 +13,7 @@ import { DEFAULT_ERA_INNINGS, type StatRow } from '../stats'
  *
  * Every figure the app shows is a sum of these rows, so this is the one place
  * that fetches them and every screen asks the same question with a different
- * filter: one game for a box score, a team and a season for a team's table, a
+ * filter: one game for a box score, a team and a division for a team's table, a
  * player for their own page.
  */
 export interface StatRowFilter {
@@ -24,32 +24,34 @@ export interface StatRowFilter {
   /** Every id one person has had — see `admin/people.ts`. */
   userIds?: string[]
   teamId?: string
-  seasonId?: string
+  divisionId?: string
   /** The calendar year the game was played in. */
   year?: number
-  /** Games played by this moment, for a season-to-date average. */
+  /** Games played by this moment, for a division-to-date average. */
   playedBy?: Date
-  /** Any game either of these teams played, for a one-off with no season. */
+  /** Any game either of these teams played, for a one-off with no division. */
   teamIds?: string[]
 }
 
 /** What a player's page narrows its figures and highlights to. */
 export interface PlayerFilter {
-  seasonId?: string
+  divisionId?: string
   teamId?: string
   /** The calendar year the game was played in. */
   year?: number
 }
 
 /**
- * The season, team and year a player's page asked for, read from the query
+ * The division, team and year a player's page asked for, read from the query
  * the same way for their stats and their highlights. An empty value, and a
  * year that is not four digits, is not a filter.
  */
 export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
-  const { seasonId, teamId, year } = query
+  const { divisionId, teamId, year } = query
   return {
-    ...(typeof seasonId === 'string' && seasonId !== '' ? { seasonId } : {}),
+    ...(typeof divisionId === 'string' && divisionId !== ''
+      ? { divisionId }
+      : {}),
     ...(typeof teamId === 'string' && teamId !== '' ? { teamId } : {}),
     ...(typeof year === 'string' && /^\d{4}$/.test(year)
       ? { year: Number(year) }
@@ -59,10 +61,10 @@ export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
 
 export interface StatRowWithGame extends StatRow {
   gameId: string
-  seasonId: string | null
+  divisionId: string | null
   startAt: Date | string | null
-  seasonName: string | null
-  seasonYear: number | null
+  divisionName: string | null
+  divisionYear: number | null
   teamName: string | null
   /** The caller shortens these; a whole name never leaves a route. */
   firstName: string | null
@@ -81,8 +83,8 @@ export async function statRows(
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
     .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'game_player_stats.gumbo_id')
     .innerJoin('users', 'users.id', 'gumbo_ids.user_id')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
-    .leftJoin('leagues', 'leagues.id', 'seasons.league_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
+    .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
     .select([
       'game_player_stats.extra as extra',
@@ -116,15 +118,15 @@ export async function statRows(
       'game_player_stats.pitch_k as pitchK',
       'game_player_stats.pitch_r as pitchR',
       'game_player_stats.pitch_er as pitchEr',
-      'games.season_id as seasonId',
+      'games.division_id as divisionId',
       'games.start_at as startAt',
-      'seasons.name as seasonName',
-      'seasons.year as seasonYear',
+      'divisions.name as divisionName',
+      'divisions.year as divisionYear',
       'teams.name as teamName',
       'users.first_name as firstName',
       'users.last_name as lastName',
       'users.display_name as displayName',
-      sql<number>`coalesce(seasons.era_innings, leagues.era_innings, ${DEFAULT_ERA_INNINGS})`.as(
+      sql<number>`coalesce(divisions.era_innings, leagues.era_innings, ${DEFAULT_ERA_INNINGS})`.as(
         'eraInnings'
       )
     ])
@@ -147,8 +149,8 @@ export async function statRows(
   if (filter.teamId != null) {
     query = query.where('game_player_stats.team_id', '=', filter.teamId)
   }
-  if (filter.seasonId != null) {
-    query = query.where('games.season_id', '=', filter.seasonId)
+  if (filter.divisionId != null) {
+    query = query.where('games.division_id', '=', filter.divisionId)
   }
   if (filter.year != null) {
     query = query

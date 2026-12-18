@@ -249,7 +249,7 @@ describe('ExistingPlayerSheet', function () {
     const fake = await mount()
     await answer(fake, [])
     expect(text()).includes(
-      'No players on your teams, season or league yet. Type three letters to search all players.'
+      'No players on your teams, division or league yet. Type three letters to search all players.'
     )
     await type('Zzz')
     // The clear button shows while the field holds text.

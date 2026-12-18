@@ -60,25 +60,25 @@ describe('resolving an opponent by name', function () {
     }
   })
 
-  const season = [
+  const division = [
     { id: herons, name: 'Harbor Herons' },
     { id: sealions, name: 'Sea Lions (Gehrig)' }
   ]
 
-  it('finds a team of the season by its name, in any case and spacing', async function () {
+  it('finds a team of the division by its name, in any case and spacing', async function () {
     const found = await resolveOpponent(db!, ' HARBOR  herons ', {
-      seasonTeams: season,
+      divisionTeams: division,
       createdFrom: 'import',
       dryRun: true
     })
     expect(found).deep.equals({
       id: herons,
       name: 'Harbor Herons',
-      found: 'season'
+      found: 'division'
     })
   })
 
-  it('finds no team of the season by a coach, a number or a bracket', async function () {
+  it('finds no team of the division by a coach, a number or a bracket', async function () {
     for (const name of [
       'NP3 Gehrig',
       'Harbor Herons 2',
@@ -86,7 +86,7 @@ describe('resolving an opponent by name', function () {
       'Sea Lions (Ruth)'
     ]) {
       const found = await resolveOpponent(db!, name, {
-        seasonTeams: season,
+        divisionTeams: division,
         createdFrom: 'import',
         dryRun: true
       })
@@ -99,14 +99,14 @@ describe('resolving an opponent by name', function () {
     const known = new Map<string, string>()
     // A looser spelling is another team.
     const loose = await resolveOpponent(db!, 'Gulls', {
-      seasonTeams: season,
+      divisionTeams: division,
       createdFrom: 'import',
       dryRun: true
     })
     expect(loose.found).equals('created')
 
     const found = await resolveOpponent(db!, 'gulls -  livestream', {
-      seasonTeams: season,
+      divisionTeams: division,
       createdFrom: 'import',
       known
     })
@@ -118,7 +118,7 @@ describe('resolving an opponent by name', function () {
     expect(known.get('gulls - livestream')).equals(gulls)
 
     const again = await resolveOpponent(db!, 'Gulls - Livestream', {
-      seasonTeams: season,
+      divisionTeams: division,
       createdFrom: 'import',
       known
     })
@@ -131,7 +131,7 @@ describe('resolving an opponent by name', function () {
 
   it('makes an external team for a name nobody holds', async function () {
     const found = await resolveOpponent(db!, 'Cormorant Cove', {
-      seasonTeams: [],
+      divisionTeams: [],
       createdFrom: 'import'
     })
     expect(found.found).equals('created')
@@ -147,7 +147,7 @@ describe('resolving an opponent by name', function () {
     })
 
     const again = await resolveOpponent(db!, 'Cormorant Cove', {
-      seasonTeams: [],
+      divisionTeams: [],
       createdFrom: 'import'
     })
     expect(again).deep.equals({
@@ -159,7 +159,7 @@ describe('resolving an opponent by name', function () {
 
   it('records where a team it makes came from', async function () {
     const found = await resolveOpponent(db!, 'Scheduled Rivals', {
-      seasonTeams: [],
+      divisionTeams: [],
       createdFrom: 'api'
     })
     const row = await db!
@@ -192,7 +192,7 @@ describe('resolving an opponent by name', function () {
       ])
       .execute()
     const found = await resolveOpponent(db!, 'demo otters', {
-      seasonTeams: [],
+      divisionTeams: [],
       createdFrom: 'import'
     })
     expect(found).deep.equals({
@@ -204,7 +204,7 @@ describe('resolving an opponent by name', function () {
 
   it('writes nothing on a dry run', async function () {
     const found = await resolveOpponent(db!, 'Nobody Anywhere', {
-      seasonTeams: [],
+      divisionTeams: [],
       createdFrom: 'import',
       dryRun: true
     })

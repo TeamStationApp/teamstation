@@ -51,7 +51,7 @@ describe('person merges preserve active administrators', function () {
     ).deep.equals(before)
     for (const ref of [
       { kind: 'league' as const, id: f.leagueA },
-      { kind: 'season' as const, id: f.seasonA },
+      { kind: 'division' as const, id: f.divisionA },
       { kind: 'team' as const, id: f.teamA }
     ])
       expect(await directAdminIds(f.h.db, ref)).deep.equals(
@@ -61,8 +61,8 @@ describe('person merges preserve active administrators', function () {
   it('permits a merge after active replacements cover the affected groups', async () => {
     for (const ref of [
       { kind: 'league' as const, id: f.leagueA },
-      { kind: 'season' as const, id: f.seasonA },
-      { kind: 'season' as const, id: f.playoffs },
+      { kind: 'division' as const, id: f.divisionA },
+      { kind: 'division' as const, id: f.playoffs },
       { kind: 'team' as const, id: f.teamA }
     ])
       await setScopeRoles(

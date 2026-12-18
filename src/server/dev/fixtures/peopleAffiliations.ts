@@ -19,12 +19,12 @@ const PEOPLE = {
 }
 
 /**
- * The people of a league, a season and a team, and the places a person's
+ * The people of a league, a division and a team, and the places a person's
  * Affiliations list, on the `group-hierarchy` tree (`seedGroupHierarchy`),
  * under this run's nonce.
  *
  * Accounts, beside the tree's (`leagueAdmin` Babe Ruth administers Demo
- * League A, its seasons and Demo Hawks; `outsider` Tim Raines; `bystander`
+ * League A, its divisions and Demo Hawks; `outsider` Tim Raines; `bystander`
  * Ichiro Suzuki):
  * - `player`, Mookie Betts: only plays on Demo Hawks.
  * - `guardian`, Freddie Freeman: Mookie's guardian, who may manage him.
@@ -37,7 +37,7 @@ const PEOPLE = {
  * - `bystander`, Ichiro Suzuki: an admin of Demo League A and of nothing
  *   under it.
  *
- * Ids: the tree's (`leagueA`, `seasonA`, `playoffs`, `teamA`, `teamB`, …).
+ * Ids: the tree's (`leagueA`, `divisionA`, `playoffs`, `teamA`, `teamB`, …).
  */
 export async function runPeopleAffiliations(
   context: WorldContext
@@ -111,8 +111,8 @@ export async function runPeopleAffiliations(
       {
         id: makeId('scopeRole'),
         user_id: id(accounts.outsider),
-        scope_type: 'season',
-        scope_id: ids.seasonA,
+        scope_type: 'division',
+        scope_id: ids.divisionA,
         role: 'coach',
         granted_by: granter,
         granted_at: now
@@ -120,8 +120,8 @@ export async function runPeopleAffiliations(
       {
         id: makeId('scopeRole'),
         user_id: id(accounts.outsider),
-        scope_type: 'season',
-        scope_id: ids.seasonA,
+        scope_type: 'division',
+        scope_id: ids.divisionA,
         role: 'scorekeeper',
         granted_by: granter,
         granted_at: now

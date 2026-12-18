@@ -38,16 +38,16 @@ const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
 const ADMIN = 'tok_teams_admin_00000000000000000000'
 const MEMBER = 'tok_teams_member_0000000000000000000'
-const SEASON_ADMIN = 'tok_teams_seasonadmin_00000000000000'
+const DIVISION_ADMIN = 'tok_teams_divisionadmin_00000000000000'
 const LEAGUE_ADMIN = 'tok_teams_leagueadmin_00000000000000'
 
 const admin = mintUserId(() => false)
 const member = mintUserId(id => id === admin.userId)
-const seasonAdmin = mintUserId(id =>
+const divisionAdmin = mintUserId(id =>
   [admin, member].some(one => one.userId === id)
 )
 const leagueAdmin = mintUserId(id =>
-  [admin, member, seasonAdmin].some(one => one.userId === id)
+  [admin, member, divisionAdmin].some(one => one.userId === id)
 )
 
 interface Answer {
@@ -62,9 +62,9 @@ describe('teams by external id, and making one', function () {
   let db: Kysely<Database> | undefined
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
-  const force = makeId('season')
+  const force = makeId('division')
   const circuit = makeId('league')
-  const circuitSeason = makeId('season')
+  const circuitDivision = makeId('division')
   const hawks = makeId('team')
   const gulls = makeId('team')
   const rivals = makeId('team')
@@ -97,7 +97,7 @@ describe('teams by external id, and making one', function () {
       [
         { made: admin, name: 'Adam Dunn', isAdmin: true },
         { made: member, name: 'Cam Bedrosian', isAdmin: false },
-        { made: seasonAdmin, name: 'Sam Fuld', isAdmin: false },
+        { made: divisionAdmin, name: 'Sam Fuld', isAdmin: false },
         { made: leagueAdmin, name: 'Lee Smith', isAdmin: false }
       ].map(person => ({
         id: person.made.userId,
@@ -112,7 +112,7 @@ describe('teams by external id, and making one', function () {
     await db
       .insertInto('user_emails')
       .values(
-        [admin, member, seasonAdmin, leagueAdmin].map((person, index) => ({
+        [admin, member, divisionAdmin, leagueAdmin].map((person, index) => ({
           id: makeId('userEmail'),
           user_id: userIdOfGumbo(person.userId),
           email: `team-fixture${index}@example.test`,
@@ -129,7 +129,7 @@ describe('teams by external id, and making one', function () {
           [
             [ADMIN, admin.userId],
             [MEMBER, member.userId],
-            [SEASON_ADMIN, seasonAdmin.userId],
+            [DIVISION_ADMIN, divisionAdmin.userId],
             [LEAGUE_ADMIN, leagueAdmin.userId]
           ] as Array<[string, number]>
         ).map(([token, userId]) => ({
@@ -146,7 +146,7 @@ describe('teams by external id, and making one', function () {
       .values({ id: circuit, name: 'Circuit' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
@@ -158,22 +158,22 @@ describe('teams by external id, and making one', function () {
         {
           starts_on: `2026-03-01`,
           ends_on: `2026-05-31`,
-          id: circuitSeason,
+          id: circuitDivision,
           name: 'Circuit 2026',
           year: 2026,
           league_id: circuit
         }
       ])
       .execute()
-    // An administrator of the Force season, and one of the Circuit league,
+    // An administrator of the Force division, and one of the Circuit league,
     // neither a site administrator.
     await db
       .insertInto('scope_roles')
       .values([
         {
           id: makeId('scopeRole'),
-          user_id: userIdOfGumbo(seasonAdmin.userId),
-          scope_type: 'season',
+          user_id: userIdOfGumbo(divisionAdmin.userId),
+          scope_type: 'division',
           scope_id: force,
           role: 'admin',
           granted_at: now
@@ -198,10 +198,10 @@ describe('teams by external id, and making one', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: force, team_id: hawks },
-        { season_id: force, team_id: gulls }
+        { division_id: force, team_id: hawks },
+        { division_id: force, team_id: gulls }
       ])
       .execute()
     await db
@@ -216,7 +216,7 @@ describe('teams by external id, and making one', function () {
       .insertInto('games')
       .values({
         id: game,
-        season_id: force,
+        division_id: force,
         home_team_id: hawks,
         away_team_id: rivals,
         start_at: new Date('2026-05-02T17:00:00Z')
@@ -312,16 +312,16 @@ describe('teams by external id, and making one', function () {
   const ids = (answer: Answer): string[] =>
     (answer.body as Array<{ id: string }>).map(team => team.id).sort()
 
-  async function counts(): Promise<{ teams: number; seasons: number }> {
+  async function counts(): Promise<{ teams: number; divisions: number }> {
     const teams = await database()
       .selectFrom('teams')
       .select(eb => eb.fn.countAll<string>().as('n'))
       .executeTakeFirstOrThrow()
-    const seasons = await database()
-      .selectFrom('seasons')
+    const divisions = await database()
+      .selectFrom('divisions')
       .select(eb => eb.fn.countAll<string>().as('n'))
       .executeTakeFirstOrThrow()
-    return { teams: Number(teams.n), seasons: Number(seasons.n) }
+    return { teams: Number(teams.n), divisions: Number(divisions.n) }
   }
 
   describe('GET /teams', function () {
@@ -405,12 +405,12 @@ describe('teams by external id, and making one', function () {
     })
   })
 
-  describe('GET /teams?season=', function () {
+  describe('GET /teams?division=', function () {
     // Bay 2026: two full teams, one merged into another, and the external
     // teams its games were played against, one of them merged too. Cove
     // 2026: one of each.
-    const bay = makeId('season')
-    const cove = makeId('season')
+    const bay = makeId('division')
+    const cove = makeId('division')
     const herons = makeId('team')
     const sealions = makeId('team')
     const oldSealions = makeId('team')
@@ -424,7 +424,7 @@ describe('teams by external id, and making one', function () {
     before(async function () {
       const db = database()
       await db
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values([
           {
             starts_on: `2026-03-01`,
@@ -458,27 +458,27 @@ describe('teams by external id, and making one', function () {
           },
           { id: bobcats, name: 'Bobcats' },
           { id: coyotes, name: 'Coyotes', kind: 'external' },
-          // A full team of no season here that played one of Bay's games.
+          // A full team of no division here that played one of Bay's games.
           { id: visitors, name: 'Visiting Plovers' }
         ])
         .execute()
       await db
-        .insertInto('season_teams')
+        .insertInto('division_teams')
         .values([
-          { season_id: bay, team_id: herons },
-          { season_id: bay, team_id: sealions },
-          { season_id: bay, team_id: oldSealions },
-          { season_id: cove, team_id: bobcats }
+          { division_id: bay, team_id: herons },
+          { division_id: bay, team_id: sealions },
+          { division_id: bay, team_id: oldSealions },
+          { division_id: cove, team_id: bobcats }
         ])
         .execute()
       const game = (
-        season: string,
+        division: string,
         home: string,
         away: string,
         day: number
       ): Insertable<Database['games']> => ({
         id: makeId('game'),
-        season_id: season,
+        division_id: division,
         home_team_id: home,
         away_team_id: away,
         start_at: new Date(Date.UTC(2026, 4, day, 17))
@@ -514,14 +514,14 @@ describe('teams by external id, and making one', function () {
     const sorted = (pairs: Array<[string, string]>): Array<[string, string]> =>
       [...pairs].sort((a, b) => a[0].localeCompare(b[0]))
 
-    it('lists a season\u2019s full teams, and the external teams its games were against', async function () {
-      expect(kinds(await list(ADMIN, `?season=${bay}`))).deep.equals(
+    it('lists a division\u2019s full teams, and the external teams its games were against', async function () {
+      expect(kinds(await list(ADMIN, `?division=${bay}`))).deep.equals(
         sorted([
           [herons, 'full'],
           [sealions, 'full']
         ])
       )
-      expect(kinds(await list(ADMIN, `?season=${bay}&kind=any`))).deep.equals(
+      expect(kinds(await list(ADMIN, `?division=${bay}&kind=any`))).deep.equals(
         sorted([
           [herons, 'full'],
           [sealions, 'full'],
@@ -530,7 +530,7 @@ describe('teams by external id, and making one', function () {
         ])
       )
       expect(
-        kinds(await list(ADMIN, `?season=${bay}&kind=external`))
+        kinds(await list(ADMIN, `?division=${bay}&kind=external`))
       ).deep.equals(
         sorted([
           [gullsLive, 'external'],
@@ -538,7 +538,7 @@ describe('teams by external id, and making one', function () {
         ])
       )
       expect(
-        kinds(await list(ADMIN, `?season=${bay}&season=${cove}&kind=any`))
+        kinds(await list(ADMIN, `?division=${bay}&division=${cove}&kind=any`))
       ).deep.equals(
         sorted([
           [herons, 'full'],
@@ -550,10 +550,10 @@ describe('teams by external id, and making one', function () {
         ])
       )
       // An external team in the answer carries its ids, and `externalId`
-      // narrows the season's teams further.
+      // narrows the division's teams further.
       const narrowed = await list(
         ADMIN,
-        `?season=${bay}&kind=any&externalId=opp-gulls-1`
+        `?division=${bay}&kind=any&externalId=opp-gulls-1`
       )
       expect(narrowed.body).deep.equals([
         {
@@ -569,33 +569,34 @@ describe('teams by external id, and making one', function () {
       ])
     })
 
-    it('lists a season\u2019s teams to anybody who may see or schedule in it, and 404s otherwise', async function () {
-      // An administrator of the Force season sees its teams, whoever they
-      // belong to; a league administrator, the league's season's.
-      expect(ids(await list(SEASON_ADMIN, `?season=${force}`))).deep.equals(
+    it('lists a division\u2019s teams to anybody who may see or schedule in it, and 404s otherwise', async function () {
+      // An administrator of the Force division sees its teams, whoever they
+      // belong to; a league administrator, the league's division's.
+      expect(ids(await list(DIVISION_ADMIN, `?division=${force}`))).deep.equals(
         [hawks, gulls].sort()
       )
       expect(
-        ids(await list(LEAGUE_ADMIN, `?season=${circuitSeason}&kind=any`))
+        ids(await list(LEAGUE_ADMIN, `?division=${circuitDivision}&kind=any`))
       ).deep.equals([])
       // The member can neither see nor schedule in Bay, nor in Force.
-      for (const query of [`?season=${bay}`, `?season=${force}&kind=any`]) {
+      for (const query of [`?division=${bay}`, `?division=${force}&kind=any`]) {
         expect((await list(MEMBER, query)).status, query).equals(404)
       }
-      // One unseen season among seen ones is enough to refuse.
+      // One unseen division among seen ones is enough to refuse.
       expect(
-        (await list(SEASON_ADMIN, `?season=${force}&season=${bay}`)).status
+        (await list(DIVISION_ADMIN, `?division=${force}&division=${bay}`))
+          .status
       ).equals(404)
-      expect((await list(ADMIN, '?season=sea_nothere')).status).equals(404)
+      expect((await list(ADMIN, '?division=sea_nothere')).status).equals(404)
     })
 
-    it('gives a team listed by season its record from the seasons asked only', async function () {
-      // Gulls also plays in Reef 2026, a season the season administrator
+    it('gives a team listed by division its record from the divisions asked only', async function () {
+      // Gulls also plays in Reef 2026, a division the division administrator
       // cannot see, and won there; it has no finished game in Force.
-      const reef = makeId('season')
+      const reef = makeId('division')
       const db = database()
       await db
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values({
           starts_on: `2026-03-01`,
           ends_on: `2026-05-31`,
@@ -605,14 +606,14 @@ describe('teams by external id, and making one', function () {
         })
         .execute()
       await db
-        .insertInto('season_teams')
-        .values({ season_id: reef, team_id: gulls })
+        .insertInto('division_teams')
+        .values({ division_id: reef, team_id: gulls })
         .execute()
       await db
         .insertInto('games')
         .values({
           id: makeId('game'),
-          season_id: reef,
+          division_id: reef,
           home_team_id: gulls,
           away_team_id: rivals,
           start_at: new Date('2026-05-30T17:00:00Z'),
@@ -621,14 +622,14 @@ describe('teams by external id, and making one', function () {
           away_score: 1
         })
         .execute()
-      const listed = await list(SEASON_ADMIN, `?season=${force}`)
+      const listed = await list(DIVISION_ADMIN, `?division=${force}`)
       const gullsListed = (
         listed.body as Array<{ id: string; record: unknown }>
       ).find(team => team.id === gulls)
       expect(gullsListed?.record).equals(null)
       // Asked by Reef, as the site administrator, the record is there.
       const reefListed = (
-        (await list(ADMIN, `?season=${reef}`)).body as Array<{
+        (await list(ADMIN, `?division=${reef}`)).body as Array<{
           id: string
           record: unknown
         }>
@@ -637,36 +638,36 @@ describe('teams by external id, and making one', function () {
         w: 1,
         l: 0,
         t: 0,
-        seasonName: 'Reef 2026'
+        divisionName: 'Reef 2026'
       })
     })
 
-    it('refuses kind without season, a kind it does not know, and nobody at all', async function () {
+    it('refuses kind without division, a kind it does not know, and nobody at all', async function () {
       for (const query of ['?kind=external', '?kind=any']) {
         const refused = await list(ADMIN, query)
         expect(refused.status, query).equals(400)
         expect(refused.body, query).deep.include({
-          message: 'kind needs season'
+          message: 'kind needs division'
         })
       }
-      const unknown = await list(ADMIN, `?season=${bay}&kind=opponents`)
+      const unknown = await list(ADMIN, `?division=${bay}&kind=opponents`)
       expect(unknown.status).equals(400)
       expect(unknown.body).deep.include({
         message: 'kind must be full, external or any'
       })
-      const empty = await list(ADMIN, '?season=')
+      const empty = await list(ADMIN, '?division=')
       expect(empty.status).equals(400)
       expect(empty.body).deep.include({
-        message: 'season must be a non-empty string'
+        message: 'division must be a non-empty string'
       })
-      expect((await list(null, `?season=${bay}`)).status).equals(401)
+      expect((await list(null, `?division=${bay}`)).status).equals(401)
     })
   })
 
   describe('POST /teams', function () {
-    /** The administrators `scope_roles` gives of one team or season. */
+    /** The administrators `scope_roles` gives of one team or division. */
     async function adminsOf(
-      scopeType: 'season' | 'team',
+      scopeType: 'division' | 'team',
       scopeId: string
     ): Promise<Array<{ user_id: string; granted_by: string | null }>> {
       return await database()
@@ -692,18 +693,18 @@ describe('teams by external id, and making one', function () {
       expect(made.body).deep.include({
         name: 'Owls on their own',
         created: true,
-        season: null
+        division: null
       })
       expect(await counts()).deep.equals({
         teams: before.teams + 1,
-        seasons: before.seasons
+        divisions: before.divisions
       })
-      const seasons = await database()
-        .selectFrom('season_teams')
-        .select('season_id')
+      const divisions = await database()
+        .selectFrom('division_teams')
+        .select('division_id')
         .where('team_id', '=', made.body.id)
         .execute()
-      expect(seasons).deep.equals([])
+      expect(divisions).deep.equals([])
       expect(await adminsOf('team', made.body.id)).deep.equals([
         {
           user_id: userIdOfGumbo(member.userId),
@@ -724,52 +725,55 @@ describe('teams by external id, and making one', function () {
       // Theirs to post again.
       const again = await create(MEMBER, {
         name: 'Owls again',
-        season: null,
+        division: null,
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-solo' }]
       })
       expect(again.status).equals(200)
       expect(again.body).deep.include({ id: made.body.id, created: false })
     })
 
-    it('refuses to put a team in a season the caller does not administer', async function () {
+    it('refuses to put a team in a division the caller does not administer', async function () {
       const before = await counts()
-      for (const [token, season] of [
+      for (const [token, division] of [
         [MEMBER, force],
         [LEAGUE_ADMIN, force],
-        [SEASON_ADMIN, circuitSeason]
+        [DIVISION_ADMIN, circuitDivision]
       ]) {
         const refused = await create(token, {
           name: 'Gatecrashers',
-          season: { id: season }
+          division: { id: division }
         })
-        expect(refused.status, `${token} ${season}`).equals(403)
+        expect(refused.status, `${token} ${division}`).equals(403)
         expect(refused.body).deep.equals({
           code: 'forbidden',
           message:
-            'Only an administrator of the season or its league may add a team to it'
+            'Only an administrator of the division or its league may add a team to it'
         })
       }
       expect(await counts()).deep.equals(before)
     })
 
-    it('lets a season administrator and a league administrator put a team in their season', async function () {
-      for (const [token, userId, season] of [
-        [SEASON_ADMIN, seasonAdmin.userId, force],
-        [LEAGUE_ADMIN, leagueAdmin.userId, circuitSeason]
+    it('lets a division administrator and a league administrator put a team in their division', async function () {
+      for (const [token, userId, division] of [
+        [DIVISION_ADMIN, divisionAdmin.userId, force],
+        [LEAGUE_ADMIN, leagueAdmin.userId, circuitDivision]
       ] as const) {
-        const seasonAdmins = await adminsOf('season', season)
+        const divisionAdmins = await adminsOf('division', division)
         const made = await create(token, {
           name: `Kites of ${token}`,
-          season: { id: season }
+          division: { id: division }
         })
         expect(made.status, token).equals(201)
-        expect(made.body.season).deep.include({ id: season, created: false })
+        expect(made.body.division).deep.include({
+          id: division,
+          created: false
+        })
         const joined = await database()
-          .selectFrom('season_teams')
-          .select('season_id')
+          .selectFrom('division_teams')
+          .select('division_id')
           .where('team_id', '=', made.body.id)
           .execute()
-        expect(joined).deep.equals([{ season_id: season }])
+        expect(joined).deep.equals([{ division_id: division }])
         expect(await adminsOf('team', made.body.id)).deep.equals([])
         expect(
           await database()
@@ -778,48 +782,48 @@ describe('teams by external id, and making one', function () {
             .where('team_id', '=', made.body.id)
             .execute()
         ).deep.equals([{ user_id: userIdOfGumbo(userId), role: 'owner' }])
-        // Nothing is given on a season this call did not make.
-        expect(await adminsOf('season', season), token).deep.equals(
-          seasonAdmins
+        // Nothing is given on a division this call did not make.
+        expect(await adminsOf('division', division), token).deep.equals(
+          divisionAdmins
         )
       }
     })
 
-    it('reuses a season by name only for a caller who administers it', async function () {
+    it('reuses a division by name only for a caller who administers it', async function () {
       const asked = { name: 'Titan Force 2026', year: 2026 }
-      const mine = await create(MEMBER, { name: 'Jays', season: asked })
+      const mine = await create(MEMBER, { name: 'Jays', division: asked })
       expect(mine.status).equals(201)
-      expect(mine.body.season).deep.include({
+      expect(mine.body.division).deep.include({
         name: 'Titan Force 2026',
         year: 2026,
         created: true
       })
-      expect(mine.body.season.id).not.equals(force)
-      const season = await database()
-        .selectFrom('seasons')
+      expect(mine.body.division.id).not.equals(force)
+      const division = await database()
+        .selectFrom('divisions')
         .select(['league_id'])
-        .where('id', '=', mine.body.season.id)
+        .where('id', '=', mine.body.division.id)
         .executeTakeFirstOrThrow()
-      expect(season.league_id).equals(null)
-      expect(await adminsOf('season', mine.body.season.id)).deep.equals([
+      expect(division.league_id).equals(null)
+      expect(await adminsOf('division', mine.body.division.id)).deep.equals([
         {
           user_id: userIdOfGumbo(member.userId),
           granted_by: userIdOfGumbo(member.userId)
         }
       ])
 
-      // The member's own season is theirs to reuse; the Force is its
+      // The member's own division is theirs to reuse; the Force is its
       // administrator's.
-      const again = await create(MEMBER, { name: 'Jays B', season: asked })
-      expect(again.body.season).deep.include({
-        id: mine.body.season.id,
+      const again = await create(MEMBER, { name: 'Jays B', division: asked })
+      expect(again.body.division).deep.include({
+        id: mine.body.division.id,
         created: false
       })
-      const theirs = await create(SEASON_ADMIN, {
+      const theirs = await create(DIVISION_ADMIN, {
         name: 'Jays C',
-        season: asked
+        division: asked
       })
-      expect(theirs.body.season).deep.include({ id: force, created: false })
+      expect(theirs.body.division).deep.include({ id: force, created: false })
     })
 
     it('answers 409, and makes and records nothing, for an id on a team the caller cannot see', async function () {
@@ -864,49 +868,49 @@ describe('teams by external id, and making one', function () {
     })
 
     it('refuses a malformed body, naming the field', async function () {
-      const season = { id: force }
+      const division = { id: force }
       const cases: Array<[unknown, string]> = [
         [[], 'The body must be an object'],
-        [{ season }, 'name must be a string'],
-        [{ name: '   ', season }, 'name must be 1-100 characters'],
-        [{ name: 'x'.repeat(101), season }, 'name must be 1-100 characters'],
-        [{ name: 'Owls', season: 'Spring' }, 'season must be an object'],
+        [{ division }, 'name must be a string'],
+        [{ name: '   ', division }, 'name must be 1-100 characters'],
+        [{ name: 'x'.repeat(101), division }, 'name must be 1-100 characters'],
+        [{ name: 'Owls', division: 'Spring' }, 'division must be an object'],
         [
-          { name: 'Owls', season: {} },
-          'season needs either id, or name and year'
+          { name: 'Owls', division: {} },
+          'division needs either id, or name and year'
         ],
         [
-          { name: 'Owls', season: { id: force, name: 'Spring', year: 2026 } },
-          'season needs either id, or name and year'
+          { name: 'Owls', division: { id: force, name: 'Spring', year: 2026 } },
+          'division needs either id, or name and year'
         ],
         [
-          { name: 'Owls', season: { id: ' ' } },
-          'season.id must be a non-empty string'
+          { name: 'Owls', division: { id: ' ' } },
+          'division.id must be a non-empty string'
         ],
         [
-          { name: 'Owls', season: { name: 'Spring' } },
-          'season.year must be a whole year from 1900 to 2200'
+          { name: 'Owls', division: { name: 'Spring' } },
+          'division.year must be a whole year from 1900 to 2200'
         ],
         [
-          { name: 'Owls', season: { name: 'Spring', year: 2026.5 } },
-          'season.year must be a whole year from 1900 to 2200'
+          { name: 'Owls', division: { name: 'Spring', year: 2026.5 } },
+          'division.year must be a whole year from 1900 to 2200'
         ],
         [
-          { name: 'Owls', season: { name: 'Spring', year: '2026' } },
-          'season.year must be a whole year from 1900 to 2200'
+          { name: 'Owls', division: { name: 'Spring', year: '2026' } },
+          'division.year must be a whole year from 1900 to 2200'
         ],
         [
-          { name: 'Owls', season: { name: '', year: 2026 } },
-          'season.name must be 1-100 characters'
+          { name: 'Owls', division: { name: '', year: 2026 } },
+          'division.name must be 1-100 characters'
         ],
         [
-          { name: 'Owls', season, externalIds: {} },
+          { name: 'Owls', division, externalIds: {} },
           'externalIds must be an array'
         ],
         [
           {
             name: 'Owls',
-            season,
+            division,
             externalIds: Array.from({ length: 21 }, (_, index) => ({
               system: 'otherLeague',
               kind: 'team',
@@ -916,13 +920,13 @@ describe('teams by external id, and making one', function () {
           'externalIds holds at most 20 ids'
         ],
         [
-          { name: 'Owls', season, externalIds: ['ext-owls'] },
+          { name: 'Owls', division, externalIds: ['ext-owls'] },
           'externalIds[0] must be an object'
         ],
         [
           {
             name: 'Owls',
-            season,
+            division,
             externalIds: [{ system: 'OtherLeague', kind: 'team', id: 'x' }]
           },
           'externalIds[0].system must match ^[a-z][a-zA-Z0-9]{0,31}$'
@@ -930,7 +934,7 @@ describe('teams by external id, and making one', function () {
         [
           {
             name: 'Owls',
-            season,
+            division,
             externalIds: [
               { system: 'otherLeague', kind: 'team', id: 'x' },
               { system: 'otherLeague', kind: '', id: 'y' }
@@ -941,7 +945,7 @@ describe('teams by external id, and making one', function () {
         [
           {
             name: 'Owls',
-            season,
+            division,
             externalIds: [{ system: 'otherLeague', kind: 'team', id: '' }]
           },
           'externalIds[0].id must be a non-empty string'
@@ -959,11 +963,11 @@ describe('teams by external id, and making one', function () {
       expect(await counts()).deep.equals(before)
     })
 
-    it('makes a team in a new season by name and year, with its ids', async function () {
+    it('makes a team in a new division by name and year, with its ids', async function () {
       const before = await counts()
       const made = await create(ADMIN, {
         name: '  Owls 12U  ',
-        season: { name: ' Owls 2027 ', year: 2027 },
+        division: { name: ' Owls 2027 ', year: 2027 },
         externalIds: [
           { system: 'otherLeague', kind: 'team', id: 'ext-owls' },
           { system: 'otherLeague', kind: 'alias', id: 'nick-owls' }
@@ -971,14 +975,14 @@ describe('teams by external id, and making one', function () {
       })
       expect(made.status).equals(201)
       expect(made.body).deep.include({ name: 'Owls 12U', created: true })
-      expect(made.body.season).deep.include({
+      expect(made.body.division).deep.include({
         name: 'Owls 2027',
         year: 2027,
         created: true
       })
       expect(await counts()).deep.equals({
         teams: before.teams + 1,
-        seasons: before.seasons + 1
+        divisions: before.divisions + 1
       })
 
       const team = await database()
@@ -992,33 +996,33 @@ describe('teams by external id, and making one', function () {
         created_from: 'api',
         merged_into: null
       })
-      const season = await database()
-        .selectFrom('seasons')
+      const division = await database()
+        .selectFrom('divisions')
         .selectAll()
-        .where('id', '=', made.body.season.id)
+        .where('id', '=', made.body.division.id)
         .executeTakeFirstOrThrow()
-      expect(season).deep.include({
+      expect(division).deep.include({
         league_id: null,
         name: 'Owls 2027',
         year: 2027,
         spectator_access: 'team'
       })
       const joined = await database()
-        .selectFrom('season_teams')
-        .select(['season_id'])
+        .selectFrom('division_teams')
+        .select(['division_id'])
         .where('team_id', '=', made.body.id)
         .execute()
-      expect(joined).deep.equals([{ season_id: made.body.season.id }])
+      expect(joined).deep.equals([{ division_id: made.body.division.id }])
       // Site administrators keep having no owner membership, so before the
       // ownership cutover their new team keeps its explicit grant: the
-      // cutover may choose another parent than the new season.
+      // cutover may choose another parent than the new division.
       expect(await adminsOf('team', made.body.id)).deep.equals([
         {
           user_id: userIdOfGumbo(admin.userId),
           granted_by: userIdOfGumbo(admin.userId)
         }
       ])
-      expect(await adminsOf('season', made.body.season.id)).deep.equals([
+      expect(await adminsOf('division', made.body.division.id)).deep.equals([
         {
           user_id: userIdOfGumbo(admin.userId),
           granted_by: userIdOfGumbo(admin.userId)
@@ -1084,15 +1088,15 @@ describe('teams by external id, and making one', function () {
       })
       expect(audit?.after).deep.include({
         name: 'Owls 12U',
-        seasonId: made.body.season.id,
-        seasonCreated: true
+        divisionId: made.body.division.id,
+        divisionCreated: true
       })
     })
 
     it('answers the same team, and makes nothing, when an id is posted again', async function () {
       const first = await create(ADMIN, {
         name: 'Crows',
-        season: { name: 'Crows 2026', year: 2026 },
+        division: { name: 'Crows 2026', year: 2026 },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-crows' }]
       })
       expect(first.status).equals(201)
@@ -1100,7 +1104,7 @@ describe('teams by external id, and making one', function () {
 
       const again = await create(ADMIN, {
         name: 'Crows, renamed',
-        season: { name: 'Another season', year: 2026 },
+        division: { name: 'Another division', year: 2026 },
         externalIds: [
           { system: 'otherLeague', kind: 'alias', id: 'nick-crows' },
           { system: 'otherLeague', kind: 'team', id: 'ext-crows' }
@@ -1111,7 +1115,7 @@ describe('teams by external id, and making one', function () {
         id: first.body.id,
         name: 'Crows',
         created: false,
-        season: null
+        division: null
       })
       expect(await counts()).deep.equals(before)
       // The id nothing held is the team's now, not dropped.
@@ -1134,7 +1138,7 @@ describe('teams by external id, and making one', function () {
       const before = await counts()
       const held = await create(ADMIN, {
         name: 'Hawks again',
-        season: { id: force },
+        division: { id: force },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-hawks' }]
       })
       expect(held.status).equals(200)
@@ -1142,11 +1146,11 @@ describe('teams by external id, and making one', function () {
         id: hawks,
         name: 'Hawks',
         created: false,
-        season: null
+        division: null
       })
       const merged = await create(ADMIN, {
         name: 'Old Hawks',
-        season: { id: force },
+        division: { id: force },
         externalIds: [
           { system: 'otherLeague', kind: 'team', id: 'ext-old-hawks' }
         ]
@@ -1156,15 +1160,15 @@ describe('teams by external id, and making one', function () {
       expect(await counts()).deep.equals(before)
     })
 
-    it('reuses a season of the same name and year, ignoring case and spaces', async function () {
+    it('reuses a division of the same name and year, ignoring case and spaces', async function () {
       const before = await counts()
       const made = await create(ADMIN, {
         name: 'Titan Force 13U',
-        season: { name: '  Titan Force 2026 ', year: 2026 },
+        division: { name: '  Titan Force 2026 ', year: 2026 },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-force' }]
       })
       expect(made.status).equals(201)
-      expect(made.body.season).deep.equals({
+      expect(made.body.division).deep.equals({
         id: force,
         name: 'Titan Force 2026',
         year: 2026,
@@ -1172,53 +1176,53 @@ describe('teams by external id, and making one', function () {
       })
       expect(await counts()).deep.equals({
         teams: before.teams + 1,
-        seasons: before.seasons
+        divisions: before.divisions
       })
 
-      // The same name in another year is another season.
+      // The same name in another year is another division.
       const later = await create(ADMIN, {
         name: 'Titan Force 14U',
-        season: { name: 'Titan Force 2026', year: 2027 }
+        division: { name: 'Titan Force 2026', year: 2027 }
       })
       expect(later.status).equals(201)
-      expect(later.body.season.id).not.equals(force)
-      expect(later.body.season.created).equals(true)
+      expect(later.body.division.id).not.equals(force)
+      expect(later.body.division.created).equals(true)
     })
 
-    it('puts a team in a season named by id, and 404s for one that is not there', async function () {
+    it('puts a team in a division named by id, and 404s for one that is not there', async function () {
       const before = await counts()
       const made = await create(ADMIN, {
         name: 'Larks',
-        season: { id: force }
+        division: { id: force }
       })
       expect(made.status).equals(201)
       expect(made.body).deep.include({ name: 'Larks', created: true })
-      expect(made.body.season).deep.equals({
+      expect(made.body.division).deep.equals({
         id: force,
         name: 'Titan Force 2026',
         year: 2026,
         created: false
       })
       const joined = await database()
-        .selectFrom('season_teams')
-        .select('season_id')
+        .selectFrom('division_teams')
+        .select('division_id')
         .where('team_id', '=', made.body.id)
         .execute()
-      expect(joined).deep.equals([{ season_id: force }])
+      expect(joined).deep.equals([{ division_id: force }])
 
       const missing = await create(ADMIN, {
         name: 'Wrens',
-        season: { id: 'sea_nothere' },
+        division: { id: 'sea_nothere' },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-wrens' }]
       })
       expect(missing.status).equals(404)
       expect(missing.body).deep.include({
         code: 'notFound',
-        message: 'No season sea_nothere'
+        message: 'No division sea_nothere'
       })
       expect(await counts()).deep.equals({
         teams: before.teams + 1,
-        seasons: before.seasons
+        divisions: before.divisions
       })
       // Rolled back: the id was not kept for a team that was never made.
       expect((await list(ADMIN, '?externalId=ext-wrens')).body).deep.equals([])
@@ -1252,7 +1256,7 @@ describe('teams by external id, and making one', function () {
         .execute()
       const held = await create(ADMIN, {
         name: 'Loop',
-        season: { id: force },
+        division: { id: force },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-loop' }]
       })
       expect(held.status).equals(200)
@@ -1274,7 +1278,7 @@ describe('teams by external id, and making one', function () {
         .execute()
       const made = await create(ADMIN, {
         name: 'Phoenix',
-        season: { id: force },
+        division: { id: force },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-gone' }]
       })
       expect(made.status).equals(201)
@@ -1293,7 +1297,7 @@ describe('teams by external id, and making one', function () {
       const before = await counts()
       const refused = await create(ADMIN, {
         name: 'Games',
-        season: { id: force },
+        division: { id: force },
         externalIds: [{ system: 'otherLeague', kind: 'event', id: 'ext-game' }]
       })
       expect(refused.status).equals(409)
@@ -1304,7 +1308,7 @@ describe('teams by external id, and making one', function () {
       // Even after an id that names a team, whose other ids it would record.
       const after = await create(ADMIN, {
         name: 'Hawks',
-        season: { id: force },
+        division: { id: force },
         externalIds: [
           { system: 'otherLeague', kind: 'team', id: 'ext-hawks' },
           { system: 'otherLeague', kind: 'event', id: 'ext-game' }
@@ -1329,23 +1333,23 @@ describe('teams by external id, and making one', function () {
       expect(new Set(answers.map(answer => answer.body.id)).size).equals(1)
     })
 
-    it('makes one season when a member posts two teams in the same new season at once', async function () {
+    it('makes one division when a member posts two teams in the same new division at once', async function () {
       const before = await counts()
-      const season = { name: 'Racing 2031', year: 2031 }
+      const division = { name: 'Racing 2031', year: 2031 }
       const answers = await Promise.all([
-        create(MEMBER, { name: 'Racers A', season }),
-        create(MEMBER, { name: 'Racers B', season })
+        create(MEMBER, { name: 'Racers A', division }),
+        create(MEMBER, { name: 'Racers B', division })
       ])
       expect(answers.map(answer => answer.status)).deep.equals([201, 201])
-      expect(new Set(answers.map(answer => answer.body.season.id)).size).equals(
-        1
-      )
       expect(
-        answers.map(answer => answer.body.season.created as boolean)
+        new Set(answers.map(answer => answer.body.division.id)).size
+      ).equals(1)
+      expect(
+        answers.map(answer => answer.body.division.created as boolean)
       ).to.have.members([false, true])
       expect(await counts()).deep.equals({
         teams: before.teams + 2,
-        seasons: before.seasons + 1
+        divisions: before.divisions + 1
       })
     })
 
@@ -1353,7 +1357,7 @@ describe('teams by external id, and making one', function () {
       const before = await counts()
       const body = {
         name: 'Swifts',
-        season: { name: 'Swifts 2026', year: 2026 },
+        division: { name: 'Swifts 2026', year: 2026 },
         externalIds: [{ system: 'otherLeague', kind: 'team', id: 'ext-swifts' }]
       }
       const answers = await Promise.all([
@@ -1367,7 +1371,7 @@ describe('teams by external id, and making one', function () {
       expect(new Set(answers.map(answer => answer.body.id)).size).equals(1)
       expect(await counts()).deep.equals({
         teams: before.teams + 1,
-        seasons: before.seasons + 1
+        divisions: before.divisions + 1
       })
     })
   })

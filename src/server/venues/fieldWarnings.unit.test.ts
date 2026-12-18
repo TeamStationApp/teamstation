@@ -94,11 +94,11 @@ it('applies only the game’s league to field warnings while shared field facts 
             }
           ]
         if (query.sql.includes('from "venue_claims"')) return []
-        if (query.sql.includes('left join "seasons"')) {
-          expect(query.sql).includes('"seasons"."id" = "games"."season_id"')
+        if (query.sql.includes('left join "divisions"')) {
+          expect(query.sql).includes('"divisions"."id" = "games"."division_id"')
           return [
-            { id: 'game-a', season_league: 'a', home_league: null },
-            { id: 'game-b', season_league: 'b', home_league: null }
+            { id: 'game-a', division_league: 'a', home_league: null },
+            { id: 'game-b', division_league: 'b', home_league: null }
           ]
         }
         if (query.sql.includes('from "league_field_windows"')) {
@@ -258,7 +258,7 @@ it('announces a new practice overlap once to staff of both teams and forgets it 
               default_blackouts: []
             }
           ]
-        if (query.sql.includes('left join "seasons"')) return []
+        if (query.sql.includes('left join "divisions"')) return []
         if (query.sql.includes('from "games"')) return [game]
         return []
       },
@@ -342,7 +342,7 @@ it('names a warning’s field with its venue, or by the venue alone for its venu
     size: '60/90',
     homeTeamId: 'visitors',
     awayTeamId: 'guests',
-    seasonId: null,
+    divisionId: null,
     start: +start,
     end: +end
   }
@@ -422,7 +422,7 @@ it('warns a game over a practice slot two teams share once for each practice, as
     start: +start,
     end: +end,
     practice: true,
-    seasonId: 'spring',
+    divisionId: 'spring',
     teamId
   })
   const events = mock.method(calendar, 'teamEventHolds', async () => ({
@@ -511,7 +511,7 @@ describe('owners’ bookings first on their venue’s fields', () => {
     size,
     homeTeamId: `${id}-home`,
     awayTeamId: `${id}-away`,
-    seasonId: null,
+    divisionId: null,
     ...(leagueId != null && { leagueId }),
     start: +from,
     end: +to
@@ -603,10 +603,10 @@ describe('owners’ bookings first on their venue’s fields', () => {
           if (sql.includes('from "venue_fields"'))
             return [world.field ?? fieldRow()]
           if (sql.includes('from "venue_claims"')) return world.claims ?? []
-          if (sql.includes('left join "seasons"'))
+          if (sql.includes('left join "divisions"'))
             return (query.parameters as string[]).map(id => ({
               id,
-              season_league: world.leagues?.[id] ?? null,
+              division_league: world.leagues?.[id] ?? null,
               home_league: world.byTeams?.[id] ?? null,
               away_league: world.byTeams?.[id] ?? null
             }))
@@ -930,7 +930,7 @@ describe('owners’ bookings first on their venue’s fields', () => {
     ).deep.equals([['outsideAvailability', '']])
   })
 
-  it('judges a game of no season between two teams of its league on that league’s times, read by its league and field, moved away or not', async () => {
+  it('judges a game of no division between two teams of its league on that league’s times, read by its league and field, moved away or not', async () => {
     const late = gameOf(
       'mine',
       new Date('2027-04-10T19:00:00Z'),

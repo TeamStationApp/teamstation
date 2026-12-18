@@ -164,7 +164,7 @@ export default defineHarness({
     'src/app/components/StickySectionLayout.native.tsx',
     'src/app/screens/HomeScreen.tsx',
     'src/app/screens/NotificationsScreen.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/TeamScreen.tsx'
   ],
   stack: 'isolated',
@@ -194,16 +194,16 @@ export default defineHarness({
     notifications: async ctx => {
       await endOf(ctx, () => 'notifications', 'Pending')
     },
-    season: async ctx => {
-      await endOf(ctx, ids => `seasons/${ids.playoffs}?tab=schedule`, 'Stats')
+    division: async ctx => {
+      await endOf(ctx, ids => `divisions/${ids.playoffs}?tab=schedule`, 'Stats')
     },
-    // The same season to someone who does not manage it: no actions follow
+    // The same division to someone who does not manage it: no actions follow
     // its schedule, and its last card ends the page. Its games are all ahead,
     // and a member of no team in it has nothing in the past.
-    'season-member': async ctx => {
+    'division-member': async ctx => {
       await endOf(
         ctx,
-        ids => `seasons/${ids.playoffs}?tab=schedule&when=upcoming`,
+        ids => `divisions/${ids.playoffs}?tab=schedule&when=upcoming`,
         'Stats',
         'viewer'
       )

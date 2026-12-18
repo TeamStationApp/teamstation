@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import { Pool } from 'pg'
 
-import { asSeasonStats, asStandingsRow } from '../../src/common/api'
+import { asDivisionStats, asStandingsRow } from '../../src/common/api'
 import { userIdOfGumbo } from '../../src/common/userId'
 import { migrations } from '../../src/migrate/migrations'
 import { migrateUp } from '../../src/migrate/runner'
@@ -119,20 +119,20 @@ async function startupSmoke(): Promise<void> {
       }
     ])
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2027-03-01`,
         ends_on: `2027-05-31`,
         id: 'sea_startup',
-        name: 'Demo Startup Season',
+        name: 'Demo Startup Division',
         year: 2027
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'smb_startup',
-        season_id: 'sea_startup',
+        division_id: 'sea_startup',
         user_id: userIdOfGumbo(101),
         role: 'member',
         source: 'manual'
@@ -156,10 +156,10 @@ async function startupSmoke(): Promise<void> {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         ['tem_startup_home', 'tem_startup_away'].map(teamId => ({
-          season_id: 'sea_startup',
+          division_id: 'sea_startup',
           team_id: teamId
         }))
       )
@@ -170,7 +170,7 @@ async function startupSmoke(): Promise<void> {
         id: 'gam_startup',
         home_team_id: 'tem_startup_home',
         away_team_id: 'tem_startup_away',
-        season_id: 'sea_startup',
+        division_id: 'sea_startup',
         start_at: new Date('2027-04-01T19:00:00Z'),
         status: 'final',
         home_score: 5,
@@ -343,7 +343,7 @@ async function startupSmoke(): Promise<void> {
     }
     assert(healthy, 'The isolated entry point did not become healthy')
     const standingsResponse = await fetch(
-      `${origin}/api/v1/seasons/sea_startup/standings?includeExhibitions=false`,
+      `${origin}/api/v1/divisions/sea_startup/standings?includeExhibitions=false`,
       { headers: { authorization: `Bearer ${token}` } }
     )
     assert.equal(standingsResponse.status, 200)
@@ -403,20 +403,23 @@ async function startupSmoke(): Promise<void> {
       .executeTakeFirst()
     assert(retired != null, 'the old prefix is retired')
     const statsResponse = await fetch(
-      `${origin}/api/v1/seasons/sea_startup/stats`,
+      `${origin}/api/v1/divisions/sea_startup/stats`,
       { headers: { authorization: `Bearer ${token}` } }
     )
     assert.equal(statsResponse.status, 200)
-    const stats = asSeasonStats(await statsResponse.json())
-    assert.equal(stats.seasonId, 'sea_startup')
+    const stats = asDivisionStats(await statsResponse.json())
+    assert.equal(stats.divisionId, 'sea_startup')
     assert.equal(stats.batting[0].h, 2)
     assert.equal(stats.pitching[0].ip, '2.0')
-    const refused = await fetch(`${origin}/api/v1/seasons/sea_startup/stats`, {
-      headers: { authorization: `Bearer ${outsiderToken}` }
-    })
+    const refused = await fetch(
+      `${origin}/api/v1/divisions/sea_startup/stats`,
+      {
+        headers: { authorization: `Bearer ${outsiderToken}` }
+      }
+    )
     assert.equal(refused.status, 404)
     console.log(
-      'Production entry smoke passed: health, season standings, public local logos, the startup picture republish, authorized season stats and outsider refusal.'
+      'Production entry smoke passed: health, division standings, public local logos, the startup picture republish, authorized division stats and outsider refusal.'
     )
     console.log(`Startup V8 coverage: ${coverage}`)
     await writeFile(

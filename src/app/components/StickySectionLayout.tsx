@@ -159,7 +159,7 @@ export function StickySectionLayout({
       <div ref={marker} data-testid="sticky-section-marker" />
       <div
         ref={section}
-        data-testid="sticky-season-sections"
+        data-testid="sticky-division-sections"
         style={{
           position: 'sticky',
           top: headerHeight,

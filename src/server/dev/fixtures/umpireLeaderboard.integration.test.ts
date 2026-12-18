@@ -109,7 +109,7 @@ describe('umpire-leaderboard world', function () {
     const games = await the()
       .selectFrom('games')
       .select('status')
-      .where('season_id', '=', world.ids.season)
+      .where('division_id', '=', world.ids.division)
       .execute()
     expect(games.filter(game => game.status === 'final')).lengthOf(
       LEADERBOARD_FINAL

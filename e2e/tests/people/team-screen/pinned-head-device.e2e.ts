@@ -382,18 +382,18 @@ export default defineHarness({
 
     // E13 — from the anchor, a drag up still pins the pills, with the
     // anchored game right under them, unless the page ends first; a finished
-    // season opens at its last game, and its page stops there rather than
+    // division opens at its last game, and its page stops there rather than
     // scroll that game away.
     'drag-from-anchor': async ctx => {
       await onPhone(ctx, 'drag-from-anchor', 'member', async (phone, world) => {
         const { tolerance, scale } = phone
-        for (const season of ['normal', 'over']) {
-          const rest = await open(phone, teamPath(world, season))
+        for (const division of ['normal', 'over']) {
+          const rest = await open(phone, teamPath(world, division))
           const lead = leadOf(rest)
           const start = (layout: DeviceLayout): number => layout.pill.y + lead
           let before = await open(
             phone,
-            `${teamPath(world, season)}?tab=schedule`
+            `${teamPath(world, division)}?tab=schedule`
           )
           let pinned: DeviceLayout | undefined
           let after: DeviceLayout | undefined
@@ -434,9 +434,9 @@ export default defineHarness({
             phone,
             (pinned != null && pinned.pill.y < rest.pill.y - tolerance) ||
               ended,
-            `E13 ${season}: dragging up from the anchor pins the pills, or the page ends first`
+            `E13 ${division}: dragging up from the anchor pins the pills, or the page ends first`
           )
-          const anchor = season === 'over' ? LAST_ROW : NEXT_ROW
+          const anchor = division === 'over' ? LAST_ROW : NEXT_ROW
           const row = pinned?.rows[anchor]?.y
           // In points as the phone draws them (its capsule's scale).
           const slack = (tolerance / scale) * units
@@ -449,7 +449,7 @@ export default defineHarness({
               ? below
               : row <= start(pinned) + slack &&
                 row >= start(pinned) - 100 * units - slack)
-          // A finished season's last game cannot reach the content start:
+          // A finished division's last game cannot reach the content start:
           // where the pills pin before the page ends (an iPhone's slower
           // drags), the last game stands at, or still below, the place the
           // page's end puts it, and the checks below judge it at that end. A
@@ -466,17 +466,17 @@ export default defineHarness({
             )
           check(
             phone,
-            atStart || (season === 'over' && below && !ended && lastAtEnd),
-            `E13 ${season}: ${anchor} is at the content start under the pinned pills, or showing below them at the page's end`
+            atStart || (division === 'over' && below && !ended && lastAtEnd),
+            `E13 ${division}: ${anchor} is at the content start under the pinned pills, or showing below them at the page's end`
           )
           // The name is in the header, unless the page ended with the card
           // still showing.
-          await header(phone, `${season}-anchor-pinned`, THE_TEAM, !ended)
-          // A season too short to fill the screen stops at its own end, with
+          await header(phone, `${division}-anchor-pinned`, THE_TEAM, !ended)
+          // A division too short to fill the screen stops at its own end, with
           // no room under its last row. A full one goes on scrolling, so its
           // last games can be reached.
           const end = await dragToEnd(phone, -200)
-          if (season === 'over') {
+          if (division === 'over') {
             // The bar as it stands at the end: iOS's compact bar is lower.
             const endNodes = await nodesOf(phone)
             const endNav = navTop(endNodes, phone.height)
@@ -622,7 +622,7 @@ export default defineHarness({
       })
     },
 
-    // P5 — Stats, pinned, then a season with no pitching: the tab is shorter
+    // P5 — Stats, pinned, then a division with no pitching: the tab is shorter
     // where it is, and the pills stay pinned with Stats under them.
     'shrinking-tab': async ctx => {
       await onPhone(ctx, 'shrinking-tab', 'coach', async (phone, world) => {

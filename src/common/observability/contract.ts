@@ -116,7 +116,7 @@ export const PAGE_NAMES = [
   'game',
   'player',
   'team',
-  'season',
+  'division',
   'league',
   'group',
   'person',
@@ -132,7 +132,7 @@ const page = { pg: choice(...PAGE_NAMES), ms: number(86400000) }
 const funnel = { mt: method, sp: step, ec: error }
 const entity = {
   id,
-  ty: choice('team', 'season', 'league', 'game'),
+  ty: choice('team', 'division', 'league', 'game'),
   ok: boolean,
   ec: error
 }
@@ -681,6 +681,9 @@ export function bytes(text: string): number {
   return size
 }
 
+/** The properties a 1.x build fills with `season`, stored as `division`. */
+const SEASON_KEYS = new Set(['pg', 'ty'])
+
 /** Reject a whole unsafe event, rather than quietly storing a misleading subset. */
 export function parseEvent(value: unknown, now = Date.now()): EventRecord {
   if (
@@ -716,7 +719,9 @@ export function parseEvent(value: unknown, now = Date.now()): EventRecord {
     throw new Error('Invalid event envelope')
   const rules: Record<string, Rule> = EVENT_RULES[E as EventName]
   const properties: Record<string, Property> = {}
-  for (const [key, item] of Object.entries(P)) {
+  for (const [key, given] of Object.entries(P)) {
+    // A 1.x build names a division a season, as a page and as an entity type.
+    const item = SEASON_KEYS.has(key) && given === 'season' ? 'division' : given
     if (!Object.hasOwn(rules, key) || !rules[key](item))
       throw new Error('Invalid event property')
     properties[key] = item

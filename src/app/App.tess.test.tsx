@@ -5,8 +5,8 @@ import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import {
   asSessionUser,
+  type DivisionSummary,
   type Health,
-  type SeasonSummary,
   TeamStationClient,
   type TeamSummary,
   type TessMessage,
@@ -128,8 +128,8 @@ describe("Tess in the app's shell", () => {
     api.umpireLeagues = async () => []
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    api.seasons = async () => []
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []
@@ -718,7 +718,7 @@ describe("Tess in the app's shell", () => {
           },
           parents: [],
           children: [],
-          participatingSeasons: [],
+          participatingDivisions: [],
           competingTeams: [],
           games: [],
           staff: [],
@@ -847,9 +847,9 @@ describe("Tess in the app's shell", () => {
 
   it('names each screen for Tess by its title, or by what it shows', () => {
     // Only the names are read.
-    const seasonName = { id: 's1', name: 'Demo Regular' }
+    const divisionName = { id: 's1', name: 'Demo Regular' }
     const teamName = { id: 't1', name: 'Demo Hawks' }
-    const season = seasonName as unknown as SeasonSummary
+    const division = divisionName as unknown as DivisionSummary
     const team = teamName as unknown as TeamSummary
     const unnamed = { id: 't1', name: '' } as unknown as TeamSummary
     expect([
@@ -859,7 +859,7 @@ describe("Tess in the app's shell", () => {
       screenTitle('search', undefined),
       screenTitle('home', { name: 'account' }),
       screenTitle('home', { name: 'team', team }),
-      screenTitle('home', { name: 'season', season }),
+      screenTitle('home', { name: 'division', division }),
       screenTitle('home', {
         name: 'game',
         gameId: 'g1',

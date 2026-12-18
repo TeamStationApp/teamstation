@@ -30,7 +30,7 @@ const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 const SITE: ScheduleRights = {
   siteAdmin: true,
   teamAdminIds: new Set(),
-  seasonIds: new Set()
+  divisionIds: new Set()
 }
 
 describe('scheduling a team’s games', function () {
@@ -38,9 +38,9 @@ describe('scheduling a team’s games', function () {
 
   let admin: Pool | undefined
   let db: Kysely<Database> | undefined
-  const summer = makeId('season')
-  const fall = makeId('season')
-  const lateSummer = makeId('season')
+  const summer = makeId('division')
+  const fall = makeId('division')
+  const lateSummer = makeId('division')
   const harbor = makeId('team')
   const rival = makeId('team')
   const sealions = makeId('team')
@@ -58,7 +58,7 @@ describe('scheduling a team’s games', function () {
     // assigned by the ownership preflight rather than guessed by the service.
     await db!
       .updateTable('teams')
-      .set({ custodian_type: 'season', custodian_id: summer })
+      .set({ custodian_type: 'division', custodian_id: summer })
       .where('kind', '=', 'external')
       .where('custodian_id', 'is', null)
       .execute()
@@ -67,13 +67,13 @@ describe('scheduling a team’s games', function () {
         .deleteFrom('scope_roles')
         .where('user_id', '=', userIdOfGumbo(902))
         .execute()
-      for (const id of options.rights.seasonIds)
+      for (const id of options.rights.divisionIds)
         await db!
           .insertInto('scope_roles')
           .values({
             id: makeId('scopeRole'),
             user_id: userIdOfGumbo(902),
-            scope_type: 'season',
+            scope_type: 'division',
             scope_id: id,
             role: 'admin'
           })
@@ -154,13 +154,13 @@ describe('scheduling a team’s games', function () {
       },
       {
         id: userIdOfGumbo(902),
-        legacyId: 'usr_schedule_season',
+        legacyId: 'usr_schedule_division',
         display_name: 'Lou Gehrig',
         login_enabled: true
       }
     ])
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           id: summer,
@@ -205,19 +205,19 @@ describe('scheduling a team’s games', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: summer, team_id: harbor },
-        { season_id: summer, team_id: rival },
-        { season_id: summer, team_id: sealions },
-        { season_id: fall, team_id: harbor },
-        { season_id: lateSummer, team_id: harbor },
-        { season_id: summer, team_id: others }
+        { division_id: summer, team_id: harbor },
+        { division_id: summer, team_id: rival },
+        { division_id: summer, team_id: sealions },
+        { division_id: fall, team_id: harbor },
+        { division_id: lateSummer, team_id: harbor },
+        { division_id: summer, team_id: others }
       ])
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: summer, team_id: harbor })
+      .insertInto('division_team_parents')
+      .values({ division_id: summer, team_id: harbor })
       .execute()
   })
 
@@ -278,7 +278,7 @@ describe('scheduling a team’s games', function () {
     // number makes another.
     expect(second.home_team_id).equals(first.away_team_id)
     expect(third.away_team_id).not.equals(first.away_team_id)
-    expect(first.season_id).equals(summer)
+    expect(first.division_id).equals(summer)
     expect(first.status).equals('scheduled')
     const team = await db!
       .selectFrom('teams')
@@ -292,7 +292,7 @@ describe('scheduling a team’s games', function () {
     })
   })
 
-  it('finds a same-season rival by its name only, never by a coach or a number', async function () {
+  it('finds a same-division rival by its name only, never by a coach or a number', async function () {
     const answer = await post([
       { opponent: { name: ' hawks ' }, side: 'home', startAt: nextStart() },
       {
@@ -334,8 +334,8 @@ describe('scheduling a team’s games', function () {
       .values({ id: coach, name: 'Coach Musial 11U' })
       .execute()
     await db!
-      .insertInto('season_teams')
-      .values({ season_id: summer, team_id: coach })
+      .insertInto('division_teams')
+      .values({ division_id: summer, team_id: coach })
       .execute()
     const answer = await post(
       [
@@ -398,7 +398,7 @@ describe('scheduling a team’s games', function () {
         id: gameId,
         home_team_id: harbor,
         away_team_id: rival,
-        season_id: summer,
+        division_id: summer,
         start_at: new Date(nextStart())
       })
       .execute()
@@ -511,7 +511,7 @@ describe('scheduling a team’s games', function () {
     ])
     const gameId = idOf(created.results[0])
     expect((await game(gameId)).fence_distance_ft).equals(185)
-    // A row that does not give one leaves it to the season.
+    // A row that does not give one leaves it to the division.
     expect((await game(idOf(created.results[1]))).fence_distance_ft).equals(
       null
     )
@@ -717,7 +717,7 @@ describe('scheduling a team’s games', function () {
         id: gameId,
         home_team_id: rival,
         away_team_id: sealions,
-        season_id: summer,
+        division_id: summer,
         start_at: start
       })
       .execute()
@@ -755,7 +755,7 @@ describe('scheduling a team’s games', function () {
         id: twinId,
         home_team_id: rival,
         away_team_id: harbor,
-        season_id: summer,
+        division_id: summer,
         start_at: new Date(start)
       })
       .execute()
@@ -813,14 +813,14 @@ describe('scheduling a team’s games', function () {
     expect(await gamesCount()).equals(count + 2)
   })
 
-  it('requires an explicit season when reference dates or years are ambiguous', async function () {
-    const seasonOf = async (row: object): Promise<string | null> => {
+  it('requires an explicit division when reference dates or years are ambiguous', async function () {
+    const divisionOf = async (row: object): Promise<string | null> => {
       const answer = await post([
         { opponent: { name: 'Dunlins' }, side: 'home', ...row }
       ])
-      return (await game(idOf(answer.results[0]))).season_id
+      return (await game(idOf(answer.results[0]))).division_id
     }
-    expect(await seasonOf({ startAt: '2026-10-20T17:00:00Z' })).equals(fall)
+    expect(await divisionOf({ startAt: '2026-10-20T17:00:00Z' })).equals(fall)
     const ambiguous = await post([
       {
         opponent: { name: 'Dunlins' },
@@ -830,10 +830,13 @@ describe('scheduling a team’s games', function () {
     ])
     expect(ambiguous.results[0]).deep.include({ result: 'error' })
     expect(
-      await seasonOf({ startAt: '2026-09-05T17:00:00Z', seasonId: lateSummer })
+      await divisionOf({
+        startAt: '2026-09-05T17:00:00Z',
+        divisionId: lateSummer
+      })
     ).equals(lateSummer)
     // Wall-clock day of the offset, not UTC — evening on summer's last day.
-    expect(await seasonOf({ startAt: '2026-09-13T19:00:00-07:00' })).equals(
+    expect(await divisionOf({ startAt: '2026-09-13T19:00:00-07:00' })).equals(
       summer
     )
     const ambiguousYear = await post([
@@ -845,7 +848,7 @@ describe('scheduling a team’s games', function () {
     ])
     expect(ambiguousYear.results[0]).deep.include({ result: 'error' })
     expect(
-      await seasonOf({ startAt: '2026-10-20T17:00:00Z', seasonId: summer })
+      await divisionOf({ startAt: '2026-10-20T17:00:00Z', divisionId: summer })
     ).equals(summer)
 
     const notIn = await post([
@@ -853,7 +856,7 @@ describe('scheduling a team’s games', function () {
         opponent: { name: 'Dunlins' },
         side: 'home',
         startAt: nextStart(),
-        seasonId: makeId('season')
+        divisionId: makeId('division')
       }
     ])
     expect(notIn.results[0]).deep.include({ result: 'error' })
@@ -872,8 +875,8 @@ describe('scheduling a team’s games', function () {
       index: 0,
       result: 'error',
       error: {
-        code: 'noSeason',
-        message: 'Harbor Herons 11U has no season in 2027: send seasonId'
+        code: 'noDivision',
+        message: 'Harbor Herons 11U has no division in 2027: send divisionId'
       }
     })
   })
@@ -1067,12 +1070,12 @@ describe('scheduling a team’s games', function () {
     expect(idOf(a.results[0])).equals(idOf(b.results[0]))
   })
 
-  it('requires initial host permission without adding a separate host-season consent', async function () {
+  it('requires initial host permission without adding a separate host-division consent', async function () {
     const beforeCount = await gamesCount()
     const rights: ScheduleRights = {
       siteAdmin: false,
       teamAdminIds: new Set(),
-      seasonIds: new Set([summer])
+      divisionIds: new Set([summer])
     }
     const answer = await post(
       [
@@ -1085,7 +1088,7 @@ describe('scheduling a team’s games', function () {
           opponent: { name: 'Dunlins' },
           side: 'home',
           startAt: '2026-10-20T17:00:00Z',
-          seasonId: fall
+          divisionId: fall
         }
       ],
       { rights }
@@ -1099,10 +1102,10 @@ describe('scheduling a team’s games', function () {
           opponent: { name: 'Dunlins' },
           side: 'home',
           startAt: '2026-10-20T17:00:00Z',
-          seasonId: fall
+          divisionId: fall
         }
       ],
-      { rights: { ...rights, seasonIds: new Set([summer, fall]) } }
+      { rights: { ...rights, divisionIds: new Set([summer, fall]) } }
     )
     expect(permitted.results[0]).includes({
       index: 0,
@@ -1119,11 +1122,11 @@ describe('scheduling a team’s games', function () {
     ).length(0)
   })
 
-  it('judges rights by team, then by season', function () {
+  it('judges rights by team, then by division', function () {
     const rights: ScheduleRights = {
       siteAdmin: false,
       teamAdminIds: new Set(['t1']),
-      seasonIds: new Set(['s1'])
+      divisionIds: new Set(['s1'])
     }
     expect(mayScheduleIn(rights, 't1', null)).equals(true)
     expect(mayScheduleIn(rights, 't2', 's1')).equals(true)

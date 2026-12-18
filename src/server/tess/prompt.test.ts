@@ -29,7 +29,7 @@ const user: UserContext = {
       roles: ['coach']
     }
   ],
-  seasonsAdministered: [],
+  divisionsAdministered: [],
   leaguesAdministered: [],
   umpireLeagues: [],
   guardianOf: []
