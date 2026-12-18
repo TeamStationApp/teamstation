@@ -1,6 +1,6 @@
 # teamstation
 
-## Unreleased
+## 1.6.1 (2026-12-17)
 
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 
