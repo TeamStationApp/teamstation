@@ -111,6 +111,11 @@ export default defineHarness({
         expect(Math.abs(kept - held), 'the player pills stay').lessThanOrEqual(
           2
         )
+        // Back from under the pinned pills, the system's own on Android: the
+        // team comes back, its header whole again.
+        if (phone.platform === 'android') await phone.m.back()
+        else await phone.tap('Back')
+        await phone.visible('Team sections')
         await phone.pastHome()
         // The schedule's pills still pin after a page change.
         await phone.tab('schedule')
