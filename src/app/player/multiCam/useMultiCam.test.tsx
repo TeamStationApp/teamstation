@@ -23,10 +23,18 @@ import {
   MAPPING_WAIT_MS,
   type WallMapping
 } from '../wallMapping'
-import { JOIN_LEAD_SEC, LIVE_OPEN_WAIT_MS, WATCHDOG_MS } from './align'
+import {
+  JOIN_LEAD_SEC,
+  LIVE_OPEN_WAIT_MS,
+  NUDGE_MAX_SEC,
+  SEEK_GRACE_MS,
+  WATCHDOG_MS
+} from './align'
+import { HOLD_LIMIT_MS, LEAVE_OUT_MS } from './buffering'
 import { tileRects } from './layout'
 import {
   acrossHole,
+  DRY_CHECK_MS,
   type MultiCam,
   type MultiCamOptions,
   type MultiCamProps,
@@ -52,12 +60,17 @@ class FakeTile implements TileHandle {
   seekable?: TileHandle['seekable']
   seeking?: boolean
   networkState?: number
+  /** Left unset, as on a phone; a playlist when Safari's own HLS plays it. */
+  src?: string
+  /** How many times the grid has paused it. */
+  pauses = 0
   async play(): Promise<void> {
     this.paused = false
   }
 
   pause(): void {
     this.paused = true
+    this.pauses += 1
   }
 
   addEventListener(_type: VideoEventName, _listener: () => void): void {}
@@ -1741,6 +1754,226 @@ describe('useMultiCam buffering', function () {
     expect(tiles.B.paused).equals(false)
   })
 
+  describe("after a seek, a tile taken at its player's word (#242)", function () {
+    const PLAYLIST = 'https://media.example.test/a/index.m3u8'
+    const SOURCE = 'blob:https://media.example.test/1f2e'
+
+    /** Every tile plays. */
+    const playing = (tiles: Record<string, FakeTile>): boolean =>
+      Object.values(tiles).every(tile => !tile.paused)
+
+    /**
+     * Tiles that hold `aheadSec` past 300 s, where the scrub sends them, and
+     * nothing where the grid opens.
+     */
+    async function seeked(
+      ids: string[],
+      src: string,
+      aheadSec: number,
+      /** Done to each tile once it is placed, before the scrub. */
+      prepare: (tile: FakeTile, id: string) => void = () => undefined
+    ): Promise<{ mc: () => MultiCam; tiles: Record<string, FakeTile> }> {
+      const placed = (tile: FakeTile, id: string): FakeTile => {
+        tile.src = src
+        fill(tile, [300, 300 + aheadSec])
+        prepare(tile, id)
+        return tile
+      }
+      const { mc, tiles } = await grid(
+        { videos: ids.map(id => video(id, 0)), order: ids },
+        {},
+        tiles => {
+          for (const [id, tile] of Object.entries(tiles)) placed(tile, id)
+        }
+      )
+      // `grid` hands over A and B; the rest of the angles get theirs here.
+      const mine: Record<string, FakeTile> = {}
+      for (const id of ids) mine[id] = tiles[id] ?? placed(new FakeTile(), id)
+      await act(async () => {
+        for (const id of ids) {
+          if (tiles[id] != null) continue
+          mc().takeElement(id)(mine[id])
+          mc().attached(id, mine[id], mc().attaching(id))
+        }
+      })
+      await act(async () => {
+        mc().scrub(T0 + 300_000)
+      })
+      return { mc, tiles: mine }
+    }
+
+    /** Lets the grid run, a quarter second at a time, until every tile plays. */
+    async function released(
+      mc: () => MultiCam,
+      tiles: Record<string, FakeTile>,
+      ms: number
+    ): Promise<void> {
+      for (const end = Date.now() + ms; Date.now() < end;) {
+        if (playing(tiles) && !mc().waiting) return
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 250))
+        })
+      }
+    }
+
+    it("plays four tiles Safari's own HLS plays at once, with half a second in hand", async function () {
+      this.timeout(8000)
+      const { mc, tiles } = await seeked(['A', 'B', 'C', 'D'], PLAYLIST, 0.5)
+      const started = Date.now()
+      // The watchdog lets them go: no wait of two seconds.
+      await released(mc, tiles, HOLD_LIMIT_MS - 200)
+      expect(playing(tiles), 'every tile plays').equals(true)
+      expect(mc().waiting).equals(false)
+      expect(Date.now() - started).lessThan(HOLD_LIMIT_MS)
+    })
+
+    it('keeps four hls.js tiles with half a second in hand waiting', async function () {
+      this.timeout(8000)
+      const { mc, tiles } = await seeked(['A', 'B', 'C', 'D'], SOURCE, 0.5)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1500))
+      })
+      expect(mc().waiting).equals(true)
+      expect(tiles.A.paused).equals(true)
+    })
+
+    it('plays a lone hls.js tile with half a second in hand at once', async function () {
+      this.timeout(8000)
+      const { mc, tiles } = await seeked(['A'], SOURCE, 0.5)
+      await released(mc, tiles, HOLD_LIMIT_MS - 200)
+      expect(tiles.A.paused).equals(false)
+      expect(mc().waiting).equals(false)
+    })
+
+    for (const ids of [['A'], ['A', 'B', 'C', 'D']]) {
+      it(`never holds ${ids.length === 1 ? 'a lone tile' : 'four tiles'} again for being let go under half a second in hand`, async function () {
+        this.timeout(10000)
+        const { mc, tiles } = await seeked(ids, PLAYLIST, 0.4)
+        await released(mc, tiles, HOLD_LIMIT_MS - 200)
+        expect(playing(tiles), 'let go').equals(true)
+        const pauses = Object.values(tiles).map(tile => tile.pauses)
+        // Two watchdog passes, and the dry check eight times over.
+        await ticks(2)
+        expect(Object.values(tiles).map(tile => tile.pauses)).deep.equals(
+          pauses
+        )
+        expect(playing(tiles)).equals(true)
+        expect(mc().waiting).equals(false)
+      })
+    }
+
+    it('still holds a lone tile whose player stalls, well short of its end', async function () {
+      this.timeout(10000)
+      const { mc, tiles } = await seeked(['A'], PLAYLIST, 0.4)
+      await released(mc, tiles, HOLD_LIMIT_MS - 200)
+      expect(tiles.A.paused).equals(false)
+      // Past our own seek's grace, its player says it cannot play on.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, SEEK_GRACE_MS + 100))
+      })
+      tiles.A.readyState = 2
+      await until(() => mc().waiting, 2000)
+      expect(mc().waiting).equals(true)
+      expect(tiles.A.paused).equals(true)
+    })
+
+    it('forgives a lone tile its player landing just after our own seek, and no longer', async function () {
+      this.timeout(10000)
+      const { mc, tiles } = await seeked(['A'], PLAYLIST, 0.4)
+      // The scrub moved it: our own seek, and the grace runs from here.
+      const movedAt = Date.now()
+      await until(() => !tiles.A.paused && !mc().waiting, HOLD_LIMIT_MS)
+      expect(tiles.A.paused, 'let go').equals(false)
+      // Its player is still landing, as Safari's is for a moment after every
+      // seek: not running dry while the grace lasts.
+      tiles.A.readyState = 2
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, DRY_CHECK_MS + 50))
+      })
+      expect(Date.now() - movedAt).lessThan(SEEK_GRACE_MS)
+      expect(tiles.A.paused).equals(false)
+      expect(mc().waiting).equals(false)
+      // Still landing once the grace is over: held.
+      await until(() => mc().waiting, SEEK_GRACE_MS + 1000)
+      expect(mc().waiting).equals(true)
+      expect(tiles.A.paused).equals(true)
+    })
+
+    it('keeps a lone tile waiting while its seek has not landed, then plays it', async function () {
+      this.timeout(10000)
+      // Its player says it can play, with 0.4 s in hand: about the place the
+      // seek is leaving.
+      const { mc, tiles } = await seeked(['A'], PLAYLIST, 0.4, tile => {
+        tile.seeking = true
+      })
+      await ticks(1)
+      expect(tiles.A.paused).equals(true)
+      expect(mc().waiting).equals(true)
+      tiles.A.seeking = false
+      await released(mc, tiles, HOLD_LIMIT_MS)
+      expect(tiles.A.paused).equals(false)
+      expect(mc().waiting).equals(false)
+    })
+
+    it("plays a tile Safari's own HLS plays that the gate sent across a start hole, beside another", async function () {
+      this.timeout(10000)
+      // B has nothing until three seconds past the moment: sent across to
+      // 303 s, where it holds half a second and says it can play.
+      const { mc, tiles } = await seeked(
+        ['A', 'B'],
+        PLAYLIST,
+        0.5,
+        (tile, id) => {
+          if (id === 'B') fill(tile, [303, 303.5])
+        }
+      )
+      await until(() => tiles.B.currentTime === 303, 3000)
+      expect(tiles.B.currentTime, 'sent across').equals(303)
+      await released(mc, tiles, HOLD_LIMIT_MS)
+      expect(playing(tiles), 'every tile plays').equals(true)
+      expect(mc().waiting).equals(false)
+      expect(tiles.B.currentTime).equals(303)
+    })
+
+    it('lets a held tile it has just moved go only on a later look, not the one that moved it', async function () {
+      this.timeout(10000)
+      // Nothing in hand where the scrub sent it: held.
+      const { mc, tiles } = await seeked(['A'], PLAYLIST, 0.4, tile => {
+        fill(tile)
+      })
+      await ticks(1)
+      expect(tiles.A.paused).equals(true)
+      // Its player wanders off to where it holds nothing of the moment. Sent
+      // back, it holds 0.4 s there at once, and says it can play.
+      const tile = tiles.A
+      let at = 100
+      let moves = 0
+      let pausedAfterMove: boolean | undefined
+      Object.defineProperty(tile, 'currentTime', {
+        configurable: true,
+        get: () => at,
+        set: (sec: number) => {
+          at = sec
+          if (Math.abs(sec - 300) > 0.01) return
+          moves += 1
+          fill(tile, [300, 300.4])
+          // Once the look that moved it is over.
+          setTimeout(() => {
+            pausedAfterMove ??= tile.paused
+          }, 0)
+        }
+      })
+      await until(() => moves > 0, 3000)
+      expect(moves, 'sent back').equals(1)
+      await until(() => pausedAfterMove != null, 1000)
+      expect(pausedAfterMove, 'held on the look that moved it').equals(true)
+      await released(mc, tiles, 3000)
+      expect(tile.paused).equals(false)
+      expect(mc().waiting).equals(false)
+      expect(moves).equals(1)
+    })
+  })
+
   it('sends a lone recording across a start hole wider than its player jumps, and plays it', async function () {
     this.timeout(5000)
     // Three seconds of nothing where it is to start, then the footage.
@@ -1838,6 +2071,37 @@ describe('useMultiCam buffering', function () {
     expect(tiles.A.paused).equals(true)
   })
 
+  it('forgives a lone phone tile buffering while it joins', async function () {
+    this.timeout(9000)
+    // Phone tiles: no `buffered`, only whether the player is ready. B has
+    // ended at two minutes; A starts a second later, so nothing covers the
+    // moment and the clock runs on its own until it reaches A.
+    const { mc, tiles } = await grid(
+      {
+        videos: [video('A', 121), { ...video('B', 0), durationSec: 120 }],
+        audioId: 'B'
+      },
+      {},
+      tiles => {
+        tiles.B.duration = 120
+        tiles.B.currentTime = 120
+        tiles.B.ended = true
+      }
+    )
+    // A is the one tile the grid waits for, taken at its player's word. The
+    // clock reaches it, finds it paused, and sends it just ahead to join.
+    await until(() => tiles.A.currentTime > JOIN_LEAD_SEC / 2, 4000)
+    expect(tiles.A.paused).equals(true)
+    expect(tiles.A.currentTime, 'joining ahead').greaterThan(0)
+    // Its player buffers there, as a phone's does after every seek.
+    tiles.A.readyState = 2
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    // Within its lead, the grid is not held for it.
+    expect(mc().waiting).equals(false)
+  })
+
   it('brings a tile a little out back by speed, and starts one far out on the moment', async function () {
     this.timeout(8000)
     const { tiles } = await grid()
@@ -1898,6 +2162,197 @@ describe('useMultiCam buffering', function () {
     expect(tiles.B.currentTime).equals(
       61 + JOIN_LEAD_SEC + 0.5 + 2 * JOIN_LEAD_SEC
     )
+  })
+
+  it("holds the grid for a tile Safari's own HLS plays that is not ready while it joins", async function () {
+    this.timeout(8000)
+    // B is played by Safari's own HLS: taken at its player's word, with no
+    // grace for a join, which each join again pushes further ahead.
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      tiles.B.src = 'https://media.example.test/b/index.m3u8'
+    })
+    await ticks(1)
+    expect(tiles.A.paused).equals(false)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await ticks(1)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    // Safari's player says what it holds: nothing yet where it joins.
+    fill(tiles.B)
+    tiles.B.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    expect(tiles.A.paused).equals(true)
+    expect(mc().waiting).equals(true)
+  })
+
+  it("puts a tile Safari's own HLS plays back on the moment when the hold stopped its join", async function () {
+    this.timeout(10000)
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      tiles.B.src = 'https://media.example.test/b/index.m3u8'
+    })
+    await ticks(1)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await ticks(1)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    // Safari's player says what it holds: nothing yet where it joins.
+    fill(tiles.B)
+    tiles.B.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    expect(mc().waiting).equals(true)
+    // Its seek lands where the join sent it, ahead of the moment the grid
+    // stopped on (61 s), with something in hand, and the moment held too.
+    fill(tiles.B, [58, 63])
+    tiles.B.readyState = 4
+    await until(() => !tiles.A.paused && !tiles.B.paused, 4000)
+    expect(tiles.B.paused).equals(false)
+    expect(mc().waiting).equals(false)
+    expect(Math.abs(tiles.B.currentTime - 61), 'on the moment').lessThanOrEqual(
+      NUDGE_MAX_SEC
+    )
+  })
+
+  it("plays a tile Safari's own HLS plays that the gate moved for the moment and that landed 2 s past it", async function () {
+    this.timeout(10000)
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      tiles.B.src = 'https://media.example.test/b/index.m3u8'
+    })
+    await ticks(1)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await ticks(1)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    // Safari's player says what it holds: nothing yet where it joins.
+    fill(tiles.B)
+    tiles.B.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    expect(mc().waiting).equals(true)
+    // The gate sends it back to the moment (61 s), and Safari lands a live
+    // seek up to a segment off: 2 s past it, where it holds half a second.
+    const tile = tiles.B
+    let at = tile.currentTime
+    let landed = false
+    Object.defineProperty(tile, 'currentTime', {
+      configurable: true,
+      get: () => at,
+      set: (sec: number) => {
+        at = !landed && Math.abs(sec - 61) < 0.01 ? 63 : sec
+        landed ||= at === 63
+      }
+    })
+    fill(tile, [62.5, 63.5])
+    tile.readyState = 4
+    await until(() => landed, 3000)
+    expect(landed, 'moved, and landed off').equals(true)
+    // Not left out at `LEAVE_OUT_MS`: on its place, wherever it landed.
+    await until(() => !tiles.A.paused && !tile.paused, HOLD_LIMIT_MS + 1000)
+    expect(tile.paused).equals(false)
+    expect(tiles.A.paused).equals(false)
+    expect(mc().waiting).equals(false)
+  })
+
+  it("puts a tile Safari's own HLS plays back on the moment when a hold on the moment the gate moved it for stopped its join", async function () {
+    this.timeout(25000)
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      tiles.B.src = 'https://media.example.test/b/index.m3u8'
+    })
+    await ticks(1)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await ticks(1)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    tiles.B.readyState = 2
+    fill(tiles.B, [58, 59])
+    await until(() => tiles.A.paused, 1000)
+    // The gate moves B to the moment, 61 s, where it is not ready: left out.
+    await until(() => tiles.B.currentTime === 61, 3000)
+    expect(tiles.B.currentTime).equals(61)
+    await until(() => !tiles.A.paused, LEAVE_OUT_MS + 2000)
+    expect(tiles.A.paused, 'B left out').equals(false)
+    // B fills and joins; A stands still, so the game stays on 61 s.
+    fill(tiles.B, [58, 70])
+    tiles.B.readyState = 4
+    await until(() => tiles.B.currentTime === 61 + JOIN_LEAD_SEC, 3000)
+    expect(tiles.B.currentTime, 'joining').equals(61 + JOIN_LEAD_SEC)
+    // A runs dry: the grid holds on 61 s again, the place the gate moved B for.
+    tiles.A.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    tiles.A.readyState = 4
+    await until(() => !tiles.A.paused && !tiles.B.paused, 4000)
+    expect(mc().waiting).equals(false)
+    expect(Math.abs(tiles.B.currentTime - 61), 'on the moment').lessThanOrEqual(
+      NUDGE_MAX_SEC
+    )
+  })
+
+  it('puts a joining tile back on the moment when the hold stopped its join', async function () {
+    this.timeout(8000)
+    // Phone tiles: no `buffered`, only whether the player is ready.
+    const { mc, tiles } = await grid()
+    await ticks(1)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await ticks(1)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    // A runs dry while B joins: the grid stops on the moment, 61 s for B.
+    tiles.A.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    expect(mc().waiting).equals(true)
+    // Both ready again at once: the grid opens with B on the moment, not
+    // where its stopped join had sent it.
+    tiles.A.readyState = 4
+    await until(() => !tiles.A.paused && !tiles.B.paused, 3000)
+    expect(mc().waiting).equals(false)
+    expect(Math.abs(tiles.B.currentTime - 61), 'on the moment').lessThanOrEqual(
+      NUDGE_MAX_SEC
+    )
+  })
+
+  it('puts a joining tile back on the moment when the hold stopped its join past its lead', async function () {
+    this.timeout(8000)
+    // Phone tiles. A stands still, so the game is slow to reach B's picture
+    // and the join waits on past its lead.
+    const { mc, tiles } = await grid()
+    await ticks(1)
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 58
+    await until(() => tiles.B.currentTime === 61 + JOIN_LEAD_SEC, 2000)
+    expect(tiles.B.currentTime).equals(61 + JOIN_LEAD_SEC)
+    await act(async () => {
+      await new Promise(resolve =>
+        setTimeout(resolve, JOIN_LEAD_SEC * 1000 + 100)
+      )
+    })
+    // A runs dry once B's lead has run out, its join still waiting.
+    tiles.A.readyState = 2
+    await until(() => tiles.A.paused, 1000)
+    expect(mc().waiting).equals(true)
+    tiles.A.readyState = 4
+    await until(() => !tiles.A.paused && !tiles.B.paused, 3000)
+    expect(mc().waiting).equals(false)
+    expect(Math.abs(tiles.B.currentTime - 61), 'on the moment').lessThanOrEqual(
+      NUDGE_MAX_SEC
+    )
+  })
+
+  it("plays a tile Safari's own HLS plays with no place on the clock, beside another", async function () {
+    this.timeout(8000)
+    // B has no start and no mapping: the gate cannot say where the moment
+    // is for it, so it is never moved, and stands on its place.
+    const { mc, tiles } = await grid(
+      { videos: [video('A', 0), { ...video('B', 60), startAt: null }] },
+      {},
+      tiles => {
+        tiles.A.src = 'https://media.example.test/a/index.m3u8'
+        tiles.B.src = 'https://media.example.test/b/index.m3u8'
+        fill(tiles.A, [100, 200])
+        fill(tiles.B, [0, 0.5])
+      }
+    )
+    await until(() => !tiles.A.paused && !tiles.B.paused, HOLD_LIMIT_MS)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused).equals(false)
+    expect(mc().waiting).equals(false)
   })
 
   it('plays the heard tile without sound when the browser refuses it, and gives it back on a tap', async function () {
