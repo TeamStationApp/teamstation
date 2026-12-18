@@ -712,6 +712,56 @@ describe('group settings identity and individual saves', () => {
   })
 })
 
+describe("a division's Time frame row", () => {
+  afterEach(unmount)
+  it('says its dates are from the season until it overrides them, and takes them back', async () => {
+    for (const [season, overridden, hint, takeBack] of [
+      [{ id: 'szn_1', name: 'Spring 2027' }, false, true, false],
+      [{ id: 'szn_1', name: 'Spring 2027' }, true, false, true],
+      [null, false, false, false]
+    ] as const) {
+      const f = fixture('division')
+      const read = f.client.group.bind(f.client)
+      f.client.group = async ref => {
+        const detail = await read(ref)
+        return {
+          ...detail,
+          group: { ...detail.group, season, datesOverridden: overridden }
+        }
+      }
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'division', id: 'canonical' }}
+        />
+      )
+      await settle()
+      // The row is the division's own Dates row in every case.
+      expect(timeFrame()).equals('Time frame: Spring 2027')
+      expect(text().includes('From the season.')).equals(hint)
+      const back = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(
+        node =>
+          node
+            .getAttribute('aria-label')
+            ?.startsWith('Use the season’s dates') === true
+      )
+      expect(back != null).equals(takeBack)
+      if (back != null) {
+        await act(async () => {
+          back.click()
+        })
+        await settle()
+        expect(f.calls).deep.equals([
+          [{ kind: 'division', id: 'canonical' }, { datesOverridden: false }]
+        ])
+      }
+      await unmount()
+    }
+  })
+})
+
 describe('the Playing Time Rules row on settings', () => {
   afterEach(unmount)
   const set = DEFAULT_PLAYING_TIME_RULES

@@ -15,6 +15,7 @@ import {
   asPlayerNamePrivacy,
   type PlayerNamePrivacy
 } from '../playerNamePrivacy'
+import type { SeasonRef } from '../seasons'
 import { asUserId, type UserId } from '../userId'
 
 /**
@@ -218,6 +219,13 @@ export interface SearchGroupResult {
    * or on a group the reader belongs to.
    */
   follow: 'follow' | 'following' | null
+  /**
+   * A division's season, null for one with no league; absent on a team or a
+   * league, and from an older server.
+   */
+  season?: SeasonRef | null
+  /** A division's end date, the one that applies to it; absent otherwise. */
+  endsOn?: string
 }
 
 /** How near a person found for Add Existing Player is, nearest first. */
@@ -273,15 +281,29 @@ export type SearchResult = SearchGroupResult | SearchPersonResult
 const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
   asEither(asNull, cleaner)
 
-export const asSearchGroupResult: Cleaner<SearchGroupResult> = asObject({
+const asSearchGroupShape = asObject({
   kind: asLiteral('league', 'division', 'team'),
   id: asWord(ID_MAX),
   name: asText(TEXT_MAX),
   imageUrl: asNullable(asText(2048)),
   cityLine: asNullable(asText(TEXT_MAX)),
   associations: asText(1024),
-  follow: asLiteral('follow', 'following', null)
+  follow: asLiteral('follow', 'following', null),
+  endsOn: asOptional(asText(TEXT_MAX))
 })
+
+const asSearchSeason = asObject({ id: asWord(ID_MAX), name: asText(TEXT_MAX) })
+
+/** A group result, checked: a division's absent season and end stay absent. */
+export const asSearchGroupResult: Cleaner<SearchGroupResult> = raw => {
+  const { endsOn, ...shape } = asSearchGroupShape(raw)
+  const result: SearchGroupResult = { ...shape }
+  const season: unknown = raw.season
+  if (season !== undefined)
+    result.season = season === null ? null : asSearchSeason(season)
+  if (endsOn != null) result.endsOn = endsOn
+  return result
+}
 
 const asSearchRosterShape = asObject({
   gumboId: asNullable(asNumber),

@@ -15,7 +15,10 @@ const LEGACY_PATHS = [
   /^\/seasons\/sea_/,
   /^\/(?:groups|me\/groups|me\/follows|manage)\/season(?:\/|$)/
 ]
-/** The list and the create, which 2.0 serves at `/divisions`. */
+/**
+ * The list and the create, which 2.0 serves at `/divisions`. A thin season's
+ * list names its league (`?league=`) and its create a `leagueId`.
+ */
 const LEGACY_LIST = /^\/seasons\/?$/
 const LEGACY_PRIORITY = /^\/leagues\/[^/]+\/umpire-season-priority\/?$/
 /** The umpire schedule's sort keys that named the division's field. */
@@ -63,8 +66,8 @@ function holdsLegacyPair(value: unknown, depth = 0): boolean {
 }
 
 /**
- * An analytics batch names no protocol, and `parseEvent` reads a 1.x build's
- * `season` page and entity as `division`.
+ * An analytics batch names no protocol. A 1.x build's `season` page and
+ * entity are counted as a season's until it updates.
  */
 function isAnalyticsBatch(req: Pick<Request, 'method' | 'path'>): boolean {
   return req.method === 'POST' && req.path === '/analytics/events'
@@ -81,11 +84,12 @@ export function isLegacySeasonAddress(
 ): boolean {
   const { method, path } = req
   if (LEGACY_PATHS.some(pattern => pattern.test(path))) return true
-  if ((method === 'GET' || method === 'POST') && LEGACY_LIST.test(path))
+  const query = req.query as Record<string, unknown>
+  // A create's `leagueId` is in its body, which `isLegacySeasonRequest` reads.
+  if (method === 'GET' && LEGACY_LIST.test(path) && query.league === undefined)
     return true
   if (method === 'PUT' && LEGACY_PRIORITY.test(path)) return true
   if (isAnalyticsBatch(req)) return false
-  const query = req.query as Record<string, unknown>
   if (query.priorSeasons !== undefined) return true
   if (
     valuesOf(query.sort)
@@ -98,18 +102,23 @@ export function isLegacySeasonAddress(
 
 /**
  * Whether a request is one only a 1.x build or a caller written for it
- * sends: its address (`isLegacySeasonAddress`), or a JSON body (as `jsonBody`
- * parsed it ahead of this router) that names a season by a key or a kind. A
- * route would read the unknown name as absent: answer every row, or make a
- * team in no division. Any protocol and none: a script that names none sends
- * these too. A thin season's id (`szn_`) is not a division's, and passes.
+ * sends: its address (`isLegacySeasonAddress`), a create at `/seasons` with
+ * no `leagueId`, or a JSON body (as `jsonBody` parsed it ahead of this
+ * router) that names a season by a key or a kind. A route would read the
+ * unknown name as absent: answer every row, or make a team in no division.
+ * Any protocol and none: a script that names none sends these too. A thin
+ * season's id (`szn_`) is not a division's, and passes.
  */
 export function isLegacySeasonRequest(
   req: Pick<Request, 'method' | 'path' | 'query' | 'body'>
 ): boolean {
+  const body = req.body as unknown
   return (
     isLegacySeasonAddress(req) ||
-    (!isAnalyticsBatch(req) && holdsLegacyPair(req.body as unknown))
+    (req.method === 'POST' &&
+      LEGACY_LIST.test(req.path) &&
+      !(isRecord(body) && body.leagueId !== undefined)) ||
+    (!isAnalyticsBatch(req) && holdsLegacyPair(body))
   )
 }
 
