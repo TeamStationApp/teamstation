@@ -9,6 +9,7 @@ import { describe, it } from 'mocha'
 import {
   analyzeMotion,
   type Box,
+  changedAfterFirst,
   checkMotion,
   fileSafe,
   MotionError,
@@ -587,6 +588,27 @@ describe('checkMotion', () => {
     expect(written.samples.frames[0].t).to.equal(-10)
     expect(page.calls[0]).to.equal('SAMPLER')
     expect(report.settled).to.deep.equal({ before: true, after: true })
+    // Nothing moved after the frame before the action: the change was never sampled.
+    expect(report.changed).to.equal(false)
+    expect(written.changed).to.equal(false)
+  })
+
+  it('says whether anything changed after the frame before the action', async () => {
+    const report = await checkMotion(
+      fakePage(snapFrames()),
+      'remove',
+      async () => undefined,
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.changed).to.equal(true)
+    const still = samples({ a: [at(100), at(100), at(100)] })
+    expect(changedAfterFirst(still)).to.equal(false)
+    expect(changedAfterFirst(samples({ a: [at(100), at(100, 0.5)] }))).to.equal(
+      true
+    )
+    // Coming or going counts.
+    expect(changedAfterFirst(samples({ a: [null, at(100)] }))).to.equal(true)
+    expect(changedAfterFirst(samples({ a: [at(100), null] }))).to.equal(true)
   })
 
   it('says when the page never went still, before the action or after it', async () => {

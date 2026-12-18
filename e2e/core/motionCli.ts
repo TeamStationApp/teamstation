@@ -11,7 +11,7 @@ import { checkMotion, type MotionReport } from './motion'
  * `MotionJob`. Each step runs once with motion on and once with
  * `prefers-reduced-motion: reduce`, each mode in a page of its own. Prints
  * one line per step and a summary; exit 1 when anything is flagged, 2 when a
- * step could not run.
+ * step could not run or nothing changed after its action.
  */
 
 export interface MotionStep {
@@ -82,6 +82,10 @@ async function openPage(
   }
 }
 
+/** The error of a step whose action changed nothing the sampler saw. */
+export const UNCHANGED =
+  'nothing changed after the action: the state change was never sampled (it started after the page settled, or never)'
+
 export async function runJob(
   job: MotionJob,
   browser: JobBrowser,
@@ -126,6 +130,13 @@ export async function runJob(
               maxMs: job.maxMs
             }
           )
+          if (!report.changed) {
+            results.push({ mode, label: step.label, report, error: UNCHANGED })
+            log(
+              `ERR  ${mode.padEnd(7)} ${step.label}: ${UNCHANGED}, ${report.frames} frames${unsettled(report)}`
+            )
+            continue
+          }
           results.push({ mode, label: step.label, report })
           log(
             `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${mode.padEnd(7)} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}${unsettled(report)}`
@@ -162,12 +173,13 @@ export function summaryOf(results: JobResult[]): object[] {
     error: r.error,
     flags: r.report?.flags.length ?? 0,
     settled: r.report?.settled,
+    changed: r.report?.changed,
     report: r.report?.report,
     strip: r.report?.strip
   }))
 }
 
-/** 0 when clean, 1 when anything is flagged, 2 when a step could not run. */
+/** 0 when clean, 1 when anything is flagged, 2 when a step could not run or changed nothing. */
 export function exitCode(results: JobResult[]): number {
   if (results.some(r => r.error !== undefined)) return 2
   return results.some(r => (r.report?.flags.length ?? 0) > 0) ? 1 : 0
