@@ -1,5 +1,9 @@
 # teamstation
 
+## Unreleased
+
+- changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
+
 ## 1.6.0 (2026-12-11)
 
 - added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
