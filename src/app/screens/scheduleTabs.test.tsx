@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import type { SeasonGame } from '../../common/api'
+import type { DivisionGame } from '../../common/api'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { listProps } from '../../test/PagedListStandIn'
 import { pageOf } from '../../test/pageOf'
@@ -29,7 +29,7 @@ const game = (
   awayTeamName: 'Badgers',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: 'sea_spring',
+  divisionId: 'sea_spring',
   startAt,
   venue: null,
   status: 'scheduled',
@@ -88,7 +88,7 @@ function schedule(): {
   return state
 }
 
-const rows = (): SeasonGame[] => listProps().data as unknown as SeasonGame[]
+const rows = (): DivisionGame[] => listProps().data as unknown as DivisionGame[]
 
 async function settle(ms = 30): Promise<void> {
   await act(async () => {

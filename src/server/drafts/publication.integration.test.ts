@@ -55,13 +55,13 @@ describe('reviewed draft publication through the league API', function () {
   beforeEach(async () => {
     f = await groupFixture()
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamA, season_id: f.seasonA })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamA, division_id: f.divisionA })
       .onConflict(oc => oc.doNothing())
       .execute()
     await f.h.db
-      .insertInto('season_team_parents')
-      .values({ team_id: f.teamA, season_id: f.seasonA })
+      .insertInto('division_team_parents')
+      .values({ team_id: f.teamA, division_id: f.divisionA })
       .onConflict(oc => oc.doNothing())
       .execute()
     path = '/leagues/' + f.leagueA + '/drafts/' + id
@@ -70,7 +70,7 @@ describe('reviewed draft publication through the league API', function () {
       .values({
         id,
         league_id: f.leagueA,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         state: 'setup',
         name: 'Spring draft'
       })
@@ -276,24 +276,24 @@ describe('reviewed draft publication through the league API', function () {
     expect(sent.rows.every(r => r.recipients.every(p => p.sent))).eq(true)
   })
 
-  it('refuses a detached roster between preview and publication and revokes an old-season preview', async () => {
+  it('refuses a detached roster between preview and publication and revokes an old-division preview', async () => {
     const before = await review('publication')
     await f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
       .where('team_id', '=', f.teamA)
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
     expect((await post('/publication/commit', before)).status).eq(409)
     expect(await members(f.teamA, before.rows[2].playerId)).length(0)
     await f.h.db
-      .deleteFrom('season_team_parents')
-      .where('season_id', '=', f.seasonA)
+      .deleteFrom('division_team_parents')
+      .where('division_id', '=', f.divisionA)
       .execute()
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ league_id: f.leagueB })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
     expect((await post('/publication/preview')).status).eq(404)
   })

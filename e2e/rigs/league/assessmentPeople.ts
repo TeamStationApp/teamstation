@@ -17,7 +17,7 @@ import { assessmentDay } from './assessmentDay'
  * - Willie Mays and Willie McCovey play for Demo Hawks, a team Demo League
  *   owns: league players, with no e-mail and no sign-in, so never assessors.
  * - Willie Randolph plays for Demo Eagles, Demo Visitors' team, which only
- *   plays in Demo League's seasons. Ada Lee is made an administrator of Demo
+ *   plays in Demo League's divisions. Ada Lee is made an administrator of Demo
  *   Visitors too, so Ada reaches Willie: only the league filter keeps them out.
  */
 export interface PeopleWorld {
@@ -350,7 +350,7 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
         },
         kindPill:
           pills !== null &&
-          /^(Person|Team|Season|League)/.test(String(pills.textContent)),
+          /^(Person|Team|Division|League)/.test(String(pills.textContent)),
         toggle: found.length > 1,
         remove:
           own !== null && own.checked && switchLabel.startsWith('Remove '),

@@ -318,7 +318,7 @@ describe('the end of a live stream', function () {
     expect(
       heard.filter(payload => payload.gameId != null).map(p => p.gameId)
     ).deep.equals(['gam_liv_unused', 'gam_liv_unused'])
-    // A video ending or going changes its season's count, so the game's
+    // A video ending or going changes its division's count, so the game's
     // teams are told with it.
     expect(
       heard.filter(payload => payload.teamId != null).map(p => p.teamId)
@@ -364,7 +364,7 @@ describe('the end of a live stream', function () {
     expect(
       heard.filter(payload => payload.gameId != null).map(p => p.gameId)
     ).deep.equals(['gam_liv_played', 'gam_liv_played'])
-    // The recording lands on its season's count: the game's teams are
+    // The recording lands on its division's count: the game's teams are
     // told with it.
     expect(
       heard.filter(payload => payload.teamId != null).map(p => p.teamId)

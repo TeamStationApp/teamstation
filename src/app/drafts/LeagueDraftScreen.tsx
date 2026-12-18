@@ -196,14 +196,14 @@ export function LeagueDraftScreen({
     { keepDrawn: true }
   )
   const [manual, setManual] = useState<ManualRegistration | null>(null)
-  const [seasons, setSeasons] = useState<PublicGroup[]>([])
-  const [season, setSeason] = useState<PublicGroup | null>(null)
+  const [divisions, setDivisions] = useState<PublicGroup[]>([])
+  const [division, setDivision] = useState<PublicGroup | null>(null)
   const [create, setCreate] = useState<{
     id: string
     name: string
     pickOrder: DraftPickOrder
   } | null>(null)
-  const [chooseSeason, setChooseSeason] = useState(false)
+  const [chooseDivision, setChooseDivision] = useState(false)
   const [section, setSection] = useState<
     'teams' | 'players' | 'import' | 'metrics' | 'publish' | 'announce' | null
   >(null)
@@ -224,7 +224,7 @@ export function LeagueDraftScreen({
   // Each dialog's subject, kept while the dialog scales away after it
   // closes. Every dialog stays mounted and closes by its `visible`: iOS
   // leaves a modal unmounted while still up on the screen, invisible, and
-  // every touch under it is lost. The season list is a page of the create
+  // every touch under it is lost. The division list is a page of the create
   // dialog, not a modal of its own, so no modal opens over another.
   const createOpen = create != null
   const shownCreate = useHeld(createOpen ? create : null)
@@ -271,7 +271,7 @@ export function LeagueDraftScreen({
         setPick(null)
         setControl(null)
         setSection(null)
-        setChooseSeason(false)
+        setChooseDivision(false)
       }
       throw e
     }
@@ -491,7 +491,7 @@ export function LeagueDraftScreen({
       }}
     />
   )
-  // A team on the turn: its picture and its season and division, as a team
+  // A team on the turn: its picture and its division, as a team
   // row draws them; a tap opens the team, with no chevron.
   const turnRow = (team: DraftTeam, turnNumber: number): React.ReactElement => {
     const detail = teamDetails?.get(team.teamId)
@@ -550,9 +550,9 @@ export function LeagueDraftScreen({
             onPress={() => {
               run(async () => {
                 const g = await client.group({ kind: 'league', id: leagueId })
-                const choices = g.children.filter(c => c.kind === 'season')
-                setSeasons(choices)
-                setSeason(choices.length === 1 ? choices[0] : null)
+                const choices = g.children.filter(c => c.kind === 'division')
+                setDivisions(choices)
+                setDivision(choices.length === 1 ? choices[0] : null)
                 setCreate({ id: randomUuid(), name: '', pickOrder: 'snake' })
               })
             }}
@@ -591,7 +591,7 @@ export function LeagueDraftScreen({
         key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
         leagueId={leagueId}
-        seasonId={board.seasonId}
+        divisionId={board.divisionId}
         role={team ? 'team' : 'player'}
         selected={
           team
@@ -761,7 +761,7 @@ export function LeagueDraftScreen({
   } else {
     body = 'board'
     searchPane = !searchFieldOnTop()
-    const hasCutoff = board.canAdmin && board.seasonYear != null
+    const hasCutoff = board.canAdmin && board.divisionYear != null
     const steps = stepNumbers([
       ...(hasCutoff ? (['cutoff'] as const) : []),
       'players',
@@ -854,7 +854,7 @@ export function LeagueDraftScreen({
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
             <Text style={s.hint}>
-              {board.seasonName} · {board.state}
+              {board.divisionName} · {board.state}
             </Text>
           </StateCrossFade>
           {/* Each line fades with its height, so its last words, or the
@@ -877,7 +877,7 @@ export function LeagueDraftScreen({
             gap={columnGap}
           >
             <Text style={s.error}>
-              A participating team has left this league or season. Review the
+              A participating team has left this league or division. Review the
               team order and its picks.
             </Text>
           </Expanding>
@@ -1329,41 +1329,41 @@ export function LeagueDraftScreen({
           visible={createOpen}
           onClose={() => {
             if (saving.current) return
-            if (chooseSeason) setChooseSeason(false)
+            if (chooseDivision) setChooseDivision(false)
             else setCreate(null)
           }}
         >
-          {/* The form and its season page cross-fade, and the dialog's
+          {/* The form and its division page cross-fade, and the dialog's
               height eases from one to the other. It always clips, so the
               taller page never spills into the dialog's scroller and
               flashes its scroll bar while the height eases. */}
           <Expanding open resize ms={swapMs} style={{ overflow: 'hidden' }}>
             <StateCrossFade
-              id={chooseSeason ? 'seasons' : 'form'}
+              id={chooseDivision ? 'divisions' : 'form'}
               layerTestID={id => 'draft-create-' + id}
             >
-              {chooseSeason ? (
+              {chooseDivision ? (
                 <DialogStack>
-                  <UmpireHeading>Choose season</UmpireHeading>
+                  <UmpireHeading>Choose division</UmpireHeading>
                   <ListCard>
-                    {seasons.map(g => (
+                    {divisions.map(g => (
                       <ListRow
                         key={g.id}
                         title={g.name}
-                        selected={g.id === season?.id}
-                        end={<RadioMark on={g.id === season?.id} />}
+                        selected={g.id === division?.id}
+                        end={<RadioMark on={g.id === division?.id} />}
                         onPress={() => {
-                          setSeason(g)
-                          setChooseSeason(false)
+                          setDivision(g)
+                          setChooseDivision(false)
                         }}
                       />
                     ))}
                   </ListCard>
                   <CancelAction
                     label="Back"
-                    testID="draft-create-season-back"
+                    testID="draft-create-division-back"
                     onPress={() => {
-                      setChooseSeason(false)
+                      setChooseDivision(false)
                     }}
                   />
                 </DialogStack>
@@ -1379,16 +1379,16 @@ export function LeagueDraftScreen({
                       }}
                     />
                     <Button
-                      label={season?.name ?? 'Choose season'}
+                      label={division?.name ?? 'Choose division'}
                       kind="secondary"
-                      disabled={seasons.length === 0}
+                      disabled={divisions.length === 0}
                       onPress={() => {
-                        setChooseSeason(true)
+                        setChooseDivision(true)
                       }}
                     />
-                    {seasons.length === 0 && (
+                    {divisions.length === 0 && (
                       <Text style={s.hint}>
-                        Add a season to this league first.
+                        Add a division to this league first.
                       </Text>
                     )}
                     <Expanding
@@ -1403,7 +1403,7 @@ export function LeagueDraftScreen({
                     <Button
                       label="Create"
                       disabled={
-                        season == null || shownCreate.name.trim() === ''
+                        division == null || shownCreate.name.trim() === ''
                       }
                       busy={busy}
                       onPress={() => {
@@ -1412,7 +1412,7 @@ export function LeagueDraftScreen({
                             leagueId,
                             shownCreate.id,
                             shownCreate.name,
-                            season!.id,
+                            division!.id,
                             shownCreate.pickOrder
                           )
                           setCreate(null)
@@ -1869,11 +1869,11 @@ function CutoffRow({
   /** Reads the board again, once the cutoff is saved. */
   onChanged: () => Promise<void>
 }): React.ReactElement | null {
-  if (!board.canAdmin || board.seasonYear == null) return null
+  if (!board.canAdmin || board.divisionYear == null) return null
   return (
     <LeagueAgeCutoffRow
       value={board.leagueAgeCutoff ?? null}
-      suggestedYear={board.seasonYear}
+      suggestedYear={board.divisionYear}
       onSave={async leagueAgeCutoff => {
         await client.updateGroup(
           { kind: 'league', id: leagueId },
@@ -1964,7 +1964,7 @@ const DraftSettings = React.memo(function DraftSettings({
       <DraftSourceSummary
         board={board}
         leading={
-          board.canAdmin && board.seasonYear != null ? (
+          board.canAdmin && board.divisionYear != null ? (
             <CutoffRow
               client={client}
               leagueId={leagueId}

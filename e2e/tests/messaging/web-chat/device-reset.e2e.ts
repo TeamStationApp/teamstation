@@ -24,7 +24,7 @@ interface Locked {
 }
 
 /**
- * A chat the season administrator and the league administrator may both
+ * A chat the division administrator and the league administrator may both
  * post in that is no direct conversation, and the administrator's original
  * in it, sealed to both of them.
  */

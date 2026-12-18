@@ -47,7 +47,7 @@ import {
 /** The new account's name, as the person types it. */
 const SIGNUP_NAME = 'Shohei Ohtani'
 const DESKTOP = { width: 1280, height: 800 }
-const SEARCH_FIELD = 'Search leagues, seasons, teams and people'
+const SEARCH_FIELD = 'Search leagues, divisions, teams and people'
 
 /** Whether `text` (a maestro-d regex) is on screen within `timeout`. */
 async function shows(m: any, text: string, timeout: number): Promise<boolean> {

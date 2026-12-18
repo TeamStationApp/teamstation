@@ -32,7 +32,7 @@ describe('league assessment and draft navigation', () => {
     proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
     proto.hasNotifications = async () => false
     proto.teams = async () => []
-    proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+    proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
     proto.ownGroups = async () => []
     proto.group = async ref =>
       asGroupDetail({
@@ -46,7 +46,7 @@ describe('league assessment and draft navigation', () => {
         parents: [],
         children: [],
         competingTeams: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         staff: [],
         games: [],
         canManage: true,
@@ -137,7 +137,7 @@ describe('league assessment and draft navigation', () => {
       'leagueAssessments'
     )
   })
-  it('opens a league assessment from the Seasons tab and navigates into its results', async () => {
+  it('opens a league assessment from the Divisions tab and navigates into its results', async () => {
     await open('/groups/league/league')
     await press('Player Assessments')
     await settle(250)

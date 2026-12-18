@@ -112,7 +112,9 @@ describe('GET /events query', function () {
     )
     expect(refused({ played: 'yes' })).equals('played must be 1 or true')
     expect(refused({ scoreboard: 'closed' })).equals('scoreboard must be open')
-    expect(refused({ season: '' })).equals('season must be a non-empty string')
+    expect(refused({ division: '' })).equals(
+      'division must be a non-empty string'
+    )
     expect(refused({ externalId: '' })).equals(
       'externalId must be a non-empty string'
     )
@@ -214,7 +216,7 @@ describe('GET /events query', function () {
     const parsed = parseEventListQuery({
       paged: '1',
       when: 'recent',
-      season: 'sea_1',
+      division: 'sea_1',
       order: 'asc'
     })
     const ask = schedulePageAsk(parsed, NOW)
@@ -285,18 +287,18 @@ describe('GET /events query', function () {
       id: 'gam_1',
       start: Date.parse('2027-04-03T15:00:00.000Z'),
       day: '2027-04-03',
-      seasonId: 'sea_1',
-      seasonName: 'Demo Regular',
-      seasonPriority: 1,
+      divisionId: 'sea_1',
+      divisionName: 'Demo Regular',
+      divisionPriority: 1,
       levelName: 'majors'
     }
     const cursor = encodeUmpireCursor({
-      sort: ['seasonPriority', '-date'],
+      sort: ['divisionPriority', '-date'],
       row,
       direction: 'prev'
     })
     expect(parseUmpirePageQuery({ paged: '1', cursor }).cursor).deep.equals({
-      sort: ['seasonPriority', '-date'],
+      sort: ['divisionPriority', '-date'],
       row,
       direction: 'prev'
     })
@@ -381,9 +383,9 @@ describe('GET /events query', function () {
         id: 'gam_1',
         start: Date.parse('2027-04-03T15:00:00.000Z'),
         day: '2027-04-03',
-        seasonId: 'sea_1',
-        seasonName: 'Demo Regular',
-        seasonPriority: 1,
+        divisionId: 'sea_1',
+        divisionName: 'Demo Regular',
+        divisionPriority: 1,
         levelName: 'majors'
       },
       direction: 'next'

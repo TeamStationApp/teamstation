@@ -60,28 +60,28 @@ export async function createDraft(
   leagueId: string,
   data: Record<string, unknown>
 ): Promise<{ id: string }> {
-  const { id, seasonId } = data
+  const { id, divisionId } = data
   const name = typeof data.name === 'string' ? data.name.trim() : ''
   const pickOrder = draftPickOrder(data.pickOrder ?? 'snake')
   if (
     typeof id !== 'string' ||
     !/^[a-zA-Z0-9_-]{1,90}$/.test(id) ||
-    typeof seasonId !== 'string' ||
+    typeof divisionId !== 'string' ||
     name.length === 0 ||
     name.length > 180
   )
-    throw badRequest('A draft needs an ID, a name and one league season')
+    throw badRequest('A draft needs an ID, a name and one league division')
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
-    const season = await trx
-      .selectFrom('seasons')
+    const division = await trx
+      .selectFrom('divisions')
       .select('id')
-      .where('id', '=', seasonId)
+      .where('id', '=', divisionId)
       .where('league_id', '=', leagueId)
       .forShare()
       .executeTakeFirst()
-    if (season == null) throw notFound()
+    if (division == null) throw notFound()
     await lockKeys(trx, ['draft-create:' + id])
     const existing = await trx
       .selectFrom('league_drafts')
@@ -91,7 +91,7 @@ export async function createDraft(
     if (existing != null) {
       if (
         existing.league_id !== leagueId ||
-        existing.season_id !== seasonId ||
+        existing.division_id !== divisionId ||
         existing.name !== name ||
         existing.pick_order !== pickOrder
       )
@@ -104,7 +104,7 @@ export async function createDraft(
         id,
         name,
         league_id: leagueId,
-        season_id: seasonId,
+        division_id: divisionId,
         pick_order: pickOrder
       })
       .execute()
@@ -289,11 +289,11 @@ async function saveTeams(
     const eligible = await trx
       .selectFrom('teams')
       .select('id')
-      .where(draftTeamEligible(draft.league_id, draft.season_id))
+      .where(draftTeamEligible(draft.league_id, draft.division_id))
       .where('id', 'in', teams)
       .execute()
     if (eligible.length !== teams.length)
-      throw badRequest('Choose active teams from this league and season')
+      throw badRequest('Choose active teams from this league and division')
   }
   await trx.deleteFrom('draft_teams').where('draft_id', '=', draft.id).execute()
   if (teams.length > 0)

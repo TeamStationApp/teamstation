@@ -21,8 +21,8 @@ import {
 /** The window the approval scenarios read the chat in, a large phone's. */
 export const PHONE_WINDOW = { width: 430, height: 932 }
 
-/** The `device-approval` world's season chats start with this title. */
-export const SEASON_TITLE = 'Spring 2027 - Harbor League.*'
+/** The `device-approval` world's division chats start with this title. */
+export const DIVISION_TITLE = 'Spring 2027 - Harbor League.*'
 
 export type Provider = Awaited<ReturnType<typeof providerFor>>
 
@@ -30,8 +30,8 @@ export interface ApprovalWorld {
   f: ChatLinkFixture
   /** The approver's direct conversation with Lou. */
   conversationId: string
-  /** The season's Announcements chat. */
-  seasonConversationId: string
+  /** The division's Announcements chat. */
+  divisionConversationId: string
   /** The app's short labels for the two teammates: `Lou G`, `Willie M`. */
   lou: string
   willie: string
@@ -70,8 +70,8 @@ export async function approvalWorld(
     }
   }
   const conversationId = world.ids.conversation
-  const seasonConversationId = world.ids.seasonConversation
-  assert(conversationId != null && seasonConversationId != null)
+  const divisionConversationId = world.ids.divisionConversation
+  assert(conversationId != null && divisionConversationId != null)
   return {
     f: {
       origin: ctx.stack.origin,
@@ -82,7 +82,7 @@ export async function approvalWorld(
       conversationId
     },
     conversationId,
-    seasonConversationId,
+    divisionConversationId,
     lou: shortLabel(people.lou),
     willie: shortLabel(people.willie),
     louName: people.lou.name

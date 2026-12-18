@@ -28,17 +28,17 @@ function control(label: string): HTMLElement | undefined {
 
 const NAMES = {
   team: 'Demo Hawks',
-  season: 'Demo Spring',
+  division: 'Demo Spring',
   league: 'Demo League'
 } as const
 const SETTINGS = {
   team: 'Team settings',
-  season: 'Season settings',
+  division: 'Division settings',
   league: 'League settings'
 } as const
 
 function client(
-  kind: 'team' | 'season' | 'league',
+  kind: 'team' | 'division' | 'league',
   access: {
     canManage: boolean
     canViewPrivate: boolean
@@ -60,14 +60,14 @@ function client(
       group,
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
       nonMemberView: false,
       ...access,
       // A league member reads its people. canViewPrivate stays a team and
-      // season signal, so a league says belonging here.
+      // division signal, so a league says belonging here.
       ...(kind === 'league' && access.canSeePeople == null
         ? { canSeePeople: access.canViewPrivate }
         : {})
@@ -85,8 +85,8 @@ function client(
   api.roster = async () => []
   api.teamStats = async () => []
   api.teamPitchingStats = async () => []
-  api.seasonGamesPage = async (_id, query) => pageOfGames([], query)
-  api.seasonTeams = async () => []
+  api.divisionGamesPage = async (_id, query) => pageOfGames([], query)
+  api.divisionTeams = async () => []
   api.standings = async () => []
   return { api, calls }
 }
@@ -114,8 +114,8 @@ async function mount(api: TeamStationClient, kind: GroupKind): Promise<void> {
   await settle()
 }
 
-describe('Follow on a league, season or team hero', () => {
-  for (const kind of ['league', 'team', 'season'] as const) {
+describe('Follow on a league, division or team hero', () => {
+  for (const kind of ['league', 'team', 'division'] as const) {
     const name = NAMES[kind]
     const settings = SETTINGS[kind]
     it(`lets a visitor follow and unfollow a ${kind} where the gear would be`, async () => {

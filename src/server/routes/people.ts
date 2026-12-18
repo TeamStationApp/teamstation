@@ -50,9 +50,9 @@ import { levelPeople, onPeopleList } from '../teams/teamRoster'
 import { readerOf } from '../users/readerNames'
 
 /**
- * People at a team, a season or a league, with nobody's acceptance needed.
+ * People at a team, a division or a league, with nobody's acceptance needed.
  *
- * - A season's and a league's people list, in the roster's six sections.
+ * - A division's and a league's people list, in the roster's six sections.
  * - The person profile, opened from any of the three lists.
  * - One role, or the membership, given or taken away at a level: by its
  *   administrators, coaches and assistants, except Admin, which only its
@@ -66,7 +66,7 @@ export interface PeopleRouteOptions extends AddedMail {
   clock?: Clock
 }
 
-const asKind = asLiteral('league', 'season', 'team')
+const asKind = asLiteral('league', 'division', 'team')
 const asGrantable = asLiteral(...GRANTABLE)
 
 export function peopleRoutes(
@@ -82,7 +82,7 @@ export function peopleRoutes(
     return await currentActor(db, actor)
   }
 
-  for (const kind of ['season', 'league'] as const)
+  for (const kind of ['division', 'league'] as const)
     router.get(
       `/${kind}s/:id/people`,
       requireActor,
@@ -108,7 +108,7 @@ export function peopleRoutes(
       })
     )
 
-  for (const kind of ['team', 'season', 'league'] as const)
+  for (const kind of ['team', 'division', 'league'] as const)
     router.get(
       `/${kind}s/:id/people/:userId`,
       requireActor,
@@ -306,7 +306,7 @@ export function peopleRoutes(
   )
 
   /**
-   * Leaves a team, season or league: its membership and every role there.
+   * Leaves a team, division or league: its membership and every role there.
    * A level above that makes them a member or gives them a role is left as
    * it is; they leave it there. The last effective administrator stays (409).
    */
@@ -406,8 +406,8 @@ async function groupExists(
   const table =
     ref.kind === 'league'
       ? 'leagues'
-      : ref.kind === 'season'
-        ? 'seasons'
+      : ref.kind === 'division'
+        ? 'divisions'
         : 'teams'
   const row = await db
     .selectFrom(table)

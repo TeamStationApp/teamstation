@@ -65,7 +65,7 @@ export interface DumpWorld {
 
 export const DUMP_WORLDS: Record<string, DumpWorld> = {
   /** `coach-game`'s home team, its coaches and its game, as a dump. */
-  'coach-season-dump': {
+  'coach-division-dump': {
     source: 'coach-game',
     holds: manifest => {
       const team = { id: manifest.ids.homeTeam, name: 'Hosts' }

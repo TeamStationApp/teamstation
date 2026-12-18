@@ -40,7 +40,7 @@ export async function storeGroupPhoto(
       source: picture.bytes
     })
     if (stored == null) throw unavailable('The picture could not be saved')
-    const table = ref.kind === 'league' ? 'leagues' : 'seasons'
+    const table = ref.kind === 'league' ? 'leagues' : 'divisions'
     // Released if the write, or the transaction it is part of, rolls back.
     await namingUploaded(db, media.space, stored.pathPrefix, async trx => {
       const before = await trx

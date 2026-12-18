@@ -21,7 +21,7 @@ const game = (): GameSummary =>
     awayTeamId: 'away',
     homeTeamName: 'Demo Hawks',
     awayTeamName: 'Demo Eagles',
-    seasonId: null,
+    divisionId: null,
     startAt: new Date(Date.now() + 86400000).toISOString(),
     venue: null,
     status: 'scheduled',

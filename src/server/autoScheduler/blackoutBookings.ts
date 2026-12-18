@@ -1,7 +1,7 @@
 import type {
   EngineBooking,
-  EngineField,
-  EngineSeason
+  EngineDivision,
+  EngineField
 } from '../../common/autoScheduler/types'
 import {
   type TimedBlackout,
@@ -11,10 +11,10 @@ import {
 /** Timed closures expressed in the engine's existing field and team bookings. */
 export function blackoutBookings(
   fields: EngineField[],
-  seasons: EngineSeason[],
-  from = seasons.map(season => season.settings.startsOn).sort()[0],
-  until = seasons
-    .map(season => season.settings.endsOn)
+  divisions: EngineDivision[],
+  from = divisions.map(division => division.settings.startsOn).sort()[0],
+  until = divisions
+    .map(division => division.settings.endsOn)
     .sort()
     .at(-1) ?? from
 ): EngineBooking[] {
@@ -58,15 +58,15 @@ export function blackoutBookings(
       []
     )
   }
-  // A participant may also play in another selected season on a different field.
+  // A participant may also play in another selected division on a different field.
   const zones = new Set(fields.map(field => field.availability.timezone))
-  for (const season of seasons) {
-    const teamIds = [...season.participants, ...season.exhibitionTeams]
+  for (const division of divisions) {
+    const teamIds = [...division.participants, ...division.exhibitionTeams]
     for (const zone of zones)
       add(
-        season.settings.timedBlackouts ?? [],
+        division.settings.timedBlackouts ?? [],
         zone,
-        `${season.id}:${zone}`,
+        `${division.id}:${zone}`,
         null,
         teamIds
       )

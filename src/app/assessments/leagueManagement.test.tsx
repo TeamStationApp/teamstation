@@ -193,7 +193,7 @@ function setup() {
     // Draft setup's Add teams reads the draft team search.
     drafts: { teams: async () => await api.teams() },
     group: async () => ({
-      children: [{ id: '2025', name: 'Fall', kind: 'season' }]
+      children: [{ id: '2025', name: 'Fall', kind: 'division' }]
     }),
     leaguePlayerRegistration: async (league: string, userId: string) => {
       calls.push(['registration', [league, userId]])
@@ -1258,7 +1258,7 @@ describe('adding league players and assessors', () => {
     for (const gone of [
       'Done',
       'Prior team',
-      'Prior season',
+      'Prior division',
       'Division',
       'Review all matching players',
       'Edit player registration',
@@ -1780,7 +1780,7 @@ describe('adding league players and assessors', () => {
       <PoolSearch
         client={f.client}
         leagueId="league"
-        seasonId="season"
+        divisionId="division"
         role="team"
         selected={[{ id: 'comets', name: 'Comets' }]}
         removable={false}
@@ -2021,7 +2021,7 @@ describe('adding league players and assessors', () => {
         <PoolSearch
           client={f.client}
           leagueId="league"
-          seasonId="season"
+          divisionId="division"
           role="team"
           selected={[]}
           onBack={() => {}}
@@ -2360,7 +2360,7 @@ describe('reviewed enrollment in the league player pool', () => {
         await click('Add to pool')
         expect(text()).contains('Choose the player to enroll')
         expect(text()).contains('Already enrolled')
-        expect(text()).contains('Find by team or season')
+        expect(text()).contains('Find by team or division')
         expect(() => button('Ted W, Existing player')).to.throw()
         expect(f.calls.filter(c => c[0] === 'enroll')).length(0)
         await click(

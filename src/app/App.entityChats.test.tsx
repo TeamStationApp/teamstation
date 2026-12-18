@@ -4,7 +4,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import {
-  asSeasonSummary,
+  asDivisionSummary,
   asSessionUser,
   TeamStationClient
 } from '../common/api'
@@ -57,7 +57,7 @@ describe('entity chat app routing', () => {
         nonMemberView: true,
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -69,13 +69,13 @@ describe('entity chat app routing', () => {
     proto.teamSchedule = async () => []
     proto.teamStaff = async () => []
     proto.roster = async () => []
-    proto.seasonTeams = async () => []
-    proto.seasonGamesPage = async (_id, query) => pageOfGames([], query)
+    proto.divisionTeams = async () => []
+    proto.divisionGamesPage = async (_id, query) => pageOfGames([], query)
     proto.standings = async () => []
-    proto.seasons = async () => [
-      asSeasonSummary({
+    proto.divisions = async () => [
+      asDivisionSummary({
         id: 'group_demo',
-        name: 'Demo Season',
+        name: 'Demo Division',
         leagueId: null,
         year: 2027,
         term: null,
@@ -95,8 +95,8 @@ describe('entity chat app routing', () => {
         ['/groups/league/group_demo', 'league'],
         ['/groups/team/group_demo', 'team'],
         ['/teams/group_demo', 'team'],
-        ['/groups/season/group_demo', 'season'],
-        ['/seasons/group_demo', 'season']
+        ['/groups/division/group_demo', 'division'],
+        ['/divisions/group_demo', 'division']
       ] as const) {
         engineProto.refresh = async () =>
           [
@@ -105,8 +105,8 @@ describe('entity chat app routing', () => {
               kind:
                 kind === 'league'
                   ? 'leagueOrg'
-                  : kind === 'season'
-                    ? 'seasonStaff'
+                  : kind === 'division'
+                    ? 'divisionStaff'
                     : 'teamFans',
               title: 'Demo Group Chat',
               scope: { type: kind, id: 'group_demo' },

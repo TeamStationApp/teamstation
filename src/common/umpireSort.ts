@@ -2,28 +2,28 @@
  * How the umpire schedule is sorted: zero to two keys, each a field and a
  * direction, then the game's day, start and id.
  *
- * `date` is the calendar day in the zone the schedule is shown in, `season`
- * the season's name, `seasonPriority` the league's season priority (seasons
- * with none after those with one, by name) and `certification` the season's
- * required umpire level. A leading `-` runs a key the other way. `season` and
- * `seasonPriority` are one field, Season, so a sort holds at most one of them.
+ * `date` is the calendar day in the zone the schedule is shown in, `division`
+ * the division's name, `divisionPriority` the league's division priority (divisions
+ * with none after those with one, by name) and `certification` the division's
+ * required umpire level. A leading `-` runs a key the other way. `division` and
+ * `divisionPriority` are one field, Division, so a sort holds at most one of them.
  * In a query or a route a sort is its keys joined by commas, and `none` is
  * the empty sort.
  */
 export const UMPIRE_SORT_KEYS = [
   'date',
   '-date',
-  'season',
-  '-season',
-  'seasonPriority',
-  '-seasonPriority',
+  'division',
+  '-division',
+  'divisionPriority',
+  '-divisionPriority',
   'certification',
   '-certification'
 ] as const
 export type UmpireSortKey = (typeof UMPIRE_SORT_KEYS)[number]
-export type UmpireSortField = 'date' | 'season' | 'certification'
-/** The sort with no league default saved: Date 1→9, then Season A→Z. */
-export const DEFAULT_UMPIRE_SORT: UmpireSortKey[] = ['date', 'season']
+export type UmpireSortField = 'date' | 'division' | 'certification'
+/** The sort with no league default saved: Date 1→9, then Division A→Z. */
+export const DEFAULT_UMPIRE_SORT: UmpireSortKey[] = ['date', 'division']
 /** The most keys a sort holds. */
 export const UMPIRE_SORT_MOST = 2
 
@@ -38,12 +38,12 @@ export function umpireSortDescending(key: UmpireSortKey): boolean {
 }
 export function umpireSortField(key: UmpireSortKey): UmpireSortField {
   const name = key.replace(/^-/, '')
-  return name === 'seasonPriority' ? 'season' : (name as UmpireSortField)
+  return name === 'divisionPriority' ? 'division' : (name as UmpireSortField)
 }
 /** The glyph pair a key's icon draws: A/Z for names, 1/9 for the rest. */
 export function umpireSortGlyph(key: UmpireSortKey): 'AZ' | 'ZA' | '19' | '91' {
   const name = key.replace(/^-/, '')
-  const numeric = name === 'date' || name === 'seasonPriority'
+  const numeric = name === 'date' || name === 'divisionPriority'
   const down = umpireSortDescending(key)
   return numeric ? (down ? '91' : '19') : down ? 'ZA' : 'AZ'
 }
@@ -137,10 +137,10 @@ export interface UmpireSortRow {
   start: number
   /** The calendar day of `start` in the zone the schedule is shown in. */
   day: string
-  seasonId: string
-  seasonName: string
-  /** The league's position for the season, 1 first; null when it has none. */
-  seasonPriority: number | null
+  divisionId: string
+  divisionName: string
+  /** The league's position for the division, 1 first; null when it has none. */
+  divisionPriority: number | null
   levelName: string
 }
 
@@ -154,10 +154,10 @@ function compareNames(a: string, b: string): number {
 function compareText(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1
 }
-/** By name, then id, so two seasons of one name never interleave. */
-function compareSeasons(a: UmpireSortRow, b: UmpireSortRow): number {
-  const name = compareNames(a.seasonName, b.seasonName)
-  return name !== 0 ? name : compareText(a.seasonId, b.seasonId)
+/** By name, then id, so two divisions of one name never interleave. */
+function compareDivisions(a: UmpireSortRow, b: UmpireSortRow): number {
+  const name = compareNames(a.divisionName, b.divisionName)
+  return name !== 0 ? name : compareText(a.divisionId, b.divisionId)
 }
 type RowOrder = (a: UmpireSortRow, b: UmpireSortRow) => number
 function keyOrder(key: UmpireSortKey): RowOrder {
@@ -165,19 +165,19 @@ function keyOrder(key: UmpireSortKey): RowOrder {
   switch (key.replace(/^-/, '')) {
     case 'date':
       return (a, b) => sign * compareText(a.day, b.day)
-    case 'season':
-      return (a, b) => sign * compareSeasons(a, b)
+    case 'division':
+      return (a, b) => sign * compareDivisions(a, b)
     case 'certification':
       return (a, b) => sign * compareNames(a.levelName, b.levelName)
     default:
       // No priority comes last both ways; ties fall back to name A→Z.
       return (a, b) => {
-        const pa = a.seasonPriority
-        const pb = b.seasonPriority
+        const pa = a.divisionPriority
+        const pb = b.divisionPriority
         if (pa != null && pb != null && pa !== pb) return sign * (pa - pb)
         if (pa == null && pb != null) return 1
         if (pa != null && pb == null) return -1
-        return compareSeasons(a, b)
+        return compareDivisions(a, b)
       }
   }
 }

@@ -44,7 +44,7 @@ const ROLES = {
   Hc: 'hawksCoach',
   Hs: 'hawksSongs',
   Ha: 'hawksAdmin',
-  S: 'seasonAdmin',
+  S: 'divisionAdmin',
   L: 'leagueAdmin',
   P: 'player',
   G: 'guardian'
@@ -84,7 +84,7 @@ export interface WebChat {
   people: Record<Key, SeedTablePerson>
   /** Hawks Members, the team chat every Hawks adult is in. */
   members: string
-  /** The season's announcements, which only its administrator posts in. */
+  /** The division's announcements, which only its administrator posts in. */
   announcements: string
   league: string
   /** The person's earlier chat device, started once and kept for the run. */
@@ -120,7 +120,7 @@ export async function webChat(ctx: HarnessContext): Promise<WebChat> {
   const origin = ctx.stack.origin
   const started = new Map<Key, Promise<Provider>>()
   const members = world.ids.hawksMembers
-  const announcements = world.ids.seasonAnnouncements
+  const announcements = world.ids.divisionAnnouncements
   assert(members != null && announcements != null)
   return {
     origin,

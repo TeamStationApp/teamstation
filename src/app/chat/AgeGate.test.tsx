@@ -987,10 +987,10 @@ describe('chat age', () => {
               cancel={lower}
             />
           </ChatFrameKey.Provider>
-          <ChatFrameKey.Provider value="season">
+          <ChatFrameKey.Provider value="division">
             <Asker
-              testID="ask-season"
-              onDecline={() => told.push('season')}
+              testID="ask-division"
+              onDecline={() => told.push('division')}
               cancel={upper}
             />
           </ChatFrameKey.Provider>
@@ -998,13 +998,13 @@ describe('chat age', () => {
       )
       await draw(scene('team'))
       await press('ask-team')
-      await draw(scene('season'))
-      await press('ask-season')
+      await draw(scene('division'))
+      await press('ask-division')
       expect(Object.keys(seen.state?.requests ?? {}).sort()).deep.equals([
-        'season',
+        'division',
         'team'
       ])
-      // The season frame goes: its request with it; the team's stays and shows.
+      // The division frame goes: its request with it; the team's stays and shows.
       await settle(() => {
         upper.current?.()
       })

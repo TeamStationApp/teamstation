@@ -26,25 +26,25 @@ describe('league participant search contracts', () => {
     mock.restoreAll()
   })
   it('requires explicit scopes, accepts only their own filters and bounds every page', () => {
-    const team = { draftLeague: 'league', season: 'season' }
+    const team = { draftLeague: 'league', division: 'division' }
     for (const [q, teams] of [
       [{ poolRole: 'player' }, false],
       [{ poolLeague: 'l' }, false],
       [{ ...player, after: ['two'] }, false],
-      [{ ...player, sourceSeason: ' ' }, false],
+      [{ ...player, sourceDivision: ' ' }, false],
       [{ ...player, limit: '0' }, false],
       [{ ...player, limit: '101' }, false],
       [{ ...player, limit: 'x' }, false],
       [{ ...player, forTeam: 'team' }, false],
-      [{ ...player, poolRole: 'assessor', sourceSeason: 'year' }, false],
-      [{ ...player, sourceDivision: '12U' }, false],
+      [{ ...player, poolRole: 'assessor', sourceDivision: 'year' }, false],
+      [{ ...player, sourceSeason: '12U' }, false],
       [{ draftLeague: 'league' }, true],
-      [{ ...team, season: ['one', 'two'] }, true]
+      [{ ...team, division: ['one', 'two'] }, true]
     ] as const)
       expect(() => selectionQuery(q, teams)).to.throw()
     expect(selectionQuery({ ...team, q: 'HawKs', limit: '5' }, true)).includes({
       leagueId: 'league',
-      season: 'season',
+      division: 'division',
       q: 'hawks',
       limit: 5
     })
@@ -189,7 +189,7 @@ describe('league participant search contracts', () => {
           q: 'TIM',
           limit: '1',
           sourceTeam: 'team',
-          sourceSeason: 'year'
+          sourceDivision: 'year'
         }
         const empty = await assessmentCandidates(db, actor, query)
         expect(empty).deep.eq({ items: [], nextCursor: 'hidden-099' })
@@ -223,7 +223,7 @@ describe('league participant search contracts', () => {
     })
     await withQueryReplies(
       [
-        ['from "seasons"', [{ id: 'year' }]],
+        ['from "divisions"', [{ id: 'year' }]],
         [
           'from "teams"',
           [
@@ -236,7 +236,7 @@ describe('league participant search contracts', () => {
         expect(
           await draftTeamCandidates(db, actor, {
             draftLeague: 'league',
-            season: 'year',
+            division: 'year',
             q: '',
             after: '0',
             limit: '1'

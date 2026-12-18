@@ -3,44 +3,44 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { apiAs, tokenOf } from '../../../rigs/people/pageSteps'
 import {
+  DIVISION_TIMEZONE,
+  literal,
+  type Node,
+  nodesOf,
+  openStageApp,
+  stagePaths,
+  type StageWorld
+} from '../../../rigs/schedule/divisionStages'
+import {
   gridError,
   inside,
   revealCell,
   steer
 } from '../../../rigs/schedule/gridOnPhone'
-import {
-  literal,
-  type Node,
-  nodesOf,
-  openStageApp,
-  SEASON_TIMEZONE,
-  stagePaths,
-  type StageWorld
-} from '../../../rigs/schedule/seasonStages'
 
 /**
- * On an iPhone, the season grid's open cell rises above the keyboard, and
+ * On an iPhone, the division grid's open cell rises above the keyboard, and
  * opening a cell keeps the grid where it was sideways (legacy I3c,
  * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on another cell saves
  * the open one and opens it, wholly in view.
  */
 
-const SELECT_SEASONS = '(?i)step 2: select season schedule constraints'
+const SELECT_DIVISIONS = '(?i)step 2: select division schedule constraints'
 
-/** Seasons that start long after the stage's two, so the grid lists them first. */
-const LATER_SEASONS = [
+/** Divisions that start long after the stage's two, so the grid lists them first. */
+const LATER_DIVISIONS = [
   { name: 'Fall', startsOn: '2035-09-01', endsOn: '2035-11-30' },
   { name: 'Summer', startsOn: '2035-06-01', endsOn: '2035-08-31' },
   { name: 'Spring', startsOn: '2035-03-01', endsOn: '2035-05-31' }
 ]
 
 /**
- * Adds three seasons above Regular (the Auto-Scheduler lists a league's
- * seasons latest first, `scheduleSetup`), so on a phone its row sits low
- * enough for the keyboard to come up over it. With the stage's two seasons
+ * Adds three divisions above Regular (the Auto-Scheduler lists a league's
+ * divisions latest first, `scheduleSetup`), so on a phone its row sits low
+ * enough for the keyboard to come up over it. With the stage's two divisions
  * alone the row stays above the keyboard even with the page at its top.
  */
-async function seasonsAbove(
+async function divisionsAbove(
   ctx: HarnessContext,
   world: StageWorld
 ): Promise<void> {
@@ -48,14 +48,14 @@ async function seasonsAbove(
     ctx.stack.origin,
     world.manifest.accounts[world.admin]
   )
-  for (const season of LATER_SEASONS) {
-    const reply = await apiAs(ctx.stack.origin, token, 'POST', '/seasons', {
-      kind: 'season',
-      name: `${season.name} ${world.manifest.nonce}`,
-      idempotencyKey: `grid-keyboard-${season.name}-${world.manifest.nonce}`,
-      startsOn: season.startsOn,
-      endsOn: season.endsOn,
-      timezone: SEASON_TIMEZONE,
+  for (const division of LATER_DIVISIONS) {
+    const reply = await apiAs(ctx.stack.origin, token, 'POST', '/divisions', {
+      kind: 'division',
+      name: `${division.name} ${world.manifest.nonce}`,
+      idempotencyKey: `grid-keyboard-${division.name}-${world.manifest.nonce}`,
+      startsOn: division.startsOn,
+      endsOn: division.endsOn,
+      timezone: DIVISION_TIMEZONE,
       parent: { kind: 'league', id: world.ids.league }
     })
     expect(reply.status, reply.text).equals(201)
@@ -65,10 +65,10 @@ async function seasonsAbove(
 async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   const world = await openStageApp(ctx, 'setup')
   const { m, ids, names, visit } = world
-  const season = ids.season
-  const cellId = (column: string): string => `grid-cell-${season}-${column}`
+  const division = ids.division
+  const cellId = (column: string): string => `grid-cell-${division}-${column}`
   const inputId = (column: string): string =>
-    `grid-cell-input-${season}-${column}`
+    `grid-cell-input-${division}-${column}`
   const byId = async (id: string): Promise<Node> => {
     const until = Date.now() + 20000
     for (;;) {
@@ -80,9 +80,9 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 500))
     }
   }
-  await seasonsAbove(ctx, world)
+  await divisionsAbove(ctx, world)
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({ text: SELECT_SEASONS, timeout: 20000 })
+  await m.assertVisible({ text: SELECT_DIVISIONS, timeout: 20000 })
   await revealCell(m, cellId('gameMinutes'))
   /** Drags the page until Game MINS sits within `slack` of `at` down it. */
   const placeRow = async (
@@ -137,7 +137,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
     text: literal(`${names.regular} Game length in minutes: 90`),
     timeout: 20000
   })
-  // The grid's scrolling part, right of its frozen Season column. A cell
+  // The grid's scrolling part, right of its frozen Division column. A cell
   // behind that column is still inside the whole grid's bounds, so whether a
   // cell shows is measured against this part.
   let all: Node[] = []
@@ -147,7 +147,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
         node.type === 'ScrollView' &&
         inside(
           node,
-          all.find(item => item.id === 'season-schedule-grid')
+          all.find(item => item.id === 'division-schedule-grid')
         )
     )
   /** How far the grid must slide for the cell to show wholly; 0 when it does. */
@@ -166,7 +166,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   // Slide the grid until Between MINS, the next column, shows wholly,
   // dragging along the grid's header row while it is still on screen; then
   // bring the row up clear of the keyboard (which takes the header, with four
-  // seasons' rows between it and Regular's, off the top). Game MINS and
+  // divisions' rows between it and Regular's, off the top). Game MINS and
   // Between MINS together are wider than the scrolling part on a phone.
   const between = cellId('bufferMinutes')
   all = await nodesOf(m)
@@ -250,14 +250,14 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/grid-keyboard',
   title:
-    "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+    "On an iPhone the division grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
   kind: 'e2e',
   covers: [
-    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/DivisionScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'ios-app': {

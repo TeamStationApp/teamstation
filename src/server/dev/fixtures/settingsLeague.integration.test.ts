@@ -43,7 +43,7 @@ describe('settings-league world', function () {
     return db
   }
   const nameOf = async (
-    table: 'teams' | 'leagues' | 'seasons',
+    table: 'teams' | 'leagues' | 'divisions',
     id: string
   ): Promise<string> =>
     (
@@ -125,10 +125,10 @@ describe('settings-league world', function () {
     expect(await nameOf('leagues', ids.leagueB)).equals(
       `Demo League B ${nonce}`
     )
-    expect(await nameOf('seasons', ids.seasonA)).equals(
+    expect(await nameOf('divisions', ids.divisionA)).equals(
       `Winter Weekends ${nonce}`
     )
-    expect(await nameOf('seasons', ids.playoffs)).equals(
+    expect(await nameOf('divisions', ids.playoffs)).equals(
       `Spring Playoffs ${nonce}`
     )
     expect(await nameOf('teams', ids.teamA)).equals(`Winter Wolves ${nonce}`)
@@ -146,19 +146,19 @@ describe('settings-league world', function () {
     expect(team.locality).deep.include({ city: 'Demo City', timezone: 'UTC' })
     expect(
       await the()
-        .selectFrom('season_team_parents')
-        .select('season_id')
+        .selectFrom('division_team_parents')
+        .select('division_id')
         .where('team_id', '=', ids.teamA)
         .execute()
-    ).deep.equals([{ season_id: ids.seasonA }])
+    ).deep.equals([{ division_id: ids.divisionA }])
     const playing = await the()
-      .selectFrom('season_teams')
-      .select(['season_id', 'active'])
+      .selectFrom('division_teams')
+      .select(['division_id', 'active'])
       .where('team_id', '=', ids.teamA)
-      .orderBy('season_id')
+      .orderBy('division_id')
       .execute()
-    expect(playing.map(row => row.season_id).sort()).deep.equals(
-      [ids.seasonA, ids.playoffs].sort()
+    expect(playing.map(row => row.division_id).sort()).deep.equals(
+      [ids.divisionA, ids.playoffs].sort()
     )
     expect(playing.every(row => row.active)).equals(true)
     const roles = await the()
@@ -167,7 +167,7 @@ describe('settings-league world', function () {
       .where('role', '=', 'admin')
       .where('scope_id', 'in', [
         ids.leagueA,
-        ids.seasonA,
+        ids.divisionA,
         ids.playoffs,
         ids.teamA,
         ids.leagueB,
@@ -177,7 +177,7 @@ describe('settings-league world', function () {
       .execute()
     const adminOf = (scope: string): string | undefined =>
       roles.find(row => row.scope_id === scope)?.user_id
-    for (const scope of [ids.leagueA, ids.seasonA, ids.playoffs, ids.teamA])
+    for (const scope of [ids.leagueA, ids.divisionA, ids.playoffs, ids.teamA])
       expect(adminOf(scope)).equals(world.accounts.admin.userId)
     for (const scope of [ids.leagueB, ids.teamB])
       expect(adminOf(scope)).equals(world.accounts.visitor.userId)
@@ -199,7 +199,7 @@ describe('settings-league world', function () {
       .select(['id', 'status', 'home_score', 'away_score', 'venue'])
       .where('home_team_id', '=', ids.teamA)
       .where('away_team_id', '=', ids.teamB)
-      .where('season_id', '=', ids.seasonA)
+      .where('division_id', '=', ids.divisionA)
       .execute()
     const status = (id: string): string | undefined =>
       games.find(game => game.id === id)?.status
@@ -227,7 +227,7 @@ describe('settings-league world', function () {
     )
   })
 
-  it('holds the Mudcats season either side of the seed, the slugger’s line, and the Owls’ final', async function () {
+  it('holds the Mudcats division either side of the seed, the slugger’s line, and the Owls’ final', async function () {
     const { ids, nonce } = world
     expect(await nameOf('teams', ids.mudcats)).equals(`${TEAM_NAME} ${nonce}`)
     const games = await the()

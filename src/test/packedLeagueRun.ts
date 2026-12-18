@@ -1,8 +1,8 @@
 import type {
   EngineBooking,
+  EngineDivision,
   EngineField,
   EngineInput,
-  EngineSeason,
   PlannedGame
 } from '../common/autoScheduler/types'
 import type { WeekdayHours } from '../common/venues'
@@ -10,9 +10,9 @@ import type { WindowPeriod } from '../common/windowPeriods'
 
 /**
  * A synthetic league packed to its field time, the shape of a real one with
- * every name invented: six seasons on five fields, one field shared by two
- * seasons, two unlit fields that close at sunset, six managers coaching in
- * two seasons, weekday and weekend maximums, an Easter Saturday and the week
+ * every name invented: six divisions on five fields, one field shared by two
+ * divisions, two unlit fields that close at sunset, six managers coaching in
+ * two divisions, weekday and weekend maximums, an Easter Saturday and the week
  * after it blacked out, and a daylight-saving change on March 14.
  *
  * Settled exactly it gives S1 10, S2 10, S3 12, S4 14, S5 16 and S6 16 games
@@ -118,7 +118,7 @@ const FIELDS: EngineField[] = [
   }
 ]
 
-interface SeasonShape {
+interface DivisionShape {
   name: string
   teams: number
   field: string
@@ -130,7 +130,7 @@ interface SeasonShape {
   hours: WeekdayHours[]
 }
 
-const SHAPES: SeasonShape[] = [
+const SHAPES: DivisionShape[] = [
   {
     name: 'S1',
     teams: 6,
@@ -205,7 +205,7 @@ const SHAPES: SeasonShape[] = [
   }
 ]
 
-/** The teams that share a manager, by season and team number. */
+/** The teams that share a manager, by division and team number. */
 const SHARED: Array<[[number, number], [number, number]]> = [
   [
     [0, 3],
@@ -242,11 +242,11 @@ const BLACKOUTS = [
   '2027-04-02'
 ]
 
-export const teamId = (season: number, team: number): string =>
-  `tem_s${season + 1}t${team}`
+export const teamId = (division: number, team: number): string =>
+  `tem_s${division + 1}t${team}`
 
-/** The season `shortCount` asks one game more of, settled at its request. */
-const SHORT_SEASON = 'S4'
+/** The division `shortCount` asks one game more of, settled at its request. */
+const SHORT_DIVISION = 'S4'
 
 interface WeeklyBooking {
   field: string
@@ -304,7 +304,7 @@ function softWeeks(): EngineBooking[] {
 }
 
 /**
- * The games placed over a soft booking's field hold, with the season's
+ * The games placed over a soft booking's field hold, with the division's
  * buffer kept around it as around a hard one. For fields that need no time
  * between sizes, as the packed league's do.
  */
@@ -313,13 +313,13 @@ export function gamesBookedOver(
   games: PlannedGame[]
 ): PlannedGame[] {
   const buffers = new Map(
-    input.seasons.map(season => [
-      season.id,
-      season.settings.bufferMinutes * 60 * 1000
+    input.divisions.map(division => [
+      division.id,
+      division.settings.bufferMinutes * 60 * 1000
     ])
   )
   return games.filter(game => {
-    const buffer = buffers.get(game.seasonId) ?? 0
+    const buffer = buffers.get(game.divisionId) ?? 0
     const start = Date.parse(game.startAt)
     const end = Date.parse(game.endAt)
     return input.bookings.some(
@@ -334,22 +334,22 @@ export function gamesBookedOver(
 }
 
 /**
- * The synthetic packed league as an engine input, every season in the run.
+ * The synthetic packed league as an engine input, every division in the run.
  * `softBookings` adds another league's bookings on two of its fields, which
  * the run may book over: its counts stay as they are, and not every game
- * fits in the free time. `shortCount` asks one more game of a season that
+ * fits in the free time. `shortCount` asks one more game of a division that
  * settles at its request, one more than its field time holds.
  */
 export function packedLeagueRun(
   overrides: {
-    seasons?: (season: EngineSeason) => EngineSeason
+    divisions?: (division: EngineDivision) => EngineDivision
     softBookings?: boolean
     shortCount?: boolean
   } = {}
 ): EngineInput {
   const teamNames: Record<string, string> = {}
   const headCoaches: Record<string, string> = {}
-  const seasons = SHAPES.map((shape, s): EngineSeason => {
+  const divisions = SHAPES.map((shape, s): EngineDivision => {
     const participants = Array.from({ length: shape.teams }, (_, t) =>
       teamId(s, t + 1)
     )
@@ -371,7 +371,7 @@ export function packedLeagueRun(
         gameMinutes: shape.game,
         bufferMinutes: shape.buffer,
         regularGames:
-          overrides.shortCount === true && shape.name === SHORT_SEASON
+          overrides.shortCount === true && shape.name === SHORT_DIVISION
             ? shape.requested + 1
             : shape.requested,
         exhibitionGames: 0,
@@ -390,7 +390,7 @@ export function packedLeagueRun(
     headCoaches[teamId(sb, tb)] = headCoaches[teamId(sa, ta)]
   return {
     headCoaches,
-    seasons: seasons.map(overrides.seasons ?? (season => season)),
+    divisions: divisions.map(overrides.divisions ?? (division => division)),
     fields: FIELDS.map(field => ({ ...field })),
     bookings: overrides.softBookings === true ? softWeeks() : [],
     fixed: [],

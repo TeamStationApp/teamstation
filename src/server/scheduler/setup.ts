@@ -3,33 +3,33 @@ import { isDeepStrictEqual } from 'node:util'
 import { type Kysely, sql, type Transaction } from 'kysely'
 
 import { asTimedBlackouts } from '../../common/blackouts'
-import { badRequest, conflict, notFound } from '../../common/errors'
-import type { WindowPeriod } from '../../common/fieldAvailability'
-import { calendarDateText } from '../../common/groupCreation'
 import {
   asWindowPeriods,
-  boundedSeasonWindows,
+  boundedDivisionWindows,
   defaultScheduleSettings,
+  type DivisionScheduleSettings,
   type ScheduleSettings,
   type ScheduleSetup,
   type ScheduleSetupChoice,
-  type SeasonScheduleSettings,
   type SetupField,
   windowRange
-} from '../../common/seasonScheduling'
+} from '../../common/divisionScheduling'
+import { badRequest, conflict, notFound } from '../../common/errors'
+import type { WindowPeriod } from '../../common/fieldAvailability'
+import { calendarDateText } from '../../common/groupCreation'
 import { asFieldSize, type VenueUse } from '../../common/venues'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
-import { seasonParticipants } from '../stats/seasonTeams'
+import { divisionParticipants } from '../stats/divisionTeams'
 import { byVenueSql } from '../venues/mainFields'
 import { claimCounts, leagueNames } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
 
 type Db = Kysely<Database>
 
-export interface SeasonRow {
+export interface DivisionRow {
   id: string
   name: string
   year: number
@@ -39,9 +39,9 @@ export interface SeasonRow {
   ends_on: string | null
 }
 
-async function seasonRow(db: Db, seasonId: string): Promise<SeasonRow> {
-  const season = await db
-    .selectFrom('seasons')
+async function divisionRow(db: Db, divisionId: string): Promise<DivisionRow> {
+  const division = await db
+    .selectFrom('divisions')
     .select([
       'id',
       'name',
@@ -51,17 +51,20 @@ async function seasonRow(db: Db, seasonId: string): Promise<SeasonRow> {
       'starts_on',
       'ends_on'
     ])
-    .where('id', '=', seasonId)
+    .where('id', '=', divisionId)
     .executeTakeFirst()
-  if (season == null) throw notFound()
-  return season
+  if (division == null) throw notFound()
+  return division
 }
 
-/** Seasons by id, in no particular order. */
-export async function seasonRows(db: Db, ids: string[]): Promise<SeasonRow[]> {
+/** Divisions by id, in no particular order. */
+export async function divisionRows(
+  db: Db,
+  ids: string[]
+): Promise<DivisionRow[]> {
   if (ids.length === 0) return []
   return await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select([
       'id',
       'name',
@@ -75,22 +78,22 @@ export async function seasonRows(db: Db, ids: string[]): Promise<SeasonRow[]> {
     .execute()
 }
 
-/** The league a season is scheduled under; a season must have one. */
-export async function seasonLeagueId(
+/** The league a division is scheduled under; a division must have one. */
+export async function divisionLeagueId(
   db: Db,
-  seasonId: string
+  divisionId: string
 ): Promise<string> {
-  const season = await seasonRow(db, seasonId)
-  if (season.league_id == null)
-    throw conflict('A season must belong to a league to be scheduled')
-  return season.league_id
+  const division = await divisionRow(db, divisionId)
+  if (division.league_id == null)
+    throw conflict('A division must belong to a league to be scheduled')
+  return division.league_id
 }
 
 /**
- * A season's windows with the dates it schedules in: those its windows
+ * A division's windows with the dates it schedules in: those its windows
  * cover, or the saved dates while it has none.
  */
-function seasonDates(
+function divisionDates(
   windows: WindowPeriod[],
   startsOn: string,
   endsOn: string
@@ -99,15 +102,15 @@ function seasonDates(
 }
 
 /**
- * The live fields each league chose for its runs before seasons chose
- * their own, by league, in id order as migration 119 gave saved seasons.
+ * The live fields each league chose for its runs before divisions chose
+ * their own, by league, in id order as migration 119 gave saved divisions.
  */
 async function legacyFieldsOf(
   db: Db,
-  seasons: SeasonRow[]
+  divisions: DivisionRow[]
 ): Promise<Map<string, Array<{ id: string; sizes: string[] }>>> {
   const leagueIds = [
-    ...new Set(seasons.flatMap(season => season.league_id ?? []))
+    ...new Set(divisions.flatMap(division => division.league_id ?? []))
   ]
   if (leagueIds.length === 0) return new Map()
   const setups = await db
@@ -134,50 +137,52 @@ async function legacyFieldsOf(
   )
 }
 
-/** The settings of seasons, saved or their defaults. */
+/** The settings of divisions, saved or their defaults. */
 export async function settingsOf(
   db: Db,
-  seasons: SeasonRow[]
+  divisions: DivisionRow[]
 ): Promise<Map<string, { saved: boolean; settings: ScheduleSettings }>> {
   const rows =
-    seasons.length === 0
+    divisions.length === 0
       ? []
       : await db
-          .selectFrom('season_schedule_settings')
+          .selectFrom('division_schedule_settings')
           .selectAll()
           .where(
-            'season_id',
+            'division_id',
             'in',
-            seasons.map(season => season.id)
+            divisions.map(division => division.id)
           )
           .execute()
   const legacy = await legacyFieldsOf(
     db,
-    seasons.filter(season => !rows.some(row => row.season_id === season.id))
+    divisions.filter(
+      division => !rows.some(row => row.division_id === division.id)
+    )
   )
   return new Map(
-    seasons.map(
-      (season): [string, { saved: boolean; settings: ScheduleSettings }] => {
-        const row = rows.find(item => item.season_id === season.id)
+    divisions.map(
+      (division): [string, { saved: boolean; settings: ScheduleSettings }] => {
+        const row = rows.find(item => item.division_id === division.id)
         if (row == null) {
           const settings = defaultScheduleSettings({
-            startsOn: calendarDateText(season.starts_on),
-            endsOn: calendarDateText(season.ends_on),
-            year: season.year
+            startsOn: calendarDateText(division.starts_on),
+            endsOn: calendarDateText(division.ends_on),
+            year: division.year
           })
-          // A season never saved keeps the fields its league chose for runs
-          // before seasons chose their own, as a saved one was migrated to.
-          const fieldIds = (legacy.get(season.league_id ?? '') ?? []).flatMap(
+          // A division never saved keeps the fields its league chose for runs
+          // before divisions chose their own, as a saved one was migrated to.
+          const fieldIds = (legacy.get(division.league_id ?? '') ?? []).flatMap(
             field =>
               field.sizes.includes(settings.fieldSize) ? [field.id] : []
           )
           return [
-            season.id,
+            division.id,
             { saved: false, settings: { ...settings, fieldIds } }
           ]
         }
         return [
-          season.id,
+          division.id,
           {
             saved: true,
             settings: {
@@ -191,8 +196,8 @@ export async function settingsOf(
               maxGamesOnWeekdays: row.max_games_on_weekdays,
               maxGamesOnWeekend: row.max_games_on_weekend,
               preferGameOn: row.prefer_game_on,
-              ...seasonDates(
-                boundedSeasonWindows(
+              ...divisionDates(
+                boundedDivisionWindows(
                   asWindowPeriods(row.windows),
                   calendarDateText(row.starts_on)!,
                   calendarDateText(row.ends_on)!
@@ -210,49 +215,49 @@ export async function settingsOf(
   )
 }
 
-export async function seasonScheduleSettings(
+export async function divisionScheduleSettings(
   db: Db,
-  seasonId: string
-): Promise<SeasonScheduleSettings> {
-  const season = await seasonRow(db, seasonId)
-  const found = (await settingsOf(db, [season])).get(season.id)!
-  return { seasonId, ...found }
+  divisionId: string
+): Promise<DivisionScheduleSettings> {
+  const division = await divisionRow(db, divisionId)
+  const found = (await settingsOf(db, [division])).get(division.id)!
+  return { divisionId, ...found }
 }
 
-/** The lock a league's schedule setup and its seasons' settings are written under. */
-function setupLock(leagueId: string | null, seasonId: string): string {
+/** The lock a league's schedule setup and its divisions' settings are written under. */
+function setupLock(leagueId: string | null, divisionId: string): string {
   return leagueId == null
-    ? `schedule-settings:${seasonId}`
+    ? `schedule-settings:${divisionId}`
     : `schedule-setup:${leagueId}`
 }
 
-export async function saveSeasonScheduleSettings(
+export async function saveDivisionScheduleSettings(
   db: Db,
-  seasonId: string,
+  divisionId: string,
   settings: ScheduleSettings,
   clock: Clock = realClock
-): Promise<SeasonScheduleSettings> {
-  const season = await seasonRow(db, seasonId)
+): Promise<DivisionScheduleSettings> {
+  const division = await divisionRow(db, divisionId)
   return await atomic(db, async trx => {
-    await lockKeys(trx, [setupLock(season.league_id, seasonId)])
-    return await writeSeasonScheduleSettings(
+    await lockKeys(trx, [setupLock(division.league_id, divisionId)])
+    return await writeDivisionScheduleSettings(
       trx,
-      seasonId,
-      season.league_id,
+      divisionId,
+      division.league_id,
       settings,
       clock
     )
   })
 }
 
-async function writeSeasonScheduleSettings(
+async function writeDivisionScheduleSettings(
   db: Db,
-  seasonId: string,
+  divisionId: string,
   leagueId: string | null,
   settings: ScheduleSettings,
   clock: Clock
-): Promise<SeasonScheduleSettings> {
-  const previous = await seasonScheduleSettings(db, seasonId)
+): Promise<DivisionScheduleSettings> {
+  const previous = await divisionScheduleSettings(db, divisionId)
   const chosen = settings.fieldIds ?? previous.settings.fieldIds ?? []
   const fields =
     chosen.length === 0
@@ -275,8 +280,8 @@ async function writeSeasonScheduleSettings(
   if (
     chosen.some(id => !stored.has(id) && !live.some(field => field.id === id))
   )
-    throw badRequest('Choose available fields for this season')
-  // A league's season chooses among the fields its setup lists: its own
+    throw badRequest('Choose available fields for this division')
+  // A league's division chooses among the fields its setup lists: its own
   // venues' and those added to the list, so the list can take one away.
   const added = live.filter(field => !stored.has(field.id))
   if (leagueId != null && added.length > 0) {
@@ -319,14 +324,14 @@ async function writeSeasonScheduleSettings(
     )
   )
     throw badRequest(
-      'Give each time window an end date within the season. Update the app to add windows after the last one.'
+      'Give each time window an end date within the division. Update the app to add windows after the last one.'
     )
-  const windows = boundedSeasonWindows(
+  const windows = boundedDivisionWindows(
     settings.windows,
     settings.startsOn,
     settings.endsOn
   )
-  // The windows set the season's dates. An older app that moves only the
+  // The windows set the division's dates. An older app that moves only the
   // dates would see its change undone, so that is refused.
   const range = windowRange(windows)
   if (
@@ -337,7 +342,7 @@ async function writeSeasonScheduleSettings(
     isDeepStrictEqual(settings.windows, previous.settings.windows)
   )
     throw badRequest(
-      'The season’s time windows set its dates. Update the app to change them.'
+      'The division’s time windows set its dates. Update the app to change them.'
     )
   const dates = range ?? settings
   const values = {
@@ -357,7 +362,7 @@ async function writeSeasonScheduleSettings(
     ...(settings.preferGameOn === undefined
       ? {}
       : { prefer_game_on: settings.preferGameOn }),
-    // A season schedules only within its time windows, so they set its dates.
+    // A division schedules only within its time windows, so they set its dates.
     starts_on: dates.startsOn,
     ends_on: dates.endsOn,
     blackouts: settings.blackouts,
@@ -368,48 +373,48 @@ async function writeSeasonScheduleSettings(
     updated_at: new Date()
   }
   await db
-    .insertInto('season_schedule_settings')
-    .values({ season_id: seasonId, ...values })
-    .onConflict(oc => oc.column('season_id').doUpdateSet(values))
+    .insertInto('division_schedule_settings')
+    .values({ division_id: divisionId, ...values })
+    .onConflict(oc => oc.column('division_id').doUpdateSet(values))
     .execute()
-  return await seasonScheduleSettings(db, seasonId)
+  return await divisionScheduleSettings(db, divisionId)
 }
 
 /**
- * The seasons chosen for a league's next run that are still the league's,
- * in the order they were chosen: the setup's `seasonIds`, without reading
+ * The divisions chosen for a league's next run that are still the league's,
+ * in the order they were chosen: the setup's `divisionIds`, without reading
  * the rest of the setup.
  */
-export async function chosenSeasonIds(
+export async function chosenDivisionIds(
   db: Db,
   leagueId: string
 ): Promise<string[]> {
   const chosen = await db
     .selectFrom('league_schedule_setups')
-    .select('season_ids')
+    .select('division_ids')
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
-  const ids = chosen?.season_ids ?? []
+  const ids = chosen?.division_ids ?? []
   if (ids.length === 0) return []
   const own = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select('id')
     .where('league_id', '=', leagueId)
     .where('id', 'in', ids)
     .execute()
-  return ids.filter(id => own.some(season => season.id === id))
+  return ids.filter(id => own.some(division => division.id === id))
 }
 
 /**
- * The teams the scheduler gives a season's games: its active and
+ * The teams the scheduler gives a division's games: its active and
  * parent-managed teams, not merged away. Flagged ones are its exhibition
  * teams; the rest are its participants.
  */
 export async function schedulingTeams(
   db: Db,
-  seasonId: string
+  divisionId: string
 ): Promise<Array<{ id: string; name: string; exhibition: boolean }>> {
-  const { teams } = await seasonParticipants(db, seasonId)
+  const { teams } = await divisionParticipants(db, divisionId)
   return teams
     .filter(team => team.activeMember || team.parentMember)
     .map(team => ({
@@ -419,14 +424,14 @@ export async function schedulingTeams(
     }))
 }
 
-/** Marks a team in a season as an exhibition team, or not. */
+/** Marks a team in a division as an exhibition team, or not. */
 export async function setExhibition(
   db: Db,
-  seasonId: string,
+  divisionId: string,
   teamId: string,
   exhibition: boolean
 ): Promise<void> {
-  const { teams } = await seasonParticipants(db, seasonId)
+  const { teams } = await divisionParticipants(db, divisionId)
   if (
     !teams.some(
       team => team.id === teamId && (team.activeMember || team.parentMember)
@@ -434,10 +439,10 @@ export async function setExhibition(
   )
     throw notFound()
   await db
-    .insertInto('season_team_flags')
-    .values({ season_id: seasonId, team_id: teamId, exhibition })
+    .insertInto('division_team_flags')
+    .values({ division_id: divisionId, team_id: teamId, exhibition })
     .onConflict(oc =>
-      oc.columns(['season_id', 'team_id']).doUpdateSet({ exhibition })
+      oc.columns(['division_id', 'team_id']).doUpdateSet({ exhibition })
     )
     .execute()
 }
@@ -572,9 +577,9 @@ export async function setupFields(
 }
 
 /**
- * A league's Auto-Scheduler setup: its seasons with their settings and team
+ * A league's Auto-Scheduler setup: its divisions with their settings and team
  * counts; the fields of its venues, every field it added from another
- * venue, chosen or not, and any other field already chosen; and the seasons
+ * venue, chosen or not, and any other field already chosen; and the divisions
  * and fields chosen for the next run.
  */
 export async function scheduleSetup(
@@ -585,15 +590,15 @@ export async function scheduleSetup(
   const chosen = await db
     .selectFrom('league_schedule_setups')
     .select([
-      'season_ids',
+      'division_ids',
       'field_ids',
       'added_field_ids',
       'avoid_head_coach_conflicts'
     ])
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
-  const seasons = await db
-    .selectFrom('seasons')
+  const divisions = await db
+    .selectFrom('divisions')
     .select([
       'id',
       'name',
@@ -609,9 +614,9 @@ export async function scheduleSetup(
     .orderBy('name')
     .orderBy('id')
     .execute()
-  const settings = await settingsOf(db, seasons)
-  const seasonIds = (chosen?.season_ids ?? []).filter(id =>
-    seasons.some(season => season.id === id)
+  const settings = await settingsOf(db, divisions)
+  const divisionIds = (chosen?.division_ids ?? []).filter(id =>
+    divisions.some(division => division.id === id)
   )
   const fields = await setupFields(
     db,
@@ -633,25 +638,25 @@ export async function scheduleSetup(
   // A venue can become practice-only after a league saved its game choices.
   // Keep it in the registry for practices, and drop the stale game selections.
   const sendRows =
-    seasons.length === 0
+    divisions.length === 0
       ? []
       : await db
-          .selectFrom('season_schedule_sends')
+          .selectFrom('division_schedule_sends')
           .selectAll()
           .where(
-            'season_id',
+            'division_id',
             'in',
-            seasons.map(s => s.id)
+            divisions.map(s => s.id)
           )
           .execute()
-  const sends = new Map(sendRows.map(row => [row.season_id, row]))
+  const sends = new Map(sendRows.map(row => [row.division_id, row]))
   const practiceOnlyIds = new Set(
     fields.filter(field => field.sizes.length === 0).map(field => field.id)
   )
   return {
     leagueId,
     avoidHeadCoachConflicts: chosen?.avoid_head_coach_conflicts ?? true,
-    seasonIds,
+    divisionIds,
     fieldIds: (chosen?.field_ids ?? []).filter(
       id => !practiceOnlyIds.has(id) && fields.some(field => field.id === id)
     ),
@@ -662,17 +667,17 @@ export async function scheduleSetup(
         !practiceOnlyIds.has(id) &&
         fields.some(field => field.id === id && !field.deleted)
     ),
-    seasons: await Promise.all(
-      seasons.map(async season => {
-        const teams = await schedulingTeams(db, season.id)
-        const found = settings.get(season.id)!
+    divisions: await Promise.all(
+      divisions.map(async division => {
+        const teams = await schedulingTeams(db, division.id)
+        const found = settings.get(division.id)!
         return {
-          id: season.id,
-          name: season.name,
-          changedAt: sends.get(season.id)?.changed_at?.toISOString() ?? null,
-          sentAt: sends.get(season.id)?.sent_at?.toISOString() ?? null,
-          year: season.year,
-          timezone: season.timezone,
+          id: division.id,
+          name: division.name,
+          changedAt: sends.get(division.id)?.changed_at?.toISOString() ?? null,
+          sentAt: sends.get(division.id)?.sent_at?.toISOString() ?? null,
+          year: division.year,
+          timezone: division.timezone,
           participants: teams.filter(team => !team.exhibition).length,
           exhibitionTeams: teams.filter(team => team.exhibition).length,
           teams,
@@ -683,10 +688,11 @@ export async function scheduleSetup(
               id => !practiceOnlyIds.has(id)
             )
           },
-          seasonDates: {
+          divisionDates: {
             startsOn:
-              calendarDateText(season.starts_on) ?? `${season.year}-01-01`,
-            endsOn: calendarDateText(season.ends_on) ?? `${season.year}-12-31`
+              calendarDateText(division.starts_on) ?? `${division.year}-01-01`,
+            endsOn:
+              calendarDateText(division.ends_on) ?? `${division.year}-12-31`
           }
         }
       })
@@ -696,7 +702,7 @@ export async function scheduleSetup(
 }
 
 /**
- * Chooses the next run's seasons and fields: seasons of this league, and
+ * Chooses the next run's divisions and fields: divisions of this league, and
  * any fields in the registry that are not deleted, wherever they are and
  * whether or not anybody claims their venue. With `addedFieldIds`, it also
  * replaces the fields the league added from other venues, less any deleted
@@ -709,7 +715,7 @@ export async function saveScheduleSetup(
   choice: ScheduleSetupChoice,
   clock: Clock = realClock
 ): Promise<ScheduleSetup> {
-  // One transaction under the league's lock: the seasons lose a dropped
+  // One transaction under the league's lock: the divisions lose a dropped
   // field together with the setup row, and no other save lands in between.
   return await atomic(db, async trx => {
     await lockKeys(trx, [setupLock(leagueId, '')])
@@ -723,15 +729,15 @@ async function writeScheduleSetup(
   choice: ScheduleSetupChoice,
   clock: Clock
 ): Promise<ScheduleSetup> {
-  if (choice.seasonIds != null && choice.seasonIds.length > 0) {
+  if (choice.divisionIds != null && choice.divisionIds.length > 0) {
     const own = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('id')
-      .where('id', 'in', choice.seasonIds)
+      .where('id', 'in', choice.divisionIds)
       .where('league_id', '=', leagueId)
       .execute()
-    if (own.length !== choice.seasonIds.length)
-      throw badRequest('Choose seasons of this league')
+    if (own.length !== choice.divisionIds.length)
+      throw badRequest('Choose divisions of this league')
   }
   // The fields added from other venues. A client that names what it
   // removes changes only those, so a list it read before another admin's
@@ -810,8 +816,8 @@ async function writeScheduleSetup(
       field => unlisted.includes(field.id) && !owned.includes(field.venue_id)
     )
     .map(field => field.id)
-  // A field named as taken off the list is no season's any more, so no
-  // other season keeps scheduling or practising on a field the setup no
+  // A field named as taken off the list is no division's any more, so no
+  // other division keeps scheduling or practising on a field the setup no
   // longer shows. A field of the league's own venues stays listed, and
   // stays chosen.
   if (removed.length > 0) {
@@ -824,13 +830,13 @@ async function writeScheduleSetup(
     )
       .filter(field => !owned.includes(field.venue_id))
       .map(field => field.id)
-    await dropFromSeasons(db, leagueId, dropped)
+    await dropFromDivisions(db, leagueId, dropped)
   }
   const values = {
-    ...(choice.seasonIds == null
+    ...(choice.divisionIds == null
       ? {}
       : {
-          season_ids: choice.seasonIds,
+          division_ids: choice.divisionIds,
           field_ids: choice.fieldIds.filter(id => !stale.includes(id))
         }),
     ...(choice.avoidHeadCoachConflicts == null
@@ -854,11 +860,11 @@ async function writeScheduleSetup(
 }
 
 /**
- * Takes fields off every season of the league: its game choices and its
+ * Takes fields off every division of the league: its game choices and its
  * practice fields, one statement each whatever the league's history. Each
- * rewrites only the seasons whose choices hold one of the fields.
+ * rewrites only the divisions whose choices hold one of the fields.
  */
-async function dropFromSeasons(
+async function dropFromDivisions(
   db: Db,
   leagueId: string,
   fieldIds: string[]
@@ -867,20 +873,20 @@ async function dropFromSeasons(
   const without = sql<
     string[]
   >`array(select id from unnest(field_ids) as id where id <> all(${fieldIds}::text[]))`
-  const seasons = db
-    .selectFrom('seasons')
+  const divisions = db
+    .selectFrom('divisions')
     .select('id')
     .where('league_id', '=', leagueId)
   await db
-    .updateTable('season_schedule_settings')
+    .updateTable('division_schedule_settings')
     .set({ field_ids: without })
-    .where('season_id', 'in', seasons)
+    .where('division_id', 'in', divisions)
     .where(sql<boolean>`field_ids && ${fieldIds}::text[]`)
     .execute()
   await db
-    .updateTable('season_practice_settings')
+    .updateTable('division_practice_settings')
     .set({ field_ids: without })
-    .where('season_id', 'in', seasons)
+    .where('division_id', 'in', divisions)
     .where(sql<boolean>`field_ids && ${fieldIds}::text[]`)
     .execute()
 }
@@ -892,8 +898,8 @@ async function dropFromSeasons(
  * joined the list another way, cannot undo it: a field turned on joins the
  * league's added fields, a field turned off leaves them and the run choice,
  * and every other field of the venue stays as it is. A field turned off,
- * listed or not, also leaves every season's game and practice choices, so a
- * season that chose it before the list held it stops using it too. It never
+ * listed or not, also leaves every division's game and practice choices, so a
+ * division that chose it before the list held it stops using it too. It never
  * reads the setup whole: a fixed handful of statements under the league's
  * setup lock.
  */
@@ -908,7 +914,7 @@ export async function saveVenueUse(
   return await atomic(db, async trx => {
     await lockKeys(trx, [setupLock(leagueId, '')])
     // An owner's fields are its own already: its list never holds them, and
-    // taking one off would drop it from the seasons that schedule on it.
+    // taking one off would drop it from the divisions that schedule on it.
     const claims = await trx
       .selectFrom('venue_claims')
       .selectAll()
@@ -966,7 +972,7 @@ export async function saveVenueUse(
         .values({ league_id: leagueId, ...values })
         .onConflict(oc => oc.column('league_id').doUpdateSet(values))
         .execute()
-    await dropFromSeasons(trx, leagueId, removedFieldIds)
+    await dropFromDivisions(trx, leagueId, removedFieldIds)
     const listed = [...values.added_field_ids, ...values.field_ids]
     const [league] = await leagueNames(trx, [leagueId])
     return {
@@ -978,16 +984,16 @@ export async function saveVenueUse(
 }
 
 /**
- * Lists in a league's added fields the venue's live fields its seasons
+ * Lists in a league's added fields the venue's live fields its divisions
  * choose, for games or practices, that neither of its lists holds yet: run
  * in the transaction that ends the league's last claim on the venue that
  * counts. While the venue was the league's, its fields joined neither list,
- * so its use switches would read off while its seasons still schedule on
+ * so its use switches would read off while its divisions still schedule on
  * them. Every id already listed stays. Under the league's setup lock, taken
  * after the venue lock its caller holds: every path that holds both takes
  * the venue's first (a save of a league's times for a field too), so the two
  * cannot deadlock. A fixed handful of statements, whatever
- * the league's history, and no write when no season chooses one.
+ * the league's history, and no write when no division chooses one.
  */
 export async function listChosenVenueFields(
   trx: Transaction<Database>,
@@ -1008,13 +1014,13 @@ export async function listChosenVenueFields(
   ).map(field => field.id)
   const chosen = new Set<string>()
   for (const table of [
-    'season_schedule_settings',
-    'season_practice_settings'
+    'division_schedule_settings',
+    'division_practice_settings'
   ] as const) {
     const { rows } = await sql<{ field_id: string }>`
       select distinct chosen.field_id
         from ${sql.table(table)}, unnest(field_ids) as chosen(field_id)
-       where season_id in (select id from seasons where league_id = ${leagueId})
+       where division_id in (select id from divisions where league_id = ${leagueId})
          and field_ids && ${fields}::text[]
          and chosen.field_id = any(${fields}::text[])`.execute(trx)
     for (const row of rows) chosen.add(row.field_id)

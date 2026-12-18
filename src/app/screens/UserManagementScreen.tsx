@@ -278,7 +278,7 @@ function ActivityList(props: {
 
 /**
  * The search, its ten people in Add Person's rows, and the one chosen: their
- * card, their addresses and every team, season and league they are part of.
+ * card, their addresses and every team, division and league they are part of.
  * Choosing somebody replaces the results; typing again brings them back.
  */
 function UserList(props: {
@@ -432,7 +432,7 @@ const ROLE_LABELS: Record<Affiliation['roles'][number], string> = {
 }
 const KIND_LABELS: Record<Affiliation['kind'], string> = {
   team: 'Team',
-  season: 'Season',
+  division: 'Division',
   league: 'League'
 }
 
@@ -504,7 +504,7 @@ function PersonDetails(props: {
       <View style={styles.section}>
         <SectionHeader title="Affiliations" />
         {person.affiliations.length === 0 ? (
-          <Text style={styles.hint}>No teams, seasons or leagues.</Text>
+          <Text style={styles.hint}>No teams, divisions or leagues.</Text>
         ) : (
           <ListCard>
             {person.affiliations.map(row => (

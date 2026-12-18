@@ -9,9 +9,9 @@ import {
   approvedChat,
   type ChatPlatform,
   dismissNotificationAsk,
+  DIVISION_TITLE,
   nativeChatList,
   readPage,
-  SEASON_TITLE,
   withProviders
 } from './approvalChat'
 
@@ -39,7 +39,7 @@ async function pickLou(
     await nativeChatList(m)
   }
   await visible(m, 'New message')
-  await visible(m, SEASON_TITLE)
+  await visible(m, DIVISION_TITLE)
   if (platform !== 'web') {
     // Entering messaging asks about notifications once per person per device.
     await dismissNotificationAsk(m)

@@ -20,7 +20,7 @@ const counts = {
   upcoming: 0,
   withVideo: 0,
   videos: 0,
-  newestSeasonId: null
+  newestDivisionId: null
 }
 
 type Read = (cursor: string | null, count?: number) => Promise<Page<Row>>

@@ -58,7 +58,7 @@ function gameWith(fields: Partial<GameDetail>): GameDetail {
       awayTeamId: 'away',
       homeTeamName: 'Owls',
       awayTeamName: 'Eagles',
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-05-02T18:00:00Z',
       endAt: '2026-05-02T20:00:00Z',
       venue: null,
@@ -94,7 +94,7 @@ async function page(
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.game = async () => ({ ...game })
   client.teams = async () => []
-  client.seasonTeams = async () => []
+  client.divisionTeams = async () => []
   client.highlights = async () =>
     asHighlightsResponse({ withheld: null, droppedCount: 0, highlights: [] })
   client.boxScore = async () => ({

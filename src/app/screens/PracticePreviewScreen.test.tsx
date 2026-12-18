@@ -11,14 +11,14 @@ const open: PracticePreview = {
   id: 'preview',
   leagueId: 'league',
   status: 'open',
-  seasonNames: { s: 'Spring' },
+  divisionNames: { s: 'Spring' },
   teamNames: { a: 'Hawks', b: 'Bears' },
   fieldNames: { f: 'North diamond' },
   timezones: { s: 'America/New_York' },
   practices: [
     {
       key: '1',
-      seasonId: 's',
+      divisionId: 's',
       teamId: 'a',
       fieldId: 'f',
       startAt: '2027-03-08T00:00:00.000Z',
@@ -26,7 +26,7 @@ const open: PracticePreview = {
     },
     {
       key: '2',
-      seasonId: 's',
+      divisionId: 's',
       teamId: 'b',
       fieldId: 'f',
       startAt: '2027-03-03T21:00:00.000Z',
@@ -34,7 +34,7 @@ const open: PracticePreview = {
     },
     {
       key: '3',
-      seasonId: 's',
+      divisionId: 's',
       teamId: 'b',
       fieldId: 'f',
       startAt: '2027-03-08T21:00:00.000Z',
@@ -44,7 +44,7 @@ const open: PracticePreview = {
   shortfalls: [
     {
       teamId: 'a',
-      seasonId: 's',
+      divisionId: 's',
       weekOf: '2027-03-01',
       part: 'weekdays',
       wanted: 2,
@@ -79,7 +79,7 @@ async function show(
 }
 describe('practice preview screen', () => {
   afterEach(unmount)
-  it('lists practices by season-local week and team, with times, fields and named shortfalls', async () => {
+  it('lists practices by division-local week and team, with times, fields and named shortfalls', async () => {
     await show()
     const page = text()
     for (const label of [
@@ -106,7 +106,7 @@ describe('practice preview screen', () => {
       day: string
     ): PracticePreview['practices'][number] => ({
       key,
-      seasonId: 's',
+      divisionId: 's',
       teamId,
       fieldId: 'f',
       startAt: `2027-03-${day}T21:00:00.000Z`,
@@ -143,7 +143,7 @@ describe('practice preview screen', () => {
       day: string
     ): PracticePreview['practices'][number] => ({
       key,
-      seasonId: 's',
+      divisionId: 's',
       teamId,
       fieldId: 'f',
       startAt: `2027-03-${day}T21:00:00.000Z`,

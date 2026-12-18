@@ -70,7 +70,7 @@ if (!serverOnly) {
       '60000',
       'lib/scoring-tests.cjs',
       '--grep',
-      'relationship list|shared relationship Leave row|confirmed season participation departure|group settings identity|the league page|the season screen|settings people flows|creation and organization interface behavior|compact node access|the person profile|a player’s Team roles on Settings|team roster|settings cleanup shared presentation'
+      'relationship list|shared relationship Leave row|confirmed division participation departure|group settings identity|the league page|the division screen|settings people flows|creation and organization interface behavior|compact node access|the person profile|a player’s Team roles on Settings|team roster|settings cleanup shared presentation'
     ],
     { NODE_V8_COVERAGE: temp }
   )

@@ -27,7 +27,7 @@ export function sampleWindow(durationSec: number): [number, number] {
 /**
  * The video the league's previews play: its newest recording with a
  * home-plate angle (a title with the word "home"), else its newest recording
- * of any title, from a game in one of its seasons or with one of its teams.
+ * of any title, from a game in one of its divisions or with one of its teams.
  * Another league's footage is never used. With none, or when the chosen
  * recording's files are not there, the node's sample video: the one a node
  * administrator uploaded (`sponsors.sampleKey`), else the default clip. The
@@ -44,7 +44,7 @@ export async function sampleVideoFor(
   const recording = await db
     .selectFrom('videos')
     .innerJoin('games', 'games.id', 'videos.game_id')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .innerJoin('teams as home', 'home.id', 'games.home_team_id')
     .innerJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
@@ -60,7 +60,7 @@ export async function sampleVideoFor(
         eb('videos.hidden', '=', false),
         eb('videos.duration_sec', '>', 0),
         eb.or([
-          eb('seasons.league_id', '=', leagueId),
+          eb('divisions.league_id', '=', leagueId),
           eb('home.league_id', '=', leagueId),
           eb('away.league_id', '=', leagueId)
         ])

@@ -190,7 +190,7 @@ export async function tvFixture(
       .values({ id: 'lea_tv', name: 'Demo League' })
       .execute()
     await h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_tv',
         name: 'Autumn',
@@ -208,7 +208,7 @@ export async function tvFixture(
         .insertInto('games')
         .values({
           id: gameId,
-          season_id: 'sea_tv',
+          division_id: 'sea_tv',
           home_team_id: teamId,
           away_team_id: 'tem_opponent',
           start_at: start,

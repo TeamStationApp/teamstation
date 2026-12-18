@@ -61,7 +61,7 @@ describe('device schedule result body boundary', function () {
   it('leaves the result body to its route, which reads a multi-option result over 1 MiB', async () => {
     const game = {
       key: 'schedule:'.padEnd(80, 'x'),
-      seasonId: 'sea_demo'.padEnd(40, 's'),
+      divisionId: 'sea_demo'.padEnd(40, 's'),
       fieldId: 'fld_demo'.padEnd(40, 'f'),
       homeTeamId: 'tem_home'.padEnd(40, 'h'),
       awayTeamId: 'tem_away'.padEnd(40, 'a'),

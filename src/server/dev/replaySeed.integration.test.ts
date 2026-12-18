@@ -72,7 +72,7 @@ describe('replay seed', function () {
   async function game(id: string): Promise<{
     status: string
     scoringOwner: string | null
-    seasonId: string | null
+    divisionId: string | null
     homeTeamId: string
     awayTeamId: string
   }> {
@@ -81,7 +81,7 @@ describe('replay seed', function () {
       .select([
         'status',
         'scoringOwner',
-        'season_id',
+        'division_id',
         'home_team_id',
         'away_team_id'
       ])
@@ -90,7 +90,7 @@ describe('replay seed', function () {
     return {
       status: row.status,
       scoringOwner: row.scoringOwner ?? null,
-      seasonId: row.season_id,
+      divisionId: row.division_id,
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id
     }
@@ -155,9 +155,9 @@ describe('replay seed', function () {
     const scope = {
       homeTeamId: final.homeTeamId,
       awayTeamId: final.awayTeamId,
-      seasonId: final.seasonId
+      divisionId: final.divisionId
     }
-    for (const key of ['team', 'season', 'league', 'scorer'] as const)
+    for (const key of ['team', 'division', 'league', 'scorer'] as const)
       expect(
         canSeeGame(
           await visibleScopes(db!, seeded.accounts[key], false),
@@ -177,7 +177,7 @@ describe('replay seed', function () {
         final.homeTeamId
       )
     ).equals(true)
-    for (const key of ['team', 'season', 'league'] as const)
+    for (const key of ['team', 'division', 'league'] as const)
       expect(
         canScore(
           await roleScopes(db!, seeded.accounts[key], false),

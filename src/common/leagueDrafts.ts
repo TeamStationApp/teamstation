@@ -18,7 +18,7 @@ export const draftPickOrders: readonly DraftPickOrder[] = [
 export interface DraftSummary {
   id: string
   leagueId: string
-  seasonId: string
+  divisionId: string
   name: string
   state: DraftState
   version: number
@@ -46,8 +46,8 @@ export interface DraftPick {
 }
 export interface DraftBoard extends DraftSummary, DraftRatings {
   canAdmin: boolean
-  seasonName: string
-  seasonYear?: number
+  divisionName: string
+  divisionYear?: number
   leagueAgeCutoff?: string | null
   teams: DraftTeam[]
   picks: DraftPick[]
@@ -104,7 +104,7 @@ export function mayPickOnTurn(
 }
 
 /**
- * A team draft setup's Add teams lists: one of the season's eligible teams,
+ * A team draft setup's Add teams lists: one of the division's eligible teams,
  * with what the Search screen draws a team with.
  */
 export interface DraftTeamCandidate {
@@ -114,7 +114,7 @@ export interface DraftTeamCandidate {
   imageUrl: string | null
   /** Its city as the Search screen reads it, `City, AB`; null with none. */
   cityLine: string | null
-  /** Its seasons and leagues, as the Search screen's row lists them. */
+  /** Its divisions and leagues, as the Search screen's row lists them. */
   associations: string
 }
 export interface DraftTeamPage {

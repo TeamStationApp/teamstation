@@ -2,7 +2,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { TeamStationClient } from './api'
-import { input, season } from './autoScheduler/fixtures.test'
+import { division, input } from './autoScheduler/fixtures.test'
+import type { ScheduleSettings, ScheduleSetup } from './divisionScheduling'
 import { HttpError } from './errors'
 import type {
   BuildEvent,
@@ -18,7 +19,6 @@ import {
   engineResult,
   type EngineSession
 } from './scheduler/engine'
-import type { ScheduleSettings, ScheduleSetup } from './seasonScheduling'
 
 const SETTINGS: ScheduleSettings = {
   fieldIds: [],
@@ -44,10 +44,10 @@ const SETTINGS: ScheduleSettings = {
 }
 const SETUP: ScheduleSetup = {
   leagueId: 'lea/a',
-  seasonIds: ['sea_a'],
+  divisionIds: ['sea_a'],
   fieldIds: ['fld_one'],
   addedFieldIds: [],
-  seasons: [
+  divisions: [
     {
       id: 'sea_a',
       name: 'Demo Regular',
@@ -110,31 +110,35 @@ function client(answers: unknown[]): {
 }
 
 describe('api client scheduling setup', () => {
-  it('keeps an untouched season’s null send marks and reads recorded change and send times', async () => {
+  it('keeps an untouched division’s null send marks and reads recorded change and send times', async () => {
     const marks = [
       { changedAt: null, sentAt: null },
       { changedAt: '2027-03-01T10:00:00Z', sentAt: '2027-03-02T14:00:00Z' }
     ]
-    const seasons = marks.map((stamps, i) => ({
-      ...SETUP.seasons[0],
+    const divisions = marks.map((stamps, i) => ({
+      ...SETUP.divisions[0],
       id: `sea_${i}`,
       ...stamps
     }))
-    const { api } = client([{ ...SETUP, seasons }])
-    expect((await api.scheduleSetup('lea/a')).seasons).deep.equals(seasons)
+    const { api } = client([{ ...SETUP, divisions }])
+    expect((await api.scheduleSetup('lea/a')).divisions).deep.equals(divisions)
   })
 
-  it('sends the selected seasons and reads the team and released approval counts', async () => {
+  it('sends the selected divisions and reads the team and released approval counts', async () => {
     const counts = { teams: 4, released: 2 }
     const { api, calls } = client([counts])
     const ids = ['spring', 'playoffs']
     expect(await api.sendSchedules('league/a', ids)).deep.equals(counts)
     expect(calls).deep.equals([
-      ['POST', '/api/v1/leagues/league%2Fa/schedule-sends', { seasonIds: ids }]
+      [
+        'POST',
+        '/api/v1/leagues/league%2Fa/schedule-sends',
+        { divisionIds: ids }
+      ]
     ])
   })
 
-  it('previews a clearing and applies the same chosen seasons, dates and event kinds', async () => {
+  it('previews a clearing and applies the same chosen divisions, dates and event kinds', async () => {
     const counts = {
       games: { cleared: 2, kept: 1 },
       practices: { deleted: 4 },
@@ -142,7 +146,7 @@ describe('api client scheduling setup', () => {
       reviewToken: 'review'
     }
     const selection = {
-      seasonIds: ['regular', 'playoffs'],
+      divisionIds: ['regular', 'playoffs'],
       from: '2027-03-01',
       until: '2027-04-30',
       games: true,
@@ -160,7 +164,7 @@ describe('api client scheduling setup', () => {
     ])
   })
 
-  it('loads the selected practice fields and saves season-specific settings', async () => {
+  it('loads the selected practice fields and saves division-specific settings', async () => {
     const saved = {
       fieldIds: [],
       practiceMinutes: 90,
@@ -172,15 +176,15 @@ describe('api client scheduling setup', () => {
     }
     const reply = { ...saved, selectedFields: [] }
     const { api, calls } = client([reply, saved, saved])
-    expect(await api.practiceSettings('season/id')).deep.equals(reply)
-    expect(await api.savePracticeSettings('season/id', saved)).deep.equals(
+    expect(await api.practiceSettings('division/id')).deep.equals(reply)
+    expect(await api.savePracticeSettings('division/id', saved)).deep.equals(
       saved
     )
     // A screen names the fields it added since its last answer.
     expect(
-      await api.savePracticeSettings('season/id', saved, ['fld/1'])
+      await api.savePracticeSettings('division/id', saved, ['fld/1'])
     ).deep.equals(saved)
-    const path = '/api/v1/seasons/season%2Fid/practice-settings'
+    const path = '/api/v1/divisions/division%2Fid/practice-settings'
     expect(calls).deep.equals([
       ['GET', path, undefined],
       ['PUT', path, saved],
@@ -264,8 +268,8 @@ describe('api client scheduling setup', () => {
     const { api, calls } = client([
       SETUP,
       SETUP,
-      { seasonId: 'sea/a', saved: true, settings: SETTINGS },
-      { seasonId: 'sea/a', teamId: 'tem/b', exhibition: true },
+      { divisionId: 'sea/a', saved: true, settings: SETTINGS },
+      { divisionId: 'sea/a', teamId: 'tem/b', exhibition: true },
       [
         { ...TEAM, id: 'tem_a', exhibition: true },
         { ...TEAM, id: 'tem_b' }
@@ -276,29 +280,29 @@ describe('api client scheduling setup', () => {
       avoidHeadCoachConflicts: true
     })
     await api.saveScheduleSetup('lea/a', {
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: ['fld_one']
     })
     expect(
       (await api.saveScheduleSettings('sea/a', SETTINGS)).settings
     ).deep.equals(SETTINGS)
     await api.setExhibitionTeam('sea/a', 'tem/b', true)
-    const teams = await api.seasonTeams('sea/a')
+    const teams = await api.divisionTeams('sea/a')
     expect(teams.map(team => team.exhibition)).deep.equals([true, undefined])
     expect(calls).deep.equals([
       ['GET', '/api/v1/leagues/lea%2Fa/schedule-setup', undefined],
       [
         'PUT',
         '/api/v1/leagues/lea%2Fa/schedule-setup',
-        { seasonIds: [], fieldIds: ['fld_one'] }
+        { divisionIds: [], fieldIds: ['fld_one'] }
       ],
-      ['PUT', '/api/v1/seasons/sea%2Fa/schedule-settings', SETTINGS],
+      ['PUT', '/api/v1/divisions/sea%2Fa/schedule-settings', SETTINGS],
       [
         'PUT',
-        '/api/v1/seasons/sea%2Fa/memberships/tem%2Fb',
+        '/api/v1/divisions/sea%2Fa/memberships/tem%2Fb',
         { exhibition: true }
       ],
-      ['GET', '/api/v1/seasons/sea%2Fa/teams', undefined]
+      ['GET', '/api/v1/divisions/sea%2Fa/teams', undefined]
     ])
   })
 
@@ -328,7 +332,7 @@ describe('api client scheduling setup', () => {
       publishedAt: null,
       published: [],
       teams: [],
-      seasons: []
+      divisions: []
     }
     const { api } = client([
       { ...SETUP, fields: [{ ...field, byVenue: true }, unsaid] },
@@ -350,7 +354,7 @@ describe('api client scheduling setup', () => {
       false
     )
     const choice = {
-      seasonIds: SETUP.seasonIds,
+      divisionIds: SETUP.divisionIds,
       fieldIds: SETUP.fieldIds,
       avoidHeadCoachConflicts: true
     }
@@ -378,14 +382,14 @@ describe('api client scheduling setup', () => {
     ]
     const ended = { ...SETTINGS, windows }
     const { api, calls } = client([
-      { ...SETUP, seasons: [{ ...SETUP.seasons[0], settings: ended }] },
-      { seasonId: 'sea_a', saved: true, settings: ended }
+      { ...SETUP, divisions: [{ ...SETUP.divisions[0], settings: ended }] },
+      { divisionId: 'sea_a', saved: true, settings: ended }
     ])
-    const [season] = (await api.scheduleSetup('lea/a')).seasons
-    expect(season.settings.windows).deep.equals(windows)
-    // A grid cell saves the season's settings with one number changed.
+    const [division] = (await api.scheduleSetup('lea/a')).divisions
+    expect(division.settings.windows).deep.equals(windows)
+    // A grid cell saves the division's settings with one number changed.
     const saved = await api.saveScheduleSettings('sea_a', {
-      ...season.settings,
+      ...division.settings,
       gameMinutes: 100
     })
     expect(calls[1][2]).deep.equals({ ...ended, gameMinutes: 100 })
@@ -409,14 +413,14 @@ describe('api client scheduling setup', () => {
       publishedAt: null,
       published: [],
       teams: [],
-      seasons: [],
+      divisions: [],
       fields: []
     }
     const listed: GameToReschedule = {
       previewId: 'spv/1',
       gameKey: 'g1',
       gameId: null,
-      seasonId: 'sea_a',
+      divisionId: 'sea_a',
       homeTeamId: 'tem_a',
       awayTeamId: 'tem_b',
       homeTeamName: 'Demo Hawks',
@@ -429,7 +433,7 @@ describe('api client scheduling setup', () => {
       reason: 'declined'
     }
     const added = {
-      seasonId: 'sea_a',
+      divisionId: 'sea_a',
       homeTeamId: 'tem_a',
       awayTeamId: 'tem_b',
       exhibition: false,
@@ -438,7 +442,7 @@ describe('api client scheduling setup', () => {
       startAt: '2027-04-17T14:00:00.000Z',
       endAt: '2027-04-17T15:30:00.000Z'
     }
-    const engine = input({ seasons: [], fields: [] })
+    const engine = input({ divisions: [], fields: [] })
     const { api, calls } = client([
       { id: 'spv/1', input: engine, solverLimitMs: 120000 },
       preview,
@@ -485,8 +489,8 @@ describe('api client scheduling setup', () => {
 
   it('builds with this platform’s engine', async () => {
     const engine = input({
-      seasons: [
-        season(
+      divisions: [
+        division(
           {
             regularGames: 2,
             exhibitionGames: 0,
@@ -517,7 +521,7 @@ describe('api client scheduling setup', () => {
       publishedAt: null,
       published: [],
       teams: [],
-      seasons: [],
+      divisions: [],
       fields: []
     }
     const { api, calls } = client([
@@ -534,7 +538,7 @@ describe('api client scheduling setup', () => {
   }).timeout(60_000)
 
   it('sends no result when the engine fails, discards the preparation, and throws its typed failure', async () => {
-    const engine = input({ seasons: [], fields: [] })
+    const engine = input({ divisions: [], fields: [] })
     const path = require.resolve('./scheduler/engine')
     const real = require.cache[path]
     for (const failure of ['noSolver', 'broken', 'blocked'] as const) {
@@ -576,7 +580,7 @@ describe('api client scheduling setup', () => {
   })
 
   it('reads a preparation without a time limit as two minutes', async () => {
-    const engine = input({ seasons: [], fields: [] })
+    const engine = input({ divisions: [], fields: [] })
     const path = require.resolve('./scheduler/engine')
     const real = require.cache[path]
     let limitMs: number | undefined
@@ -602,7 +606,7 @@ describe('api client scheduling setup', () => {
   })
 
   it('sends the same result again while offline or the server fails, and stops at a refusal of the result', async () => {
-    const engine = input({ seasons: [], fields: [] })
+    const engine = input({ divisions: [], fields: [] })
     const refusal = (code: string, status: number): Response =>
       new Response(JSON.stringify({ code, message: 'Refused.' }), { status })
     const preview = { id: 'spv/1' }
@@ -665,7 +669,7 @@ describe('api client scheduling setup', () => {
       id: 'spv/1',
       status: 'published',
       createdAt: '2026-10-22T12:00:00.000Z',
-      seasonIds: ['sea_a'],
+      divisionIds: ['sea_a'],
       publishedAt: '2026-10-23T12:00:00.000Z'
     }
     const { api, calls } = client([latest, null])
@@ -678,8 +682,8 @@ describe('api client scheduling setup', () => {
     ])
   })
 
-  it('reads each preview season’s first day, and a season without one', async () => {
-    const season = {
+  it('reads each preview division’s first day, and a division without one', async () => {
+    const division = {
       id: 'sea_a',
       name: 'Demo Regular',
       timezone: 'UTC',
@@ -703,16 +707,16 @@ describe('api client scheduling setup', () => {
       publishedAt: null,
       published: [],
       teams: [],
-      seasons: [season],
+      divisions: [division],
       fields: []
     }
-    const { startsOn: _dropped, ...undated } = season
-    const { api } = client([preview, { ...preview, seasons: [undated] }])
-    expect((await api.schedulePreview('spv/1')).seasons[0].startsOn).equals(
+    const { startsOn: _dropped, ...undated } = division
+    const { api } = client([preview, { ...preview, divisions: [undated] }])
+    expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
       '2027-03-01'
     )
     // An answer from a server that does not send it yet still reads.
-    expect((await api.schedulePreview('spv/1')).seasons[0].startsOn).equals(
+    expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
       undefined
     )
   })
@@ -740,7 +744,7 @@ async function withEngine(
 }
 
 describe('api client schedule builds', () => {
-  const engine = input({ seasons: [], fields: [] })
+  const engine = input({ divisions: [], fields: [] })
   const built: EngineBuild = {
     kind: 'options',
     options: [],
@@ -766,7 +770,7 @@ describe('api client schedule builds', () => {
     publishedAt: null,
     published: [],
     teams: [],
-    seasons: [],
+    divisions: [],
     fields: []
   }
   const limit: EngineLimit = {

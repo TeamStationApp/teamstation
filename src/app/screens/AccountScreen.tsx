@@ -95,7 +95,7 @@ export interface AccountScreenProps {
    * their addresses to read. Nothing of the signed-in person's own is shown.
    */
   target?: { userId: string; api: AccountApi }
-  /** An Affiliations row: a league, season or team, on its page. */
+  /** An Affiliations row: a league, division or team, on its page. */
   onOpenGroup?: (group: GroupRef) => void
   /** An Affiliations row: a player the person guards, on their page. */
   onOpenPlayer?: (userId: string, name: string) => void

@@ -76,7 +76,7 @@ describe('fixed turn league draft reservations', function () {
       .values({
         id: 'draft-test',
         league_id: f.leagueA,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         name: 'Spring',
         pick_order: 'round_robin'
       })
@@ -94,13 +94,13 @@ describe('fixed turn league draft reservations', function () {
           })
           .execute()
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: t })
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: t })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db
-        .insertInto('season_team_parents')
-        .values({ season_id: f.seasonA, team_id: t })
+        .insertInto('division_team_parents')
+        .values({ division_id: f.divisionA, team_id: t })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db

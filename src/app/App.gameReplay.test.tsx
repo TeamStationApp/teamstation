@@ -62,7 +62,7 @@ describe('the app’s game replay', function () {
       homeTeamId: REPLAY_TEAMS.home.id,
       awayTeamName: REPLAY_TEAMS.away.name,
       homeTeamName: REPLAY_TEAMS.home.name,
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-05-10T18:00:00Z',
       endAt: null,
       venue: null,
@@ -84,7 +84,7 @@ describe('the app’s game replay', function () {
     proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
     proto.hasNotifications = async () => false
     proto.teams = async () => []
-    proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+    proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
     proto.game = async () => game
     proto.gameStatistics = async () => nativeStatistics(game, stored)
     host = document.createElement('div')

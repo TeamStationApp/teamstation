@@ -23,7 +23,7 @@ import { unitsPerPoint } from '../../../rigs/people/pinnedHeadLogic'
 
 /**
  * On a phone, the header's glass grows over a `StickySectionLayout`'s whole
- * sticky stack with the scroll, on the `long-lists` world's season page and
+ * sticky stack with the scroll, on the `long-lists` world's division page and
  * umpire schedule, signed in as its person: 40pt drags from rest to the pin
  * and back move the pane's lower line 1:1 with the scroll. iOS reads every
  * step's pane from the hierarchy, and pinned, the pane reaches the umpire
@@ -178,17 +178,17 @@ export default defineHarness({
       const phone = await openPhone(ctx)
       await signInPerson(ctx, phone)
       const { m } = phone
-      await openPath(phone, `seasons/${world.ids.season}?tab=schedule`)
-      await m.assertVisible({ text: 'Season sections', timeout: 30000 })
+      await openPath(phone, `divisions/${world.ids.division}?tab=schedule`)
+      await m.assertVisible({ text: 'Division sections', timeout: 30000 })
       if (phone.android) {
-        await stickyOnAndroid(ctx, m, 'android-season')
+        await stickyOnAndroid(ctx, m, 'android-division')
         await openPath(phone, `umpires/${world.ids.league}`)
         await m.assertVisible({ id: 'umpire-sticky-stack', timeout: 30000 })
         await stickyOnAndroid(ctx, m, 'android-umpire')
         return
       }
       const screen = await screenOf(phone)
-      await stickyOnIos(ctx, m, screen, 'ios-season')
+      await stickyOnIos(ctx, m, screen, 'ios-division')
       await openPath(phone, `umpires/${world.ids.league}`)
       await m.assertVisible({ id: 'umpire-sticky-stack', timeout: 30000 })
       // It opens at the next game, pinned: the steps start from the top.

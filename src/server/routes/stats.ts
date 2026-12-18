@@ -1,8 +1,8 @@
 import { Router } from 'express'
 import { type Kysely, sql } from 'kysely'
 
+import { divisionStandings } from '../../common/divisionStandings'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
-import { seasonStandings } from '../../common/seasonStandings'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
 import { guardsPerson, openablePeople, visibleScopes } from '../access'
@@ -24,13 +24,13 @@ import {
   pitchingLines,
   pitchingRates
 } from '../stats'
+import { divisionParticipants, divisionResults } from '../stats/divisionTeams'
 import { playerSplits } from '../stats/playerSplits'
 import { playerFilterOf, statRows } from '../stats/rows'
-import { seasonParticipants, seasonResults } from '../stats/seasonTeams'
 import { readerOf } from '../users/readerNames'
 
 /**
- * A player's stats by season and for their career, a season's standings, and
+ * A player's stats by division and for their career, a division's standings, and
  * the plays behind any of it.
  *
  * Every figure can be opened: `/players/:userId/plays` returns the plays a
@@ -46,9 +46,9 @@ export function statsRoutes(
   /**
    * One player's figures, for whichever games the reader is asking about.
    *
-   * Filtered on the way in rather than on the way out: a season, a team or a
+   * Filtered on the way in rather than on the way out: a division, a team or a
    * year narrows the rows this is a sum of, and the same request comes back with
-   * the seasons, teams and years there are to choose from — which is what the
+   * the divisions, teams and years there are to choose from — which is what the
    * filter on the page offers. A career is the unfiltered answer.
    *
    * Every figure is a sum of `game_player_stats`, so a total here and a line in
@@ -63,7 +63,7 @@ export function statsRoutes(
       const userId = userIdParam(req.params.userId)
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
-      const { seasonId, teamId, year } = playerFilterOf(req.query)
+      const { divisionId, teamId, year } = playerFilterOf(req.query)
 
       // Every row that is this person, not every row under this id: one child
       // on five teams is five ids, and four of them are closed into the fifth.
@@ -94,7 +94,8 @@ export function statsRoutes(
           : all.filter(
               row =>
                 (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-                (row.seasonId != null && scopes.seasonIds.has(row.seasonId))
+                (row.divisionId != null &&
+                  scopes.divisionIds.has(row.divisionId))
             )
       if (visible.length === 0 && all.length > 0 && !ownFigures) {
         throw notFound()
@@ -102,7 +103,7 @@ export function statsRoutes(
 
       const chosen = visible.filter(
         row =>
-          (seasonId == null || row.seasonId === seasonId) &&
+          (divisionId == null || row.divisionId === divisionId) &&
           (teamId == null || row.teamId === teamId) &&
           (year == null || yearOf(row.startAt) === year)
       )
@@ -110,21 +111,21 @@ export function statsRoutes(
       const [batting] = battingLines(chosen)
       const [pitching] = pitchingLines(chosen)
       // The rows the totals are the sum of: a team each for a career, a game
-      // each once the page is narrowed to a season, a team or a year.
+      // each once the page is narrowed to a division, a team or a year.
       const splits = await playerSplits(
         db,
         chosen,
-        seasonId == null && teamId == null && year == null ? 'team' : 'game'
+        divisionId == null && teamId == null && year == null ? 'team' : 'game'
       )
 
-      const seasons = new Map<string, { name: string; year: number | null }>()
+      const divisions = new Map<string, { name: string; year: number | null }>()
       const teams = new Map<string, string>()
       const years = new Set<number>()
       for (const row of visible) {
-        if (row.seasonId != null) {
-          seasons.set(row.seasonId, {
-            name: row.seasonName ?? 'Season',
-            year: row.seasonYear
+        if (row.divisionId != null) {
+          divisions.set(row.divisionId, {
+            name: row.divisionName ?? 'Division',
+            year: row.divisionYear
           })
         }
         if (row.teamId != null) teams.set(row.teamId, row.teamName ?? 'Team')
@@ -136,7 +137,7 @@ export function statsRoutes(
         // The open row, so a page opened on a closed id says who it really is.
         userId: person.userId,
         filter: {
-          seasonId: seasonId ?? null,
+          divisionId: divisionId ?? null,
           teamId: teamId ?? null,
           year: year ?? null
         },
@@ -151,15 +152,15 @@ export function statsRoutes(
                 ip: inningsPitched(pitching.outs),
                 rates: pitchingRates(pitching)
               },
-        // Newest season first, then teams by name: a list whose order is
+        // Newest division first, then teams by name: a list whose order is
         // whatever Postgres returned reshuffles itself between two readings of
         // the same page.
         options: {
-          seasons: [...seasons]
-            .map(([id, season]) => ({
-              seasonId: id,
-              name: season.name,
-              year: season.year
+          divisions: [...divisions]
+            .map(([id, division]) => ({
+              divisionId: id,
+              name: division.name,
+              year: division.year
             }))
             .sort((a, b) => {
               const byYear = (b.year ?? 0) - (a.year ?? 0)
@@ -180,35 +181,35 @@ export function statsRoutes(
   )
 
   router.get(
-    '/seasons/:seasonId/standings',
+    '/divisions/:divisionId/standings',
     requireActor,
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
-      const seasonId = pathParam(req.params.seasonId)
+      const divisionId = pathParam(req.params.divisionId)
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
       const teams = await db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select(['team_id'])
-        .where('season_id', '=', seasonId)
+        .where('division_id', '=', divisionId)
         .where('active', '=', true)
         .execute()
-      const season = await db
-        .selectFrom('seasons')
+      const division = await db
+        .selectFrom('divisions')
         .select('id')
-        .where('id', '=', seasonId)
+        .where('id', '=', divisionId)
         .executeTakeFirst()
-      if (season == null) throw notFound()
+      if (division == null) throw notFound()
 
-      // A season's table is visible to anyone in it, or to anyone the season
+      // A division's table is visible to anyone in it, or to anyone the division
       // or its league has opened itself up to, and to anybody else signed in
       // once a team plays in it: every team's page is open to them in the
-      // non-member view, and shows where the team stands. A season with no
+      // non-member view, and shows where the team stands. A division with no
       // team in it has no team page to show it on.
       if (
         teams.length === 0 &&
-        !scopes.seasonIds.has(seasonId) &&
+        !scopes.divisionIds.has(divisionId) &&
         !scopes.isAdmin
       )
         throw notFound()
@@ -216,17 +217,17 @@ export function statsRoutes(
       const asked = req.query.includeExhibitions
       if (asked !== undefined && asked !== 'true' && asked !== 'false')
         throw badRequest('includeExhibitions must be true or false')
-      const { teams: participants } = await seasonParticipants(db, seasonId)
+      const { teams: participants } = await divisionParticipants(db, divisionId)
       res.json(
-        seasonStandings(
+        divisionStandings(
           participants.filter(
             team =>
               asked !== 'false' ||
               team.activeMember ||
               team.parentMember ||
-              team.playsInSeason
+              team.playsInDivision
           ),
-          await seasonResults(db, seasonId),
+          await divisionResults(db, divisionId),
           asked !== 'false'
         ).map(({ logoPath, ...row }) => ({
           ...row,
@@ -237,21 +238,22 @@ export function statsRoutes(
   )
 
   router.get(
-    '/seasons/:seasonId/stats',
+    '/divisions/:divisionId/stats',
     requireActor,
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
-      const seasonId = pathParam(req.params.seasonId)
+      const divisionId = pathParam(req.params.divisionId)
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-      if (!scopes.isAdmin && !scopes.seasonIds.has(seasonId)) throw notFound()
-      const season = await db
-        .selectFrom('seasons')
+      if (!scopes.isAdmin && !scopes.divisionIds.has(divisionId))
+        throw notFound()
+      const division = await db
+        .selectFrom('divisions')
         .select('id')
-        .where('id', '=', seasonId)
+        .where('id', '=', divisionId)
         .executeTakeFirst()
-      if (season == null) throw notFound()
-      const rows = await statRows(db, { seasonId, visibleGames: scopes })
+      if (division == null) throw notFound()
+      const rows = await statRows(db, { divisionId, visibleGames: scopes })
       const opens = await openablePeople(
         db,
         scopes,
@@ -272,7 +274,7 @@ export function statsRoutes(
         { reader: readerOf(actor) }
       )
       res.json({
-        seasonId,
+        divisionId,
         batting: battingLines(rows).map(line => ({
           ...line,
           userId: publicUserId(line.userId),
@@ -325,7 +327,7 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          'games.season_id as seasonId',
+          'games.division_id as divisionId',
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
           'event_players.role as role'
@@ -336,9 +338,9 @@ export function statsRoutes(
           query.where('events.gameId', 'not in', withdrawn)
         )
 
-      const seasonId = req.query.seasonId
-      if (typeof seasonId === 'string' && seasonId !== '') {
-        query = query.where('games.season_id', '=', seasonId)
+      const divisionId = req.query.divisionId
+      if (typeof divisionId === 'string' && divisionId !== '') {
+        query = query.where('games.division_id', '=', divisionId)
       }
       const eventType = req.query.eventType
       if (typeof eventType === 'string' && eventType !== '') {
@@ -368,7 +370,7 @@ export function statsRoutes(
           scopes.isAdmin ||
           ownPlays ||
           (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-          (row.seasonId != null && scopes.seasonIds.has(row.seasonId))
+          (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
       )
 
       res.json(
@@ -381,7 +383,7 @@ export function statsRoutes(
           eventType: row.eventType,
           rbi: row.rbi,
           role: row.role,
-          seasonId: row.seasonId,
+          divisionId: row.divisionId,
           startTime:
             row.startTime == null ? null : new Date(row.startTime).toISOString()
         }))

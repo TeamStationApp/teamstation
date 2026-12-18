@@ -33,9 +33,9 @@ export async function seedAgeRoom(
     kind: 'full',
     league_id: league
   })
-  await insert(sql, 'season_teams', {
+  await insert(sql, 'division_teams', {
     team_id: secondTeamId,
-    season_id: regular,
+    division_id: regular,
     active: true
   })
   await insert(sql, 'draft_teams', {
@@ -45,7 +45,8 @@ export async function seedAgeRoom(
     allow_proxy: true
   })
   const year = Number(
-    (await sql('select year from seasons where id=$1', [regular])).rows[0].year
+    (await sql('select year from divisions where id=$1', [regular])).rows[0]
+      .year
   )
   const source = await assessmentDay(ctx, world, 'Age draft readings')
   // Synthetic registration days straddle the August 15 cutoff. The shared

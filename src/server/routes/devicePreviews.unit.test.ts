@@ -18,7 +18,7 @@ describe('device preview HTTP boundary', () => {
     mock.restoreAll()
   })
   it('returns preparation separately from completion and maps only malformed results to bad requests', async () => {
-    const prepared = { id: 'preview', input: { seasons: [] } }
+    const prepared = { id: 'preview', input: { divisions: [] } }
     const prepare = mock.method(
       previews,
       'preparePreview',

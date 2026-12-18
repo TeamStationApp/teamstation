@@ -161,8 +161,8 @@ export function JoinScreen(props: JoinScreenProps): React.ReactElement {
   const offer = sprintf(
     info.scope.kind === 'team'
       ? lstrings.join_scope_team
-      : info.scope.kind === 'season'
-        ? lstrings.join_scope_season
+      : info.scope.kind === 'division'
+        ? lstrings.join_scope_division
         : lstrings.join_scope_league,
     info.scope.name
   )

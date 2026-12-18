@@ -422,7 +422,7 @@ describe('replay narration audio', function () {
     it('answers each member the sentence as MP3, and 304 for one they hold', async function () {
       const path = `/games/${REPLAY_SEED.games.final}/narrations/0-0`
       let etag = ''
-      for (const key of ['team', 'season', 'league'] as const) {
+      for (const key of ['team', 'division', 'league'] as const) {
         const res = await get(base, path, seeded.accounts[key])
         expect(res.status, key).equals(200)
         expect(res.headers.get('content-type')).match(/^audio\/mpeg/)

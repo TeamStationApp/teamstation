@@ -101,7 +101,7 @@ async function reviewRows(
   const picks = active.filter(p => teamNames.has(p.team_id))
   if (mode === 'publish' && active.length !== picks.length)
     throw conflict(
-      'A picked team has left this league or season. Review its picks before publishing.'
+      'A picked team has left this league or division. Review its picks before publishing.'
     )
   await lockPlayerEdits(trx)
   await lockTeams(

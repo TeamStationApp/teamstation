@@ -83,15 +83,15 @@ export default phoneTabSpec({
       await expanded()
       await scroll(true)
       await compact()
-      // The fixture owns teams only, so Create Season is the last card on Home.
+      // The fixture owns teams only, so Create Division is the last card on Home.
       await within(18000, async () => {
         const rows = flatten(await handset.hierarchy())
         const card = boxOf(
           rows.find(
             node =>
-              (node.text === 'Create Season' ||
-                node.accessibilityText === 'Create Season' ||
-                node.id === 'Create Season') &&
+              (node.text === 'Create Division' ||
+                node.accessibilityText === 'Create Division' ||
+                node.id === 'Create Division') &&
               (boxOf(node)?.height ?? 0) > full.height
           )
         )

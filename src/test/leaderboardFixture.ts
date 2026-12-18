@@ -54,7 +54,7 @@ export async function seedLeaderboard(f: GroupFixture): Promise<void> {
     id: `gam_board_${i}`,
     home_team_id: f.teamB,
     away_team_id: f.standaloneTeam,
-    season_id: f.seasonA,
+    division_id: f.divisionA,
     start_at: new Date('2027-03-01T12:00:00Z'),
     status: i < 6 ? ('final' as const) : ('scheduled' as const)
   }))

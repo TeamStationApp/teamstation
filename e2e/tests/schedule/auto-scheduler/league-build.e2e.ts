@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
   boxTexts,
@@ -14,6 +15,7 @@ import {
   chooseDate,
   DESKTOP,
   disabled,
+  DIVISION_A_SETTINGS,
   element,
   FIELD_ONE_HOURS,
   firstRejectLabel,
@@ -28,7 +30,6 @@ import {
   pageText,
   pickTime,
   scrollTo,
-  SEASON_A_SETTINGS,
   shown,
   signedIn,
   sqlOf,
@@ -45,7 +46,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 /**
- * The league admin builds the season's schedule around its existing games
+ * The league admin builds the division's schedule around its existing games
  * and reads the preview: its options, counts, weeks, filters and pinned
  * rows, on a phone and at 1280 wide. Publishing puts every game on the
  * schedule at once and tells each team. A withdrawal and a rainout are
@@ -145,7 +146,7 @@ async function scrollUnderPinnedRows(
   await web.m.evalBrowserScript({
     script: `
       const found = [...document.querySelectorAll('div, span')].find(
-        node => node.childElementCount === 0 && node.textContent === ${JSON.stringify(text)})
+        node => node.childElementCount === 0 && node.textContent === ${scriptLiteral(text)})
       const rows = document.querySelector('[data-testid="previewPinnedRows"]')
       if (found === undefined || rows === null) return 'none'
       found.scrollIntoView({ block: 'start' })
@@ -160,11 +161,11 @@ async function scrollUnderPinnedRows(
   await new Promise(resolve => setTimeout(resolve, 700))
 }
 
-/** A notice count of one kind for one season or league, from the stack's database. */
+/** A notice count of one kind for one division or league, from the stack's database. */
 async function notices(
   ctx: HarnessContext,
   type: string,
-  key: 'seasonId' | 'leagueId',
+  key: 'divisionId' | 'leagueId',
   id: string
 ): Promise<number> {
   const { rows } = await sqlOf(ctx)(
@@ -178,13 +179,13 @@ async function notices(
 export default defineHarness({
   id: 'schedule/auto-scheduler/league-build',
   title:
-    'A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler',
+    'A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler',
   kind: 'e2e',
   covers: [
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/SchedulePreviewScreen.tsx',
     'src/app/screens/schedulePreviewCalendar.ts',
-    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/DivisionScreen.tsx',
     'src/app/screens/NotificationsScreen.tsx',
     'src/common/schedulePreviews.ts',
     'src/common/scheduler/**',
@@ -219,7 +220,7 @@ export default defineHarness({
         admin,
         ids.setupLeague,
         'Work around them',
-        'These seasons already have 2 upcoming games'
+        'These divisions already have 2 upcoming games'
       )
       const stored = await storedPreview(sql, previewId)
       const [best] = stored.options
@@ -267,7 +268,7 @@ export default defineHarness({
         {
           readBack: async () => {
             expect(await disabled(page, 'Recalculate')).equals(true)
-            for (const all of ['All seasons', 'All teams', 'All fields'])
+            for (const all of ['All divisions', 'All teams', 'All fields'])
               await shown(page, all)
             await shown(page, 'EXH')
             expect(weekTitles.length).greaterThan(0)
@@ -395,7 +396,7 @@ export default defineHarness({
         'desktop-week-fits',
         {
           readBack: async () => {
-            await shown(desktop.page, 'All seasons')
+            await shown(desktop.page, 'All divisions')
             const fits = (await desktop.page.evaluate(`(() => {
               const week = document.querySelector('[data-testid="preview-week"]')
               const row = document.querySelector('[data-testid="preview-week-row"]')
@@ -464,13 +465,13 @@ export default defineHarness({
                   game.away_team_id === ids.setupTeamVisitors
               )
             ).equals(true)
-            // Publication is silent until the administrator sends the season.
+            // Publication is silent until the administrator sends the division.
             expect(
               await notices(
                 ctx,
                 'schedulePublished',
-                'seasonId',
-                ids.setupSeason
+                'divisionId',
+                ids.setupDivision
               )
             ).equals(0)
           }
@@ -483,14 +484,18 @@ export default defineHarness({
         `/groups/league/${ids.setupLeague}/scheduler/previews/${previewId}`
       )
       await shown(admin.page, 'Published schedule')
-      await visit(ctx, admin, `/groups/season/${ids.setupSeason}?tab=schedule`)
+      await visit(
+        ctx,
+        admin,
+        `/groups/division/${ids.setupDivision}?tab=schedule`
+      )
       await tapText(
         admin.m,
         'Upcoming',
         '[role="tab"], [role="button"], [role="radio"]'
       )
       await ctx.checkpoint(
-        'season-schedule',
+        'division-schedule',
         {
           readBack: async () => {
             await shown(admin.page, named.team('Visitors'))
@@ -500,17 +505,17 @@ export default defineHarness({
       )
       await scrollTo(admin.m, { text: 'Upcoming' }, 'start')
       await admin.m.takeScreenshot(
-        ctx.artifact('season-schedule-published.png')
+        ctx.artifact('division-schedule-published.png')
       )
       const sent = await pageApiOk(
         admin.m,
         'POST',
         '/leagues/' + ids.setupLeague + '/schedule-sends',
-        { seasonIds: [ids.setupSeason] }
+        { divisionIds: [ids.setupDivision] }
       )
       expect(sent.teams).equals(9)
       expect(
-        await notices(ctx, 'schedulePublished', 'seasonId', ids.setupSeason)
+        await notices(ctx, 'schedulePublished', 'divisionId', ids.setupDivision)
       ).equals(9)
       const outside = await signedIn(ctx, 'outsideAdmin')
       await visit(ctx, outside, '/notifications')
@@ -581,7 +586,7 @@ export default defineHarness({
         `/games/${rained.game_id}/scheduling`
       )) as { game: Record<string, unknown>; version: string }
       await pageApiOk(m, 'POST', '/game-requests', {
-        sender: { kind: 'season', id: ids.setupSeason },
+        sender: { kind: 'division', id: ids.setupDivision },
         gameId: rained.game_id,
         expected: scheduling.version,
         game: { ...scheduling.game, status: 'cancelled' },
@@ -605,8 +610,8 @@ export default defineHarness({
         (
           await sql(
             `select id, start_at, home_team_id, away_team_id from games
-             where season_id = $1 and status = 'scheduled'`,
-            [ids.setupSeason]
+             where division_id = $1 and status = 'scheduled'`,
+            [ids.setupDivision]
           )
         ).rows
       const before = await scheduled()
@@ -735,9 +740,9 @@ export default defineHarness({
       await pageApiOk(
         m,
         'PUT',
-        `/seasons/${ids.setupSeason}/schedule-settings`,
+        `/divisions/${ids.setupDivision}/schedule-settings`,
         {
-          ...SEASON_A_SETTINGS,
+          ...DIVISION_A_SETTINGS,
           regularGames: 40
         }
       )
@@ -846,7 +851,7 @@ export default defineHarness({
         placeId: harbor.placeId,
         leagueId: ids.setupLeague
       })
-      await logged('GET', `/seasons/${ids.setupSeason}/schedule-settings`)
+      await logged('GET', `/divisions/${ids.setupDivision}/schedule-settings`)
       await pageApiOk(
         m,
         'PUT',
@@ -857,9 +862,9 @@ export default defineHarness({
       await pageApiOk(
         m,
         'PUT',
-        `/seasons/${ids.setupSeason}/schedule-settings`,
+        `/divisions/${ids.setupDivision}/schedule-settings`,
         {
-          ...SEASON_A_SETTINGS,
+          ...DIVISION_A_SETTINGS,
           regularGames: 6
         }
       )

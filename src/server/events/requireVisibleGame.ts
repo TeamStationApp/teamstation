@@ -19,7 +19,7 @@ export async function requireVisibleGame(
 ): Promise<void> {
   const game = await db
     .selectFrom('games')
-    .select(['home_team_id', 'away_team_id', 'season_id'])
+    .select(['home_team_id', 'away_team_id', 'division_id'])
     .where('id', '=', gameId)
     .executeTakeFirst()
   if (game == null) throw notFound()
@@ -28,7 +28,7 @@ export async function requireVisibleGame(
     !canSeeGame(scopes, {
       homeTeamId: game.home_team_id,
       awayTeamId: game.away_team_id,
-      seasonId: game.season_id
+      divisionId: game.division_id
     })
   ) {
     throw notFound()

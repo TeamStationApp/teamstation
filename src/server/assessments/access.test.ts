@@ -16,9 +16,9 @@ import {
 const actor = { userId: 'assessor', isAdmin: false, scopes: [] }
 const none = (): {
   leagueIds: Set<string>
-  seasonIds: Set<string>
+  divisionIds: Set<string>
   teamIds: Set<string>
-} => ({ leagueIds: new Set(), seasonIds: new Set(), teamIds: new Set() })
+} => ({ leagueIds: new Set(), divisionIds: new Set(), teamIds: new Set() })
 
 describe('league association for one user', () => {
   afterEach(() => {
@@ -41,7 +41,7 @@ describe('league association for one user', () => {
         expect(one.sql).includes('"users"."login_enabled"')
         for (const table of [
           'league_members',
-          'season_members',
+          'division_members',
           'scope_roles',
           'memberships',
           'league_pool_identities',

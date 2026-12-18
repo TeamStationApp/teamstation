@@ -2344,7 +2344,7 @@ describe('chat devices in the app', function () {
     [1200, true, false],
     [1200, false, true]
   ] as const) {
-    it(`entity chat workspace returns to its Search origin at width ${width}${retained ? ' with another retained workspace' : ''}${nested ? ' through a nested season workspace' : ''}`, async function () {
+    it(`entity chat workspace returns to its Search origin at width ${width}${retained ? ' with another retained workspace' : ''}${nested ? ' through a nested division workspace' : ''}`, async function () {
       const wide = await windowSize(width)
       const group = {
         kind: 'league',
@@ -2363,9 +2363,9 @@ describe('chat devices in the app', function () {
       const second = summary({
         id: 'cnv_second',
         title: 'Other Members',
-        kind: 'seasonStaff',
-        scope: { type: 'season', id: 'season_demo' },
-        scopeName: 'Demo Season'
+        kind: 'divisionStaff',
+        scope: { type: 'division', id: 'division_demo' },
+        scopeName: 'Demo Division'
       })
       const dm = summary({
         id: 'cnv_dm',
@@ -2392,27 +2392,30 @@ describe('chat devices in the app', function () {
                 canWithdraw: false,
                 canResend: false,
                 viewed: false,
-                seasonId: 'season_demo'
+                divisionId: 'division_demo'
               }
             ],
             hasPending: true,
             nextCursor: null
           }
         if (path === '/leagues') return [group]
-        if (path === '/leagues/league_demo' || path === '/seasons/season_demo')
+        if (
+          path === '/leagues/league_demo' ||
+          path === '/divisions/division_demo'
+        )
           return {
             group:
-              path === '/seasons/season_demo'
+              path === '/divisions/division_demo'
                 ? {
                     ...group,
-                    kind: 'season',
-                    id: 'season_demo',
-                    name: 'Demo Season'
+                    kind: 'division',
+                    id: 'division_demo',
+                    name: 'Demo Division'
                   }
                 : group,
             parents: [],
             children: [],
-            participatingSeasons: [],
+            participatingDivisions: [],
             competingTeams: [],
             games: [],
             staff: [],
@@ -2510,7 +2513,7 @@ describe('chat devices in the app', function () {
           await press('Account, Blair B')
           await until('menu', () => button('Notifications') != null)
           await press('Notifications')
-          await until('season notice', () => button('Demo schedule') != null)
+          await until('division notice', () => button('Demo schedule') != null)
           await press('Demo schedule')
           await click('[role="tab"][aria-label="Chats"]')
           await click('[data-testid="entity-chat-cnv_second"]')
@@ -2525,8 +2528,8 @@ describe('chat devices in the app', function () {
           await until('nested DM', () => locationPath() === '/chat/cnv_dm')
           await settle()
           await press('Back')
-          const seasonSource = '/groups/season/season_demo?tab=chats'
-          await until('nearest origin', () => locationPath() === seasonSource)
+          const divisionSource = '/groups/division/division_demo?tab=chats'
+          await until('nearest origin', () => locationPath() === divisionSource)
           expect(
             document.querySelector('[data-testid="entity-chat-cnv_second"]')
           ).not.equals(null)
@@ -2540,7 +2543,7 @@ describe('chat devices in the app', function () {
           await press('Back')
           await until(
             'nearest origin again',
-            () => locationPath() === seasonSource
+            () => locationPath() === divisionSource
           )
           expect(
             document.querySelector('[role="tab"][aria-label="Search"]')!
@@ -2631,7 +2634,7 @@ describe('chat devices in the app', function () {
           () => currentRoute().name === 'conversation'
         )
         if (width >= 960) {
-          await press('Demo Season')
+          await press('Demo Division')
           await until(
             'second conversation',
             () => window.location.pathname === '/chat/cnv_second'
