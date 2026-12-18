@@ -8,6 +8,8 @@ import {
   View
 } from 'react-native'
 import Animated, {
+  ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -115,6 +117,15 @@ export function GlassTabs<Id extends string = string>(
   const placed = React.useRef(false)
   const lastX = React.useRef(0)
 
+  // The tab the pill last left, whose label follows the pill out of it.
+  const [trail, setTrail] = React.useState<{
+    selected: Id
+    leaving: Id | undefined
+  }>({ selected, leaving: undefined })
+  if (trail.selected !== selected) {
+    setTrail({ selected, leaving: trail.selected })
+  }
+
   const tabKey = tabs.map(tab => tab.id).join('\n')
   const frame = frames[selected]
   React.useEffect(() => {
@@ -148,9 +159,23 @@ export function GlassTabs<Id extends string = string>(
       // Out under the old tab, across unseen, in under the new.
       const half = { ...CAPSULE_TIMING, duration: FADE_MS / 2 }
       const jump = { ...CAPSULE_TIMING, duration: 0 }
-      shown.value = withSequence(withTiming(0, half), withTiming(1, half))
-      left.value = withDelay(FADE_MS / 2, withTiming(nextLeft, jump))
-      right.value = withDelay(FADE_MS / 2, withTiming(nextRight, jump))
+      // Never reduced themselves: a reduced delay is skipped, and the pill
+      // would jump across before it faded out.
+      shown.value = withSequence(
+        ReduceMotion.Never,
+        withTiming(0, half),
+        withTiming(1, half)
+      )
+      left.value = withDelay(
+        FADE_MS / 2,
+        withTiming(nextLeft, jump),
+        ReduceMotion.Never
+      )
+      right.value = withDelay(
+        FADE_MS / 2,
+        withTiming(nextRight, jump),
+        ReduceMotion.Never
+      )
       lift.value = 1
     } else {
       const forward = frame.x > lastX.current
@@ -159,6 +184,7 @@ export function GlassTabs<Id extends string = string>(
       left.value = withTiming(nextLeft, forward ? trail : lead)
       right.value = withTiming(nextRight, forward ? lead : trail)
       lift.value = withSequence(
+        ReduceMotion.Never,
         withTiming(LIFT_SCALE, { ...CAPSULE_TIMING, duration: LIFT_UP_MS }),
         withTiming(1, { ...CAPSULE_TIMING, duration: LIFT_DOWN_MS })
       )
@@ -313,7 +339,24 @@ export function GlassTabs<Id extends string = string>(
                     )}
                   </View>
                 ))}
-                <GlassTabFaces tab={tab} selected={isSelected} small={small} />
+                <GlassTabFaces
+                  tab={tab}
+                  selected={isSelected}
+                  follows={isSelected || tab.id === trail.leaving}
+                  small={small}
+                  label={
+                    frames[tab.id] == null
+                      ? undefined
+                      : {
+                          from: frames[tab.id].x + geometry.side,
+                          to:
+                            frames[tab.id].x +
+                            frames[tab.id].width -
+                            geometry.side
+                        }
+                  }
+                  pill={{ left, right, shown }}
+                />
               </View>
             </Pressable>
           )
@@ -325,34 +368,67 @@ export function GlassTabs<Id extends string = string>(
 
 /**
  * The label that shows, as both of its faces stacked: the idle face and the
- * active one, whose opacities follow one value on the UI thread, so a tab
- * that is chosen or left cross-fades rather than swapping in one commit. The
- * new label fades in over the pill's approach (`FACE_IN_MS`), the old one out
- * as the pill leaves it (`FACE_OUT_MS`). The active face is the label's text;
+ * active one, whose opacities follow the pill on the UI thread, so a tab that
+ * is chosen or left cross-fades rather than swapping in one commit. The
+ * selected label and the one the pill is leaving show their active face as
+ * far as the pill covers them, times the pill's own opacity: the new label
+ * turns active as the pill's leading edge crosses it, however far the pill
+ * travels, and the old one idle as the trailing edge leaves it; under Reduce
+ * Motion both fade with the pill. Until the pill or the label is laid out,
+ * the selected label is simply active. The active face is the label's text;
  * on the web the idle face draws its text from an attribute, as the sizers
  * do, so a tab's text is still its label once.
  */
 function GlassTabFaces(props: {
   tab: PillTab
   selected: boolean
+  /** The selected tab, or the one the pill is leaving. */
+  follows: boolean
   small: boolean
+  /** Where the label's box spans in the row, once laid out. */
+  label: { from: number; to: number } | undefined
+  pill: {
+    left: SharedValue<number>
+    right: SharedValue<number>
+    shown: SharedValue<number>
+  }
 }): React.ReactElement {
-  const { tab, selected, small } = props
+  const { tab, selected, follows, small, label } = props
+  const { left, right, shown } = props.pill
   const styles = getStyles(useTheme())
-  const active = useSharedValue(selected ? 1 : 0)
-  const first = React.useRef(true)
-  React.useEffect(() => {
-    if (first.current) {
-      first.current = false
-      return
-    }
-    active.value = withTiming(selected ? 1 : 0, {
-      ...CAPSULE_TIMING,
-      duration: selected ? FACE_IN_MS : FACE_OUT_MS
-    })
-  }, [selected])
-  const activeStyle = useAnimatedStyle(() => ({ opacity: active.value }))
-  const idleStyle = useAnimatedStyle(() => ({ opacity: 1 - active.value }))
+  const from = label?.from
+  const to = label?.to
+  const deps = [selected, follows, from, to]
+  const activeStyle = useAnimatedStyle(
+    () => ({
+      opacity: faceActive(
+        selected,
+        follows,
+        from,
+        to,
+        left.value,
+        right.value,
+        shown.value
+      )
+    }),
+    deps
+  )
+  const idleStyle = useAnimatedStyle(
+    () => ({
+      opacity:
+        1 -
+        faceActive(
+          selected,
+          follows,
+          from,
+          to,
+          left.value,
+          right.value,
+          shown.value
+        )
+    }),
+    deps
+  )
   return (
     <View style={styles.shown}>
       <Animated.View
@@ -446,9 +522,36 @@ const LIFT_DOWN_MS = 210
 const LEAD_MS = CAPSULE_TIMING.duration
 const TRAIL_MS = 350
 
-/** A label's active face fading in as the pill arrives, and out as it goes. */
-const FACE_IN_MS = 160
-const FACE_OUT_MS = 120
+/**
+ * How far a label shows its active face: none unless it is selected or the
+ * pill is leaving it; otherwise the share of its box the pill covers, times
+ * the pill's opacity. A pill or label not yet laid out leaves the selected
+ * label active.
+ */
+export function faceActive(
+  selected: boolean,
+  follows: boolean,
+  from: number | undefined,
+  to: number | undefined,
+  left: number,
+  right: number,
+  shown: number
+): number {
+  'worklet'
+  if (!follows) return 0
+  if (from == null || to == null || right <= left) return selected ? 1 : 0
+  const width = to - from
+  const covered =
+    width <= 0
+      ? left <= from && right >= to
+        ? 1
+        : 0
+      : Math.min(
+          1,
+          Math.max(0, (Math.min(right, to) - Math.max(left, from)) / width)
+        )
+  return covered * shown
+}
 
 /** Under Reduce Motion: the pill's fade out and back in, in all. */
 const FADE_MS = 150

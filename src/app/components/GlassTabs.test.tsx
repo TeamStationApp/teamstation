@@ -604,9 +604,9 @@ describe('the glass tab strip', function () {
     }
   })
 
-  it('cross-fades the old label to its idle face and the new one to its active face, from the tap', async function () {
+  it('cross-fades the old label to idle as the pill leaves it and the new one to active as the pill covers it', async function () {
     await render(<Harness />)
-    await layOut()
+    const xs = await layOut()
     expect(opacity(face('Past', 'active'))).equals(1)
     expect(opacity(face('Past', 'idle'))).equals(0)
     expect(opacity(face('All', 'active'))).equals(0)
@@ -614,13 +614,27 @@ describe('the glass tab strip', function () {
     await act(async () => {
       tab('All').click()
     })
-    // Mid-way, both labels are between their faces: neither swapped.
-    await settle(60)
-    const arriving = opacity(face('All', 'active'))
-    const leaving = opacity(face('Past', 'active'))
-    expect(arriving).greaterThan(0).and.lessThan(1)
-    expect(leaving).greaterThan(0).and.lessThan(1)
-    expect(opacity(face('All', 'idle'))).closeTo(1 - arriving, 0.01)
+    // The new label's box, two tabs on: its active face never runs ahead of
+    // the pill's leading edge, and the tab passed over stays idle.
+    const from = xs[2] + side
+    const to = xs[2] + WIDTHS[2] - side
+    const arriving: number[] = []
+    const leaving: number[] = []
+    for (let i = 0; i < 25; i++) {
+      await settle(16)
+      const pillRight =
+        parseFloat(pill().style.left) + parseFloat(pill().style.width)
+      const shown = opacity(face('All', 'active'))
+      const covered = Math.min(1, Math.max(0, (pillRight - from) / (to - from)))
+      expect(shown).at.most(covered + 0.01)
+      expect(opacity(face('All', 'idle'))).closeTo(1 - shown, 0.01)
+      expect(opacity(face('Upcoming', 'active'))).equals(0)
+      arriving.push(shown)
+      leaving.push(opacity(face('Past', 'active')))
+    }
+    // Neither label swapped in one frame: each passed between its faces.
+    expect(arriving.some(value => value > 0 && value < 1)).equals(true)
+    expect(leaving.some(value => value > 0 && value < 1)).equals(true)
     await settle(300)
     expect(opacity(face('All', 'active'))).equals(1)
     expect(opacity(face('All', 'idle'))).equals(0)
@@ -663,20 +677,43 @@ describe('the glass tab strip', function () {
     await act(async () => {
       tab('All').click()
     })
-    const frames: Array<{ left: string; opacity: number; transform: string }> =
-      []
+    const frames: Array<{
+      left: string
+      opacity: number
+      transform: string
+      leaving: number
+      arriving: number
+    }> = []
     for (let i = 0; i < 12; i++) {
       await settle(16)
       frames.push({
         left: pill().style.left,
         opacity: opacity(pill()),
-        transform: pill().style.transform
+        transform: pill().style.transform,
+        leaving: opacity(face('Past', 'active')),
+        arriving: opacity(face('All', 'active'))
       })
     }
     const [from] = under(xs[0], WIDTHS[0])
     const [to] = under(xs[2], WIDTHS[2])
-    // Only ever under one tab or the other, never between them.
+    // Only ever under one tab or the other, never between them, and never
+    // under the new tab before it has faded out under the old one.
     for (const frame of frames) expect([from, to]).includes(frame.left)
+    const moved = frames.findIndex(frame => frame.left === to)
+    expect(moved).greaterThan(0)
+    expect(Math.min(...frames.slice(0, moved).map(f => f.opacity))).lessThan(
+      0.5
+    )
+    // The labels cross-fade with the pill: the old one out as it fades under
+    // it, the new one in as it fades in under that.
+    for (const frame of frames.slice(0, moved)) {
+      expect(frame.leaving).closeTo(frame.opacity, 0.01)
+      expect(frame.arriving).equals(0)
+    }
+    for (const frame of frames.slice(moved)) {
+      expect(frame.arriving).closeTo(frame.opacity, 0.01)
+      expect(frame.leaving).equals(0)
+    }
     // Faded out under the old tab and in under the new.
     expect(Math.min(...frames.map(frame => frame.opacity))).lessThan(0.5)
     await settle(300)
