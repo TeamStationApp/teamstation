@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { installedNativeUrl } from '../test/installedNativeUrl'
 import {
   appStoreProduct,
+  asIngestHost,
   asNodeSettings,
   asNodeSettingsUpdate,
   asScoreboardOverlay,
@@ -51,7 +52,8 @@ describe('node settings', function () {
       },
       distribution: { betaBuildsUrl: '', appStoreUrl: '', iosAppStoreUrl: '' },
       jev: { configured: false },
-      sponsors: defaultSponsorSettings
+      sponsors: defaultSponsorSettings,
+      live: { ingestHost: '' }
     })
   })
 
@@ -258,6 +260,87 @@ describe('node settings', function () {
         })
       ).to.throw(/iOS App Store link.*https:\/\/apps.apple.com/)
     }
+  })
+
+  it('U2 takes a plain host name or empty as the ingest host, and refuses a scheme, port, path or space', function () {
+    for (const [given, stored] of [
+      ['ingest-1.example.test', 'ingest-1.example.test'],
+      [' Ingest-1.Example.TEST ', 'ingest-1.example.test'],
+      ['localhost', 'localhost'],
+      ['203.0.113.7', '203.0.113.7'],
+      ['', ''],
+      ['   ', ''],
+      [null, ''],
+      [undefined, '']
+    ] as const)
+      expect(asIngestHost(given)).equals(stored)
+    for (const given of [
+      'rtmp://ingest-1.example.test',
+      'ingest-1.example.test:1936',
+      'ingest-1.example.test/live',
+      'ingest 1.example.test',
+      '-ingest.example.test',
+      'ingest..example.test',
+      'ingest.example.test.',
+      `${'a'.repeat(64)}.example.test`,
+      `${'a.'.repeat(127)}a`,
+      42
+    ])
+      expect(() => asIngestHost(given)).throws(
+        TypeError,
+        'live.ingestHost must be a host name'
+      )
+    // A save carries it when given, and leaves it out when not.
+    expect(
+      asNodeSettingsUpdate({
+        ...defaultNodeSettings,
+        live: { ingestHost: 'App1.Example.Test' }
+      }).live
+    ).deep.equals({ ingestHost: 'app1.example.test' })
+    const { live: _live, ...older } = defaultNodeSettings
+    expect(asNodeSettingsUpdate(older)).not.have.property('live')
+    // A server from before the setting serves its own host.
+    expect(asNodeSettings(older).live).deep.equals({ ingestHost: '' })
+    expect(refused({ ...defaultNodeSettings, live: 'x' })).equals(
+      'live must be an object'
+    )
+    // A save's `live` is exactly `{ ingestHost }`, so a slip cannot clear it.
+    const refusedSave = (settings: unknown): string => {
+      try {
+        asNodeSettingsUpdate(settings)
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('accepted')
+    }
+    expect(refusedSave({ ...defaultNodeSettings, live: {} })).equals(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
+    expect(
+      refusedSave({ ...defaultNodeSettings, live: { ingestHost: 7 } })
+    ).equals(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
+    expect(
+      refusedSave({
+        ...defaultNodeSettings,
+        live: { host: 'ingest.example.test' }
+      })
+    ).equals('live.host is not a setting')
+    expect(
+      asNodeSettingsUpdate({ ...defaultNodeSettings, live: { ingestHost: '' } })
+        .live
+    ).deep.equals({ ingestHost: '' })
+    // A read from a later server ignores fields it adds beside the host.
+    expect(
+      asNodeSettings({
+        ...defaultNodeSettings,
+        live: { ingestHost: 'Ingest.Example.Test', port: 1936 }
+      }).live
+    ).deep.equals({ ingestHost: 'ingest.example.test' })
+    expect(
+      asNodeSettings({ ...defaultNodeSettings, live: { port: 1936 } }).live
+    ).deep.equals({ ingestHost: '' })
   })
 
   it('says whether a Jev key is set, and nothing from a server before Jev', function () {

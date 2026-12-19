@@ -7,6 +7,7 @@ import {
   type BoardPlacement,
   defaultDistributionSettings,
   defaultJevSettings,
+  defaultLiveIngestSettings,
   defaultNodeSettings,
   defaultSponsorSettings,
   type DistributionSettings,
@@ -163,6 +164,7 @@ export function shownSettings(settings: NodeSettings): NodeSettings {
     distribution: { ...defaultDistributionSettings, ...settings.distribution },
     jev: settings.jev ?? defaultJevSettings,
     sponsors: shownSponsors(settings.sponsors ?? defaultSponsorSettings),
+    live: settings.live ?? defaultLiveIngestSettings,
     highlights: {
       ...h,
       lagSec: nearest(SECONDS, h.lagSec),
@@ -297,8 +299,10 @@ export function NodeSettingsCard({
       // The sample is the upload's: a save sends none, so a card read before
       // somebody else's upload keeps it, but for Reset's default clip.
       const { sampleKey: _shown, ...overlay } = settings.sponsors
+      // The ingest host is not on the card: a save sends none and keeps it.
+      const { live: _ingest, ...shown } = settings
       const stored = await client.setNodeSettings({
-        ...settings,
+        ...shown,
         sponsors: sampleReset ? { ...overlay, sampleKey: null } : overlay
       })
       setSettings(shownSettings(stored))
