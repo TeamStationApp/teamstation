@@ -10358,6 +10358,176 @@
       "file": "e2e/tests/app-shell/settings/cards.e2e.ts"
     },
     {
+      "id": "app-shell/settings/game-rules#ipride-league",
+      "title": "An administrator sets Game Rules on a league, a division and a season, with a custom switch and its reset, and a coach reads them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/components/settings/GameRuleHeight.tsx",
+        "src/app/components/settings/GameRuleTravel.tsx",
+        "src/app/components/settings/gameRuleMotion.ts",
+        "src/app/screens/DivisionPairsCard.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/gameRulesWrites.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules#season-pairs",
+      "title": "An administrator sets Game Rules on a league, a division and a season, with a custom switch and its reset, and a coach reads them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/components/settings/GameRuleHeight.tsx",
+        "src/app/components/settings/GameRuleTravel.tsx",
+        "src/app/components/settings/gameRuleMotion.ts",
+        "src/app/screens/DivisionPairsCard.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/gameRulesWrites.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules-narrow#narrow-screens",
+      "title": "Game Rules and Season Settings fit a phone: controls beside or under their names, titles whole, rule meta inside its row",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/components/settings/GameRuleHeight.tsx",
+        "src/app/components/settings/GameRuleTravel.tsx",
+        "src/app/components/settings/gameRuleMotion.ts",
+        "src/app/screens/DivisionPairsCard.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/gameRulesWrites.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules-narrow",
+      "file": "e2e/tests/app-shell/settings/game-rules-narrow.e2e.ts"
+    },
+    {
       "id": "app-shell/sidebar/wide-sidebar#breakpoint",
       "title": "The wide sidebar replaces the tab bar at 1216 wide, opens every row, and leaves room for Tess",
       "kind": "e2e",

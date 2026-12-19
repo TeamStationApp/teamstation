@@ -121,4 +121,54 @@ describe('the umpire schedule’s leave guard', function () {
       await done()
     }
   })
+
+  it('lets a move go at once while the check says it holds nothing, and holds it while it does', async function () {
+    const { guard, done } = await mounted()
+    try {
+      const moves: string[] = []
+      let saving = false
+      let asked = 0
+      let decide: ((accepted: boolean) => void) | undefined
+      guard.register(
+        async () => {
+          asked++
+          return await new Promise<boolean>(resolve => (decide = resolve))
+        },
+        () => saving
+      )
+      expect(guard.holds()).equals(false)
+      expect(guard.guard(() => moves.push('idle'))).equals(false)
+      expect(asked).equals(0)
+      saving = true
+      expect(guard.holds()).equals(true)
+      expect(guard.guard(() => moves.push('saving'))).equals(true)
+      expect(guard.pending()).equals(true)
+      saving = false
+      // Still deciding: a second move is refused, not let through.
+      expect(guard.guard(() => moves.push('again'))).equals(true)
+      decide!(true)
+      await act(async () => undefined)
+      expect(moves).deep.equals(['saving'])
+      expect(asked).equals(1)
+      // The browser's Back while a move waits is refused, and a move while
+      // the browser's Back waits.
+      saving = true
+      expect(guard.guard(() => moves.push('chevron'))).equals(true)
+      expect(await guard.check()).equals(false)
+      decide!(true)
+      await act(async () => undefined)
+      let back: boolean | undefined
+      guard.check().then(
+        accepted => (back = accepted),
+        () => undefined
+      )
+      expect(guard.guard(() => moves.push('tab'))).equals(true)
+      decide!(true)
+      await act(async () => undefined)
+      expect(back).equals(true)
+      expect(moves).deep.equals(['saving', 'chevron'])
+    } finally {
+      await done()
+    }
+  })
 })
