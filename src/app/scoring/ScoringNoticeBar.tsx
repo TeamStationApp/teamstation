@@ -270,8 +270,10 @@ export function ScoringNoticeBar({
       {ruleDone ? (
         <View
           pointerEvents="box-none"
+          // The text area only, as a notice's text: the strip's foot is the
+          // safe-area inset, where Android's navigation buttons take a tap.
           style={{
-            flex: 1,
+            height: NOTICE_TEXT_AREA,
             flexDirection: 'row',
             alignItems: 'center',
             gap: RULE_DONE_GAP,

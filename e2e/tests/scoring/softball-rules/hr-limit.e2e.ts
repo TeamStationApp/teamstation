@@ -209,6 +209,17 @@ async function homeRunLimit(
 
 /** Reopens the game and clears what opening shows over the field. */
 async function reopen(f: SoftballField, game: GameKey): Promise<void> {
+  if (!f.web) {
+    // A link to the game on screen keeps its screen, and the card's
+    // dismissal with it: the app is stopped and launched again, as a
+    // browser loads the page again.
+    const { ctx } = f.sw
+    const appId = ctx.app(
+      ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
+    )
+    await f.app.m.stopApp({ appId })
+    await f.app.m.launchApp({ appId })
+  }
   await f.openGame(game)
   await f.shown('All rules', 45000)
   await f.tap('Dismiss')

@@ -194,6 +194,16 @@ async function single(sw: SoftballWorld, f: SoftballField): Promise<void> {
     if (await f.showing('Finish at-bat')) await f.tap('Finish at-bat')
     expect((await board(sw, 'cVsC')).first, 'a runner on first').equals(true)
   }, 45000)
+  // The single stays open to runner drags for its correction window: a drag
+  // made then is part of the hit (no reason sheet), so the window is let
+  // close, or closed by its Done, first.
+  const correction = /^Drag any other runners/
+  try {
+    await f.gone(correction, 20000)
+  } catch {
+    await f.tap('Done')
+    await f.gone(correction)
+  }
 }
 
 /** Step 3: the In Play deck, the More menu and the runner reasons. */
@@ -292,7 +302,14 @@ async function shortFielder(
   await tapFielder(f, 'P')
   await f.shown('Defensive roster')
   await ctx.checkpoint('defence-sheet', {
-    expect: [{ text: '^Fielders$' }, { text: '.*SF.*' }]
+    expect: [
+      { text: '^Fielders$' },
+      // iOS reads each row as its button's label ("Assign P #10 Soto"), not
+      // the position chip in it: there the tenth fielder's row stands for SF.
+      ctx.surface === 'ios-app'
+        ? { text: `^Assign P #10 ${HOSTS_SF}$` }
+        : { text: '.*SF.*' }
+    ]
   })
   await f.frame(frameName(ctx, 'defence-sheet-after.png'))
   await f.tap('Create Player')

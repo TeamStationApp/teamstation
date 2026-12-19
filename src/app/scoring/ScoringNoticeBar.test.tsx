@@ -298,4 +298,21 @@ describe('the scoring notice bar', function () {
     ).equals(null)
     expect(getComputedStyle(bar()!).pointerEvents).equals('none')
   })
+
+  it('keeps a rule notice and its Done pill in the text area, clear of a 48-point bottom inset', async () => {
+    await draw(
+      { kind: 'rule', id: '8', text: 'Over the home-run limit — batter out.' },
+      48
+    )
+    const row = host.querySelector<HTMLElement>(
+      '[data-testid="scoringRuleNoticeText"]'
+    )!.parentElement!
+    // The row is the 40-point text area at the strip's top; the inset under
+    // it is where Android's navigation buttons take a tap.
+    expect(getComputedStyle(row).height).equals('40px')
+    expect(getComputedStyle(row).flexGrow).not.equals('1')
+    expect(
+      row.querySelector('[data-testid="scoring-rule-notice-done"]')
+    ).not.equals(null)
+  })
 })

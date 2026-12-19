@@ -485,7 +485,15 @@ export async function openSoftballField(
     openGame: async next => {
       result.game = next
       await app.open(`games/${sw.ids[next]}/score`)
-      await shown('Open scoring menu', 90000)
+      // A game with a pending choice opens on its sheet, a Modal: Android's
+      // hierarchy then lists only the sheet, not the menu under it.
+      await eventually(async () => {
+        expect(
+          (await showing('Open scoring menu')) ||
+            (await showing('Rule choices')),
+          'on screen: Open scoring menu or Rule choices'
+        ).equals(true)
+      }, 90000)
     },
     tap:
       web == null
