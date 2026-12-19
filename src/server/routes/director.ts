@@ -22,6 +22,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { streamHost } from '../nodeSettings'
 import type { LiveSettings } from '../serverConfig'
 
 /**
@@ -36,7 +37,10 @@ import type { LiveSettings } from '../serverConfig'
 export interface DirectorRouteOptions {
   live: LiveSettings
   sessionSecret: string
-  /** What this deployment is called: the host a stream URL names. */
+  /**
+   * What this deployment is called: the host a stream URL names when the
+   * node has no ingest host set (`live.ingestHost`).
+   */
   host: string
   space?: SpaceSettings
   /** What a camera claimed by a Director is called in the list. */
@@ -237,7 +241,11 @@ export function directorRoutes(
       setAudit(res.locals, { entityType: 'liveStream', entityId: row.id })
       res.json({
         gameId: game.id,
-        url: streamUrlFor(options.live, options.host, key),
+        url: streamUrlFor(
+          options.live,
+          await streamHost(db, options.host),
+          key
+        ),
         opensAt: row.opensAt.toISOString(),
         closesAt: row.closesAt?.toISOString() ?? null
       })

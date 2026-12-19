@@ -9,6 +9,7 @@ import {
   asFraction,
   asHeight,
   asHoldSeconds,
+  asIngestHost,
   asPlacement,
   asRadarSettings,
   asReplaySettings,
@@ -19,6 +20,7 @@ import {
   defaultScoreboardSettings,
   defaultSponsorSettings,
   type DistributionSettings,
+  type LiveIngestSettings,
   LOGO_PLACEMENTS,
   type LogoPlacement,
   type NodeSettings,
@@ -56,15 +58,64 @@ let distributionCache: { at: number; value: DistributionSettings } | undefined
 
 let sponsorCache: { at: number; value: SponsorSettings } | undefined
 
+let liveCache: { at: number; value: LiveIngestSettings } | undefined
+
 /**
- * Forgets the cached scoreboard, replay, about-screen links and sponsor
- * settings. Called after a write.
+ * Forgets the cached scoreboard, replay, about-screen links, sponsor and
+ * ingest host settings. Called after a write.
  */
 export function forgetScoreboardSettings(): void {
   cache = undefined
   replayCache = undefined
   distributionCache = undefined
   sponsorCache = undefined
+  liveCache = undefined
+}
+
+/** The `system_settings` key the RTMP ingest host is stored under. */
+export const INGEST_HOST_SETTING = 'live.ingestHost'
+
+/**
+ * The host stream URLs name, as a node administrator set it: empty for the
+ * deployment's own host, and for a missing or malformed row. Cached for 30 s
+ * like the other node settings, so a change reaches every worker within that
+ * and needs no restart.
+ */
+export async function liveIngestSettings(
+  db: Kysely<Database>,
+  now: number = Date.now(),
+  /** Read the row even when the cache is current, and cache what it says. */
+  fresh = false
+): Promise<LiveIngestSettings> {
+  if (!fresh && liveCache != null && now - liveCache.at < CACHE_MS)
+    return liveCache.value
+  const row = await db
+    .selectFrom('system_settings')
+    .select('value')
+    .where('key', '=', INGEST_HOST_SETTING)
+    .executeTakeFirst()
+  let ingestHost = ''
+  if (row != null)
+    try {
+      ingestHost = asIngestHost(row.value)
+    } catch {
+      /* A malformed stored host falls back to the deployment's own. */
+    }
+  const value = { ingestHost }
+  liveCache = { at: now, value }
+  return value
+}
+
+/**
+ * The host a stream URL names: the node's ingest host when one is set, else
+ * `fallback`, the deployment's own host.
+ */
+export async function streamHost(
+  db: Kysely<Database>,
+  fallback: string
+): Promise<string> {
+  const { ingestHost } = await liveIngestSettings(db)
+  return ingestHost === '' ? fallback : ingestHost
 }
 
 /** The `system_settings` key the node's uploaded sample video's object is under. */
@@ -446,7 +497,8 @@ export async function nodeSettings(
     replay: await replaySettings(db, Date.now(), true),
     distribution: await distributionSettings(db, Date.now(), true),
     jev: { configured: (await jevKey(db)) != null },
-    sponsors: await sponsorSettings(db, Date.now(), true)
+    sponsors: await sponsorSettings(db, Date.now(), true),
+    live: await liveIngestSettings(db, Date.now(), true)
   }
 }
 
@@ -514,7 +566,8 @@ export async function clearJevKey(
 
 /**
  * A node administrator sets every node setting at once; a save without
- * `replay` leaves the stored pitch delay as it is. Answers the uploaded
+ * `replay` leaves the stored pitch delay as it is, and one without `live`
+ * the stored ingest host. Answers the uploaded
  * sample video a save that put the default clip back replaced (null for
  * none), for the caller to delete once saved.
  */
@@ -528,10 +581,20 @@ export async function setNodeSettings(
     actor,
     'Only a node administrator can change the node settings'
   )
-  const { scoreboard, highlights, radar, replay, distribution, sponsors } =
-    settings
+  const {
+    scoreboard,
+    highlights,
+    radar,
+    replay,
+    distribution,
+    sponsors,
+    live
+  } = settings
   const rows: Array<[string, unknown]> = [
     ...(sponsors == null ? [] : sponsorRows(sponsors)),
+    ...(live == null
+      ? []
+      : [[INGEST_HOST_SETTING, live.ingestHost] as [string, unknown]]),
     ...(replay == null
       ? []
       : [['replay.pitchSec', replay.pitchSec] as [string, unknown]]),

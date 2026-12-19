@@ -89,6 +89,49 @@ export interface NodeSettings {
   distribution: DistributionSettings
   jev: JevSettings
   sponsors: SponsorSettings
+  live: LiveIngestSettings
+}
+
+/**
+ * Where encoders publish. The host a stream URL names, which a node
+ * administrator can change with no restart: the API can sit behind a load
+ * balancer that does not carry RTMP while the ingest stays on the server.
+ */
+export interface LiveIngestSettings {
+  /**
+   * A plain host name, no scheme, port or path. Empty means the deployment's
+   * own host, the one its other URLs name.
+   */
+  ingestHost: string
+}
+
+export const defaultLiveIngestSettings: LiveIngestSettings = { ingestHost: '' }
+
+/** At most 253 characters of dot-separated labels, each 1–63 letters, digits or inner hyphens. */
+const HOST_NAME =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+
+/**
+ * An ingest host as a save gives it: trimmed and lowercased, or empty for the
+ * deployment's own host. Anything with a scheme, port, path or space is
+ * refused, since the URL's other parts are the server's.
+ */
+export function asIngestHost(raw: unknown, name = 'live.ingestHost'): string {
+  if (raw == null) return ''
+  if (typeof raw !== 'string')
+    throw new TypeError(`${name} must be a host name`)
+  const host = raw.trim().toLowerCase()
+  if (host === '') return ''
+  if (!HOST_NAME.test(host))
+    throw new TypeError(
+      `${name} must be a host name such as app-wusa1.teamstation.app, with no scheme, port or path`
+    )
+  return host
+}
+
+export function asLiveIngestSettings(raw: unknown): LiveIngestSettings {
+  const value = record(raw, 'live')
+  return { ingestHost: asIngestHost(value.ingestHost) }
 }
 
 /**
@@ -232,7 +275,8 @@ export const defaultNodeSettings: NodeSettings = {
   replay: defaultReplaySettings,
   distribution: defaultDistributionSettings,
   jev: defaultJevSettings,
-  sponsors: defaultSponsorSettings
+  sponsors: defaultSponsorSettings,
+  live: defaultLiveIngestSettings
 }
 
 /**
@@ -333,6 +377,7 @@ export function asNodeSettings(raw: unknown): NodeSettings {
     replay,
     distribution,
     sponsors: _save,
+    live,
     ...rest
   } = asNodeSettingsUpdate(raw)
   const { jev, sponsors } = raw as Record<string, unknown>
@@ -349,7 +394,9 @@ export function asNodeSettings(raw: unknown): NodeSettings {
     jev: jev == null ? defaultJevSettings : asJevSettings(jev),
     // A server from before sponsors serves the defaults.
     sponsors:
-      sponsors == null ? defaultSponsorSettings : asSponsorSettings(sponsors)
+      sponsors == null ? defaultSponsorSettings : asSponsorSettings(sponsors),
+    // A server from before the ingest host serves its own host.
+    live: live ?? defaultLiveIngestSettings
   }
 }
 
@@ -365,14 +412,15 @@ export function asJevSettings(raw: unknown): JevSettings {
  * section sends no `replay`, and its save keeps the stored pitch delay. An
  * app from before the about-screen links sends no `distribution`, and its
  * save keeps the stored URLs. An app from before sponsors sends no
- * `sponsors`, and its save keeps the stored placements and sample. `jev` is
- * read only: a save that carries it changes nothing, as the key has its own
- * routes.
+ * `sponsors`, and its save keeps the stored placements and sample. A save
+ * with no `live` keeps the stored ingest host. `jev` is read only: a save
+ * that carries it changes nothing, as the key has its own routes.
  */
 export type NodeSettingsUpdate = Omit<
   NodeSettings,
-  'replay' | 'distribution' | 'jev' | 'sponsors'
+  'replay' | 'distribution' | 'jev' | 'sponsors' | 'live'
 > & {
+  live?: LiveIngestSettings
   replay?: ReplaySettings
   distribution?: Omit<DistributionSettings, 'iosAppStoreUrl'> & {
     iosAppStoreUrl?: string
@@ -387,9 +435,13 @@ export type NodeSettingsUpdate = Omit<
  */
 export type SponsorSettingsUpdate = SponsorOverlay & { sampleKey?: null }
 
-/** What the app sends to save the node settings. */
-export type NodeSettingsSave = Omit<NodeSettings, 'sponsors'> & {
+/**
+ * What the app sends to save the node settings. The node settings card sends
+ * no `live`, so a card read before the ingest host changed keeps it.
+ */
+export type NodeSettingsSave = Omit<NodeSettings, 'sponsors' | 'live'> & {
   sponsors?: SponsorOverlay & { sampleKey?: string | null }
+  live?: LiveIngestSettings
 }
 
 /**
@@ -419,6 +471,7 @@ export function asNodeSettingsUpdate(raw: unknown): NodeSettingsUpdate {
     ...(value.sponsors == null
       ? {}
       : { sponsors: asSponsorSettingsUpdate(value.sponsors) }),
+    ...(value.live == null ? {} : { live: asLiveIngestSettings(value.live) }),
     scoreboard: {
       overlayStartDate: asDate(
         scoreboard.overlayStartDate,
