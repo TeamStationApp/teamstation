@@ -102,4 +102,56 @@ describe('playback probe: report', function () {
       /\| scrub 1 \| not measured \| — \| Home not measured: screenshots took 6\.8 s \|/
     )
   })
+
+  describe('teardown', function () {
+    const base = {
+      target: 'web-safari-ios',
+      content: 'tp+',
+      command: 'npm run e2e',
+      startedAt: 'a',
+      finishedAt: 'b',
+      steps: [
+        { step: 'Watch', pass: true, startMs: 1200, reasons: [], notes: [] }
+      ]
+    }
+    const section = (text: string): string | undefined =>
+      text.split('## Teardown\n\n')[1]
+
+    it('writes no section for a recorded row', function () {
+      assert.doesNotMatch(markdownOf(base), /Teardown/)
+    })
+
+    it('counts one camera, two and none, with none live', function () {
+      assert.equal(
+        section(markdownOf({ ...base, teardown: { ended: 1, problems: [] } })),
+        'ended 1 camera; none live\n'
+      )
+      assert.equal(
+        section(markdownOf({ ...base, teardown: { ended: 2, problems: [] } })),
+        'ended 2 cameras; none live\n'
+      )
+      assert.equal(
+        section(markdownOf({ ...base, teardown: { ended: 0, problems: [] } })),
+        'ended 0 cameras; none live\n'
+      )
+    })
+
+    it('lists each problem under the count, a pipe escaped', function () {
+      const text = markdownOf({
+        ...base,
+        teardown: {
+          ended: 1,
+          problems: [
+            'camera b: answered 404',
+            'still live after 30 s: camera a (Home | 1, idle)'
+          ]
+        }
+      })
+      assert.match(text, /\| Watch \| pass \| 1200 ms \| {2}\|\n\n## Teardown/)
+      assert.equal(
+        section(text),
+        'ended 1 camera\n- camera b: answered 404\n- still live after 30 s: camera a (Home \\| 1, idle)\n'
+      )
+    })
+  })
 })
