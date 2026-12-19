@@ -17,6 +17,8 @@ export const UNSET_SETTINGS: Record<string, string> = {
     'An absent link turns off the Safari app banner',
   'highlights.':
     'Each falls back to its default, the same as a production node',
+  'live.':
+    'An absent ingest host names the deployment’s own host in stream URLs, the same as a production node with none set',
   'radar.': 'Each falls back to its default, the same as a production node',
   'replay.': 'Each falls back to its default, the same as a production node',
   'scoreboard.':
