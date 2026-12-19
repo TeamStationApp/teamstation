@@ -53,6 +53,21 @@ export interface GlassViewProps extends ViewProps {
    */
   fallbackFill?: boolean
   /**
+   * Draw no material and no fill, for now: another pane is drawing this
+   * one's glass. The shell's header goes bare while a pinned pill band
+   * carries the glass from the top of the screen down past its pills, so the
+   * two read as one. Toggling it never remounts the children: only the
+   * material's own view comes and goes.
+   */
+  bare?: boolean
+  /**
+   * For glass whose `bare` is handed back and forth with a pinned band
+   * (the shell's header): given at all, the material stays once drawn and
+   * `bare` hides it by its opacity; true when this change of `bare` is a
+   * handback, which fades over `HANDBACK_MS`, false when it swaps at once.
+   */
+  bareFade?: boolean
+  /**
    * A colour for the glass, as `#RRGGBB` or `#RRGGBBAA`: iOS 26 tints the
    * material itself, so it stays glass. For a control that carries the app's
    * colour, such as the selected tab's pill. iOS only.

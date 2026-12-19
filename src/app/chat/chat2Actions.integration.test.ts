@@ -125,7 +125,15 @@ function nativeGlass(
     },
     '../theme/ThemeContext': { useTheme: () => tsBallpark },
     '../theme/tsDark': { tsDark },
-    './glassBackdrop': { backdropOf }
+    './glassBackdrop': { backdropOf },
+    // A band's handback layer: the material, while it shows. The surfaces
+    // here pass no `bareFade`, so none draws through it.
+    './glassHandback': {
+      HandbackLayer: (props: {
+        shown: boolean
+        children: React.ReactNode
+      }): React.ReactNode => (props.shown ? props.children : null)
+    }
   }
   const map = Buffer.from(JSON.stringify(transformed.sourceMap)).toString(
     'base64'

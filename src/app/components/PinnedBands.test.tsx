@@ -2,10 +2,17 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, type LayoutChangeEvent, Text } from 'react-native'
+import {
+  AccessibilityInfo,
+  Dimensions,
+  type LayoutChangeEvent,
+  Text
+} from 'react-native'
 
+import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PinnedContent } from './PinnedBands'
+import { PillBand, PinnedContent } from './PinnedBands'
+import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
 
@@ -147,5 +154,178 @@ describe('pinned content in pill pages', function () {
       arriving!(layout(8))
     })
     expect(seen.at(-1)).equals(8)
+  })
+})
+
+describe('pinned content in pill pages: the pill band’s glass', function () {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+  const subscribe = AccessibilityInfo.addEventListener
+  let root: Root | undefined
+  let host: HTMLDivElement
+  const key = {}
+  const panes: unknown[] = []
+  /** What the band told the head of its scene, as it mounted or changed. */
+  const tops: boolean[] = []
+  const part: PinnedHead['pillBand'] = {
+    style: {},
+    glassKey: key,
+    glassRef: (node: unknown) => {
+      panes.push(node)
+    },
+    floorStyle: { top: 12 },
+    setTop: (top: boolean) => {
+      tops.push(top)
+    }
+  }
+
+  async function render(page = 'videos', index = 0): Promise<void> {
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <TabPages page={page} index={index}>
+            <PillBand key={page} part={part} testID={`band-${page}`}>
+              <Text>{page}</Text>
+            </PillBand>
+          </TabPages>
+        </ThemeProvider>
+      )
+    })
+  }
+  const band = (page = 'videos'): HTMLElement =>
+    host.querySelector<HTMLElement>(`[data-testid="band-${page}"]`)!
+  const pane = (page = 'videos'): HTMLElement =>
+    band(page).querySelector<HTMLElement>('[data-testid="pill-band-glass"]')!
+  /** The band's opaque page, and the sliver of it above the band. */
+  const backdrop = (page = 'videos'): HTMLElement =>
+    band(page).querySelector<HTMLElement>('[data-testid="pill-band-backdrop"]')!
+  const sliver = (page = 'videos'): HTMLElement =>
+    band(page).querySelector<HTMLElement>('[data-testid="pill-band-edge"]')!
+  const shown = (node: HTMLElement): string => getComputedStyle(node).opacity
+  const eased = (node: HTMLElement): string | undefined => transitionOf(node)
+
+  afterEach(async () => {
+    markPinned(key, false)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+    panes.length = 0
+    tops.length = 0
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+  })
+
+  it('always draws the pane, with the backdrop and an opaque band until the glass is handed over', async function () {
+    await render()
+    expect(pane()).not.equals(null)
+    expect(pane().children.length).equals(0)
+    // A window's width past the band either way, for the scene to clip.
+    const { width } = Dimensions.get('window')
+    expect(getComputedStyle(pane()).left).equals(`${-width}px`)
+    expect(getComputedStyle(pane()).right).equals(`${-width}px`)
+    expect(getComputedStyle(pane()).position).equals('absolute')
+    // The band is clear; its page is a layer under the pane, opaque.
+    expect(getComputedStyle(band()).backgroundColor).equals('rgba(0, 0, 0, 0)')
+    expect(getComputedStyle(backdrop()).backgroundColor).not.equals(
+      'rgba(0, 0, 0, 0)'
+    )
+    expect(getComputedStyle(backdrop()).position).equals('absolute')
+    expect(shown(backdrop())).equals('1')
+    expect(shown(sliver())).equals('1')
+    expect(shown(pane())).equals('0')
+    expect(panes.at(-1)).equals(pane())
+    // It tells the head its scene is the top (outside a stack, it is).
+    expect(tops).deep.equals([true])
+  })
+
+  it('keeps its page below the pane where the head places it, whoever carries the glass', async function () {
+    await render()
+    const floor = band().querySelector<HTMLElement>(
+      '[data-testid="pill-band-floor"]'
+    )!
+    expect(getComputedStyle(floor).top).equals('12px')
+    expect(getComputedStyle(floor).bottom).equals('0px')
+    expect(getComputedStyle(floor).backgroundColor).equals(
+      getComputedStyle(backdrop()).backgroundColor
+    )
+    await act(async () => {
+      markPinned(key, true)
+    })
+    expect(shown(floor)).equals('1')
+  })
+
+  it('holds the glass and the line, over a clear band, while its key is reported', async function () {
+    await render()
+    await act(async () => {
+      markPinned(key, true)
+    })
+    expect(pane().children.length).equals(2)
+    const line = pane().children[1] as HTMLElement
+    expect(getComputedStyle(line).height).equals('1px')
+    expect(getComputedStyle(line).bottom).equals('0px')
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
+    expect(shown(sliver())).equals('0')
+    // The scroll's swap: at once.
+    expect(eased(pane())).equals('0ms')
+    await act(async () => {
+      markPinned(key, false)
+    })
+    // Kept, hidden: a fade back in starts from glass already drawn.
+    expect(pane().children.length).equals(2)
+    expect(shown(pane())).equals('0')
+    expect(shown(backdrop())).equals('1')
+  })
+
+  it('cross-fades the pane’s glass with the band’s page over 200ms in a handback', async function () {
+    await render()
+    await act(async () => {
+      markPinned(key, true)
+    })
+    // Its scene pushed under: the glass fades out as the page fades in.
+    await act(async () => {
+      markPinned(key, false, true)
+    })
+    for (const node of [pane(), backdrop(), sliver()])
+      expect(eased(node)).equals('200ms')
+    expect(shown(pane())).equals('0')
+    expect(shown(backdrop())).equals('1')
+    // Back: the reverse.
+    await act(async () => {
+      markPinned(key, true, true)
+    })
+    expect(eased(pane())).equals('200ms')
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
+  })
+
+  it('gives a page sliding out no pane ref and no glass', async function () {
+    await render('videos', 0)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      markPinned(key, true)
+    })
+    expect(pane('videos').children.length).equals(2)
+    await render('team', 2)
+    // Both pages are drawn while one slides out: only the arriving one has
+    // the head's pane and shows the glass.
+    expect(band('videos')).not.equals(null)
+    expect(shown(pane('videos'))).equals('0')
+    expect(shown(backdrop('videos'))).equals('1')
+    expect(pane('team').children.length).equals(2)
+    expect(shown(pane('team'))).equals('1')
+    expect(panes.at(-1)).equals(pane('team'))
   })
 })

@@ -123,6 +123,75 @@ export function spacerFor(
   return Math.max(0, target + viewportHeight - contentBottom)
 }
 
+/**
+ * How far a pill band has carried the header's glass down over it.
+ *
+ * `reach` is how far below the header the band's top edge is drawn now: 0
+ * once it is pinned. Over the last band-height of its travel the glass grows
+ * down from the header's lower edge, `progress` going from 0 to 1, and meets
+ * the band's lower edge as the band pins (over less, if the band starts
+ * nearer than that); scrolling back shrinks it the same way. It follows the
+ * page exactly, so a slow scroll is a slow grow and a held one holds it, as
+ * the card's name does going into the header.
+ *
+ * Further out than three travels the pane is never shown (`glassCarried`
+ * takes the glass from two, and one more keeps a pane the JavaScript
+ * thread has not yet heard is let go of over the header), so `reach` stops
+ * there: the pane holds still, and the scroll down to it moves nothing that
+ * would be laid out again. The numbers are written in each worklet rather
+ * than taken from module constants, which a worklet captures as it is
+ * made, wherever its declaration is hoisted to.
+ */
+export function glassGrowth(
+  state: HeadState,
+  pinAt: number,
+  bandHeight: number
+): { reach: number; progress: number } {
+  'worklet'
+  const far = Math.max(0, pinAt - Math.min(state.y, state.collapse))
+  // A band that starts nearer the header than its own height grows over the
+  // travel it has, so the glass is the header's alone at rest.
+  const travel = Math.min(bandHeight, pinAt)
+  const progress = travel <= 0 ? 0 : Math.min(1, Math.max(0, 1 - far / travel))
+  return { reach: Math.min(far, 3 * Math.max(0, travel)), progress }
+}
+
+/**
+ * Whether the band carries the header's glass: from a travel (two from the
+ * pin) before its pane starts to grow, where the pane, the header's height, lies
+ * exactly over the header and the two swap unseen. The phone hears it on the
+ * JavaScript thread some frames after the scroll; starting this far out, the
+ * swap has landed before the pane has grown at all, up to a band-height of
+ * scroll in those frames.
+ */
+export function glassCarried(
+  state: HeadState,
+  pinAt: number,
+  bandHeight: number
+): boolean {
+  'worklet'
+  const far = Math.max(0, pinAt - Math.min(state.y, state.collapse))
+  const travel = Math.min(bandHeight, pinAt)
+  return travel > 0 && far < 2 * travel
+}
+
+/**
+ * Where the band's own opaque page starts below its top while its pane
+ * carries the glass: at the pane's lower edge, so the part of the band the
+ * pane has not reached yet still hides what lies under it (rows a held band
+ * is drawn over).
+ */
+export function glassFloor(
+  growth: { reach: number; progress: number },
+  bandHeight: number
+): number {
+  'worklet'
+  return Math.min(
+    bandHeight,
+    Math.max(0, growth.progress * bandHeight - growth.reach)
+  )
+}
+
 /** Whether the head is where a plain scroll from the top would put it. */
 export function inStep(state: HeadState): boolean {
   'worklet'
@@ -189,7 +258,28 @@ export interface PinnedHead {
   }
   /** The band holding the card, and the band holding the pills. */
   cardBand: Part & { style: BandStyle }
-  pillBand: Part & { style: BandStyle }
+  /**
+   * `glassKey`: the band's key in `pinnedGlass`, where the head reports
+   * whether its glass has started to grow (and its scene is the stack's
+   * top, which the band tells it through `setTop`). `glassRef` and
+   * `glassStyle` are for the pane of glass it grows
+   * (`glassGrowth`): the browser writes to the node, the phone animates the
+   * style.
+   */
+  pillBand: Part & {
+    style: BandStyle
+    glassKey: object
+    glassRef?: React.Ref<React.ComponentRef<typeof View>>
+    glassStyle?: BandStyle
+    /** The band's page below the pane (`glassFloor`): a ref or a style. */
+    floorRef?: React.Ref<React.ComponentRef<typeof View>>
+    floorStyle?: BandStyle
+    /**
+     * Called by the band with whether its scene is the stack's top
+     * (`useSceneTop`), as it mounts and whenever that changes.
+     */
+    setTop: (top: boolean) => void
+  }
   /**
    * The selected tab's content, and on the schedule its next game and the
    * section holding it (the phone measures the row from its section).
