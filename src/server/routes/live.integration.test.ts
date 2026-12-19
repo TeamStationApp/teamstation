@@ -20,6 +20,7 @@ import { makeDatabase } from '../db/database'
 import { withAudit } from '../middleware/withAudit'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { forgetScoreboardSettings, INGEST_HOST_SETTING } from '../nodeSettings'
 import { liveRoutes } from './live'
 import { mediaRoutes } from './media'
 
@@ -792,6 +793,52 @@ describe('a game’s stream key over the API', function () {
     expect(row.ownerName).equals('Robin Y')
     expect(row).not.have.property('ownerPublicName')
     expect(JSON.stringify(listed.body)).not.includes('Yount')
+  })
+
+  it('U3 names the node’s ingest host in every stream URL once one is set, with no restart', async function () {
+    if (db == null) this.skip()
+    const made = await ask('/games/gam_1/live-streams', MANAGER, 'POST')
+    expect(String(made.body.url)).matches(
+      /^rtmp:\/\/live\.example:1936\/live\/ts_/
+    )
+    const id = String(made.body.id)
+    const path = `/games/gam_1/live-streams/${id}`
+    try {
+      // What PUT /node/settings writes; the forget is the write's own, or
+      // another worker's cache running out.
+      await db
+        .insertInto('system_settings')
+        .values({
+          key: INGEST_HOST_SETTING,
+          value: JSON.stringify('ingest.example')
+        })
+        .execute()
+      forgetScoreboardSettings()
+      const revealed = await ask(`${path}/reveal`, MANAGER, 'POST')
+      expect(revealed.status).equals(200)
+      expect(String(revealed.body.url)).equals(
+        String(made.body.url).replace('live.example', 'ingest.example')
+      )
+      const rotated = await ask(`${path}/rotate`, MANAGER, 'POST')
+      expect(String(rotated.body.url)).matches(
+        /^rtmp:\/\/ingest\.example:1936\/live\/ts_/
+      )
+      const another = await ask('/games/gam_1/live-streams', MANAGER, 'POST')
+      expect(String(another.body.url)).matches(
+        /^rtmp:\/\/ingest\.example:1936\/live\/ts_/
+      )
+    } finally {
+      await db
+        .deleteFrom('system_settings')
+        .where('key', '=', INGEST_HOST_SETTING)
+        .execute()
+      forgetScoreboardSettings()
+    }
+    // With no host set, the deployment's own name again, as before.
+    const back = await ask(`${path}/reveal`, MANAGER, 'POST')
+    expect(String(back.body.url)).matches(
+      /^rtmp:\/\/live\.example:1936\/live\/ts_/
+    )
   })
 
   it('turns a stranger away', async function () {

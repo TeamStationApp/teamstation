@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { installedNativeUrl } from '../test/installedNativeUrl'
 import {
   appStoreProduct,
+  asIngestHost,
   asNodeSettings,
   asNodeSettingsUpdate,
   asScoreboardOverlay,
@@ -51,7 +52,8 @@ describe('node settings', function () {
       },
       distribution: { betaBuildsUrl: '', appStoreUrl: '', iosAppStoreUrl: '' },
       jev: { configured: false },
-      sponsors: defaultSponsorSettings
+      sponsors: defaultSponsorSettings,
+      live: { ingestHost: '' }
     })
   })
 
@@ -258,6 +260,50 @@ describe('node settings', function () {
         })
       ).to.throw(/iOS App Store link.*https:\/\/apps.apple.com/)
     }
+  })
+
+  it('U2 takes a plain host name or empty as the ingest host, and refuses a scheme, port, path or space', function () {
+    for (const [given, stored] of [
+      ['app-wusa1.teamstation.app', 'app-wusa1.teamstation.app'],
+      [' App-WUSA1.TeamStation.App ', 'app-wusa1.teamstation.app'],
+      ['localhost', 'localhost'],
+      ['203.0.113.7', '203.0.113.7'],
+      ['', ''],
+      ['   ', ''],
+      [null, ''],
+      [undefined, '']
+    ] as const)
+      expect(asIngestHost(given)).equals(stored)
+    for (const given of [
+      'rtmp://app-wusa1.teamstation.app',
+      'app-wusa1.teamstation.app:1936',
+      'app-wusa1.teamstation.app/live',
+      'app wusa1.teamstation.app',
+      '-app.teamstation.app',
+      'app..teamstation.app',
+      'app.teamstation.app.',
+      `${'a'.repeat(64)}.teamstation.app`,
+      `${'a.'.repeat(127)}a`,
+      42
+    ])
+      expect(() => asIngestHost(given)).throws(
+        TypeError,
+        'live.ingestHost must be a host name'
+      )
+    // A save carries it when given, and leaves it out when not.
+    expect(
+      asNodeSettingsUpdate({
+        ...defaultNodeSettings,
+        live: { ingestHost: 'App1.Example.Test' }
+      }).live
+    ).deep.equals({ ingestHost: 'app1.example.test' })
+    const { live: _live, ...older } = defaultNodeSettings
+    expect(asNodeSettingsUpdate(older)).not.have.property('live')
+    // A server from before the setting serves its own host.
+    expect(asNodeSettings(older).live).deep.equals({ ingestHost: '' })
+    expect(refused({ ...defaultNodeSettings, live: 'x' })).equals(
+      'live must be an object'
+    )
   })
 
   it('says whether a Jev key is set, and nothing from a server before Jev', function () {
