@@ -12,16 +12,21 @@ import {
   runOnJS,
   runOnUI,
   scrollTo,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue
 } from 'react-native-reanimated'
 
+import { markPinned } from './pinnedGlass'
 import {
   anchored,
   AT_REST,
   cardOffset,
+  glassCarried,
+  glassFloor,
+  glassGrowth,
   type HeadState,
   pillsOffset,
   type PinnedHead,
@@ -288,6 +293,95 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       { translateY: cardOffset({ y: y.value, collapse: collapse.value }) }
     ]
   }))
+  // Whether the band carries the header's glass (`glassCarried`,
+  // `pinnedGlass`), reported only while this scene is the stack's top: a
+  // band pinned beneath a pushed screen leaves that screen's header alone.
+  const glassKey = useRef({}).current
+  /** What the reaction last said: it says nothing again after a Back. */
+  const grown = useRef(false)
+  /**
+   * Whether this scene is the stack's top, as the pill band last said
+   * (`setTop`): read there rather than here, so a push re-renders the band
+   * and not the whole screen.
+   */
+  const topRef = useRef(true)
+  // Becoming the top or ceasing to be is a handback, which fades.
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      if (!mounted.current) return
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
+  /**
+   * Whether the scene is mounted: a change the reaction sent in the frame
+   * before it unmounted lands after the cleanup's let-go, and must not put
+   * back a key nothing would remove.
+   */
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      markPinned(glassKey, false)
+    }
+  }, [glassKey])
+  // Through a function made here: an object handed to `runOnJS` arrives as
+  // a copy, which is not the key the band looks itself up by.
+  const reportPinned = useCallback(
+    (on: boolean): void => {
+      grown.current = on
+      if (!mounted.current) return
+      markPinned(glassKey, on && topRef.current)
+    },
+    [glassKey]
+  )
+  const bandHeight = useSharedValue(0)
+  const headerHeight = useSharedValue(options.headerHeight)
+  useEffect(() => {
+    headerHeight.value = options.headerHeight
+  }, [headerHeight, options.headerHeight])
+  useAnimatedReaction(
+    () =>
+      glassCarried(
+        { y: y.value, collapse: collapse.value },
+        pinAt.value,
+        bandHeight.value
+      ),
+    (now, before) => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- as notify below: scheduleOnRN takes its arguments directly
+      if (now !== before) runOnJS(reportPinned)(now)
+    }
+  )
+  // The pane of the header's glass the band grows down over itself, frame
+  // by frame with the page (`glassGrowth`).
+  const glassStyle = useAnimatedStyle(() => {
+    const band = bandHeight.value
+    const { reach, progress } = glassGrowth(
+      { y: y.value, collapse: collapse.value },
+      pinAt.value,
+      band
+    )
+    return {
+      top: -(headerHeight.value + reach),
+      height: headerHeight.value + progress * band
+    }
+  })
+  // The band's page below the pane, where the pane has not reached yet.
+  const floorStyle = useAnimatedStyle(() => {
+    const band = bandHeight.value
+    return {
+      top: glassFloor(
+        glassGrowth(
+          { y: y.value, collapse: collapse.value },
+          pinAt.value,
+          band
+        ),
+        band
+      )
+    }
+  })
   const pillStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -533,7 +627,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       cardBand: { ref: cardRef, style: cardStyle },
       pillBand: {
         style: pillStyle,
+        glassKey,
+        glassStyle,
+        floorStyle,
+        setTop,
         handleLayout: (event: LayoutChangeEvent) => {
+          bandHeight.value = event.nativeEvent.layout.height
           const at = event.nativeEvent.layout.y
           measured.current.pinAt = at
           pinAt.value = at
@@ -578,7 +677,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }),
     [
       cardRef,
+      bandHeight,
       cardStyle,
+      floorStyle,
+      glassKey,
+      glassStyle,
       onScroll,
       pillStyle,
       pinAt,
@@ -586,6 +689,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       resizeRoom,
       scrollRef,
       select,
+      setTop,
       space,
       tryAnchor
     ]

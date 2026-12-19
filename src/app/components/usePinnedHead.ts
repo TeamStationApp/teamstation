@@ -7,9 +7,13 @@ import {
   useState
 } from 'react'
 
+import { markPinned } from './pinnedGlass'
 import {
   anchored,
   AT_REST,
+  glassCarried,
+  glassFloor,
+  glassGrowth,
   type HeadState,
   inStep,
   type PinnedHead,
@@ -59,6 +63,34 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const content = useRef<Node>(null)
   const row = useRef<Node>(null)
   const spacer = useRef<Node>(null)
+  /** The pane of the header's glass the pill band grows down over itself. */
+  const glass = useRef<Node>(null)
+  /** The band's page below that pane. */
+  const floor = useRef<Node>(null)
+  /** This screen's key in `pinnedGlass`. */
+  const glassKey = useRef({}).current
+  /** Whether the band carries the glass, as the last paint left it. */
+  const grown = useRef(false)
+  // Only the stack's top hands the header anything: a band pinned beneath a
+  // pushed screen leaves that screen's header as it is, and has its own
+  // back the moment Back makes it the top again, at the scroll it kept. The
+  // pill band says which it is (`setTop`), so a push re-renders the band
+  // and not the whole screen.
+  const topRef = useRef(true)
+  // Becoming the top or ceasing to be is a handback, which fades.
+  const setTop = useCallback(
+    (top: boolean): void => {
+      topRef.current = top
+      markPinned(glassKey, grown.current && top, true)
+    },
+    [glassKey]
+  )
+  useEffect(
+    () => () => {
+      markPinned(glassKey, false)
+    },
+    [glassKey]
+  )
   const [, setGeneration] = useState(0)
 
   /** The anchor's reach into the tab: what the room after it is sized for. */
@@ -95,19 +127,38 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     const head = state.current
     const header = latest.current.headerHeight
     if (pills.current != null) {
+      // Read before any write: read after one, it would lay the page out
+      // again on every scroll.
+      const band = pills.current.offsetHeight
       pills.current.style.position = 'sticky'
       pills.current.style.top = `${
         inStep(head)
           ? header
           : header + pinAt.current - Math.min(head.collapse, pinAt.current)
       }px`
+      const growth = glassGrowth(head, pinAt.current, band)
+      // Written only when they change: before the pane is near, never.
+      const top = `${-(header + growth.reach)}px`
+      const height = `${header + growth.progress * band}px`
+      const below = `${glassFloor(growth, band)}px`
+      if (glass.current != null && glass.current.style.top !== top) {
+        glass.current.style.top = top
+      }
+      if (glass.current != null && glass.current.style.height !== height) {
+        glass.current.style.height = height
+      }
+      if (floor.current != null && floor.current.style.top !== below) {
+        floor.current.style.top = below
+      }
+      grown.current = glassCarried(head, pinAt.current, band)
+      markPinned(glassKey, grown.current && topRef.current)
     }
     if (card.current != null) {
       const held = !inStep(head)
       card.current.style.position = held ? 'sticky' : ''
       card.current.style.top = held ? `${header - head.collapse}px` : ''
     }
-  }, [])
+  }, [glassKey])
 
   /** Every distance the anchor needs, read with sticky lifted. */
   const measure = useCallback(() => {
@@ -350,7 +401,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         ref: (node: unknown) => {
           pills.current = node as Node
         },
-        style: NO_STYLE
+        style: NO_STYLE,
+        glassKey,
+        glassRef: (node: unknown) => {
+          glass.current = node as Node
+          paint()
+        },
+        floorRef: (node: unknown) => {
+          floor.current = node as Node
+          paint()
+        },
+        setTop
       },
       content: {
         ref: (node: unknown) => {
@@ -379,6 +440,6 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       },
       select
     }),
-    [cardRef, onScroll, select]
+    [cardRef, glassKey, onScroll, paint, select, setTop]
   )
 }

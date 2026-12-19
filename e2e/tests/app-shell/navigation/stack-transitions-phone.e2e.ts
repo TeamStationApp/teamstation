@@ -111,6 +111,24 @@ export default defineHarness({
         expect(Math.abs(kept - held), 'the player pills stay').lessThanOrEqual(
           2
         )
+        // Back from under the pinned pills, the system's own on Android: the
+        // team comes back, its header whole again. Android's Back walks the
+        // history first (stack-transitions-phone-android), so its first Back
+        // takes the player from Stats back to its earlier pill with the
+        // pills still pinned, and the second pops to the team.
+        if (phone.platform === 'android') {
+          await phone.m.back()
+          await sleep(800)
+          await phone.visible('Player sections')
+          const walked = await phone.topOf('Stats')
+          phone.note(`  player pills: Stats pill at y=${walked} after one Back`)
+          expect(
+            Math.abs(walked - held),
+            'the player pills stay pinned through the history Back'
+          ).lessThanOrEqual(2)
+          await phone.m.back()
+        } else await phone.tap('Back')
+        await phone.visible('Team sections')
         await phone.pastHome()
         // The schedule's pills still pin after a page change.
         await phone.tab('schedule')
