@@ -645,12 +645,25 @@ describe('the glass tab strip', function () {
     // Another strip with the same key, straight after: its pill travels
     // from where the last one was, so it is lifted on the way.
     await render(<Harness initial="past" handover="sections" />)
+    // Until its tabs are laid out it draws no pill, so no label shows its
+    // active face on the bare strip.
+    expect(opacity(face('Past', 'active')), 'Past unplaced').equals(0)
+    expect(opacity(face('All', 'active')), 'All unplaced').equals(0)
+    // Held at the travel's first frame: the pill starts under All, and All's
+    // label is active over it, to follow it out.
+    const clock = holdClock()
     await layOut()
     const tint = (): unknown => glassOf(pill())?.tint
     expect(tint(), 'tint 1').equals(`${tsBallpark.pillActiveBackground}33`)
+    expect(placed(), 'handed over').deep.equals(under(200, WIDTHS[2]))
+    expect(opacity(face('All', 'active')), 'All at the start').equals(1)
+    expect(opacity(face('Past', 'active')), 'Past at the start').equals(0)
+    clock.release()
     await settle()
     expect(tint(), 'tint 2').equals(`${tsBallpark.pillActiveBackground}8C`)
     expect(placed()).deep.equals(under(0, WIDTHS[0]))
+    expect(opacity(face('All', 'active')), 'All at rest').equals(0)
+    expect(opacity(face('Past', 'active')), 'Past at rest').equals(1)
     await act(async () => {
       root?.unmount()
     })
@@ -822,6 +835,8 @@ describe('the glass tab strip', function () {
       hexToRgb(tsBallpark.pillActiveTextColor)
     )
     expect(label('All', 'idle')).equals(hexToRgb(tsBallpark.pillTextColor))
+    // Once laid out the pill is under Past, whose label shows its active face.
+    await layOut()
     expect(opacity(face('Past', 'active'))).equals(1)
     expect(opacity(face('All', 'active'))).equals(0)
   })

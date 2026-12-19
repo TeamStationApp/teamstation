@@ -131,12 +131,21 @@ export function GlassTabs<Id extends string = string>(
 
   const known = tabs.some(tab => tab.id === selected)
   // The tab the pill last left, whose label follows the pill out of it, and
-  // the one it left before that, whose label may still be easing out.
+  // the one it left before that, whose label may still be easing out. A
+  // strip that replaces another (`handover`) starts with its pill under the
+  // tab that one had selected, so that tab's label follows it out too.
   const [trail, setTrail] = React.useState<{
     selected: Id
     leaving: Id | undefined
     before: Id | undefined
-  }>({ selected, leaving: undefined, before: undefined })
+  }>(() => {
+    const from = handover == null ? undefined : handedOver(handover)?.id
+    return {
+      selected,
+      leaving: from == null || from === selected ? undefined : (from as Id),
+      before: undefined
+    }
+  })
   if (trail.selected !== selected) {
     setTrail({ selected, leaving: trail.selected, before: trail.leaving })
   }
@@ -239,7 +248,12 @@ export function GlassTabs<Id extends string = string>(
     lastX.current = frame.x
     placedFor.current = selected
     if (handover != null) {
-      keepHandover(handover, { left: nextLeft, right: nextRight, x: frame.x })
+      keepHandover(handover, {
+        left: nextLeft,
+        right: nextRight,
+        x: frame.x,
+        id: selected
+      })
     }
     // Keep the selected tab whole on screen, centred when the strip scrolls:
     // placed at once as the strip opens, eased to a new selection. A
@@ -582,10 +596,12 @@ function Faces(props: {
  * label starts or stops following the pill over a short ease, so one the
  * pill already covers when it is chosen (a second tap while the pill
  * crosses it) or still covers when it is let go eases to its share rather
- * than jumping to it. Until the pill or the label is laid out, the selected
- * label is simply active. While the iOS pill is lifted to clear glass, the
- * active face turns from the filled pill's label colour to the tab bar's on
- * clear glass (`navTabActiveColor`), so it stays legible.
+ * than jumping to it. Until the pill is placed, every label is idle, as no
+ * pill is drawn under any; a placed pill whose label is not yet laid out
+ * leaves the selected label as active as it follows. While the iOS pill is
+ * lifted to clear glass, the active face turns from the filled pill's label
+ * colour to the tab bar's on clear glass (`navTabActiveColor`), so it stays
+ * legible.
  */
 function FollowingFaces(props: {
   label: string
@@ -768,9 +784,16 @@ const handovers = new Map<
   {
     live: number
     at: number
-    pill?: { left: number; right: number; x: number }
+    pill?: HandedPill
   }
 >()
+/** Where a strip's pill is, in its row, and the tab it is under. */
+interface HandedPill {
+  left: number
+  right: number
+  x: number
+  id: string
+}
 const HANDOVER_MS = 1500
 
 function pruneHandovers(now: number): void {
@@ -793,19 +816,14 @@ function holdHandover(key: string): () => void {
 }
 
 /** Where `key`'s pill is, from a strip still showing or just gone. */
-function handedOver(
-  key: string
-): { left: number; right: number; x: number } | undefined {
+function handedOver(key: string): HandedPill | undefined {
   const entry = handovers.get(key)
   if (entry?.pill == null) return undefined
   const fresh = entry.live > 1 || Date.now() - entry.at < HANDOVER_MS
   return fresh ? entry.pill : undefined
 }
 
-function keepHandover(
-  key: string,
-  pill: { left: number; right: number; x: number }
-): void {
+function keepHandover(key: string, pill: HandedPill): void {
   const now = Date.now()
   pruneHandovers(now)
   const entry = handovers.get(key) ?? { live: 0, at: now }
@@ -882,8 +900,10 @@ const TRAIL_MS = 350
  * How far a label shows its active face: the share of its box the pill
  * covers, times the pill's opacity, times how far the label follows the pill
  * (`follow`: 1 for the selected tab and the one the pill is leaving, 0 for
- * the rest, eased between). A pill or label not yet laid out leaves the
- * selected label as active as it follows.
+ * the rest, eased between). A pill not yet placed (no width) leaves every
+ * label idle, so a label never shows its active face on bare background; a
+ * label not yet laid out under a placed pill is as active as it follows if
+ * it is the selected one.
  */
 export function faceActive(
   selected: boolean,
@@ -895,8 +915,8 @@ export function faceActive(
   shown: number
 ): number {
   'worklet'
-  if (follow <= 0) return 0
-  if (from == null || to == null || right <= left) return selected ? follow : 0
+  if (follow <= 0 || right <= left) return 0
+  if (from == null || to == null) return selected ? follow * shown : 0
   const width = to - from
   const covered =
     width <= 0
