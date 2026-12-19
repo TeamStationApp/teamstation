@@ -1,3 +1,4 @@
+import { masonGap } from '../../core/masonGap'
 import { chipFor, type ChipRow, type Found } from './device'
 import type { Rect } from './motion'
 
@@ -73,6 +74,60 @@ export function closeAttempt(
     action: 'fail',
     reason: `no Close on screen after ${taps} taps in ${Math.round(elapsedMs / 1000)} s`
   }
+}
+
+/** Tap-then-read tries for the scrub bar before the row gives up. */
+export const BAR_TRIES = 4
+
+/** One tap that calls the scrub bar up, and the tree read right after it. */
+export interface BarTry {
+  /** How long the tree read took. */
+  readMs: number
+  found: boolean
+}
+
+export type BarStep =
+  | { action: 'found' }
+  | { action: 'tap' }
+  | { action: 'blocked'; reason: string }
+  | { action: 'fail'; reason: string }
+
+/**
+ * The scrub bar hides `upMs` after the tap that calls it up, so each try
+ * taps right before its read. A read that finds no bar means the controls
+ * are already hidden (or the tap was lost), so the next tap shows them
+ * rather than hiding them. When every read that missed it took longer than
+ * the controls stay up, the device was too slow to see the bar: a Mason
+ * gap, not the app.
+ */
+export function barAttempt(
+  tries: readonly BarTry[],
+  upMs: number,
+  platform: string
+): BarStep {
+  const last = tries.at(-1)
+  if (last?.found === true) return { action: 'found' }
+  if (tries.length < BAR_TRIES) return { action: 'tap' }
+  const reads = tries.map(t => Math.round(t.readMs)).join(', ')
+  if (tries.every(t => t.readMs > upMs)) {
+    return {
+      action: 'blocked',
+      reason: masonGap(
+        `${platform}-tree-read`,
+        `the scrub bar shows for ${upMs} ms after a tap, and every tree read after one took longer (${reads} ms)`
+      )
+    }
+  }
+  return {
+    action: 'fail',
+    reason: `no Position in the game on screen after ${tries.length} taps (tree reads ${reads} ms)`
+  }
+}
+
+/** A note of how the scrub bar was found: which try, and how long each read took. */
+export function barNote(tries: readonly BarTry[], upMs: number): string {
+  const reads = tries.map(t => Math.round(t.readMs)).join(', ')
+  return `scrub bar found on tap ${tries.length}; tree reads ${reads} ms (the bar stays up ${upMs} ms)`
 }
 
 /** Swipes down Home before its card is given up on. */

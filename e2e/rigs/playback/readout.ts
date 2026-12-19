@@ -16,6 +16,12 @@ export interface TileReadout {
   ready: number
   atSec: number
   toSec: number | null
+  /**
+   * The end of what the tile's element can seek to (its `end` field, or the
+   * single player's `seekable a–b`), in element seconds; null when the line
+   * gives none.
+   */
+  endSec: number | null
   playing: boolean
   stalledSec: number | null
   parked: string | null
@@ -173,6 +179,7 @@ export function parseReadout(lines: string[], atMs: number): Readout {
         ready: Number(own[2]),
         atSec,
         toSec: null,
+        endSec: numberOr(/\bseekable -?[0-9.]+–(-?[0-9.]+)/.exec(line)?.[1]),
         playing: own[1] === 'playing',
         stalledSec: null,
         parked: null,
@@ -189,6 +196,10 @@ export function parseReadout(lines: string[], atMs: number): Readout {
         ready: Number(tile[3]),
         atSec: Number(tile[4]),
         toSec: tile[5] === '—' ? null : Number(tile[5]),
+        // Read after the name, so a name cannot pass for the field.
+        endSec: numberOr(
+          /\send (-?[0-9.]+)(?=\s|$)/.exec(line.slice(tile[1].length))?.[1]
+        ),
         playing: tile[6] === 'playing',
         stalledSec: tile[8] == null ? null : Number(tile[8]),
         parked: /parked (\S+)/.exec(rest)?.[1] ?? null,
@@ -206,6 +217,33 @@ export function parseReadout(lines: string[], atMs: number): Readout {
     }
   }
   return { atMs, tiles: tiles.length > 0 ? tiles : single.slice(0, 1), clock }
+}
+
+/** A number field's text as a number; null when absent or not a number. */
+function numberOr(text: string | undefined): number | null {
+  const value = text == null ? NaN : Number(text)
+  return Number.isFinite(value) ? value : null
+}
+
+/**
+ * The live bar's end, in the take's clock seconds, from one snapshot: the
+ * clock stands for each tile's `to` (where the clock points the element;
+ * while held after a scrub, the clock is drawn at the target whatever the
+ * element says), so a tile's seekable end lies `end − to` past the clock.
+ * A tile whose `to` is `—` is not on the take's clock (the bar leaves it out
+ * of its end too), nor is the page's single player: both are left out. The
+ * furthest across the tiles left; null without a clock or any such tile's
+ * `end`.
+ */
+export function liveEdgeSec(snapshot: Readout): number | null {
+  if (snapshot.clock == null) return null
+  let ahead: number | null = null
+  for (const tile of snapshot.tiles) {
+    if (tile.endSec == null || tile.toSec == null) continue
+    const past = tile.endSec - tile.toSec
+    if (ahead == null || past > ahead) ahead = past
+  }
+  return ahead == null ? null : snapshot.clock.clockSec + ahead
 }
 
 export interface ReadoutRules {
