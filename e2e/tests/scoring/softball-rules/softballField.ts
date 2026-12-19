@@ -384,19 +384,30 @@ export async function openSoftballField(
     // field, header and notice strip measured on this phone, as
     // `nativeRunnerGeometry` rebuilds it.
     const nodes = await app.nodes()
+    const menuPx = nodes.find(n =>
+      [n.text, n.accessibilityText, n.id].includes('Open scoring menu')
+    )?.bounds
+    if (menuPx == null) throw new Error('No scoring menu bounds')
+    // The hierarchy is in points on iOS and in pixels on Android, which
+    // reports no density; the scene is laid out in points, so its frame is
+    // rebuilt in points and each projected point turned back to pixels.
+    const scale = unitsPerPoint(ctx.surface, menuPx.width)
+    const inPoints = (r: RunnerGeometry['rect']): RunnerGeometry['rect'] => ({
+      x: r.x / scale,
+      y: r.y / scale,
+      width: r.width / scale,
+      height: r.height / scale
+    })
     const named = (id: string): RunnerGeometry['rect'] => {
       const rect = nodes.find(n => n.id?.split('/').pop() === id)?.bounds
       if (rect == null || rect.width <= 0 || rect.height <= 0)
         throw new Error(`No bounds for ${id}`)
-      return rect
+      return inPoints(rect)
     }
     const screen = named('baseball-screen')
     const rect = named('scoring-field-holder')
     const strip = named('scoring-notice-strip')
-    const menu = nodes.find(n =>
-      [n.text, n.accessibilityText, n.id].includes('Open scoring menu')
-    )?.bounds
-    if (menu == null) throw new Error('No scoring menu bounds')
+    const menu = inPoints(menuPx)
     const frameOf = scoringFrame({
       width: screen.width,
       height: screen.height,
@@ -420,12 +431,12 @@ export async function openSoftballField(
       frame: frameOf.camera
     })
     return {
-      rect,
+      rect: scaled(rect, scale),
       project: (x, z, y = 0) => {
         const v = new Vector3(x, y, z).project(camera)
         return {
-          x: rect.x + ((v.x + 1) * rect.width) / 2,
-          y: rect.y + ((1 - v.y) * rect.height) / 2
+          x: (rect.x + ((v.x + 1) * rect.width) / 2) * scale,
+          y: (rect.y + ((1 - v.y) * rect.height) / 2) * scale
         }
       }
     }
@@ -526,10 +537,58 @@ export async function openSoftballField(
     projector,
     field,
     runnerField: () => {
+      // `dropRunner` places its Safe and Out targets in points
+      // (`runnerTargets`), so on Android it is handed the field in points
+      // and its drag is turned back into the hierarchy's pixels.
+      if (web != null || ctx.surface === 'ios-app') {
+        const runner: Pick<ScoringField, 'm' | 'field' | 'web' | 'app'> = {
+          m,
+          field,
+          web: web != null,
+          app
+        }
+        return runner as ScoringField
+      }
+      let scale = 1
+      const pointField: SoftballField['field'] = async () => {
+        const shape = await field()
+        const menu = (await app.nodes()).find(n =>
+          [n.text, n.accessibilityText, n.id].includes('Open scoring menu')
+        )?.bounds
+        if (menu == null) throw new Error('No scoring menu bounds')
+        scale = unitsPerPoint(ctx.surface, menu.width)
+        const down = (p: {
+          x: number
+          y: number
+        }): { x: number; y: number } => ({
+          x: p.x / scale,
+          y: p.y / scale
+        })
+        return {
+          rect: scaled(shape.rect, 1 / scale),
+          base: (index, y) => down(shape.base(index, y)),
+          fielder: (position, y) => down(shape.fielder(position, y))
+        }
+      }
+      const up = (at: string): string =>
+        at
+          .split(',')
+          .map(n => String(Math.round(Number(n) * scale)))
+          .join(',')
+      const pixels = new Proxy(m, {
+        get: (target, key, receiver) =>
+          key === 'dragPath'
+            ? async (options: DragPath) =>
+                await target.dragPath({
+                  ...options,
+                  points: options.points.map(up)
+                })
+            : Reflect.get(target, key, receiver)
+      })
       const runner: Pick<ScoringField, 'm' | 'field' | 'web' | 'app'> = {
-        m,
-        field,
-        web: web != null,
+        m: pixels,
+        field: pointField,
+        web: false,
         app
       }
       return runner as ScoringField
@@ -654,5 +713,34 @@ export async function tapUntilShown(
     } catch (error) {
       if (attempt >= tries) throw error
     }
+  }
+}
+
+/** What `dropRunner` hands `dragPath`: points as "x,y" strings. */
+interface DragPath {
+  points: string[]
+  holdDuration?: number
+  duration?: number
+}
+
+/** The scoring menu button's side, in points (`BaseballScreen.tsx`). */
+const MENU_BUTTON_POINTS = 48
+
+/**
+ * Hierarchy units per point: 1 on iOS, and on Android (whose hierarchy is
+ * in pixels, with no density reported) the menu button's measured width
+ * over its 48 points.
+ */
+function unitsPerPoint(surface: string, menuWidth: number): number {
+  if (surface === 'ios-app' || menuWidth <= 0) return 1
+  return menuWidth / MENU_BUTTON_POINTS
+}
+
+function scaled(r: RunnerGeometry['rect'], by: number): RunnerGeometry['rect'] {
+  return {
+    x: r.x * by,
+    y: r.y * by,
+    width: r.width * by,
+    height: r.height * by
   }
 }

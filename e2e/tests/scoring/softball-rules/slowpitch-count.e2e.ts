@@ -429,6 +429,14 @@ async function gameRules(
   await f.frame(frameName(ctx, 'game-rules-card-after.png'))
   await f.tap('Game rules')
   await f.shown('iPride · Division B')
+  // The sheet lists every preset, and on a phone the iPride ones are below
+  // the fold: the hierarchy holds them, but a checkpoint wants them seen.
+  if (!f.web)
+    await f.m.scrollUntilVisible({
+      element: { text: '^iPride · Division C' },
+      direction: 'DOWN',
+      timeout: 30000
+    })
   await ctx.checkpoint('game-rules', {
     expect: [
       { text: '^iPride · Division C' },

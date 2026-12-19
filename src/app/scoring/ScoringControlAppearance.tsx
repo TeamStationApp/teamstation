@@ -17,7 +17,11 @@ export {
   DICTATION_LOG_HEIGHT
 } from './scoringControlStyle'
 
-export function ControlFace({
+/**
+ * A pitch or menu button's face. Drawn on every screen update, it draws
+ * again only when what it shows changes: its props are its words.
+ */
+export const ControlFace = React.memo(function ControlFace({
   kind,
   contact,
   face
@@ -133,4 +137,4 @@ export function ControlFace({
       )}
     </View>
   )
-}
+})

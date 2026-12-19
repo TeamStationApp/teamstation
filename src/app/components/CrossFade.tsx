@@ -51,14 +51,18 @@ export function CrossFade({
     setOutgoing(list => [...list, { id, children: was }])
   }
   last.current = children
+  // Until its value first changes there is nothing to fade: one plain view,
+  // so a face drawn on every screen update (a pitch button's) costs next to
+  // nothing more than its words.
+  if (generation === 0)
+    return (
+      <View style={style}>
+        <View style={INCOMING}>{children}</View>
+      </View>
+    )
   return (
     <View style={style}>
-      <FadeView
-        key={generation}
-        shown
-        from={generation === 0 ? 1 : 0}
-        style={INCOMING}
-      >
+      <FadeView key={generation} shown from={0} style={INCOMING}>
         {children}
       </FadeView>
       {outgoing.map(layer => (

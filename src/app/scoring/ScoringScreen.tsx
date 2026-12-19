@@ -2629,9 +2629,11 @@ function ScoringPanel(props: {
     // is taken up again, losing the times a correction keeps.
     // A read whose only news is the game's rules (written before the first
     // pitch, or re-applied) resets the screen to them too.
+    const rulesRead = rulesOf(props.game.state)
+    const rulesShown = rulesOf(scoringNow.current.session)
     const rulesMoved =
-      JSON.stringify(rulesOf(props.game.state)) !==
-      JSON.stringify(rulesOf(scoringNow.current.session))
+      rulesRead !== rulesShown &&
+      JSON.stringify(rulesRead) !== JSON.stringify(rulesShown)
     if (
       changed &&
       (rulesMoved ||
@@ -3483,6 +3485,8 @@ function ScoringPanel(props: {
     gameRules.presetId !== 'baseball' &&
     planCards.length === 0 &&
     !choicesShown
+  const [rulesCardMounted, setRulesCardMounted] = useState(rulesCardUp)
+  if (rulesCardUp && !rulesCardMounted) setRulesCardMounted(true)
   const setupWarning =
     !rulesCardUp &&
     (!choicesShown || choicesFromToast) &&
@@ -4595,28 +4599,31 @@ function ScoringPanel(props: {
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
-      {/* Mounted while down too, so that it goes as it came. */}
-      <RulesCard
-        shown={rulesCardUp}
-        rules={gameRules}
-        teams={{
-          home: session.gameData.teams.home.name,
-          away: session.gameData.teams.away.name
-        }}
-        editable={
-          rulesAnswer?.mayEdit === true &&
-          !pitched &&
-          props.persistent &&
-          !status.readOnly
-        }
-        own={rulesAnswer?.own ?? null}
-        client={client}
-        gameId={props.gameId}
-        onDismiss={() => {
-          setRulesCardDismissed(true)
-        }}
-        onAnswered={takeRules}
-      />
+      {/* Mounted once up, and while down after, so that it goes as it came:
+          a game whose card never comes up (Baseball's) draws none of it. */}
+      {rulesCardMounted && (
+        <RulesCard
+          shown={rulesCardUp}
+          rules={gameRules}
+          teams={{
+            home: session.gameData.teams.home.name,
+            away: session.gameData.teams.away.name
+          }}
+          editable={
+            rulesAnswer?.mayEdit === true &&
+            !pitched &&
+            props.persistent &&
+            !status.readOnly
+          }
+          own={rulesAnswer?.own ?? null}
+          client={client}
+          gameId={props.gameId}
+          onDismiss={() => {
+            setRulesCardDismissed(true)
+          }}
+          onAnswered={takeRules}
+        />
+      )}
       {hrQuestion === 'kind' && (
         <HomeRunKindSheet
           kind={state.pendingPlay?.homeRunKind ?? 'in-park'}
