@@ -55,6 +55,7 @@
 - fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
 - fixed: Test infrastructure: phone playback's live rows end every camera they make, end any already open on the live game before they send, and check that the player shows their own take, so a row on a shared stack no longer plays an earlier row's camera; in a phone's browser a live scrub must land within what the live bar can resolve, a few seconds, rather than a minute, and the run's report lists each scrub's landing
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
+- fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
 
 ## 1.6.2 (2026-12-18)
 
