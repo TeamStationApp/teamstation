@@ -1,16 +1,19 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
+import { transitionOf } from '../../test/handbackTransition'
 import {
   byLabel,
   byTestId,
   click,
   render,
+  rerender,
   settle,
   unmount
 } from '../../test/tessTestKit'
 import { AppHeader, type AppHeaderProps } from './AppHeader'
+import { markPinned } from './pinnedGlass'
 
 const account = {
   userId: 'usr_ruth',
@@ -192,6 +195,156 @@ describe('AppHeader', () => {
       await click(byLabel('Close menu'))
       await settle()
       expect(reported).deep.equals([true, false])
+    })
+  })
+
+  describe('the glass handed to a pinned band', () => {
+    const band = {}
+    const carry = async (on: boolean, handback = false): Promise<void> => {
+      await act(async () => {
+        markPinned(band, on, handback)
+      })
+    }
+    const glass = (): HTMLElement => byTestId('app-header')!
+    const style = (): CSSStyleDeclaration => getComputedStyle(glass())
+    const strip = (): HTMLElement | null => byTestId('app-header-sidebar-glass')
+    /** The header's lower line: its opacity, 1 drawn and 0 handed over. */
+    const line = (): HTMLElement => byTestId('app-header-line')!
+    const lineShown = (): string => getComputedStyle(line()).opacity
+    /** The sidebar strip's layer, which a handback fades. */
+    const stripShown = (): string =>
+      strip() == null ? '0' : getComputedStyle(strip()!.parentElement!).opacity
+    afterEach(async () => {
+      await carry(false)
+    })
+
+    it('goes bare with no lower line while a band carries the glass, and comes back', async () => {
+      await header({ glassHandover: true })
+      const glassColor = style().backgroundColor
+      expect(glassColor).not.equals('')
+      // The line is a view in the header's last row, not a border.
+      expect(style().borderBottomWidth).equals('0px')
+      expect(style().paddingBottom).equals('1px')
+      expect(getComputedStyle(line()).height).equals('1px')
+      expect(getComputedStyle(line()).bottom).equals('0px')
+      expect(lineShown()).equals('1')
+      await carry(true)
+      expect(glass().style.backgroundColor).equals('')
+      expect(lineShown()).equals('0')
+      // The line's row is kept, so nothing inside the header moves.
+      expect(style().paddingBottom).equals('1px')
+      await carry(false)
+      expect(style().backgroundColor).equals(glassColor)
+      expect(lineShown()).equals('1')
+    })
+
+    it('swaps its glass and line at once on the scroll, and fades them in a handback', async () => {
+      await header({ glassHandover: true })
+      // The header's own glass is a browser transition; its line's is
+      // Reanimated's, read from what it was given.
+      const eased = (node: HTMLElement): string | undefined =>
+        node === glass()
+          ? getComputedStyle(node).transitionDuration
+          : transitionOf(node)
+      // The scroll's swap, where the pane lies over the header: at once.
+      await carry(true)
+      expect(eased(line())).equals('0ms')
+      expect(eased(glass())).equals('0ms')
+      // A push over the band: the header's glass and line fade back in.
+      await carry(false, true)
+      expect(lineShown()).equals('1')
+      expect(eased(line())).equals('200ms')
+      expect(eased(glass())).equals('200ms')
+      expect(getComputedStyle(glass()).transitionProperty).includes(
+        'backdrop-filter'
+      )
+      // Back: they fade out as the pane's fade in.
+      await carry(true, true)
+      expect(lineShown()).equals('0')
+      expect(eased(line())).equals('200ms')
+    })
+
+    it('keeps its glass and line where it is not the shell’s header', async () => {
+      await header({})
+      const glassColor = style().backgroundColor
+      await carry(true, true)
+      expect(style().backgroundColor).equals(glassColor)
+      expect(lineShown()).equals('1')
+      expect(style().transitionDuration).not.equals('200ms')
+      expect(strip()).equals(null)
+    })
+
+    it('keeps its glass and line over the sidebar, left of the scene', async () => {
+      await header({ glassHandover: true, sceneLeft: 240, sidebar: true })
+      expect(strip()).equals(null)
+      await carry(true)
+      const sidebar = strip()!
+      const layer = sidebar.parentElement!
+      expect(getComputedStyle(layer).position).equals('absolute')
+      expect(getComputedStyle(layer).left).equals('0px')
+      expect(getComputedStyle(layer).width).equals('240px')
+      expect(stripShown()).equals('1')
+      expect(sidebar.style.backgroundColor).not.equals('')
+      // Drawn behind the columns, after the header's own line.
+      expect(glass().children[1]).equals(layer)
+      const stripLine = sidebar.firstElementChild as HTMLElement
+      expect(getComputedStyle(stripLine).height).equals('1px')
+      expect(getComputedStyle(stripLine).bottom).equals('0px')
+      // And bare from there on.
+      expect(glass().style.backgroundColor).equals('')
+      // Its own glass back: the strip is kept, hidden, and fades in a
+      // handback with the rest.
+      await carry(false, true)
+      expect(strip()).equals(sidebar)
+      expect(stripShown()).equals('0')
+      expect(transitionOf(layer)).equals('200ms')
+      await carry(true)
+      expect(stripShown()).equals('1')
+    })
+
+    it('keeps the sidebar strip mounted, at no width, while there is no sidebar', async () => {
+      await header({ glassHandover: true, sceneLeft: 240, sidebar: true })
+      await carry(true)
+      const sidebar = strip()!
+      await carry(false)
+      // The sidebar goes (a full-screen view, a rotation) and comes back.
+      await rerender(
+        <AppHeader title="Your Home" glassHandover sceneLeft={0} />
+      )
+      expect(strip()).equals(sidebar)
+      expect(getComputedStyle(sidebar.parentElement!).width).equals('0px')
+      await rerender(
+        <AppHeader title="Your Home" glassHandover sceneLeft={240} />
+      )
+      await carry(true)
+      // The glass drawn the first time, shown again.
+      expect(strip()).equals(sidebar)
+      expect(getComputedStyle(sidebar.parentElement!).width).equals('240px')
+      expect(stripShown()).equals('1')
+    })
+
+    it('keeps its content mounted as the glass goes and comes back', async () => {
+      await header({
+        glassHandover: true,
+        showMark: true,
+        account,
+        tess,
+        onBack: () => undefined
+      })
+      await openMenu(MARK)
+      const back = byLabel('Back')
+      const title = [...glass().querySelectorAll('div')].find(
+        node => node.textContent === 'Your Home'
+      )
+      expect(title).not.equals(undefined)
+      await carry(true)
+      expect(byTestId('header-menu-panel')).not.equals(null)
+      expect(byLabel('Back')).equals(back)
+      expect(glass().contains(title!)).equals(true)
+      await carry(false)
+      expect(byTestId('header-menu-panel')).not.equals(null)
+      expect(byLabel('Back')).equals(back)
+      expect(glass().contains(title!)).equals(true)
     })
   })
 })
