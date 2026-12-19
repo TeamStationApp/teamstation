@@ -1,4 +1,9 @@
-import { liveEdgeSec, type Readout, READOUT_REFRESH_MS } from './readout'
+import {
+  liveEdgeSec,
+  type Readout,
+  READOUT_REFRESH_MS,
+  STALE_MS
+} from './readout'
 
 /**
  * The stack's `live.segmentSeconds`: the step by which a live playlist's
@@ -74,23 +79,37 @@ function nearestEdge(
 
 /**
  * How many seconds the take's clock fell behind the time that passed while
- * playing: between the first snapshot at or after `fromMs` whose clock
- * says playing (not held) and the last snapshot with a clock (the one the
- * landing is read from), the time between them less the clock's advance.
- * Never below 0; 0 with no such pair.
+ * playing: between the first snapshot whose clock says playing (not held)
+ * and the last snapshot with a clock (the one the landing is read from),
+ * the time between them less the clock's advance. The window starts at the
+ * first snapshot at or after `fromMs`. A read whose clock is ahead of the
+ * last one's is the scrub's old place (a backward scrub), never playback,
+ * since playing never moves the clock back: it is skipped. As
+ * `judgeReadout` does after a seek, the window's first `STALE_MS` is
+ * skipped too while a later read is left to start from. Never below 0; 0
+ * with no such pair.
  */
 export function playShortfallSec(
   snapshots: readonly Readout[],
   fromMs: number
 ): number {
-  const first = snapshots.find(
-    s => s.clock != null && !s.clock.held && s.atMs >= fromMs
-  )
+  const opened = snapshots.find(s => s.atMs >= fromMs)
   const last = snapshots.findLast(s => s.clock != null)
-  if (first?.clock == null || last?.clock == null || last.atMs <= first.atMs)
-    return 0
+  if (opened == null || last?.clock == null) return 0
+  const lastClockSec = last.clock.clockSec
+  const playing = snapshots.filter(
+    s =>
+      s.clock != null &&
+      !s.clock.held &&
+      s.atMs >= opened.atMs &&
+      s.atMs < last.atMs &&
+      s.clock.clockSec <= lastClockSec
+  )
+  const first =
+    playing.find(s => s.atMs >= opened.atMs + STALE_MS) ?? playing[0]
+  if (first?.clock == null) return 0
   const passed = (last.atMs - first.atMs) / 1000
-  return Math.max(0, passed - (last.clock.clockSec - first.clock.clockSec))
+  return Math.max(0, passed - (lastClockSec - first.clock.clockSec))
 }
 
 /**

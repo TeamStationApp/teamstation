@@ -211,6 +211,26 @@ describe("playback probe: the play window's clock shortfall", function () {
     assert.equal(playShortfallSec(snapshots, 800), 0)
   })
 
+  it('skips a stale read at the old place before a backward landing', function () {
+    // Scrubbed from 180 s back to 20 s: the first read after the release
+    // still shows the old place playing, and no read caught the hold.
+    const snapshots = [snap(10_500, 180, 200), snap(13_500, 21, 200)]
+    assert.equal(playShortfallSec(snapshots, 10_000), 0)
+    const got = landed({ snapshots, fraction: 0.1, playFromMs: 10_000 })
+    assert.equal(got.terms.windowSec, 0)
+  })
+
+  it("skips the window's stale first second while a later read is left", function () {
+    // The read at 10 200 ms is the old place a second ahead; from 11 500 ms
+    // the clock lost 1 s over 10 s.
+    const snapshots = [
+      snap(10_200, 31, 60),
+      snap(11_500, 30, 61),
+      snap(21_500, 39, 71)
+    ]
+    assert.equal(playShortfallSec(snapshots, 10_000), 1)
+  })
+
   it('is never below 0, and 0 without two snapshots', function () {
     assert.equal(
       playShortfallSec([snap(1000, 10, 20), snap(2000, 12, 22)], 0),
