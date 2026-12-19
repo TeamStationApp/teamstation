@@ -24,6 +24,7 @@ import {
   worksWhileHidden,
   zoneAt
 } from '../pressGrid'
+import { isLanding, landHeldSeek, mayPlay } from '../seekLanding'
 import { SLOW_RATE } from '../slowMotion'
 import { volumeSettable } from '../sponsors/useGameVolume'
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts'
@@ -245,6 +246,32 @@ const JOIN_POLL_MS = 30
  */
 function noteTile(element: TileHandle, what: string): void {
   trace(element, what, what.startsWith('seek:') ? { seek: true } : undefined)
+}
+
+/**
+ * Holds a tile paused, unless its player is landing a seek (`isLanding`):
+ * that one plays, muted, only until the seek has finished, and pauses itself
+ * there. Paused mid-seek, Safari's own player on an iPhone often never
+ * finishes the seek, and the grid waited for it for good. So a tile still
+ * seeking while it plays — sent while the grid ran it — is handed to its
+ * landing (`landHeldSeek`) rather than paused.
+ */
+function holdPaused(element: TileHandle, site: string): void {
+  if (isLanding(element)) return
+  if (landHeldSeek(element)) {
+    noteTile(element, `landing:${site}`)
+    return
+  }
+  noteTile(element, `pause():${site}`)
+  element.pause()
+}
+
+/**
+ * Whether a tile is running: playing, and not only landing a seek, which
+ * is a held tile still on its way to where it was sent.
+ */
+function runningNow(element: TileHandle): boolean {
+  return !element.paused && !isLanding(element)
 }
 
 /**
@@ -631,6 +658,12 @@ export function useMultiCam(
   const [soundBlocked, setSoundBlocked] = useState(false)
   const soundBlockedRef = useRef(false)
   const playTile = useCallback((element: TileHandle, site: string): void => {
+    // Before its load's metadata a Safari tile is not played: its landing
+    // plays it after the metadata and the seek written there (`mayPlay`).
+    if (!mayPlay(element)) {
+      noteTile(element, `play-deferred:${site}`)
+      return
+    }
     noteTile(element, `play():${site}`)
     element.play().catch((error: unknown) => {
       const refused = error instanceof Error && error.name === 'NotAllowedError'
@@ -1006,8 +1039,7 @@ export function useMultiCam(
           noteTile(element, 'seek:park')
         }
         intents.current.set(id, false)
-        noteTile(element, 'pause():park')
-        element.pause()
+        holdPaused(element, 'park')
         setTiles(current => ({
           ...current,
           [id]: { ...(current[id] ?? freshTile()), parked: correction.reason }
@@ -1036,10 +1068,7 @@ export function useMultiCam(
         crawling || (playing && flowing.current && !leftOut.current.has(id))
       intents.current.set(id, run)
       if (run) playTile(element, 'arrive')
-      else {
-        noteTile(element, 'pause():arrive')
-        element.pause()
-      }
+      else holdPaused(element, 'arrive')
       // The last tile to arrive is often the one the others were waiting for.
       if (!crawling && !flowing.current && instant != null) {
         gateRef.current?.(instant)
@@ -1091,7 +1120,7 @@ export function useMultiCam(
       if (id == null || id === except || joining.current.has(id)) continue
       const element = elements.current.get(id)
       const video = chosenRef.current.find(one => one.id === id)
-      if (element == null || video == null || element.paused) continue
+      if (element == null || video == null || !runningNow(element)) continue
       const there = wallAt(video, element.currentTime)
       if (there != null) return there
     }
@@ -1134,10 +1163,7 @@ export function useMultiCam(
     if (target == null) return
     if (element.playbackRate !== 1) element.playbackRate = 1
     intents.current.set(video.id, false)
-    if (!element.paused) {
-      noteTile(element, 'pause():join')
-      element.pause()
-    }
+    if (!element.paused) holdPaused(element, 'join')
     element.currentTime = target + leadSec
     noteTile(element, 'seek:join')
     seekedAt.current.set(video.id, Date.now() + leadSec * 1000)
@@ -1163,10 +1189,7 @@ export function useMultiCam(
         // the handle takes that for a play. Left running, it moved on as
         // fast as the game, never reached, and the watchdog leaves a joining
         // tile to its join: it ran that far ahead for good.
-        if (!element.paused) {
-          noteTile(element, 'pause():join_wait')
-          element.pause()
-        }
+        if (!element.paused) holdPaused(element, 'join_wait')
         const now = gameNow(video.id)
         const there = wallAt(video, element.currentTime)
         // Nothing to follow: as good a guess as any is the lead itself.
@@ -1228,10 +1251,7 @@ export function useMultiCam(
           return
         }
         // Held for the game, though its player started itself (`joinAhead`).
-        if (!element.paused) {
-          noteTile(element, 'pause():far_wait')
-          element.pause()
-        }
+        if (!element.paused) holdPaused(element, 'far_wait')
         const now = gameNow(video.id)
         const there = wallAt(video, element.currentTime)
         if (there == null) return
@@ -1369,10 +1389,7 @@ export function useMultiCam(
         if (correction.kind === 'park') {
           farSent.current.delete(video.id)
           intents.current.set(video.id, false)
-          if (!element.paused) {
-            noteTile(element, 'pause():park')
-            element.pause()
-          }
+          if (!element.paused) holdPaused(element, 'park')
           // Waiting for its live footage to reach the game: left where it is,
           // with nothing sought, until its mapping says the footage is there.
           if (correction.reason === 'notYet') {
@@ -1431,10 +1448,7 @@ export function useMultiCam(
         const farSide = farSideOfHole(video, wallMs)
         if (farSide != null) {
           intents.current.set(video.id, false)
-          if (!element.paused) {
-            noteTile(element, 'pause():far')
-            element.pause()
-          }
+          if (!element.paused) holdPaused(element, 'far')
           const sent = farSent.current.get(video.id)
           if (
             Math.abs(element.currentTime - farSide) > 0.5 &&
@@ -1464,6 +1478,28 @@ export function useMultiCam(
         // seek costs more than the gap everywhere but Chrome (`align.ts`).
         const target = secondsAt(video, wallMs)
         const errorSec = target == null ? 0 : target - element.currentTime
+        // Still landing a seek — the gate let the grid go on another angle's
+        // word before this one's finished — it is left to land: wanted, so
+        // its landing leaves it playing, and judged once it runs. Joined
+        // now, its unfinished seek was replaced by one another lead ahead.
+        if (
+          mode === 'settle' &&
+          run &&
+          crawl.current == null &&
+          target != null &&
+          isLanding(element)
+        ) {
+          intents.current.set(video.id, true)
+          setTiles(current =>
+            current[video.id]?.parked == null
+              ? current
+              : {
+                  ...current,
+                  [video.id]: { ...current[video.id], parked: null }
+                }
+          )
+          continue
+        }
         // Joining — starting late, coming back, or too far out to close by
         // speed — it is sent just ahead and started when the game gets there.
         const joins =
@@ -1471,7 +1507,7 @@ export function useMultiCam(
           run &&
           crawl.current == null &&
           target != null &&
-          (element.paused ||
+          (!runningNow(element) ||
             (Math.abs(errorSec) > NUDGE_MAX_SEC &&
               worthCorrecting(element.readyState, errorSec)))
         if (joins) {
@@ -1502,7 +1538,8 @@ export function useMultiCam(
         // same quarter rate as the clock. A native seek can land on an
         // earlier keyframe; chasing the moving target would replay it again
         // and again. A newly unparked tile or a jump across a hole still seeks.
-        const coasting = mode === 'crawl' && !element.paused && carried == null
+        const coasting =
+          mode === 'crawl' && runningNow(element) && carried == null
         if (correction.kind === 'seek' && !nudging && !coasting) {
           // Not a tile with nothing in hand: it cannot show where it is, let
           // alone where it is moved to, and every seek would be a fresh excuse
@@ -1548,8 +1585,7 @@ export function useMultiCam(
         if (run && element.paused) {
           playTile(element, mode)
         } else if (!run && !element.paused) {
-          noteTile(element, `pause():${mode}`)
-          element.pause()
+          holdPaused(element, mode)
         }
       }
     },
@@ -1666,9 +1702,10 @@ export function useMultiCam(
     // heard, which is never moved, or failing that any tile still playing.
     // The watchdog last set it up to a second ago, and starting again from
     // there put every tile back by however far it had played since.
-    const running = chosen.filter(
-      video => elements.current.get(video.id)?.paused === false
-    )
+    const running = chosen.filter(video => {
+      const element = elements.current.get(video.id)
+      return element != null && runningNow(element)
+    })
     const from = running.find(video => video.id === heardId) ?? running[0]
     const fromElement = from == null ? null : elements.current.get(from.id)
     const stoppedAt =
@@ -1682,8 +1719,7 @@ export function useMultiCam(
     for (const [id, element] of elements.current) {
       if (element.paused) continue
       intents.current.set(id, false)
-      noteTile(element, 'pause():hold')
-      element.pause()
+      holdPaused(element, 'hold')
     }
   }, [chosen, heardId])
 
@@ -1950,7 +1986,8 @@ export function useMultiCam(
             ? ''
             : `net ${element.networkState}  `) +
           (element.seeking === true ? 'seeking  ' : '') +
-          `${element.paused ? 'paused' : 'playing'}  ${stalled}` +
+          `${runningNow(element) ? 'playing' : 'paused'}  ${stalled}` +
+          (isLanding(element) ? '  landing' : '') +
           (tile?.parked != null ? `  parked ${tile.parked}` : '') +
           (leftOut.current.has(video.id) ? '  left out' : '') +
           // What the gate holds against it: how long it has been short,
@@ -2018,7 +2055,7 @@ export function useMultiCam(
         started &&
         !ours &&
         hasStalled({
-          paused: tileElement.paused,
+          paused: !runningNow(tileElement),
           progressed,
           unchangedForMs: WATCHDOG_MS
         })
@@ -2123,7 +2160,7 @@ export function useMultiCam(
     const showing = covering.filter(tile => {
       if (restoring.current.has(tile.id)) return false
       const tileElement = elements.current.get(tile.id)
-      if (tileElement == null || tileElement.paused) return false
+      if (tileElement == null || !runningNow(tileElement)) return false
       // Not stuck, either: a picture that has stopped is not a clock,
       // however healthy the connection looks.
       const stalledSince = tiles[tile.id]?.stalledSince
@@ -2427,8 +2464,23 @@ export function useMultiCam(
         // watchdog lets it.
         const run = next && flowing.current && !leftOut.current.has(video.id)
         intents.current.set(video.id, run)
-        if (run) playTile(element, 'viewer')
-        else {
+        if (run) {
+          // A heard tile still landing plays already, muted: the play does
+          // nothing, so this tap gives it its sound, or none will.
+          if (
+            isLanding(element) &&
+            video.id === heardRef.current &&
+            crawl.current == null &&
+            !soundOffRef.current &&
+            !soundBlockedRef.current
+          )
+            element.muted = false
+          playTile(element, 'viewer')
+        } else if (next) {
+          // Play pressed while the grid holds it: held like any held tile, so
+          // a landing seek is left to finish and pause itself.
+          holdPaused(element, 'viewer')
+        } else {
           noteTile(element, 'pause():viewer')
           element.pause()
         }
@@ -2491,7 +2543,10 @@ export function useMultiCam(
         id !== heardRef.current ||
         soundOffRef.current ||
         soundBlockedRef.current
-      if (tile.muted !== muted) tile.muted = muted
+      // A tile landing a seek gets its sound back when it lands: unmuted
+      // now, outside a tap, an iPhone would pause it mid-seek.
+      if (tile.muted !== muted && (muted || !isLanding(tile)))
+        tile.muted = muted
     }
   }, [advanceSlowClock])
 
@@ -2977,7 +3032,7 @@ export function useMultiCam(
     waiting,
     soundBlocked,
     soundHeld: (id: string): void => {
-      // The heard angle now: a tile's prime calls this from the render that
+      // The heard angle now: a tile's landing calls this from the render that
       // attached it, and the viewer may have chosen another since.
       if (id !== heardRef.current) return
       soundBlockedRef.current = true

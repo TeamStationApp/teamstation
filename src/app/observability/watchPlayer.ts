@@ -1,5 +1,6 @@
 import type { EventName, Property } from '../../common/observability/contract'
 import { WatchClock } from '../../common/observability/watch'
+import { isLanding, onLandingEnd } from '../player/seekLanding'
 import type { VideoEventName, VideoHandle } from '../player/videoHandle'
 
 /** Passive observer: never seeks, pauses, starts, or changes player properties. */
@@ -17,8 +18,11 @@ export function watchPlayer(
   close: () => void
 } {
   let clock: WatchClock | undefined
+  // A held grid tile played, muted, only to finish a seek (`seekLanding`) is
+  // not being watched: its play state and time are held back until it ends.
   let playing =
-    player.actuallyPlaying ?? (!player.paused && player.readyState >= 3)
+    !isLanding(player) &&
+    (player.actuallyPlaying ?? (!player.paused && player.readyState >= 3))
   let buffering = false
   let seeking: number | undefined
   const state = (): void => {
@@ -54,6 +58,12 @@ export function watchPlayer(
   }
   const handlers: Partial<Record<VideoEventName, () => void>> = {
     playing: () => {
+      // A landing's own `playing`, queued behind the event it landed on, is
+      // heard once it has paused the tile again: not playback either. A
+      // phone's player says whether it plays (`actuallyPlaying`); its
+      // `paused` is the wish, which a native report may run ahead of.
+      if (isLanding(player) || !(player.actuallyPlaying ?? !player.paused))
+        return
       playing = true
       buffering = false
       seeking = undefined
@@ -64,6 +74,7 @@ export function watchPlayer(
       state()
     },
     waiting: () => {
+      if (isLanding(player)) return
       buffering = true
       state()
     },
@@ -85,7 +96,7 @@ export function watchPlayer(
     },
     seeked: () => {
       buffering = false
-      playing = player.actuallyPlaying ?? !player.paused
+      if (!isLanding(player)) playing = player.actuallyPlaying ?? !player.paused
       state()
     },
     timeupdate: state,
@@ -101,9 +112,21 @@ export function watchPlayer(
       stop(false)
     }
   }
+  /** A landing over: left playing for the grid, it is watched from here. */
+  const landed = (): void => {
+    playing = player.actuallyPlaying ?? !player.paused
+    if (!playing) {
+      state()
+      return
+    }
+    buffering = false
+    seeking = undefined
+    start()
+  }
   start()
   for (const [event, handler] of Object.entries(handlers))
     player.addEventListener(event as VideoEventName, handler)
+  const stopLanded = onLandingEnd(player, landed)
   return {
     select: value => {
       selected = value
@@ -114,6 +137,7 @@ export function watchPlayer(
       state()
     },
     close: () => {
+      stopLanded()
       for (const [event, handler] of Object.entries(handlers))
         player.removeEventListener(event as VideoEventName, handler)
       stop(false)

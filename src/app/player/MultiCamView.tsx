@@ -45,6 +45,7 @@ import {
   useGridBoard
 } from './scoreboardOverlay/GridScoreboard'
 import type { Size } from './scoreboardOverlay/overlayLayout'
+import { isLanding } from './seekLanding'
 import { reelAspect } from './sponsors/reelTimeline'
 import { SponsorLogoOverlay } from './sponsors/SponsorLogoOverlay'
 import { SponsorReel } from './sponsors/SponsorReel'
@@ -785,8 +786,12 @@ function Tile(props: {
   // sound the view wants (`PlayIntent.muted`).
   const mutedNow = useRef(props.muted)
   mutedNow.current = props.muted
+  // A tile landing a seek is left muted: the landing puts back `mutedNow`
+  // when it lands, and unmuted now, outside a tap, an iPhone pauses it.
   useEffect(() => {
-    if (element.current != null) element.current.muted = props.muted
+    const node = element.current
+    if (node == null || (!props.muted && isLanding(node))) return
+    node.muted = props.muted
   }, [props.muted])
 
   // This tile's own source, attached when it has one and detached with it.

@@ -67,6 +67,7 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
+- fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 
 ## 1.6.2 (2026-12-18)
 

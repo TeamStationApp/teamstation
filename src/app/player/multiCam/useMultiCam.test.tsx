@@ -15,6 +15,7 @@ import type { WallAnchor } from '../../../common/wallTimeline'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { setTracing } from '../playerTrace'
+import { endLanding, setLander, startLanding } from '../seekLanding'
 import { SLOW_RATE } from '../slowMotion'
 import type { VideoEventName } from '../videoHandle'
 import type { AngleVideo } from '../wallClock'
@@ -1699,6 +1700,224 @@ describe('useMultiCam buffering', function () {
     }
   })
 
+  it('leaves a tile landing its seek playing at the arrival and the hold, takes no clock from it, and holds it once landed (U7)', async function () {
+    this.timeout(8000)
+    let landing: FakeTile | undefined
+    const { mc, tiles } = await grid({}, { debug: true }, tiles => {
+      fill(tiles.A, [120, 123])
+      fill(tiles.B, [60, 70])
+      // Safari's player lands its first seek playing, muted (`attachHls`):
+      // still seeking, with too little to play on.
+      landing = tiles.A
+      tiles.A.paused = false
+      tiles.A.seeking = true
+      tiles.A.readyState = 2
+      startLanding(tiles.A)
+    })
+    try {
+      expect(tiles.A.paused, 'the arrival leaves it landing').equals(false)
+      expect(tiles.A.pauses).equals(0)
+      expect(tiles.B.paused).equals(true)
+      // Played a little past where it was sent while it lands.
+      tiles.A.currentTime = 121
+      await ticks(1)
+      expect(mc().waiting).equals(true)
+      expect(tiles.A.pauses, 'nor does the hold pause it').equals(0)
+      expect(mc().wallNow(), 'no clock from a landing tile').equals(
+        T0 + 120_000
+      )
+      expect(mc().readout[0]).match(
+        / {2}seeking {2}paused {2}ok {2}landing {2}/
+      )
+      // Its landing over before it landed (a reset), a tile still playing is
+      // held like any other.
+      endLanding(tiles.A)
+      await ticks(1)
+      expect(tiles.A.paused).equals(true)
+      expect(mc().readout[0]).not.match(/landing/)
+      // And the gate lets it go once it holds enough, as before.
+      tiles.A.seeking = false
+      tiles.A.readyState = 4
+      fill(tiles.A, [120, 126])
+      await ticks(2)
+      expect(mc().waiting).equals(false)
+      expect(tiles.A.paused).equals(false)
+    } finally {
+      if (landing != null) endLanding(landing)
+    }
+  })
+
+  it('leaves a landing tile playing when play is pressed while the grid still holds it (U7)', async function () {
+    this.timeout(8000)
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      fill(tiles.A, [120, 123])
+      fill(tiles.B, [60, 70])
+    })
+    await ticks(1)
+    expect(mc().waiting, 'held, filling').equals(true)
+    // Paused by the viewer, then scrubbed: Safari lands the seek playing.
+    await act(async () => {
+      mc().toggle()
+    })
+    tiles.A.paused = false
+    tiles.A.seeking = true
+    tiles.A.readyState = 2
+    startLanding(tiles.A)
+    const pauses = tiles.A.pauses
+    try {
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(mc().waiting, 'still held').equals(true)
+      expect(tiles.A.pauses, 'left to land').equals(pauses)
+      expect(tiles.A.paused).equals(false)
+      expect(tiles.B.paused).equals(true)
+    } finally {
+      endLanding(tiles.A)
+    }
+  })
+
+  it('asks a tile’s player before every play, and leaves one that may not play yet to its landing (the one guard)', async function () {
+    let may = true
+    let asked = 0
+    const { mc, tiles } = await grid()
+    const drop = setLander(tiles.A, {
+      mayPlay: () => {
+        asked += 1
+        return may
+      },
+      holdSeek: () => false
+    })
+    try {
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(tiles.A.paused).equals(true)
+      // Reset by a reload, before its metadata: its player says not yet.
+      may = false
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(asked, 'the grid asked').greaterThan(0)
+      expect(tiles.A.paused, 'its play waits for its landing').equals(true)
+      expect(tiles.B.paused, 'a tile without a landing plays').equals(false)
+      may = true
+      await act(async () => {
+        mc().toggle()
+      })
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(tiles.A.paused).equals(false)
+    } finally {
+      drop()
+    }
+  })
+
+  it('hands a tile it holds while it still seeks, playing, to its landing instead of pausing it mid-seek (the 5.25 s near-end stand)', async function () {
+    this.timeout(8000)
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      fill(tiles.A, [120, 123])
+      fill(tiles.B, [60, 70])
+    })
+    await ticks(1)
+    expect(mc().waiting, 'held, filling').equals(true)
+    await act(async () => {
+      mc().toggle()
+    })
+    // Sent while the grid ran it: still seeking, playing, not landing.
+    tiles.A.paused = false
+    tiles.A.seeking = true
+    tiles.A.readyState = 2
+    let took = 0
+    const drop = setLander(tiles.A, {
+      mayPlay: () => true,
+      holdSeek: () => {
+        took += 1
+        startLanding(tiles.A)
+        return true
+      }
+    })
+    const pauses = tiles.A.pauses
+    try {
+      // Play pressed while the grid still holds it: held, as at the gate.
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(took, 'handed to its landing').equals(1)
+      expect(tiles.A.pauses, 'never paused mid-seek').equals(pauses)
+      expect(tiles.A.paused).equals(false)
+      expect(tiles.B.paused, 'a tile not seeking is paused').equals(true)
+    } finally {
+      endLanding(tiles.A)
+      drop()
+    }
+  })
+
+  it('pauses a landing tile at once for the viewer’s pause (U7)', async function () {
+    const { mc, tiles } = await grid()
+    expect(tiles.A.paused).equals(false)
+    startLanding(tiles.A)
+    try {
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(tiles.A.paused).equals(true)
+      expect(tiles.B.paused).equals(true)
+    } finally {
+      endLanding(tiles.A)
+    }
+  })
+
+  it('gives a landing heard tile its sound inside the play tap, and leaves the others silent (U7)', async function () {
+    const { mc, tiles } = await grid()
+    expect(mc().heardId).equals('A')
+    await act(async () => {
+      mc().toggle()
+    })
+    // Scrubbed while paused: Safari lands both seeks playing, muted.
+    for (const tile of [tiles.A, tiles.B]) {
+      tile.paused = false
+      tile.muted = true
+      startLanding(tile)
+    }
+    try {
+      await act(async () => {
+        mc().toggle()
+      })
+      expect(tiles.A.muted, 'the heard tile, inside the tap').equals(false)
+      expect(tiles.B.muted, 'nobody hears B').equals(true)
+    } finally {
+      endLanding(tiles.A)
+      endLanding(tiles.B)
+    }
+  })
+
+  it('leaves a heard tile landing a seek muted at a crawl’s end, for the landing to give back (U7)', async function () {
+    const { mc, tiles } = await grid()
+    await act(async () => {
+      mc().pressStart(1, WIDTH * 0.9, HEIGHT * 0.5, 0)
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 600))
+    })
+    expect(mc().slow).equals(SLOW_RATE)
+    expect(tiles.A.muted).equals(true)
+    startLanding(tiles.A)
+    try {
+      await act(async () => {
+        mc().pressEnd(1, WIDTH * 0.9, HEIGHT * 0.5)
+      })
+      expect(mc().slow).equals(0)
+      expect(
+        tiles.A.muted,
+        'unmuted outside a tap, an iPhone pauses it'
+      ).equals(true)
+    } finally {
+      endLanding(tiles.A)
+    }
+  })
+
   it('draws no trace for a tile that keeps none, as a phone app’s, and the rest as before (U4)', async function () {
     this.timeout(5000)
     setTracing(false)
@@ -2090,6 +2309,31 @@ describe('useMultiCam buffering', function () {
     expect(tiles.A.paused).equals(false)
     expect(tiles.A.currentTime).equals(120.8)
     expect(tiles.B.currentTime).equals(60.8)
+  })
+
+  it('leaves a tile still landing its seek, after another angle let the grid go, to land rather than joining it again', async function () {
+    this.timeout(8000)
+    const { mc, tiles } = await grid()
+    expect(tiles.A.paused).equals(false)
+    await ticks(1)
+    // A carries the game; B's player still lands the scrub's seek, playing,
+    // muted, where the game is.
+    tiles.A.currentTime = 121
+    tiles.B.currentTime = 61
+    tiles.B.seeking = true
+    tiles.B.readyState = 4
+    startLanding(tiles.B)
+    try {
+      await ticks(1)
+      expect(tiles.B.currentTime, 'its seek is not replaced').equals(61)
+      expect(tiles.B.paused).equals(false)
+      expect(
+        mc().intents.current.get('B'),
+        'wanted: its landing leaves it playing'
+      ).equals(true)
+    } finally {
+      endLanding(tiles.B)
+    }
   })
 
   it('forgives a phone tile buffering while it joins, and no longer', async function () {

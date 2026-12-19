@@ -72,7 +72,9 @@ const tsSuites = [
   'src/server/nodeSettings.integration.test.ts',
   'src/server/routes/highlightRoutes.integration.test.ts',
   // The phone's icon font, with the event card's full-screen icon (M5).
-  'src/app/components/iconFont.test.ts'
+  'src/app/components/iconFont.test.ts',
+  // Viewing analytics, which a seek's landing play must not count.
+  'src/app/observability/watchPlayer.test.ts'
 ]
 
 /**

@@ -89,9 +89,9 @@ export interface PlayIntent {
    */
   onSoundHeld?: () => void
   /**
-   * Whether the owner wants this player silent now: the sound a silent first
-   * play (`primeSilently`) puts back is this, not the element's at the start,
-   * which can be from before the owner had set it.
+   * Whether the owner wants this player silent now: the sound a silent
+   * landing play (`landSilently`) puts back is this, not the element's at its
+   * start, which can be from before the owner had set it.
    */
   muted?: () => boolean
   /**

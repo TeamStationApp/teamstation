@@ -119,6 +119,25 @@ describe('playback probe: readout', function () {
     assert.equal(readout.tiles.length, 3)
   })
 
+  it('reads a tile landing a seek as paused, its parked field still read (U7)', function () {
+    // `showReadout` for a held tile that plays, muted, only to finish a seek.
+    const line =
+      'Primary   buf 0.4s  ready 3  at 51.9  to 51.9  end 165.0  net 2  ' +
+      'seeking  paused  ok  landing  parked notYet  short 1.2s  map hls'
+    const readout = parseReadout(
+      [
+        line,
+        'clock 51.9s  held  ahead ≤ 30s  heard Primary  gate 1 short 1.2s'
+      ],
+      0
+    )
+    assert.equal(readout.tiles.length, 1)
+    assert.equal(readout.tiles[0].playing, false)
+    assert.equal(readout.tiles[0].stalledSec, null)
+    assert.equal(readout.tiles[0].parked, 'notYet')
+    assert.equal(readout.clock?.held, true)
+  })
+
   it('passes a tile moving at real speed with the grid playing', function () {
     const verdict = judgeReadout(snapshots([100, 100.5, 101, 101.5, 102]))
     assert.equal(verdict.pass, true)

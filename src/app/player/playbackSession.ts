@@ -13,6 +13,7 @@ import { RateLimit } from '../../common/observability/rateLimit'
 import { emitAppLog } from '../observability/log'
 import { randomUuid } from '../stream/deviceId'
 import type { PlayIntent } from './playIntent'
+import { isLanding, onLandingEnd } from './seekLanding'
 import { seekableEndOf, type VideoHandle } from './videoHandle'
 
 /**
@@ -341,6 +342,7 @@ export class PlaybackSession {
   private askedAt: number | null = null
   private missedSaid = false
   private readonly listeners: Array<[(typeof LISTENED)[number], () => void]>
+  private readonly stopLanded: () => void
 
   constructor(
     private readonly handle: VideoHandle,
@@ -372,6 +374,11 @@ export class PlaybackSession {
       return [name, listener]
     })
     if (!handle.paused) this.askedAt = this.attachedAt
+    // A landing left playing for the grid is playback from there: its play
+    // was the landing's, so the wait for a first frame starts now.
+    this.stopLanded = onLandingEnd(handle, () => {
+      if (!handle.paused) this.askedAt ??= this.clock()
+    })
   }
 
   /** Seconds since attach, as a property value. */
@@ -471,6 +478,9 @@ export class PlaybackSession {
     if (this.seekFrom != null && now - this.seekFrom.at > SEEK_STALE_MS)
       this.seekFrom = null
     this.checkMissed(now)
+    // A held grid tile played, muted, only to finish a seek (`seekLanding`):
+    // its play, picture and waits are the landing's, not the viewer's.
+    if (isLanding(handle) && this.landing(name, now)) return
     switch (name) {
       case 'loadedmetadata': {
         this.metadataCount += 1
@@ -501,6 +511,10 @@ export class PlaybackSession {
         if (this.firstFrameAt == null) this.askedAt = null
         return
       case 'playing':
+        // A landing's own `playing`, heard after it paused the tile again,
+        // says nothing. A phone's player says whether it plays; its `paused`
+        // is the wish.
+        if (!(handle.actuallyPlaying ?? !handle.paused)) return
         // A phone's player can say it plays again without a `seeked` for a
         // seek it made itself: playing is the seek's end.
         if (this.seekFrom != null) this.finishSeek()
@@ -571,6 +585,30 @@ export class PlaybackSession {
         return
       case 'error':
         this.elementError()
+    }
+  }
+
+  /**
+   * An event that arrives while the player is landing a seek, taken as the
+   * landing's: true when handled here. A play sets no wait for a first
+   * frame, a `playing` neither ends a stall nor finishes the seek (which is
+   * still under way: it ends at `seeked`), a `waiting` opens no stall, and
+   * time moving is neither watched nor a first frame. Every other event is
+   * the switch's, as ever.
+   */
+  private landing(name: (typeof LISTENED)[number], now: number): boolean {
+    switch (name) {
+      case 'play':
+      case 'playing':
+      case 'waiting':
+        return true
+      case 'timeupdate':
+        this.lastTickAt = now
+        if (this.seekFrom == null) this.lastPos = this.handle.currentTime
+        this.lastEnd = seekableEndOf(this.handle)
+        return true
+      default:
+        return false
     }
   }
 
@@ -756,6 +794,7 @@ export class PlaybackSession {
       ...this.place()
     })
     this.ended = true
+    this.stopLanded()
     for (const [name, listener] of this.listeners)
       this.handle.removeEventListener(name, listener)
     if (sessions.get(this.handle) === this) sessions.delete(this.handle)
