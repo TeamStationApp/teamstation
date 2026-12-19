@@ -189,7 +189,8 @@ export function useBrowserBack(
   onRoute: (route: Route, onHandled?: (accepted: boolean) => void) => void,
   // The shell checks before leaving and reports rejection through onHandled.
   _beforeLeave?: () => Promise<boolean>,
-  beforeNewHistory?: (position: number) => void
+  beforeNewHistory?: (position: number) => void,
+  _holds?: () => boolean
 ): void {
   useEffect(() => {
     // A new subscription starts clear, as the one it replaces ends: a

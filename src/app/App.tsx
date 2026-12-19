@@ -208,6 +208,11 @@ import {
   GameFormScreen,
   type GameSettingsResult
 } from './screens/GameFormScreen'
+import { GameRulesScreen, type GameRulesSeed } from './screens/GameRulesScreen'
+import {
+  forgetGameRulesWrites,
+  onGameRulesWrite
+} from './screens/gameRulesWrites'
 import { type GamePlaybackReturn, GameScreen } from './screens/GameScreen'
 import { GamesFeedScreen } from './screens/GamesFeedScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
@@ -799,6 +804,38 @@ function Shell(props: AppProps): React.ReactElement {
     }
   })
   /**
+   * What a Game Rules screen opened from settings starts from, by `kind:id`
+   * (what they hold, or their read under way), so it reads nothing of its
+   * own; a read by address and each save replace it, and any stored Game
+   * Rules write drops them all. It lives while a
+   * Game Rules frame of that level is in any tab's stack.
+   */
+  const gameRulesSeed = useRef(
+    new Map<string, GameRulesSeed | Promise<GameRulesSeed>>()
+  )
+  useEffect(() => {
+    const held = new Set(
+      Object.values(stacks).flatMap(frames =>
+        frames.flatMap(frame =>
+          frame.name === 'gameRules' ? [`${frame.kind}:${frame.id}`] : []
+        )
+      )
+    )
+    for (const key of [...gameRulesSeed.current.keys()])
+      if (!held.has(key)) gameRulesSeed.current.delete(key)
+  }, [stacks])
+  // A stored Game Rules or pair write, or a division's move into or out of
+  // a season, can change what any level resolves to, so every seed goes: a
+  // Game Rules frame kept in another tab reads again when shown. The writing
+  // frame's own save sets its seed after.
+  useEffect(
+    () =>
+      onGameRulesWrite(client, () => {
+        gameRulesSeed.current.clear()
+      }),
+    [client]
+  )
+  /**
    * Forgets the session, and what waits for Tess, and starts every tab over,
    * for sign-out and deletion alike.
    */
@@ -806,6 +843,8 @@ function Shell(props: AppProps): React.ReactElement {
     rememberSession(undefined)
     clearHomeListExpanded().catch(() => undefined)
     forgetTessQueues()
+    gameRulesSeed.current.clear()
+    forgetGameRulesWrites(client)
     setStacks({ home: [], videos: [], schedule: [], search: [], chat: [] })
     setTab('home')
   }
@@ -883,6 +922,7 @@ function Shell(props: AppProps): React.ReactElement {
     register: registerUmpireLeave,
     check: checkUmpireLeave,
     pending: popPending,
+    holds: leaveHolds,
     guard: guardUmpireLeave
   } = useUmpireLeaveGuard()
   const scoringRefresh = useRef<ScoringSettingsRefresh | undefined>(undefined)
@@ -2006,8 +2046,12 @@ function Shell(props: AppProps): React.ReactElement {
   )
   useBrowserBack(
     goFromAddress,
-    top?.name === 'umpireSchedule' ? checkUmpireLeave : undefined,
-    discardChatHistoryFrom
+    top?.name === 'umpireSchedule' || top?.name === 'gameRules'
+      ? checkUmpireLeave
+      : undefined,
+    discardChatHistoryFrom,
+    // Game Rules holds Back only while a save is under way.
+    leaveHolds
   )
 
   const captureChatLeave = useCallback(
@@ -3016,6 +3060,12 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.seasonId}
         client={client}
         seasonId={top.seasonId}
+        onOpenGameRules={(seasonId, seed) => {
+          // No seed after a failed read: Game Rules reads the season itself.
+          if (seed == null) gameRulesSeed.current.delete(`season:${seasonId}`)
+          else gameRulesSeed.current.set(`season:${seasonId}`, seed)
+          push({ name: 'gameRules', kind: 'season', id: seasonId })
+        }}
         onDeleted={league => {
           if (!live()) return
           // The season's screens go, and its league is what is left: the
@@ -3217,6 +3267,29 @@ function Shell(props: AppProps): React.ReactElement {
         fieldId={top.fieldId}
         leagueId={top.leagueId}
         onNotice={notify}
+      />
+    ) : top.name === 'gameRules' ? (
+      <GameRulesScreen
+        key={`${top.kind}:${top.id}`}
+        client={client}
+        level={top.kind}
+        id={top.id}
+        initial={gameRulesSeed.current.get(`${top.kind}:${top.id}`)}
+        onLoaded={loaded => {
+          // A remount of a frame opened by its address reads nothing.
+          gameRulesSeed.current.set(`${top.kind}:${top.id}`, loaded)
+        }}
+        onSaved={saved => {
+          // A remount of this frame shows the saved rules (or reads them,
+          // when they could not be read after the save); the settings
+          // beneath read again as they are revealed, which is after the
+          // save: leaving waits for it.
+          if (saved == null)
+            gameRulesSeed.current.delete(`${top.kind}:${top.id}`)
+          else gameRulesSeed.current.set(`${top.kind}:${top.id}`, saved)
+        }}
+        onBeforeLeave={registerUmpireLeave}
+        onCancel={pop}
       />
     ) : top.name === 'playingTimeRules' ? (
       <PlayingTimeRulesScreen
@@ -3503,6 +3576,13 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onOpenPlayingTime={group => {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
+        }}
+        onOpenGameRules={(group, seed) => {
+          // No seed after a failed read: Game Rules reads the level itself.
+          if (seed == null)
+            gameRulesSeed.current.delete(`${group.kind}:${group.id}`)
+          else gameRulesSeed.current.set(`${group.kind}:${group.id}`, seed)
+          push({ name: 'gameRules', kind: group.kind, id: group.id })
         }}
         onLocation={group => {
           if (group.kind !== 'division')
@@ -4855,8 +4935,11 @@ function heldDivision(divisionId: string): (frame: Pushed) => boolean {
 /** Whether a frame is one of this season's screens. */
 function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
   return (
-    (frame.name === 'season' || frame.name === 'seasonSettings') &&
-    frame.seasonId === seasonId
+    ((frame.name === 'season' || frame.name === 'seasonSettings') &&
+      frame.seasonId === seasonId) ||
+    (frame.name === 'gameRules' &&
+      frame.kind === 'season' &&
+      frame.id === seasonId)
   )
 }
 
@@ -4982,6 +5065,24 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     return {
       [tab]: [{ name: 'season' as const, seasonId: route.seasonId }, route]
     }
+  }
+  if (route.name === 'gameRules') {
+    // Opened by its address, the settings it is opened from are underneath:
+    // a group's settings, or a season and its settings.
+    if (route.kind === 'season')
+      return {
+        [tab]: [
+          { name: 'season' as const, seasonId: route.id },
+          { name: 'seasonSettings' as const, seasonId: route.id },
+          route
+        ]
+      }
+    const settings = {
+      name: 'groupSettings' as const,
+      kind: route.kind,
+      id: route.id
+    }
+    return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
   if (route.name === 'playingTimeRules') {
     const settings = {
