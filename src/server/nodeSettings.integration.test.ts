@@ -8,7 +8,6 @@ import {
   type NodeSettings,
   type SponsorSettings
 } from '../common/nodeSettings'
-import { PRIMARY_HOST } from '../common/primaryUrl'
 import { userIdOfGumbo } from '../common/userId'
 import { type GroupFixture, groupFixture } from '../test/groupFixtures'
 import { SESSION_COOKIE } from './auth/tokens'
@@ -301,8 +300,8 @@ describe('node settings', function () {
   })
 
   it('U1 stores the ingest host for this deployment, keeps it when a save omits it, and reads it through a 30 s cache a write forgets', async () => {
-    // The test servers run as the product's own host.
-    const own = PRIMARY_HOST
+    // The test server's deployment host, which its live routes name.
+    const own = 'localhost'
     const now = Date.now()
     // No row: the deployment's own host.
     expect(await liveIngestSettings(f.h.db, own, now)).deep.equals({

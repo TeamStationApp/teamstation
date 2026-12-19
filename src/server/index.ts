@@ -916,7 +916,7 @@ function runWorker(): void {
   )
   app.use(
     '/api/v1',
-    nodeAdministrationRoutes(db, mediaContext.space, primaryHost)
+    nodeAdministrationRoutes(db, primaryHost, mediaContext.space)
   )
   app.use(
     '/api/v1',

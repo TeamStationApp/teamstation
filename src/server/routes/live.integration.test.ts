@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import { angleLabels } from '../../app/player/multiCam/takes'
+import { defaultNodeSettings } from '../../common/nodeSettings'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -15,7 +16,7 @@ import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { listenScreenScopes } from '../../test/screenScopeNotices'
 import { hashToken } from '../auth/tokens'
-import type { Database } from '../db/database'
+import type { Database, PooledDatabase } from '../db/database'
 import { makeDatabase } from '../db/database'
 import { withAudit } from '../middleware/withAudit'
 import { withActor } from '../middleware/withAuth'
@@ -23,6 +24,7 @@ import { errorHandler } from '../middleware/withErrors'
 import { forgetScoreboardSettings, INGEST_HOST_SETTING } from '../nodeSettings'
 import { liveRoutes } from './live'
 import { mediaRoutes } from './media'
+import { nodeAdministrationRoutes } from './nodeAdministration'
 
 /**
  * Who may have a stream key, and what happens when two people ask at once.
@@ -120,6 +122,12 @@ describe('a game’s stream key over the API', function () {
         mediaRoot: MEDIA_ROOT,
         uploadsDir: MEDIA_ROOT
       })
+    )
+    // The node settings, on the same deployment host, so a saved ingest host
+    // shows in the stream URLs these routes give.
+    app.use(
+      '/api/v1',
+      nodeAdministrationRoutes(db as PooledDatabase, 'live.example')
     )
     // Mounted alongside, because deleting a recording is the other half of
     // removing a camera and the two are worth checking against one database.
@@ -795,14 +803,22 @@ describe('a game’s stream key over the API', function () {
     expect(JSON.stringify(listed.body)).not.includes('Yount')
   })
 
+  /** The manager's own first camera on gam_1, which the first test made. */
+  async function firstCamera(): Promise<string> {
+    const list = (await ask('/games/gam_1/live-streams', MANAGER))
+      .body as unknown as { mine: Array<{ id: string; slot: number }> }
+    const first = list.mine.find(row => row.slot === 1)
+    if (first == null) throw new Error('no first camera')
+    return `/games/gam_1/live-streams/${first.id}`
+  }
+
   it('U3 names the node’s ingest host in every stream URL once one is set, with no restart', async function () {
     if (db == null) this.skip()
-    const made = await ask('/games/gam_1/live-streams', MANAGER, 'POST')
-    expect(String(made.body.url)).matches(
+    const path = await firstCamera()
+    const before = await ask(`${path}/reveal`, MANAGER, 'POST')
+    expect(String(before.body.url)).matches(
       /^rtmp:\/\/live\.example:1936\/live\/ts_/
     )
-    const id = String(made.body.id)
-    const path = `/games/gam_1/live-streams/${id}`
     try {
       // What PUT /node/settings writes; the forget is the write's own, or
       // another worker's cache running out.
@@ -818,14 +834,10 @@ describe('a game’s stream key over the API', function () {
       const revealed = await ask(`${path}/reveal`, MANAGER, 'POST')
       expect(revealed.status).equals(200)
       expect(String(revealed.body.url)).equals(
-        String(made.body.url).replace('live.example', 'ingest.example')
+        String(before.body.url).replace('live.example', 'ingest.example')
       )
       const rotated = await ask(`${path}/rotate`, MANAGER, 'POST')
       expect(String(rotated.body.url)).matches(
-        /^rtmp:\/\/ingest\.example:1936\/live\/ts_/
-      )
-      const another = await ask('/games/gam_1/live-streams', MANAGER, 'POST')
-      expect(String(another.body.url)).matches(
         /^rtmp:\/\/ingest\.example:1936\/live\/ts_/
       )
     } finally {
@@ -840,6 +852,47 @@ describe('a game’s stream key over the API', function () {
     expect(String(back.body.url)).matches(
       /^rtmp:\/\/live\.example:1936\/live\/ts_/
     )
+  })
+
+  it('U3 names an ingest host saved through PUT /node/settings in the next stream URL', async function () {
+    if (db == null) this.skip()
+    const managerId = await db
+      .selectFrom('auth_sessions')
+      .select('user_id')
+      .where('token_hash', '=', hashToken(MANAGER))
+      .executeTakeFirstOrThrow()
+    const admin = async (isAdmin: boolean): Promise<void> => {
+      await db
+        ?.updateTable('users')
+        .set({ is_admin: isAdmin })
+        .where('id', '=', managerId.user_id)
+        .execute()
+    }
+    const save = async (ingestHost: string): Promise<number> =>
+      (
+        await send('/node/settings', MANAGER, 'PUT', {
+          ...defaultNodeSettings,
+          live: { ingestHost }
+        })
+      ).status
+    await admin(true)
+    try {
+      const path = await firstCamera()
+      expect(await save('ingest.example')).equals(200)
+      const made = await ask(`${path}/reveal`, MANAGER, 'POST')
+      expect(String(made.body.url)).matches(
+        /^rtmp:\/\/ingest\.example:1936\/live\/ts_/
+      )
+      expect(await save('')).equals(200)
+      const back = await ask(`${path}/reveal`, MANAGER, 'POST')
+      expect(String(back.body.url)).matches(
+        /^rtmp:\/\/live\.example:1936\/live\/ts_/
+      )
+    } finally {
+      await save('')
+      await admin(false)
+      forgetScoreboardSettings()
+    }
   })
 
   it('turns a stranger away', async function () {

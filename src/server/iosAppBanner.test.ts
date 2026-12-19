@@ -55,7 +55,7 @@ describe('the public Safari product and its stored link', () => {
         })
       return client as unknown as PoolClient
     }
-    const route = nodeAdministrationRoutes(db).stack.find(
+    const route = nodeAdministrationRoutes(db, 'app.example.test').stack.find(
       layer => layer.route?.path === '/node/ios-app-banner'
     )!.route!
     const read = async (type = 'application/json'): Promise<unknown> =>

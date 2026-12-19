@@ -5,7 +5,6 @@ import { rateLimit } from 'express-rate-limit'
 import { badRequest, unauthorized } from '../../common/errors'
 import { asNodeAccountChange } from '../../common/nodeAdministration'
 import { asNodeSettingsUpdate } from '../../common/nodeSettings'
-import { PRIMARY_HOST } from '../../common/primaryUrl'
 import { asUserId } from '../../common/userId'
 import {
   changeNodeAccount,
@@ -62,12 +61,13 @@ export const USER_MANAGEMENT_LIMIT = { windowMs: 60_000, limit: 120 }
 
 export function nodeAdministrationRoutes(
   db: PooledDatabase,
-  space?: SpaceSettings,
   /**
-   * This deployment's own host, `primaryHost`: the node's ingest host is
-   * stored for it, and a row copied from another deployment is ignored.
+   * This deployment's own host, `primaryHost`, the one its stream URLs
+   * name: the node's ingest host is stored for it, and a row copied from
+   * another deployment is ignored.
    */
-  deploymentHost: string = PRIMARY_HOST
+  deploymentHost: string,
+  space?: SpaceSettings
 ): Router {
   const router = Router()
   const peopleLimit = rateLimit({
