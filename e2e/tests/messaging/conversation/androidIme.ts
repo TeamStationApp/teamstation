@@ -142,7 +142,8 @@ export interface ImeDevice {
   platformInfo: (options: { signal: AbortSignal }) => Promise<unknown>
   command: (
     name: 'keyboardVisible',
-    value: null,
+    // keyboardVisible takes no value: Mason's client refuses even a null one.
+    value: undefined,
     options: { signal: AbortSignal }
   ) => Promise<unknown>
 }
@@ -200,7 +201,8 @@ export async function observeAndroidIme(
       return await masonCommand(
         'android-ime-frame',
         commands,
-        async () => await device.command('keyboardVisible', null, { signal })
+        async () =>
+          await device.command('keyboardVisible', undefined, { signal })
       )
     }
     let answer = await read()

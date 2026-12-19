@@ -62,6 +62,7 @@ import type {
   ConversationAccess,
   ConversationPeer
 } from './conversationScenarios'
+import { postOwnNoteWithReply } from './ownNoteReply'
 
 /** The conversation world's name, whose people the scenarios run as. */
 const CONVERSATION_WORLD = 'conversation'
@@ -365,7 +366,12 @@ export async function conversationRun(
       group,
       'Who can bring the pitching net?'
     )
-    const outgoing = await post(viewer, group, 'I can bring the pitching net.')
+    // One peer reply quoting the viewer's own note, right after it: a native
+    // run reaches the note through that reply.
+    const { outgoing } = await postOwnNoteWithReply(
+      async (who, body, options) => await post(who, group, body, options),
+      { viewer, peer: sender, body: 'I can bring the pitching net.' }
+    )
     const target = await post(sender, group, 'Batting order is up.')
     for (const body of [
       'Thanks, see everyone Saturday.',
