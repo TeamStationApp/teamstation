@@ -305,6 +305,23 @@ export function takeEndRules(
 }
 
 /**
+ * The counter's rules for a filmed scrub's screenshots after its film,
+ * `taken` of them: it asks no more readable samples than were taken, as a
+ * slow screenshot call leaves fewer, but never fewer than two. One reading
+ * has no repeat to find and no rate to time, so it cannot show the counter
+ * playing on, and the check fails on its count rather than passing.
+ */
+export function countedRules(
+  taken: number,
+  rules: CounterRules = COUNTER_RULES
+): CounterRules {
+  return {
+    ...rules,
+    minReadable: Math.max(2, Math.min(rules.minReadable, taken))
+  }
+}
+
+/**
  * Whether a player that reached the take's end at `endAtMs` stopped there:
  * every reading a second or more after it shows the last frame, give or
  * take a second's frames. One that shows elsewhere — looped to the start,
