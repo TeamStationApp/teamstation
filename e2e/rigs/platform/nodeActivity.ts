@@ -152,18 +152,24 @@ async function tapFound(
 
 /**
  * Taps the button named `name` by its label or its text, the page's own
- * before the navigation sidebar's, which shares some names.
+ * before the navigation sidebar's, which shares some names. Given several
+ * names, the button may have any one of them, each matched whole: one whose
+ * label the app changes with its state.
  */
-export async function tapNamed(web: WebSession, name: string): Promise<void> {
+export async function tapNamed(
+  web: WebSession,
+  name: string | readonly string[]
+): Promise<void> {
+  const names = typeof name === 'string' ? [name] : [...name]
   await tapFound(
     web,
-    `const name = ${scriptLiteral(name)}
+    `const names = ${scriptLiteral(names)}
       const all = [...document.querySelectorAll('[role="button"], [role="tab"], button')]
-        .filter(n => n.getAttribute('aria-label') === name ||
-          String(n.textContent).trim() === name)
+        .filter(n => names.includes(n.getAttribute('aria-label')) ||
+          names.includes(String(n.textContent).trim()))
       const own = all.filter(n => n.closest('[data-testid="navigation-sidebar"]') == null)
       return own.length > 0 ? own[own.length - 1] : all[0]`,
-    name
+    names.join(' or ')
   )
 }
 
@@ -388,12 +394,14 @@ const GROUP_NAMES = [
  * A golden for the page as it is now, leaving out what differs from one
  * seed of `world` to the next (`seedGolden`): every text or field naming
  * its nonce, and the initials tiles of its people and groups, tinted from
- * their ids. `also` names other people drawn, such as a new name.
+ * their ids. `also` names other people drawn, such as a new name; `ids`,
+ * the test ids of elements whose drawing other worlds on the stack decide.
  */
 export async function worldGolden(
   web: WebSession,
   world: FixtureManifest,
-  also: string[] = []
+  also: string[] = [],
+  ids: string[] = []
 ): Promise<GoldenOptions> {
   const people = [
     ...Object.values(world.accounts).map(account => account.displayName),
@@ -405,7 +413,7 @@ export async function worldGolden(
       ...GROUP_NAMES.map(initialsOf)
     ])
   ]
-  return await seedGolden(web.m, { nonce: world.nonce, texts }, web)
+  return await seedGolden(web.m, { nonce: world.nonce, texts, ids }, web)
 }
 
 /** The id of the overlay `maskNodeWide` lays over node-wide content. */

@@ -30,12 +30,15 @@ import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
  * material and no lower line of its own; a screen pushed over the pinned band
  * has the normal header, and Back gives the glass to the band again. On a
  * wide window the header keeps its glass and line over the sidebar, beside
- * the scene's pane.
+ * the scene's pane. A sticky section (`StickySectionLayout`: the season page
+ * and the umpire schedule of the `long-lists` world) grows the same glass
+ * over its whole sticky stack.
  *
  * Each scenario seeds its world and signs its person in through the password
  * form. maestro-d sets the page's scroll, and `page` only reads where things
- * are. The phone's scenario is `app-shell/header/glass-growth-ios` (the
- * pinned band, recorded).
+ * are. The phones' scenarios are `app-shell/header/glass-growth-phone` (the
+ * sticky sections) and `app-shell/header/glass-growth-ios` (the pinned band,
+ * recorded).
  */
 
 type Page = WebSession['page']
@@ -110,6 +113,12 @@ interface WebFrame extends GlassFrame {
     bottom: number
     lineBottom: number
     filter: string
+  } | null
+  /** The umpire schedule's stack: tabs, Chat and the column headers. */
+  umpire: {
+    tabsTop: number
+    chatTop: number
+    columnsBottom: number
   } | null
 }
 
@@ -192,6 +201,19 @@ async function webFrame(
         filter: getComputedStyle(strip).backdropFilter
       }
     }
+    const stack = band.querySelector('[data-testid="umpire-sticky-stack"]')
+    let umpire = null
+    if (stack !== null) {
+      const tabs = stack.querySelector('[aria-label="Umpire pages"]')
+      const chat = stack.querySelector('[data-testid="umpire-chat"]')
+      const columns = stack.querySelector('[data-testid="umpire-table-header"]')
+      umpire = {
+        tabsTop: tabs === null ? -1 : tabs.getBoundingClientRect().top,
+        chatTop: chat === null ? -1 : chat.getBoundingClientRect().top,
+        columnsBottom:
+          columns === null ? -1 : columns.getBoundingClientRect().bottom
+      }
+    }
     return {
       headerBottom: h.bottom,
       headerRight: h.right,
@@ -208,7 +230,8 @@ async function webFrame(
           : 0,
       paneGlass,
       lineBottom: line === null ? null : line.bottom,
-      sidebar
+      sidebar,
+      umpire
     }
   }, ids)
   return read ?? undefined
@@ -380,6 +403,48 @@ async function stepThrough(
   return { pinAt, frames, top }
 }
 
+/**
+ * Brings the `long-lists` league's umpire chat to its person, as the
+ * server's reconciler does when it hears a league mark: the umpire
+ * schedule's stack shows its Chat pill only for a chat the reader is in,
+ * and chat takes in only a person who has given their age, which the
+ * world's person has not.
+ */
+async function bringUmpireChat(
+  ctx: HarnessContext,
+  league: string,
+  person: string
+): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null) throw new Error('this stack has no control routes')
+  await control.sql(
+    `update users set birth_year = 1985, birth_month = 6, age_source = 'self',
+       age_set_at = now() where id = $1`,
+    [person]
+  )
+  const has = async (): Promise<boolean> => {
+    const { rows } = await control.sql(
+      `select 1 from chat_conversations c join chat_members m
+         on m.conversation_id = c.id and m.left_at is null
+       where c.kind = 'leagueUmpires' and c.scope_type = 'league'
+         and c.scope_id = $1 limit 1`,
+      [league]
+    )
+    return rows.length > 0
+  }
+  if (await has()) return
+  await control.sql(
+    `insert into chat_dirty (scope_type, scope_id) values ('league', $1)`,
+    [league]
+  )
+  await control.sql(`select pg_notify('chat_dirty', '')`)
+  for (let i = 0; i < 60; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500))
+    if (await has()) return
+  }
+  throw new Error(`league ${league}: its umpire chat never came`)
+}
+
 export default defineHarness({
   id: 'app-shell/header/glass-growth',
   title:
@@ -393,11 +458,12 @@ export default defineHarness({
     'src/app/components/pinnedGlass.ts',
     'src/app/components/pinnedHead.ts',
     'src/app/components/sceneTop.ts',
+    'src/app/components/StickySectionLayout.tsx',
     'src/app/components/usePinnedHead.ts',
     'src/app/navigation/sceneSlot.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['team-schedule'],
+  fixtures: ['team-schedule', 'long-lists'],
   exclusive: false,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
@@ -546,6 +612,67 @@ export default defineHarness({
       await prove(ctx, session.m, 'web-team-pinned-desktop.png')
       await ctx.checkpoint('desktop-pinned', {
         expect: [{ id: 'app-header-sidebar-glass' }]
+      })
+    },
+
+    'sticky-sections-phone': async ctx => {
+      const world = await ctx.fixture('long-lists')
+      const session = await openWeb(
+        ctx,
+        PHONE,
+        'person',
+        `/seasons/${world.ids.season}?tab=schedule`,
+        'sticky'
+      )
+      const { frames, top, pinAt } = await stepThrough(
+        ctx,
+        session,
+        false,
+        'sticky'
+      )
+      expect(frames).greaterThan(20)
+      await scrollTo(session, pinAt + 3 * STEP, 'sticky')
+      // Pinned: one pane from the top of the screen to the sections' lower
+      // edge, the section clear over it.
+      expect(top.paneGlass).equals(true)
+      expect(Math.abs((top.lineBottom ?? -1) - top.bandBottom)).lte(0.5)
+      await prove(ctx, session.m, 'web-season-sticky-pinned.png')
+      await ctx.checkpoint('season-pinned', {
+        expect: [{ id: 'sticky-section-glass' }]
+      })
+    },
+
+    'umpire-stack-phone': async ctx => {
+      const world = await ctx.fixture('long-lists')
+      await bringUmpireChat(ctx, world.ids.league, world.accounts.person.userId)
+      const session = await openWeb(
+        ctx,
+        PHONE,
+        'person',
+        `/umpires/${world.ids.league}`,
+        'sticky'
+      )
+      const { frames, top, pinAt } = await stepThrough(
+        ctx,
+        session,
+        false,
+        'sticky'
+      )
+      expect(frames).greaterThan(5)
+      await scrollTo(session, pinAt + 3 * STEP, 'sticky')
+      // The glass covers the whole stack: the tabs, the Chat pill and the
+      // column headers, down to the headers' lower edge.
+      const stack = top.umpire
+      expect(stack, 'the umpire stack').not.equals(null)
+      expect(stack!.tabsTop).gte(top.headerBottom - 0.5)
+      expect(stack!.chatTop).gte(top.headerBottom - 0.5)
+      expect(Math.abs(top.paneBottom - top.bandBottom)).lte(0.5)
+      expect(stack!.columnsBottom).lte(top.paneBottom + 0.5)
+      expect(top.paneBottom - stack!.columnsBottom).lte(2)
+      expect(top.headerFilter).equals('none')
+      await prove(ctx, session.m, 'web-umpire-stack-pinned.png')
+      await ctx.checkpoint('umpire-pinned', {
+        expect: [{ id: 'umpire-sticky-stack' }]
       })
     }
   }

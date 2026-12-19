@@ -5578,12 +5578,14 @@
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
         "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.tsx",
         "src/app/components/usePinnedHead.ts",
         "src/app/navigation/sceneSlot.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "team-schedule"
+        "team-schedule",
+        "long-lists"
       ],
       "exclusive": false,
       "surfaces": {
@@ -5619,12 +5621,14 @@
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
         "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.tsx",
         "src/app/components/usePinnedHead.ts",
         "src/app/navigation/sceneSlot.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "team-schedule"
+        "team-schedule",
+        "long-lists"
       ],
       "exclusive": false,
       "surfaces": {
@@ -5660,12 +5664,100 @@
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
         "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.tsx",
         "src/app/components/usePinnedHead.ts",
         "src/app/navigation/sceneSlot.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "team-schedule"
+        "team-schedule",
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/header/glass-growth",
+      "file": "e2e/tests/app-shell/header/glass-growth.e2e.ts"
+    },
+    {
+      "id": "app-shell/header/glass-growth#sticky-sections-phone",
+      "title": "The header’s glass grows down over a pinned pill band with the scroll, and hands its line over",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/components/AppHeader.tsx",
+        "src/app/components/GlassView.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/components/pinnedHead.ts",
+        "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/navigation/sceneSlot.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-schedule",
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/header/glass-growth",
+      "file": "e2e/tests/app-shell/header/glass-growth.e2e.ts"
+    },
+    {
+      "id": "app-shell/header/glass-growth#umpire-stack-phone",
+      "title": "The header’s glass grows down over a pinned pill band with the scroll, and hands its line over",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/components/AppHeader.tsx",
+        "src/app/components/GlassView.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/components/pinnedHead.ts",
+        "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/navigation/sceneSlot.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-schedule",
+        "long-lists"
       ],
       "exclusive": false,
       "surfaces": {
@@ -5740,6 +5832,65 @@
       "sendsNoMail": true,
       "spec": "app-shell/header/glass-growth-ios",
       "file": "e2e/tests/app-shell/header/glass-growth-ios.e2e.ts"
+    },
+    {
+      "id": "app-shell/header/glass-growth-phone#sticky-sections",
+      "title": "On a phone the header’s glass grows down over a sticky section stack with the scroll",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/AppHeader.tsx",
+        "src/app/components/GlassView.native.tsx",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/components/sceneTop.ts",
+        "src/app/components/StickySectionLayout.native.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0.1,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/header/glass-growth-phone",
+      "file": "e2e/tests/app-shell/header/glass-growth-phone.e2e.ts"
     },
     {
       "id": "app-shell/header/menus#account-menu-phone",
