@@ -61,6 +61,12 @@ export const USER_MANAGEMENT_LIMIT = { windowMs: 60_000, limit: 120 }
 
 export function nodeAdministrationRoutes(
   db: PooledDatabase,
+  /**
+   * This deployment's own host, `primaryHost`, the one its stream URLs
+   * name: the node's ingest host is stored for it, and a row copied from
+   * another deployment is ignored.
+   */
+  deploymentHost: string,
   space?: SpaceSettings
 ): Router {
   const router = Router()
@@ -205,7 +211,7 @@ export function nodeAdministrationRoutes(
     requireActor,
     withAsync(async (req, res) => {
       if (req.actor == null) throw unauthorized()
-      res.json(await nodeSettings(db, req.actor))
+      res.json(await nodeSettings(db, req.actor, deploymentHost))
     })
   )
   router.put(
@@ -227,13 +233,14 @@ export function nodeAdministrationRoutes(
       const { replacedSampleKey } = await setNodeSettings(
         db,
         req.actor,
-        settings
+        settings,
+        deploymentHost
       )
       // Reset to defaults leaves the uploaded clip it replaced to nobody.
       if (space != null)
         await dropReplacedSample(space, replacedSampleKey, null)
       // What is stored now, including a pitch delay the save left alone.
-      res.json(await nodeSettings(db, req.actor))
+      res.json(await nodeSettings(db, req.actor, deploymentHost))
     })
   )
   router.put(

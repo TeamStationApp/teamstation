@@ -163,7 +163,7 @@ export function apiRoutes(): string[] {
     ...routesOf(umpireRoutes(db)),
     ...routesOf(notificationRoutes(db)),
     ...routesOf(userRoutes(db)),
-    ...routesOf(nodeAdministrationRoutes(db)),
+    ...routesOf(nodeAdministrationRoutes(db, 'app.example.test')),
     ...routesOf(walkUpSongRoutes(db)),
     ...routesOf(venueRoutes(db, media)),
     ...routesOf(schedulingSetupRoutes(db)),

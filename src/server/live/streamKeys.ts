@@ -27,11 +27,12 @@ export function makeStreamKey(): string {
 /**
  * `rtmp://host:port` with no trailing slash and no path.
  *
- * `host` is what the deployment calls itself, never `bindHost`: the ingest
- * binds `0.0.0.0`, which is not an address anybody can publish to, and the
- * name an encoder reaches this machine by is the same name a browser reaches
- * it by. `rtmp` and not `rtmps` wherever it points — there is no encrypted
- * RTMP here to choose between.
+ * `host` is the name encoders reach the ingest by, never `bindHost`: the
+ * ingest binds `0.0.0.0`, which is not an address anybody can publish to. It
+ * is the node's ingest host when one is set (`live.ingestHost`), else the
+ * deployment's own name, the one a browser reaches it by. `rtmp` and not
+ * `rtmps` wherever it points — there is no encrypted RTMP here to choose
+ * between.
  */
 export function liveBaseUrl(live: LiveSettings, host: string): string {
   return rtmpOrigin(host, live.port)

@@ -52,6 +52,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { streamHost } from '../nodeSettings'
 import {
   recordRecordingReminder,
   settleRecordingReminder
@@ -84,8 +85,10 @@ import { type Reader, readerOf } from '../users/readerNames'
 export interface LiveRouteOptions {
   live: LiveSettings
   sessionSecret: string
-  /** The host to print in a stream URL when none is configured. */
-  /** What this deployment is called: the host a stream URL names. */
+  /**
+   * What this deployment is called: the host a stream URL names when the
+   * node has no ingest host set (`live.ingestHost`).
+   */
   host: string
   /** Where a discarded camera's video is deleted from. */
   space: SpaceSettings
@@ -374,7 +377,7 @@ export function liveRoutes(
             actor.userId,
             readerOf(actor)
           )),
-          url: streamUrlFor(live, host, answer.key)
+          url: streamUrlFor(live, await streamHost(db, host), answer.key)
         })
         return
       }
@@ -401,7 +404,7 @@ export function liveRoutes(
       setAudit(res.locals, { entityType: 'liveStream', entityId: created.id })
       res.status(201).json({
         ...(await summaryOf(db, space, created, actor.userId, readerOf(actor))),
-        url: streamUrlFor(live, host, created.key)
+        url: streamUrlFor(live, await streamHost(db, host), created.key)
       })
     })
   )
@@ -437,7 +440,7 @@ export function liveRoutes(
       }
       res.json({
         ...(await summaryOf(db, space, row, actor.userId, readerOf(actor))),
-        url: streamUrlFor(live, host, key)
+        url: streamUrlFor(live, await streamHost(db, host), key)
       })
     })
   )
@@ -464,7 +467,7 @@ export function liveRoutes(
       const fresh = (await liveStreamById(db, row.id)) ?? row
       res.json({
         ...(await summaryOf(db, space, fresh, actor.userId, readerOf(actor))),
-        url: streamUrlFor(live, host, key)
+        url: streamUrlFor(live, await streamHost(db, host), key)
       })
     })
   )

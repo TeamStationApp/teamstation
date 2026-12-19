@@ -293,9 +293,9 @@ function liveRouteOptions(): LiveRouteOptions {
   return {
     live: serverConfig.live,
     sessionSecret: serverConfig.sessionSecret,
-    // The name this deployment goes by, which is the name an encoder has to
-    // publish to. There is nothing to fall back to and nothing to get wrong:
-    // it is the same fact the playback URLs are built from.
+    // The name this deployment goes by, the same fact the playback URLs are
+    // built from. A stream URL names it when the node has no ingest host set
+    // (`live.ingestHost`), and an ingest host is stored for it.
     host: primaryHost,
     space: serverConfig.space,
     mediaRoot: serverConfig.mediaDir,
@@ -912,7 +912,10 @@ function runWorker(): void {
       { store: scoreboard.store, log }
     )
   )
-  app.use('/api/v1', nodeAdministrationRoutes(db, mediaContext.space))
+  app.use(
+    '/api/v1',
+    nodeAdministrationRoutes(db, primaryHost, mediaContext.space)
+  )
   app.use(
     '/api/v1',
     gameApprovalRoutes(db, undefined, {

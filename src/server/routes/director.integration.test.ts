@@ -19,6 +19,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { withAudit } from '../middleware/withAudit'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { forgetScoreboardSettings, INGEST_HOST_SETTING } from '../nodeSettings'
 import { directorRoutes } from './director'
 import { eventListRoutes } from './eventList'
 
@@ -498,6 +499,36 @@ describe('what TS Director is offered', function () {
       .where('game_id', '=', 'gam_next')
       .execute()
     expect(rows?.length).equals(1)
+  })
+
+  it('U3 names the node’s ingest host in a claimed stream URL once one is set, with no restart', async function () {
+    if (db == null) this.skip()
+    const first = await ask('/director/events/gam_next/claim', COACH, 'POST')
+    const url = String((first.body as Record<string, unknown>).url)
+    expect(url).matches(/^rtmp:\/\/live\.example:1936\/live\/ts_/)
+    try {
+      await db
+        .insertInto('system_settings')
+        .values({
+          key: INGEST_HOST_SETTING,
+          // Set on this deployment, the one the routes call live.example.
+          value: JSON.stringify({ host: 'ingest.example', for: 'live.example' })
+        })
+        .execute()
+      forgetScoreboardSettings()
+      const again = await ask('/director/events/gam_next/claim', COACH, 'POST')
+      expect((again.body as Record<string, unknown>).url).equals(
+        url.replace('live.example', 'ingest.example')
+      )
+    } finally {
+      await db
+        .deleteFrom('system_settings')
+        .where('key', '=', INGEST_HOST_SETTING)
+        .execute()
+      forgetScoreboardSettings()
+    }
+    const back = await ask('/director/events/gam_next/claim', COACH, 'POST')
+    expect((back.body as Record<string, unknown>).url).equals(url)
   })
 
   it('gives two Directors two keys for the same game', async function () {

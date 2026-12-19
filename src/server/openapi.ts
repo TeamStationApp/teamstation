@@ -1731,6 +1731,21 @@ const nodeSettingsSchema = {
   required: ['scoreboard', 'highlights'],
   properties: {
     sponsors: sponsorSettingsSchema,
+    live: {
+      type: 'object',
+      additionalProperties: false,
+      description:
+        'Where encoders publish. A read always has it; a save may omit it and keeps the stored host.',
+      required: ['ingestHost'],
+      properties: {
+        ingestHost: {
+          type: 'string',
+          maxLength: 253,
+          description:
+            'The host every RTMP stream URL names, a plain host name with no scheme, port or path, stored lowercased. Empty means the deployment’s own host. A change reaches every server worker within 30 seconds, with no restart.'
+        }
+      }
+    },
     jev: {
       type: 'object',
       additionalProperties: false,
