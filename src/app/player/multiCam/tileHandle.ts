@@ -31,5 +31,11 @@ export interface TileHandle extends VideoHandle {
     start: (index: number) => number
     end: (index: number) => number
   }
+  /**
+   * Seconds a tile that ran dry and was stopped by the grid still lacks when
+   * its player says ready again: Android's player, told to restart on more
+   * than it starts on. A browser's element has none, which reads as 0.
+   */
+  readonly refillSec?: number
   getVideoPlaybackQuality?: () => { totalVideoFrames: number }
 }

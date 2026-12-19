@@ -68,3 +68,43 @@ describe('the source a phone’s player is given (U30)', function () {
     }
   })
 })
+
+describe('the start and restart a phone tile is told', function () {
+  const config = (
+    options: Parameters<typeof nativeSource>[1]
+  ): Record<string, unknown> =>
+    nativeSource(URI, options).bufferConfig as Record<string, unknown>
+
+  it('carries each number for its own case', function () {
+    expect(config({ live: false, ...TILE_BUFFER })).deep.include({
+      bufferForPlaybackMs: 5000,
+      bufferForPlaybackAfterRebufferMs: 5000
+    })
+    expect(config({ live: false, startSec: 2, rebufferSec: 5 })).deep.include({
+      bufferForPlaybackMs: 2000,
+      bufferForPlaybackAfterRebufferMs: 5000
+    })
+  })
+
+  it('restarts on the start when no restart is given', function () {
+    expect(config({ live: false, startSec: 2 })).deep.include({
+      bufferForPlaybackMs: 2000,
+      bufferForPlaybackAfterRebufferMs: 2000
+    })
+  })
+
+  it('carries a restart alone, and neither when neither is given', function () {
+    const restartOnly = config({ live: false, rebufferSec: 5 })
+    expect(restartOnly.bufferForPlaybackAfterRebufferMs).equals(5000)
+    expect(restartOnly).not.have.property('bufferForPlaybackMs')
+    const neither = config({ live: false })
+    expect(neither).not.have.property('bufferForPlaybackMs')
+    expect(neither).not.have.property('bufferForPlaybackAfterRebufferMs')
+    // The single player's settings are the ones it had.
+    expect(neither).deep.equals({
+      minBufferMs: 30_000,
+      maxBufferMs: 30_000,
+      backBufferDurationMs: 20_000
+    })
+  })
+})

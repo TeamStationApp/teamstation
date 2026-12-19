@@ -33,6 +33,9 @@
  * - `resize` — the stream switched to a rendition of a different shape
  * - `progress` — more of the stream has arrived, so the seekable end may move
  * - `durationchange` — the length is known, or a live one has grown
+ * - `reopened` — a native player was handed its source again by a recovery
+ *   reload, with nothing loaded; a browser's element never says it, and
+ *   says `emptied` on `load()`
  */
 export type VideoEventName =
   | 'loadedmetadata'
@@ -52,6 +55,7 @@ export type VideoEventName =
   | 'ratechange'
   | 'error'
   | 'emptied'
+  | 'reopened'
 
 export interface VideoListenerOptions {
   /** Remove the listener the first time it fires. */
