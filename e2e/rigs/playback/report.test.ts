@@ -154,4 +154,132 @@ describe('playback probe: report', function () {
       )
     })
   })
+
+  describe('the landing table', function () {
+    const base = {
+      target: 'web-safari-ios',
+      content: 'tp+',
+      command: 'npm run e2e',
+      startedAt: '2026-12-18T05:00:00Z',
+      finishedAt: '2026-12-18T05:10:00Z'
+    }
+    const scrub = (
+      step: string,
+      wantSec: number,
+      gotSec: number | null,
+      toleranceSec: number
+    ): {
+      step: string
+      pass: boolean
+      startMs: number
+      reasons: string[]
+      notes: string[]
+      evidence: unknown
+    } => ({
+      step,
+      pass: true,
+      startMs: 1200,
+      reasons: [],
+      notes: [],
+      evidence: {
+        readout: [],
+        landing: {
+          wantSec,
+          gotSec,
+          toleranceSec,
+          terms: { trackSec: 0.5, edgeSec: 4.95, readSec: 3, windowSec: 1.5 },
+          edgeAgeMs: 1500
+        }
+      }
+    })
+
+    it('writes a row per landing and the largest error, after the steps', function () {
+      const text = markdownOf({
+        ...base,
+        steps: [
+          { step: 'Watch', pass: true, startMs: 900, reasons: [], notes: [] },
+          scrub('1: scrub 1 to 25 %', 50, 51.2, 3.2),
+          scrub('1: scrub 4 to 90 %', 180, 176.6, 8.4),
+          scrub('1: scrub 5 to 10 %', 20, null, 2)
+        ],
+        teardown: { ended: 1, problems: [] }
+      })
+      const landing = text.slice(
+        text.indexOf('## Landing'),
+        text.indexOf('## Teardown')
+      )
+      assert.equal(
+        landing,
+        [
+          '## Landing',
+          '',
+          '| Step | Want | Got | Error | Tolerance | Track / edge / read / window |',
+          '| --- | --- | --- | --- | --- | --- |',
+          '| 1: scrub 1 to 25 % | 50.0 s | 51.2 s | +1.2 s | 3.2 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
+          '| 1: scrub 4 to 90 % | 180.0 s | 176.6 s | -3.4 s | 8.4 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
+          '| 1: scrub 5 to 10 % | 20.0 s | — | — | 2.0 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
+          '',
+          'largest error: 3.4 s (tolerance 8.4 s at that step)',
+          '',
+          ''
+        ].join('\n')
+      )
+    })
+
+    it('leaves out steps without a landing, and writes no table with none', function () {
+      const none = markdownOf({
+        ...base,
+        steps: [
+          { step: 'Watch', pass: true, startMs: 900, reasons: [], notes: [] },
+          {
+            step: 'scrub',
+            pass: true,
+            startMs: 900,
+            reasons: [],
+            notes: [],
+            evidence: { readout: [] }
+          },
+          {
+            step: 'odd',
+            pass: true,
+            startMs: 900,
+            reasons: [],
+            notes: [],
+            evidence: { landing: { wantSec: 'x' } }
+          },
+          {
+            step: 'odd too',
+            pass: true,
+            startMs: 900,
+            reasons: [],
+            notes: [],
+            evidence: 'text'
+          }
+        ]
+      })
+      assert.doesNotMatch(none, /## Landing/)
+      const one = markdownOf({
+        ...base,
+        steps: [
+          { step: 'Watch', pass: true, startMs: 900, reasons: [], notes: [] },
+          scrub('1: scrub 2 to 70 %', 140, 140, 4)
+        ]
+      })
+      assert.equal(one.match(/^\| 1: scrub 2 to 70 % \| 140\.0 s/gm)?.length, 1)
+      assert.doesNotMatch(one, /\| Watch \| [0-9]/)
+      assert.match(one, /\+0\.0 s/)
+      assert.match(one, /largest error: 0\.0 s \(tolerance 4\.0 s/)
+    })
+
+    it('says so when no scrub said where it landed', function () {
+      const text = markdownOf({
+        ...base,
+        steps: [scrub('1: scrub 1 to 25 %', 50, null, 3)]
+      })
+      assert.match(
+        text,
+        /largest error: — \(no scrub said where it landed\)\n$/
+      )
+    })
+  })
 })

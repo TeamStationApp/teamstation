@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import type { LandingEvidence } from './landing'
 import type { StepVerdict } from './verdict'
 
 export interface RunReport {
@@ -37,6 +38,64 @@ function cell(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')
 }
 
+/** A step's `evidence.landing`, where its evidence has one. */
+function landingOf(evidence: unknown): LandingEvidence | null {
+  if (evidence == null || typeof evidence !== 'object') return null
+  const landing = (evidence as { landing?: unknown }).landing
+  if (landing == null || typeof landing !== 'object') return null
+  const { wantSec, toleranceSec, terms } = landing as Partial<LandingEvidence>
+  return typeof wantSec === 'number' &&
+    typeof toleranceSec === 'number' &&
+    terms != null
+    ? (landing as LandingEvidence)
+    : null
+}
+
+/** Seconds to one decimal, with its unit. */
+function sec(value: number): string {
+  return `${value.toFixed(1)} s`
+}
+
+/**
+ * Each live scrub's landing (want, got, error, tolerance and what the
+ * tolerance is made of), then the largest error: the precision reached.
+ * Nothing where no step has a landing.
+ */
+function landingLines(report: RunReport): string[] {
+  const rows = report.steps.flatMap(step => {
+    const landing = landingOf(step.evidence)
+    return landing == null ? [] : [{ step: step.step, landing }]
+  })
+  if (rows.length === 0) return []
+  const lines = [
+    '',
+    '## Landing',
+    '',
+    '| Step | Want | Got | Error | Tolerance | Track / edge / read / window |',
+    '| --- | --- | --- | --- | --- | --- |'
+  ]
+  let largest: { error: number; toleranceSec: number } | null = null
+  for (const { step, landing } of rows) {
+    const { wantSec, gotSec, toleranceSec, terms } = landing
+    const error = gotSec == null ? null : gotSec - wantSec
+    if (
+      error != null &&
+      (largest == null || Math.abs(error) > Math.abs(largest.error))
+    )
+      largest = { error, toleranceSec }
+    lines.push(
+      `| ${cell(step)} | ${sec(wantSec)} | ${gotSec == null ? '—' : sec(gotSec)} | ${error == null ? '—' : `${error >= 0 ? '+' : ''}${sec(error)}`} | ${sec(toleranceSec)} | ${terms.trackSec.toFixed(2)} / ${terms.edgeSec.toFixed(2)} / ${terms.readSec.toFixed(2)} / ${terms.windowSec.toFixed(2)} s |`
+    )
+  }
+  lines.push(
+    '',
+    largest == null
+      ? 'largest error: — (no scrub said where it landed)'
+      : `largest error: ${sec(Math.abs(largest.error))} (tolerance ${sec(largest.toleranceSec)} at that step)`
+  )
+  return lines
+}
+
 export function markdownOf(report: RunReport): string {
   const passed = report.steps.filter(step => step.pass).length
   const unmeasured = report.steps.filter(
@@ -64,6 +123,7 @@ export function markdownOf(report: RunReport): string {
       `| ${step.step} | ${step.pass ? 'pass' : step.reasons.length === 0 ? 'not measured' : '**FAIL**'} | ${step.startMs == null ? '—' : `${step.startMs} ms`} | ${why} |`
     )
   }
+  lines.push(...landingLines(report))
   if (report.teardown != null) {
     const { ended, problems } = report.teardown
     lines.push(

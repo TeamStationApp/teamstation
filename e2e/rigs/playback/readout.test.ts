@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 
 import {
   judgeReadout,
+  liveEdgeSec,
   parseReadout,
   type Readout,
   READOUT_REFRESH_MS,
@@ -49,6 +50,7 @@ describe('playback probe: readout', function () {
       ready: 1,
       atSec: 2729.3,
       toSec: null,
+      endSec: null,
       playing: false,
       stalledSec: 4.2,
       parked: 'notYet',
@@ -104,12 +106,14 @@ describe('playback probe: readout', function () {
       ready: 4,
       atSec: 2729.3,
       toSec: 2731,
+      endSec: 5630.3,
       playing: true,
       stalledSec: null,
       parked: 'notYet',
       leftOut: false
     })
     assert.equal(readout.tiles[1].name, 'Home')
+    assert.equal(readout.tiles[1].endSec, null)
     assert.equal(readout.tiles[1].playing, false)
     assert.equal(readout.tiles[2].playing, true)
     assert.equal(readout.tiles.length, 3)
@@ -228,6 +232,7 @@ describe('playback probe: readout', function () {
         ready: 4,
         atSec: 29.1,
         toSec: null,
+        endSec: 5630.3,
         playing: true,
         stalledSec: null,
         parked: null,
@@ -242,6 +247,7 @@ describe('playback probe: readout', function () {
     assert.equal(seeking.playing, false)
     assert.equal(seeking.bufSec, 0)
     assert.equal(seeking.atSec, 0)
+    assert.equal(seeking.endSec, null)
   })
 
   it("judges the page's own player from its position, and leaves it out under a grid", function () {
@@ -343,5 +349,135 @@ describe('playback probe: readout', function () {
       null
     )
     assert.equal(readoutStart([], 0, 6000).startMs, undefined)
+  })
+
+  describe('the live edge', function () {
+    const line = (
+      name: string,
+      at: string,
+      to: string,
+      end: string,
+      named = name
+    ): string =>
+      `${named.padEnd(9)} buf 3.2s  ready 4  at ${at}  to ${to}  end ${end}  net 2  playing  ok  map timeline`
+
+    it("reads a tile's end field, and none from an end of —", function () {
+      const readout = parseReadout(
+        [
+          line('Primary', '210.2', '210.2', '341.9'),
+          line('Home', '12.0', '12.0', '—'),
+          'clock 210.2s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(readout.tiles[0].endSec, 341.9)
+      assert.equal(readout.tiles[1].endSec, null)
+    })
+
+    it('reads no end from a name that holds the word', function () {
+      const readout = parseReadout([line('x', '1.0', '1.0', '—', 'end 99')], 0)
+      assert.equal(readout.tiles[0].name, 'end 99')
+      assert.equal(readout.tiles[0].endSec, null)
+    })
+
+    it('is the clock plus end − to on one tile', function () {
+      const readout = parseReadout(
+        [
+          line('Primary', '120.0', '120.0', '124.5'),
+          'clock 120.0s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(liveEdgeSec(readout), 124.5)
+    })
+
+    it('is the furthest across the tiles', function () {
+      const readout = parseReadout(
+        [
+          line('Primary', '100.0', '100.0', '103.0'),
+          line('Home', '50.0', '50.0', '58.0'),
+          'clock 100.0s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(liveEdgeSec(readout), 108)
+    })
+
+    it('reads a held snapshot from to, not from at', function () {
+      // Held after a scrub: the clock is drawn at the target, the element
+      // still elsewhere.
+      const readout = parseReadout(
+        [
+          line('Primary', '120.0', '300.0', '342.0'),
+          'clock 300.0s  held  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(liveEdgeSec(readout), 342)
+    })
+
+    it('leaves out a tile whose to is —, however far behind its end', function () {
+      const readout = parseReadout(
+        [
+          line('Primary', '200.0', '200.0', '204.0'),
+          line('Home', '50.0', '—', '90.0'),
+          'clock 200.0s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(liveEdgeSec(readout), 204)
+      assert.equal(
+        liveEdgeSec(
+          parseReadout(
+            [
+              line('Primary', '200.0', '—', '204.0'),
+              'clock 200.0s  playing  ahead ≤ 30s'
+            ],
+            0
+          )
+        ),
+        null
+      )
+    })
+
+    it('leaves out the single player, which is not on the clock', function () {
+      // No grid tile: the single player is the snapshot's one tile.
+      const readout = parseReadout(
+        [
+          'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0',
+          'clock 29.1s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(readout.tiles[0].name, SINGLE_PLAYER)
+      assert.equal(liveEdgeSec(readout), null)
+    })
+
+    it('reads the single player from its seekable range', function () {
+      const readout = parseReadout(
+        ['playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0'],
+        0
+      )
+      assert.equal(readout.tiles[0].endSec, 5630.3)
+    })
+
+    it('is null with no clock, or with no tile giving an end', function () {
+      assert.equal(
+        liveEdgeSec(parseReadout([line('Primary', '1.0', '1.0', '9.0')], 0)),
+        null
+      )
+      assert.equal(
+        liveEdgeSec(
+          parseReadout(
+            [
+              line('Primary', '1.0', '1.0', '—'),
+              'clock 1.0s  playing  ahead ≤ 30s'
+            ],
+            0
+          )
+        ),
+        null
+      )
+    })
   })
 })
