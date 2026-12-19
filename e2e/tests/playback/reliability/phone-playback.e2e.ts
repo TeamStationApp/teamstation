@@ -25,6 +25,7 @@ import {
   endsWithinReadings,
   firstShowing,
   judgeCounter,
+  landedAtEnd,
   namesAngle,
   readCounter,
   readLabel,
@@ -734,7 +735,22 @@ async function playbackReliability(
         // Where the counter says the play began, and pictures too alike for
         // the luma over which it moved on at real speed: no freeze there.
         motion = analyzeMotion(samples, releaseAtMs, rules, clean)
-        if (motion.startMs != null) {
+        // A scrub that landed on the take's end itself has nothing to play:
+        // the app shows the last frame and says every angle has ended. Its
+        // pictures never move; showing the end is its start, and it must
+        // stay there.
+        const endLanding =
+          motion.startMs == null && lastFrame != null
+            ? landedAtEnd(clean, releaseAtMs, lastFrame)
+            : null
+        if (endLanding != null && lastFrame != null) {
+          motion = { ...motion, startMs: endLanding - releaseAtMs }
+          takeEnds.push({
+            tile: region.tile,
+            problem: stoppedAtEnd(clean, endLanding, lastFrame),
+            atMs: endLanding
+          })
+        } else if (motion.startMs != null) {
           const from = releaseAtMs + motion.startMs
           // A landing that reaches the take's end before the step's last
           // picture plays to there and stops, as the app should
