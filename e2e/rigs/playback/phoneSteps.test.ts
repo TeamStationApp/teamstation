@@ -7,6 +7,11 @@ import type { Found } from './device'
 import {
   anglesShown,
   angleTour,
+  BAR_HIDDEN_MARGIN_MS,
+  BAR_TRIES,
+  barAttempt,
+  barNote,
+  type BarTry,
   CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
@@ -127,6 +132,124 @@ describe('playback probe: phone steps', function () {
       action: 'fail',
       reason: 'no Close on screen after 2 taps in 7 s'
     })
+  })
+
+  it('taps for the scrub bar before every read, up to four times', function () {
+    const missed = { readMs: 900, sinceTapMs: 1000, found: false }
+    const steps: string[] = []
+    for (let n = 1; n <= BAR_TRIES; n++) {
+      steps.push(barAttempt(Array(n).fill(missed), CARD_HIDE_MS, 'ios').action)
+    }
+    assert.deepEqual(steps, ['tap', 'tap', 'tap', 'fail'])
+    assert.deepEqual(
+      barAttempt(
+        [missed, { readMs: 1200, sinceTapMs: 1300, found: true }],
+        CARD_HIDE_MS,
+        'ios'
+      ),
+      { action: 'found' }
+    )
+  })
+
+  it('taps again after a fast miss only once the bar has surely hidden', function () {
+    // A fast read that missed a bar not yet drawn: the controls may be up,
+    // and a tap on the scrub row then would seek.
+    assert.deepEqual(
+      barAttempt(
+        [{ readMs: 300, sinceTapMs: 400, found: false }],
+        CARD_HIDE_MS,
+        'android'
+      ),
+      { action: 'tap', waitMs: CARD_HIDE_MS + BAR_HIDDEN_MARGIN_MS - 400 }
+    )
+    // A slow read has already outlasted the bar: tap at once.
+    assert.deepEqual(
+      barAttempt(
+        [{ readMs: 2900, sinceTapMs: 3000, found: false }],
+        CARD_HIDE_MS,
+        'ios'
+      ),
+      { action: 'tap', waitMs: 0 }
+    )
+  })
+
+  const misses = (...reads: number[]): BarTry[] =>
+    reads.map(readMs => ({ readMs, sinceTapMs: readMs + 100, found: false }))
+  const finds = (...reads: number[]): BarTry[] =>
+    reads.map(readMs => ({ readMs, sinceTapMs: readMs + 100, found: true }))
+
+  it('fails a bar a fast read never saw, naming every read', function () {
+    assert.deepEqual(barAttempt(misses(2500, 900, 3100, 2400), 2000, 'ios'), {
+      action: 'fail',
+      reason:
+        'no Position in the game on screen after 4 taps (tree reads 2500, 900, 3100, 2400 ms); no read found the bar earlier in the run'
+    })
+  })
+
+  it('fails four slow misses when no read found the bar earlier in the run', function () {
+    // The bar never showed: an app regression, not a slow phone.
+    const tries = misses(2500, 2200.4, 3100, 2400)
+    assert.deepEqual(barAttempt(tries, 2000, 'ios'), {
+      action: 'fail',
+      reason:
+        'no Position in the game on screen after 4 taps (tree reads 2500, 2200, 3100, 2400 ms); no read found the bar earlier in the run'
+    })
+    // Earlier tries that only missed are no find either.
+    assert.equal(
+      barAttempt(tries, 2000, 'ios', misses(900, 1000)).action,
+      'fail'
+    )
+  })
+
+  it('blocks on Mason when every miss outlasted the bar and every earlier find', function () {
+    // The phone has got slower than whenever it found the bar.
+    assert.deepEqual(
+      barAttempt(misses(7000, 7300, 7100, 7200), 2000, 'ios', [
+        ...misses(2600),
+        ...finds(900, 2100.4)
+      ]),
+      {
+        action: 'blocked',
+        reason:
+          'mason-gap:ios-tree-read: the scrub bar shows for 2000 ms after a tap, and every tree read after one took longer than that and than any read that found it (misses 7000–7300 ms, slowest find 2100 ms; reads 7000, 7300, 7100, 7200 ms)'
+      }
+    )
+    // Only fast reads found it: every slow miss is still slower than them.
+    assert.equal(
+      barAttempt(misses(2500, 2200, 3100, 2400), 2000, 'ios', finds(900))
+        .action,
+      'blocked'
+    )
+  })
+
+  it('fails four slow misses when a read at least as slow found the bar', function () {
+    const tries = misses(2500, 2200, 3100, 2400)
+    assert.deepEqual(barAttempt(tries, 2000, 'ios', finds(900, 2800.6)), {
+      action: 'fail',
+      reason:
+        'no Position in the game on screen after 4 taps (tree reads 2500, 2200, 3100, 2400 ms); misses 2200–3100 ms, slowest find 2801 ms, so slowness does not explain them'
+    })
+    // A find exactly as slow as the fastest miss is enough.
+    assert.equal(barAttempt(tries, 2000, 'ios', finds(2200)).action, 'fail')
+    // Misses slower than every find but inside the bar's time up are the app's.
+    assert.equal(
+      barAttempt(misses(1500, 1600, 1700, 1800), 2000, 'ios', finds(900))
+        .action,
+      'fail'
+    )
+  })
+
+  it('notes which tap found the bar and how long each read took', function () {
+    assert.equal(
+      barNote(
+        [
+          { readMs: 2310.6, sinceTapMs: 2400, found: false },
+          { readMs: 1840, sinceTapMs: 1900, found: true }
+        ],
+        2000
+      ),
+      'scrub bar found on tap 2; tree reads 2311, 1840 ms (the bar stays up 2000 ms)'
+    )
   })
 
   it('scrolls Home for its card up to three times', function () {

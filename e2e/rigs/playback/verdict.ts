@@ -326,7 +326,7 @@ export function judgeStep(
       reasons.push('no readout to say where the scrub landed')
     } else if (Math.abs(gotSec - wantSec) > toleranceSec) {
       reasons.push(
-        `landed at ${Math.round(gotSec)} s, not near ${Math.round(wantSec)} s`
+        `landed at ${gotSec.toFixed(1)} s, not within ${toleranceSec.toFixed(1)} s of ${wantSec.toFixed(1)} s`
       )
     }
   }

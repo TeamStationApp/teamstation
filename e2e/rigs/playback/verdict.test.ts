@@ -271,7 +271,27 @@ describe('playback probe: step verdict', function () {
       tiles: tiles(motion(900)),
       landing: { wantSec: 1407, gotSec: 74.2, toleranceSec: 60 }
     })
-    assert.deepEqual(stayed.reasons, ['landed at 74 s, not near 1407 s'])
+    assert.deepEqual(stayed.reasons, [
+      'landed at 74.2 s, not within 60.0 s of 1407.0 s'
+    ])
+    // A live scrub's tighter tolerance, as the handoff's failing case.
+    const live = judgeStep({
+      step: 'scrub',
+      content: 'real',
+      tiles: tiles(motion(900)),
+      landing: { wantSec: 374, gotSec: 306.44, toleranceSec: 6.18 }
+    })
+    assert.deepEqual(live.reasons, [
+      'landed at 306.4 s, not within 6.2 s of 374.0 s'
+    ])
+    // Inside the tolerance, by its edge: no reason.
+    const inside = judgeStep({
+      step: 'scrub',
+      content: 'real',
+      tiles: tiles(motion(900)),
+      landing: { wantSec: 374, gotSec: 368, toleranceSec: 6.2 }
+    })
+    assert.deepEqual(inside.reasons, [])
     const unknown = judgeStep({
       step: 'scrub',
       content: 'real',

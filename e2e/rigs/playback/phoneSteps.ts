@@ -1,3 +1,4 @@
+import { masonGap } from '../../core/masonGap'
 import { chipFor, type ChipRow, type Found } from './device'
 import type { Rect } from './motion'
 
@@ -73,6 +74,93 @@ export function closeAttempt(
     action: 'fail',
     reason: `no Close on screen after ${taps} taps in ${Math.round(elapsedMs / 1000)} s`
   }
+}
+
+/** Tap-then-read tries for the scrub bar before the row gives up. */
+export const BAR_TRIES = 4
+
+/**
+ * Past the controls' time up, how long a retry waits more before it taps:
+ * a tap on the scrub row while the controls are up seeks, so a retry taps
+ * only once they have surely hidden, when a tap there only shows them.
+ */
+export const BAR_HIDDEN_MARGIN_MS = 500
+
+/** One tap that calls the scrub bar up, and the tree read right after it. */
+export interface BarTry {
+  /** How long the tree read took. */
+  readMs: number
+  /** From the tap to the end of its read. */
+  sinceTapMs: number
+  found: boolean
+}
+
+export type BarStep =
+  | { action: 'found' }
+  | { action: 'tap'; waitMs: number }
+  | { action: 'blocked'; reason: string }
+  | { action: 'fail'; reason: string }
+
+/**
+ * The scrub bar hides `upMs` after the tap that calls it up, so each try
+ * taps right before its read. A tap on the scrub row while the bar is up
+ * seeks the take, so after a read that missed, the next tap waits until the
+ * bar has surely hidden (`waitMs`): a read can miss a bar that is showing,
+ * one not yet drawn or exposed.
+ *
+ * Four misses are a Mason gap only when slowness explains them: the bar was
+ * found earlier in the run (`earlier`, this run's tries from earlier calls),
+ * and every miss outlasted both the bar's time up and the slowest read that
+ * ever found it, so the phone is slower now than whenever it worked. A run
+ * that never found the bar, or a read at least as slow as these misses that
+ * found it, makes the misses the app's, and they fail.
+ */
+export function barAttempt(
+  tries: readonly BarTry[],
+  upMs: number,
+  platform: string,
+  earlier: readonly BarTry[] = []
+): BarStep {
+  const last = tries.at(-1)
+  if (last?.found === true) return { action: 'found' }
+  if (tries.length < BAR_TRIES) {
+    return {
+      action: 'tap',
+      waitMs: Math.max(
+        0,
+        upMs + BAR_HIDDEN_MARGIN_MS - (last?.sinceTapMs ?? Infinity)
+      )
+    }
+  }
+  const reads = tries.map(t => Math.round(t.readMs)).join(', ')
+  const misses = tries.map(t => t.readMs)
+  const fastestMiss = Math.min(...misses)
+  const finds = earlier.filter(t => t.found).map(t => t.readMs)
+  const slowestFind = finds.length > 0 ? Math.max(...finds) : undefined
+  const missRange = `misses ${Math.round(fastestMiss)}–${Math.round(Math.max(...misses))} ms`
+  if (slowestFind != null && fastestMiss > upMs && fastestMiss > slowestFind) {
+    return {
+      action: 'blocked',
+      reason: masonGap(
+        `${platform}-tree-read`,
+        `the scrub bar shows for ${upMs} ms after a tap, and every tree read after one took longer than that and than any read that found it (${missRange}, slowest find ${Math.round(slowestFind)} ms; reads ${reads} ms)`
+      )
+    }
+  }
+  return {
+    action: 'fail',
+    reason:
+      `no Position in the game on screen after ${tries.length} taps (tree reads ${reads} ms)` +
+      (slowestFind == null
+        ? '; no read found the bar earlier in the run'
+        : `; ${missRange}, slowest find ${Math.round(slowestFind)} ms, so slowness does not explain them`)
+  }
+}
+
+/** A note of how the scrub bar was found: which try, and how long each read took. */
+export function barNote(tries: readonly BarTry[], upMs: number): string {
+  const reads = tries.map(t => Math.round(t.readMs)).join(', ')
+  return `scrub bar found on tap ${tries.length}; tree reads ${reads} ms (the bar stays up ${upMs} ms)`
 }
 
 /** Swipes down Home before its card is given up on. */

@@ -3,9 +3,12 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { CARD_HIDE_MS } from '../../../../src/app/player/cardScrub'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
+import { signedInName } from '../../../core/accountSession'
 import { masonCannot } from '../../../core/masonCannot'
 import { BlockedError } from '../../../core/result'
+import { noteOf } from '../../../core/signedInHere'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   recordScreen,
@@ -13,6 +16,7 @@ import {
   videoSeconds,
   videoSize
 } from '../../../core/video'
+import { endLiveStream } from '../../../rigs/media/liveCamera'
 import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
 import {
   ChromePage,
@@ -58,6 +62,22 @@ import {
   toPixels
 } from '../../../rigs/playback/device'
 import {
+  barEdgeNote,
+  type LandingEvidence,
+  liveLanding
+} from '../../../rigs/playback/landing'
+import {
+  CALL_WITHIN_MS,
+  endCameras,
+  liveBeforeStart,
+  type MadeCamera,
+  NoAnswer,
+  openCameras,
+  ownTake,
+  waitNoneLive,
+  withinTime
+} from '../../../rigs/playback/liveIsolation'
+import {
   analyzeMotion,
   CAMERA_MOTION_RULES,
   diffSeries,
@@ -70,6 +90,9 @@ import {
 import {
   anglesShown,
   angleTour,
+  barAttempt,
+  barNote,
+  type BarTry,
   CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
@@ -232,57 +255,216 @@ async function naming<T>(step: string, action: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * `call` bounded by `CALL_WITHIN_MS` (`withinTime`); a call cut by the
+ * bound throws naming `step`.
+ */
+async function bounded<T>(
+  step: string,
+  call: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  try {
+    return await withinTime(CALL_WITHIN_MS, call)
+  } catch (error) {
+    if (error instanceof NoAnswer) throw new Error(`${step}: ${error.message}`)
+    throw error
+  }
+}
+
+/**
+ * A live row's cameras, filled in as they are made, so the scenario's
+ * `finally` ends every one made before a throw: the scorer's token, each
+ * camera once the server answered 201, each broadcast once it started, and
+ * when the first one did (ms since the epoch; 0 until then).
+ */
+interface LiveSetup {
+  token: string
+  made: MadeCamera[]
+  sending: string[]
+  sendingSince: number
+}
+
+/**
+ * `GET /games/:id/live-streams` and `GET /live`, as one read for
+ * `waitNoneLive`, both cut by `signal`.
+ */
+async function liveState(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  token: string,
+  viewer: { token: string },
+  signal: AbortSignal
+): Promise<{ cameras: unknown; live: unknown }> {
+  return {
+    cameras: await liveCameras(ctx, world, token, signal),
+    live: await liveList(ctx, world, viewer, signal)
+  }
+}
+
+/** A camera's /end, cut by `signal`: `endCameras` bounds each one. */
+async function endCamera(
+  api: string,
+  token: string,
+  gameId: string,
+  id: string,
+  signal: AbortSignal
+): Promise<number> {
+  return await naming(
+    `ending camera ${id} at ${api}`,
+    async () =>
+      await endLiveStream(
+        api,
+        token,
+        gameId,
+        { streamId: id },
+        async (url, init) => await fetch(url, { ...init, signal })
+      )
+  )
+}
+
+/**
  * The first `count` angles of the pattern sent live to the live game, as
- * cameras of the scorer's: the broadcasts sending, and the scorer's token,
- * which can list the game's cameras.
+ * cameras of the scorer's, recorded in `setup` as they are made. First,
+ * every camera already open on the live game is ended (the scorer films the
+ * home team, so it may), and `GET /live` must show the viewer nothing live:
+ * the phone can then open only this run's take. Answers the sweep's note
+ * for the home card step.
  */
 async function liveAngles(
   ctx: HarnessContext,
   world: FixtureManifest,
-  count: number
-): Promise<{ sending: string[]; token: string }> {
+  count: number,
+  setup: LiveSetup,
+  viewer: { token: string }
+): Promise<string> {
   const { signInTestAccount } =
     await import('../../../../src/test/passwordFixtures')
   const api = stackApi(ctx)
-  const token = await naming(
+  const gameId = world.ids.liveGame
+  setup.token = await naming(
     `signing the scorer in at ${api}`,
     async () => await signInTestAccount(api, world.accounts.scorer)
   )
-  const sending: string[] = []
+  const token = setup.token
+  // Before anything sends: whatever is already open on the live game ends.
+  // Every call here is bounded, so a stack that never answers fails the row
+  // in seconds rather than holding the phone for the network's minutes.
+  const already = openCameras(
+    await bounded(
+      `listing the live game's cameras at ${api}`,
+      async signal => await liveCameras(ctx, world, token, signal)
+    )
+  ).map(camera => camera.id)
+  if (already.length > 0) {
+    const swept = await endCameras(
+      already,
+      async (id, signal) => await endCamera(api, token, gameId, id, signal)
+    )
+    const left = await waitNoneLive(
+      async signal => await liveState(ctx, world, token, viewer, signal),
+      already,
+      gameId
+    )
+    const problems = [...swept.problems, ...left]
+    if (problems.length > 0) {
+      throw new Error(
+        `the live game's cameras from before this run did not end: ${problems.join('; ')}`
+      )
+    }
+  }
+  const before = liveBeforeStart(
+    await bounded(
+      `listing what is live at ${api}`,
+      async signal => await liveList(ctx, world, viewer, signal)
+    ),
+    gameId
+  )
+  if (before != null) throw new Error(before)
   for (const label of ANGLES.slice(0, count)) {
     const made = await naming(
       `making a camera for ${label} at ${api}`,
       async () =>
-        await fetch(
-          `${api}/games/${encodeURIComponent(world.ids.liveGame)}/live-streams`,
-          {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${token}`,
-              'content-type': 'application/json'
-            },
-            body: JSON.stringify({ label })
-          }
-        )
+        await fetch(`${api}/games/${encodeURIComponent(gameId)}/live-streams`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ label })
+        })
     )
     expect(made.status, `a camera for ${label}`).equals(201)
-    const { url } = (await made.json()) as { url: string }
+    const { id, videoId, url } = (await made.json()) as {
+      id: string
+      videoId: string
+      url: string
+    }
+    setup.made.push({ streamId: id, videoId, label })
     const sent = (await remux(ctx, {
       action: 'test-pattern-live',
       url,
       label,
       seconds: LIVE_SECONDS
     })) as { id: string }
-    sending.push(sent.id)
+    if (setup.sending.length === 0) setup.sendingSince = Date.now()
+    setup.sending.push(sent.id)
   }
-  return { sending, token }
+  return `${already.length} camera${already.length === 1 ? '' : 's'} already on the live game`
 }
 
-/** The live game's cameras, as the scorer is shown them. */
+/**
+ * The end of a live row, in its `finally`: every broadcast stopped, every
+ * camera it made ended, and a wait until none is live and `GET /live` no
+ * longer lists the game. Answers how many ended and a line for each thing
+ * that failed or stayed live; nothing is swallowed.
+ */
+async function endLiveSetup(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  setup: LiveSetup,
+  viewer: { token: string }
+): Promise<{ ended: number; problems: string[] }> {
+  const problems: string[] = []
+  // Each stop bounded like /end: the control client would wait out remux's
+  // 21 min on a stack that takes the request and never answers, before the
+  // report is written.
+  for (const id of setup.sending) {
+    try {
+      await withinTime(
+        CALL_WITHIN_MS,
+        async () => await remux(ctx, { action: 'broadcast-stop', id })
+      )
+    } catch (error) {
+      problems.push(
+        `broadcast ${id}: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+  const ids = setup.made.map(camera => camera.streamId)
+  // No camera made, no call: the setup threw before the first one.
+  if (ids.length === 0) return { ended: 0, problems }
+  const api = stackApi(ctx)
+  const gameId = world.ids.liveGame
+  const ended = await endCameras(
+    ids,
+    async (id, signal) => await endCamera(api, setup.token, gameId, id, signal)
+  )
+  const left = await waitNoneLive(
+    async signal => await liveState(ctx, world, setup.token, viewer, signal),
+    ids,
+    gameId
+  )
+  return {
+    ended: ended.ended,
+    problems: [...problems, ...ended.problems, ...left]
+  }
+}
+
+/** The live game's cameras, as the scorer is shown them; cut by `signal`. */
 async function liveCameras(
   ctx: HarnessContext,
   world: FixtureManifest,
-  token: string
+  token: string,
+  signal?: AbortSignal
 ): Promise<unknown> {
   const api = stackApi(ctx)
   const listed = await naming(
@@ -290,7 +472,7 @@ async function liveCameras(
     async () =>
       await fetch(
         `${api}/games/${encodeURIComponent(world.ids.liveGame)}/live-streams`,
-        { headers: { authorization: `Bearer ${token}` } }
+        { headers: { authorization: `Bearer ${token}` }, signal }
       )
   )
   return listed.ok
@@ -344,20 +526,11 @@ async function playbackReliability(
       : 'android'
   const appKind = platform === 'ios' ? 'teamstation-ios' : 'teamstation-android'
   const world = await ctx.fixture('production-shape')
-  const { sending, token } = live
-    ? await liveAngles(ctx, world, count)
-    : { sending: [], token: '' }
   if (!live) await recordedAngles(ctx, world)
-  // Before the page opens on Home: when the server first lists the game as
-  // live to the viewer, so a missing "Live now" card can be put down to the
-  // app or the stack (`liveCardNotes`). Not listed is noted, not thrown.
+  /** A live row's cameras, for the `finally` to end; a recorded row makes none. */
+  const setup: LiveSetup = { token: '', made: [], sending: [], sendingSince: 0 }
+  /** The viewer's API session, for `GET /live` as the phone is shown it. */
   const viewer = { token: '' }
-  const listing: LiveListing | null = live
-    ? await waitListedLive(
-        async signal => await liveList(ctx, world, viewer, signal),
-        world.ids.liveGame
-      )
-    : null
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const artifacts = ctx.artifact('reliability')
   mkdirSync(artifacts, { recursive: true })
@@ -480,8 +653,15 @@ async function playbackReliability(
       }>
     >,
     action: () => Promise<void>,
-    /** For a scrub: where on the bar's clock it should land, in seconds. */
-    landing?: { wantSec: number; toleranceSec: number },
+    /**
+     * For a scrub: where on the bar's clock it should land, in seconds, and
+     * how close; or, for a live take on a browser, where along the track it
+     * was let go, so the bar's total is read from the readout's live edge at
+     * the release (`liveLanding`).
+     */
+    landing?:
+      | { wantSec: number; toleranceSec: number }
+      | { live: { fraction: number; trackWidthPt: number } },
     /** The action is a touch, whose lifting the page will report. */
     expectsPointer = true,
     /**
@@ -858,6 +1038,26 @@ async function playbackReliability(
         : counted.length > 0
           ? counted.sort((a, b) => a - b)[Math.floor(counted.length / 2)]
           : null
+    // A live take on a browser: the bar's total at the release, read from
+    // the readout's live edge, and the tolerance the live bar can resolve.
+    let judged: { wantSec: number; toleranceSec: number } | undefined
+    let onBar: LandingEvidence | undefined
+    let unread: string | undefined
+    if (landing != null && 'live' in landing) {
+      const resolved = liveLanding({
+        ...landing.live,
+        snapshots,
+        releaseAtMs,
+        heldUntilMs,
+        playingByMs,
+        playFromMs: releaseAtMs + startMs
+      })
+      if ('reason' in resolved) unread = resolved.reason
+      else {
+        judged = resolved
+        onBar = { ...resolved, gotSec }
+      }
+    } else judged = landing
     // The play window, ended at the first take's end where a scrub landed
     // near it.
     const windowed = snapshots.filter(
@@ -888,12 +1088,31 @@ async function playbackReliability(
       // landed: the counter is not read from a filmed step. Not judged, and
       // said so, rather than failed.
       landing:
-        landing == null || (filming && gotSec == null)
+        judged == null || (filming && gotSec == null)
           ? undefined
-          : { ...landing, gotSec },
+          : {
+              wantSec: judged.wantSec,
+              toleranceSec: judged.toleranceSec,
+              gotSec
+            },
       ...(filmSpreadMs == null ? {} : { filmSpreadMs })
     })
     if (filmNote != null) verdict.notes.push(filmNote)
+    if (unread != null) {
+      // Never the old tolerance in its place: the step fails, saying why.
+      verdict.reasons.push(unread)
+      verdict.pass = false
+    }
+    if (onBar != null) {
+      const { terms } = onBar
+      verdict.notes.push(
+        `landing: want ${onBar.wantSec.toFixed(1)} s within ${onBar.toleranceSec.toFixed(1)} s (track ${terms.trackSec.toFixed(2)} + edge ${terms.edgeSec.toFixed(2)} + read ${terms.readSec.toFixed(2)} + window ${terms.windowSec.toFixed(2)} s; edge read ${(onBar.edgeAgeMs / 1000).toFixed(1)} s from the release)`
+      )
+    } else if (landing != null && live && source === 'none') {
+      verdict.notes.push(
+        'landing judged loosely: the app has no readout to read the live bar from'
+      )
+    }
     if (landing != null && filming && gotSec == null) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
@@ -909,6 +1128,7 @@ async function playbackReliability(
       evidence: {
         tiles,
         readout: snapshots,
+        ...(onBar == null ? {} : { landing: onBar }),
         rounds,
         shots: shots.length,
         videos: !verdict.pass && page != null ? await page.videos() : undefined,
@@ -995,23 +1215,52 @@ async function playbackReliability(
    * take's length, the knob's time) is read from this same tree.
    */
   const showBar = async (): Promise<{ bar: Found; nodes: Found[] }> => {
-    await callBar()
-    // The browser names the slider; Android's app tree gives a SeekBar its
-    // value as text instead, so there it is found by what it is.
-    const until = Date.now() + 5000
+    // The bar hides CARD_HIDE_MS after the tap that calls it up, and a tap
+    // can be lost (iPhone Safari's "Swipe up for full screen" hint takes
+    // the first touch after full screen): every read gets its own tap
+    // right before it, and each read is timed against the bar's time up.
+    // A tap on the scrub row while the bar is up seeks, so after a miss the
+    // next tap waits until the bar has surely hidden (`barAttempt`).
+    const tries: BarTry[] = []
     for (;;) {
+      const tapAt = Date.now()
+      await callBar()
+      const readFrom = Date.now()
       const nodes = await tree()
+      // The browser names the slider; Android's app tree gives a SeekBar its
+      // value as text instead, so there it is found by what it is.
       const bar =
         findExact(nodes, 'Position in the game')[0] ??
         nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
-      if (bar != null) return { bar, nodes }
-      if (Date.now() > until) {
-        const found = await waitFor('Position in the game', undefined, 1)
-        return { bar: found, nodes: [found] }
+      const now = Date.now()
+      tries.push({
+        readMs: now - readFrom,
+        sinceTapMs: now - tapAt,
+        found: bar != null
+      })
+      const next = barAttempt(tries, CARD_HIDE_MS, platform, barTries)
+      if (next.action === 'found') {
+        if (bar == null) throw new Error('a found scrub bar with no node')
+        barTries.push(...tries)
+        barNotes.push(barNote(tries, CARD_HIDE_MS))
+        return { bar, nodes }
       }
-      await pause(300)
+      if (next.action === 'tap') {
+        await pause(next.waitMs)
+        continue
+      }
+      const shot = join(artifacts, `missing-bar-${Date.now()}.png`)
+      writeFileSync(shot, await device.screenshot())
+      if (next.action === 'blocked') {
+        throw new BlockedError(`${next.reason} (see ${shot})`)
+      }
+      throw new Error(`${next.reason} (see ${shot})`)
     }
   }
+  /** How each call for the scrub bar went, noted on the first scrub. */
+  const barNotes: string[] = []
+  /** Every tap-then-read of this run's earlier calls for the bar. */
+  const barTries: BarTry[] = []
 
   /** Android's own "Viewing full screen" card, which sits over the grid until dismissed. */
   const dismissSystemCards = async (): Promise<void> => {
@@ -1149,7 +1398,22 @@ async function playbackReliability(
     throw new Error(`no ${label} chip beside Primary`)
   }
 
+  /** Whether the body ran to its end: a teardown failure then fails the run. */
+  let bodyFinished = false
   try {
+    /** The home card step's notes: the sweep, the sign-in, what the run saw of a live card. */
+    const cardNotes: string[] = []
+    let listing: LiveListing | null = null
+    if (live) {
+      cardNotes.push(await liveAngles(ctx, world, count, setup, viewer))
+      // Before Home opens: when the server first lists the game as live to
+      // the viewer, so a missing "Live now" card can be put down to the app
+      // or the stack (`liveCardNotes`). Not listed is noted, not thrown.
+      listing = await waitListedLive(
+        async signal => await liveList(ctx, world, viewer, signal),
+        world.ids.liveGame
+      )
+    }
     if (!browserSurface) await open('/')
     if (platform === 'android') {
       // An Android root has no bounds: the screen is the screenshot's size,
@@ -1168,7 +1432,30 @@ async function playbackReliability(
       pageTop = statusBarBottomOf(root)
       page = new ChromePage(device as never)
     }
-    if (findExact(await tree(), /^E-MAIL ADDRESS$/i).length > 0) {
+    if (ctx.surface === 'web-safari-ios') {
+      // Safari keeps an earlier run's session, whose world's game can be
+      // live too: this world's viewer is signed in every time, and who
+      // Safari held before is noted (by name and nonce: every world's
+      // viewer has the same name, and addresses stay out of the notes).
+      const held = await signedInName(device, 10_000)
+      // `ctx.signIn` keeps a session only when this process signed this
+      // viewer in on Safari (`noteOf`) and the account button still names
+      // the viewer (`signedOutUnlessAs`); every other session is signed out.
+      const viewerAccount = world.accounts.viewer
+      const kept =
+        held !== undefined &&
+        noteOf(device) === viewerAccount.email &&
+        held === viewerAccount.displayName
+      await ctx.signIn('viewer', device)
+      const now = await signedInName(device, 10_000)
+      if (now === undefined)
+        throw new Error('Safari is not signed in after ctx.signIn')
+      const named = (name: string): string =>
+        name === '' ? 'an unnamed account' : name
+      cardNotes.push(
+        `Safari held ${held === undefined ? 'no session; nothing to sign out' : `a session (${named(held)}); ${kept ? 'kept' : 'signed out'}`}; signed in as this world's viewer ${named(now)} (world ${world.nonce})`
+      )
+    } else if (findExact(await tree(), /^E-MAIL ADDRESS$/i).length > 0) {
       await ctx.signIn('viewer', device)
     }
 
@@ -1177,8 +1464,6 @@ async function playbackReliability(
     const cardButton = live ? /(^|\s)Watch live$/ : /(^|\s)Watch$/
     // The home card, then Watch, from home every time.
     await open('/')
-    /** What the run saw of a live game's card, for the home card step's notes. */
-    const cardNotes: string[] = []
     if (listing != null) {
       // At load, and once more after a fixed wait with no swipe: whether the
       // card was late, missing, or only below the screen (`liveCardNotes`).
@@ -1277,7 +1562,7 @@ async function playbackReliability(
           const extra = await checkLiveAngles(
             anglesShown(await tree(), ANGLES),
             ANGLES.slice(0, count),
-            async () => await liveCameras(ctx, world, token)
+            async () => await liveCameras(ctx, world, setup.token)
           )
           if (extra != null) throw new Error(extra)
         }
@@ -1434,6 +1719,51 @@ async function playbackReliability(
       let from = knobFraction(shown.nodes, track) ?? 0
       // A live game's bar runs to now, so it grows as the steps go.
       const totalReadAt = Date.now()
+      if (live) {
+        // The bar must be this run's take, or every scrub after would be
+        // measured on another run's: as long as this run's first camera
+        // has been sending.
+        const sendingFor = (totalReadAt - setup.sendingSince) / 1000
+        const wrong = ownTake(total, sendingFor)
+        // The readout's snapshots of the step watched just before.
+        const before = steps.at(-1)?.evidence as { readout?: Readout[] } | null
+        const watchedBefore = before?.readout ?? []
+        // Read before the step is built, and never thrown: the step is
+        // always pushed, and the wrong-take reason is what the row throws.
+        const cameras =
+          wrong == null
+            ? undefined
+            : await bounded(
+                `listing the live game's cameras at ${stackApi(ctx)}`,
+                async signal =>
+                  await liveCameras(ctx, world, setup.token, signal)
+              ).catch((error: unknown) => ({
+                unread: error instanceof Error ? error.message : String(error)
+              }))
+        steps.push({
+          step: `${count}: own take`,
+          pass: wrong == null,
+          startMs: null,
+          reasons: wrong == null ? [] : [wrong],
+          notes: [
+            `total ${total.toFixed(1)} s from ${read.from}; this run's first camera has sent for ${sendingFor.toFixed(1)} s`,
+            // A browser's readout has the live edge: the bar's total is
+            // checked against it, from the step watched just before.
+            ...(browserSurface
+              ? [
+                  barEdgeNote({
+                    totalSec: total,
+                    from: read.from,
+                    totalReadAt,
+                    snapshots: watchedBefore
+                  })
+                ]
+              : [])
+          ],
+          ...(cameras === undefined ? {} : { evidence: { cameras } })
+        })
+        if (wrong != null) throw new Error(wrong)
+      }
       const totalNow = (): number =>
         total + (live ? (Date.now() - totalReadAt) / 1000 : 0)
       for (const [index, target] of options.scrubs.entries()) {
@@ -1453,16 +1783,26 @@ async function playbackReliability(
               })
             )
           },
-          {
-            wantSec: target * totalNow(),
-            toleranceSec: Math.max(60, totalNow() * 0.02)
-          },
+          // A browser reads the live bar's total from its readout at the
+          // drag. The app has no readout: its live total is modelled from
+          // the one read above, at max(60 s, 2 %), and noted as loose.
+          live && browserSurface
+            ? { live: { fraction: target, trackWidthPt: track.w } }
+            : {
+                wantSec: target * totalNow(),
+                toleranceSec: Math.max(60, totalNow() * 0.02)
+              },
           true,
           // A recorded take ends; a live one runs on.
           live ? undefined : LAST_FRAME
         )
         from = target
       }
+      // How the bar was found, against how long it stays up: Mason's tree
+      // read speed, on the record.
+      steps
+        .find(step => step.step.startsWith(`${count}: scrub 1 `))
+        ?.notes.push(...barNotes.splice(0))
       // A filmed app run with angles to swap films a held drag, unjudged, as
       // `grid-drag.mp4`: the first angle carried onto the second's slot and
       // back, so the order ends as it began, then a short slow pull let go,
@@ -1571,18 +1911,40 @@ async function playbackReliability(
         unmeasuredBlock(platform, outcome.unmeasured, outcome.cause)
       )
     }
+    bodyFinished = true
   } finally {
+    const finishedAt = new Date().toISOString()
+    // A live row ends its cameras before its report is written, so the
+    // report says whether any was left live.
+    let teardown: RunReport['teardown']
+    if (live) {
+      try {
+        teardown = await endLiveSetup(ctx, world, setup, viewer)
+      } catch (error) {
+        teardown = {
+          ended: 0,
+          problems: [
+            `teardown: ${error instanceof Error ? error.message : String(error)}`
+          ]
+        }
+      }
+    }
     const report: RunReport = {
       target: ctx.surface,
       content: CONTENT,
       command: `npm run e2e -- run e2e/tests/playback/reliability/phone-playback.e2e.ts --scenario ${ctx.scenarioId} --surface ${ctx.surface}`,
       startedAt,
-      finishedAt: new Date().toISOString(),
-      steps
+      finishedAt,
+      steps,
+      ...(teardown == null ? {} : { teardown })
     }
     writeReport(artifacts, report)
-    for (const id of sending) {
-      await remux(ctx, { action: 'broadcast-stop', id }).catch(() => undefined)
+    // An error the body threw stands; the teardown's lines are in the report.
+    if (bodyFinished && teardown != null && teardown.problems.length > 0) {
+      // eslint-disable-next-line no-unsafe-finally
+      throw new Error(
+        `teardown left cameras live: ${teardown.problems.join('; ')}`
+      )
     }
   }
 }
