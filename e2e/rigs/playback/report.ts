@@ -11,6 +11,12 @@ export interface RunReport {
   startedAt: string
   finishedAt: string
   steps: Array<StepVerdict & { evidence?: unknown }>
+  /**
+   * A live row's teardown: how many of its cameras it ended, and every line
+   * of what it could not stop or end, or what was still live when the wait
+   * ran out. Unset on a recorded row, which makes no camera.
+   */
+  teardown?: { ended: number; problems: string[] }
 }
 
 /** `report-<target>-<content>.json` and `.md` in `dir`; returns the Markdown path. */
@@ -23,6 +29,12 @@ export function writeReport(dir: string, report: RunReport): string {
   writeFileSync(`${base}.json`, JSON.stringify(report, null, 2) + '\n')
   writeFileSync(`${base}.md`, markdownOf(report))
   return `${base}.md`
+}
+
+/** A Markdown table cell's text: a backslash, then a pipe, escaped. */
+function cell(text: string): string {
+  // A backslash first, so the pipe's escape is not undone by one before it.
+  return text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')
 }
 
 export function markdownOf(report: RunReport): string {
@@ -41,18 +53,26 @@ export function markdownOf(report: RunReport): string {
     '| --- | --- | --- | --- |'
   ]
   for (const step of report.steps) {
-    const why = [
-      ...step.reasons,
-      ...(step.unmeasured ?? []),
-      ...step.notes.map(note => `note: ${note}`)
-    ]
-      .join('; ')
-      // A backslash first, so the pipe's escape is not undone by one before it.
-      .replace(/\\/g, '\\\\')
-      .replace(/\|/g, '\\|')
+    const why = cell(
+      [
+        ...step.reasons,
+        ...(step.unmeasured ?? []),
+        ...step.notes.map(note => `note: ${note}`)
+      ].join('; ')
+    )
     lines.push(
       `| ${step.step} | ${step.pass ? 'pass' : step.reasons.length === 0 ? 'not measured' : '**FAIL**'} | ${step.startMs == null ? '—' : `${step.startMs} ms`} | ${why} |`
     )
+  }
+  if (report.teardown != null) {
+    const { ended, problems } = report.teardown
+    lines.push(
+      '',
+      '## Teardown',
+      '',
+      `ended ${ended} camera${ended === 1 ? '' : 's'}${problems.length === 0 ? '; none live' : ''}`
+    )
+    for (const problem of problems) lines.push(`- ${cell(problem)}`)
   }
   return lines.join('\n') + '\n'
 }
