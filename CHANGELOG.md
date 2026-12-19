@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- added: A node administrator can set the host RTMP stream URLs name (`live.ingestHost` in `PUT /node/settings`), so encoders publish straight to the server while the API runs behind a load balancer; every worker uses a change within 30 seconds, with no restart, and with no host set stream URLs name the deployment's own host as before
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
@@ -24,7 +23,6 @@
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
-- changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request
@@ -51,6 +49,14 @@
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
 - fixed: Safari on iPhone: after a seek, the one-angle player starts again as soon as its picture is ready, instead of staying on "Waiting for the pictures to catch up…" (#242)
 - fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
+
+## 1.6.2 (2026-12-18)
+
+- added: A node administrator can set the host RTMP stream URLs name (`live.ingestHost` in `PUT /node/settings`), so encoders publish straight to the server while the API runs behind a load balancer; every worker uses a change within 30 seconds, with no restart, and with no host set stream URLs name the deployment's own host as before
+
+## 1.6.1 (2026-12-17)
+
+- changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 
 ## 1.6.0 (2026-12-11)
 

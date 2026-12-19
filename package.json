@@ -1,10 +1,10 @@
 {
   "name": "teamstation",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "private": true,
   "license": "AGPL-3.0-only",
   "author": "Paul Puey <paul@teamstation.app>",
-  "description": "TeamStation \u2014 a platform for youth sports team management, scoring, and video streaming",
+  "description": "TeamStation — a platform for youth sports team management, scoring, and video streaming",
   "engines": {
     "node": ">=24.9.0"
   },
