@@ -264,17 +264,19 @@ export function liveBeforeStart(live: unknown, gameId: string): string | null {
  * Whether the bar's live total, read at full screen, is this run's take:
  * within `slackSec` short of, or `OWN_TAKE_AHEAD_SEC` past, the time this
  * run's first camera has been sending. Null when it is; else the reason,
- * naming both lengths.
+ * naming both lengths and which side missed. Only a take longer than this
+ * run has sent is surely another take; a shorter one may also be this
+ * run's, behind by a slow ingest start or HLS lag.
  */
 export function ownTake(
   totalSec: number,
   sendingForSec: number,
   slackSec = OWN_TAKE_SLACK_SEC
 ): string | null {
-  if (
-    totalSec >= sendingForSec - slackSec &&
-    totalSec <= sendingForSec + OWN_TAKE_AHEAD_SEC
-  )
-    return null
-  return `the bar's take is ${totalSec.toFixed(1)} s long, but this run's first camera has sent for ${sendingForSec.toFixed(1)} s: the player opened another take`
+  const lengths = `the bar's take is ${totalSec.toFixed(1)} s long, but this run's first camera has sent for ${sendingForSec.toFixed(1)} s`
+  if (totalSec < sendingForSec - slackSec)
+    return `${lengths}: ${(sendingForSec - totalSec).toFixed(1)} s shorter than this run has sent (more than ${slackSec} s): another, shorter take, or the stream is that far behind`
+  if (totalSec > sendingForSec + OWN_TAKE_AHEAD_SEC)
+    return `${lengths}: ${(totalSec - sendingForSec).toFixed(1)} s longer than this run has sent (more than ${OWN_TAKE_AHEAD_SEC} s): the player opened another take`
+  return null
 }

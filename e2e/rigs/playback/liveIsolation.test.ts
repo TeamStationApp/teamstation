@@ -413,13 +413,19 @@ describe('playback probe: live isolation', function () {
     it("fails an earlier run's finished take, naming both lengths", function () {
       assert.equal(
         ownTake(341.9, 102),
-        "the bar's take is 341.9 s long, but this run's first camera has sent for 102.0 s: the player opened another take"
+        "the bar's take is 341.9 s long, but this run's first camera has sent for 102.0 s: 239.9 s longer than this run has sent (more than 10 s): the player opened another take"
       )
     })
 
-    it('fails a take too short or longer than this run has sent', function () {
-      assert.match(ownTake(60, 104) ?? '', /is 60\.0 s long.*104\.0 s/)
-      assert.match(ownTake(120, 104) ?? '', /is 120\.0 s long.*104\.0 s/)
+    it('names both causes for a take too short, and another take for one too long', function () {
+      assert.equal(
+        ownTake(60, 104),
+        "the bar's take is 60.0 s long, but this run's first camera has sent for 104.0 s: 44.0 s shorter than this run has sent (more than 30 s): another, shorter take, or the stream is that far behind"
+      )
+      assert.match(
+        ownTake(120, 104) ?? '',
+        /is 120\.0 s long.*104\.0 s: 16\.0 s longer .*the player opened another take$/
+      )
     })
 
     it('passes the window’s edges, and honours another slack', function () {
