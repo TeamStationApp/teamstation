@@ -147,6 +147,14 @@ export function asLiveIngestSettings(raw: unknown): LiveIngestSettings {
 }
 
 /**
+ * `live` as a server serves it. A later server may add fields beside
+ * `ingestHost`; a read ignores them, so an older app still loads its settings.
+ */
+export function asServedLiveIngestSettings(raw: unknown): LiveIngestSettings {
+  return { ingestHost: asIngestHost(record(raw, 'live').ingestHost) }
+}
+
+/**
  * Jev's search ranking. The key itself is set and cleared through its own
  * routes and never read back: the settings only say whether one is set.
  */
@@ -389,10 +397,10 @@ export function asNodeSettings(raw: unknown): NodeSettings {
     replay,
     distribution,
     sponsors: _save,
-    live,
+    live: _live,
     ...rest
-  } = asNodeSettingsUpdate(raw)
-  const { jev, sponsors } = raw as Record<string, unknown>
+  } = asNodeSettingsUpdate({ ...record(raw, 'the settings'), live: undefined })
+  const { jev, sponsors, live } = raw as Record<string, unknown>
   return {
     ...rest,
     scoreboard: {
@@ -408,7 +416,10 @@ export function asNodeSettings(raw: unknown): NodeSettings {
     sponsors:
       sponsors == null ? defaultSponsorSettings : asSponsorSettings(sponsors),
     // A server from before the ingest host serves its own host.
-    live: live ?? defaultLiveIngestSettings
+    live:
+      live == null
+        ? defaultLiveIngestSettings
+        : asServedLiveIngestSettings(live)
   }
 }
 

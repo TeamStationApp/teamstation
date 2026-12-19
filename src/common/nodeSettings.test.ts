@@ -305,14 +305,24 @@ describe('node settings', function () {
       'live must be an object'
     )
     // A save's `live` is exactly `{ ingestHost }`, so a slip cannot clear it.
-    expect(refused({ ...defaultNodeSettings, live: {} })).equals(
-      'live.ingestHost must be a host name, or empty for this deployment’s own'
-    )
-    expect(refused({ ...defaultNodeSettings, live: { ingestHost: 7 } })).equals(
+    const refusedSave = (settings: unknown): string => {
+      try {
+        asNodeSettingsUpdate(settings)
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('accepted')
+    }
+    expect(refusedSave({ ...defaultNodeSettings, live: {} })).equals(
       'live.ingestHost must be a host name, or empty for this deployment’s own'
     )
     expect(
-      refused({
+      refusedSave({ ...defaultNodeSettings, live: { ingestHost: 7 } })
+    ).equals(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
+    expect(
+      refusedSave({
         ...defaultNodeSettings,
         live: { host: 'ingest.example.test' }
       })
@@ -320,6 +330,16 @@ describe('node settings', function () {
     expect(
       asNodeSettingsUpdate({ ...defaultNodeSettings, live: { ingestHost: '' } })
         .live
+    ).deep.equals({ ingestHost: '' })
+    // A read from a later server ignores fields it adds beside the host.
+    expect(
+      asNodeSettings({
+        ...defaultNodeSettings,
+        live: { ingestHost: 'Ingest.Example.Test', port: 1936 }
+      }).live
+    ).deep.equals({ ingestHost: 'ingest.example.test' })
+    expect(
+      asNodeSettings({ ...defaultNodeSettings, live: { port: 1936 } }).live
     ).deep.equals({ ingestHost: '' })
   })
 
