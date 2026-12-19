@@ -10,11 +10,14 @@ import {
   asSessionUser,
   TeamStationClient
 } from '../common/api'
+import { resolveGameRules } from '../common/gameRules/resolve'
+import type { StoredGameRules } from '../common/gameRules/stored'
 import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
 } from '../common/playingTimeRules'
 import { asGroupDetail, type GroupDetail } from '../common/publicGroups'
+import { servedGameRules } from '../common/servedGameRules'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
@@ -23,6 +26,7 @@ import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { pageOfGames } from '../test/pageOf'
 import { App, stackFor } from './App'
 import type { Route } from './navigation/routes'
+import { noteGameRulesWrite } from './screens/gameRulesWrites'
 
 describe('team route frames', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
@@ -186,6 +190,477 @@ describe('team route frames', () => {
       window.history.replaceState(null, '', '/')
     }
   }).timeout(20000)
+  it('puts group settings, or a season and its settings, under Game Rules opened by its address', () => {
+    for (const kind of ['league', 'team', 'division'] as const) {
+      const route = { name: 'gameRules' as const, kind, id: 'g1' }
+      const stack = stackFor(route).home!
+      expect(stack.at(-1)).deep.equals(route)
+      expect(stack.at(-2)).deep.equals(
+        stackFor({ name: 'groupSettings', kind, id: 'g1' }).home!.at(-1)
+      )
+    }
+    const season = {
+      name: 'gameRules' as const,
+      kind: 'season' as const,
+      id: 'szn_1'
+    }
+    expect(Object.values(stackFor(season))[0]).deep.equals([
+      { name: 'season', seasonId: 'szn_1' },
+      { name: 'seasonSettings', seasonId: 'szn_1' },
+      season
+    ])
+  })
+  it('opens Game Rules from settings with their seed, reading only on return, and by its address with one read', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    let reads = 0
+    let own: StoredGameRules | null = null
+    const read = (kind: 'team' | 'division'): GroupDetail =>
+      asGroupDetail({
+        nonMemberView: false,
+        group: {
+          kind,
+          id: 'canonical',
+          name: kind === 'team' ? 'Demo Hawks' : 'Demo Regular',
+          imageUrl: null,
+          locality: null,
+          startsOn: kind === 'division' ? '2027-03-01' : null,
+          endsOn: kind === 'division' ? '2027-05-31' : null
+        },
+        parents: [],
+        children: [],
+        participatingDivisions: [],
+        competingTeams: [],
+        games: [],
+        staff: [],
+        canViewPrivate: false,
+        canManage: true,
+        playingTimeRules: null,
+        gameRules: own,
+        resolvedGameRules: servedGameRules(
+          resolveGameRules([
+            { level: 'league', stored: { preset: 'ipride.A' } },
+            { level: kind, stored: own }
+          ])
+        )
+      })
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: false
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.group = async ref => {
+      reads++
+      return read(ref.kind === 'division' ? 'division' : 'team')
+    }
+    proto.gameProposals = async () => []
+    proto.updateGroup = async (ref, fields) => {
+      own = fields.gameRules ?? null
+      return read(ref.kind === 'division' ? 'division' : 'team').group
+    }
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+    }
+    const top = (): string =>
+      document.querySelector('[data-scene-role="top"]')?.textContent ?? ''
+    const press = async (label: string): Promise<void> => {
+      const named = (scope: string): HTMLElement | undefined =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            `${scope}[role="button"], ${scope}[role="switch"]`
+          )
+        ].find(node =>
+          [node.getAttribute('aria-label'), node.textContent].some(
+            name => name === label || name?.startsWith(label + ', ') === true
+          )
+        )
+      const button = named('[data-scene-role="top"] ') ?? named('')
+      expect(button, label).not.equals(undefined)
+      await act(async () => {
+        button!.click()
+      })
+      await settle()
+    }
+    const expand = async (section: string): Promise<void> => {
+      if (document.querySelector(`[aria-label="Show ${section}"]`) != null)
+        await press(`Show ${section}`)
+    }
+    const tab = async (id: string): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(`[data-testid="tab-${id}"]`)!
+          .click()
+      })
+      await settle()
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const settings = '/groups/division/canonical/settings'
+    try {
+      window.history.replaceState(null, '', settings)
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+      expect(top()).includes('iPride · Division A — from League')
+      // From the settings: no read of its own, and one by the settings on
+      // return, however it is left.
+      for (const leave of ['Done', 'Back', 'none'] as const) {
+        let before = reads
+        await press('Game Rules')
+        expect(window.location.pathname).equals(`${settings}/game-rules`)
+        expect(top()).includes('Rule set')
+        expect(reads, leave).equals(before)
+        if (leave !== 'none') {
+          // A section opens closed unless it holds a custom rule: the
+          // second pass starts from the first pass's saved overrides.
+          await expand('Baserunning')
+          await press('Stealing')
+          await press('Save')
+          await expand('Pitching Events')
+          await press('Bunting')
+          await press('Save')
+          // One read per save, and none by the settings beneath.
+          expect(reads, leave).equals(before + 2)
+          expect(top()).includes('Game Rules saved')
+        }
+        before = reads
+        if (leave === 'Back') await press('Back')
+        else await press('Done')
+        expect(window.location.pathname).equals(settings)
+        expect(reads, leave).equals(before + 1)
+        own = null
+      }
+      // Saved, then a tab switch and back: the saved rules, from the seed.
+      await press('Game Rules')
+      await expand('Baserunning')
+      await press('Stealing')
+      await press('Save')
+      await tab('videos')
+      const before = reads
+      await tab('home')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      expect(reads).equals(before + 1)
+      // Its section holds a custom rule, so it opens, and nothing waits on
+      // a save.
+      expect(
+        document.querySelector('[data-testid="game-rule-stealing"]')
+          ?.textContent
+      ).includes('Custom')
+      const save = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-scene-role="top"] [role="button"]'
+        )
+      ].find(node => node.textContent === 'Save')
+      expect(save?.getAttribute('aria-disabled')).equals('true')
+      // Left, its seed goes: its address, opened again in the same app,
+      // reads once more (Game Rules' read alone, the settings beneath
+      // already showing).
+      await press('Done')
+      expect(window.location.pathname).equals(settings)
+      own = null
+      const left = reads
+      await act(async () => {
+        window.history.pushState(null, '', `${settings}/game-rules`)
+        window.dispatchEvent(
+          new window.PopStateEvent('popstate', { state: window.history.state })
+        )
+      })
+      await settle()
+      expect(top()).includes('Rule set')
+      expect(reads).equals(left + 1)
+      expect(
+        document.querySelector('[data-testid="game-rule-stealing"]')
+          ?.textContent ?? ''
+      ).not.includes('Custom')
+      await press('Done')
+      expect(window.location.pathname).equals(settings)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
+  })
+  it('drops a held Game Rules seed when a Game Rules write is stored elsewhere, so a kept tab reads again', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    /** The league's own rules, which a write elsewhere changes. */
+    let league: StoredGameRules = { preset: 'ipride.A' }
+    /** The client the app reads through. */
+    const clients = new Set<TeamStationClient>()
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: false
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.group = async function (this: TeamStationClient) {
+      clients.add(this)
+      return asGroupDetail({
+        nonMemberView: false,
+        group: {
+          kind: 'division',
+          id: 'canonical',
+          name: 'Demo Regular',
+          imageUrl: null,
+          locality: null,
+          startsOn: '2027-03-01',
+          endsOn: '2027-05-31'
+        },
+        parents: [],
+        children: [],
+        participatingDivisions: [],
+        competingTeams: [],
+        games: [],
+        staff: [],
+        canViewPrivate: false,
+        canManage: true,
+        playingTimeRules: null,
+        gameRules: null,
+        resolvedGameRules: servedGameRules(
+          resolveGameRules([
+            { level: 'league', stored: league },
+            { level: 'division', stored: null }
+          ])
+        )
+      })
+    }
+    proto.gameProposals = async () => []
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+    }
+    /** Whether the Stealing switch shows on. */
+    const stealing = (): boolean | undefined =>
+      document.querySelector<HTMLInputElement>(
+        '[data-testid="game-rule-stealing"] [role="switch"]'
+      )?.checked
+    const click = async (selector: string): Promise<void> => {
+      await act(async () => {
+        document.querySelector<HTMLElement>(selector)!.click()
+      })
+      await settle()
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      window.history.replaceState(
+        null,
+        '',
+        '/groups/division/canonical/settings'
+      )
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+      const row = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-scene-role="top"] [role="button"]'
+        )
+      ].find(node => node.textContent?.startsWith('Game Rules') === true)
+      await act(async () => {
+        row!.click()
+      })
+      await settle()
+      if (document.querySelector('[aria-label="Show Baserunning"]') != null)
+        await click('[aria-label="Show Baserunning"]')
+      expect(stealing()).equals(false)
+      // Kept in Home while a save in another tab changes the league's rules.
+      await click('[data-testid="tab-videos"]')
+      league = { preset: 'ipride.A', overrides: { stealing: true } }
+      for (const client of clients) noteGameRulesWrite(client)
+      await click('[data-testid="tab-home"]')
+      if (document.querySelector('[aria-label="Show Baserunning"]') != null)
+        await click('[aria-label="Show Baserunning"]')
+      expect(window.location.pathname).equals(
+        '/groups/division/canonical/settings/game-rules'
+      )
+      expect(stealing()).equals(true)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('holds leaving Game Rules until its save answers, and keeps it when the save is refused', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    let reads = 0
+    let own: StoredGameRules | null = null
+    let hold: Promise<void> | undefined
+    const read = (): GroupDetail =>
+      asGroupDetail({
+        nonMemberView: false,
+        group: {
+          kind: 'division',
+          id: 'canonical',
+          name: 'Demo Regular',
+          imageUrl: null,
+          locality: null,
+          startsOn: '2027-03-01',
+          endsOn: '2027-05-31'
+        },
+        parents: [],
+        children: [],
+        participatingDivisions: [],
+        competingTeams: [],
+        games: [],
+        staff: [],
+        canViewPrivate: false,
+        canManage: true,
+        playingTimeRules: null,
+        gameRules: own,
+        resolvedGameRules: servedGameRules(
+          resolveGameRules([
+            { level: 'league', stored: { preset: 'ipride.A' } },
+            { level: 'division', stored: own }
+          ])
+        )
+      })
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: false
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.group = async () => {
+      reads++
+      return read()
+    }
+    proto.gameProposals = async () => []
+    let refuse = false
+    proto.updateGroup = async (ref, fields) => {
+      // Stored only once the hold opens.
+      await hold
+      if (refuse) throw new Error('Those rules were refused')
+      own = fields.gameRules ?? null
+      return read().group
+    }
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+    }
+    const named = (label: string): HTMLElement | undefined => {
+      const among = (scope: string): HTMLElement | undefined =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            `${scope}[role="button"], ${scope}[role="switch"]`
+          )
+        ].find(node =>
+          [node.getAttribute('aria-label'), node.textContent].some(
+            name => name === label || name?.startsWith(label + ', ') === true
+          )
+        )
+      return among('[data-scene-role="top"] ') ?? among('')
+    }
+    const press = async (label: string): Promise<void> => {
+      const button = named(label)
+      expect(button, label).not.equals(undefined)
+      await act(async () => {
+        button!.click()
+      })
+      await settle()
+    }
+    const stealing = (): string =>
+      document.querySelector(
+        '[data-scene-role="top"] [data-testid="game-rule-stealing"]'
+      )?.textContent ?? ''
+    const top = (): string =>
+      document.querySelector('[data-scene-role="top"]')?.textContent ?? ''
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const settings = '/groups/division/canonical/settings'
+    try {
+      window.history.replaceState(null, '', settings)
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+      await press('Game Rules')
+      await press('Show Baserunning')
+      await press('Stealing')
+      let store: () => void = () => undefined
+      hold = new Promise(resolve => {
+        store = resolve
+      })
+      await press('Save')
+      // Nothing offers to stop a save under way.
+      expect(named('Cancel')?.getAttribute('aria-disabled')).equals('true')
+      // The chevron, and the browser's Back, wait for the save.
+      const before = reads
+      await press('Back')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      await act(async () => {
+        window.history.back()
+      })
+      await settle()
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      expect(stealing()).includes('Custom')
+      expect(reads).equals(before)
+      await act(async () => {
+        store()
+      })
+      await settle()
+      await settle()
+      // Stored, read again by Game Rules, then left once: the settings
+      // beneath read once, after the save.
+      expect(own).deep.equals({ overrides: { stealing: true } })
+      expect(window.location.pathname).equals(settings)
+      expect(reads).equals(before + 2)
+      // Opened again from what the settings read: the stored rule, with no
+      // read of its own.
+      await press('Game Rules')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      if (named('Show Baserunning') != null) await press('Show Baserunning')
+      expect(stealing()).includes('Custom')
+      expect(reads).equals(before + 2)
+      // A refused save keeps the screen, and says why.
+      await press('Stealing')
+      refuse = true
+      hold = new Promise(resolve => {
+        store = resolve
+      })
+      await press('Save')
+      await press('Back')
+      await act(async () => {
+        store()
+      })
+      await settle()
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      expect(top()).includes('Those rules were refused')
+      refuse = false
+      await press('Cancel')
+      expect(window.location.pathname).equals(settings)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
+  })
   it('reconstructs Settings under every directly opened management child', () => {
     for (const name of [
       'groupLocation',
