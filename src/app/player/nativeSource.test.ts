@@ -36,7 +36,7 @@ describe('the source a phone’s player is given (U30)', function () {
     ).deep.equals({
       minBufferMs: 30_000,
       maxBufferMs: 30_000,
-      bufferForPlaybackMs: 5000,
+      bufferForPlaybackMs: 2000,
       bufferForPlaybackAfterRebufferMs: 5000,
       backBufferDurationMs: 20_000,
       maxHeapAllocationPercent: 0.15
@@ -77,7 +77,7 @@ describe('the start and restart a phone tile is told', function () {
 
   it('carries each number for its own case', function () {
     expect(config({ live: false, ...TILE_BUFFER })).deep.include({
-      bufferForPlaybackMs: 5000,
+      bufferForPlaybackMs: 2000,
       bufferForPlaybackAfterRebufferMs: 5000
     })
     expect(config({ live: false, startSec: 2, rebufferSec: 5 })).deep.include({
