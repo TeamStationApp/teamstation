@@ -124,13 +124,25 @@ export function asIngestHost(raw: unknown, name = 'live.ingestHost'): string {
   if (host === '') return ''
   if (!HOST_NAME.test(host))
     throw new TypeError(
-      `${name} must be a host name such as app-wusa1.teamstation.app, with no scheme, port or path`
+      `${name} must be a host name such as ingest.example.com, with no scheme, port or path`
     )
   return host
 }
 
+/**
+ * A save's `live`: exactly `{ ingestHost }`, a string, so a misspelt or
+ * missing field is refused rather than clearing the stored host. An empty
+ * string clears it.
+ */
 export function asLiveIngestSettings(raw: unknown): LiveIngestSettings {
   const value = record(raw, 'live')
+  for (const key of Object.keys(value))
+    if (key !== 'ingestHost')
+      throw new TypeError(`live.${key} is not a setting`)
+  if (typeof value.ingestHost !== 'string')
+    throw new TypeError(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
   return { ingestHost: asIngestHost(value.ingestHost) }
 }
 

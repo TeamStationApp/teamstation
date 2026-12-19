@@ -264,8 +264,8 @@ describe('node settings', function () {
 
   it('U2 takes a plain host name or empty as the ingest host, and refuses a scheme, port, path or space', function () {
     for (const [given, stored] of [
-      ['app-wusa1.teamstation.app', 'app-wusa1.teamstation.app'],
-      [' App-WUSA1.TeamStation.App ', 'app-wusa1.teamstation.app'],
+      ['ingest-1.example.test', 'ingest-1.example.test'],
+      [' Ingest-1.Example.TEST ', 'ingest-1.example.test'],
       ['localhost', 'localhost'],
       ['203.0.113.7', '203.0.113.7'],
       ['', ''],
@@ -275,14 +275,14 @@ describe('node settings', function () {
     ] as const)
       expect(asIngestHost(given)).equals(stored)
     for (const given of [
-      'rtmp://app-wusa1.teamstation.app',
-      'app-wusa1.teamstation.app:1936',
-      'app-wusa1.teamstation.app/live',
-      'app wusa1.teamstation.app',
-      '-app.teamstation.app',
-      'app..teamstation.app',
-      'app.teamstation.app.',
-      `${'a'.repeat(64)}.teamstation.app`,
+      'rtmp://ingest-1.example.test',
+      'ingest-1.example.test:1936',
+      'ingest-1.example.test/live',
+      'ingest 1.example.test',
+      '-ingest.example.test',
+      'ingest..example.test',
+      'ingest.example.test.',
+      `${'a'.repeat(64)}.example.test`,
       `${'a.'.repeat(127)}a`,
       42
     ])
@@ -304,6 +304,23 @@ describe('node settings', function () {
     expect(refused({ ...defaultNodeSettings, live: 'x' })).equals(
       'live must be an object'
     )
+    // A save's `live` is exactly `{ ingestHost }`, so a slip cannot clear it.
+    expect(refused({ ...defaultNodeSettings, live: {} })).equals(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
+    expect(refused({ ...defaultNodeSettings, live: { ingestHost: 7 } })).equals(
+      'live.ingestHost must be a host name, or empty for this deployment’s own'
+    )
+    expect(
+      refused({
+        ...defaultNodeSettings,
+        live: { host: 'ingest.example.test' }
+      })
+    ).equals('live.host is not a setting')
+    expect(
+      asNodeSettingsUpdate({ ...defaultNodeSettings, live: { ingestHost: '' } })
+        .live
+    ).deep.equals({ ingestHost: '' })
   })
 
   it('says whether a Jev key is set, and nothing from a server before Jev', function () {
