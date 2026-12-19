@@ -123,9 +123,9 @@ export function PublicTeamContent({
       {detail.custodian != null && (
         <Text style={styles.hint}>Managed by {detail.custodian.name}</Text>
       )}
-      {detail.participatingSeasons.map(season => (
-        <Text key={season.id} style={styles.hint}>
-          Participating season: {season.name}
+      {detail.participatingDivisions.map(division => (
+        <Text key={division.id} style={styles.hint}>
+          Participating division: {division.name}
         </Text>
       ))}
       {(['admin', 'staff'] as const).map(section => {

@@ -4,18 +4,6 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  buildAndPublishGames,
-  buildPracticeRun,
-  openPracticeWorld,
-  publishPracticeRun,
-  selectSeasons
-} from '../../../rigs/schedule/practiceRuns'
-import {
-  DESKTOP,
-  scrollTo,
-  tapUncovered
-} from '../../../rigs/schedule/schedulerSteps'
-import {
   api,
   labelCss,
   pageHolds,
@@ -23,7 +11,19 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  buildAndPublishGames,
+  buildPracticeRun,
+  openPracticeWorld,
+  publishPracticeRun,
+  selectDivisions
+} from '../../../rigs/schedule/practiceRuns'
+import {
+  DESKTOP,
+  scrollTo,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
@@ -36,15 +36,15 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   const before = await api(guest, 'GET', guestRequests)
   const prior = await sqlRows(
     ctx,
-    "select id from notification_events where source_type='schedulePublished' and metadata->>'seasonId'=$1",
-    [ids.season]
+    "select id from notification_events where source_type='schedulePublished' and metadata->>'divisionId'=$1",
+    [ids.division]
   )
   // A parent-managed Owls team remains schedulable after withdrawing from
   // active participation. Playing it gives the other league its own consent.
   await api(
     web,
     'DELETE',
-    '/seasons/' + ids.season + '/memberships/' + ids.team('Owls')
+    '/divisions/' + ids.division + '/memberships/' + ids.team('Owls')
   )
   for (const name of [
     'Hawks',
@@ -58,18 +58,18 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     await api(
       web,
       'PUT',
-      '/seasons/' + ids.season + '/memberships/' + ids.team(name),
+      '/divisions/' + ids.division + '/memberships/' + ids.team(name),
       { exhibition: true }
     )
   }
   await buildAndPublishGames(world)
-  await selectSeasons(world, [ids.season])
+  await selectDivisions(world, [ids.division])
   const practices = await buildPracticeRun(world)
   await publishPracticeRun(web, practices.id)
   const held = await sqlRows(
     ctx,
-    "select id,held,expires_at from group_requests where kind='game' and status='pending' and terms->'game'->>'seasonId'=$1",
-    [ids.season]
+    "select id,held,expires_at from group_requests where kind='game' and status='pending' and terms->'game'->>'divisionId'=$1",
+    [ids.division]
   )
   expect(held.length).greaterThan(0)
   for (const row of held) {
@@ -91,8 +91,8 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   expect(
     await sqlRows(
       ctx,
-      "select id from notification_events where source_type='schedulePublished' and metadata->>'seasonId'=$1",
-      [ids.season]
+      "select id from notification_events where source_type='schedulePublished' and metadata->>'divisionId'=$1",
+      [ids.division]
     )
   ).deep.equals(prior)
   const path = stagePaths(ids).scheduler
@@ -106,7 +106,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     { css: labelCss(names.regular + ': Set constraints') },
     'start'
   )
-  // Keep the season's Set pill in view while showing the bottom actions.
+  // Keep the division's Set pill in view while showing the bottom actions.
   await scrollTo(web.m, { text: 'Send notifications…' })
   await web.m.takeScreenshot(ctx.artifact('auto-scheduler-after.png'))
   const endpoint = '/api/v1/leagues/' + ids.league + '/schedule-sends'
@@ -127,7 +127,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
         r.request().method() === 'POST',
       { timeout: 30000 }
     )
-    await tapLabel(web, 'Send seasonal notifications')
+    await tapLabel(web, 'Send divisional notifications')
     const response = await result
     expect(response.status()).equals(200)
     return (await response.json()) as { teams: number; released: number }
@@ -155,8 +155,8 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   ).equals(true)
   const summaries = await sqlRows(
     ctx,
-    "select metadata,recorded_recipients from notification_events where source_type='schedulePublished' and metadata->>'seasonId'=$1",
-    [ids.season]
+    "select metadata,recorded_recipients from notification_events where source_type='schedulePublished' and metadata->>'divisionId'=$1",
+    [ids.division]
   )
   expect(summaries).length(first.teams)
   const visited = new Set<string>()
@@ -167,13 +167,13 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
     expect(meta.description).includes(names.regular)
     const scheduled = await sqlRows(
       ctx,
-      "select count(*) as n from games where status<>'cancelled' and season_id=$1 and $2 in (home_team_id,away_team_id)",
-      [ids.season, meta.teamId]
+      "select count(*) as n from games where status<>'cancelled' and division_id=$1 and $2 in (home_team_id,away_team_id)",
+      [ids.division, meta.teamId]
     )
     const waiting = await sqlRows(
       ctx,
-      "select count(*) as n from group_requests where kind='game' and status='pending' and terms->'game'->>'seasonId'=$1 and $2 in (terms->'game'->>'homeTeamId',terms->'game'->>'awayTeamId')",
-      [ids.season, meta.teamId]
+      "select count(*) as n from group_requests where kind='game' and status='pending' and terms->'game'->>'divisionId'=$1 and $2 in (terms->'game'->>'homeTeamId',terms->'game'->>'awayTeamId')",
+      [ids.division, meta.teamId]
     )
     const count = Number(scheduled[0].n) + Number(waiting[0].n)
     expect(meta.description).includes(count + ' game')
@@ -201,17 +201,17 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Build practices')
   await web.m.assertNotVisible({ text: 'Changes not sent' })
   const setup = await api<{
-    seasons: Array<{ id: string; changedAt: string; sentAt: string }>
+    divisions: Array<{ id: string; changedAt: string; sentAt: string }>
   }>(web, 'GET', '/leagues/' + ids.league + '/schedule-setup')
-  const stamp = setup.seasons.find(s => s.id === ids.season)!
+  const stamp = setup.divisions.find(s => s.id === ids.division)!
   expect(Date.parse(stamp.sentAt)).at.least(Date.parse(stamp.changedAt))
   const again = await send()
   expect(again).deep.equals({ teams: first.teams, released: 0 })
   expect(
     await sqlRows(
       ctx,
-      "select count(*) as n from notification_events where source_type='schedulePublished' and metadata->>'seasonId'=$1",
-      [ids.season]
+      "select count(*) as n from notification_events where source_type='schedulePublished' and metadata->>'divisionId'=$1",
+      [ids.division]
     )
   ).deep.equals([{ n: String(first.teams * 2) }])
   writeFileSync(
@@ -230,10 +230,10 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
 
 export default defineHarness({
   id: 'schedule/auto-scheduler/send-notifications',
-  title: 'Send one season summary per team and release pending approvals',
+  title: 'Send one division summary per team and release pending approvals',
   kind: 'e2e',
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

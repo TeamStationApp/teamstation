@@ -28,7 +28,7 @@ export function StickySectionLayout({
     >
       {hero}
       <div
-        data-testid="sticky-season-sections"
+        data-testid="sticky-division-sections"
         style={{
           position: 'sticky',
           top: headerHeight,

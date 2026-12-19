@@ -3,11 +3,6 @@ import { expect } from 'chai'
 import type { VenueDetail } from '../../../../src/common/venues'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  DESKTOP,
-  gone,
-  tapUncovered
-} from '../../../rigs/schedule/schedulerSteps'
-import {
   api,
   fillLabel,
   labelCss,
@@ -20,7 +15,12 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  DESKTOP,
+  gone,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 
 async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
@@ -77,7 +77,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('practice-only-league-hours.png'))
 
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await tapLabel(web, 'Add a field from the registry')
   await pageHolds(web, 'Choose field')
   await fillLabel(web, 'Search venues', park)
@@ -92,10 +92,10 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
       expect(await pageText(web)).not.includes(name)
     }
   })
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await openPractices(web)
   await pageHolds(web, name)
-  await ctx.checkpoint('season-practice-list-includes-sizeless-field', {
+  await ctx.checkpoint('division-practice-list-includes-sizeless-field', {
     readBack: async () => {
       await pageHolds(web, 'Step 1: Select practice fields')
       const checked = await web.page.evaluate(
@@ -122,10 +122,10 @@ export default defineHarness({
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/FieldPickerScene.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx'
+    'src/app/screens/ScheduleDivisionScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

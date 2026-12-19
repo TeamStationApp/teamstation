@@ -10,35 +10,40 @@ import { accessibleVideoGames } from '../events/videoCollections'
 import { publicGames } from '../groups/publicSummary'
 import { homeLists } from '../home/homeLists'
 import type { MediaContext } from '../media/mediaContext'
-import { scheduleOf } from '../routes/seasons'
+import { scheduleOf } from '../routes/divisions'
 import { offlineScoringManifest } from '../scoring/offlineManifest'
 
 describe('schedule readers hide games removed by the scheduler', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('counts only games visible on a member’s Home season card', async () => {
+  it('counts only games visible on a member’s Home division card', async () => {
     mock.method(people, 'onePerson', async () => ({ userIds: ['member'] }))
     mock.method(access, 'guardedRows', async () => [])
     mock.method(access, 'visibleScopes', async () => ({
       teamIds: new Set(),
-      seasonIds: new Set(['season'])
+      divisionIds: new Set(['division'])
     }))
     await withQueryReplies(
       q => {
         if (q.sql.includes('from "users"'))
           return [{ disabled_at: null, merged_into: null }]
         if (
-          q.sql.startsWith('select "id", "league_id", "name"') &&
-          q.sql.includes('from "seasons"')
+          q.sql.startsWith(
+            'select "divisions"."id", "divisions"."league_id", "divisions"."name"'
+          ) &&
+          q.sql.includes('from "divisions"')
         )
           return [
             {
-              id: 'season',
+              id: 'division',
               league_id: null,
               name: 'Spring',
               year: 2027,
-              logo_path: null
+              logo_path: null,
+              endsOn: null,
+              seasonId: null,
+              seasonName: null
             }
           ]
         if (
@@ -48,12 +53,12 @@ describe('schedule readers hide games removed by the scheduler', () => {
           expect(q.sql).includes(
             "games.cancellation_reason not in ('rescheduled','cleared')"
           )
-          return [{ seasonId: 'season', gameId: 'visible', videoCount: 2 }]
+          return [{ divisionId: 'division', gameId: 'visible', videoCount: 2 }]
         }
         return []
       },
       async db => {
-        const { seasons } = await homeLists(db, 'member', {
+        const { divisions } = await homeLists(db, 'member', {
           endpoint: '',
           region: '',
           bucket: '',
@@ -61,9 +66,9 @@ describe('schedule readers hide games removed by the scheduler', () => {
           secretAccessKey: '',
           pathStyle: false
         })
-        expect(seasons.map(row => [row.id, row.games, row.videos])).deep.equals(
-          [['season', 1, 2]]
-        )
+        expect(
+          divisions.map(row => [row.id, row.games, row.videos])
+        ).deep.equals([['division', 1, 2]])
       }
     )
   })
@@ -95,7 +100,7 @@ describe('schedule readers hide games removed by the scheduler', () => {
       async (db: Parameters<typeof scheduleOf>[0]) =>
         await publicGames(db, { kind: 'team', id: 'team' }),
       async (db: Parameters<typeof scheduleOf>[0]) =>
-        await publicGames(db, { kind: 'season', id: 'season' }),
+        await publicGames(db, { kind: 'division', id: 'division' }),
       async (db: Parameters<typeof scheduleOf>[0]) =>
         await offlineScoringManifest(db, actor),
       async (db: Parameters<typeof scheduleOf>[0]) =>

@@ -104,7 +104,7 @@ describe('expanded statistics routes', function () {
     expect(batting[0].roe).equals(1)
     const pitching = (
       (await (
-        await ask('/teams/tem_home/stats?kind=pitching&seasonId=sea_demo')
+        await ask('/teams/tem_home/stats?kind=pitching&divisionId=sea_demo')
       ).json()) as unknown[]
     ).map(asPitchingRow)
     expect(pitching).has.length(1)
@@ -118,7 +118,7 @@ describe('expanded statistics routes', function () {
     expect(pitching[0].rates).includes({ baa: 0.5, sbPct: 0.5 })
     expect(
       await (
-        await ask('/teams/tem_home/stats?kind=pitching&seasonId=sea_missing')
+        await ask('/teams/tem_home/stats?kind=pitching&divisionId=sea_missing')
       ).json()
     ).deep.equals([])
     // Signed in and not a member: the non-member view, whose figures are
@@ -132,7 +132,7 @@ describe('expanded statistics routes', function () {
     expect(
       (await teamsOf(fixture.db, [userIdOfGumbo(fixture.ids[0])])).map(team => [
         team.teamId,
-        team.seasonId
+        team.divisionId
       ])
     ).deep.equals([['tem_home', 'sea_demo']])
   })

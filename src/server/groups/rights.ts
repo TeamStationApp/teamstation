@@ -70,8 +70,8 @@ export async function canAdminister(
     scopes.isAdmin ||
     (group.kind === 'league'
       ? scopes.leagueIds
-      : group.kind === 'season'
-        ? scopes.seasonIds
+      : group.kind === 'division'
+        ? scopes.divisionIds
         : scopes.teamIds
     ).has(group.id)
   )
@@ -84,8 +84,8 @@ export async function requireGroupAdmin(
   const table =
     group.kind === 'league'
       ? 'leagues'
-      : group.kind === 'season'
-        ? 'seasons'
+      : group.kind === 'division'
+        ? 'divisions'
         : 'teams'
   if (
     (await readOnce(
@@ -102,6 +102,26 @@ export async function requireGroupAdmin(
     throw notFound()
   if (!(await canAdminister(db, actor, group)))
     throw forbidden('Only an administrator can manage this group')
+}
+
+/**
+ * A season is its league's to manage: 404 when there is no such season, 403
+ * for anybody who does not administer its league, an administrator of one of
+ * its divisions included. Answers the season's league.
+ */
+export async function requireSeasonAdmin(
+  db: Kysely<Database>,
+  actor: Actor,
+  seasonId: string
+): Promise<string> {
+  const season = await db
+    .selectFrom('seasons')
+    .select('league_id')
+    .where('id', '=', seasonId)
+    .executeTakeFirst()
+  if (season == null) throw notFound()
+  await requireGroupAdmin(db, actor, { kind: 'league', id: season.league_id })
+  return season.league_id
 }
 
 /**
@@ -122,8 +142,8 @@ export async function canManagePeople(
   const key =
     group.kind === 'league'
       ? 'leagueIds'
-      : group.kind === 'season'
-        ? 'seasonIds'
+      : group.kind === 'division'
+        ? 'divisionIds'
         : 'teamIds'
   return scopes.coach[key].has(group.id) || scopes.assistant[key].has(group.id)
 }
@@ -146,8 +166,8 @@ export async function requireScheduler(
   const table =
     group.kind === 'team'
       ? 'teams'
-      : group.kind === 'season'
-        ? 'seasons'
+      : group.kind === 'division'
+        ? 'divisions'
         : 'leagues'
   if (
     (await readOnce(
@@ -331,11 +351,11 @@ async function adminTarget(
   })
 }
 
-function scopeKey(group: GroupRef): 'leagueIds' | 'seasonIds' | 'teamIds' {
+function scopeKey(group: GroupRef): 'leagueIds' | 'divisionIds' | 'teamIds' {
   return group.kind === 'league'
     ? 'leagueIds'
-    : group.kind === 'season'
-      ? 'seasonIds'
+    : group.kind === 'division'
+      ? 'divisionIds'
       : 'teamIds'
 }
 

@@ -3,1678 +3,840 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import type {
-  GamesPageQuery,
-  SeasonGame,
-  SeasonSummary,
-  StandingsRow,
-  TeamStationClient,
-  TeamSummary
-} from '../../common/api'
-import { asSeasonGame, asStandingsRow, asTeamSummary } from '../../common/api'
+import type { TeamStationClient } from '../../common/api'
+import type { GroupRef } from '../../common/groupCreation'
 import {
-  asGroupDetail,
-  asPublicGroup,
-  type GroupDetail
-} from '../../common/publicGroups'
-import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
-import { listProps, reachEnd } from '../../test/PagedListStandIn'
-import { pageOfGames } from '../../test/pageOf'
-import type { TabCorrection } from '../chat/AgeGate'
-import { seasonParticipantDestination } from '../navigation/seasonParticipant'
+  asSeasonDetail,
+  asSeasonSummary,
+  type SeasonDetail,
+  type SeasonDivision,
+  type SeasonSummary
+} from '../../common/seasons'
+import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { scheduleDate, shortTime } from './format'
+import type { GroupLinkChoice } from './GroupScreen'
 import { SeasonScreen } from './SeasonScreen'
-import { battingFixture, pitchingFixture } from './statColumns.test'
-import type { When } from './whenFilter'
 
 let root: Root | undefined
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  document.body.replaceChildren()
+})
 
-const delay = async (ms: number): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, ms))
+const settle = async (ms = 20): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+const text = (): string => document.body.textContent ?? ''
+function button(label: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    node => (node.getAttribute('aria-label') ?? node.textContent) === label
+  )
+}
+async function press(label: string): Promise<void> {
+  const node = button(label)
+  expect(node, label).not.equals(undefined)
+  await act(async () => {
+    node!.click()
+  })
+  await settle()
+}
+/** The labels shown, in page order, that start with `start`. */
+const labelled = (start: string): string[] =>
+  [...document.querySelectorAll('[aria-label]')]
+    .map(node => node.getAttribute('aria-label')!)
+    .filter(label => label.startsWith(start))
+
+/** In Sort mode, lifts the row at `index`, moves it by `keys`, and drops it. */
+async function sortKeys(index: number, keys: string[]): Promise<void> {
+  const row = document.querySelector<HTMLElement>(
+    `[data-roster-target="division-${index}"]`
+  )!
+  for (const name of [' ', ...keys, 'Enter'])
+    await act(async () => {
+      row.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+      )
+    })
 }
 
-const DAY = 24 * 60 * 60 * 1000
-const daysFromNow = (days: number): string =>
-  new Date(Date.now() + days * DAY).toISOString()
-
-function season(patch: Partial<SeasonSummary> = {}): SeasonSummary {
-  return {
-    id: 'sea_spring',
-    leagueId: null,
-    leaguePictureUrl: null,
-    name: 'Spring 2026',
-    year: 2026,
-    term: null,
-    ageGroup: null,
-    teams: 6,
-    games: 30,
-    videos: 12,
-    logoUrl: null,
-    ...patch
-  }
-}
-
-function team(
+const league = { id: 'lea_demo', name: 'Demo League', logoUrl: null }
+const division = (id: string, name: string, teams = 0): SeasonDivision => ({
+  id,
+  name,
+  logoUrl: null,
+  leaguePictureUrl: null,
+  teams
+})
+const spring = (divisions: SeasonDivision[], canManage = true): SeasonDetail =>
+  asSeasonDetail({
+    id: 'szn_spring',
+    name: 'Spring 2027',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: 'UTC',
+    leagueId: league.id,
+    divisions,
+    league,
+    canManage
+  })
+const summary = (
   id: string,
   name: string,
-  patch: Partial<TeamSummary> = {}
-): TeamSummary {
-  return asTeamSummary({
+  endsOn: string,
+  divisions: SeasonDivision[] = []
+): SeasonSummary =>
+  asSeasonSummary({
     id,
     name,
-    shortName: null,
-    logoPath: null,
-    logoUrl: null,
-    record: null,
-    kind: 'full',
-    seasonCategory: 'inSeason',
-    ...patch
-  })
-}
-
-function game(id: string, patch: Partial<SeasonGame> = {}): SeasonGame {
-  return asSeasonGame({
-    id,
-    homeTeamId: 'tem_sox',
-    awayTeamId: 'tem_hawks',
-    homeTeamName: 'Bay Stars',
-    awayTeamName: 'Alta Hawks',
-    homeTeamExternal: false,
-    awayTeamExternal: false,
-    seasonId: 'sea_spring',
-    startAt: daysFromNow(-10),
-    venue: 'Field 3',
-    status: 'final',
-    homeScore: 4,
-    awayScore: 7,
-    ingestStatus: 'done',
-    videoCount: 2,
-    durationSec: 5400,
-    posterUrl: null,
-    homeLogoUrl: null,
-    awayLogoUrl: null,
-    isLive: false,
-    externalIds: [],
-    exhibition: false,
+    startsOn: `${endsOn.slice(0, 4)}-01-01`,
+    endsOn,
     timezone: 'UTC',
-    pendingApproval: false,
-    pendingRequestId: null,
-    ...patch
+    leagueId: league.id,
+    divisions
   })
+
+interface Fake {
+  client: TeamStationClient
+  reads: number
+  calls: unknown[][]
+  shown: SeasonDetail
+  fail: { read: boolean; change: boolean; seasons: boolean }
 }
-
-function standing(
-  teamId: string,
-  teamName: string,
-  patch: Partial<StandingsRow> = {}
-): StandingsRow {
-  return asStandingsRow({
-    teamId,
-    teamName,
-    w: 0,
-    l: 0,
-    t: 0,
-    runsFor: 0,
-    runsAgainst: 0,
-    played: 0,
-    winningPct: null,
-    runDifferential: 0,
-    logoUrl: null,
-    teamKind: 'full',
-    gamesBehind: null,
-    streak: null,
-    home: { w: 0, l: 0, t: 0 },
-    away: { w: 0, l: 0, t: 0 },
-    ...patch
-  })
-}
-
-/** A finished game with video, one being played now, and one to come. */
-const PLAYED = game('gam_played')
-const LIVE = game('gam_live', {
-  awayTeamName: 'Rivals',
-  homeTeamName: 'Comets',
-  startAt: daysFromNow(-0.01),
-  awayScore: 1,
-  homeScore: 0,
-  isLive: true,
-  durationSec: null,
-  videoCount: 1
-})
-const AHEAD = game('gam_ahead', {
-  awayTeamName: 'Comets',
-  homeTeamName: 'Alta Hawks',
-  startAt: daysFromNow(5),
-  venue: null,
-  awayScore: null,
-  homeScore: null,
-  status: 'scheduled',
-  videoCount: 0,
-  durationSec: null
-})
-
-const TEAMS = [
-  team('tem_hawks', 'Alta Hawks', {
-    record: { w: 12, l: 3, t: 0, seasonName: 'Spring 2026' }
-  }),
-  team('tem_sox', 'Bay Stars', {
-    record: { w: 8, l: 6, t: 1, seasonName: 'Spring 2026' }
-  }),
-  team('tem_comets', 'Comets', { shortName: 'COM' }),
-  team('tem_rivals', 'Rivals', { logoUrl: 'https://img.example/rivals.png' })
-]
-
-const STANDINGS = [
-  standing('tem_hawks', 'Alta Hawks', {
-    w: 12,
-    l: 3,
-    runsFor: 98,
-    runsAgainst: 41,
-    runDifferential: 57
-  }),
-  standing('tem_sox', 'Bay Stars', {
-    w: 8,
-    l: 6,
-    t: 1,
-    runsFor: 60,
-    runsAgainst: 72,
-    runDifferential: -12
-  })
-]
-
-interface Setup {
-  season?: SeasonSummary
-  games?: () => Promise<SeasonGame[]>
-  teams?: () => Promise<TeamSummary[]>
-  standings?: () => Promise<StandingsRow[]>
-  canManage?: boolean
-  manage?: boolean
-  initialTab?: string
-  initialWhen?: When
-  defaultTab?: boolean
-  publicDetail?: GroupDetail
-  /** Reads of the client this test answers its own way. */
-  patch?: Record<string, unknown>
-  stats?: () => Promise<{
-    seasonId: string
-    batting: Array<typeof battingFixture>
-    pitching: Array<typeof pitchingFixture>
-  }>
-}
-
-interface Calls {
-  client?: TeamStationClient
-  games: Array<{ gameId: string; title: string; options?: unknown }>
-  teams: TeamSummary[]
-  tabs: Array<[string, TabCorrection | undefined]>
-  whens: When[]
-  managed: number
-  invites: string[]
-  loads: string[]
-  filters: boolean[]
-  refresh?: (detail: GroupDetail) => Promise<void>
-}
-
-async function mount(setup: Setup = {}): Promise<Calls> {
-  const calls: Calls = {
-    games: [],
-    teams: [],
-    tabs: [],
-    whens: [],
-    managed: 0,
-    invites: [],
-    loads: [],
-    filters: []
+/** A server holding the season `shown`, and the league's `others`. */
+function fake(
+  shown: SeasonDetail,
+  others: SeasonSummary[] = [],
+  pageSize = 50
+): Fake {
+  const f: Fake = {
+    client: undefined as unknown as TeamStationClient,
+    reads: 0,
+    calls: [],
+    shown,
+    fail: { read: false, change: false, seasons: false }
   }
-  const client = {
-    seasonGamesPage: async (seasonId: string, query?: GamesPageQuery) => {
-      if (query?.cursor == null) calls.loads.push(`games ${seasonId}`)
-      return pageOfGames(
-        await (setup.games ?? (async () => [PLAYED, LIVE, AHEAD]))(),
-        query
-      )
+  const all = [...others, { ...shown }]
+  const change = (
+    call: unknown[],
+    answer: () => SeasonDetail
+  ): SeasonDetail => {
+    f.calls.push(call)
+    if (f.fail.change) throw new Error('The season is busy')
+    f.shown = answer()
+    return f.shown
+  }
+  f.client = {
+    season: async (id: string) => {
+      f.reads++
+      if (f.fail.read) throw new Error('No such season')
+      expect(id).equals('szn_spring')
+      return f.shown
     },
-    publicGamesPage: async (
-      _kind: 'season',
-      _id: string,
-      query?: GamesPageQuery
-    ) => pageOfGames(setup.publicDetail?.games ?? [], query),
-    seasonTeams: async (seasonId: string) => {
-      calls.loads.push(`teams ${seasonId}`)
-      return await (setup.teams ?? (async () => TEAMS))()
-    },
-    standings: async (
-      seasonId: string,
-      options: { includeExhibitions: boolean }
+    seasons: async (
+      leagueId: string,
+      page: { limit?: number; offset?: number } = {}
     ) => {
-      calls.loads.push(`standings ${seasonId}`)
-      calls.filters.push(options.includeExhibitions)
-      return await (setup.standings ?? (async () => STANDINGS))()
+      f.calls.push(['seasons', leagueId, page])
+      if (f.fail.seasons) throw new Error('Seasons offline')
+      const offset = page.offset ?? 0
+      return {
+        seasons: all.slice(
+          offset,
+          offset + Math.min(page.limit ?? 20, pageSize)
+        ),
+        more: offset + pageSize < all.length
+      }
     },
-    seasonStats: async (seasonId: string) => {
-      calls.loads.push(`stats ${seasonId}`)
-      return await (
-        setup.stats ?? (async () => ({ seasonId, batting: [], pitching: [] }))
-      )()
-    },
-    invites: async (scopeType: string, scopeId: string) => {
-      calls.invites.push(`${scopeType} ${scopeId}`)
-      return { canInvite: setup.canManage ?? true, invites: [] }
-    },
-    // A public visitor's Follow asks what they follow; nothing here.
-    follows: async () => [],
-    // Whether the People tab shows; App.teamRoutes.test.tsx covers it.
-    group: async () => ({ canSeePeople: false }),
-    ...setup.patch
-  } as unknown as TeamStationClient
-  calls.client = client
-  const host = document.createElement('div')
-  document.body.appendChild(host)
-  root = createRoot(host)
-  const render = (): void => {
-    root!.render(
-      <ThemeProvider>
-        <CoverableScene>
-          <SeasonScreen
-            client={client}
-            season={setup.season ?? season()}
-            onOpenGame={(gameId, title, options) =>
-              calls.games.push({ gameId, title, options })
-            }
-            onOpenTeam={opened => calls.teams.push(opened)}
-            onSettings={
-              setup.manage === true
-                ? () => {
-                    calls.managed++
-                  }
-                : undefined
-            }
-            initialTab={
-              setup.defaultTab === true
-                ? undefined
-                : (setup.initialTab ?? 'schedule')
-            }
-            publicDetail={setup.publicDetail}
-            onTab={(tab, correcting) => calls.tabs.push([tab, correcting])}
-            initialWhen={setup.initialWhen}
-            onWhen={when => calls.whens.push(when)}
-          />
-        </CoverableScene>
-      </ThemeProvider>
-    )
-  }
-  calls.refresh = async detail => {
-    setup.publicDetail = detail
-    await act(async () => {
-      render()
-      await delay(10)
-    })
-  }
-  await act(async () => {
-    render()
-    await delay(10)
-  })
-  return calls
-}
-
-function text(): string {
-  return document.body.textContent ?? ''
-}
-
-function statisticsScroll(column = 'W'): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>('div')].find(
-    node =>
-      window.getComputedStyle(node).overflowX === 'auto' &&
-      [...node.querySelectorAll('div')].some(
-        cell => cell.children.length === 0 && cell.textContent === column
-      )
-  )
-  expect(found, 'horizontal statistics scroll').not.equals(undefined)
-  return found!
-}
-
-function labelled(label: string): HTMLElement {
-  const found = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
-  expect(found, label).not.equals(null)
-  return found!
-}
-
-/** A pressable whose spoken name starts with these words. */
-/** Not in a pill page kept out of sight, which nobody can reach. */
-function reachable(node: HTMLElement): boolean {
-  return node.closest('[data-page-role="kept"]') == null
-}
-
-function control(label: string): HTMLElement {
-  const found = [
-    ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
-  ]
-    .filter(reachable)
-    .filter(node => (node.getAttribute('aria-label') ?? '').startsWith(label))
-  expect(found, label).has.lengthOf(1)
-  return found[0]
-}
-
-function tabNames(strip: string): string[] {
-  return [
-    ...document.querySelectorAll<HTMLElement>(
-      `[aria-label="${strip}"] [role="tab"]`
-    )
-  ].map(node => node.textContent ?? '')
-}
-
-/** The game rows on the schedule, by what each one says aloud. */
-function gameRows(): string[] {
-  return [...document.querySelectorAll<HTMLElement>('[role="button"]')]
-    .filter(reachable)
-    .map(node => node.getAttribute('aria-label') ?? '')
-    .filter(label => label.includes(' @ '))
-}
-
-async function press(node: HTMLElement): Promise<void> {
-  await act(async () => {
-    node.click()
-    await delay(10)
-  })
-}
-
-async function setWidth(width: number): Promise<void> {
-  await act(async () => {
-    Object.defineProperty(document.documentElement, 'clientWidth', {
-      configurable: true,
-      get: () => width
-    })
-    window.dispatchEvent(new window.Event('resize'))
-    await delay(10)
-  })
-}
-
-describe('the season screen', function () {
-  const privateDetail = (): GroupDetail =>
-    asGroupDetail({
-      nonMemberView: false,
-      group: asPublicGroup({
-        id: 'sea_spring',
-        kind: 'season',
-        name: 'Spring 2026',
-        imageUrl: null,
-        locality: null
-      }),
-      parents: [],
-      children: [],
-      competingTeams: [],
-      participatingSeasons: [],
-      games: [],
-      staff: [],
-      canManage: true,
-      canViewPrivate: true
-    })
-  it('reads its games and standings again on coming back from Settings', async function () {
-    const calls = await mount()
-    const reads = (kind: string): number =>
-      calls.loads.filter(load => load.startsWith(kind)).length
-    const games = reads('games')
-    const standings = reads('standings')
-    await coverAndReveal()
-    expect(reads('games')).equals(games + 1)
-    expect(reads('standings')).equals(standings + 1)
-  })
-
-  it('uses each participant permission from Teams and Standings on a direct season', async function () {
-    const participants = [
-      team('tem_owned', 'Owned participant', { canViewPrivate: true }),
-      team('tem_guest', 'Visiting participant', { canViewPrivate: false }),
-      team('tem_placeholder', 'Custodied placeholder', {
-        kind: 'external',
-        canViewPrivate: false
-      })
-    ]
-    const calls = await mount({
-      initialTab: 'teams',
-      teams: async () => participants,
-      standings: async () =>
-        participants.map(item => standing(item.id, item.name))
-    })
-    for (const item of participants) await press(control('Open ' + item.name))
-    await press(control('Standings'))
-    for (const item of participants) await press(control('Open ' + item.name))
-    expect(calls.teams.map(seasonParticipantDestination)).deep.equals(
-      [...participants, ...participants].map(item =>
-        item.canViewPrivate
-          ? { name: 'team', team: item }
-          : { name: 'group', kind: 'team', id: item.id }
-      )
-    )
-  })
-  it('refreshes Home-linked private collections while retaining standings, selections and horizontal position', async function () {
-    let finish!: (rows: StandingsRow[]) => void
-    let refreshing = false
-    let loadedGames = [AHEAD]
-    let loadedTeams = TEAMS
-    const calls = await mount({
-      publicDetail: privateDetail(),
-      initialTab: 'standings',
-      initialWhen: 'all',
-      games: async () => loadedGames,
-      teams: async () => loadedTeams,
-      standings: async () =>
-        refreshing
-          ? await new Promise(resolve => {
-              finish = resolve
-            })
-          : STANDINGS
-    })
-    await press(control('Include Exhibitions'))
-    const table = statisticsScroll()
-    table.scrollLeft = 73
-    refreshing = true
-    loadedGames = [
-      game('gam_accepted', { venue: 'Accepted field', pendingApproval: false })
-    ]
-    loadedTeams = [team('tem_new', 'New participant')]
-    await calls.refresh!(privateDetail())
-    expect(statisticsScroll()).equals(table)
-    expect(table.scrollLeft).equals(73)
-    expect(text()).not.includes('Loading standings')
-    expect(calls.filters).deep.equals([false, true, true])
-    await act(async () => {
-      finish([standing('tem_new', 'New participant', { w: 1 })])
-      await delay(10)
-    })
-    expect(text()).includes('New participant')
-    expect(table.scrollLeft).equals(73)
-    await press(control('Schedule'))
-    expect(text()).includes('Accepted field')
-    expect(control('All').getAttribute('aria-selected')).equals('true')
-    expect(text()).not.includes('Pending approval')
-    await press(control('Teams'))
-    expect(text()).includes('New participant')
-    expect(calls.loads.filter(load => load.startsWith('games'))).has.lengthOf(2)
-    expect(calls.loads.filter(load => load.startsWith('teams'))).has.lengthOf(2)
-  })
-  it('refreshes visible statistics without unmounting the table and ignores superseded parent responses', async function () {
-    let mode = 0
-    let finishGames!: (rows: SeasonGame[]) => void
-    let finishStats!: (rows: {
-      seasonId: string
-      batting: Array<typeof battingFixture>
-      pitching: Array<typeof pitchingFixture>
-    }) => void
-    const calls = await mount({
-      publicDetail: privateDetail(),
-      initialTab: 'stats',
-      initialWhen: 'all',
-      games: async () =>
-        mode === 1
-          ? await new Promise(resolve => {
-              finishGames = resolve
-            })
-          : [
-              game('gam_fresh', {
-                venue: mode === 2 ? 'Fresh field' : 'Original field'
-              })
-            ],
-      stats: async () =>
-        mode === 1
-          ? await new Promise(resolve => {
-              finishStats = resolve
-            })
-          : {
-              seasonId: 'sea_spring',
-              batting: [
-                {
-                  ...battingFixture,
-                  shortName: mode === 2 ? 'Fresh player' : 'Original player'
-                }
-              ],
-              pitching: []
-            }
-    })
-    const table = statisticsScroll('PA')
-    mode = 1
-    await calls.refresh!(privateDetail())
-    expect(statisticsScroll('PA')).equals(table)
-    expect(text()).includes('Original player')
-    mode = 2
-    await calls.refresh!(privateDetail())
-    expect(text()).includes('Fresh player')
-    await act(async () => {
-      finishGames([game('gam_stale', { venue: 'Stale field' })])
-      finishStats({
-        seasonId: 'sea_spring',
-        batting: [{ ...battingFixture, shortName: 'Stale player' }],
-        pitching: []
-      })
-      await delay(10)
-    })
-    expect(text()).includes('Fresh player')
-    expect(text()).not.includes('Stale player')
-    await press(control('Schedule'))
-    expect(text()).includes('Fresh field')
-    expect(text()).not.includes('Stale field')
-    expect(calls.loads.filter(load => load.startsWith('stats'))).has.lengthOf(3)
-  })
-  it('does not load private collections when a public parent refreshes', async function () {
-    const detail = {
-      ...privateDetail(),
-      canViewPrivate: false,
-      canManage: false
-    }
-    const calls = await mount({ publicDetail: detail, initialTab: 'schedule' })
-    await calls.refresh!({ ...detail })
-    expect(calls.loads).deep.equals([])
-    expect(tabNames('Season sections')).deep.equals([
-      'Schedule',
-      'Teams',
-      'Chats'
-    ])
-  })
-
-  it('opens public upcoming, live, completed and cancelled rows without autoplay or private reads', async function () {
-    const base = {
-      homeTeam: { id: 'tem_home', name: 'Demo Host' },
-      awayTeam: { id: 'tem_guest', name: 'Demo Visitor' },
-      seasonId: 'sea_spring',
-      startAt: daysFromNow(-1),
-      venue: 'Demo Public Field',
-      homeScore: 4,
-      awayScore: 2,
-      withdrawnByTeamId: null,
-      pendingApproval: false,
-      pendingRequestId: null
-    }
-    const publicDetail = asGroupDetail({
-      nonMemberView: false,
-      group: asPublicGroup({
-        id: 'sea_spring',
-        kind: 'season',
-        name: 'Spring 2026',
-        imageUrl: null,
-        locality: null
-      }),
-      parents: [],
-      children: [],
-      competingTeams: [],
-      participatingSeasons: [],
-      staff: [],
-      canManage: false,
-      canViewPrivate: false,
-      games: [
-        ...(['scheduled', 'inProgress'] as const).map(status => ({
-          ...base,
-          id: `gam_public_${status}`,
-          status,
-          isGameLive: status === 'inProgress',
-          isUmpire: status === 'inProgress',
-          startAt: daysFromNow(1),
-          videoCount: 2,
-          cancellationReason: null,
-          homeScore: null,
-          awayScore: null
-        })),
-        {
-          ...base,
-          id: 'gam_public_final',
-          status: 'final',
-          cancellationReason: null
-        },
-        {
-          ...base,
-          id: 'gam_public_withdrawn',
-          isUmpire: true,
-          isGameLive: true,
-          status: 'cancelled',
-          cancellationReason: 'withdrawal',
-          withdrawnByTeamName: 'Demo Visitor'
-        },
-        {
-          ...base,
-          id: 'gam_public_replaced',
-          status: 'cancelled',
-          cancellationReason: 'replacement',
-          homeScore: null,
-          awayScore: null
-        }
-      ]
-    })
-    const calls = await mount({
-      publicDetail,
-      initialTab: 'schedule',
-      initialWhen: 'all'
-    })
-    expect(
-      document.querySelectorAll('[data-testid="schedule-display-row"]')
-    ).has.lengthOf(5)
-    const badges = [
-      ...document.querySelectorAll('[data-testid="settings-pill-badge"]')
-    ]
-    expect(badges.map(b => b.textContent)).includes.members([
-      'UMP',
-      'LIVE',
-      'Canceled'
-    ])
-    expect(text()).includes('2–4')
-    expect(text()).includes('Demo Public Field')
-    expect(text()).includes(shortTime(base.startAt))
-    expect(text()).includes('Demo Visitor withdrew')
-    expect(text().match(/Canceled/g)).has.lengthOf(2)
-    expect(
-      document.querySelector('[aria-label^="Open game proposal for "]')
-    ).equals(null)
-    expect(calls.loads).deep.equals([])
-    for (const id of [
-      'gam_public_scheduled',
-      'gam_public_inProgress',
-      'gam_public_final',
-      'gam_public_withdrawn',
-      'gam_public_replaced'
-    ]) {
-      const row = document.querySelector<HTMLElement>(
-        `[data-testid="public-game-${id}"] [role="button"]`
-      )!
-      await press(row)
-      expect(calls.games.at(-1)).deep.equals({
-        gameId: id,
-        title: 'Demo Visitor @ Demo Host',
-        options: { autoPlay: false }
-      })
-    }
-  })
-  for (const pendingRequestId of ['req_visiting_team', null]) {
-    it(`keeps visiting-team season request access scoped when private collection access is absent (${pendingRequestId == null ? 'informational' : 'authorized request'})`, async function () {
-      const publicDetail = asGroupDetail({
-        nonMemberView: false,
-        group: asPublicGroup({
-          id: 'sea_spring',
-          kind: 'season',
-          name: 'Spring 2026',
-          imageUrl: null,
-          locality: null
-        }),
-        parents: [],
-        children: [],
-        competingTeams: [],
-        participatingSeasons: [],
-        staff: [],
-        canManage: false,
-        canViewPrivate: false,
-        games: [
-          {
-            id: 'gam_visiting_pending',
-            homeTeam: { id: 'tem_home', name: 'Demo Host' },
-            awayTeam: { id: 'tem_guest', name: 'Demo Visitor' },
-            seasonId: 'sea_spring',
-            startAt: daysFromNow(1),
-            venue: 'Demo Public Field',
-            status: 'scheduled',
-            homeScore: 91,
-            awayScore: 82,
-            cancellationReason: null,
-            withdrawnByTeamId: null,
-            pendingApproval: true,
-            pendingRequestId
-          }
-        ]
-      })
-      const calls = await mount({
-        publicDetail,
-        initialTab: 'schedule',
-        initialWhen: 'all'
-      })
-      expect(calls.loads).deep.equals([])
-      expect(tabNames('Season sections')).deep.equals([
-        'Schedule',
-        'Teams',
-        'Chats'
-      ])
-      expect(text()).includes('Pending approval')
-      expect(text()).includes('Demo Visitor')
-      expect(text()).includes('@ Demo Host')
-      const row = document.querySelector<HTMLElement>(
-        '[data-testid="public-game-gam_visiting_pending"] [data-testid="schedule-display-row"]'
-      )!
-      expect(row).not.equals(null)
-      expect(text().match(/Pending approval/g)).has.lengthOf(1)
-      expect(text()).not.includes('82–91')
-      if (pendingRequestId == null) {
-        expect(row.getAttribute('role')).not.equals('button')
-        expect(calls.games).deep.equals([])
-      } else {
-        await press(row)
-        expect(calls.games).deep.equals([
-          {
-            gameId: 'gam_visiting_pending',
-            title: 'Demo Visitor @ Demo Host',
-            options: { pendingRequestId }
-          }
-        ])
-      }
-      expect(calls.loads).deep.equals([])
-      expect(text()).not.includes('Batting')
-    })
-  }
-  it('opens an authorized pending schedule request instead of its unpublished event', async function () {
-    const calls = await mount({
-      initialWhen: 'all',
-      games: async () => [
-        game('gam_reserved', {
-          pendingApproval: true,
-          pendingRequestId: 'req_season',
-          homeScore: null,
-          awayScore: null,
-          videoCount: 0,
-          status: 'scheduled'
-        })
-      ]
-    })
-    expect(text()).includes('Pending approval')
-    await press(control('Alta Hawks @ Bay Stars'))
-    expect(calls.games).deep.equals([
-      {
-        gameId: 'gam_reserved',
-        title: 'Alta Hawks @ Bay Stars',
-        options: { pendingRequestId: 'req_season' }
-      }
-    ])
-  })
-  it('does not open a pending event when its request ID is private', async function () {
-    const calls = await mount({
-      initialWhen: 'all',
-      games: async () => [
-        game('gam_reserved', {
-          pendingApproval: true,
-          pendingRequestId: null,
-          homeScore: null,
-          awayScore: null,
-          videoCount: 0,
-          status: 'scheduled'
-        })
-      ]
-    })
-    expect(text()).includes('Pending approval')
-    expect(gameRows()).deep.equals([])
-    expect(calls.games).deep.equals([])
-  })
-  it('retries failed game loading without changing the schedule tab or upcoming filter', async function () {
-    let attempts = 0
-    const calls = await mount({
-      initialTab: 'schedule',
-      initialWhen: 'upcoming',
-      games: async () => {
-        if (attempts++ === 0) throw new Error('Schedule offline')
-        return [PLAYED, AHEAD]
-      }
-    })
-    expect(text()).includes('Schedule offline')
-    await press(control('Retry season'))
-    expect(gameRows()).has.lengthOf(1)
-    expect(gameRows()[0]).includes('Comets @ Alta Hawks')
-    expect(
-      labelled('Which games').querySelector('[aria-selected="true"]')!
-        .textContent
-    ).equals('Upcoming')
-    expect(calls.tabs).deep.equals([])
-    expect(calls.whens).deep.equals([])
-    expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(2)
-    expect(text()).not.includes('Schedule offline')
-  })
-  it('retries team loading and updates the participant count in the active Teams section', async function () {
-    let attempts = 0
-    await mount({
-      initialTab: 'teams',
-      teams: async () => {
-        if (attempts++ === 0) throw new Error('Teams offline')
-        return TEAMS
-      }
-    })
-    await press(control('Retry season'))
-    expect(text()).includes('TEAMS4')
-    expect(
-      labelled('Season sections').querySelector('[aria-selected="true"]')!
-        .textContent
-    ).equals('Teams')
-    expect(text()).not.includes('Teams offline')
-  })
-  it('retries standings with the selected exhibition filter intact', async function () {
-    let attempts = 0
-    const calls = await mount({
-      initialTab: 'standings',
-      standings: async () => {
-        if (attempts++ === 1) throw new Error('Standings offline')
-        return STANDINGS
-      }
-    })
-    await press(control('Include Exhibitions'))
-    expect(text()).includes('Standings offline')
-    await press(control('Retry standings'))
-    expect(calls.filters).deep.equals([false, true, true])
-    expect(
-      labelled('Standings games').querySelector('[aria-selected="true"]')!
-        .textContent
-    ).equals('Include Exhibitions')
-    expect(text()).includes('Alta Hawks')
-    expect(text()).not.includes('Standings offline')
-  })
-  it('retries failed statistics without leaving Stats or refetching the season schedule', async function () {
-    let attempts = 0
-    const calls = await mount({
-      initialTab: 'stats',
-      stats: async () => {
-        if (attempts++ === 0) throw new Error('Stats offline')
+    sortSeasonDivisions: async (id: string, ids: string[]) =>
+      change(['sort', id, ids], () => {
+        // As the server does: every division of the season, once.
+        const held = f.shown.divisions.map(row => row.id)
+        if (
+          new Set(ids).size !== ids.length ||
+          ids.length !== held.length ||
+          ids.some(one => !held.includes(one))
+        )
+          throw new Error('List every division of this season once')
         return {
-          seasonId: 'sea_spring',
-          batting: [battingFixture],
-          pitching: [pitchingFixture]
+          ...f.shown,
+          divisions: ids.map(one =>
+            f.shown.divisions.find(row => row.id === one)!
+          )
         }
-      }
-    })
-    await press(control('Retry stats'))
-    expect(
-      labelled('Season sections').querySelector('[aria-selected="true"]')!
-        .textContent
-    ).equals('Stats')
-    expect(text()).includes('AVG')
-    expect(text()).includes('ERA')
-    expect(text()).not.includes('Stats offline')
-    expect(calls.loads.filter(call => call.startsWith('stats'))).has.lengthOf(2)
-    expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(1)
-  })
-  it('defaults to Standings with all five sections and requests only in-season records', async function () {
-    const calls = await mount({ defaultTab: true })
-    expect(tabNames('Season sections')).deep.equals([
-      'Standings',
-      'Schedule',
-      'Stats',
-      'Videos',
-      'Teams',
-      'Chats'
-    ])
-    expect(
-      labelled('Season sections').querySelector('[aria-selected="true"]')
-        ?.textContent
-    ).equals('Standings')
-    expect(calls.filters).deep.equals([false])
-    await press(control('Include Exhibitions'))
-    expect(calls.filters).deep.equals([false, true])
-    await press(control('In-Season'))
-    expect(calls.filters).deep.equals([false, true, false])
-    await press(labelled('Open Alta Hawks'))
-    expect(calls.teams.map(team => team.id)).deep.equals(['tem_hawks'])
-    const sticky = document.querySelector<HTMLElement>(
-      '[data-testid="sticky-season-sections"]'
-    )!
-    expect(sticky.style.position).equals('sticky')
-    expect(sticky.style.top).equals('48px')
-  })
-
-  it('does not request private collections for a public visitor, including a private tab link', async function () {
-    const publicDetail = asGroupDetail({
-      nonMemberView: false,
-      group: asPublicGroup({
-        id: 'sea_spring',
-        kind: 'season',
-        name: 'Spring 2026',
-        imageUrl: null,
-        locality: null
       }),
-      parents: [],
-      children: [],
-      competingTeams: [],
-      participatingSeasons: [],
-      games: [],
-      staff: [],
-      canManage: false,
-      canViewPrivate: false
-    })
-    const calls = await mount({ publicDetail, initialTab: 'stats' })
-    expect(calls.loads).deep.equals([])
-    expect(calls.tabs).deep.equals([['schedule', true]])
-    expect(tabNames('Season sections')).deep.equals([
-      'Schedule',
-      'Teams',
-      'Chats'
-    ])
-    expect(text()).not.includes('Batting')
-    expect(text()).not.includes('VIDEOS12')
-  })
-
-  it('discards a private statistics answer after access is revoked', async function () {
-    let finish!: (value: {
-      seasonId: string
-      batting: Array<typeof battingFixture>
-      pitching: Array<typeof pitchingFixture>
-    }) => void
-    const calls = await mount({
-      initialTab: 'stats',
-      stats: async () =>
-        await new Promise(resolve => {
-          finish = resolve
-        })
-    })
-    const before = [...calls.loads]
-    const publicDetail = asGroupDetail({
-      nonMemberView: false,
-      group: asPublicGroup({
-        id: 'sea_spring',
-        kind: 'season',
-        name: 'Spring 2026',
-        imageUrl: null,
-        locality: null
-      }),
-      parents: [],
-      children: [],
-      competingTeams: [],
-      participatingSeasons: [],
-      games: [],
-      staff: [],
-      canManage: false,
-      canViewPrivate: false
-    })
-    await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <SeasonScreen
-            client={calls.client!}
-            season={season()}
-            publicDetail={publicDetail}
-            initialTab="stats"
-            onOpenGame={() => undefined}
-            onOpenTeam={() => undefined}
-          />
-        </ThemeProvider>
-      )
-      finish({
-        seasonId: 'sea_spring',
-        batting: [battingFixture],
-        pitching: [pitchingFixture]
-      })
-      await delay(10)
-    })
-    expect(calls.loads).deep.equals(before)
-    expect(tabNames('Season sections')).deep.equals([
-      'Schedule',
-      'Teams',
-      'Chats'
-    ])
-    expect(text()).not.includes(battingFixture.shortName ?? 'Unknown')
-    expect(text()).not.includes('BATTING')
-  })
-
-  it('renders disjoint team categories with placeholder status independent of category', async function () {
-    await mount({
-      initialTab: 'teams',
-      teams: async () => [
-        team('mixed', 'Mixed Club', {
-          seasonCategory: 'inSeason',
-          kind: 'external'
-        }),
-        team('guest', 'Guest Club', { seasonCategory: 'exhibition' }),
-        team('idle', 'Idle Club', {
-          seasonCategory: 'unscheduled',
-          kind: 'external'
-        })
-      ]
-    })
-    const content = text()
-    expect(content.indexOf('Mixed Club')).lessThan(
-      content.indexOf('EXHIBITION TEAMS')
-    )
-    expect(content.indexOf('Guest Club')).lessThan(
-      content.indexOf('UNSCHEDULED')
-    )
-    expect(content).includes(
-      "These teams are in the season but don't have scheduled games."
-    )
-    expect(content.match(/Placeholder/g)).has.lengthOf(2)
-    expect(content.match(/Mixed Club/g)).has.lengthOf(1)
-    expect(content).includes('TEAMS3')
-  })
-
-  it('loads only season statistics and recorded season games when their sections open', async function () {
-    const calls = await mount({
-      initialTab: 'stats',
-      stats: async () => ({
-        seasonId: 'sea_spring',
-        batting: [battingFixture],
-        pitching: [pitchingFixture]
-      })
-    })
-    expect(calls.loads).includes('stats sea_spring')
-    expect(text()).includes('BATTING')
-    expect(text()).includes('PITCHING')
-    expect(text()).includes('AVG')
-    expect(text()).includes('ERA')
-    await press(control('Videos'))
-    expect(text()).includes('GAME VIDEOS')
-    expect(text()).includes('2 games')
-    expect(text()).not.includes('Comets @ Alta Hawks')
-    // The list the hero's counts came from, then the recorded games.
-    expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(2)
-    await press(control('Rivals @ Comets'))
-    expect(calls.games[0]).deep.equals({
-      gameId: 'gam_live',
-      title: 'Rivals @ Comets',
-      options: { autoPlay: true }
-    })
-  })
-
-  it('shows loaded games and recording counts on a Home-linked season with a thin public summary', async function () {
-    const publicDetail = asGroupDetail({
-      nonMemberView: false,
-      group: asPublicGroup({
-        id: 'sea_spring',
-        kind: 'season',
-        name: 'Spring 2026',
-        imageUrl: null,
-        locality: null
-      }),
-      parents: [],
-      children: [],
-      competingTeams: [],
-      participatingSeasons: [],
-      games: [],
-      staff: [],
-      canManage: true,
-      canViewPrivate: true
-    })
-    await mount({
-      publicDetail,
-      season: season({ teams: 0, games: 0, videos: 0 }),
-      initialTab: 'videos'
-    })
-    expect(text()).includes('TEAMS4')
-    expect(text()).includes('GAMES3')
-    expect(text()).includes('VIDEOS3')
-    expect(text()).includes('2 games')
-    expect(text()).includes('Alta Hawks')
-  })
-
-  it('keeps a statistics failure scoped to that section and shows empty statistics', async function () {
-    await mount({
-      initialTab: 'stats',
-      stats: async () => {
-        throw new Error('Statistics unavailable')
-      }
-    })
-    expect(text()).includes('Statistics unavailable')
-    await press(control('Schedule'))
-    expect(gameRows()).has.lengthOf(2)
-    await act(async () => root?.unmount())
-    await mount({ initialTab: 'stats' })
-    expect(text()).includes('No batting statistics yet.')
-    expect(text()).includes('No pitching statistics yet.')
-  })
-
-  afterEach(async function () {
-    await act(async () => {
-      root?.unmount()
-    })
-    root = undefined
-    delete (document.documentElement as unknown as Record<string, unknown>)
-      .clientWidth
-    window.dispatchEvent(new window.Event('resize'))
-  })
-
-  it('says it is loading until the season’s games, teams and standings arrive', async function () {
-    let finish: (games: SeasonGame[]) => void = () => undefined
-    const calls = await mount({
-      games: async () =>
-        await new Promise<SeasonGame[]>(resolve => {
-          finish = resolve
-        })
-    })
-    expect(calls.loads).deep.equals([
-      'games sea_spring',
-      'teams sea_spring',
-      'standings sea_spring'
-    ])
-    expect(text()).includes('Loading…')
-    expect(text()).not.includes('Nothing here yet.')
-    await act(async () => {
-      finish([PLAYED])
-      await delay(10)
-    })
-    expect(text()).not.includes('Loading…')
-    expect(text()).includes('1 game')
-  })
-
-  it('paints the stored schedule while the season’s teams and games are still on their way', async function () {
-    const windows: string[] = []
-    await mount({
-      // No signal: neither read answers before its deadline.
-      games: async () => await new Promise<SeasonGame[]>(() => undefined),
-      teams: async () => await new Promise<TeamSummary[]>(() => undefined),
-      patch: {
-        scheduleGames: async (scope: string, window: string) => {
-          windows.push(`${scope} ${window}`)
-          return window === 'past+desc'
-            ? pageOfGames([PLAYED], {})
-            : pageOfGames([], {})
-        }
-      }
-    })
-    expect(windows).includes('season:sea_spring past+desc')
-    expect(text()).not.includes('Loading…')
-    expect(gameRows()).has.lengthOf(1)
-    expect(gameRows()[0]).includes('Alta Hawks @ Bay Stars')
-  })
-
-  it('draws nothing from an answer that arrives after it has gone', async function () {
-    let finish: (games: SeasonGame[]) => void = () => undefined
-    let fail: (error: Error) => void = () => undefined
-    await mount({
-      games: async () =>
-        await new Promise<SeasonGame[]>(resolve => {
-          finish = resolve
-        })
-    })
-    await act(async () => {
-      root?.unmount()
-    })
-    root = undefined
-    await act(async () => {
-      finish([PLAYED])
-      await delay(10)
-    })
-    expect(text()).equals('')
-
-    await mount({
-      games: async () =>
-        await new Promise<SeasonGame[]>((_resolve, reject) => {
-          fail = reject
-        })
-    })
-    await act(async () => {
-      root?.unmount()
-    })
-    root = undefined
-    await act(async () => {
-      fail(new Error('Too late'))
-      await delay(10)
-    })
-    expect(text()).equals('')
-  })
-
-  it('shows the server’s reason when the season will not load', async function () {
-    await mount({
-      games: async () => [],
-      teams: async () => {
-        throw new Error('Season not found')
-      }
-    })
-    expect(text()).includes('Season not found')
-    expect(text()).not.includes('Loading…')
-    // The section is still drawn, with nothing in it.
-    expect(text()).includes('Nothing here yet.')
-  })
-
-  it('says it cannot load when the failure is not an error', async function () {
-    await mount({
-      initialTab: 'standings',
-      standings: async () => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- a rejection that is not an Error, as a broken proxy can send
-        throw 'offline'
-      }
-    })
-    expect(text()).includes('Cannot load')
-  })
-
-  it('names the season, its year, term and age group, and its counts', async function () {
-    await mount({
-      season: season({
-        name: 'Summer league',
-        year: 2025,
-        term: 'Summer',
-        ageGroup: '12U',
-        teams: 8,
-        games: 40,
-        videos: 21
-      })
-    })
-    expect(text()).includes('Summer league')
-    expect(text()).includes('2025 · Summer · 12U')
-    expect(text()).includes('TEAMS4')
-    expect(text()).includes('GAMES3')
-    expect(text()).includes('VIDEOS3')
-    // No logo: the season initials stand in, and there is no picture.
-    expect(document.querySelector('img')).equals(null)
-    expect(text()).includes('SL')
-  })
-
-  it('shows just the year when there is no term or age group', async function () {
-    await mount()
-    expect(text()).includes('Spring 2026')
-    expect(text()).includes('2026')
-    expect(text()).not.includes('2026 ·')
-  })
-
-  it('shows the season’s own logo when it has one', async function () {
-    await mount({ season: season({ logoUrl: 'https://img.example/s.png' }) })
-    const picture = document.querySelector('img')
-    expect(picture).not.equals(null)
-    expect(picture!.getAttribute('src')).equals('https://img.example/s.png')
-  })
-
-  it('offers the settings gear only to an administrator who was given onSettings', async function () {
-    const calls = await mount({ manage: true })
-    expect(calls.invites).deep.equals(['season sea_spring'])
-    await press(labelled('Season settings'))
-    expect(calls.managed).equals(1)
-    await act(async () => {
-      root?.unmount()
-    })
-
-    const without = await mount()
-    expect(without.invites).deep.equals([])
-    expect(document.querySelector('[aria-label="Season settings"]')).equals(
-      null
-    )
-    await act(async () => {
-      root?.unmount()
-    })
-
-    // Given onSettings, but the server says this person may not.
-    const refused = await mount({ manage: true, canManage: false })
-    expect(refused.invites).deep.equals(['season sea_spring'])
-    expect(document.querySelector('[aria-label="Season settings"]')).equals(
-      null
-    )
-  })
-
-  it('opens on the schedule, past games first, with the filter beneath the sections', async function () {
-    const calls = await mount()
-    expect(tabNames('Season sections')).deep.equals([
-      'Standings',
-      'Schedule',
-      'Stats',
-      'Videos',
-      'Teams',
-      'Chats'
-    ])
-    expect(tabNames('Which games')).deep.equals(['Past', 'Upcoming', 'All'])
-    // Nothing to correct: no tab was asked for.
-    expect(calls.tabs).deep.equals([])
-    expect(text()).includes('2 games')
-    // Newest first. A camera publishing on a finished game is the score,
-    // not a LIVE pill, and the row carries the date instead of a thumbnail.
-    const rows = gameRows()
-    const liveDate = scheduleDate(LIVE.startAt)
-    const playedDate = scheduleDate(PLAYED.startAt)
-    expect(rows).has.lengthOf(2)
-    expect(rows[0]).includes('Rivals @ Comets')
-    expect(rows[0]).includes(liveDate.time)
-    expect(rows[1]).includes('Alta Hawks @ Bay Stars')
-    expect(rows[1]).includes(playedDate.time)
-    expect(text()).includes(liveDate.month)
-    expect(text()).includes(liveDate.day)
-    expect(text()).includes('1–0')
-    expect(text()).includes('7–4')
-    expect(text()).includes('Field 3')
-    expect(text()).not.includes('1 video')
-    expect(text()).not.includes('2 videos')
-    expect(text()).not.includes('1:30:00')
-    expect(text()).not.includes('LIVE')
-    expect(text()).not.includes('Comets @ Alta Hawks')
-  })
-
-  it('filters the schedule to upcoming and all, and tells the shell', async function () {
-    const calls = await mount()
-    await press(control('Upcoming'))
-    expect(calls.whens).deep.equals(['upcoming'])
-    expect(text()).includes('1 game')
-    const ahead = gameRows()
-    expect(ahead).has.lengthOf(1)
-    expect(ahead[0]).includes('Comets @ Alta Hawks')
-    // Nothing recorded yet, so no video count in its line.
-    expect(ahead[0]).not.includes('video')
-
-    await press(control('All'))
-    expect(calls.whens).deep.equals(['upcoming', 'all'])
-    expect(text()).includes('3 games')
-    expect(gameRows()).has.lengthOf(3)
-
-    await press(control('Past'))
-    expect(calls.whens).deep.equals(['upcoming', 'all', 'past'])
-    expect(gameRows()).has.lengthOf(2)
-  })
-
-  it('opens on the filter the address names', async function () {
-    const calls = await mount({ initialWhen: 'upcoming' })
-    expect(gameRows()).has.lengthOf(1)
-    expect(gameRows()[0]).includes('Comets @ Alta Hawks')
-    expect(calls.whens).deep.equals([])
-  })
-
-  it('says so when no game matches the filter', async function () {
-    await mount({ games: async () => [PLAYED] })
-    await press(control('Upcoming'))
-    expect(text()).includes('0 games')
-    expect(text()).includes('Nothing here yet.')
-  })
-
-  it('opens a game with its title, playing it only when it has video', async function () {
-    const calls = await mount({ initialWhen: 'all' })
-    await press(control('Alta Hawks @ Bay Stars'))
-    await press(control('Comets @ Alta Hawks'))
-    expect(calls.games).deep.equals([
-      {
-        gameId: 'gam_played',
-        title: 'Alta Hawks @ Bay Stars',
-        options: { autoPlay: false }
-      },
-      {
-        gameId: 'gam_ahead',
-        title: 'Comets @ Alta Hawks',
-        options: { autoPlay: false }
-      }
-    ])
-  })
-
-  it('keeps the weekday in the date column and time in the details at both widths', async function () {
-    await mount({ games: async () => [PLAYED] })
-    const when = scheduleDate(PLAYED.startAt).time
-    expect(gameRows()[0]).includes(when)
-    expect(text()).includes(when)
-
-    await setWidth(1200)
-    expect(gameRows()[0]).includes(when)
-    expect(text()).includes(when)
-  })
-
-  it('switches to the teams, with each record or short name, and opens one', async function () {
-    const calls = await mount()
-    await press(control('Teams'))
-    expect(calls.tabs).deep.equals([['teams', undefined]])
-    expect(text()).not.includes('Nothing here yet.')
-    // Each team is a card of its own: its name opens it, with the record or
-    // the short name beneath.
-    for (const [name, line] of [
-      ['Alta Hawks', '12–3'],
-      ['Bay Stars', '8–6–1'],
-      ['Comets', 'COM']
-    ]) {
-      labelled('Open ' + name)
-      expect(text()).includes(line)
-    }
-    labelled('Open Rivals')
-    expect(document.querySelector('img')!.getAttribute('src')).equals(
-      'https://img.example/rivals.png'
-    )
-    await press(labelled('Open Bay Stars'))
-    expect(calls.teams.map(opened => opened.id)).deep.equals(['tem_sox'])
-  })
-
-  it('shows an empty team list as a count of nought', async function () {
-    await mount({ teams: async () => [], initialTab: 'teams' })
-    expect(text()).includes('No teams in this season yet.')
-  })
-
-  it('switches to the standings, ranked, with the leader called out', async function () {
-    const calls = await mount()
-    await press(control('Standings'))
-    expect(calls.tabs).deep.equals([['standings', undefined]])
-    expect(text()).includes('2 teams')
-    expect(text()).includes('WL T'.replaceAll(' ', ''))
-    expect(text()).includes('%GBRSRADiffStreakHomeAway')
-    expect(text()).includes('Alta Hawks')
-    expect(text()).includes('+57')
-    expect(text()).includes('Bay Stars')
-    expect(text()).includes('-12')
-    expect(text()).includes('Alta Hawks')
-  })
-
-  it('says when nothing in the season has been scored', async function () {
-    await mount({ standings: async () => [], initialTab: 'standings' })
-    expect(text()).includes('0 teams')
-    expect(text()).includes('No games have been scored in this season yet.')
-    expect(text()).not.includes('leads')
-  })
-
-  it('opens on the tab the address names, without correcting it', async function () {
-    const calls = await mount({ initialTab: 'standings' })
-    expect(text()).includes('Alta Hawks')
-    expect(calls.tabs).deep.equals([])
-  })
-
-  it('corrects an address naming a tab it does not have', async function () {
-    const calls = await mount({ initialTab: 'unknown' })
-    expect(calls.tabs).deep.equals([['standings', true]])
-    expect(gameRows()).has.lengthOf(0)
-  })
-
-  describe('a page at a time', function () {
-    const counts = {
-      total: 345,
-      upcoming: 120,
-      withVideo: 65,
-      videos: 80,
-      newestSeasonId: 'sea_spring'
-    }
-    const page = {
-      nextCursor: 'more',
-      prevCursor: null,
-      anchorId: null,
-      counts
-    }
-    const visitor = (): GroupDetail =>
-      asGroupDetail({
-        nonMemberView: false,
-        group: asPublicGroup({
-          id: 'sea_spring',
-          kind: 'season',
-          name: 'Spring 2026',
-          imageUrl: null,
-          locality: null
-        }),
-        parents: [],
-        children: [],
-        competingTeams: [],
-        participatingSeasons: [],
-        staff: [],
-        canManage: false,
-        canViewPrivate: false,
-        games: []
-      })
-    /** Which reads came, each as its filter. */
-    const filterOf = (query?: GamesPageQuery): string =>
-      `${query?.when ?? 'all'} ${query?.order} ${query?.hasVideo === true ? 'video' : ''}`.trim()
-
-    it('reads each pill, and Videos, for itself, with the hero’s counts from the server', async function () {
-      const asked: string[] = []
-      await mount({
-        initialTab: 'schedule',
-        patch: {
-          seasonGamesPage: async (_id: string, query?: GamesPageQuery) => {
-            asked.push(filterOf(query))
-            return { ...page, nextCursor: null, items: [PLAYED] }
-          }
-        }
-      })
-      expect(text()).includes('GAMES345')
-      expect(text()).includes('VIDEOS80')
-      expect(text()).includes('225 games')
-      await press(control('Upcoming'))
-      expect(text()).includes('120 games')
-      await press(control('All'))
-      expect(text()).includes('345 games')
-      await press(control('Videos'))
-      expect(text()).includes('65 games')
-      expect(asked).deep.equals([
-        'past desc',
-        'upcoming asc',
-        'all desc',
-        'all desc video'
-      ])
-      await press(control('Schedule'))
-      await press(control('Past'))
-      expect(asked.length).equals(4)
-    })
-
-    it('starts a fresh list when access changes even with the same first-page length', async () => {
-      const detail = visitor()
-      const screen = Array.from({ length: 12 }, (_, index) =>
-        game(`gam_access_${index}`)
-      )
-      const cursors: Array<string | undefined> = []
-      const calls = await mount({
-        publicDetail: detail,
-        initialTab: 'schedule',
-        patch: {
-          publicGamesPage: async () => ({
-            ...page,
-            nextCursor: null,
-            items: screen.map(row => ({
+    copySeasonDivisions: async (id: string, from: string, key: string) =>
+      change(['copy', id, from, key], () => ({
+        ...f.shown,
+        divisions: [
+          ...f.shown.divisions,
+          ...all
+            .find(one => one.id === from)!
+            .divisions.map(row => ({
               ...row,
-              homeTeam: { id: row.homeTeamId, name: row.homeTeamName },
-              awayTeam: { id: row.awayTeamId, name: row.awayTeamName }
+              id: `${row.id}_copy${f.calls.length}`,
+              teams: 0
             }))
-          }),
-          seasonGamesPage: async (_id: string, query?: GamesPageQuery) => {
-            cursors.push(query?.cursor)
-            return query?.cursor == null
-              ? { ...page, items: screen }
-              : { ...page, nextCursor: null, items: [LIVE] }
-          }
-        }
-      })
-      const oldRow = document.querySelector(
-        '[data-testid="schedule-display-row"]'
-      )!
-      expect(oldRow).not.equals(null)
-      await calls.refresh!({ ...detail, canViewPrivate: true })
-      expect(oldRow.isConnected).equals(false)
-      expect(listProps().data.length).equals(12)
-      await act(async () => {
-        reachEnd()
-        await delay(10)
-      })
-      expect(cursors).deep.equals([undefined, 'more'])
-      expect(listProps().data.length).equals(13)
-      const memberRow = document.querySelector(
-        '[data-testid="schedule-display-row"]'
-      )!
-      await calls.refresh!({ ...detail, canViewPrivate: true })
-      expect(memberRow.isConnected).equals(true)
-      expect(listProps().data.length).equals(13)
-      await act(async () => {
-        reachEnd()
-        await delay(10)
-      })
-      expect(cursors).deep.equals([undefined, 'more', undefined])
-    })
-
-    it('reads the next page as the list reaches its end', async function () {
-      const cursors: Array<string | undefined> = []
-      const screen = Array.from({ length: 12 }, (_row, index) =>
-        game(`gam_screen_${index}`)
-      )
-      await mount({
-        initialTab: 'schedule',
-        patch: {
-          seasonGamesPage: async (_id: string, query?: GamesPageQuery) => {
-            cursors.push(query?.cursor)
-            return query?.cursor == null
-              ? { ...page, items: screen }
-              : { ...page, nextCursor: null, items: [LIVE] }
-          }
-        }
-      })
-      await act(async () => {
-        reachEnd()
-        await delay(10)
-      })
-      expect(cursors).deep.equals([undefined, 'more'])
-      expect(listProps().data.length).equals(13)
-    })
-
-    it('retries a public read and keeps the empty public schedule free of member data', async function () {
-      let attempts = 0
-      const calls = await mount({
-        publicDetail: visitor(),
-        initialTab: 'schedule',
-        initialWhen: 'upcoming',
-        patch: {
-          publicGamesPage: async () => {
-            if (attempts++ === 0) throw new Error('Public schedule offline')
-            return { ...page, nextCursor: null, items: [] }
-          }
-        }
-      })
-      expect(text()).includes('Public schedule offline')
-      await press(control('Retry season'))
-      expect(attempts).equals(2)
-      expect(text()).not.includes('Public schedule offline')
-      expect(text()).not.includes('Nothing here yet.')
-      expect(
-        document.querySelectorAll('[data-testid="schedule-display-row"]')
-      ).has.lengthOf(0)
-      expect(calls.loads).deep.equals([])
-      expect(calls.whens).deep.equals([])
-    })
-
-    it('reads a visitor’s pills from the public list', async function () {
-      const asked: string[] = []
-      await mount({
-        publicDetail: visitor(),
-        initialTab: 'schedule',
-        patch: {
-          publicGamesPage: async (
-            kind: string,
-            _id: string,
-            query?: GamesPageQuery
-          ) => {
-            asked.push(`${kind} ${filterOf(query)}`)
-            return { ...page, nextCursor: null, items: [] }
-          }
-        }
-      })
-      expect(text()).includes('225 games')
-      await press(control('Upcoming'))
-      expect(asked).deep.equals(['season past desc', 'season upcoming asc'])
-    })
-
-    it('reads on through a visitor’s list as it reports its end', async function () {
-      const cursors: Array<string | undefined> = []
-      const screen = Array.from({ length: 12 }, (_row, index) => ({
-        ...game(`gam_screen_${index}`),
-        awayTeam: { name: 'Rivals' },
-        homeTeam: { name: 'Comets' }
+        ]
+      })),
+    updateGroup: async (ref: GroupRef, fields: unknown) => {
+      change(['move', ref, fields], () => ({
+        ...f.shown,
+        divisions: [
+          ...f.shown.divisions,
+          ...all.flatMap(one => one.divisions).filter(row => row.id === ref.id)
+        ]
       }))
-      await mount({
-        publicDetail: visitor(),
-        initialTab: 'schedule',
-        patch: {
-          publicGamesPage: async (
-            _kind: string,
-            _id: string,
-            query?: GamesPageQuery
-          ) => {
-            cursors.push(query?.cursor)
-            return query?.cursor == null
-              ? { ...page, items: screen }
-              : { ...page, nextCursor: null, items: [] }
+      return {}
+    }
+  } as unknown as TeamStationClient
+  return f
+}
+
+interface Moves {
+  leagues: GroupRef[]
+  divisions: GroupRef[]
+  settings: string[]
+  creates: Array<[GroupRef, string]>
+  links: GroupLinkChoice[]
+  schedulers: GroupRef[]
+}
+function screen(
+  f: Fake,
+  moves: Moves,
+  shown = true,
+  scheduler = true
+): React.ReactElement {
+  return (
+    <ThemeProvider>
+      <SceneShownProvider value={shown}>
+        <SeasonScreen
+          client={f.client}
+          seasonId="szn_spring"
+          onOpenLeague={ref => moves.leagues.push(ref)}
+          onOpenDivision={ref => moves.divisions.push(ref)}
+          onSettings={id => moves.settings.push(id)}
+          onCreateDivision={(ref, id) => moves.creates.push([ref, id])}
+          onLink={choice => moves.links.push(choice)}
+          onAutoScheduler={
+            scheduler ? ref => moves.schedulers.push(ref) : undefined
           }
-        }
+        />
+      </SceneShownProvider>
+    </ThemeProvider>
+  )
+}
+async function mount(f: Fake, shown = true, scheduler = true): Promise<Moves> {
+  const moves: Moves = {
+    leagues: [],
+    divisions: [],
+    settings: [],
+    creates: [],
+    links: [],
+    schedulers: []
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(screen(f, moves, shown, scheduler))
+  })
+  await settle()
+  return moves
+}
+
+const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
+
+describe('the Season screen', () => {
+  it('reads when first shown and again each time it is shown again', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f, false)
+    // Mounted beneath another screen, it still has its first read.
+    expect(f.reads).equals(1)
+    f.shown = spring([division('sea_c', 'C'), division('sea_b', 'B')])
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(f.reads).equals(2)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('shows its name, dates and league, a gear for its admins, and its divisions', async () => {
+    const f = fake(spring([division('sea_c', 'C', 2), division('sea_b', 'B')]))
+    const moves = await mount(f)
+    expect(text())
+      .includes('Spring 2027')
+      .and.includes(seasonPeriodLabel('2027-03-01', '2027-05-31'))
+      .and.includes('PARENT LEAGUE')
+    await press('Season settings')
+    expect(moves.settings).deep.equals(['szn_spring'])
+    await press('Demo League')
+    expect(moves.leagues).deep.equals([{ kind: 'league', id: league.id }])
+    // Each division by name alone: the season is the screen's.
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(button('Open C')!.textContent).not.includes('Spring 2027')
+    await press('Open B')
+    expect(moves.divisions).deep.equals([{ kind: 'division', id: 'sea_b' }])
+    // The league's Auto-Scheduler, after the divisions.
+    const row = button(AUTO_SCHEDULER)!
+    expect(
+      button('Open B')!.compareDocumentPosition(row) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    await press(AUTO_SCHEDULER)
+    expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
+  })
+
+  it('offers a visitor no gear, no menu, no Sort and no Auto-Scheduler', async () => {
+    await mount(
+      fake(spring([division('sea_c', 'C'), division('sea_b', 'B')], false))
+    )
+    for (const gone of [
+      'Season settings',
+      'Add divisions',
+      'Sort divisions',
+      AUTO_SCHEDULER
+    ])
+      expect(button(gone), gone).equals(undefined)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('says when it has no divisions, and offers Sort only for two or more', async () => {
+    const f = fake(spring([]))
+    await mount(f, true, false)
+    expect(text()).includes('No divisions yet')
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')!.textContent).equals('+')
+    expect(button(AUTO_SCHEDULER)).equals(undefined)
+  })
+
+  it('says why it could not load, and retries', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    f.fail.read = true
+    await mount(f)
+    expect(text()).includes('No such season')
+    f.fail.read = false
+    await press('Retry season')
+    expect(labelled('Open ')).deep.equals(['Open C'])
+  })
+
+  it('shows a failed read again in the season’s place, with nothing to act on', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f)
+    expect(button('Season settings')).not.equals(undefined)
+    // Deleted elsewhere: the read on its return answers 404.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.fail.read = true
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(text()).includes('No such season')
+    for (const gone of ['Season settings', 'Add divisions', 'Open C'])
+      expect(button(gone), gone).equals(undefined)
+    f.fail.read = false
+    await press('Retry season')
+    expect(labelled('Open ')).deep.equals(['Open C'])
+  })
+
+  it("creates a division in it from the + menu's first item", async () => {
+    const moves = await mount(fake(spring([])))
+    await press('Add divisions')
+    expect(
+      [
+        'Create division',
+        'Copy divisions from a previous season',
+        'Add existing division'
+      ].map(label => button(label) != null)
+    ).deep.equals([true, true, true])
+    await press('Create division')
+    expect(moves.creates).deep.equals([
+      [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
+  })
+
+  it("copies another season's divisions, from the league's other seasons newest-ending first", async () => {
+    const f = fake(spring([]), [
+      summary('szn_summer', 'Summer 2027', '2027-08-31'),
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [
+        division('sea_fc', 'C', 3),
+        division('sea_fb', 'B', 1)
+      ])
+    ])
+    await mount(f)
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(text()).includes('Copy divisions from')
+    // Every season of the league but this one, as the server lists them.
+    expect(
+      [...document.querySelectorAll('[role="button"]')]
+        .map(node => node.getAttribute('aria-label'))
+        .filter(
+          label =>
+            label === 'Summer 2027' ||
+            label === 'Fall 2026' ||
+            label === 'Spring 2027'
+        )
+    ).deep.equals(['Summer 2027', 'Fall 2026'])
+    await press('Fall 2026')
+    expect(f.calls.at(-1)?.slice(0, 3)).deep.equals([
+      'copy',
+      'szn_spring',
+      'szn_fall'
+    ])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('says when a copy fails, retries it with its retry key, and says when the league has no other season', async () => {
+    const f = fake(spring([]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
+      summary('szn_summer', 'Summer 2026', '2026-08-31')
+    ])
+    f.fail.change = true
+    await mount(f)
+    const copy = async (from: string): Promise<void> => {
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      await press(from)
+    }
+    await copy('Fall 2026')
+    expect(text()).includes('The season is busy')
+    // Chosen again after a failure, the same copy sends the same key, so one
+    // made whose answer was lost is not made twice; another season's has its
+    // own.
+    await copy('Fall 2026')
+    await copy('Summer 2026')
+    f.fail.change = false
+    await copy('Fall 2026')
+    // Once a copy answers, copying again is a new copy.
+    await copy('Fall 2026')
+    const keys = f.calls
+      .filter(call => call[0] === 'copy')
+      .map(call => [call[2], call[3]])
+    expect(keys.map(([from]) => from)).deep.equals([
+      'szn_fall',
+      'szn_fall',
+      'szn_summer',
+      'szn_fall',
+      'szn_fall'
+    ])
+    const fall = keys[0][1] as string
+    expect(fall).match(/^copy-.{8,}/)
+    expect(keys.slice(1, 4).map(([, key]) => key === fall)).deep.equals([
+      true,
+      false,
+      true
+    ])
+    expect(keys[4][1]).not.equals(fall)
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(fake(spring([])))
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(text()).includes('No other seasons in this league')
+  })
+
+  it('reads every page of the league’s seasons, and says when it cannot', async () => {
+    const others = Array.from({ length: 3 }, (unused, i) =>
+      summary(`szn_${i}`, `Season ${i}`, `202${i}-05-31`)
+    )
+    const f = fake(spring([]), others, 2)
+    await mount(f)
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(f.calls.filter(call => call[0] === 'seasons')).deep.equals([
+      ['seasons', league.id, { limit: 50, offset: 0 }],
+      ['seasons', league.id, { limit: 50, offset: 2 }]
+    ])
+    expect(
+      labelled('Season ').filter(label => /^Season \d/.test(label))
+    ).deep.equals(['Season 0', 'Season 1', 'Season 2'])
+    await press('Cancel')
+    f.fail.seasons = true
+    await press('Add divisions')
+    await settle()
+    expect(text()).includes('Seasons offline')
+    expect(button('Create division')).equals(undefined)
+  })
+
+  it('moves an existing division in, or links one with no league into this season', async () => {
+    const f = fake(spring([division('sea_c', 'C')]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
+      // Named as its division, as a league's own default season is.
+      summary('szn_y', 'Y', '2026-08-31', [division('sea_y', 'Y')])
+    ])
+    const moves = await mount(f)
+    await press('Add divisions')
+    await press('Add existing division')
+    expect(
+      [...document.querySelectorAll('[role="button"]')]
+        .map(node => node.getAttribute('aria-label'))
+        .filter(label =>
+          ['Fall 2026 · X', 'Y', 'A division with no league'].includes(label!)
+        )
+    ).deep.equals(['Fall 2026 · X', 'Y', 'A division with no league'])
+    await press('Fall 2026 · X')
+    expect(f.calls.find(call => call[0] === 'move')).deep.equals([
+      'move',
+      { kind: 'division', id: 'sea_x' },
+      { seasonId: 'szn_spring' }
+    ])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open X'])
+    await press('Add divisions')
+    await press('Add existing division')
+    await press('A division with no league')
+    expect(moves.links).deep.equals([
+      {
+        subject: { kind: 'league', id: league.id },
+        targetKind: 'division',
+        relationship: 'parent',
+        direction: 'children',
+        seasonId: 'szn_spring'
+      }
+    ])
+  })
+
+  it('tells same-named divisions and seasons apart by their dates, each its own row', async () => {
+    // A 10U from each year, each in a season of its own named as it is.
+    const f = fake(spring([]), [
+      summary('szn_10u_2026', '10U', '2026-05-31', [division('sea_a', '10U')]),
+      summary('szn_10u_2025', '10U', '2025-05-31', [division('sea_b', '10U')])
+    ])
+    const errors: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      await mount(f)
+      await press('Add divisions')
+      await press('Add existing division')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].filter(node => node.getAttribute('aria-label') === '10U')
+      expect(rows.map(node => node.textContent)).deep.equals([
+        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · Moves it into this season`,
+        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · Moves it into this season`
+      ])
+      await act(async () => {
+        rows[1].click()
+      })
+      await settle()
+      expect(f.calls.find(call => call[0] === 'move')).deep.equals([
+        'move',
+        { kind: 'division', id: 'sea_b' },
+        { seasonId: 'szn_spring' }
+      ])
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      expect(
+        [...document.querySelectorAll('[role="button"]')].filter(
+          node => node.getAttribute('aria-label') === '10U'
+        )
+      ).length(2)
+    } finally {
+      console.error = error
+    }
+    expect(
+      errors.filter(args => String(args[0]).includes('same key'))
+    ).deep.equals([])
+  })
+
+  it('sorts its divisions with grips, and Done sends the order', async () => {
+    const f = fake(
+      spring([
+        division('sea_b', 'B'),
+        division('sea_c', 'C'),
+        division('sea_d', 'D')
+      ])
+    )
+    await mount(f)
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    await press('Sort divisions')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    expect(button('Add divisions')).equals(undefined)
+    expect(button('Done sorting divisions')!.textContent).equals('Done')
+    const row = (index: number): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-roster-target="division-${index}"]`
+      )!
+    const key = async (node: HTMLElement, name: string): Promise<void> => {
+      await act(async () => {
+        node.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+        )
+      })
+    }
+    // C up one: C, B, D.
+    await key(row(1), ' ')
+    await key(row(1), 'ArrowUp')
+    await key(row(1), 'Enter')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    // B down one: C, D, B.
+    await key(row(1), ' ')
+    await key(row(1), 'ArrowDown')
+    await key(row(1), 'Enter')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+    await press('Done sorting divisions')
+    expect(f.calls).deep.equals([
+      ['sort', 'szn_spring', ['sea_c', 'sea_d', 'sea_b']]
+    ])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+    // An order left as it was sends nothing.
+    await press('Sort divisions')
+    await press('Done sorting divisions')
+    expect(f.calls).length(1)
+  })
+
+  it('keeps the order arranged on show until the sort answers, and after it fails', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    const sort = f.client.sortSeasonDivisions.bind(f.client)
+    let release = (): void => undefined
+    f.client.sortSeasonDivisions = async (id, ids) => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return await sort(id, ids)
+    }
+    const swap = async (): Promise<void> => {
+      const row = document.querySelector<HTMLElement>(
+        '[data-roster-target="division-1"]'
+      )!
+      for (const name of [' ', 'ArrowUp', 'Enter'])
+        await act(async () => {
+          row.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+          )
+        })
+    }
+    const grips = (): number =>
+      document.querySelectorAll('[data-roster-grip]').length
+    await press('Sort divisions')
+    await swap()
+    await press('Done sorting divisions')
+    // Saving: the order arranged stays, with nothing to press meanwhile.
+    expect(text()).includes('Saving…')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(button('Done sorting divisions')).equals(undefined)
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')).equals(undefined)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(grips()).equals(0)
+    expect(text()).not.includes('Saving…')
+    // A save that fails keeps the order arranged, in Sort mode, to save again.
+    f.client.sortSeasonDivisions = sort
+    f.fail.change = true
+    await press('Sort divisions')
+    await swap()
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+    expect(grips()).equals(2)
+    f.fail.change = false
+    await press('Done sorting divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'sort',
+      'szn_spring',
+      ['sea_b', 'sea_c']
+    ])
+    expect(grips()).equals(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+  })
+
+  it('keeps the order arranged up with a read during Sort, and Done saves the whole list', async () => {
+    const f = fake(
+      spring([
+        division('sea_b', 'B'),
+        division('sea_c', 'C'),
+        division('sea_d', 'D')
+      ])
+    )
+    const moves = await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    // Opened from Sort, B moves to another season; another admin adds E
+    // and renames D. Shown again, the screen reads the season again.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.shown = spring([
+      division('sea_c', 'C'),
+      division('sea_e', 'E'),
+      division('sea_d', 'D2')
+    ])
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    // B is gone, D is renamed where it was arranged, and E follows.
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D2', 'Open E'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await sortKeys(2, ['ArrowUp', 'ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open E', 'Open C', 'Open D2'])
+    await press('Done sorting divisions')
+    expect(f.calls).deep.equals([
+      ['sort', 'szn_spring', ['sea_e', 'sea_c', 'sea_d']]
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that takes the admin's rights away ends Sort.
+    await press('Sort divisions')
+    f.shown = { ...f.shown, canManage: false }
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(button('Done sorting divisions')).equals(undefined)
+  })
+
+  it('reads the season again after a refused sort, and the next Done saves', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    // Another admin adds D, which this screen has not read.
+    f.shown = spring([...f.shown.divisions, division('sea_d', 'D')])
+    const reads = f.reads
+    await press('Done sorting divisions')
+    expect(text()).includes('List every division of this season once')
+    expect(f.reads).equals(reads + 1)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await press('Done sorting divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'sort',
+      'szn_spring',
+      ['sea_c', 'sea_b', 'sea_d']
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that fails then leaves the screen as it was, with the refusal.
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    f.fail.change = true
+    f.fail.read = true
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    expect(text()).not.includes('No such season')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open D'])
+  })
+
+  it('cancels Sort, back to the season’s order with nothing sent', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    expect(button('Cancel sorting divisions')!.textContent).equals('Cancel')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    await press('Cancel sorting divisions')
+    expect(f.calls).deep.equals([])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+    expect(button('Sort divisions')).not.equals(undefined)
+    // A failed save's message goes with it.
+    f.fail.change = true
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    await press('Cancel sorting divisions')
+    expect(text()).not.includes('The season is busy')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+  })
+
+  it('offers no Sort or "+" while a copy runs', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
+    ])
+    await mount(f)
+    const copy = f.client.copySeasonDivisions.bind(f.client)
+    let release = (): void => undefined
+    f.client.copySeasonDivisions = async (id, from, key) => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return await copy(id, from, key)
+    }
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    await press('Fall 2026')
+    expect(text()).includes('Saving…')
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')).equals(undefined)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open X'])
+    expect(button('Sort divisions')).not.equals(undefined)
+    expect(button('Add divisions')).not.equals(undefined)
+  })
+
+  it('drops a dragged division before a row', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    const row = (index: number): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-roster-target="division-${index}"]`
+      )!
+    const box = (index: number): DOMRect => {
+      const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+      return {
+        ...rect,
+        top: rect.y,
+        left: rect.x,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+        toJSON: () => rect
+      }
+    }
+    for (let i = 0; i < 2; i++) row(i).getBoundingClientRect = () => box(i)
+    const pointer = async (
+      node: Element,
+      type: string,
+      at: { x: number; y: number }
+    ): Promise<void> => {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        clientX: at.x,
+        clientY: at.y,
+        button: 0
+      })
+      Object.defineProperties(event, {
+        pointerType: { value: 'mouse' },
+        pointerId: { value: 1 }
       })
       await act(async () => {
-        reachEnd()
-        await delay(10)
+        node.dispatchEvent(event)
+        await new Promise(resolve => setTimeout(resolve, 20))
       })
-      expect(cursors).deep.equals([undefined, 'more'])
-    })
-
-    it('says it cannot load when a list’s failure is not an error', async function () {
-      await mount({
-        initialTab: 'schedule',
-        patch: {
-          seasonGamesPage: async () => {
-            // eslint-disable-next-line @typescript-eslint/only-throw-error -- a rejection that is not an Error
-            throw 'offline'
-          }
-        }
-      })
-      expect(text()).includes('Cannot load season')
-    })
+    }
+    const lifted = row(1)
+    await pointer(lifted, 'pointerdown', { x: 20, y: 88 })
+    await pointer(lifted, 'pointermove', { x: 20, y: 100 })
+    await settle(200)
+    await pointer(lifted, 'pointermove', { x: 20, y: 4 })
+    await pointer(lifted, 'pointerup', { x: 20, y: 4 })
+    await settle(200)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    f.fail.change = true
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
   })
 })

@@ -48,7 +48,7 @@ describe('chat identity presentation', function () {
     window.Image = originalImage
   })
 
-  it('draws a team, league and season chat on the tile the group has everywhere else', async function () {
+  it('draws a team, league and division chat on the tile the group has everywhere else', async function () {
     const cases = [
       {
         scope: { type: 'team' as const, id: 'tem_harbor' },
@@ -63,11 +63,11 @@ describe('chat identity presentation', function () {
         group: { kind: 'league' as const, id: 'lea_harbor' }
       },
       {
-        scope: { type: 'season' as const, id: 'sea_autumn' },
+        scope: { type: 'division' as const, id: 'sea_autumn' },
         name: 'Autumn Ball',
         letters: 'AB',
         group: {
-          kind: 'season' as const,
+          kind: 'division' as const,
           id: 'sea_autumn',
           leagueId: 'lea_harbor'
         }
@@ -76,11 +76,12 @@ describe('chat identity presentation', function () {
     for (const each of cases) {
       const identity = conversationIdentity(
         chat({
-          kind: each.scope.type === 'season' ? 'seasonStaff' : 'teamMembers',
+          kind:
+            each.scope.type === 'division' ? 'divisionStaff' : 'teamMembers',
           scope: each.scope,
           avatarName: each.name,
           avatarUrl: null,
-          leagueId: each.scope.type === 'season' ? 'lea_harbor' : null
+          leagueId: each.scope.type === 'division' ? 'lea_harbor' : null
         })
       )
       const node = await render(

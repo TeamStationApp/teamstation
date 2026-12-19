@@ -86,7 +86,7 @@ const API_IDENTITIES: Array<{
   },
   {
     endpoint:
-      /^\/(?:seasons\/[^/]+\/stats(?:\?kind=pitching)?|games\/[^/]+\/box-score)$/,
+      /^\/(?:divisions\/[^/]+\/stats(?:\?kind=pitching)?|games\/[^/]+\/box-score)$/,
     objects: [
       ['batting', '*'],
       ['pitching', '*']

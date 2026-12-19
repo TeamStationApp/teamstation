@@ -16,8 +16,8 @@ import { attachInt8Parser } from '../db/int8'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { errorHandler } from '../middleware/withErrors'
+import { divisionRoutes } from '../routes/divisions'
 import { eventRoutes } from '../routes/events'
-import { seasonRoutes } from '../routes/seasons'
 import { statsRoutes } from '../routes/stats'
 import { teamRoutes } from '../routes/teams'
 import { teamRecords } from './records'
@@ -26,8 +26,8 @@ const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_records_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-const spring = makeId('season')
-const fall = makeId('season')
+const spring = makeId('division')
+const fall = makeId('division')
 const eagles = makeId('team')
 const hawks = makeId('team')
 const owls = makeId('team')
@@ -65,7 +65,7 @@ describe('team records, read from the games', function () {
   async function game(
     home: string,
     away: string,
-    seasonId: string | null,
+    divisionId: string | null,
     status: Status,
     homeScore: number | null,
     awayScore: number | null
@@ -78,7 +78,7 @@ describe('team records, read from the games', function () {
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: new Date(Date.UTC(2026, 3, day)),
         status,
         home_score: homeScore,
@@ -124,7 +124,7 @@ describe('team records, read from the games', function () {
       updated_at: now
     })
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
@@ -152,17 +152,17 @@ describe('team records, read from the games', function () {
       ])
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         [eagles, hawks, owls, idle].map(teamId => ({
-          season_id: spring,
+          division_id: spring,
           team_id: teamId
         }))
       )
       .execute()
 
     // Spring: Eagles beat Hawks at home, Hawks beat Eagles away, Eagles and
-    // Owls tie. Fall: Eagles lose to Owls. One season-less final. Then games
+    // Owls tie. Fall: Eagles lose to Owls. One division-less final. Then games
     // that must not count.
     await game(eagles, hawks, spring, 'final', 5, 2)
     await game(eagles, hawks, spring, 'final', 1, 3)
@@ -187,7 +187,7 @@ describe('team records, read from the games', function () {
       next()
     })
     app.use('/api/v1', teamRoutes(db, media))
-    app.use('/api/v1', seasonRoutes(db, media))
+    app.use('/api/v1', divisionRoutes(db, media))
     app.use('/api/v1', statsRoutes(db))
     app.use('/api/v1', eventRoutes(db))
     app.use(errorHandler)
@@ -211,12 +211,12 @@ describe('team records, read from the games', function () {
 
   describe('teamRecords', function () {
     it('counts wins, losses, ties and runs from both sides of a game', async function () {
-      const rows = await teamRecords(db!, { seasonId: spring })
+      const rows = await teamRecords(db!, { divisionId: spring })
       const of = (teamId: string): unknown =>
         rows.find(row => row.teamId === teamId)
       expect(of(eagles)).deep.equals({
         teamId: eagles,
-        seasonId: spring,
+        divisionId: spring,
         w: 1,
         l: 1,
         t: 1,
@@ -225,7 +225,7 @@ describe('team records, read from the games', function () {
       })
       expect(of(hawks)).deep.equals({
         teamId: hawks,
-        seasonId: spring,
+        divisionId: spring,
         w: 1,
         l: 1,
         t: 0,
@@ -234,7 +234,7 @@ describe('team records, read from the games', function () {
       })
       expect(of(owls)).deep.equals({
         teamId: owls,
-        seasonId: spring,
+        divisionId: spring,
         w: 0,
         l: 0,
         t: 1,
@@ -246,19 +246,19 @@ describe('team records, read from the games', function () {
     it('leaves out games that are not final, or final without both scores', async function () {
       const rows = await teamRecords(db!, {
         teamIds: [owls],
-        seasonId: spring
+        divisionId: spring
       })
       expect(rows.map(row => [row.w, row.l, row.t])).deep.equals([[0, 0, 1]])
     })
 
-    it('keeps one row per season, and a season-less row apart', async function () {
+    it('keeps one row per division, and a division-less row apart', async function () {
       const rows = await teamRecords(db!, { teamIds: [eagles] })
       const text = (a: string | null, b: string | null): number =>
         (a ?? '').localeCompare(b ?? '')
-      expect(rows.map(row => row.seasonId).sort(text)).deep.equals(
+      expect(rows.map(row => row.divisionId).sort(text)).deep.equals(
         [spring, fall].sort(text)
       )
-      const none = await teamRecords(db!, { seasonId: null })
+      const none = await teamRecords(db!, { divisionId: null })
       expect(
         none
           .map(row => `${row.teamId} ${row.w}-${row.l}`)
@@ -266,7 +266,7 @@ describe('team records, read from the games', function () {
       ).deep.equals(
         [`${hawks} 1-0`, `${owls} 0-1`].sort((a, b) => a.localeCompare(b))
       )
-      expect(none.every(row => row.seasonId == null)).equals(true)
+      expect(none.every(row => row.divisionId == null)).equals(true)
     })
 
     it('filters by team, answers nobody for an empty list, and has no row for a team that never finished a game', async function () {
@@ -274,7 +274,7 @@ describe('team records, read from the games', function () {
       expect(await teamRecords(db!, { teamIds: [idle] })).deep.equals([])
       const two = await teamRecords(db!, {
         teamIds: [hawks, owls],
-        seasonId: spring
+        divisionId: spring
       })
       expect(
         two.map(row => row.teamId).sort((a, b) => a.localeCompare(b))
@@ -283,41 +283,41 @@ describe('team records, read from the games', function () {
   })
 
   describe('the routes that show a record', function () {
-    it('gives each team on /teams its newest season’s record', async function () {
+    it('gives each team on /teams its newest division’s record', async function () {
       const teams: Array<{ id: string; record: any }> = await ask('/teams')
       const eaglesRow = teams.find(team => team.id === eagles)
       expect(eaglesRow?.record).deep.equals({
         w: 1,
         l: 1,
         t: 1,
-        seasonName: 'Spring'
+        divisionName: 'Spring'
       })
       expect(teams.find(team => team.id === idle)?.record).equals(null)
     })
 
-    it('gives each side of a game its record in that game’s season', async function () {
+    it('gives each side of a game its record in that game’s division', async function () {
       const gameId = await game(hawks, eagles, spring, 'scheduled', null, null)
       const body = await ask(`/games/${gameId}`)
       expect(body.homeRecord).equals('1–1')
       expect(body.awayRecord).equals('1–1–1')
     })
 
-    it('shows a record on the season’s team list, and none for a team with no finished game', async function () {
+    it('shows a record on the division’s team list, and none for a team with no finished game', async function () {
       const teams: Array<{ id: string; record: any }> = await ask(
-        `/seasons/${spring}/teams`
+        `/divisions/${spring}/teams`
       )
       expect(teams.find(team => team.id === hawks)?.record).deep.equals({
         w: 1,
         l: 1,
         t: 0,
-        seasonName: null
+        divisionName: null
       })
       expect(teams.find(team => team.id === idle)?.record).equals(null)
     })
 
     it('sorts the standings by winning percentage, then run differential', async function () {
       const table: Array<{ teamId: string; teamName: string }> = await ask(
-        `/seasons/${spring}/standings`
+        `/divisions/${spring}/standings`
       )
       // Ties count half: all three have .500; differential then name orders them.
       expect(table.map(row => row.teamName)).deep.equals([
@@ -329,10 +329,10 @@ describe('team records, read from the games', function () {
     })
 
     it('breaks a tie in winning percentage on run differential', async function () {
-      const summer = makeId('season')
+      const summer = makeId('division')
       const [p, q, r, s] = ['P', 'Q', 'R', 'S'].map(() => makeId('team'))
       await db!
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values({
           starts_on: `2024-03-01`,
           ends_on: `2024-05-31`,
@@ -351,16 +351,16 @@ describe('team records, read from the games', function () {
         ])
         .execute()
       await db!
-        .insertInto('season_teams')
+        .insertInto('division_teams')
         .values(
-          [p, q, r, s].map(teamId => ({ season_id: summer, team_id: teamId }))
+          [p, q, r, s].map(teamId => ({ division_id: summer, team_id: teamId }))
         )
         .execute()
       // P and R both 1–0, P by ten and R by one; S and Q both 0–1.
       await game(p, q, summer, 'final', 10, 0)
       await game(r, s, summer, 'final', 2, 1)
       const table: Array<{ teamName: string }> = await ask(
-        `/seasons/${summer}/standings`
+        `/divisions/${summer}/standings`
       )
       expect(table.map(row => row.teamName)).deep.equals(['P', 'R', 'S', 'Q'])
     })
@@ -399,10 +399,10 @@ describe('team records, read from the games', function () {
       expect(page.awayRecord).equals('0–1–1')
 
       const table: Array<{ teamName: string; w: number; l: number }> =
-        await ask(`/seasons/${spring}/standings`)
+        await ask(`/divisions/${spring}/standings`)
       expect(table[0]).deep.include({ teamName: 'Hawks', w: 2, l: 1 })
       const teams: Array<{ id: string; record: any }> = await ask(
-        `/seasons/${spring}/teams`
+        `/divisions/${spring}/teams`
       )
       expect(teams.find(team => team.id === owls)?.record).deep.include({
         w: 0,
@@ -418,7 +418,7 @@ describe('team records, read from the games', function () {
 
     it('reorders the standings when a later game is posted', async function () {
       const before: Array<{ teamName: string }> = await ask(
-        `/seasons/${spring}/standings`
+        `/divisions/${spring}/standings`
       )
       // Hawks .667, Eagles .500, Owls .250.
       expect(before.map(row => row.teamName)).deep.equals([
@@ -431,7 +431,7 @@ describe('team records, read from the games', function () {
       await postFinal(gameId, 6, 0)
       // Owls 1–1–1 is .500 and Eagles 1–2–1 is .375.
       const after: Array<{ teamName: string }> = await ask(
-        `/seasons/${spring}/standings`
+        `/divisions/${spring}/standings`
       )
       expect(after.map(row => row.teamName)).deep.equals([
         'Hawks',

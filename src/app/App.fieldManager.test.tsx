@@ -7,6 +7,7 @@ import { asSessionUser, TeamStationClient } from '../common/api'
 import type { Notification } from '../common/notifications'
 import { asGroupDetail } from '../common/publicGroups'
 import type { SchedulePreview } from '../common/schedulePreviews'
+import { asSeasonDetail, asSeasonSummary } from '../common/seasons'
 import { userIdOfGumbo } from '../common/userId'
 import type { VenueSummary } from '../common/venues'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
@@ -43,7 +44,7 @@ function signedIn(canManage = true): void {
   proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
   proto.hasNotifications = async () => false
   proto.teams = async () => []
-  proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+  proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
   proto.ownGroups = async () => []
   proto.group = async ref =>
     asGroupDetail({
@@ -58,7 +59,7 @@ function signedIn(canManage = true): void {
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage
@@ -73,6 +74,31 @@ function signedIn(canManage = true): void {
     timedBlackouts: [],
     selectedFields: []
   })
+  // Demo Regular's season in Demo League A, which the Auto-Scheduler is under.
+  const regular = asSeasonSummary({
+    id: 'szn_a',
+    name: 'Demo Regular',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: 'UTC',
+    leagueId: 'lea_a',
+    divisions: [
+      {
+        id: 'sea_a',
+        name: 'Demo Regular',
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 2
+      }
+    ]
+  })
+  proto.seasons = async () => ({ seasons: [regular], more: false })
+  proto.season = async () =>
+    asSeasonDetail({
+      ...regular,
+      league: { id: 'lea_a', name: 'Demo League A', logoUrl: null },
+      canManage
+    })
   proto.venue = async () => venueDetail({ fields: [venueField()] })
   proto.leagueFieldHours = async (_leagueId, fieldId) => ({
     fieldId,
@@ -114,10 +140,10 @@ function signedIn(canManage = true): void {
   proto.gamesToReschedule = async () => []
   proto.scheduleSetup = async leagueId => ({
     leagueId,
-    seasonIds: ['sea_a'],
+    divisionIds: ['sea_a'],
     fieldIds: [],
     addedFieldIds: [],
-    seasons: [
+    divisions: [
       {
         id: 'sea_a',
         name: 'Demo Regular',
@@ -186,8 +212,8 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     for (const path of [
       '/groups/league/lea_a/scheduler',
       '/groups/league/lea_a/scheduler/fields',
-      '/groups/league/lea_a/scheduler/seasons/sea_a/practices',
-      '/groups/league/lea_a/scheduler/seasons/sea_a',
+      '/groups/league/lea_a/scheduler/divisions/sea_a/practices',
+      '/groups/league/lea_a/scheduler/divisions/sea_a',
       '/groups/league/lea_a/scheduler/previews/spv_a',
       '/groups/league/lea_a/scheduler/practice-previews/ppv_a',
       '/venues/ven_a',
@@ -195,11 +221,11 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
       '/venues/ven_a/fields/fld_one'
     ])
       expect(routePath(parseRoute(path, ''))).equals(path)
-    expect(parseRoute('/groups/season/sea_a/scheduler', '').name).not.equals(
+    expect(parseRoute('/groups/division/sea_a/scheduler', '').name).not.equals(
       'autoScheduler'
     )
     expect(
-      parseRoute('/groups/league/lea_a/scheduler/seasons/', '')
+      parseRoute('/groups/league/lea_a/scheduler/divisions/', '')
     ).deep.equals({ name: 'autoScheduler', leagueId: 'lea_a' })
     for (const path of [
       '/venues/ven_a',
@@ -222,7 +248,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(parseRoute('/venues/place', '')).deep.equals({ name: 'home' })
   })
 
-  it('opens the Auto-Scheduler from the league page, then the Field Manager, a venue and a field', async () => {
+  it('opens the Auto-Scheduler from a season, then the Field Manager, a venue and a field', async () => {
     signedIn()
     const searches: unknown[] = []
     proto.venues = async options => {
@@ -250,28 +276,36 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
             })
           ]
     }
+    const labelled = (label: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => node.getAttribute('aria-label') === label
+      )
+    // The League page has none: it is on each of the league's seasons.
     await open('/groups/league/lea_a')
-    // The Seasons tab's last card, below the season list.
-    const row = [
-      ...document.querySelectorAll<HTMLElement>('[role="button"]')
-    ].find(
-      node =>
-        node.getAttribute('aria-label') ===
-        'Auto-Scheduler, Fields, season settings and schedules'
-    )!
-    expect(document.body.textContent).includes('No seasons in this league yet.')
+    expect(document.body.textContent).includes('Demo Regular')
     expect(
-      [...document.querySelectorAll<HTMLElement>('div')]
-        .find(node => node.textContent === 'No seasons in this league yet.')!
-        .compareDocumentPosition(row) & window.Node.DOCUMENT_POSITION_FOLLOWING
+      labelled('Auto-Scheduler, Fields, division settings and schedules')
+    ).equals(undefined)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await open('/seasons/szn_a')
+    // The Season screen's last card, below its division rows.
+    const row = labelled(
+      'Auto-Scheduler, Fields, division settings and schedules'
+    )!
+    expect(
+      labelled('Open Demo Regular')!.compareDocumentPosition(row) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
-    await press('Auto-Scheduler, Fields, season settings and schedules')
+    await press('Auto-Scheduler, Fields, division settings and schedules')
     await settle()
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
     await press('Demo Regular: Set constraints')
     await settle(200)
     expect(window.location.pathname).equals(
-      '/groups/league/lea_a/scheduler/seasons/sea_a'
+      '/groups/league/lea_a/scheduler/divisions/sea_a'
     )
     expect(document.body.textContent).includes(
       'No date windows. No games can be scheduled.'
@@ -279,7 +313,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Schedule practices')
     await settle(250)
     expect(window.location.pathname).equals(
-      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
+      '/groups/league/lea_a/scheduler/divisions/sea_a/practices'
     )
     expect(document.body.textContent).includes('Prefer same day each week')
     window.history.back()
@@ -344,14 +378,14 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(window.location.pathname).equals('/venues/ven_demo')
   })
 
-  it('goes back from practices opened by their address to their season, then the Auto-Scheduler', async () => {
+  it('goes back from practices opened by their address to their division, then the Auto-Scheduler', async () => {
     signedIn()
-    await open('/groups/league/lea_a/scheduler/seasons/sea_a/practices')
+    await open('/groups/league/lea_a/scheduler/divisions/sea_a/practices')
     expect(document.body.textContent).includes('Prefer same day each week')
     await press('Back')
     await settle(300)
     expect(window.location.pathname).equals(
-      '/groups/league/lea_a/scheduler/seasons/sea_a'
+      '/groups/league/lea_a/scheduler/divisions/sea_a'
     )
     expect(document.body.textContent).includes('Step 6: Schedule practices')
     await press('Back')
@@ -429,7 +463,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
       practices: [],
       shortfalls: [],
       teamNames: {},
-      seasonNames: {},
+      divisionNames: {},
       fieldNames: {},
       timezones: {}
     }
@@ -465,7 +499,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
           games: [
             {
               key: 'g1',
-              seasonId: 'sea_a',
+              divisionId: 'sea_a',
               homeTeamId: 'tem_a',
               awayTeamId: 'tem_b',
               exhibition: false,
@@ -492,7 +526,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
         { id: 'tem_a', name: 'Demo Hawks' },
         { id: 'tem_b', name: 'Demo Owls' }
       ],
-      seasons: [
+      divisions: [
         {
           id: 'sea_a',
           name: 'Demo Regular',
@@ -551,8 +585,8 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
         '/groups/league/lea_a/scheduler'
       ],
       [
-        notice({ type: 'schedulePublished', seasonId: 'sea_a' }),
-        '/groups/season/sea_a'
+        notice({ type: 'schedulePublished', divisionId: 'sea_a' }),
+        '/groups/division/sea_a'
       ],
       [
         notice({ type: 'schedulePublished', teamId: 'tem_a' }),

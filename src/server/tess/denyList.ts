@@ -119,6 +119,7 @@ export const ALLOWED_GAME_WRITES: readonly string[] = [
   'POST /games/{gameId}/umpire-slots',
   'DELETE /games/{gameId}/umpire-slots',
   'PUT /games/{gameId}/field',
+  'PUT /games/{gameId}/division',
   'PUT /games/{gameId}/umpire-notes/{typeId}',
   'POST /games/{gameId}/withdrawals'
 ]

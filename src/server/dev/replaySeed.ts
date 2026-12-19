@@ -29,7 +29,7 @@ import { ensureGumboId, insertUser } from '../users/insertUser'
 
 /**
  * The games the replay's end-to-end scenarios run against, in a development
- * database: a made-up league with one season and two teams, the replay
+ * database: a made-up league with one division and two teams, the replay
  * fixture's game stored four ways, a short rally game whose grand slam
  * scores three runners, and five accounts to sign in with.
  *
@@ -41,7 +41,7 @@ import { ensureGumboId, insertUser } from '../users/insertUser'
 
 export const REPLAY_SEED = {
   leagueId: 'lea_replaySeedLeague',
-  seasonId: 'sea_replaySeedSeason',
+  divisionId: 'sea_replaySeedDivision',
   games: {
     final: 'gam_replaySeedFinal',
     inProgress: 'gam_replaySeedLive',
@@ -51,7 +51,7 @@ export const REPLAY_SEED = {
   },
   emails: {
     team: 'replay-team@example.test',
-    season: 'replay-season@example.test',
+    division: 'replay-division@example.test',
     league: 'replay-league@example.test',
     scorer: 'replay-scorer@example.test',
     outsider: 'replay-outsider@example.test'
@@ -237,11 +237,11 @@ export async function seedReplay(
     .onConflict(oc => oc.column('id').doNothing())
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: REPLAY_SEED.seasonId,
+      id: REPLAY_SEED.divisionId,
       league_id: REPLAY_SEED.leagueId,
-      name: 'Replay Season',
+      name: 'Replay Division',
       year: 2026,
       starts_on: '2026-01-01',
       ends_on: '2026-12-31'
@@ -255,9 +255,9 @@ export async function seedReplay(
       .onConflict(oc => oc.column('id').doNothing())
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: REPLAY_SEED.seasonId, team_id: team.id })
-      .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+      .insertInto('division_teams')
+      .values({ division_id: REPLAY_SEED.divisionId, team_id: team.id })
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
       .execute()
   }
 
@@ -278,7 +278,7 @@ export async function seedReplay(
     await ensureAccount(db, email, passwordHash)
   const accounts: ReplaySeed['accounts'] = {
     team: await account(REPLAY_SEED.emails.team),
-    season: await account(REPLAY_SEED.emails.season),
+    division: await account(REPLAY_SEED.emails.division),
     league: await account(REPLAY_SEED.emails.league),
     scorer: await account(REPLAY_SEED.emails.scorer),
     outsider: await account(REPLAY_SEED.emails.outsider)
@@ -289,7 +289,7 @@ export async function seedReplay(
     .where('user_id', 'in', accountIds)
     .execute()
   await db
-    .deleteFrom('season_members')
+    .deleteFrom('division_members')
     .where('user_id', 'in', accountIds)
     .execute()
   await db
@@ -314,11 +314,11 @@ export async function seedReplay(
     })
     .execute()
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
-      user_id: accounts.season,
-      season_id: REPLAY_SEED.seasonId
+      id: makeId('divisionMember'),
+      user_id: accounts.division,
+      division_id: REPLAY_SEED.divisionId
     })
     .execute()
   await db
@@ -337,7 +337,7 @@ export async function seedReplay(
         id,
         home_team_id: REPLAY_TEAMS.home.id,
         away_team_id: REPLAY_TEAMS.away.id,
-        season_id: REPLAY_SEED.seasonId,
+        division_id: REPLAY_SEED.divisionId,
         start_at: clock(),
         venue: 'Replay Field',
         status: 'scheduled'

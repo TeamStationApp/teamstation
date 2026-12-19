@@ -12,6 +12,7 @@ import { authRoutes } from '../server/routes/auth'
 import { deviceEventControlRoutes } from '../server/routes/deviceEventControl'
 import { directorRoutes } from '../server/routes/director'
 import { directorUploadRoutes } from '../server/routes/directorUploads'
+import { divisionRoutes } from '../server/routes/divisions'
 import { eventInfoRoutes } from '../server/routes/eventInfo'
 import { eventListRoutes } from '../server/routes/eventList'
 import { eventRoutes } from '../server/routes/events'
@@ -128,6 +129,7 @@ export function apiRoutes(): string[] {
     ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
     ...routesOf(pushRoutes(db, { webPushKey: null })),
     ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
+    ...routesOf(divisionRoutes(db, media)),
     ...routesOf(seasonRoutes(db, media)),
     ...routesOf(eventInfoRoutes(db, media)),
     ...routesOf(eventListRoutes(db, media)),

@@ -114,15 +114,15 @@ const pitching = asPitchingRow({
 })
 
 function statsFor(filter: {
-  seasonId?: string
+  divisionId?: string
   teamId?: string
   year?: number
 }): PlayerStats {
-  const narrowed = filter.seasonId ?? filter.teamId ?? filter.year
+  const narrowed = filter.divisionId ?? filter.teamId ?? filter.year
   return {
     userId: userIdOfGumbo(7),
     filter: {
-      seasonId: filter.seasonId ?? null,
+      divisionId: filter.divisionId ?? null,
       teamId: filter.teamId ?? null,
       year: filter.year ?? null
     },
@@ -130,7 +130,7 @@ function statsFor(filter: {
     batting: narrowed == null ? batting : null,
     pitching: narrowed == null ? pitching : null,
     options: {
-      seasons: [{ seasonId: 'sea_1', name: 'Spring 2026', year: 2026 }],
+      divisions: [{ divisionId: 'sea_1', name: 'Spring 2026', year: 2026 }],
       teams: [{ teamId: 'tem_hawks', name: 'Hawks' }],
       years: [2026]
     }
@@ -169,7 +169,7 @@ function playerClient(fullName: string | null): TeamStationClient {
     }),
     playerStats: async (
       _id: string,
-      filter: { seasonId?: string; teamId?: string; year?: number }
+      filter: { divisionId?: string; teamId?: string; year?: number }
     ) => statsFor(filter)
   } as unknown as TeamStationClient
 }
@@ -224,7 +224,7 @@ describe('a player’s whole name is never shown', function () {
     await press('Show these')
     expect(text()).includes('No games under this filter.')
     await press('Show every game')
-    expect(filters).deep.equals([{ seasonId: 'sea_1' }, {}])
+    expect(filters).deep.equals([{ divisionId: 'sea_1' }, {}])
   })
 
   it('is not in the roster row’s subtitle: a player’s positions, a staff member’s roles', function () {
@@ -240,7 +240,7 @@ describe('a player’s whole name is never shown', function () {
     expect(
       rosterSubtitle({ ...staff, section: 'admin', staffRoles: [] })
     ).equals(undefined)
-    // A spectator and a follower have nothing under the name, a season's
+    // A spectator and a follower have nothing under the name, a division's
     // member included: the level is the pill's.
     for (const section of ['spectator', 'follower'] as const)
       expect(
@@ -250,7 +250,9 @@ describe('a player’s whole name is never shown', function () {
           isPlayer: false,
           positions: [],
           inheritedFrom:
-            section === 'spectator' ? { level: 'season', role: 'member' } : null
+            section === 'spectator'
+              ? { level: 'division', role: 'member' }
+              : null
         }),
         section
       ).equals(undefined)
@@ -269,7 +271,7 @@ describe('a player’s whole name is never shown', function () {
               awayTeamId: 'tem_owls',
               homeTeamName: 'Hawks',
               awayTeamName: 'Owls',
-              seasonId: 'sea_1',
+              divisionId: 'sea_1',
               startAt: '2026-05-02T18:30:00.000Z',
               venue: null,
               status: 'final',
@@ -323,7 +325,7 @@ describe('a player’s whole name is never shown', function () {
           logoPath: null,
           logoUrl: null,
           record: null,
-          seasonCategory: 'unscheduled',
+          divisionCategory: 'unscheduled',
           canViewPrivate: false,
           kind: 'full'
         }}
@@ -366,7 +368,7 @@ describe('a player’s whole name is never shown', function () {
           logoPath: null,
           logoUrl: null,
           record: null,
-          seasonCategory: 'unscheduled',
+          divisionCategory: 'unscheduled',
           canViewPrivate: false,
           kind: 'full'
         }}

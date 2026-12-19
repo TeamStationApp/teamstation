@@ -19,7 +19,7 @@ interface SplitRow<T> {
 
 /**
  * A player's batting or pitching, as a table of the rows the server split
- * their total into — a team each for a career, a game each under a season, a
+ * their total into — a team each for a career, a game each under a division, a
  * team or a year — with that total last.
  *
  * Every figure is the server's: the page neither adds the rows up nor works
@@ -112,6 +112,6 @@ export function PlayerStatsTable(props: {
 }
 
 function isNarrowed(stats: PlayerStats): boolean {
-  const { seasonId, teamId, year } = stats.filter
-  return seasonId != null || teamId != null || year != null
+  const { divisionId, teamId, year } = stats.filter
+  return divisionId != null || teamId != null || year != null
 }

@@ -43,8 +43,8 @@ export async function gameLeague(
 ): Promise<string> {
   const game = await db
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
-    .select('seasons.league_id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
+    .select('divisions.league_id')
     .where('games.id', '=', gameId)
     .executeTakeFirst()
   if (game?.league_id == null) throw notFound('No league game')
@@ -177,6 +177,67 @@ export async function deleteSlot(
     actorIds: [...new Set([personId, actor.userId])],
     withdrawal
   }
+}
+/**
+ * After a game moves to another division: drops its umpire assignments in
+ * slots that division's requirements do not have, as saving a division's
+ * requirements does, so no hidden assignment keeps an umpire booked. A
+ * league without umpire management shows none either way and keeps them.
+ */
+export async function dropUnheldUmpireSlots(
+  db: Transaction<Database>,
+  gameId: string
+): Promise<void> {
+  const held = await db
+    .selectFrom('umpire_assignments')
+    .select('slot')
+    .where('game_id', '=', gameId)
+    .execute()
+  if (held.length === 0) return
+  const row = await db
+    .selectFrom('games')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
+    .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
+    .leftJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
+    .select([
+      'divisions.id as division_id',
+      'leagues.id as league_id',
+      'leagues.umpire_management',
+      'r.division_id as required'
+    ])
+    .where('games.id', '=', gameId)
+    .executeTakeFirst()
+  if (row?.umpire_management !== true) return
+  const counts =
+    row.required == null
+      ? []
+      : await db
+          .selectFrom('division_umpire_type_requirements')
+          .selectAll()
+          .where('division_id', '=', row.division_id)
+          .execute()
+  const slots = new Set(
+    umpirePositions(
+      await types(db, row.league_id),
+      counts.map(c => ({
+        typeId: c.type_id,
+        required: c.required_count,
+        optional: c.optional_count
+      }))
+    ).map(p => p.slot)
+  )
+  const lost = held.filter(a => !slots.has(a.slot)).map(a => a.slot)
+  if (lost.length === 0) return
+  await db
+    .deleteFrom('umpire_assignments')
+    .where('game_id', '=', gameId)
+    .where('slot', 'in', lost)
+    .execute()
+  noteScopeChange(db, { gameId })
 }
 export async function recheckUmpireAssignments(
   db: Transaction<Database>,
@@ -345,11 +406,15 @@ export async function gameUmpires(
 ): Promise<UmpireGameBlock | null> {
   const row = await db
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
-    .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
-    .innerJoin('season_umpire_requirements as r', 'r.season_id', 'seasons.id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
+    .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
+    .innerJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
     .select([
-      'seasons.id as season_id',
+      'divisions.id as division_id',
       'leagues.id as league_id',
       'leagues.umpire_management'
     ])
@@ -357,9 +422,9 @@ export async function gameUmpires(
     .executeTakeFirst()
   if (row?.umpire_management !== true) return null
   const counts = await db
-    .selectFrom('season_umpire_type_requirements')
+    .selectFrom('division_umpire_type_requirements')
     .selectAll()
-    .where('season_id', '=', row.season_id)
+    .where('division_id', '=', row.division_id)
     .execute()
   const positions = umpirePositions(
     await types(db, row.league_id),
@@ -469,7 +534,7 @@ export async function leaderboard(
   const rows = await db
     .selectFrom('umpire_assignments as a')
     .innerJoin('games as g', 'g.id', 'a.game_id')
-    .innerJoin('seasons as s', 's.id', 'g.season_id')
+    .innerJoin('divisions as s', 's.id', 'g.division_id')
     .select(['a.user_id', 'a.credit_team_id', 'g.status'])
     .where('s.league_id', '=', leagueId)
     .where('g.status', 'in', ['scheduled', 'inProgress', 'final'])
@@ -555,8 +620,8 @@ export async function leaderboard(
   const teams = league.umpire_credits
     ? await db
         .selectFrom('teams')
-        .innerJoin('season_teams as st', 'st.team_id', 'teams.id')
-        .innerJoin('seasons as s', 's.id', 'st.season_id')
+        .innerJoin('division_teams as st', 'st.team_id', 'teams.id')
+        .innerJoin('divisions as s', 's.id', 'st.division_id')
         .select(['teams.id', 'teams.name'])
         .where('s.league_id', '=', leagueId)
         .distinct()

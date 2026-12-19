@@ -574,7 +574,7 @@ function schedulePageOfRow(row: SqlRow): SchedulePage {
 
 /**
  * Once, on a file with no schedule rows yet: the list documents an older
- * build stored become `me` pages and `SeasonGame` rows. The documents stay.
+ * build stored become `me` pages and `DivisionGame` rows. The documents stay.
  */
 async function upgradeSchedule(tx: SqlTransaction): Promise<void> {
   const [pages] = await tx.execute(
@@ -592,7 +592,7 @@ async function upgradeSchedule(tx: SqlTransaction): Promise<void> {
     }
     const stored = schedulePageOf(raw, { scope: ME_SCOPE, window, cursor })
     if (stored == null) continue
-    await writeScheduleIn(tx, 'SeasonGame', stored.page, stored.games)
+    await writeScheduleIn(tx, 'DivisionGame', stored.page, stored.games)
   }
 }
 

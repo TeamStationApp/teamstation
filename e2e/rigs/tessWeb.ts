@@ -17,6 +17,7 @@ import type {
 import { toWire } from '../faults/standIns'
 import { fakeMicrophone } from './fakeMicrophone'
 import { stackMedia } from './media/stackSpace'
+import { scriptLiteral } from './pageScript'
 
 /**
  * Tess in this machine's browser, on the pool stack's web build: each
@@ -44,7 +45,7 @@ export const OVERLAY = '[data-testid="Tess overlay"]'
 export const VIEWER = `${OVERLAY} [data-testid="Tess rich viewer"]`
 export const VIEWER_CLOSE = `${OVERLAY} [role="button"][aria-label="Close"]`
 /**
- * Team, season and league tiles, which the app tints by id (`teamTile.ts`):
+ * Team, division and league tiles, which the app tints by id (`teamTile.ts`):
  * the fixture's ids are new each run, so a golden leaves them out.
  */
 // Every one drawn: maestro-d masks one element a selector finds.
@@ -136,7 +137,7 @@ export interface TessStack {
   f: {
     teamA: string
     teamB: string
-    seasonA: string
+    divisionA: string
     leagueA: string
     standaloneTeam: string
   }
@@ -377,7 +378,7 @@ export async function withTess(
     toWire(
       tessScript({
         teamA: id('teamA'),
-        seasonA: id('season'),
+        divisionA: id('division'),
         may3: games.may3,
         scheduled: games.scheduled,
         links,
@@ -423,7 +424,7 @@ export async function withTess(
     f: {
       teamA: id('teamA'),
       teamB: id('teamB'),
-      seasonA: id('season'),
+      divisionA: id('division'),
       leagueA: id('league'),
       standaloneTeam: id('standaloneTeam')
     },
@@ -468,7 +469,7 @@ export async function withTess(
       ...(options.liveClock === true ? {} : { clock: PINNED_CLOCK }),
       ...(options.video === true ? { h264: true } : {}),
       beforeLoad: `${STEADY_CARET}
-        ;(${fakeMicrophone.toString()})(${JSON.stringify(toneWav())})`
+        ;(${fakeMicrophone.toString()})(${scriptLiteral(toneWav())})`
     }
   )
   const { m, page } = session
@@ -556,7 +557,7 @@ export async function withTess(
     },
     clearField: async () => {
       await m.evalBrowserScript({
-        script: `document.querySelector(${JSON.stringify(FIELD)}).select()`
+        script: `document.querySelector(${scriptLiteral(FIELD)}).select()`
       })
       await m.pressKey({ key: 'Backspace' })
       await eventually(async () => {

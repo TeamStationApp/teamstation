@@ -31,7 +31,7 @@ import {
 /** The legacy checks' desktop window. */
 export const DESKTOP = { width: 1440, height: 900 }
 
-/** The calendar the creation checks pin, so season presets read Fall 2026. */
+/** The calendar the creation checks pin, so division presets read Fall 2026. */
 export const CREATION_CLOCK = '2026-10-06T19:00:00Z'
 
 /** The stack's Places stand-in answers every city search with this place. */

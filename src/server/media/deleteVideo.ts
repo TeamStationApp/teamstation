@@ -130,7 +130,7 @@ export async function deleteVideo(
       .execute()
 
     await trx.deleteFrom('videos').where('id', '=', videoId).execute()
-    // One video fewer on its season's row: Home's lists are told.
+    // One video fewer on its division's row: Home's lists are told.
     if (video.gameId != null) await noteGameFigures(trx, video.gameId)
     return back
   })

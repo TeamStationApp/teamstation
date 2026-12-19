@@ -95,7 +95,7 @@ import {
 } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { byVenueSql } from '../venues/mainFields'
-import { seasonGameConsent } from './seasonGameConsent'
+import { divisionGameConsent } from './divisionGameConsent'
 
 type GameRow = Selectable<GamesTable>
 /** The batch API cannot represent pending proposals: every affected side must approve now. */
@@ -108,20 +108,23 @@ export async function requireImmediateGameConsent(
   const sides = new Map<string, GroupRef>()
   for (const game of games) {
     if (
-      game.seasonId != null &&
-      !(await canAdminister(db, fresh, { kind: 'season', id: game.seasonId }))
+      game.divisionId != null &&
+      !(await canAdminister(db, fresh, {
+        kind: 'division',
+        id: game.divisionId
+      }))
     ) {
-      // Name the season, so a batch row says which placement was refused.
-      const season = await db
-        .selectFrom('seasons')
+      // Name the division, so a batch row says which placement was refused.
+      const division = await db
+        .selectFrom('divisions')
         .select('name')
-        .where('id', '=', game.seasonId)
+        .where('id', '=', game.divisionId)
         .executeTakeFirst()
       throw forbidden(
-        `A hosting season administrator of ${season?.name ?? 'its season'} must authorize season placement`
+        `A hosting division administrator of ${division?.name ?? 'its division'} must authorize division placement`
       )
     }
-    if (!(await seasonGameConsent(db, fresh, game)))
+    if (!(await divisionGameConsent(db, fresh, game)))
       for (const id of [game.homeTeamId, game.awayTeamId])
         sides.set(`team:${id}`, { kind: 'team', id })
   }
@@ -135,7 +138,7 @@ export function materialGame(game: GameRow): GameIntent {
     ...storedEventFields(game),
     homeTeamId: game.home_team_id,
     awayTeamId: game.away_team_id,
-    seasonId: game.season_id,
+    divisionId: game.division_id,
     startAt: game.start_at.toISOString(),
     venue: game.venue,
     outsideTournament: game.outside_tournament,
@@ -154,33 +157,59 @@ export function gameVersion(game: GameIntent): string {
 }
 async function gameTimezone(
   db: Kysely<Database>,
-  seasonId: string | null
+  divisionId: string | null
 ): Promise<string> {
-  return seasonId == null
+  return divisionId == null
     ? 'UTC'
     : ((
         await db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('timezone')
-          .where('id', '=', seasonId)
+          .where('id', '=', divisionId)
           .executeTakeFirst()
       )?.timezone ?? 'UTC')
 }
-/** Legacy clients did not hash the fields migration 052 initialized. */
+/**
+ * The version a request stored before migration 143 holds: the 1.x app and
+ * server hashed the same material with the division under `seasonId`, in the
+ * same place among its keys.
+ */
+function firstVersionOf(material: object): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(material).map(([key, value]) => [
+            key === 'divisionId' ? 'seasonId' : key,
+            value
+          ])
+        )
+      )
+    )
+    .digest('hex')
+}
+/**
+ * Legacy clients did not hash the fields migration 052 initialized, and a
+ * request stored before migration 143 hashed the 1.x key.
+ */
 async function matchesVersion(
   db: Kysely<Database>,
   current: GameRow,
   expected: string | null | undefined
 ): Promise<boolean> {
   const material = materialGame(current)
-  if (gameVersion(material) === expected) return true
+  if (
+    gameVersion(material) === expected ||
+    firstVersionOf(material) === expected
+  )
+    return true
   if (
     current.exhibition ||
-    current.timezone !== (await gameTimezone(db, current.season_id))
+    current.timezone !== (await gameTimezone(db, current.division_id))
   )
     return false
   const { exhibition, timezone, ...legacy } = material
-  return gameVersion(legacy) === expected
+  return gameVersion(legacy) === expected || firstVersionOf(legacy) === expected
 }
 /**
  * Takes the shared player-edit lock, before any games row lock as every
@@ -301,7 +330,7 @@ async function scorerSwap(
     expected: gameVersion(materialGame(old)),
     previous: materialGame(old),
     affectedTeamIds: [...teamIds].sort(),
-    hostSeasonIds: old.season_id == null ? [] : [old.season_id],
+    hostDivisionIds: old.division_id == null ? [] : [old.division_id],
     scorerSwap: true
   }
   const id = makeId('invite')
@@ -393,7 +422,7 @@ async function notifyProposalChange(
   if (terms.gameId == null) noteProposalScheduleScopes(db, terms)
 }
 
-/** Tell every team and season whose schedule shows this proposal. */
+/** Tell every team and division whose schedule shows this proposal. */
 export function noteProposalScheduleScopes(
   db: Kysely<Database>,
   terms: GameRequestTerms
@@ -404,11 +433,11 @@ export function noteProposalScheduleScopes(
     ...(terms.affectedTeamIds ?? [])
   ])
   for (const teamId of teams) noteScopeChange(db, { teamId })
-  const seasons = new Set([
-    ...(terms.game.seasonId == null ? [] : [terms.game.seasonId]),
-    ...(terms.hostSeasonIds ?? [])
+  const divisions = new Set([
+    ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
+    ...(terms.hostDivisionIds ?? [])
   ])
-  for (const seasonId of seasons) noteScopeChange(db, { seasonId })
+  for (const divisionId of divisions) noteScopeChange(db, { divisionId })
 }
 /**
  * The field a proposal leaves the game on. Left out of the proposal, the
@@ -508,7 +537,7 @@ async function placeOnField(
 }
 
 /**
- * The league a held proposal publishes for: its season's, or the league
+ * The league a held proposal publishes for: its division's, or the league
  * sending it; none for a team's.
  */
 async function senderLeague(
@@ -516,13 +545,13 @@ async function senderLeague(
   sender: { kind: string; id: string } | null
 ): Promise<string | null> {
   if (sender?.kind === 'league') return sender.id
-  if (sender?.kind !== 'season') return null
-  const season = await trx
-    .selectFrom('seasons')
+  if (sender?.kind !== 'division') return null
+  const division = await trx
+    .selectFrom('divisions')
     .select('league_id')
     .where('id', '=', sender.id)
     .executeTakeFirst()
-  return season?.league_id ?? null
+  return division?.league_id ?? null
 }
 
 /**
@@ -570,21 +599,21 @@ async function validateGame(
         'Assign this placeholder team a custodian before scheduling it'
       )
   }
-  const seasonId = intent.seasonId
+  const divisionId = intent.divisionId
   if (
-    seasonId != null &&
+    divisionId != null &&
     (await readOnce(
       db,
-      `seasons:${seasonId}:exists`,
+      `divisions:${divisionId}:exists`,
       async () =>
         await db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('id')
-          .where('id', '=', seasonId)
+          .where('id', '=', divisionId)
           .executeTakeFirst()
     )) == null
   )
-    throw notFound('Choose a current season')
+    throw notFound('Choose a current division')
 }
 async function recordedAuthorities(
   db: Kysely<Database>,
@@ -670,7 +699,7 @@ async function normalizedIntent(
     ...asEventLocationFields({ ...game }, game.startAt),
     homeTeamId: await followMerges(db, game.homeTeamId),
     awayTeamId: await followMerges(db, game.awayTeamId),
-    seasonId: game.seasonId,
+    divisionId: game.divisionId,
     startAt: new Date(game.startAt).toISOString(),
     venue: game.venue ?? null,
     outsideTournament: game.outsideTournament ?? null,
@@ -698,11 +727,11 @@ async function replacementAnchor(
     terms.previous == null ||
     terms.proposedGameId == null ||
     terms.proposedGameId === anchor.id ||
-    anchor.season_id !== terms.previous.seasonId ||
-    anchor.season_id !== terms.game.seasonId
+    anchor.division_id !== terms.previous.divisionId ||
+    anchor.division_id !== terms.game.divisionId
   )
     throw conflict(
-      'The replacement must keep its original canceled game and hosting season'
+      'The replacement must keep its original canceled game and hosting division'
     )
   const actual = await normalizedIntent(
     db,
@@ -721,8 +750,8 @@ async function hostingAuthorized(
   request: StoredRequest,
   terms: GameRequestTerms
 ): Promise<boolean> {
-  if (terms.game.seasonId == null) return true
-  const ref = { kind: 'season' as const, id: terms.game.seasonId }
+  if (terms.game.divisionId == null) return true
+  const ref = { kind: 'division' as const, id: terms.game.divisionId }
   if (
     terms.hostingAuthorizerUserId != null &&
     (await currentAdministrator(db, terms.hostingAuthorizerUserId, ref))
@@ -734,7 +763,7 @@ async function hostingAuthorized(
   )
 }
 
-/** The refusal of a new game whose hosting season's authority has gone. */
+/** The refusal of a new game whose hosting division's authority has gone. */
 async function requireHosting(
   db: Kysely<Database>,
   request: StoredRequest,
@@ -742,7 +771,7 @@ async function requireHosting(
 ): Promise<void> {
   if (!(await hostingAuthorized(db, request, terms)))
     throw conflict(
-      'The hosting season authorization changed. A current host administrator must send a new proposal.'
+      'The hosting division authorization changed. A current host administrator must send a new proposal.'
     )
 }
 
@@ -773,14 +802,14 @@ async function newGameRow(
     id: gameId,
     home_team_id: terms.game.homeTeamId,
     away_team_id: terms.game.awayTeamId,
-    season_id: terms.game.seasonId,
+    division_id: terms.game.divisionId,
     start_at: new Date(terms.game.startAt),
     ...eventColumns(terms.game),
     venue: terms.game.venue,
     outside_tournament: terms.game.outsideTournament,
     exhibition: terms.game.exhibition ?? false,
     timezone:
-      terms.game.timezone ?? (await gameTimezone(db, terms.game.seasonId)),
+      terms.game.timezone ?? (await gameTimezone(db, terms.game.divisionId)),
     status: terms.game.status,
     field_id: terms.game.fieldId ?? null,
     field_size: terms.game.fieldId == null ? null : terms.game.fieldSize,
@@ -806,7 +835,7 @@ export async function finishGameRequest(
   )
     return false
   await validateGame(trx, terms.game)
-  // The game's teams and season before a change moved it, to tell both.
+  // The game's teams and division before a change moved it, to tell both.
   let before: GameFigureIds | undefined
   let previousFieldId: string | null = null
   let cancelsSchedulerGame = false
@@ -838,8 +867,8 @@ export async function finishGameRequest(
       .executeTakeFirst()
     if (current == null) throw notFound()
     before = current
-    if (current.season_id !== terms.game.seasonId)
-      throw conflict('Game settings keep the hosting season unchanged')
+    if (current.division_id !== terms.game.divisionId)
+      throw conflict('Game settings keep the hosting division unchanged')
     if (
       !scorer &&
       !(await originalAdministrator(
@@ -905,7 +934,7 @@ export async function finishGameRequest(
       .set({
         home_team_id: terms.game.homeTeamId,
         away_team_id: terms.game.awayTeamId,
-        season_id: terms.game.seasonId,
+        division_id: terms.game.divisionId,
         start_at: new Date(terms.game.startAt),
         ...eventColumns(terms.game),
         venue: terms.game.venue,
@@ -968,7 +997,7 @@ export async function finishGameRequest(
       : null
   )
   await notifyGameChange(trx, { game: gameId, kind: 'game' })
-  // Published or changed: its season's row and its teams' lists.
+  // Published or changed: its division's row and its teams' lists.
   await noteGameFigures(trx, gameId, before)
   // A rainout entered in Game Settings.
   if (cancelsSchedulerGame)
@@ -1080,7 +1109,7 @@ async function proposalTerms(
     timezone: asGameTimezone(
       body.game.timezone ??
         old?.timezone ??
-        (await gameTimezone(trx, body.game.seasonId))
+        (await gameTimezone(trx, body.game.divisionId))
     ),
     exhibition: body.game.exhibition ?? old?.exhibition ?? false,
     ...preservedField(body.game, old)
@@ -1104,15 +1133,15 @@ async function proposalTerms(
     }
   }
   await validateGame(trx, game)
-  if (body.sender.kind === 'season' && body.sender.id !== game.seasonId)
-    throw forbidden('Send this game from its hosting season')
+  if (body.sender.kind === 'division' && body.sender.id !== game.divisionId)
+    throw forbidden('Send this game from its hosting division')
   if (body.gameId != null && old == null) throw notFound()
   if (systemCancelled(old?.cancellation_reason))
     throw conflict('A canceled withdrawal or replacement cannot be restored')
   if (old != null && !(await matchesVersion(trx, old, body.expected)))
     throw conflict('Review the current game before changing its schedule')
-  if (old != null && old.season_id !== game.seasonId)
-    throw badRequest('Game settings keep the hosting season unchanged')
+  if (old != null && old.division_id !== game.divisionId)
+    throw badRequest('Game settings keep the hosting division unchanged')
   if (
     old != null &&
     !(await originalAdministrator(trx, fresh.userId, materialGame(old)))
@@ -1124,11 +1153,14 @@ async function proposalTerms(
   if (
     old == null &&
     resumedTerms == null &&
-    game.seasonId != null &&
-    !(await canScheduleFor(trx, fresh, { kind: 'season', id: game.seasonId }))
+    game.divisionId != null &&
+    !(await canScheduleFor(trx, fresh, {
+      kind: 'division',
+      id: game.divisionId
+    }))
   )
     throw forbidden(
-      'A hosting season administrator must authorize season placement'
+      'A hosting division administrator must authorize division placement'
     )
   const prior =
     old == null ? (resumedTerms?.previous ?? null) : materialGame(old)
@@ -1139,7 +1171,7 @@ async function proposalTerms(
   for (const teamId of affectedTeamIds)
     if (await canScheduleFor(trx, fresh, { kind: 'team', id: teamId }))
       administered.push(teamId)
-  const hostOnlyCreation = old == null && body.sender.kind === 'season'
+  const hostOnlyCreation = old == null && body.sender.kind === 'division'
   if (administered.length === 0 && !hostOnlyCreation)
     throw forbidden(
       'A participating team administrator, coach or assistant must send this game'
@@ -1184,12 +1216,14 @@ async function proposalTerms(
       replacement || old == null ? null : gameVersion(materialGame(old)),
     previous: prior,
     affectedTeamIds,
-    hostSeasonIds: [
+    hostDivisionIds: [
       ...new Set(
-        [game.seasonId, old?.season_id].filter((id): id is string => id != null)
+        [game.divisionId, old?.division_id].filter(
+          (id): id is string => id != null
+        )
       )
     ].sort(),
-    ...(old == null && resumedTerms == null && game.seasonId != null
+    ...(old == null && resumedTerms == null && game.divisionId != null
       ? {
           hostingAuthorizerUserId: fresh.userId,
           hostingAuthorizationSource: 'initiator' as const
@@ -1256,7 +1290,7 @@ async function sideRows(
   return rows
 }
 
-/** The name of the team or season a proposal is sent from. */
+/** The name of the team or division a proposal is sent from. */
 export async function senderName(
   trx: Transaction<Database>,
   sender: GameProposal['sender']
@@ -1346,7 +1380,7 @@ export async function proposeGame(
       await replacementAnchor(trx, resumedTerms)
       const zone =
         resumedTerms.game.timezone ??
-        (await gameTimezone(trx, resumedTerms.game.seasonId))
+        (await gameTimezone(trx, resumedTerms.game.divisionId))
       if (
         gameVersion(await normalizedIntent(trx, body.game, zone)) !==
         gameVersion(await normalizedIntent(trx, resumedTerms.game, zone))
@@ -1489,7 +1523,7 @@ interface Sending {
  * game (`proposalTerms`, `sideRows`, `finishable`, `requireHosting`), the
  * same rows are written and the same changes told, and the answer is each
  * game's request. What every game reads alike (its sender's rights, its
- * teams, season and field) is read once (`withRolesRead`); the rows are
+ * teams, division and field) is read once (`withRolesRead`); the rows are
  * written a statement for many at a time. The field warnings of every
  * field and game touched are brought up to date once, after them all,
  * which leaves what one refresh after each game leaves: games only ever
@@ -1713,12 +1747,12 @@ async function sendAll(
     if (each.gameId != null) {
       await recheck(each.gameId)
       told.push({ game: each.gameId, kind: 'game' })
-      // Published: its season's row and its teams' lists.
+      // Published: its division's row and its teams' lists.
       noteScopeChange(trx, { gameId: each.gameId })
       noteScopeChange(trx, { teamId: terms.game.homeTeamId })
       noteScopeChange(trx, { teamId: terms.game.awayTeamId })
-      if (terms.game.seasonId != null)
-        noteScopeChange(trx, { seasonId: terms.game.seasonId })
+      if (terms.game.divisionId != null)
+        noteScopeChange(trx, { divisionId: terms.game.divisionId })
     }
     told.push({ game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
@@ -1816,9 +1850,9 @@ export async function withdrawFromGame(
     const refs: GroupRef[] = [
       { kind: 'team', id: game.home_team_id },
       { kind: 'team', id: game.away_team_id },
-      ...(game.season_id == null
+      ...(game.division_id == null
         ? []
-        : [{ kind: 'season' as const, id: game.season_id }])
+        : [{ kind: 'division' as const, id: game.division_id }])
     ]
     const recipients = await schedulingRecipients(trx, refs)
     const withdrawn = await trx
@@ -2185,8 +2219,8 @@ export async function scheduleProposals(
       sendingScope ||
       (ref.kind === 'team' && request.initiating_team_id === ref.id)
     const relevant =
-      ref.kind === 'season'
-        ? terms.hostSeasonIds.includes(ref.id)
+      ref.kind === 'division'
+        ? terms.hostDivisionIds.includes(ref.id)
         : ref.kind === 'team'
           ? terms.affectedTeamIds.includes(ref.id)
           : false

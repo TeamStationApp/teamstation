@@ -36,7 +36,7 @@ const factsRead = new WeakMap<Kysely<Database>, Map<string, unknown>>()
 /**
  * `read`, or, inside `withRolesRead` on `db`, what it gave the first time
  * for `key`: a fact the transaction does not change, such as a team's kind,
- * a season's name or a field's hours. `key` names the table and the row.
+ * a division's name or a field's hours. `key` names the table and the row.
  */
 export async function readOnce<T>(
   db: Kysely<Database>,
@@ -50,14 +50,14 @@ export async function readOnce<T>(
 }
 
 /**
- * A league's, season's or team's name through `readOnce`, or undefined when
+ * A league's, division's or team's name through `readOnce`, or undefined when
  * there is no such row. Every reader of a name goes through here, so its key
  * always holds the same shape: one reader cannot leave a value another
  * misreads.
  */
 export async function nameOnce(
   db: Kysely<Database>,
-  kind: 'league' | 'season' | 'team',
+  kind: 'league' | 'division' | 'team',
   id: string
 ): Promise<string | undefined> {
   return (
@@ -69,8 +69,8 @@ export async function nameOnce(
           .selectFrom(
             kind === 'league'
               ? 'leagues'
-              : kind === 'season'
-                ? 'seasons'
+              : kind === 'division'
+                ? 'divisions'
                 : 'teams'
           )
           .select('name')
@@ -84,7 +84,7 @@ export async function nameOnce(
  * Runs `work` with each person's roles read at most once on `db`, a
  * transaction in which nobody's roles change, such as a publication's: it
  * proposes games, which grant and take away no role, and checks the same
- * people's rights for each one. The teams, seasons, season members and
+ * people's rights for each one. The teams, divisions, division members and
  * fields it reads through `readOnce` are read once too: proposing games
  * changes none of them. Inside another `withRolesRead` on `db`, it is that
  * one's.

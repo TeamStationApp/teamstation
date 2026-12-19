@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'mocha'
 import { asGroupDetail } from '../../common/publicGroups'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 
-describe('a league page lists its seasons, its teams and where they play', function () {
+describe('a league page lists its divisions, its teams and where they play', function () {
   this.timeout(60000)
   let f: GroupFixture
   before(async () => {
@@ -13,16 +13,16 @@ describe('a league page lists its seasons, its teams and where they play', funct
   after(async () => {
     await f?.h.close()
   })
-  it('names the league seasons each team is in and the placeholders it keeps', async () => {
+  it('names the league divisions each team is in and the placeholders it keeps', async () => {
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamA, season_id: f.playoffs })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamA, division_id: f.playoffs })
       .execute()
-    // A competitor from another league plays in this league's season too,
+    // A competitor from another league plays in this league's division too,
     // and its own league is not this one's business.
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamB, season_id: f.seasonA })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamB, division_id: f.divisionA })
       .execute()
     await f.h.db
       .insertInto('teams')
@@ -46,20 +46,56 @@ describe('a league page lists its seasons, its teams and where they play', funct
     expect(detail.children.map(child => child.id)).not.includes(f.teamB)
     expect(detail.keptTeams.map(team => team.id)).deep.equals(['tem_kept_demo'])
     expect(
-      detail.teamSeasons.find(row => row.teamId === f.teamA)?.seasonIds
-    ).deep.equals([f.seasonA, f.playoffs].sort())
-    expect(detail.teamSeasons.some(row => row.teamId === f.teamB)).equals(false)
+      detail.teamDivisions.find(row => row.teamId === f.teamA)?.divisionIds
+    ).deep.equals([f.divisionA, f.playoffs].sort())
+    expect(detail.teamDivisions.some(row => row.teamId === f.teamB)).equals(
+      false
+    )
     expect(
-      detail.teamSeasons.some(row => row.teamId === 'tem_kept_demo')
+      detail.teamDivisions.some(row => row.teamId === 'tem_kept_demo')
     ).equals(false)
   })
-  it('leaves season and team detail without league-only lists', async () => {
-    for (const path of [`/seasons/${f.seasonA}`, `/teams/${f.teamA}`]) {
+  it("carries each of its divisions' seasons, for the chips that name them", async () => {
+    const { season_id: season } = await f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', f.divisionA)
+      .executeTakeFirstOrThrow()
+    await f.h.db
+      .updateTable('seasons')
+      .set({ name: 'Spring 2027' })
+      .where('id', '=', season!)
+      .execute()
+    // Demo Playoffs joins Demo Regular's season.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', f.playoffs)
+      .execute()
+    const detail = asGroupDetail(
+      await (
+        await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+      ).json()
+    )
+    expect(detail.group).deep.include({ season: null, datesOverridden: false })
+    const divisions = detail.children
+      .filter(child => child.kind === 'division')
+      .map(child => [child.id, child.season, child.datesOverridden])
+    // In the league's order: their dates, then their names.
+    expect(divisions).deep.equals([
+      [f.playoffs, { id: season, name: 'Spring 2027' }, false],
+      [f.divisionA, { id: season, name: 'Spring 2027' }, false]
+    ])
+    for (const team of detail.children.filter(child => child.kind === 'team'))
+      expect(team).deep.include({ season: null, datesOverridden: false })
+  })
+  it('leaves division and team detail without league-only lists', async () => {
+    for (const path of [`/divisions/${f.divisionA}`, `/teams/${f.teamA}`]) {
       const detail = asGroupDetail(
         await (await f.h.request('GET', path, undefined, 101)).json()
       )
       expect(detail.keptTeams, path).deep.equals([])
-      expect(detail.teamSeasons, path).deep.equals([])
+      expect(detail.teamDivisions, path).deep.equals([])
     }
   })
 })

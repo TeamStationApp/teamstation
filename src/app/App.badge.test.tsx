@@ -59,7 +59,7 @@ describe('the bell on the person’s socket', () => {
       }
       if (path.endsWith('/me/home'))
         return new Response(
-          JSON.stringify({ teams: [], seasons: [], leagues: [] }),
+          JSON.stringify({ teams: [], divisions: [], leagues: [] }),
           { status: 200 }
         )
       if (path.endsWith('/auth/me'))

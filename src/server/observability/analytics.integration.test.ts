@@ -295,6 +295,33 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       ).rows[0].count
     ).equals(0)
   })
+  it('stores a signed-out visit to a season page, which anybody may open', async () => {
+    const visit = [
+      event('page_viewed', { pg: 'season' }),
+      event('page_left', { pg: 'season', ms: 1200 })
+    ]
+    expect((await post('/analytics/events', visit)).status).equals(202)
+    const stored = await owner.query<{
+      event_name: string
+      user_id: string | null
+      properties: Record<string, unknown>
+    }>(
+      'SELECT event_name,user_id,properties FROM analytics.events WHERE event_id = ANY($1::uuid[]) ORDER BY event_name DESC',
+      [visit.map(row => row.I)]
+    )
+    expect(stored.rows).deep.equals([
+      {
+        event_name: 'page_viewed',
+        user_id: null,
+        properties: { pg: 'season' }
+      },
+      {
+        event_name: 'page_left',
+        user_id: null,
+        properties: { pg: 'season', ms: 1200 }
+      }
+    ])
+  })
   it('rejects private properties, wrong identities/apps and unauthorized video references atomically', async () => {
     const denied: Array<[unknown, number, 101 | undefined]> = [
       [[{ ...event(), U: 'usr_forged' }], 400, 101],

@@ -25,8 +25,8 @@ import { withAsync } from '../middleware/withErrors'
 import { peopleCandidates, peopleQueryOf } from '../users/peopleCandidates'
 import { type Reader, readerOf } from '../users/readerNames'
 import { candidateQueryOf, rosterCandidates } from '../users/rosterCandidates'
+import { externalIdsAsked } from './divisions'
 import { teamsOf } from './players'
-import { externalIdsAsked } from './seasons'
 
 /** One person another service knows, and which of the asked ids are theirs. */
 export interface UserMatch {

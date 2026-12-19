@@ -102,7 +102,7 @@ export function placeWhere(place: PlaceName): string {
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
 
-/** The most days the blackouts of a season, venue or field can cover. */
+/** The most days the blackouts of a division, venue or field can cover. */
 export { MAX_BLACKOUT_DAYS }
 
 /** The blackout days: distinct calendar dates, earliest first. */

@@ -35,9 +35,9 @@ import { storeSponsorMedia } from '../sponsors/media'
 import {
   addSponsorRow,
   deleteSponsorRow,
+  divisionTeamIds,
   editSponsorRow,
   scheduleTeamIds,
-  seasonTeamIds,
   sponsoredRowsFor,
   sponsorRowLeague
 } from '../sponsors/rows'
@@ -110,7 +110,7 @@ function queryParam(raw: unknown): string | undefined {
 /**
  * The teams of the Schedule `GET /sponsor-rows` asks for, each read with
  * that Schedule's own rights: a team's as `GET /teams/:teamId/games` (or its
- * public page's), a season's as `GET /events?season=` (or its public
+ * public page's), a division's as `GET /events?division=` (or its public
  * page's), and the person's own as `GET /events`. `null` is every team.
  */
 async function scheduleTeams(
@@ -118,11 +118,11 @@ async function scheduleTeams(
   req: Request
 ): Promise<string[] | null> {
   const team = queryParam(req.query.team)
-  const season = queryParam(req.query.season)
+  const division = queryParam(req.query.division)
   const scope = queryParam(req.query.scope)
-  const asked = [team, season, scope].filter(each => each != null).length
+  const asked = [team, division, scope].filter(each => each != null).length
   if (asked !== 1 || (scope != null && scope !== 'me'))
-    throw badRequest('Ask for one of team, season or scope=me')
+    throw badRequest('Ask for one of team, division or scope=me')
   const isPublic = req.query.public != null
   const actor = req.actor
   if (team != null) {
@@ -145,19 +145,19 @@ async function scheduleTeams(
       throw notFound()
     return [team]
   }
-  if (season != null) {
+  if (division != null) {
     const found = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('id')
-      .where('id', '=', season)
+      .where('id', '=', division)
       .executeTakeFirst()
     if (found == null) throw notFound()
     if (!isPublic) {
       if (actor == null) throw unauthorized()
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-      if (!scopes.isAdmin && !scopes.seasonIds.has(season)) throw notFound()
+      if (!scopes.isAdmin && !scopes.divisionIds.has(division)) throw notFound()
     }
-    return await seasonTeamIds(db, season)
+    return await divisionTeamIds(db, division)
   }
   if (actor == null) throw unauthorized()
   return await scheduleTeamIds(
@@ -194,8 +194,8 @@ async function scheduleTeams(
  *   players draw.
  *
  * And for anybody who may read a Schedule, `GET /sponsor-rows` with one of
- * `team=<id>`, `season=<id>` or `scope=me` → `SponsoredRow[]`, the live rows
- * of every league that manages one of its teams, by start. A team or season
+ * `team=<id>`, `division=<id>` or `scope=me` → `SponsoredRow[]`, the live rows
+ * of every league that manages one of its teams, by start. A team or division
  * read as the Schedule's own read is, with `public=1` as its public page's.
  */
 export function sponsorRoutes(

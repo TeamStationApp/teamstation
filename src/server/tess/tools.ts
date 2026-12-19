@@ -56,7 +56,7 @@ export const TOOLS: ToolDefinition[] = [
         query: {
           type: 'object',
           description:
-            'Query parameters, such as {"season": "sea_1"}. An array repeats the parameter.',
+            'Query parameters, such as {"division": "sea_1"}. An array repeats the parameter.',
           additionalProperties: true
         }
       },

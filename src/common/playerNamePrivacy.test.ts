@@ -62,11 +62,11 @@ describe('player name privacy values', function () {
 
 describe('resolving player name privacy', function () {
   it('is the built-in format with nothing set anywhere', function () {
-    for (const kind of ['league', 'season', 'team'] as const)
+    for (const kind of ['league', 'division', 'team'] as const)
       expect(
         resolvePlayerNamePrivacy({
           self: source(kind, 'x', null),
-          managingSeasons: [],
+          managingDivisions: [],
           managingLeagues: []
         })
       ).deep.equals({
@@ -76,11 +76,11 @@ describe('resolving player name privacy', function () {
       })
   })
 
-  it('lets an explicit built-in format replace a season', function () {
+  it('lets an explicit built-in format replace a division', function () {
     expect(
       resolvePlayerNamePrivacy({
         self: team('firstLastInitial'),
-        managingSeasons: [source('season', 'spring', 'full')],
+        managingDivisions: [source('division', 'spring', 'full')],
         managingLeagues: []
       })
     ).deep.equals({
@@ -90,25 +90,25 @@ describe('resolving player name privacy', function () {
     })
   })
 
-  it('takes the more restrictive of two managing seasons', function () {
+  it('takes the more restrictive of two managing divisions', function () {
     const resolved = resolvePlayerNamePrivacy({
       self: team(null),
-      managingSeasons: [
-        source('season', 'one', 'full', 'Season 1'),
-        source('season', 'two', 'firstLastInitial', 'Season 2')
+      managingDivisions: [
+        source('division', 'one', 'full', 'Division 1'),
+        source('division', 'two', 'firstLastInitial', 'Division 2')
       ],
       managingLeagues: []
     })
     expect(resolved.format).equals('firstLastInitial')
     expect(resolved.inheritedFrom.map(from => from.name)).deep.equals([
-      'Season 2'
+      'Division 2'
     ])
   })
 
-  it('takes a league through a season left on Default', function () {
+  it('takes a league through a division left on Default', function () {
     const resolved = resolvePlayerNamePrivacy({
       self: team(null),
-      managingSeasons: [source('season', 'spring', null)],
+      managingDivisions: [source('division', 'spring', null)],
       managingLeagues: [source('league', 'lakeshore', 'full', 'Lakeshore')]
     })
     expect(resolved.format).equals('full')
@@ -117,10 +117,10 @@ describe('resolving player name privacy', function () {
     ])
   })
 
-  it('lets a season replace a stricter league', function () {
+  it('lets a division replace a stricter league', function () {
     const resolved = resolvePlayerNamePrivacy({
       self: team(null),
-      managingSeasons: [source('season', 'spring', 'full', 'Spring')],
+      managingDivisions: [source('division', 'spring', 'full', 'Spring')],
       managingLeagues: [source('league', 'lakeshore', 'initials')]
     })
     expect(resolved.format).equals('full')
@@ -129,14 +129,14 @@ describe('resolving player name privacy', function () {
     ])
   })
 
-  it('names both of two tied seasons, by name then id', function () {
+  it('names both of two tied divisions, by name then id', function () {
     const resolved = resolvePlayerNamePrivacy({
       self: team(null),
-      managingSeasons: [
-        source('season', 'b', 'initials', 'Fall'),
-        source('season', 'c', 'initials', 'Spring'),
-        source('season', 'a', 'initials', 'Fall'),
-        source('season', 'd', null, 'Winter')
+      managingDivisions: [
+        source('division', 'b', 'initials', 'Fall'),
+        source('division', 'c', 'initials', 'Spring'),
+        source('division', 'a', 'initials', 'Fall'),
+        source('division', 'd', null, 'Winter')
       ],
       managingLeagues: []
     })
@@ -150,7 +150,7 @@ describe('resolving player name privacy', function () {
   it('takes the more restrictive of two leagues', function () {
     const resolved = resolvePlayerNamePrivacy({
       self: team(null),
-      managingSeasons: [source('season', 'spring', null)],
+      managingDivisions: [source('division', 'spring', null)],
       managingLeagues: [
         source('league', 'one', 'full'),
         source('league', 'two', 'initialLast'),
@@ -161,11 +161,11 @@ describe('resolving player name privacy', function () {
     expect(resolved.inheritedFrom.map(from => from.id)).deep.equals(['two'])
   })
 
-  it('resolves a season from its league', function () {
+  it('resolves a division from its league', function () {
     expect(
       resolvePlayerNamePrivacy({
-        self: source('season', 'spring', null),
-        managingSeasons: [],
+        self: source('division', 'spring', null),
+        managingDivisions: [],
         managingLeagues: [source('league', 'lakeshore', 'initials')]
       }).format
     ).equals('initials')

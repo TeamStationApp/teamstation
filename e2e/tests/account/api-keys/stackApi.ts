@@ -61,7 +61,7 @@ export interface Keys {
 }
 
 /**
- * Seeds `scoring-game` (a league's season, its two teams and two scheduled
+ * Seeds `scoring-game` (a league's division, its two teams and two scheduled
  * games, the first starting as it is seeded) and signs its `scorer`, a site
  * administrator, in on the API, so that person's keys can run its games.
  */

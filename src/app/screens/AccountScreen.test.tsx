@@ -496,11 +496,11 @@ describe('Account settings screen', () => {
     f.controls.affiliations = {
       groups: [
         {
-          kind: 'season',
+          kind: 'division',
           id: 'sea_regular',
           group: {
             id: 'sea_regular',
-            kind: 'season',
+            kind: 'division',
             name: 'Demo Regular',
             imageUrl: null,
             locality: null
@@ -526,7 +526,7 @@ describe('Account settings screen', () => {
     )
     expect(page).includes('Demo RegularCoachScorekeeper')
     await press('Open Demo Regular')
-    expect(opened).deep.equals([{ kind: 'season', id: 'sea_regular' }])
+    expect(opened).deep.equals([{ kind: 'division', id: 'sea_regular' }])
   })
   it('opens and closes blocked people without opening chat devices', async () => {
     const f = fixture()

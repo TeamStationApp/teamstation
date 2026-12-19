@@ -121,7 +121,7 @@ describe('the word between the two scores', function () {
 })
 
 describe('a date on a record', function () {
-  it('carries the year, because accounts outlive a season', function () {
+  it('carries the year, because accounts outlive a division', function () {
     // Midday UTC, so the day cannot slide either way with the time zone.
     expect(calendarDate('2026-05-20T12:00:00Z')).contains('2026')
     expect(calendarDate('2026-05-20T12:00:00Z')).contains('20')

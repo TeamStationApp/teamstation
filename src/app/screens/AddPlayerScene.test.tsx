@@ -48,7 +48,7 @@ const burnes = candidate('Corbin Burnes', {
   userId: 'usr_burnes',
   bats: 'right',
   throws: 'right',
-  tier: 'season',
+  tier: 'division',
   teams: [{ teamId: 'tem_bears', name: 'Valley Bears' }],
   affiliations: 'Valley Bears'
 })

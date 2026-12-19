@@ -20,9 +20,9 @@
 // size, and n machines together run every group once. The serial files run in
 // the first shard. Unset, it runs every group.
 //
-// The integration files in SERIAL time real FFmpeg writers against the wall
-// clock, so they run after the rest, alone, on a machine nothing else is
-// loading.
+// The integration files in SERIAL time real FFmpeg writers, or hold reads to
+// a budget, against the wall clock, so they run after the rest, alone, on a
+// machine nothing else is loading.
 import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'

@@ -1,14 +1,13 @@
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../src/common/divisionScheduling'
 import type { PracticePreview } from '../../../src/common/practicePreviews'
 import type {
   ClearCounts,
   ClearSelection
 } from '../../../src/common/scheduleClearing'
-import type { ScheduleSettings } from '../../../src/common/seasonScheduling'
 import { practiceCalendar } from '../../../src/server/dev/fixtures/practiceCalendar'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import { calendarTo, DESKTOP, tapUncovered } from './schedulerSteps'
 import {
   api,
   labelCss,
@@ -19,7 +18,8 @@ import {
   type StageWeb,
   tapLabel,
   tapText
-} from './seasonStages'
+} from './divisionStages'
+import { calendarTo, DESKTOP, tapUncovered } from './schedulerSteps'
 
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
@@ -39,7 +39,7 @@ export async function openPracticeWorld(
   if (start == null) throw new Error('The practice fixture has no calendar')
   return { ...world, on: practiceCalendar(start) }
 }
-export async function selectSeasons(
+export async function selectDivisions(
   world: StageWeb,
   ids: string[]
 ): Promise<void> {
@@ -47,14 +47,14 @@ export async function selectSeasons(
     world.web,
     'PUT',
     '/leagues/' + world.ids.league + '/schedule-setup',
-    { seasonIds: ids, fieldIds: [world.ids.field] }
+    { divisionIds: ids, fieldIds: [world.ids.field] }
   )
 }
 export async function buildAndPublishGames(
   world: Awaited<ReturnType<typeof openPracticeWorld>>
 ): Promise<string> {
   const { web, ids, visit, on } = world
-  const settingsPath = '/seasons/' + ids.season + '/schedule-settings'
+  const settingsPath = '/divisions/' + ids.division + '/schedule-settings'
   const read = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
@@ -80,7 +80,7 @@ export async function buildAndPublishGames(
     endsOn: on('2027-04-11'),
     windows
   })
-  await selectSeasons(world, [ids.season])
+  await selectDivisions(world, [ids.division])
   await visit(stagePaths(ids).scheduler)
   await tapText(web, 'Build schedule')
   await tapText(web, 'Work around them')
@@ -145,8 +145,8 @@ export async function clearPracticeCalendar(
   await visit(stagePaths(ids).scheduler)
   await tapText(web, 'Clear games and practices…')
   for (const [label, selected] of [
-    [names.regular, choice.seasonIds.includes(ids.season)],
-    [names.playoffs, choice.seasonIds.includes(ids.playoffs)],
+    [names.regular, choice.divisionIds.includes(ids.division)],
+    [names.playoffs, choice.divisionIds.includes(ids.playoffs)],
     ['Games', choice.games],
     ['Practices', choice.practices]
   ] as Array<[string, boolean]>) {

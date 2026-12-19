@@ -25,10 +25,10 @@ describe('minimal group creation HTTP service', function () {
     await f?.h.close()
   })
   it('preserves parent-only context, explicit fixture administration and independent locality', async () => {
-    const { h, teamA, seasonA, leagueA } = f
+    const { h, teamA, divisionA, leagueA } = f
     expect(
       await h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', teamA)
         .execute()
@@ -42,10 +42,10 @@ describe('minimal group creation HTTP service', function () {
     ).deep.equals({ league_id: leagueA, locality: demoLocality })
     expect(
       await h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', teamA)
-        .where('season_id', '=', seasonA)
+        .where('division_id', '=', divisionA)
         .execute()
     ).length(1)
     expect(
@@ -122,7 +122,7 @@ describe('minimal group creation HTTP service', function () {
         await f.h.request('POST', '/teams', {
           ...body,
           idempotencyKey: 'forbidden-parent',
-          parent: { kind: 'season', id: f.seasonB }
+          parent: { kind: 'division', id: f.divisionB }
         })
       ).status
     ).equals(403)
@@ -179,27 +179,163 @@ describe('minimal group creation HTTP service', function () {
       })
     ).not.have.property('locality')
   })
+  it("creates a division in a season of its league, on the season's dates", async () => {
+    const { h, leagueA, divisionB } = f
+    await h.db
+      .insertInto('seasons')
+      .values({
+        id: 'szn_creation_fall',
+        league_id: leagueA,
+        name: 'Fall 2028',
+        starts_on: '2028-09-01',
+        ends_on: '2028-11-30',
+        timezone: 'America/Los_Angeles'
+      })
+      .execute()
+    const create = async (
+      body: Record<string, unknown>,
+      key: string
+    ): Promise<Response> =>
+      await h.request(
+        'POST',
+        '/divisions',
+        {
+          name: 'Demo Fall Majors',
+          locality: demoLocality,
+          parent: { kind: 'league', id: leagueA },
+          seasonId: 'szn_creation_fall',
+          idempotencyKey: `season-division-${key}`,
+          ...body
+        },
+        101
+      )
+    // The form sends its timezone either way; the season's applies.
+    const created = await create({ timezone: 'UTC' }, 'created')
+    expect(created.status).equals(201)
+    const { id } = (await created.json()) as { id: string }
+    expect(
+      await h.db
+        .selectFrom('divisions')
+        .select([
+          'league_id',
+          'season_id',
+          'dates_overridden',
+          'timezone',
+          'year'
+        ])
+        .select(eb => [
+          eb
+            .fn<string>('to_char', ['starts_on', eb.val('YYYY-MM-DD')])
+            .as('startsOn'),
+          eb
+            .fn<string>('to_char', ['ends_on', eb.val('YYYY-MM-DD')])
+            .as('endsOn')
+        ])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      league_id: leagueA,
+      season_id: 'szn_creation_fall',
+      dates_overridden: false,
+      timezone: 'America/Los_Angeles',
+      year: 2028,
+      startsOn: '2028-09-01',
+      endsOn: '2028-11-30'
+    })
+    let refusals = 0
+    const otherSeason = (
+      await h.db
+        .selectFrom('divisions')
+        .select('season_id')
+        .where('id', '=', divisionB)
+        .executeTakeFirstOrThrow()
+    ).season_id!
+    for (const [body, message] of [
+      [{ parent: undefined }, 'Choose a season of this league'],
+      [{ seasonId: otherSeason }, 'Choose a season of this league'],
+      [{ seasonId: 'szn_missing' }, 'Choose a season of this league'],
+      [{ seasonId: 'sea_x' }, 'Choose a season of this league'],
+      [
+        { startsOn: '2028-09-01', endsOn: '2028-11-30' },
+        "A division in a season takes the season's dates"
+      ]
+    ] as Array<[Record<string, unknown>, string]>) {
+      const refused = await create(body, `refused-${++refusals}`)
+      expect(refused.status, JSON.stringify(body)).equals(400)
+      expect(await refused.json()).property('message', message)
+    }
+    expect(
+      await h.db
+        .selectFrom('divisions')
+        .select('id')
+        .where('name', '=', 'Demo Fall Majors')
+        .execute()
+    ).length(1)
+    // With a league and no season, the division is its own season; with no
+    // league, it has none.
+    const own = await h.request(
+      'POST',
+      '/divisions',
+      {
+        name: 'Demo Own Season',
+        locality: demoLocality,
+        startsOn: '2027-06-01',
+        endsOn: '2027-08-31',
+        timezone: 'UTC',
+        parent: { kind: 'league', id: leagueA },
+        idempotencyKey: 'season-division-own'
+      },
+      101
+    )
+    expect(own.status).equals(201)
+    const ownId = ((await own.json()) as { id: string }).id
+    const ownSeason = await h.db
+      .selectFrom('divisions')
+      .innerJoin('seasons', 'seasons.id', 'divisions.season_id')
+      .select(['seasons.name', 'seasons.league_id'])
+      .select(eb =>
+        eb
+          .fn<string>('to_char', ['seasons.starts_on', eb.val('YYYY-MM-DD')])
+          .as('startsOn')
+      )
+      .where('divisions.id', '=', ownId)
+      .executeTakeFirstOrThrow()
+    expect(ownSeason).deep.equals({
+      name: 'Demo Own Season',
+      league_id: leagueA,
+      startsOn: '2027-06-01'
+    })
+    expect(
+      (
+        await h.db
+          .selectFrom('divisions')
+          .select('season_id')
+          .where('id', '=', f.standaloneDivision)
+          .executeTakeFirstOrThrow()
+      ).season_id
+    ).equals(null)
+  })
   it('validates kind, names, dates, timezone, picture and permitted parent kinds', () => {
     expect(() => asGroupKind('player')).throws(TypeError)
     expect(() => asGroupRef({ kind: 'team', id: '' })).throws(TypeError)
     expect(() => asCreateGroup(null)).throws(TypeError)
-    const season = {
-      kind: 'season',
+    const division = {
+      kind: 'division',
       name: 'Demo One Day',
       startsOn: '2027-05-01',
       endsOn: '2027-05-01',
       timezone: 'UTC',
-      idempotencyKey: 'one-day-season'
+      idempotencyKey: 'one-day-division'
     }
-    expect(asCreateGroup(season).startsOn).equals('2027-05-01')
+    expect(asCreateGroup(division).startsOn).equals('2027-05-01')
     for (const raw of [
-      { ...season, startsOn: 'bad' },
-      { ...season, startsOn: '2027-02-30' },
-      { ...season, endsOn: '2027-04-30' },
-      { ...season, timezone: 'Bad/Time' },
-      { ...season, parent: { kind: 'season', id: 's' } },
-      { ...season, picture: { catalogId: 'baseball', image: {} } },
-      { ...season, idempotencyKey: 'x' }
+      { ...division, startsOn: 'bad' },
+      { ...division, startsOn: '2027-02-30' },
+      { ...division, endsOn: '2027-04-30' },
+      { ...division, timezone: 'Bad/Time' },
+      { ...division, parent: { kind: 'division', id: 's' } },
+      { ...division, picture: { catalogId: 'baseball', image: {} } },
+      { ...division, idempotencyKey: 'x' }
     ])
       expect(() => asCreateGroup(raw)).throws(TypeError)
   })

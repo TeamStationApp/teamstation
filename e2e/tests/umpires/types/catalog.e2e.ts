@@ -30,8 +30,8 @@ import {
 
 /**
  * A league's umpire types, its own to name: added from the settings (each
- * one required once in the current seasons), removed after a warning,
- * counted as optional in a season, labelled on one line however long the
+ * one required once in the current divisions), removed after a warning,
+ * counted as optional in a division, labelled on one line however long the
  * name, and certified.
  */
 
@@ -129,7 +129,12 @@ export default defineHarness({
     'optional-count': async ctx => {
       const { world, web, base } = await open(ctx, { observeNetwork: true })
       const first = await addType(web, world.ids.league, '1st')
-      await openPath(ctx, web, `${base}/umpire-requirements`, 'Select seasons')
+      await openPath(
+        ctx,
+        web,
+        `${base}/umpire-requirements`,
+        'Select divisions'
+      )
       await tap(web, 'Select Demo Regular', 'checkbox')
       await tap(web, 'Next')
       await contains(web, 'Required 1st')
@@ -144,13 +149,13 @@ export default defineHarness({
           r.request().method() === 'PUT' &&
           r.url().endsWith('/umpire-requirements')
       )
-      await tap(web, 'Apply umpire requirements to the below seasons')
+      await tap(web, 'Apply umpire requirements to the below divisions')
       expect((await applied).status()).equals(200)
-      await contains(web, 'Select seasons')
+      await contains(web, 'Select divisions')
       await ctx.checkpoint(
         'optional-saved',
         {
-          expect: [{ text: '.*Select seasons.*' }],
+          expect: [{ text: '.*Select divisions.*' }],
           readBack: async () => {
             expect(
               (await requirements(web, world.ids.league))

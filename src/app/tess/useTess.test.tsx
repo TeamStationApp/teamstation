@@ -657,7 +657,9 @@ describe('useTess and the chat', function () {
     const api = new FakeTess()
     clock = manualClock()
     await render(<Harness api={api} />)
-    const asked = message('3', 'user', 'Plan the season', { clientId: 'web1' })
+    const asked = message('3', 'user', 'Plan the division', {
+      clientId: 'web1'
+    })
     await act(async () => {
       api.loads[0].resolve({
         available: true,
@@ -1733,24 +1735,24 @@ describe('useTess and the chat', function () {
       const api = new FakeTess()
       await render(<Harness api={api} />)
       await loaded(api)
-      await type('Plan the season')
+      await type('Plan the division')
       await type('A')
       await type('B')
       await type('C')
       // While she answers: stopped, and sent once the stop has ended her.
       await click(onBubble('C', 'Send now'))
       expect(api.stops).deep.equals([api.sends[0].request.clientId])
-      expect(sentTexts(api)).deep.equals(['Plan the season'])
+      expect(sentTexts(api)).deep.equals(['Plan the division'])
       expect(queuedTexts()).deep.equals(['A', 'B'])
       const proposed: TessChange = { ...CHANGE, id: 'c9' }
       await answer(api, 0, [
-        message('3', 'user', 'Plan the season'),
+        message('3', 'user', 'Plan the division'),
         message('4', 'assistant', 'Hold Confirm.', {
           changes: [proposed],
           stopped: true
         })
       ])
-      expect(sentTexts(api)).deep.equals(['Plan the season', 'C'])
+      expect(sentTexts(api)).deep.equals(['Plan the division', 'C'])
       expect(queuedTexts()).deep.equals(['A', 'B'])
       await answer(api, 1, [
         message('5', 'user', 'C'),
@@ -1765,7 +1767,7 @@ describe('useTess and the chat', function () {
       expect(byLabel('Hold to confirm')).not.equals(null)
       // While she is free: at once, declining the change.
       await click(onBubble('B', 'Send now'))
-      expect(sentTexts(api)).deep.equals(['Plan the season', 'C', 'B'])
+      expect(sentTexts(api)).deep.equals(['Plan the division', 'C', 'B'])
       expect(api.stops).length(1)
       expect(queuedTexts()).deep.equals(['A'])
       await act(async () => {
@@ -1783,7 +1785,7 @@ describe('useTess and the chat', function () {
         document.body.querySelector('[aria-label="Hold to confirm"]')
       ).equals(null)
       await answer(api, 2, [message('7', 'user', 'B')])
-      expect(sentTexts(api)).deep.equals(['Plan the season', 'C', 'B', 'A'])
+      expect(sentTexts(api)).deep.equals(['Plan the division', 'C', 'B', 'A'])
     })
 
     it('keeps the queue while the chat is closed, and sends it once it opens again', async function () {
@@ -2057,7 +2059,7 @@ describe('useTess and the chat', function () {
       clock = manualClock()
       await render(<Harness api={api} />)
       await loaded(api, [])
-      await type('Plan the season')
+      await type('Plan the division')
       await type('Then the playoffs')
       // This device's clock is an hour ahead of the server's: by it, the
       // server's expiresAt has passed already.
@@ -2068,13 +2070,13 @@ describe('useTess and the chat', function () {
         expiresInMs: 30 * 60000
       }
       await answer(api, 0, [
-        message('3', 'user', 'Plan the season'),
+        message('3', 'user', 'Plan the division'),
         message('4', 'assistant', 'Hold Confirm.', { changes: [proposed] })
       ])
       // Her reply holds a change: the queue waits for it, its hold offered.
       const holdShown = (): boolean =>
         document.body.querySelector('[aria-label="Hold to confirm"]') != null
-      expect(sentTexts(api)).deep.equals(['Plan the season'])
+      expect(sentTexts(api)).deep.equals(['Plan the division'])
       expect(queuedTexts()).deep.equals(['Then the playoffs'])
       expect(holdShown()).equals(true)
       await clock.advance(30 * 60000 - 1000)
@@ -2086,7 +2088,7 @@ describe('useTess and the chat', function () {
       // Past its time it has expired, as on the server, and the queue goes.
       expect(texts('Tess change status')).deep.equals(['Expired'])
       expect(sentTexts(api)).deep.equals([
-        'Plan the season',
+        'Plan the division',
         'Then the playoffs'
       ])
       expect(queuedTexts()).deep.equals([])

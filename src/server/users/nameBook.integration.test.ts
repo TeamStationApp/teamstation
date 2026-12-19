@@ -166,7 +166,7 @@ describe('name books', function () {
         start_at: new Date('2026-01-01T00:00:00Z'),
         home_team_id: 'tem_home',
         away_team_id: 'tem_away',
-        season_id: 'sea_demo'
+        division_id: 'sea_demo'
       })
       .execute()
     await fixture.db
@@ -338,7 +338,7 @@ describe('name books', function () {
           start_at: new Date('2026-01-01T00:00:00Z'),
           home_team_id: 'tem_home',
           away_team_id: 'tem_away',
-          season_id: 'sea_demo'
+          division_id: 'sea_demo'
         })
         .execute()
     await fixture.db
@@ -409,7 +409,7 @@ describe('name books', function () {
         start_at: new Date('2026-01-01T00:00:00Z'),
         home_team_id: 'tem_home',
         away_team_id: 'tem_away',
-        season_id: 'sea_demo'
+        division_id: 'sea_demo'
       })
       .execute()
     const event = makeId('event')
@@ -520,7 +520,7 @@ describe('name books', function () {
           start_at: new Date('2026-01-01T00:00:00Z'),
           home_team_id: 'tem_home',
           away_team_id: 'tem_away',
-          season_id: 'sea_demo'
+          division_id: 'sea_demo'
         })
         .execute()
       events.set(game, makeId('event'))

@@ -122,7 +122,7 @@ export function fieldServer(stored: {
   // g1 as the schedule lists it.
   const listed = {
     id: 'g1',
-    seasonId: null,
+    divisionId: null,
     homeTeamId: 'home',
     awayTeamId: 'away',
     homeTeamName: 'Hawks',

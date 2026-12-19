@@ -707,18 +707,18 @@ describe('Composer', function () {
     const { props } = composer({ onSend: async () => false })
     const handle = React.createRef<ComposerHandle>()
     await render(<Composer {...props} handle={handle} />)
-    await type('Plan the season')
+    await type('Plan the division')
     await key({ key: 'Enter' })
     await settle()
-    expect(field().value).equals('Plan the season')
+    expect(field().value).equals('Plan the division')
     expect([field().selectionStart, field().selectionEnd]).deep.equals([
-      'Plan the season'.length,
-      'Plan the season'.length
+      'Plan the division'.length,
+      'Plan the division'.length
     ])
     await act(async () => {
       handle.current!.insertDictation('and the playoffs')
     })
-    expect(field().value).equals('Plan the season and the playoffs')
+    expect(field().value).equals('Plan the division and the playoffs')
   })
 
   it('spaces inserted words from a word either side, and not from closing punctuation', function () {

@@ -18,7 +18,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  * Stepping down from one's own roles, on a stack's own web build at the
  * legacy check's 1280 by 900: the profile's Step Down rows and their sheet
  * (cancel and confirm), a scorekeeper's implied songkeeper, a team role
- * against its membership, a season and a league role, a coach's switch,
+ * against its membership, a division and a league role, a coach's switch,
  * and a player's Settings tab. Each scenario seeds the `step-down` world
  * (`src/server/dev/fixtures/stepDown.ts`) and starts from the state the
  * legacy check's single run had reached by then, set up with the person's
@@ -32,7 +32,7 @@ const CONFIRM = '[aria-label="Confirm change"] [aria-label="Step Down"]'
 const TAPPED = '[data-e2e-tap="step-down"]'
 
 type Page = WebSession['page']
-type Level = 'league' | 'season' | 'team'
+type Level = 'league' | 'division' | 'team'
 type Api = (method: string, path: string, body?: unknown) => Promise<Response>
 
 /** One person's page, signed in. */
@@ -68,7 +68,7 @@ interface StepDown {
   /** The roles `role` holds at `level` `key`, as stored, sorted. */
   roles: (role: string, level: Level, key: string) => Promise<string[]>
   teamMember: (role: string) => Promise<boolean>
-  seasonMember: (role: string) => Promise<boolean>
+  divisionMember: (role: string) => Promise<boolean>
   /** The stack's API as `role`, signed in with the world's password. */
   api: (role: string) => Promise<Api>
   /** A browser signed in as `role`. */
@@ -251,10 +251,10 @@ async function withStepDown(
         'SELECT user_id FROM memberships WHERE user_id = $1 AND team_id = $2',
         [userOf(role), ids.teamA]
       )) > 0,
-    seasonMember: async role =>
+    divisionMember: async role =>
       (await rows(
-        'SELECT id FROM season_members WHERE user_id = $1 AND season_id = $2',
-        [userOf(role), ids.seasonA]
+        'SELECT id FROM division_members WHERE user_id = $1 AND division_id = $2',
+        [userOf(role), ids.divisionA]
       )) > 0,
     api: async role => {
       const { signInTestAccount } =
@@ -444,7 +444,7 @@ async function videographerSongkeeper(ctx: HarnessContext): Promise<void> {
           'songkeeper'
         )
         expect(await sd.teamMember('songkeeper')).equals(true)
-        expect(await sd.seasonMember('songkeeper')).equals(true)
+        expect(await sd.divisionMember('songkeeper')).equals(true)
       }
     })
     sd.log(
@@ -453,8 +453,8 @@ async function videographerSongkeeper(ctx: HarnessContext): Promise<void> {
   })
 }
 
-/** Scenario 3: stepping down as a team's Member leaves the team and keeps the season role. */
-async function leaveTeamKeepSeason(ctx: HarnessContext): Promise<void> {
+/** Scenario 3: stepping down as a team's Member leaves the team and keeps the division role. */
+async function leaveTeamKeepDivision(ctx: HarnessContext): Promise<void> {
   await withStepDown(ctx, async sd => {
     const { ids } = sd
     const { songkeeper } = sd.world.accounts
@@ -476,19 +476,19 @@ async function leaveTeamKeepSeason(ctx: HarnessContext): Promise<void> {
       expect: [{ id: 'role-team-member' }],
       readBack: async () => {
         expect(await sd.teamMember('songkeeper')).equals(false)
-        expect(await sd.roles('songkeeper', 'season', 'seasonA')).includes(
+        expect(await sd.roles('songkeeper', 'division', 'divisionA')).includes(
           'videographer'
         )
       }
     })
     sd.log(
-      'PASS scenario 3: team membership is gone and the season role remains'
+      'PASS scenario 3: team membership is gone and the division role remains'
     )
   })
 }
 
-/** Scenario 5 (season): a player's own row opens the season profile, and leaving the season keeps the team. */
-async function seasonProfile(ctx: HarnessContext): Promise<void> {
+/** Scenario 5 (division): a player's own row opens the division profile, and leaving the division keeps the team. */
+async function divisionProfile(ctx: HarnessContext): Promise<void> {
   await withStepDown(ctx, async sd => {
     const { ids } = sd
     const me = sd.world.accounts.playerScorekeeper
@@ -500,24 +500,24 @@ async function seasonProfile(ctx: HarnessContext): Promise<void> {
       `/me/groups/team/${ids.teamA}/roles/scorekeeper`
     )
     const web = await sd.as('playerScorekeeper')
-    await web.visit(`/seasons/${ids.seasonA}?tab=people`)
+    await web.visit(`/divisions/${ids.divisionA}?tab=people`)
     await web.tapNamed('Kirby')
-    await web.atPath(`/seasons/${ids.seasonA}/people/${me.userId}`)
+    await web.atPath(`/divisions/${ids.divisionA}/people/${me.userId}`)
     expect(web.page.url()).not.includes('/players/')
     await web.tapLabel('Step down as Member')
     await web.page.waitForFunction(
       (text: string) => document.body.innerText.includes(text),
       { timeout: 30000 },
-      `Leave ${ids.seasonAName}?`
+      `Leave ${ids.divisionAName}?`
     )
-    await ctx.checkpoint('leave-season-sheet', {
-      expect: [{ text: `Leave ${ids.seasonAName}\\?` }]
+    await ctx.checkpoint('leave-division-sheet', {
+      expect: [{ text: `Leave ${ids.divisionAName}\\?` }]
     })
     await web.confirmStepDown()
-    expect(await sd.seasonMember('playerScorekeeper')).equals(false)
+    expect(await sd.divisionMember('playerScorekeeper')).equals(false)
     expect(await sd.teamMember('playerScorekeeper')).equals(true)
     sd.log(
-      'PASS scenario 5 season: own player row opened the season profile and the team membership remains'
+      'PASS scenario 5 division: own player row opened the division profile and the team membership remains'
     )
   })
 }
@@ -623,7 +623,7 @@ async function playerSettings(ctx: HarnessContext): Promise<void> {
     const { ids } = sd
     const me = sd.world.accounts.playerScorekeeper
     // By then the legacy run's person had stepped down as scorekeeper and
-    // left the season, and was given Scorekeeper again by the administrator.
+    // left the division, and was given Scorekeeper again by the administrator.
     await stepDownByApi(
       sd,
       'playerScorekeeper',
@@ -632,7 +632,7 @@ async function playerSettings(ctx: HarnessContext): Promise<void> {
     await stepDownByApi(
       sd,
       'playerScorekeeper',
-      `/me/groups/season/${ids.seasonA}`
+      `/me/groups/division/${ids.divisionA}`
     )
     await grantOnTeam(sd, 'playerScorekeeper', 'scorekeeper')
     const web = await sd.as('playerScorekeeper')
@@ -704,8 +704,8 @@ export default defineHarness({
   scenarios: {
     'scorekeeper-cancel-and-step-down': scorekeeperCancelAndStepDown,
     'videographer-songkeeper': videographerSongkeeper,
-    'leave-team-keep-season': leaveTeamKeepSeason,
-    'season-profile': seasonProfile,
+    'leave-team-keep-division': leaveTeamKeepDivision,
+    'division-profile': divisionProfile,
     'league-videographer': leagueVideographer,
     'coach-switch': coachSwitch,
     'player-settings': playerSettings

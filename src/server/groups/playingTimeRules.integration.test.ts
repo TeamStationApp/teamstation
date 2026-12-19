@@ -15,25 +15,25 @@ const rules = (changes: Partial<PlayingTimeRules>): PlayingTimeRules => ({
   ...changes
 })
 
-describe('Playing Time Rules on seasons and teams', function () {
+describe('Playing Time Rules on divisions and teams', function () {
   this.timeout(60000)
   let f: GroupFixture
 
   const put = async (
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     body: unknown,
     userId = 101
   ): Promise<Response> =>
     await f.h.request('PUT', `/groups/${kind}/${id}`, body, userId)
   const raw = async (
-    kind: 'season' | 'team',
+    kind: 'division' | 'team',
     id: string,
     userId = 101
   ): Promise<Record<string, unknown>> => {
     const answer = await f.h.request(
       'GET',
-      `/${kind === 'season' ? 'seasons' : 'teams'}/${id}`,
+      `/${kind === 'division' ? 'divisions' : 'teams'}/${id}`,
       undefined,
       userId
     )
@@ -41,12 +41,12 @@ describe('Playing Time Rules on seasons and teams', function () {
     return (await answer.json()) as Record<string, unknown>
   }
   const detail = async (
-    kind: 'season' | 'team',
+    kind: 'division' | 'team',
     id: string,
     userId = 101
   ): Promise<GroupDetail> => asGroupDetail(await raw(kind, id, userId))
   const stored = async (
-    table: 'seasons' | 'teams',
+    table: 'divisions' | 'teams',
     id: string
   ): Promise<unknown> =>
     (
@@ -77,25 +77,25 @@ describe('Playing Time Rules on seasons and teams', function () {
     await f.h.close()
   })
   beforeEach(async function () {
-    for (const table of ['seasons', 'teams'] as const)
+    for (const table of ['divisions', 'teams'] as const)
       await f.h.db
         .updateTable(table)
         .set({ playing_time_rules: null })
         .execute()
     await f.h.db
-      .deleteFrom('season_team_parents')
+      .deleteFrom('division_team_parents')
       .where('team_id', '=', f.teamA)
-      .where('season_id', '!=', f.seasonA)
+      .where('division_id', '!=', f.divisionA)
       .execute()
   })
 
-  it('stores a season’s set and answers it to its administrator', async function () {
-    const season = rules({
+  it('stores a division’s set and answers it to its administrator', async function () {
+    const division = rules({
       defensivePlayingTime: true,
       measuredIn: 'outs',
       outs: { required: 9, consecutive: false }
     })
-    const answer = await put('season', f.seasonA, {
+    const answer = await put('division', f.divisionA, {
       playingTimeRules: {
         defensivePlayingTime: true,
         measuredIn: 'outs',
@@ -104,12 +104,12 @@ describe('Playing Time Rules on seasons and teams', function () {
     })
     expect(answer.status).equals(200)
     // The whole set is stored, every missing rule and block at its default.
-    expect(await stored('seasons', f.seasonA)).deep.equals(season)
-    const read = await detail('season', f.seasonA)
-    expect(read.playingTimeRules).deep.equals(season)
-    expect(read.seasonPlayingTimeRules).equals(null)
-    // A season that has none answers null.
-    expect((await raw('season', f.playoffs)).playingTimeRules).equals(null)
+    expect(await stored('divisions', f.divisionA)).deep.equals(division)
+    const read = await detail('division', f.divisionA)
+    expect(read.playingTimeRules).deep.equals(division)
+    expect(read.divisionPlayingTimeRules).equals(null)
+    // A division that has none answers null.
+    expect((await raw('division', f.playoffs)).playingTimeRules).equals(null)
   })
 
   it('maps a set in the first version’s shape, sent or stored, into this one', async function () {
@@ -137,97 +137,102 @@ describe('Playing Time Rules on seasons and teams', function () {
       rotateLeadoff: true
     }
     expect(
-      (await put('season', f.seasonA, { playingTimeRules: first })).status
+      (await put('division', f.divisionA, { playingTimeRules: first })).status
     ).equals(200)
-    expect(await stored('seasons', f.seasonA)).deep.equals(mapped)
+    expect(await stored('divisions', f.divisionA)).deep.equals(mapped)
     // One stored before this version reads the same.
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ playing_time_rules: first })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
-    expect((await detail('season', f.seasonA)).playingTimeRules).deep.equals(
-      mapped
-    )
+    expect(
+      (await detail('division', f.divisionA)).playingTimeRules
+    ).deep.equals(mapped)
   })
 
-  it('gives a team its managing season’s set, and none of its own', async function () {
-    const season = rules({ continuousBatting: true })
+  it('gives a team its managing division’s set, and none of its own', async function () {
+    const division = rules({ continuousBatting: true })
     expect(
-      (await put('season', f.seasonA, { playingTimeRules: season })).status
+      (await put('division', f.divisionA, { playingTimeRules: division }))
+        .status
     ).equals(200)
     const read = await detail('team', f.teamA)
     expect(read.playingTimeRules).equals(null)
-    expect(read.seasonPlayingTimeRules).deep.equals({
-      season: { id: f.seasonA, name: 'Demo Regular' },
-      rules: season
+    expect(read.divisionPlayingTimeRules).deep.equals({
+      division: { id: f.divisionA, name: 'Demo Regular' },
+      rules: division
     })
-    // A team whose seasons have no rules has nothing to follow.
+    // A team whose divisions have no rules has nothing to follow.
     const other = await raw('team', f.teamB, 102)
     expect(other.playingTimeRules).equals(null)
-    expect(other.seasonPlayingTimeRules).equals(null)
+    expect(other.divisionPlayingTimeRules).equals(null)
   })
 
-  it('follows the latest-starting managing season that has rules', async function () {
+  it('follows the latest-starting managing division that has rules', async function () {
     await f.h.db
-      .insertInto('season_team_parents')
-      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .insertInto('division_team_parents')
+      .values({ division_id: f.playoffs, team_id: f.teamA })
       .execute()
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ starts_on: '2027-06-01', ends_on: '2027-06-30' })
       .where('id', '=', f.playoffs)
       .execute()
-    // A season the team only competes in is not one it follows.
+    // A division the team only competes in is not one it follows.
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonB, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionB, team_id: f.teamA })
       .onConflict(oc => oc.doNothing())
       .execute()
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({
         playing_time_rules: rules({ departuresSkipWithoutOut: true }),
         starts_on: '2028-01-01',
         ends_on: '2028-02-01'
       })
-      .where('id', '=', f.seasonB)
+      .where('id', '=', f.divisionB)
       .execute()
     const regular = rules({ defensivePlayingTime: true })
     const playoffs = rules({ enforceSittingLimits: true })
-    await put('season', f.seasonA, { playingTimeRules: regular })
-    await put('season', f.playoffs, { playingTimeRules: playoffs })
-    expect((await detail('team', f.teamA)).seasonPlayingTimeRules).deep.equals({
-      season: { id: f.playoffs, name: 'Demo Playoffs' },
+    await put('division', f.divisionA, { playingTimeRules: regular })
+    await put('division', f.playoffs, { playingTimeRules: playoffs })
+    expect(
+      (await detail('team', f.teamA)).divisionPlayingTimeRules
+    ).deep.equals({
+      division: { id: f.playoffs, name: 'Demo Playoffs' },
       rules: playoffs
     })
-    // The later season without rules gives way to the earlier one with them.
-    await put('season', f.playoffs, { playingTimeRules: null })
-    expect((await detail('team', f.teamA)).seasonPlayingTimeRules).deep.equals({
-      season: { id: f.seasonA, name: 'Demo Regular' },
+    // The later division without rules gives way to the earlier one with them.
+    await put('division', f.playoffs, { playingTimeRules: null })
+    expect(
+      (await detail('team', f.teamA)).divisionPlayingTimeRules
+    ).deep.equals({
+      division: { id: f.divisionA, name: 'Demo Regular' },
       rules: regular
     })
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ starts_on: '2027-03-01', ends_on: '2027-05-31' })
-      .where('id', 'in', [f.playoffs, f.seasonB])
+      .where('id', 'in', [f.playoffs, f.divisionB])
       .execute()
     await f.h.db
-      .deleteFrom('season_teams')
-      .where('season_id', '=', f.seasonB)
+      .deleteFrom('division_teams')
+      .where('division_id', '=', f.divisionB)
       .where('team_id', '=', f.teamA)
       .execute()
   })
 
-  it('keeps a team’s override whole when its season changes later', async function () {
-    const season = rules({ defensivePlayingTime: true })
-    await put('season', f.seasonA, { playingTimeRules: season })
-    const override = { ...season, noConsecutiveSits: false }
+  it('keeps a team’s override whole when its division changes later', async function () {
+    const division = rules({ defensivePlayingTime: true })
+    await put('division', f.divisionA, { playingTimeRules: division })
+    const override = { ...division, noConsecutiveSits: false }
     expect(
       (await put('team', f.teamA, { playingTimeRules: override })).status
     ).equals(200)
     expect(await stored('teams', f.teamA)).deep.equals(override)
-    await put('season', f.seasonA, {
+    await put('division', f.divisionA, {
       playingTimeRules: rules({
         defensivePlayingTime: false,
         departuresSkipWithoutOut: true
@@ -235,7 +240,7 @@ describe('Playing Time Rules on seasons and teams', function () {
     })
     const read = await detail('team', f.teamA)
     expect(read.playingTimeRules).deep.equals(override)
-    expect(read.seasonPlayingTimeRules?.rules).deep.equals(
+    expect(read.divisionPlayingTimeRules?.rules).deep.equals(
       rules({ departuresSkipWithoutOut: true })
     )
     // Another field's save leaves the rules alone.
@@ -246,7 +251,7 @@ describe('Playing Time Rules on seasons and teams', function () {
   })
 
   it('refuses anybody but an administrator, and tells them nothing', async function () {
-    await put('season', f.seasonA, {
+    await put('division', f.divisionA, {
       playingTimeRules: rules({ defensivePlayingTime: true })
     })
     await put('team', f.teamA, {
@@ -260,18 +265,19 @@ describe('Playing Time Rules on seasons and teams', function () {
     )
     expect(refused.status).equals(403)
     expect(
-      (await put('season', f.seasonA, { playingTimeRules: null }, 103)).status
+      (await put('division', f.divisionA, { playingTimeRules: null }, 103))
+        .status
     ).equals(403)
     expect(await stored('teams', f.teamA)).deep.equals(
       rules({ continuousBatting: true })
     )
     for (const read of [
       await raw('team', f.teamA, 103),
-      await raw('season', f.seasonA, 103),
+      await raw('division', f.divisionA, 103),
       await raw('team', f.teamA, 102)
     ]) {
       expect(read).not.has.property('playingTimeRules')
-      expect(read).not.has.property('seasonPlayingTimeRules')
+      expect(read).not.has.property('divisionPlayingTimeRules')
     }
     const guest = await f.h.request('GET', `/teams/${f.teamA}`, undefined, null)
     expect(await guest.json()).not.has.property('playingTimeRules')
@@ -283,7 +289,7 @@ describe('Playing Time Rules on seasons and teams', function () {
     })
     expect(answer.status).equals(400)
     expect(((await answer.json()) as { message: string }).message).equals(
-      'Playing time rules belong to a season or team'
+      'Playing time rules belong to a division or team'
     )
     // Even to clear them.
     expect(
@@ -316,9 +322,9 @@ describe('Playing Time Rules on seasons and teams', function () {
     expect(team.name).equals('Demo Hawks')
   })
 
-  it('clears with null: a season has none, a team follows its season again', async function () {
-    const season = rules({ defensivePlayingTime: true })
-    await put('season', f.seasonA, { playingTimeRules: season })
+  it('clears with null: a division has none, a team follows its division again', async function () {
+    const division = rules({ defensivePlayingTime: true })
+    await put('division', f.divisionA, { playingTimeRules: division })
     await put('team', f.teamA, {
       playingTimeRules: rules({ departuresSkipWithoutOut: true })
     })
@@ -328,11 +334,15 @@ describe('Playing Time Rules on seasons and teams', function () {
     expect(await stored('teams', f.teamA)).equals(null)
     const team = await detail('team', f.teamA)
     expect(team.playingTimeRules).equals(null)
-    expect(team.seasonPlayingTimeRules?.rules).deep.equals(season)
+    expect(team.divisionPlayingTimeRules?.rules).deep.equals(division)
     expect(
-      (await put('season', f.seasonA, { playingTimeRules: null })).status
+      (await put('division', f.divisionA, { playingTimeRules: null })).status
     ).equals(200)
-    expect((await detail('season', f.seasonA)).playingTimeRules).equals(null)
-    expect((await detail('team', f.teamA)).seasonPlayingTimeRules).equals(null)
+    expect((await detail('division', f.divisionA)).playingTimeRules).equals(
+      null
+    )
+    expect((await detail('team', f.teamA)).divisionPlayingTimeRules).equals(
+      null
+    )
   })
 })

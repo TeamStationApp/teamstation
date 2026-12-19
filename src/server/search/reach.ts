@@ -4,71 +4,71 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 
 /**
- * The leagues, seasons and teams a reader's search can find people in: their
+ * The leagues, divisions and teams a reader's search can find people in: their
  * own groups, never the ones they only follow.
  *
  * - **Teams:** every team they hold a membership on (any role, spectators
  *   included) or a team role on, and the teams of the players they are a
  *   guardian of.
- * - **Seasons:** every season they are a member of or hold a season role on,
- *   and the managing season of each of those teams.
+ * - **Divisions:** every division they are a member of or hold a division role on,
+ *   and the managing division of each of those teams.
  * - **Leagues:** every league they are a member of or hold a league role on,
- *   and the league of each of those teams and seasons.
+ *   and the league of each of those teams and divisions.
  *
  * A signed-out reader's reach is empty.
  */
 export interface SearchReach {
   teamIds: Set<string>
-  seasonIds: Set<string>
+  divisionIds: Set<string>
   leagueIds: Set<string>
 }
 
 export function emptyReach(): SearchReach {
-  return { teamIds: new Set(), seasonIds: new Set(), leagueIds: new Set() }
+  return { teamIds: new Set(), divisionIds: new Set(), leagueIds: new Set() }
 }
 
 /** Whether a group is one of the reader's own. */
 export function inReach(
   reach: SearchReach,
-  kind: 'league' | 'season' | 'team',
+  kind: 'league' | 'division' | 'team',
   id: string
 ): boolean {
   const ids =
     kind === 'league'
       ? reach.leagueIds
-      : kind === 'season'
-        ? reach.seasonIds
+      : kind === 'division'
+        ? reach.divisionIds
         : reach.teamIds
   return ids.has(id)
 }
 
 /**
  * The reader's reach. With `forTeam`, as Add Existing Player asks, it also
- * holds that team, its managing season, every season it plays in (an active
- * `season_teams` row, such as a tournament another league runs), the game's
- * season (`forSeason`), and their leagues: `candidateTarget` has checked by
+ * holds that team, its managing division, every division it plays in (an active
+ * `division_teams` row, such as a tournament another league runs), the game's
+ * division (`forDivision`), and their leagues: `candidateTarget` has checked by
  * then that the reader may add players there.
  */
 export async function searchReach(
   db: Kysely<Database>,
   actor: Actor | null,
   forTeam?: string,
-  forSeason?: string | null
+  forDivision?: string | null
 ): Promise<SearchReach> {
   const reach = emptyReach()
   if (actor == null) return reach
   const userId = actor.userId
   const extra =
     forTeam == null ? sql`` : sql`union select ${forTeam}::text as id`
-  const targetSeasons =
+  const targetDivisions =
     forTeam == null
       ? sql``
       : sql`union
-      select season_id from season_teams
+      select division_id from division_teams
         where active and team_id = ${forTeam}
-      ${forSeason == null ? sql`` : sql`union select ${forSeason}::text`}`
+      ${forDivision == null ? sql`` : sql`union select ${forDivision}::text`}`
   const { rows } = await sql<{
-    kind: 'team' | 'season' | 'league'
+    kind: 'team' | 'division' | 'league'
     id: string
   }>`
     with
@@ -90,15 +90,15 @@ export async function searchReach(
       select t.id, t.league_id from teams t
         where t.id in (select id from own_teams) and t.merged_into is null
     ),
-    own_seasons as (
-      select season_id as id from season_members where user_id = ${userId}
+    own_divisions as (
+      select division_id as id from division_members where user_id = ${userId}
       union
       select scope_id from scope_roles
-        where user_id = ${userId} and scope_type = 'season'
+        where user_id = ${userId} and scope_type = 'division'
       union
-      select season_id from season_team_parents
+      select division_id from division_team_parents
         where team_id in (select id from live_teams)
-      ${targetSeasons}
+      ${targetDivisions}
     ),
     own_leagues as (
       select league_id as id from league_members where user_id = ${userId}
@@ -108,20 +108,20 @@ export async function searchReach(
       union
       select league_id from live_teams where league_id is not null
       union
-      select league_id from seasons
-        where id in (select id from own_seasons) and league_id is not null
+      select league_id from divisions
+        where id in (select id from own_divisions) and league_id is not null
     )
     select 'team' as kind, id from live_teams
     union all
-    select 'season', id from own_seasons
+    select 'division', id from own_divisions
     union all
     select 'league', id from own_leagues
   `.execute(db)
   for (const row of rows)
     (row.kind === 'team'
       ? reach.teamIds
-      : row.kind === 'season'
-        ? reach.seasonIds
+      : row.kind === 'division'
+        ? reach.divisionIds
         : reach.leagueIds
     ).add(row.id)
   return reach

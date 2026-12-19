@@ -388,7 +388,7 @@ export async function createEpoch(
         })
       if (
         !(await isEligible(trx, caller.userId, now)) ||
-        (conversation.kind === 'seasonAnnouncements' &&
+        (conversation.kind === 'divisionAnnouncements' &&
           !(await moderatorsOf(trx, conversation, [caller.userId])).has(
             caller.userId
           ))

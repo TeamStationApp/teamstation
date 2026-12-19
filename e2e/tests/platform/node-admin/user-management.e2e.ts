@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import {
   type ActivityPageBody,
   apiGet,
@@ -45,6 +49,37 @@ const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 390, height: 844 }
 const NODE_ADMIN = 'José Alvarez'
 const ACCOUNT_ROW = `Account, ${NODE_ADMIN}`
+/**
+ * The account row's names: a node administrator is asked about every pending
+ * request on the node, so another world's request on the same stack names the
+ * row with notifications waiting (header_account_waiting). Either is the row.
+ */
+const ACCOUNT_ROWS = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
+
+/**
+ * The dot on the account picture when notifications are waiting, which for
+ * the node administrator another world's request on the stack draws (see
+ * `ACCOUNT_ROWS`): masked wherever it is drawn, and nothing where it is not.
+ */
+const PENDING_DOT = {
+  css: '[data-testid="notification-pending-dot"]',
+  every: true
+}
+
+/** The account row's name as the page has it, whichever of `ACCOUNT_ROWS`. */
+async function accountRowName(web: WebSession): Promise<string> {
+  const named = await web.page.evaluate(
+    (names: string[]) =>
+      names.filter(name =>
+        [...document.querySelectorAll('[role="button"], button')].some(
+          node => node.getAttribute('aria-label') === name
+        )
+      ),
+    ACCOUNT_ROWS
+  )
+  expect(named, 'the account row is on the page').length.greaterThan(0)
+  return named[named.length - 1]
+}
 const TABS = ['Recent Logins', 'Recent Sessions', 'User List']
 const REFUSED = 'Only node administrators can open User Management.'
 const SESSION_GAP = '120 minutes'
@@ -124,10 +159,8 @@ export default defineHarness({
               )
             ].map(button => String(button.getAttribute('aria-label')))
           )
-          expect(footer.slice(-2)).deep.equals([
-            'Node administration',
-            ACCOUNT_ROW
-          ])
+          expect(footer.at(-2)).equals('Node administration')
+          expect(ACCOUNT_ROWS).includes(footer.at(-1))
         },
         golden: await worldGolden(web, world)
       })
@@ -414,7 +447,7 @@ export default defineHarness({
         expect: [
           { text: holding('Head coach') },
           { text: 'Unverified' },
-          { text: exactly('Season · Member') },
+          { text: exactly('Division · Member') },
           { text: exactly('League · Following') }
         ],
         golden: await worldGolden(web, world)
@@ -537,15 +570,16 @@ export default defineHarness({
       const web = await openLogins(ctx, PHONE)
       // No sidebar: the account menu's last row.
       await openPath(ctx, web, '/')
-      await tapNamed(web, ACCOUNT_ROW)
+      await tapNamed(web, await accountRowName(web))
       await waitForCss(web, byLabel('Node administration'))
       await web.m.waitForAnimationToEnd()
       // The menu is what this frames: Home's length under it, and so its
       // scrollbar's thumb, follows the whole node's recent games.
       const unmaskBar = await maskNodeWide(web, 'scrollbar')
+      const golden = await worldGolden(web, world)
       await ctx.checkpoint('menu-node-admin', {
         expect: [{ text: 'Node administration' }],
-        golden: await worldGolden(web, world)
+        golden: { ...golden, mask: [...(golden.mask ?? []), PENDING_DOT] }
       })
       await unmaskBar()
       await tapNamed(web, 'Node administration')

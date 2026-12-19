@@ -20,10 +20,10 @@ import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { StoredFirst } from '../sync/storedFirst'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { DivisionPresentation } from './DivisionPresentation'
 import type { GameListOpenOptions } from './gameListOptions'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { LeaguePage } from './LeaguePage'
-import { SeasonPresentation } from './SeasonPresentation'
 import { TeamPage } from './TeamPage'
 import type { TeamScreenProps } from './TeamScreen'
 import type { When } from './whenFilter'
@@ -33,6 +33,8 @@ export interface GroupLinkChoice {
   targetKind: GroupKind
   relationship: 'parent' | 'participation'
   direction: 'children' | 'parents'
+  /** The league season a division joining the league goes into. */
+  seasonId?: string
 }
 export interface GroupScreenProps {
   client: TeamStationClient
@@ -42,17 +44,19 @@ export interface GroupScreenProps {
   onOpen: (group: GroupRef) => void
   onOpenTeam?: (team: TeamSummary) => void
   onOpenPlayer?: TeamScreenProps['onOpenPlayer']
-  /** Somebody on a team's, season's or league's people list, as a profile. */
+  /** Somebody on a team's, division's or league's people list, as a profile. */
   onOpenPerson?: (group: GroupRef, userId: string, name: string) => void
   /** The group's Add People screen, from a people section's Add Staff or Add Spectator. */
   onAddPeople?: (group: GroupRef, role?: 'admin') => void
   /** A team's Add Player: an existing player, or a new one. */
   onAddExistingPlayer?: (team: GroupRef) => void
   onCreatePlayer?: (team: GroupRef) => void
+  /** `seasonId`: a division made in that season of the league `parent`. */
   onCreate: (
     kind: GroupKind,
     parent: GroupRef,
-    locality?: PublicGroup['locality']
+    locality?: PublicGroup['locality'],
+    seasonId?: string
   ) => void
   onSettings: (group: GroupRef) => void
   onLink: (choice: GroupLinkChoice) => void
@@ -60,8 +64,10 @@ export interface GroupScreenProps {
   onCreateGame?: (group: GroupRef) => void
   onPromote?: (group: GroupRef) => void
   onCreateExternal?: (custodian: GroupRef) => void
-  /** A league's Auto-Scheduler, for its admins. */
-  onAutoScheduler?: (league: GroupRef) => void
+  /** A league's season, from the League page or a division's hero. */
+  onOpenSeason?: (seasonId: string) => void
+  /** A league's Create Season, for its admins. */
+  onCreateSeason?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
   onOpenGame?: (
     gameId: string,
@@ -155,7 +161,8 @@ function GroupContent({
   onCreateGame,
   onPromote,
   onCreateExternal,
-  onAutoScheduler,
+  onOpenSeason,
+  onCreateSeason,
   onOpenRequest,
   onOpenGame,
   chats,
@@ -244,11 +251,11 @@ function GroupContent({
       direction: 'children'
     })
   }
-  if (group.kind === 'season') {
+  if (group.kind === 'division') {
     return (
-      <SeasonPresentation
+      <DivisionPresentation
         client={client}
-        season={{
+        division={{
           id: group.id,
           name: group.name,
           leagueId:
@@ -260,9 +267,11 @@ function GroupContent({
           leaguePictureUrl: group.leaguePictureUrl,
           teams: detail.competingTeams.length,
           games: detail.games.length,
-          videos: 0
+          videos: 0,
+          season: group.season ?? null
         }}
         publicDetail={detail}
+        onOpenSeason={onOpenSeason}
         onOpenPlayer={
           onOpenPlayer == null
             ? undefined
@@ -358,7 +367,8 @@ function GroupContent({
       onSettings={onSettings}
       onLink={onLink}
       onCreateExternal={onCreateExternal}
-      onAutoScheduler={onAutoScheduler}
+      onOpenSeason={onOpenSeason}
+      onCreateSeason={onCreateSeason}
       onOpenPlayer={
         onOpenPlayer == null
           ? undefined

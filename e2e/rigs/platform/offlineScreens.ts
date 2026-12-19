@@ -338,7 +338,7 @@ export class OfflinePhone {
   }
 
   /**
-   * Opens a row of Home (a team, the season, the league), or its page by
+   * Opens a row of Home (a team, the division, the league), or its page by
    * its link when Home does not list it, then the page's `section` pill.
    */
   async openFromHome(

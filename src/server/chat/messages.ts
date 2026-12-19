@@ -45,7 +45,7 @@ import { b64 } from './wire'
  * - `sender_identity_id` must be the sender's current identity
  *   (`staleIdentity`), the epoch the latest (`staleEpoch`), and the sender
  *   must hold a box for it under that identity (`locked`).
- * - In `seasonAnnouncements`, `post`, `edit` and `delete` are for season
+ * - In `divisionAnnouncements`, `post`, `edit` and `delete` are for division
  *   staff (`notStaff`); a `reaction` is open to every member.
  * - `delete` targets only the sender's own messages (`notYours`);
  *   `moderatorDelete` needs a moderator (`notModerator`). Targets are posts,
@@ -262,7 +262,7 @@ export async function mayPost(
     }
   }
   if (
-    conversation.kind === 'seasonAnnouncements' &&
+    conversation.kind === 'divisionAnnouncements' &&
     !(await moderatorsOf(db, conversation, [userId])).has(userId)
   )
     return 'reader'
@@ -336,12 +336,12 @@ export async function postMessage(
           await moderatorsOf(trx, conversation, [caller.userId])
         ).has(caller.userId))
       if (
-        conversation.kind === 'seasonAnnouncements' &&
+        conversation.kind === 'divisionAnnouncements' &&
         body.kind !== 'reaction' &&
         body.kind !== 'moderatorDelete' &&
         !(await isModerator())
       ) {
-        throw refuse('notStaff', 'Only season staff post announcements')
+        throw refuse('notStaff', 'Only division staff post announcements')
       }
       if (body.kind === 'moderatorDelete' && !(await isModerator())) {
         throw refuse('notModerator', 'Only a moderator removes messages')

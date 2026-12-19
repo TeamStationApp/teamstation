@@ -109,14 +109,16 @@ export default defineHarness({
   scenarios: {
     'date-range': async ctx => {
       const opened = await phone(ctx, 1200)
+      // A league's division takes its season's dates until its Time frame row
+      // sets its own.
       await go(
         opened,
         opened.web,
-        `/groups/season/${opened.ids.seasonA}/settings`,
+        `/groups/division/${opened.ids.divisionA}/settings`,
         'Time frame'
       )
       // The date range picker opens from the Time frame row, whose name ends
-      // in the season's dates. A role with text matches the whole accessible
+      // in the division's dates. A role with text matches the whole accessible
       // name exactly, never as a pattern, so the row is found by its label.
       await opened.web.m.tapOn({
         css: '[role="button"][aria-label^="Time frame: "]',

@@ -22,8 +22,8 @@ describe('chat link preview', () => {
       ['See “🔗https://example.org/news”', 'https://example.org/news'],
       ['[🔗www.example.org/teams]', 'www.example.org/teams'],
       [
-        'https://example.org/wiki/2024–25_NBA_season',
-        'https://example.org/wiki/2024–25_NBA_season'
+        'https://example.org/wiki/2024–25_NBA_division',
+        'https://example.org/wiki/2024–25_NBA_division'
       ]
     ]) {
       const start = body.indexOf(link)

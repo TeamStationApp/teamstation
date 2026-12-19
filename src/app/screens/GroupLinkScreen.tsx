@@ -36,8 +36,8 @@ export function GroupLinkScreen({
   const [labels, setLabels] = useState<Record<string, string>>({})
   const [batchStep, setBatchStep] = useState<'child' | 'parent'>()
   const [operation, setOperation] = useState<'attach' | 'detach'>('attach')
-  const [childKind, setChildKind] = useState<'team' | 'season'>('team')
-  const [parentKind, setParentKind] = useState<'league' | 'season'>('league')
+  const [childKind, setChildKind] = useState<'team' | 'division'>('team')
+  const [parentKind, setParentKind] = useState<'league' | 'division'>('league')
   const [batchChild, setBatchChild] = useState<PublicGroup>()
   const lookupKind =
     batchStep === 'child'
@@ -45,6 +45,18 @@ export function GroupLinkScreen({
       : batchStep === 'parent'
         ? parentKind
         : choice.targetKind
+  /**
+   * An attach of a division to the league a season was chosen in carries the
+   * season: it reaches the preview and, by its actions, the request.
+   */
+  const inSeason = (action: ParentAction): ParentAction =>
+    choice.seasonId != null &&
+    action.operation === 'attach' &&
+    action.child.kind === 'division' &&
+    action.parent.kind === 'league' &&
+    (choice.subject.kind !== 'league' || action.parent.id === choice.subject.id)
+      ? { ...action, seasonId: choice.seasonId }
+      : action
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
   const begin = useLatestRequest()
   const working = useRef(false)
@@ -62,10 +74,19 @@ export function GroupLinkScreen({
     choice.subject.id,
     choice.targetKind,
     choice.relationship,
-    choice.direction
+    choice.direction,
+    choice.seasonId
   ])
   useEffect(() => {
     let active = true
+    // A division already in the league a season was chosen in: linking it
+    // adds nothing, and Add existing division on the Season screen moves it.
+    const inSeasonLeague = (group: PublicGroup): boolean =>
+      choice.seasonId != null &&
+      batchStep == null &&
+      choice.subject.kind === 'league' &&
+      group.kind === 'division' &&
+      group.leagueId === choice.subject.id
     const timer = setTimeout(() => {
       const load =
         query.trim() === ''
@@ -79,7 +100,8 @@ export function GroupLinkScreen({
                 group =>
                   group.kind === lookupKind &&
                   (batchStep != null || group.id !== choice.subject.id) &&
-                  !group.external
+                  !group.external &&
+                  !inSeasonLeague(group)
               )
             )
             setError('')
@@ -99,7 +121,16 @@ export function GroupLinkScreen({
       active = false
       clearTimeout(timer)
     }
-  }, [client, choice.subject.id, lookupKind, batchStep, query, retry])
+  }, [
+    client,
+    choice.subject.kind,
+    choice.subject.id,
+    choice.seasonId,
+    lookupKind,
+    batchStep,
+    query,
+    retry
+  ])
   const review = async (
     changes: ParentAction[],
     current = begin()
@@ -169,7 +200,7 @@ export function GroupLinkScreen({
       setMayBoth(subject.canManage && detail.canManage)
       if (choice.relationship === 'parent') {
         const actions: ParentAction[] = [
-          {
+          inSeason({
             operation: 'attach',
             child:
               choice.direction === 'children'
@@ -179,7 +210,7 @@ export function GroupLinkScreen({
               choice.direction === 'children'
                 ? choice.subject
                 : { kind: group.kind, id: group.id }
-          }
+          })
         ]
         setActions(actions)
         await review(actions, current)
@@ -218,8 +249,8 @@ export function GroupLinkScreen({
           }
         : {
             kind: 'participation' as const,
-            seasonId:
-              choice.subject.kind === 'season'
+            divisionId:
+              choice.subject.kind === 'division'
                 ? choice.subject.id
                 : selected.id,
             teamId:
@@ -258,7 +289,7 @@ export function GroupLinkScreen({
                     `${nameOf(action.parent)} ${action.operation === 'attach' ? 'added as' : 'removed as'} parent of ${nameOf(action.child)}`
                 )
                 .join('; ')
-          : `${nameOf({ kind: 'team', id: terms.kind === 'participation' ? terms.teamId : '' })} season participation added in ${nameOf({ kind: 'season', id: terms.kind === 'participation' ? terms.seasonId : '' })}`
+          : `${nameOf({ kind: 'team', id: terms.kind === 'participation' ? terms.teamId : '' })} division participation added in ${nameOf({ kind: 'division', id: terms.kind === 'participation' ? terms.divisionId : '' })}`
       onSent(request.id, { status: request.status, message })
     } catch (error) {
       if (!current()) return
@@ -278,12 +309,12 @@ export function GroupLinkScreen({
         <Text style={styles.title}>
           {choice.relationship === 'parent'
             ? 'Add a management relationship'
-            : 'Join a season'}
+            : 'Join a division'}
         </Text>
         <Text style={styles.hint}>
           {choice.relationship === 'parent'
             ? 'Parent relationships share roles and permissions. Competition memberships and games stay unchanged.'
-            : 'Season participation lets the season administrators schedule games between its active participants. It does not grant general team-management permissions or change its parents.'}
+            : 'Division participation lets the division administrators schedule games between its active participants. It does not grant general team-management permissions or change its parents.'}
         </Text>
         {batchStep != null ? (
           <View style={styles.card}>
@@ -322,10 +353,10 @@ export function GroupLinkScreen({
                   }}
                 />
                 <Button
-                  label="Find a season"
+                  label="Find a division"
                   kind="secondary"
                   onPress={() => {
-                    setChildKind('season')
+                    setChildKind('division')
                     setQuery('')
                   }}
                 />
@@ -345,10 +376,10 @@ export function GroupLinkScreen({
                 />
                 {batchChild?.kind === 'team' && (
                   <Button
-                    label="Find a season parent"
+                    label="Find a division parent"
                     kind="secondary"
                     onPress={() => {
-                      setParentKind('season')
+                      setParentKind('division')
                       setQuery('')
                     }}
                   />
@@ -379,11 +410,11 @@ export function GroupLinkScreen({
                   } else if (batchChild != null) {
                     setActions(previous => [
                       ...previous,
-                      {
+                      inSeason({
                         operation,
                         child: { kind: batchChild.kind, id: batchChild.id },
                         parent: { kind: group.kind, id: group.id }
-                      }
+                      })
                     ])
                     setPreview(undefined)
                     setMayBoth(false)

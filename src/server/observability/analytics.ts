@@ -62,6 +62,7 @@ export async function storeAnalytics(
             'onboarding',
             'game',
             'team',
+            'division',
             'season',
             'league',
             'group',
@@ -94,7 +95,7 @@ export async function storeAnalytics(
             'videos.hidden',
             'games.home_team_id as homeTeamId',
             'games.away_team_id as awayTeamId',
-            'games.season_id as seasonId'
+            'games.division_id as divisionId'
           ])
           .where('videos.id', '=', String(row.P.vi))
           .executeTakeFirst()

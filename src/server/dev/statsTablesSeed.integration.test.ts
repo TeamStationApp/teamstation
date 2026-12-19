@@ -82,7 +82,7 @@ describe('stats tables seed', function () {
     expect(names.map(team => team.name)).deep.equals(['Hawks', 'Hawks'])
     // Summer 2024 is a stored row with no line, so it is offered and empty.
     const summer = rows.filter(
-      row => row.seasonId === STATS_TABLES_SEED.seasons.summer
+      row => row.divisionId === STATS_TABLES_SEED.divisions.summer
     )
     expect(summer).length(1)
     expect(battingLines(summer)).deep.equals([])

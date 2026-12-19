@@ -21,8 +21,8 @@ describe('current authority and immutable relationship request terms', function 
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
-        sender: { kind: 'season', id: f.seasonB },
+        divisionId: f.divisionB,
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: 'current-authority'
       },
       102
@@ -34,8 +34,8 @@ describe('current authority and immutable relationship request terms', function 
     const id = await send()
     await setScopeRoles(
       f.h.db,
-      'season',
-      f.seasonB,
+      'division',
+      f.divisionB,
       userIdOfGumbo(103),
       { admin: true, flags: [] },
       userIdOfGumbo(102)
@@ -51,7 +51,7 @@ describe('current authority and immutable relationship request terms', function 
     await f.h.db
       .deleteFrom('scope_roles')
       .where('user_id', '=', userIdOfGumbo(102))
-      .where('scope_id', 'in', [f.leagueB, f.seasonB])
+      .where('scope_id', 'in', [f.leagueB, f.divisionB])
       .execute()
     const formerSender = (await (
       await f.h.request('GET', `/me/notifications/${id}`, undefined, 102)
@@ -102,8 +102,8 @@ describe('current authority and immutable relationship request terms', function 
     )
     for (const ref of [
       { kind: 'league' as const, id: f.leagueA },
-      { kind: 'season' as const, id: f.seasonA },
-      { kind: 'season' as const, id: f.playoffs }
+      { kind: 'division' as const, id: f.divisionA },
+      { kind: 'division' as const, id: f.playoffs }
     ])
       await setScopeRoles(
         f.h.db,
@@ -116,7 +116,7 @@ describe('current authority and immutable relationship request terms', function 
     await f.h.db
       .deleteFrom('scope_roles')
       .where('user_id', '=', userIdOfGumbo(101))
-      .where('scope_id', 'in', [f.leagueA, f.seasonA, f.playoffs, f.teamA])
+      .where('scope_id', 'in', [f.leagueA, f.divisionA, f.playoffs, f.teamA])
       .execute()
     expect(
       (await f.h.request('GET', `/me/notifications/${id}`, undefined, 101))
@@ -161,8 +161,8 @@ describe('current authority and immutable relationship request terms', function 
     )
     await setScopeRoles(
       f.h.db,
-      'season',
-      f.seasonB,
+      'division',
+      f.divisionB,
       userIdOfGumbo(103),
       { admin: true, flags: [] },
       userIdOfGumbo(102)
@@ -170,7 +170,7 @@ describe('current authority and immutable relationship request terms', function 
     await f.h.db
       .deleteFrom('scope_roles')
       .where('user_id', '=', userIdOfGumbo(102))
-      .where('scope_id', 'in', [f.leagueB, f.seasonB])
+      .where('scope_id', 'in', [f.leagueB, f.divisionB])
       .execute()
     expect(
       (
@@ -191,11 +191,11 @@ describe('current authority and immutable relationship request terms', function 
     expect(withdrawn.status).equals(200)
     expect(await withdrawn.json()).property('status', 'cancelled')
   })
-  it('supersedes changed season terms without moving games and atomically resends a new snapshot', async () => {
+  it('supersedes changed division terms without moving games and atomically resends a new snapshot', async () => {
     const id = await send()
     const unchanged = await f.h.request(
       'PUT',
-      `/groups/season/${f.seasonB}`,
+      `/groups/division/${f.divisionB}`,
       {
         name: 'Demo Tournament Renamed',
         startsOn: '2027-03-01',
@@ -220,13 +220,13 @@ describe('current authority and immutable relationship request terms', function 
         id: 'unchangedInstant',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date('2027-02-01T20:00:00Z')
       })
       .execute()
     const changed = await f.h.request(
       'PUT',
-      `/groups/season/${f.seasonB}`,
+      `/groups/division/${f.divisionB}`,
       {
         startsOn: '2027-09-01',
         endsOn: '2027-11-30',
@@ -276,7 +276,7 @@ describe('current authority and immutable relationship request terms', function 
       (
         await f.h.request(
           'PUT',
-          `/groups/season/${f.seasonB}`,
+          `/groups/division/${f.divisionB}`,
           { endsOn: '2027-01-01' },
           102
         )
@@ -286,7 +286,7 @@ describe('current authority and immutable relationship request terms', function 
       (
         await f.h.request(
           'PUT',
-          `/groups/season/${f.seasonB}`,
+          `/groups/division/${f.divisionB}`,
           { timezone: 'Bad/Zone' },
           102
         )
@@ -310,9 +310,9 @@ describe('current authority and immutable relationship request terms', function 
     )
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .where('team_id', '=', f.teamA)
         .execute()
     ).length.at.most(1)
@@ -322,7 +322,7 @@ describe('current authority and immutable relationship request terms', function 
         {
           operation: 'attach',
           child: { kind: 'team', id: f.standaloneTeam },
-          parent: { kind: 'season', id: f.standaloneSeason }
+          parent: { kind: 'division', id: f.standaloneDivision }
         }
       ],
       sender: { kind: 'team', id: f.standaloneTeam },

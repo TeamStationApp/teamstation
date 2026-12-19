@@ -14,7 +14,7 @@ export function practiceStartsOn(now: Date): string {
   }
 }
 
-/** Translate the reference season's calendar dates and ISO timestamps together,
+/** Translate the reference division's calendar dates and ISO timestamps together,
  * keeping weekdays and wall-clock times on the same side of the DST change. */
 export function practiceCalendar(startsOn: string): (date: string) => string {
   const offset = daysBetween('2027-03-01', startsOn)

@@ -10,6 +10,8 @@ import { hostname } from 'node:os'
 
 import { Pool } from 'pg'
 
+import { migration143SeasonsToDivisions } from './migrations/143seasonsToDivisions'
+import { migration144ThinSeasons } from './migrations/144thinSeasons'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -18,13 +20,40 @@ export const testDatabaseUrl =
 
 /**
  * Today's read code on an older schema: what a test of an old migration needs
- * to read its result as the server does.
+ * to read its result as the server does. That code reads the division tables
+ * 143 renamed, so each it reads is a view of its season table here.
  */
 export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
   await pool.query(`
     alter table leagues add column player_name_privacy text;
     alter table seasons add column player_name_privacy text;
-    alter table teams add column player_name_privacy text`)
+    alter table teams add column player_name_privacy text;
+    create view divisions as select * from seasons;
+    create view division_team_parents as
+      select season_id as division_id, team_id, created_at
+      from season_team_parents`)
+}
+
+/**
+ * Runs `fn` with 144's thin seasons and 143's renames undone, for a test that
+ * replays an older migration's own SQL on the full schema: that SQL meets the
+ * season tables it was written for, and every row goes back through 143 and
+ * 144 afterwards, which wraps its league divisions in seasons again. 144 goes
+ * first, since 143's `down` names its divisions `seasons`. `run` executes
+ * one SQL text on the test's connection or transaction.
+ */
+export async function withSeasonNames<T>(
+  run: (text: string) => Promise<unknown>,
+  fn: () => Promise<T>
+): Promise<T> {
+  await run(migration144ThinSeasons.down)
+  await run(migration143SeasonsToDivisions.down)
+  try {
+    return await fn()
+  } finally {
+    await run(migration143SeasonsToDivisions.up)
+    await run(migration144ThinSeasons.up)
+  }
 }
 
 /** Waits for graceful client shutdown; never terminates a leaked test session. */

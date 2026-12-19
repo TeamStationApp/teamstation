@@ -40,7 +40,7 @@ const HOME = [
   '/events?played=1&limit=1',
   '/live',
   '/teams',
-  '/seasons',
+  '/divisions',
   '/me/groups',
   '/me/follows'
 ]
@@ -497,7 +497,7 @@ describe('dealing screen watchers', function () {
   const gameAt = (i: number): SeededGame => ({
     id: `gam_${i}`,
     sides: {} as SeededGame['sides'],
-    seasonId: 'sea_1',
+    divisionId: 'sea_1',
     scorekeeper: 'scorer'
   })
 

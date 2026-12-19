@@ -3,6 +3,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import {
+  CHAT_KINDS_HEADER,
+  NEWER_CHAT_KINDS
+} from '../../../../src/common/chatKinds'
 import { asUserId } from '../../../../src/common/userId'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import type { MaestroDevice } from '../../../core/maestro'
@@ -16,9 +20,12 @@ import {
 import { chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
+/** The chat kinds header the app sends, so the list holds the division chats a header-less 1.x build is not given. */
+const CHAT_KINDS = `{${scriptLiteral(CHAT_KINDS_HEADER)}:${scriptLiteral(NEWER_CHAT_KINDS.join(','))}}`
+
 /**
- * A team's and a season's Chats section in the web app: the tab sits after
- * Stats (team) or Teams (season) and before People, lists exactly the
+ * A team's and a division's Chats section in the web app: the tab sits after
+ * Stats (team) or Teams (division) and before People, lists exactly the
  * reader's chats of that scope as accessible rows with the chat icon and a
  * chevron and without the scope's own name, previews the team's latest post,
  * and each row opens its conversation and Back returns to the very section
@@ -29,9 +36,9 @@ import { scriptLiteral } from '../../../rigs/pageScript'
 const POST = 'Practice begins at six.'
 
 interface Section {
-  name: 'team' | 'season'
+  name: 'team' | 'division'
   path: string
-  kind: 'team' | 'season'
+  kind: 'team' | 'division'
   id: string
 }
 
@@ -44,10 +51,10 @@ function sections(world: FixtureManifest): Section[] {
       id: world.ids.hawks
     },
     {
-      name: 'season',
-      path: `/groups/season/${world.ids.season}`,
-      kind: 'season',
-      id: world.ids.season
+      name: 'division',
+      path: `/groups/division/${world.ids.division}`,
+      kind: 'division',
+      id: world.ids.division
     }
   ]
 }
@@ -116,7 +123,7 @@ async function sectionsBefore(ctx: HarnessContext): Promise<void> {
     for (const { name, path } of sections(world)) {
       await m.openLink({ link: ctx.stack.origin + path })
       await m.assertVisible({
-        text: name === 'team' ? 'Team sections' : 'Season sections',
+        text: name === 'team' ? 'Team sections' : 'Division sections',
         timeout: 15000
       })
       if (name === 'team') {
@@ -176,14 +183,14 @@ async function chatsTab(
       const target = path + '?tab=chats'
       await m.openLink({ link: ctx.stack.origin + target })
       await m.assertVisible({
-        text: name === 'team' ? 'Team sections' : 'Season sections',
+        text: name === 'team' ? 'Team sections' : 'Division sections',
         timeout: 15000
       })
       await m.assertVisible({ id: 'entity-chat-list', timeout: 15000 })
       if (name === 'team') await m.assertVisible({ text: POST, timeout: 15000 })
       const tabs = await read<string[]>(
         m,
-        `Array.from(document.querySelectorAll('[aria-label="${name === 'team' ? 'Team' : 'Season'} sections"] [role="tab"]')).map(x=>x.textContent)`
+        `Array.from(document.querySelectorAll('[aria-label="${name === 'team' ? 'Team' : 'Division'} sections"] [role="tab"]')).map(x=>x.textContent)`
       )
       assert.equal(
         tabs[tabs.indexOf('Chats') - 1],
@@ -193,7 +200,7 @@ async function chatsTab(
         assert.equal(tabs[tabs.indexOf('Chats') + 1], 'People')
       const expected = await read<Array<{ id: string; scopeName: string }>>(
         m,
-        `(async()=>{const r=await fetch(${scriptLiteral(ctx.stack.origin + '/api/v1/chat/conversations')},{credentials:'include'});const chats=await r.json();return chats.filter(c=>c.scope?.type===${scriptLiteral(kind)}&&c.scope.id===${scriptLiteral(id)})})()`
+        `(async()=>{const r=await fetch(${scriptLiteral(ctx.stack.origin + '/api/v1/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});const chats=await r.json();return chats.filter(c=>c.scope?.type===${scriptLiteral(kind)}&&c.scope.id===${scriptLiteral(id)})})()`
       )
       const rows = await read<Array<{ id: string; text: string }>>(
         m,
@@ -238,12 +245,12 @@ async function chatsTab(
 
 export default defineHarness({
   id: 'messaging/entity-chats/section-chats',
-  title: "A team's and a season's Chats section lists and opens their chats",
+  title: "A team's and a division's Chats section lists and opens their chats",
   kind: 'e2e',
   covers: [
     'src/app/chat/ChatLinks.tsx',
     'src/app/screens/TeamScreen.tsx',
-    'src/app/screens/SeasonPresentation.tsx'
+    'src/app/screens/DivisionPresentation.tsx'
   ],
   stack: 'isolated',
   fixtures: ['chat-league'],
@@ -268,8 +275,8 @@ export default defineHarness({
     'team-chats': async ctx => {
       await chatsTab(ctx, 'team')
     },
-    'season-chats': async ctx => {
-      await chatsTab(ctx, 'season')
+    'division-chats': async ctx => {
+      await chatsTab(ctx, 'division')
     }
   }
 })

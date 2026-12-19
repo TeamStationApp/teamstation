@@ -87,12 +87,12 @@ const FIELDS: Record<string, string[]> = {
     'avatar_path'
   ],
   teams: ['id', 'default_lineup'],
-  seasons: ['id'],
+  divisions: ['id'],
   games: [
     'id',
     'home_team_id',
     'away_team_id',
-    'season_id',
+    'division_id',
     'start_at',
     'guests',
     'unrostered',
@@ -292,16 +292,16 @@ export async function snapshotSql(
 
 /** Every endpoint and each supported stat kind, enumerated from SQL identities. */
 export function snapshotPaths(sql: Omit<UserIdSnapshot, 'api'>): string[] {
-  const out = new Set(['/seasons'])
+  const out = new Set(['/divisions'])
   const ids = (table: string): string[] =>
     (sql.tables[table]?.rows ?? []).map(row =>
       encodeURIComponent(identityKey(row.id))
     )
-  for (const id of ids('seasons')) {
-    out.add(`/seasons/${id}/teams`)
-    out.add(`/seasons/${id}/standings`)
-    out.add(`/seasons/${id}/stats`)
-    out.add(`/seasons/${id}/stats?kind=pitching`)
+  for (const id of ids('divisions')) {
+    out.add(`/divisions/${id}/teams`)
+    out.add(`/divisions/${id}/standings`)
+    out.add(`/divisions/${id}/stats`)
+    out.add(`/divisions/${id}/stats?kind=pitching`)
   }
   for (const id of ids('teams')) {
     for (const suffix of ['stats', 'stats?kind=pitching', 'games', 'roster'])
@@ -342,8 +342,8 @@ export function verifyCollections(snapshot: UserIdSnapshot): void {
     }
   }
   expectIds(
-    '/seasons',
-    snapshot.tables.seasons.rows.map(row => identityKey(row.id)),
+    '/divisions',
+    snapshot.tables.divisions.rows.map(row => identityKey(row.id)),
     row => identityKey(row.id)
   )
   const users = new Map(

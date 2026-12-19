@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
-import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
 import { BlockedError } from '../../../core/result'
 import {
@@ -10,21 +10,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import {
-  buildPracticeRun,
-  openPracticeWorld,
-  selectSeasons
-} from '../../../rigs/schedule/practiceRuns'
-import {
-  DESKTOP,
-  disabled,
-  FIELD_ONE_HOURS,
-  leaveWeek,
-  scrollTo,
-  tapUncovered,
-  typeTime,
-  weekSaved
-} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   centerOnPhone,
@@ -41,7 +26,22 @@ import {
   type StageIds,
   stagePaths,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  buildPracticeRun,
+  openPracticeWorld,
+  selectDivisions
+} from '../../../rigs/schedule/practiceRuns'
+import {
+  DESKTOP,
+  disabled,
+  FIELD_ONE_HOURS,
+  leaveWeek,
+  scrollTo,
+  tapUncovered,
+  typeTime,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Every per-weekday editor is the week of schedule blocks: Monday to
@@ -95,7 +95,7 @@ interface Point {
 
 /**
  * Field 1's own hours, every weekday all day; the venue's default hours,
- * Field 1's world hours; and the Regular season's one game window over its
+ * Field 1's world hours; and the Regular division's one game window over its
  * own dates holding the same hours, Sunday off.
  */
 async function seedWeeks(web: WebSession, ids: StageIds): Promise<void> {
@@ -106,7 +106,7 @@ async function seedWeeks(web: WebSession, ids: StageIds): Promise<void> {
   await api(web, 'PUT', venue, {
     defaultWindows: [{ from: EXISTING, hours: FIELD_ONE_HOURS }]
   })
-  const url = `/seasons/${ids.season}/schedule-settings`
+  const url = `/divisions/${ids.division}/schedule-settings`
   const { settings } = await api<{ settings: ScheduleSettings }>(
     web,
     'GET',
@@ -599,7 +599,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await frameField()
   await web.m.takeScreenshot(ctx.artifact('field-hours-read-only.png'))
 
-  // A day turned on is open all day, on the venue and on the season.
+  // A day turned on is open all day, on the venue and on the division.
   await visit(paths.venue)
   await labelled(web, `${VENUE_WEEK}: Monday, 5:00 PM to 9:00 PM`)
   await tapUncovered(web.m, '[data-testid="week-day-sun"]')
@@ -619,7 +619,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   })
   await frameWeek()
   await web.m.takeScreenshot(ctx.artifact('venue-hours-after.png'))
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await web.page.waitForSelector('[data-testid="week-day-sun"]', {
     timeout: 15000
   })
@@ -627,12 +627,12 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await fieldsRead(web, 'sun', '12:00 AM', '12:00 AM')
   await weekSaved(web.page)
   await pageHolds(web, 'Time windows saved.')
-  await ctx.checkpoint('season-day-on', {
+  await ctx.checkpoint('division-day-on', {
     readBack: async () => {
       const { settings } = await api<{ settings: ScheduleSettings }>(
         web,
         'GET',
-        `/seasons/${ids.season}/schedule-settings`
+        `/divisions/${ids.division}/schedule-settings`
       )
       expect(settings.windows[0].hours).to.deep.include({
         weekday: 0,
@@ -642,7 +642,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
     }
   })
   await frameWeek()
-  await web.m.takeScreenshot(ctx.artifact('season-windows-after.png'))
+  await web.m.takeScreenshot(ctx.artifact('division-windows-after.png'))
 }
 
 /** E2: touch in a phone-sized browser, then a mouse and keys in a second. */
@@ -873,9 +873,9 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
   const world = await openPracticeWorld(ctx)
   const { web, ids, manifest, visit, on } = world
-  const season = ids.playoffs
-  await selectSeasons(world, [season])
-  const path = `/seasons/${season}/practice-settings`
+  const division = ids.playoffs
+  await selectDivisions(world, [division])
+  const path = `/divisions/${division}/practice-settings`
   await api(web, 'PUT', path, {
     fieldIds: [manifest.ids.practiceNorth, manifest.ids.practiceSouth],
     practiceMinutes: 90,
@@ -892,7 +892,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     blackouts: [],
     timedBlackouts: []
   })
-  await visit(stagePaths(ids).season(season))
+  await visit(stagePaths(ids).division(division))
   await openPractices(web)
   const block = '[data-testid="practice-block-1"]'
   const button = shown(`${block} [data-testid="week-day-mon"]`)
@@ -933,7 +933,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   const preview: PracticePreview = await buildPracticeRun(world)
   await ctx.checkpoint('practices-within-hours', {
     readBack: async () => {
-      const zone = preview.timezones[season]
+      const zone = preview.timezones[division]
       const weekday = new Intl.DateTimeFormat('en-US', {
         timeZone: zone,
         weekday: 'short'
@@ -1134,11 +1134,11 @@ export default defineHarness({
     'src/common/clockText.ts',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
-    'src/app/screens/SeasonPracticesScreen.tsx'
+    'src/app/screens/ScheduleDivisionScreen.tsx',
+    'src/app/screens/DivisionPracticesScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

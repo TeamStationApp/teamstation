@@ -69,7 +69,7 @@ export async function runLineupGame(
     accounts,
     ids: {
       game: game.gameId,
-      season: game.seasonId,
+      division: game.divisionId,
       homeTeam: game.teams.home,
       awayTeam: game.teams.away,
       players: JSON.stringify(game.players)

@@ -124,23 +124,23 @@ const sameRules = (a: PlayingTimeRules, b: PlayingTimeRules): boolean =>
   )
 
 interface Loaded {
-  /** The season's or team's name, for the turn-off confirmation. */
+  /** The division's or team's name, for the turn-off confirmation. */
   name: string
   /** The group's own stored set, or null for none. */
   own: PlayingTimeRules | null
-  /** The managing season's rules a team follows, or null for none. */
-  season: GroupDetail['seasonPlayingTimeRules']
-  /** The set the draft started from: the own set, the season's, or the defaults. */
+  /** The managing division's rules a team follows, or null for none. */
+  division: GroupDetail['divisionPlayingTimeRules']
+  /** The set the draft started from: the own set, the division's, or the defaults. */
   start: PlayingTimeRules
 }
 
 /**
- * A season's or a team's Playing Time Rules, from its settings. A team whose
- * season has rules follows them, every row grayed out, until Override season
- * rules is on; turning it on starts the team's own set from the season's.
+ * A division's or a team's Playing Time Rules, from its settings. A team whose
+ * division has rules follows them, every row grayed out, until Override division
+ * rules is on; turning it on starts the team's own set from the division's.
  * Save, enabled once something differs from what the screen opened with,
- * writes the whole set, or null for a team that follows its season. A group
- * with a stored set and no season above it can turn its rules off, to null.
+ * writes the whole set, or null for a team that follows its division. A group
+ * with a stored set and no division above it can turn its rules off, to null.
  */
 export function PlayingTimeRulesScreen({
   client,
@@ -150,7 +150,7 @@ export function PlayingTimeRulesScreen({
   onCancel
 }: {
   client: TeamStationClient
-  kind: 'season' | 'team'
+  kind: 'division' | 'team'
   id: string
   onSaved: () => void
   onCancel: () => void
@@ -170,10 +170,11 @@ export function PlayingTimeRulesScreen({
     client.group({ kind, id }).then(
       detail => {
         if (!live) return
-        const season = kind === 'team' ? detail.seasonPlayingTimeRules : null
+        const division =
+          kind === 'team' ? detail.divisionPlayingTimeRules : null
         const own = detail.playingTimeRules
-        const start = own ?? season?.rules ?? DEFAULT_PLAYING_TIME_RULES
-        setLoaded({ name: detail.group.name, own, season, start })
+        const start = own ?? division?.rules ?? DEFAULT_PLAYING_TIME_RULES
+        setLoaded({ name: detail.group.name, own, division, start })
         setOverride(own != null)
         setDraft(start)
       },
@@ -190,13 +191,13 @@ export function PlayingTimeRulesScreen({
       live = false
     }
   }, [client, kind, id])
-  const season = loaded?.season ?? null
-  const following = season != null && !override
-  const shown = following ? season.rules : draft
+  const division = loaded?.division ?? null
+  const following = division != null && !override
+  const shown = following ? division.rules : draft
   const editable = loaded != null && !following
   const changed =
     loaded != null &&
-    ((season != null && override !== (loaded.own != null)) ||
+    ((division != null && override !== (loaded.own != null)) ||
       (editable && !sameRules(draft, loaded.start)))
   const enabled = (key: PlayingTimeRowKey): boolean =>
     editable && ruleRowEnabled(shown, key)
@@ -378,8 +379,8 @@ export function PlayingTimeRulesScreen({
             {lstrings.playing_time_title}
           </Text>
           <Text style={styles.subtitle}>
-            {kind === 'season'
-              ? lstrings.playing_time_subtitle_season
+            {kind === 'division'
+              ? lstrings.playing_time_subtitle_division
               : lstrings.playing_time_subtitle_team}
           </Text>
         </View>
@@ -389,7 +390,7 @@ export function PlayingTimeRulesScreen({
           )
         ) : (
           <>
-            {season != null && (
+            {division != null && (
               <ListCard>
                 <SettingToggleRow
                   label={lstrings.playing_time_override}
@@ -398,13 +399,13 @@ export function PlayingTimeRulesScreen({
                       ? undefined
                       : sprintf(
                           lstrings.playing_time_following,
-                          season.season.name
+                          division.division.name
                         )
                   }
                   value={override}
                   onChange={on => {
-                    // The team's own set starts as the season's.
-                    if (on) setDraft(season.rules)
+                    // The team's own set starts as the division's.
+                    if (on) setDraft(division.rules)
                     setOverride(on)
                   }}
                 />
@@ -561,7 +562,7 @@ export function PlayingTimeRulesScreen({
           }}
         />
         <CancelAction onPress={onCancel} />
-        {loaded?.own != null && season == null && (
+        {loaded?.own != null && division == null && (
           <DangerText
             label={lstrings.playing_time_turn_off}
             disabled={saving || confirm.busy}
