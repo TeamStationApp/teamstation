@@ -4,10 +4,12 @@ import React, { act } from 'react'
 import { Platform } from 'react-native'
 
 import { asManagePage, TeamStationClient } from '../../common/api'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
+import { servedGameRules } from '../../common/servedGameRules'
 import {
   fill,
   find,
@@ -17,6 +19,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { noteGameRulesWrite } from './gameRulesWrites'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -834,6 +837,263 @@ describe('the Playing Time Rules row on settings', () => {
       await settle()
       expect(text()).includes('Only a current administrator')
       expect(text()).not.includes('Playing Time Rules')
+      await unmount()
+    }
+  })
+})
+
+describe('the Game Rules row on settings', () => {
+  afterEach(unmount)
+  const resolved = servedGameRules(
+    resolveGameRules([{ level: 'league', stored: { preset: 'ipride.C' } }])
+  )
+
+  it('opens each level’s rules with the seed the settings hold', async () => {
+    for (const [kind, line] of [
+      ['league', 'iPride · Division C — set here'],
+      ['division', 'iPride · Division C — from League'],
+      ['team', 'iPride · Division C — from League']
+    ] as const) {
+      const f = fixture(kind)
+      const read = f.client.group.bind(f.client)
+      const own = kind === 'league' ? { preset: 'ipride.C' as const } : null
+      f.client.group = async ref => ({
+        ...(await read(ref)),
+        gameRules: own,
+        resolvedGameRules: resolved
+      })
+      const opened: unknown[] = []
+      const playing: unknown[] = []
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+          onOpenPlayingTime={ref => playing.push(ref)}
+        />
+      )
+      await settle()
+      expect(find('Game Rules')?.getAttribute('aria-label')).equals(
+        `Game Rules, ${line}`
+      )
+      expect(text().indexOf('Game Rules')).greaterThan(
+        text().indexOf('Player Name Privacy')
+      )
+      await press('Game Rules')
+      expect(opened, kind).deep.equals([
+        [
+          { kind, id: 'canonical' },
+          { gameRules: own, resolvedGameRules: resolved, canManage: true }
+        ]
+      ])
+      if (kind !== 'league') {
+        await press('Playing Time Rules')
+        expect(playing).deep.equals([{ kind, id: 'canonical' }])
+      }
+      await unmount()
+    }
+  })
+
+  it('opens Game Rules from the read under way while it reads again, and with no seed after a failed read', async () => {
+    const f = fixture('division')
+    const read = f.client.group.bind(f.client)
+    const reads: { hold?: Promise<void>; count: number; fail: boolean } = {
+      count: 0,
+      fail: false
+    }
+    /** What the next read answers: another level's save changes it. */
+    let answered = resolved
+    f.client.group = async ref => {
+      reads.count++
+      const answer = {
+        ...(await read(ref)),
+        gameRules: null,
+        resolvedGameRules: answered
+      }
+      await reads.hold
+      if (reads.fail) throw new Error('Settings did not load')
+      return answer
+    }
+    const opened: unknown[] = []
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
+        onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+      />
+    )
+    await settle()
+    expect(reads.count).equals(1)
+    // A save reads the group again: until that read lands, what the row
+    // holds may be older than Game Rules' last save, so it hands that read.
+    let land: () => void = () => undefined
+    reads.hold = new Promise(resolve => {
+      land = resolve
+    })
+    const newer = servedGameRules(
+      resolveGameRules([{ level: 'league', stored: { preset: 'ipride.B' } }])
+    )
+    answered = newer
+    await fill('Name', 'Wrens')
+    await press('Save name')
+    expect(reads.count).equals(2)
+    await press('Game Rules')
+    expect(opened).has.length(1)
+    const [ref, seed] = opened[0] as [unknown, unknown]
+    expect(ref).deep.equals({ kind: 'division', id: 'canonical' })
+    expect(seed).instanceOf(Promise)
+    let handed: unknown
+    await act(async () => {
+      land()
+      handed = await seed
+    })
+    expect(handed).deep.equals({
+      gameRules: null,
+      resolvedGameRules: newer,
+      canManage: true
+    })
+    // Only the settings' read: the open read nothing of its own.
+    expect(reads.count).equals(2)
+    await settle()
+    await press('Game Rules')
+    expect(opened.at(-1)).deep.equals([
+      { kind: 'division', id: 'canonical' },
+      { gameRules: null, resolvedGameRules: newer, canManage: true }
+    ])
+    // A read again that fails after the row was tapped hands its failure
+    // on, for Game Rules to show.
+    reads.hold = new Promise(resolve => {
+      land = resolve
+    })
+    reads.fail = true
+    await fill('Name', 'Larks')
+    await press('Save name')
+    expect(reads.count).equals(3)
+    await press('Game Rules')
+    const failed = (opened.at(-1) as [unknown, Promise<unknown>])[1]
+    expect(failed).instanceOf(Promise)
+    let refused: unknown
+    await act(async () => {
+      land()
+      await failed.catch((caught: unknown) => {
+        refused = caught
+      })
+    })
+    expect(String(refused)).includes('Settings did not load')
+    await settle()
+    // Once failed, the row hands neither that failure nor what it shows,
+    // which may predate a Game Rules save: Game Rules reads for itself.
+    expect(text()).includes('Settings did not load')
+    await press('Game Rules')
+    expect(opened.at(-1)).deep.equals([
+      { kind: 'division', id: 'canonical' },
+      undefined
+    ])
+    await press('Game Rules')
+    expect(opened.at(-1)).deep.equals([
+      { kind: 'division', id: 'canonical' },
+      undefined
+    ])
+    expect(reads.count).equals(3)
+    // A read that lands again hands what it read.
+    reads.hold = undefined
+    reads.fail = false
+    await fill('Name', 'Finches')
+    await press('Save name')
+    await settle()
+    await press('Game Rules')
+    expect(opened.at(-1)).deep.equals([
+      { kind: 'division', id: 'canonical' },
+      { gameRules: null, resolvedGameRules: newer, canManage: true }
+    ])
+  })
+
+  it('reads from the server once this phone stored a Game Rules write, and offline hands no seed from its copy', async () => {
+    const f = fixture('team')
+    const read = f.client.group.bind(f.client)
+    /** The phone's copy, from before the Game Rules save. */
+    const copy = {
+      ...(await read({ kind: 'team', id: 'canonical' })),
+      gameRules: null,
+      resolvedGameRules: resolved
+    }
+    let offline = false
+    const asked: unknown[] = []
+    f.client.group = async (ref, options) => {
+      asked.push(options)
+      if (!offline) return copy
+      // As CachingClient: no signal answers the copy, unless from the server.
+      if (options?.fromServer === true) throw new Error('No signal')
+      return copy
+    }
+    const opened: unknown[] = []
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'canonical' }}
+        onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+      />
+    )
+    expect(asked).deep.equals([undefined])
+    // Game Rules saved Stealing on this phone; the signal drops after.
+    noteGameRulesWrite(f.client)
+    offline = true
+    await fill('Name', 'Wrens')
+    await press('Save name')
+    await settle()
+    expect(asked.at(-1)).deep.equals({ fromServer: true })
+    expect(text()).includes('No signal')
+    // What is shown stays, but Game Rules is handed none of it.
+    expect(find('Game Rules')).not.equals(undefined)
+    await press('Game Rules')
+    expect(opened.at(-1)).deep.equals([
+      { kind: 'team', id: 'canonical' },
+      undefined
+    ])
+  })
+
+  it('gives a non-administrator a read-only row in its own Rules card', async () => {
+    const f = fixture('division')
+    f.controls.allowed = false
+    const read = f.client.group.bind(f.client)
+    f.client.group = async ref => ({
+      ...(await read(ref)),
+      resolvedGameRules: resolved
+    })
+    const opened: unknown[] = []
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
+        onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+      />
+    )
+    await settle()
+    expect(text()).includes('RULES')
+    expect(text().indexOf('Game Rules')).lessThan(
+      text().indexOf('Only a current administrator')
+    )
+    await press('Game Rules')
+    expect(opened).deep.equals([
+      [
+        { kind: 'division', id: 'canonical' },
+        { gameRules: null, resolvedGameRules: resolved, canManage: false }
+      ]
+    ])
+  })
+
+  it('has no row when the answer carries no Game Rules', async () => {
+    for (const allowed of [true, false]) {
+      const f = fixture('team')
+      f.controls.allowed = allowed
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'team', id: 'canonical' }}
+        />
+      )
+      await settle()
+      expect(text()).not.includes('Game Rules')
       await unmount()
     }
   })

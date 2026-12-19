@@ -9,6 +9,7 @@ import {
   TeamStationClient
 } from '../common/api'
 import { HttpError } from '../common/errors'
+import { resolveGameRules } from '../common/gameRules/resolve'
 import type { GroupRef } from '../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import {
@@ -18,6 +19,7 @@ import {
   type SeasonDetail
 } from '../common/seasons'
 import { seasonTimeFrames } from '../common/seasonTimeFrames'
+import { servedGameRules } from '../common/servedGameRules'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { fill, find, press, settle, text } from '../test/gameFormDom'
@@ -187,6 +189,44 @@ async function pressTab(name: string): Promise<void> {
 describe('a league’s seasons in the app', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
+
+  it('opens a season’s Game Rules from its settings and by its address', async () => {
+    signedIn()
+    let reads = 0
+    const withRules = (detail: SeasonDetail): SeasonDetail => ({
+      ...detail,
+      gameRules: null,
+      divisionPairs: null,
+      resolvedGameRules: servedGameRules(
+        resolveGameRules([{ level: 'league', stored: { preset: 'ipride.B' } }])
+      )
+    })
+    proto.season = async id => {
+      reads++
+      return withRules(seasonOf(id, 'Demo Regular'))
+    }
+    await open('/seasons/szn_a/settings')
+    expect(text()).includes('iPride · Division B — from League')
+    const before = reads
+    await press('Game Rules')
+    expect(address()).equals('/seasons/szn_a/settings/game-rules')
+    expect(text()).includes('Rule set')
+    expect(find('Rule set')?.getAttribute('aria-label')).equals(
+      'Rule set, Inherit'
+    )
+    expect(reads).equals(before)
+    await press('Done')
+    expect(address()).equals('/seasons/szn_a/settings')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await open('/seasons/szn_a/settings/game-rules')
+    expect(text()).includes('Rule set')
+    await press('Done')
+    expect(address()).equals('/seasons/szn_a/settings')
+    expect(text()).includes('Season Settings')
+  })
 
   it('opens each season address on its screen', async () => {
     signedIn()
