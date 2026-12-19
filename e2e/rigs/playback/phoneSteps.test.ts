@@ -7,6 +7,7 @@ import type { Found } from './device'
 import {
   anglesShown,
   angleTour,
+  BAR_HIDDEN_MARGIN_MS,
   BAR_TRIES,
   barAttempt,
   barNote,
@@ -133,21 +134,48 @@ describe('playback probe: phone steps', function () {
   })
 
   it('taps for the scrub bar before every read, up to four times', function () {
-    const missed = { readMs: 900, found: false }
+    const missed = { readMs: 900, sinceTapMs: 1000, found: false }
     const steps: string[] = []
     for (let n = 1; n <= BAR_TRIES; n++) {
       steps.push(barAttempt(Array(n).fill(missed), CARD_HIDE_MS, 'ios').action)
     }
     assert.deepEqual(steps, ['tap', 'tap', 'tap', 'fail'])
     assert.deepEqual(
-      barAttempt([missed, { readMs: 1200, found: true }], CARD_HIDE_MS, 'ios'),
+      barAttempt(
+        [missed, { readMs: 1200, sinceTapMs: 1300, found: true }],
+        CARD_HIDE_MS,
+        'ios'
+      ),
       { action: 'found' }
+    )
+  })
+
+  it('taps again after a fast miss only once the bar has surely hidden', function () {
+    // A fast read that missed a bar not yet drawn: the controls may be up,
+    // and a tap on the scrub row then would seek.
+    assert.deepEqual(
+      barAttempt(
+        [{ readMs: 300, sinceTapMs: 400, found: false }],
+        CARD_HIDE_MS,
+        'android'
+      ),
+      { action: 'tap', waitMs: CARD_HIDE_MS + BAR_HIDDEN_MARGIN_MS - 400 }
+    )
+    // A slow read has already outlasted the bar: tap at once.
+    assert.deepEqual(
+      barAttempt(
+        [{ readMs: 2900, sinceTapMs: 3000, found: false }],
+        CARD_HIDE_MS,
+        'ios'
+      ),
+      { action: 'tap', waitMs: 0 }
     )
   })
 
   it('fails a bar a fast read never saw, naming every read', function () {
     const tries = [2500, 900, 3100, 2400].map(readMs => ({
       readMs,
+      sinceTapMs: readMs + 100,
       found: false
     }))
     assert.deepEqual(barAttempt(tries, 2000, 'ios'), {
@@ -160,6 +188,7 @@ describe('playback probe: phone steps', function () {
   it('blocks on Mason when every read was slower than the bar stays up', function () {
     const tries = [2500, 2200.4, 3100, 2400].map(readMs => ({
       readMs,
+      sinceTapMs: readMs + 100,
       found: false
     }))
     assert.deepEqual(barAttempt(tries, 2000, 'ios'), {
@@ -169,12 +198,31 @@ describe('playback probe: phone steps', function () {
     })
   })
 
+  it('fails four slow misses when a slow read found the bar earlier in the run', function () {
+    const tries = [2500, 2200, 3100, 2400].map(readMs => ({
+      readMs,
+      sinceTapMs: readMs + 100,
+      found: false
+    }))
+    const earlier = [
+      { readMs: 900, sinceTapMs: 1000, found: true },
+      { readMs: 2800.6, sinceTapMs: 2900, found: true }
+    ]
+    assert.deepEqual(barAttempt(tries, 2000, 'ios', earlier), {
+      action: 'fail',
+      reason:
+        'no Position in the game on screen after 4 taps (tree reads 2500, 2200, 3100, 2400 ms); an earlier read of 2801 ms found it, so the reads are not too slow'
+    })
+    // Only fast reads found it earlier: slowness is still the likely cause.
+    assert.equal(barAttempt(tries, 2000, 'ios', [earlier[0]]).action, 'blocked')
+  })
+
   it('notes which tap found the bar and how long each read took', function () {
     assert.equal(
       barNote(
         [
-          { readMs: 2310.6, found: false },
-          { readMs: 1840, found: true }
+          { readMs: 2310.6, sinceTapMs: 2400, found: false },
+          { readMs: 1840, sinceTapMs: 1900, found: true }
         ],
         2000
       ),

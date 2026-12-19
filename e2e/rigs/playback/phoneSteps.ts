@@ -79,37 +79,61 @@ export function closeAttempt(
 /** Tap-then-read tries for the scrub bar before the row gives up. */
 export const BAR_TRIES = 4
 
+/**
+ * Past the controls' time up, how long a retry waits more before it taps:
+ * a tap on the scrub row while the controls are up seeks, so a retry taps
+ * only once they have surely hidden, when a tap there only shows them.
+ */
+export const BAR_HIDDEN_MARGIN_MS = 500
+
 /** One tap that calls the scrub bar up, and the tree read right after it. */
 export interface BarTry {
   /** How long the tree read took. */
   readMs: number
+  /** From the tap to the end of its read. */
+  sinceTapMs: number
   found: boolean
 }
 
 export type BarStep =
   | { action: 'found' }
-  | { action: 'tap' }
+  | { action: 'tap'; waitMs: number }
   | { action: 'blocked'; reason: string }
   | { action: 'fail'; reason: string }
 
 /**
  * The scrub bar hides `upMs` after the tap that calls it up, so each try
- * taps right before its read. A read that finds no bar means the controls
- * are already hidden (or the tap was lost), so the next tap shows them
- * rather than hiding them. When every read that missed it took longer than
- * the controls stay up, the device was too slow to see the bar: a Mason
- * gap, not the app.
+ * taps right before its read. A tap on the scrub row while the bar is up
+ * seeks the take, so after a read that missed, the next tap waits until the
+ * bar has surely hidden (`waitMs`): a read can miss a bar that is showing,
+ * one not yet drawn or exposed.
+ *
+ * When every read that missed took longer than the bar stays up, the device
+ * may simply be too slow to see it: a Mason gap, but only while nothing in
+ * the run says otherwise. `earlier` holds this run's tries from earlier
+ * calls; a read slower than `upMs` that found the bar there shows a slow
+ * read can catch it, so four slow misses then are the app's, and fail.
  */
 export function barAttempt(
   tries: readonly BarTry[],
   upMs: number,
-  platform: string
+  platform: string,
+  earlier: readonly BarTry[] = []
 ): BarStep {
   const last = tries.at(-1)
   if (last?.found === true) return { action: 'found' }
-  if (tries.length < BAR_TRIES) return { action: 'tap' }
+  if (tries.length < BAR_TRIES) {
+    return {
+      action: 'tap',
+      waitMs: Math.max(
+        0,
+        upMs + BAR_HIDDEN_MARGIN_MS - (last?.sinceTapMs ?? Infinity)
+      )
+    }
+  }
   const reads = tries.map(t => Math.round(t.readMs)).join(', ')
-  if (tries.every(t => t.readMs > upMs)) {
+  const slowFound = earlier.find(t => t.found && t.readMs > upMs)
+  if (tries.every(t => t.readMs > upMs) && slowFound == null) {
     return {
       action: 'blocked',
       reason: masonGap(
@@ -120,7 +144,11 @@ export function barAttempt(
   }
   return {
     action: 'fail',
-    reason: `no Position in the game on screen after ${tries.length} taps (tree reads ${reads} ms)`
+    reason:
+      `no Position in the game on screen after ${tries.length} taps (tree reads ${reads} ms)` +
+      (slowFound == null
+        ? ''
+        : `; an earlier read of ${Math.round(slowFound.readMs)} ms found it, so the reads are not too slow`)
   }
 }
 

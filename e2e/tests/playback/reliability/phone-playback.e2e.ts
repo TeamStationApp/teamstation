@@ -1164,8 +1164,11 @@ async function playbackReliability(
     // can be lost (iPhone Safari's "Swipe up for full screen" hint takes
     // the first touch after full screen): every read gets its own tap
     // right before it, and each read is timed against the bar's time up.
+    // A tap on the scrub row while the bar is up seeks, so after a miss the
+    // next tap waits until the bar has surely hidden (`barAttempt`).
     const tries: BarTry[] = []
     for (;;) {
+      const tapAt = Date.now()
       await callBar()
       const readFrom = Date.now()
       const nodes = await tree()
@@ -1174,22 +1177,35 @@ async function playbackReliability(
       const bar =
         findExact(nodes, 'Position in the game')[0] ??
         nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
-      tries.push({ readMs: Date.now() - readFrom, found: bar != null })
-      const next = barAttempt(tries, CARD_HIDE_MS, platform)
-      if (next.action === 'found' && bar != null) {
+      const now = Date.now()
+      tries.push({
+        readMs: now - readFrom,
+        sinceTapMs: now - tapAt,
+        found: bar != null
+      })
+      const next = barAttempt(tries, CARD_HIDE_MS, platform, barTries)
+      if (next.action === 'found') {
+        if (bar == null) throw new Error('a found scrub bar with no node')
+        barTries.push(...tries)
         barNotes.push(barNote(tries, CARD_HIDE_MS))
         return { bar, nodes }
       }
-      if (next.action === 'blocked') throw new BlockedError(next.reason)
-      if (next.action === 'fail') {
-        const shot = join(artifacts, `missing-bar-${Date.now()}.png`)
-        writeFileSync(shot, await device.screenshot())
-        throw new Error(`${next.reason} (see ${shot})`)
+      if (next.action === 'tap') {
+        await pause(next.waitMs)
+        continue
       }
+      const shot = join(artifacts, `missing-bar-${Date.now()}.png`)
+      writeFileSync(shot, await device.screenshot())
+      if (next.action === 'blocked') {
+        throw new BlockedError(`${next.reason} (see ${shot})`)
+      }
+      throw new Error(`${next.reason} (see ${shot})`)
     }
   }
   /** How each call for the scrub bar went, noted on the first scrub. */
   const barNotes: string[] = []
+  /** Every tap-then-read of this run's earlier calls for the bar. */
+  const barTries: BarTry[] = []
 
   /** Android's own "Viewing full screen" card, which sits over the grid until dismissed. */
   const dismissSystemCards = async (): Promise<void> => {
