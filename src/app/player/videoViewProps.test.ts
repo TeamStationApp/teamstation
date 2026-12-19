@@ -34,6 +34,7 @@ describe("what a phone tile that ran dry still lacks at its player's ready", fun
     expect(refillSec({ startSec: 2, rebufferSec: 5 })).equals(3)
     expect(refillSec({ startSec: 5 })).equals(0)
     expect(refillSec({ startSec: 5, rebufferSec: 2 })).equals(0)
+    expect(refillSec(TILE_BUFFER)).equals(3)
     expect(forwardBufferSec({ aheadSec: 12 })).equals(12)
   })
 })
