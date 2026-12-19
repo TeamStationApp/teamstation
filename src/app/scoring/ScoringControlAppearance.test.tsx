@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
-import { fadingIn } from '../../test/fadingIn'
+import { fadingIn } from '../../test/drawnFade'
 import { scoringSession } from '../../test/scoringSession'
 import { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'

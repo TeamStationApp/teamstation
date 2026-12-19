@@ -1606,6 +1606,9 @@ function ScoringPanel(props: {
   // The rule choices sheet opens with the screen while a choice is pending;
   // Cancel puts it away until the setup toast's Answer asks for it again.
   const [choicesOpen, setChoicesOpen] = useState(true)
+  // The rule choices sheet was opened from the setup toast's Answer, which
+  // stays under it until the choices are answered or the sheet cancelled.
+  const [choicesFromToast, setChoicesFromToast] = useState(false)
   // The rules card shows once per opening, until Dismiss.
   const [rulesCardDismissed, setRulesCardDismissed] = useState(false)
   // The play whose rule notice was put away with Done, and the one the game
@@ -3460,11 +3463,20 @@ function ScoringPanel(props: {
   }
   // One card at a time at the top of the field: the rule choices sheet,
   // then a plan-sync card, then the rules card; the setup toast waits for
-  // the sheet to close and the rules card to be put away, so it comes once,
-  // after both, and never stands behind the sheet only to go as the card
-  // takes its place.
+  // the first sheet to close and the rules card to be put away, so it comes
+  // once, after both, and never stands behind that sheet only to go as the
+  // card takes its place. A sheet its Answer opens lies over it: it stays
+  // there, and the chips stay away, until the choices are answered.
   const gameRules = rulesOf(session)
-  const choicesPending = gameRules.pending.length > 0 && !pitched
+  // An answer the screen holds (a post's, or a read's) before the session
+  // has taken its rules: its choices are the game's already, so nothing asks
+  // for them in between.
+  const takingRules =
+    rulesAnswer != null &&
+    JSON.stringify(rulesAnswer.rules) !== JSON.stringify(gameRules)
+      ? rulesAnswer.rules
+      : gameRules
+  const choicesPending = takingRules.pending.length > 0 && !pitched
   const choicesShown = choicesOpen && choicesPending && !status.readOnly
   const rulesCardUp =
     !rulesCardDismissed &&
@@ -3473,7 +3485,7 @@ function ScoringPanel(props: {
     !choicesShown
   const setupWarning =
     !rulesCardUp &&
-    !choicesShown &&
+    (!choicesShown || choicesFromToast) &&
     !status.readOnly &&
     setupEditable(state) &&
     !menu &&
@@ -3595,6 +3607,7 @@ function ScoringPanel(props: {
           ? {
               onSetLineup: () => {
                 setChoicesOpen(true)
+                setChoicesFromToast(true)
               },
               actionLabel: lstrings.scoring_rule_choices_answer
             }
@@ -4646,9 +4659,11 @@ function ScoringPanel(props: {
           gameId={props.gameId}
           onClose={() => {
             setChoicesOpen(false)
+            setChoicesFromToast(false)
           }}
           onAnswered={answer => {
             setChoicesOpen(false)
+            setChoicesFromToast(false)
             takeRules(answer)
           }}
         />

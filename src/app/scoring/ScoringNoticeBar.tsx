@@ -215,13 +215,19 @@ export function ScoringNoticeBar({
       duration: !reducedMotion ? 200 : shown ? 160 : 120,
       useNativeDriver: Platform.OS !== 'web'
     })
-    move.start(({ finished }) => {
-      if (finished && !shown) {
-        last.current = undefined
-        setExiting(undefined)
-      }
+    // It starts with the first frame drawn after the change, not at the
+    // commit, so a page slow to paint that frame still shows all of it, and
+    // what goes stays drawn until its move has ended.
+    const frame = requestAnimationFrame(() => {
+      move.start(({ finished }) => {
+        if (finished && !shown) {
+          last.current = undefined
+          setExiting(undefined)
+        }
+      })
     })
     return () => {
+      cancelAnimationFrame(frame)
       move.stop()
     }
   }, [progress, reducedMotion, shown])

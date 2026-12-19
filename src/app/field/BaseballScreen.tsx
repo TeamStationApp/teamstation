@@ -19,9 +19,9 @@ import {
 import type { TagTarget } from '../../common/eventTags'
 import type { GameState } from '../../common/scoring/state'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { FadeView } from '../components/FadeView'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
-import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import {
   InstructionToast,
@@ -436,6 +436,14 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
+  // The limit chips go while the instruction toast lies over the board, and
+  // stay drawn as they fade out.
+  const chipsUp =
+    props.instruction == null &&
+    props.remainingMs == null &&
+    props.onFinish == null
+  const [chipsDrawn, setChipsDrawn] = useState(chipsUp)
+  if (chipsUp && !chipsDrawn) setChipsDrawn(true)
   // The pitch buttons' names under the game's rules (a two-strike foul's).
   const pitchFaces =
     props.boxState == null ? undefined : pitchLabels(props.boxState)
@@ -646,20 +654,21 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
               width: bounds?.width
             }}
           >
-            {/* The chips go as the toast comes over the board, and come back
-                as it goes: they grow and shrink under the board as they fade,
-                or with Reduce Motion on only fade. */}
-            <Reveal
-              testID="ruleChipsRow"
-              appear
-              shown={
-                props.instruction == null &&
-                props.remainingMs == null &&
-                props.onFinish == null
-              }
-            >
-              {props.ruleChips}
-            </Reveal>
+            {/* The chips fade out where they stand as the toast comes over
+                the board, and back in as it goes: the row never changes its
+                size or place. */}
+            {chipsDrawn && (
+              <FadeView
+                testID="ruleChipsRow"
+                shown={chipsUp}
+                from={0}
+                onHidden={() => {
+                  setChipsDrawn(false)
+                }}
+              >
+                {props.ruleChips}
+              </FadeView>
+            )}
           </View>
         )}
         {props.children}

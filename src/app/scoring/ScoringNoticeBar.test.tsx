@@ -62,6 +62,12 @@ describe('the scoring notice bar', function () {
       )
     })
   }
+  /** A frame: each move starts on the first frame drawn after its change. */
+  const nextFrame = async (): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+  }
   const bar = (): HTMLElement | null =>
     host.querySelector('[data-testid="scoringNotice"]')
   const label = (): HTMLElement =>
@@ -96,6 +102,7 @@ describe('the scoring notice bar', function () {
       expect(label().dataset.testid).equals('scoringSaveStatus')
       expect(box.querySelector('[role="button"]')).equals(null)
       await draw(null)
+      await nextFrame()
       expect(host.textContent).equals('')
     })
   it('has AA contrast in both themes', () => {
@@ -306,15 +313,21 @@ describe('the scoring notice bar', function () {
    */
   const observeTiming = (
     moves: Array<{ to: number; duration?: number }>
-  ): { ended: () => Promise<void>; restore: () => void } => {
+  ): {
+    started: () => number
+    ended: () => Promise<void>
+    restore: () => void
+  } => {
     const timing = Animated.timing
     const ends: Array<() => void> = []
+    let started = 0
     const observedTiming: typeof Animated.timing = (value, config) => {
       moves.push({ to: Number(config.toValue), duration: config.duration })
       const move = timing(value, config)
       return {
         ...move,
         start: callback => {
+          started++
           ends.push(() => {
             const moved = value as Animated.Value
             moved.setValue(Number(config.toValue))
@@ -329,7 +342,9 @@ describe('the scoring notice bar', function () {
       value: observedTiming
     })
     return {
+      started: () => started,
       ended: async () => {
+        await nextFrame()
         await act(async () => {
           for (const end of ends.splice(0)) end()
         })
@@ -389,7 +404,7 @@ describe('the scoring notice bar', function () {
   it('with Reduce Motion on, fades a rule notice in and out where it stands rather than sliding', async () => {
     reduced = true
     const moves: Array<{ to: number; duration?: number }> = []
-    const { ended, restore } = observeTiming(moves)
+    const { started, ended, restore } = observeTiming(moves)
     try {
       await draw(rule)
       const strip = host.querySelector<HTMLElement>(
@@ -400,11 +415,19 @@ describe('the scoring notice bar', function () {
       expect(strip.style.opacity).equals('0')
       await ended()
       expect(strip.style.opacity).equals('1')
+      const before = started()
       await draw(null)
       expect(moves).deep.equals([
         { to: 0, duration: 160 },
         { to: 1, duration: 120 }
       ])
+      // The fade out starts with the first frame drawn after Done, not in
+      // its commit: until then the strip stands as it was, wholly seen.
+      expect(started()).equals(before)
+      expect(strip.style.opacity).equals('1')
+      expect(host.textContent).includes('Over the home-run limit')
+      await nextFrame()
+      expect(started()).equals(before + 1)
       expect(host.textContent).includes('Over the home-run limit')
       await ended()
       expect(host.textContent).equals('')

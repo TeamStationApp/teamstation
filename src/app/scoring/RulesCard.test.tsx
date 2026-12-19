@@ -20,7 +20,7 @@ import {
 } from '../../common/scoring/session'
 import { COALESCE_MS } from '../../common/screenScope'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
-import { fadingIn } from '../../test/fadingIn'
+import { fadeDone, fadingIn } from '../../test/drawnFade'
 import { FakeScopeSocket, testClock } from '../../test/fakeScreenScope'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -127,21 +127,6 @@ async function moving(): Promise<void> {
   })
   root = undefined
   document.body.replaceChildren()
-}
-
-/**
- * Tells the view around the card how tall the card laid out: jsdom lays out
- * nothing.
- */
-async function layOutCard(height: number): Promise<void> {
-  const inner = card()!.parentElement as HTMLElement & {
-    __reactLayoutHandler?: (event: unknown) => void
-  }
-  await act(async () => {
-    inner.__reactLayoutHandler?.({
-      nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
-    })
-  })
 }
 
 async function settle(): Promise<void> {
@@ -727,32 +712,46 @@ describe('the rules card on the scoring screen', function () {
     expect(document.body.textContent).not.includes('Assign a pitcher')
     expect(byLabel('Set Lineup')).equals(null)
     await click('Dismiss')
+    await fadeDone(act)
     expect(card()).equals(null)
     expect(document.body.textContent).includes('Insufficient batting lineup.')
     expect(byLabel('Set Lineup')).not.equals(null)
   })
 
-  it('goes up as it fades on Dismiss, drawn until it has gone but read by nobody and untouched, then unmounts', async function () {
-    await moving()
-    await scoring(NINE(), () =>
-      json(404, { code: 'notFound', message: 'Not found' })
-    )
-    expect(card()).not.equals(null)
-    await layOutCard(120)
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 300))
+  for (const motion of [true, false])
+    it(`fades out where it stands on Dismiss${motion ? '' : ' with Reduce Motion on'}, its lines in it, read by nobody and untouched, then leaves nothing behind`, async function () {
+      if (motion) await moving()
+      await scoring(NINE(), () =>
+        json(404, { code: 'notFound', message: 'Not found' })
+      )
+      await fadeDone(act)
+      const [summary] = rulesCardLines(NINE(), TEAMS)
+      const lines = (): HTMLElement[] =>
+        [...document.querySelectorAll<HTMLElement>('[dir]')].filter(
+          each =>
+            each.textContent === summary ||
+            each.textContent?.startsWith('Rules: iPride') === true
+        )
+      expect(lines()).has.length(2)
+      await click('Dismiss')
+      // Still drawn as it goes, as it was: the same card, its lines in it.
+      expect(card()?.textContent).includes('iPride · Division C')
+      expect(lines()).has.length(2)
+      for (const line of lines())
+        expect(line.closest('[data-testid="rulesCard"]')).equals(card())
+      const going = card()!.parentElement!
+      expect(going.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(going.parentElement!).pointerEvents).equals(
+        'none'
+      )
+      // Its size and place stay: only its opacity moves.
+      expect([going.style.height, going.style.position]).deep.equals(['', ''])
+      expect(Number(going.style.opacity)).at.most(1)
+      await fadeDone(act)
+      expect(card()).equals(null)
+      // Not a word of it is left to fade on its own.
+      expect(lines()).has.length(0)
     })
-    await click('Dismiss')
-    // Still drawn as it goes, as it was.
-    expect(card()?.textContent).includes('iPride · Division C')
-    const going = card()!.parentElement!.parentElement!
-    expect(going.getAttribute('aria-hidden')).equals('true')
-    expect(getComputedStyle(going.parentElement!).pointerEvents).equals('none')
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 300))
-    })
-    expect(card()).equals(null)
-  })
 
   it('is not mounted while a plan-sync card is up, and comes back once it is answered', async function () {
     await scoring(
@@ -773,6 +772,7 @@ describe('the rules card on the scoring screen', function () {
     expect(document.querySelector('[data-testid="planSyncNotice"]')).not.equals(
       null
     )
+    await fadeDone(act)
     expect(card(), 'under the plan card').equals(null)
     // Each side's card in turn.
     await click('Accept')

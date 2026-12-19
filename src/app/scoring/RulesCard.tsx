@@ -15,7 +15,7 @@ import type {
 import { rulesSummary } from '../../common/gameRules/summary'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import { CrossFade } from '../components/CrossFade'
-import { Reveal } from '../components/Reveal'
+import { FadeView } from '../components/FadeView'
 import type { StringKey } from '../locales/en_US'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -101,9 +101,9 @@ const problemOf = (error: unknown): string =>
  * and, for a game between divisions, what their pair decided. Dismiss puts
  * it away; All rules lists every switch; Game rules, offered before the
  * first pitch to whoever may set the game's own rules, picks its preset.
- * It drops in from the top as it fades in and goes back up as it fades out
- * (with Reduce Motion on it only fades), taking no touch as it goes; a line
- * the rules change cross-fades where it stands.
+ * It fades in and out where it stands, never changing its size or place,
+ * taking no touch as it goes; a line the rules change cross-fades where it
+ * stands.
  */
 export function RulesCard({
   shown = true,
@@ -133,6 +133,9 @@ export function RulesCard({
 }): React.ReactElement {
   const theme = useTheme()
   const [open, setOpen] = useState<'all' | 'game' | null>(null)
+  // Drawn while up, and while it fades out after.
+  const [drawn, setDrawn] = useState(shown)
+  if (shown && !drawn) setDrawn(true)
   const textButton = (
     label: string,
     onPress: () => void
@@ -161,85 +164,93 @@ export function RulesCard({
       pointerEvents={shown ? 'box-none' : 'none'}
       style={{ position: 'absolute', top, left: 12, right: 12, zIndex: 99 }}
     >
-      <Reveal appear shown={shown}>
-        <View
-          testID="rulesCard"
-          style={{
-            borderRadius: theme.rem(theme.radiusRem),
-            borderWidth: 2,
-            borderColor: theme.scoringInstructionBorder,
-            backgroundColor: theme.scoringInstructionBackground,
-            padding: 12,
-            gap: 6
+      {drawn && (
+        <FadeView
+          shown={shown}
+          from={0}
+          onHidden={() => {
+            setDrawn(false)
           }}
         >
-          <CrossFade value={first}>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{
-                fontFamily: theme.semiBoldTextFont,
-                color: theme.scoringInstructionText,
-                fontSize: 16
-              }}
-            >
-              {first}
-            </Text>
-          </CrossFade>
-          {rest.map((line, index) => (
-            // By its place, so a line the rules change cross-fades.
-            <CrossFade key={index} value={line}>
-              <Text
-                style={{
-                  fontFamily: theme.regularTextFont,
-                  color: theme.scoringInstructionText,
-                  fontSize: 14
-                }}
-              >
-                {line}
-              </Text>
-            </CrossFade>
-          ))}
           <View
-            testID="rulesCardActions"
+            testID="rulesCard"
             style={{
-              flexDirection: 'row',
-              justifyContent: 'flex-end',
-              alignItems: 'center',
-              gap: 12
+              borderRadius: theme.rem(theme.radiusRem),
+              borderWidth: 2,
+              borderColor: theme.scoringInstructionBorder,
+              backgroundColor: theme.scoringInstructionBackground,
+              padding: 12,
+              gap: 6
             }}
           >
-            {textButton(lstrings.scoring_rules_dismiss, onDismiss)}
-            {textButton(lstrings.scoring_rules_all, () => {
-              setOpen('all')
-            })}
-            {editable && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={lstrings.scoring_rules_game}
-                onPress={() => {
-                  setOpen('game')
-                }}
+            <CrossFade value={first}>
+              <Text
+                accessibilityLiveRegion="polite"
                 style={{
-                  minHeight: 44,
-                  paddingHorizontal: 16,
-                  borderRadius: theme.rem(theme.radiusRem),
-                  backgroundColor: theme.scoringSafeColor,
-                  justifyContent: 'center'
+                  fontFamily: theme.semiBoldTextFont,
+                  color: theme.scoringInstructionText,
+                  fontSize: 16
                 }}
               >
+                {first}
+              </Text>
+            </CrossFade>
+            {rest.map((line, index) => (
+              // By its place, so a line the rules change cross-fades.
+              <CrossFade key={index} value={line}>
                 <Text
                   style={{
-                    color: theme.scoringDecisionText,
-                    fontFamily: theme.semiBoldTextFont
+                    fontFamily: theme.regularTextFont,
+                    color: theme.scoringInstructionText,
+                    fontSize: 14
                   }}
                 >
-                  {lstrings.scoring_rules_game}
+                  {line}
                 </Text>
-              </Pressable>
-            )}
+              </CrossFade>
+            ))}
+            <View
+              testID="rulesCardActions"
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                gap: 12
+              }}
+            >
+              {textButton(lstrings.scoring_rules_dismiss, onDismiss)}
+              {textButton(lstrings.scoring_rules_all, () => {
+                setOpen('all')
+              })}
+              {editable && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={lstrings.scoring_rules_game}
+                  onPress={() => {
+                    setOpen('game')
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 16,
+                    borderRadius: theme.rem(theme.radiusRem),
+                    backgroundColor: theme.scoringSafeColor,
+                    justifyContent: 'center'
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: theme.scoringDecisionText,
+                      fontFamily: theme.semiBoldTextFont
+                    }}
+                  >
+                    {lstrings.scoring_rules_game}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
           </View>
-        </View>
-      </Reveal>
+        </FadeView>
+      )}
       {shown && open === 'all' && (
         <AllRulesSheet
           rules={rules}

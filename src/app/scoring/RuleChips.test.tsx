@@ -8,7 +8,7 @@ import { AccessibilityInfo } from 'react-native'
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import type { GamePlay, GameState } from '../../common/scoring/state'
-import { fadingIn } from '../../test/fadingIn'
+import { fadeDone, fadingIn, leaving } from '../../test/drawnFade'
 import { scoringSession } from '../../test/scoringSession'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { BaseballScreen } from '../field/BaseballScreen'
@@ -150,15 +150,29 @@ describe('the rule chips', () => {
     state.liveData.plays.allPlays.push(homeRun('top'))
     await render(<RuleChips state={state} teams={TEAMS} />)
     await frame()
+    // The same pills: only the words that changed are drawn anew, fading in
+    // over the old, which fade out where they stood in the same pill.
+    expect(pills()[0]).equals(away)
+    expect(pills()[1]).equals(home)
+    const words = (pill: HTMLElement): HTMLElement[] => [
+      ...pill.querySelectorAll<HTMLElement>('[dir]')
+    ]
+    expect(
+      words(away).map(each => [each.textContent, leaving(each)])
+    ).deep.equals([
+      ['VISITORS HR 1/1', false],
+      ['VISITORS HR 0/1', true]
+    ])
+    expect(fadingIn(words(away)[0])).equals(true)
+    expect(words(home).map(each => each.textContent)).deep.equals([
+      'HOSTS HR 0/3'
+    ])
+    expect(fadingIn(words(home)[0])).equals(false)
+    await fadeDone(act)
     expect(pills().map(pill => pill.textContent)).deep.equals([
       'VISITORS HR 1/1',
       'HOSTS HR 0/3'
     ])
-    // The same pills: only the words that changed are drawn anew, fading in.
-    expect(pills()[0]).equals(away)
-    expect(pills()[1]).equals(home)
-    expect(fadingIn(away.querySelector('[dir]'))).equals(true)
-    expect(fadingIn(home.querySelector('[dir]'))).equals(false)
   })
 
   it('has none for Baseball', async () => {
@@ -207,46 +221,67 @@ describe('the rule chips', () => {
     // Under the board, which before it is measured stands 75 from the top.
     expect(Number.parseFloat(row!.parentElement!.style.top)).at.least(75)
     await render(screen('Tap where the ball landed'))
+    await fadeDone(act)
     expect(document.querySelector('[data-testid="ruleChipsRow"]')).equals(null)
   })
 
-  it('shrinks away as it fades when the instruction toast comes, hidden and untouched, and grows back as it goes', async () => {
-    await moving()
-    const state = limited(1, 1)
-    const screen = (instruction?: string): React.ReactElement => (
-      <BaseballScreen
-        boxState={state}
-        field={{
-          players: [],
-          selected: '',
-          onSelect: () => undefined,
-          view: 'home',
-          zoom: 1
-        }}
-        onMenu={() => undefined}
-        onUndo={() => undefined}
-        onPitch={() => undefined}
-        canPitch
-        summary="Game"
-        instruction={instruction}
-        ruleChips={<RuleChips state={state} teams={TEAMS} />}
-      />
-    )
-    const row = (): HTMLElement | null =>
-      document.querySelector<HTMLElement>('[data-testid="ruleChipsRow"]')
-    await render(screen())
-    await layOut('ruleChipsRow', 24)
-    await wait(300)
-    expect(row()?.getAttribute('aria-hidden')).not.equals('true')
-    await render(screen('Tap where the ball landed'))
-    // Still drawn as it goes, as it was, but read by nobody and untouched.
-    expect(row()?.textContent).includes('VISITORS HR 0/1')
-    expect(row()?.getAttribute('aria-hidden')).equals('true')
-    expect(getComputedStyle(row()!).pointerEvents).equals('none')
-    await wait(300)
-    expect(row()).equals(null)
-    await render(screen())
-    expect(row()?.textContent).includes('VISITORS HR 0/1')
-    expect(row()?.getAttribute('aria-hidden')).not.equals('true')
-  })
+  for (const motion of [true, false])
+    it(`fades out where it stands as the instruction toast comes${motion ? '' : ' with Reduce Motion on'}, hidden and untouched, its size and place steady, and fades back as it goes`, async () => {
+      if (motion) await moving()
+      const state = limited(1, 1)
+      const screen = (instruction?: string): React.ReactElement => (
+        <BaseballScreen
+          boxState={state}
+          field={{
+            players: [],
+            selected: '',
+            onSelect: () => undefined,
+            view: 'home',
+            zoom: 1
+          }}
+          onMenu={() => undefined}
+          onUndo={() => undefined}
+          onPitch={() => undefined}
+          canPitch
+          summary="Game"
+          instruction={instruction}
+          ruleChips={<RuleChips state={state} teams={TEAMS} />}
+        />
+      )
+      const row = (): HTMLElement | null =>
+        document.querySelector<HTMLElement>('[data-testid="ruleChipsRow"]')
+      const steady = (): void => {
+        // No height of its own, no place out of the page's flow: its size
+        // and place are its pills'.
+        expect([row()!.style.height, row()!.style.position]).deep.equals([
+          '',
+          ''
+        ])
+      }
+      await render(screen())
+      await layOut('ruleChipsRow', 24)
+      await fadeDone(act)
+      expect(row()?.getAttribute('aria-hidden')).not.equals('true')
+      expect(Number(row()!.style.opacity)).equals(1)
+      steady()
+      await render(screen('Tap where the ball landed'))
+      // Still drawn as it goes, as it was, but read by nobody and untouched.
+      expect(row()?.textContent).includes('VISITORS HR 0/1')
+      expect(row()?.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(row()!).pointerEvents).equals('none')
+      steady()
+      await wait(60)
+      expect(row(), 'still fading').not.equals(null)
+      expect(Number(row()!.style.opacity)).lessThan(1)
+      steady()
+      await fadeDone(act)
+      expect(row()).equals(null)
+      await render(screen())
+      expect(row()?.textContent).includes('VISITORS HR 0/1')
+      expect(row()?.getAttribute('aria-hidden')).not.equals('true')
+      expect(Number(row()!.style.opacity)).equals(0)
+      steady()
+      await fadeDone(act)
+      expect(Number(row()!.style.opacity)).equals(1)
+    })
 })

@@ -4211,6 +4211,10 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     )
     expect(text()).includes('Over the home-run limit — batter out.')
     await press('Done')
+    // It slides away from the first frame drawn after Done, then is gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
     expect(text()).not.includes('Over the home-run limit')
     // Put away, it stays away across a redraw.
     await render({})

@@ -17,6 +17,7 @@ import {
   type SessionContext
 } from '../../common/scoring/session'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
+import { fadeDone } from '../../test/drawnFade'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -316,12 +317,18 @@ describe('the rule choices on the scoring screen', function () {
       setup,
       rules: served
     })
+    // The game's read after the answer is held, as a slow one is, until
+    // the test lets it go.
+    let release: () => void = () => undefined
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
     const reading = {
       ...store,
-      load: async (gameId: string) => ({
-        ...(await store.load(gameId)),
-        context: context()
-      })
+      load: async (gameId: string) => {
+        if (served === chosen) await held
+        return { ...(await store.load(gameId)), context: context() }
+      }
     }
     const posts: unknown[] = []
     const client = testCachingClient({
@@ -370,14 +377,30 @@ describe('the rule choices on the scoring screen', function () {
     expect(card()).not.equals(null)
     expect(byLabel('Answer')).equals(null)
     await click('Dismiss')
+    await fadeDone(act)
     expect(document.body.textContent).includes("Answer the game's rule choices")
+    const chips = (): Element | null =>
+      document.querySelector('[data-testid="ruleChipsRow"]')
+    expect(chips()).equals(null)
     await click('Answer')
     expect(byLabel('Start with these rules')).not.equals(null)
+    // The sheet its Answer opened lies over the toast, which stays, and the
+    // chips stay away under it: nothing behind the sheet comes or goes.
+    expect(document.body.textContent).includes("Answer the game's rule choices")
+    expect(chips()).equals(null)
     await click("Home team's limit — 5 each")
     await click('Start with these rules')
     await settle()
     expect(posts).deep.equals([{ homeRuns: 'home' }])
     expect(byLabel('Start with these rules')).equals(null)
+    // Answered, though the game has not read its new rules yet: the toast
+    // does not come back to ask again in between.
+    expect(document.body.textContent).not.includes(
+      "Answer the game's rule choices"
+    )
+    release()
+    await settle()
+    await fadeDone(act)
     expect(document.body.textContent).not.includes(
       "Answer the game's rule choices"
     )
