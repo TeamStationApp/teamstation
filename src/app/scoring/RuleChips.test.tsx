@@ -1,17 +1,23 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import type { GamePlay, GameState } from '../../common/scoring/state'
+import { fadingIn } from '../../test/fadingIn'
 import { scoringSession } from '../../test/scoringSession'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { BaseballScreen } from '../field/BaseballScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
-import { RuleChips, ruleChips } from './RuleChips'
+import { ruleChipItems, RuleChips, ruleChips } from './RuleChips'
 
+const query = AccessibilityInfo.isReduceMotionEnabled
+const subscribe = AccessibilityInfo.addEventListener
 let root: Root | undefined
 afterEach(async () => {
   await act(async () => {
@@ -19,7 +25,51 @@ afterEach(async () => {
   })
   root = undefined
   document.body.replaceChildren()
+  if (AccessibilityInfo.isReduceMotionEnabled !== query) {
+    // The setting each view remembers goes back to the page's own.
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+    await render(<Heard />)
+    await wait(0)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  }
 })
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+/** A view that hears the Reduce Motion setting, which every view then remembers. */
+function Heard(): null {
+  useMotionPreference()
+  return null
+}
+/**
+ * Tells the children's own view of the view named how tall they laid out:
+ * jsdom lays out nothing.
+ */
+async function layOut(testID: string, height: number): Promise<void> {
+  const inner = document.querySelector(`[data-testid="${testID}"]`)!
+    .firstElementChild as HTMLElement & {
+    __reactLayoutHandler?: (event: unknown) => void
+  }
+  await act(async () => {
+    inner.__reactLayoutHandler?.({
+      nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
+    })
+  })
+}
+/** Reduce Motion off, as every view hears it. */
+async function moving(): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => false
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  await render(<Heard />)
+  await wait(0)
+}
 async function render(element: React.ReactElement): Promise<void> {
   if (root == null) {
     const node = document.createElement('div')
@@ -76,6 +126,41 @@ describe('the rule chips', () => {
     expect(ruleChips(limited(null, 3), TEAMS)).deep.equals(['HOSTS HR 0/3'])
   })
 
+  it('keys each chip by what it counts, so a count that changes keeps its chip', () => {
+    expect(
+      ruleChipItems(limited(1, 2, 5), TEAMS).map(chip => chip.key)
+    ).deep.equals(['hr:away', 'hr:home', 'runs'])
+  })
+
+  it('keeps each pill as its count changes, cross-fading only the count that changed', async () => {
+    const state = limited(1, 3)
+    const frame = async (): Promise<void> => {
+      // Reanimated starts a fade in the frame after the commit.
+      await wait(20)
+    }
+    await render(<RuleChips state={state} teams={TEAMS} />)
+    await frame()
+    const pills = (): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="settings-pill-badge"]'
+      )
+    ]
+    const [away, home] = pills()
+    expect(fadingIn(away.firstElementChild)).equals(false)
+    state.liveData.plays.allPlays.push(homeRun('top'))
+    await render(<RuleChips state={state} teams={TEAMS} />)
+    await frame()
+    expect(pills().map(pill => pill.textContent)).deep.equals([
+      'VISITORS HR 1/1',
+      'HOSTS HR 0/3'
+    ])
+    // The same pills: only the words that changed are drawn anew, fading in.
+    expect(pills()[0]).equals(away)
+    expect(pills()[1]).equals(home)
+    expect(fadingIn(away.querySelector('[dir]'))).equals(true)
+    expect(fadingIn(home.querySelector('[dir]'))).equals(false)
+  })
+
   it('has none for Baseball', async () => {
     const state = scoringSession(gameFixture)
     expect(ruleChips(state, TEAMS)).deep.equals([])
@@ -120,8 +205,48 @@ describe('the rule chips', () => {
     )
     expect(row?.textContent).includes('VISITORS HR 0/1')
     // Under the board, which before it is measured stands 75 from the top.
-    expect(Number.parseFloat(row!.style.top)).at.least(75)
+    expect(Number.parseFloat(row!.parentElement!.style.top)).at.least(75)
     await render(screen('Tap where the ball landed'))
     expect(document.querySelector('[data-testid="ruleChipsRow"]')).equals(null)
+  })
+
+  it('shrinks away as it fades when the instruction toast comes, hidden and untouched, and grows back as it goes', async () => {
+    await moving()
+    const state = limited(1, 1)
+    const screen = (instruction?: string): React.ReactElement => (
+      <BaseballScreen
+        boxState={state}
+        field={{
+          players: [],
+          selected: '',
+          onSelect: () => undefined,
+          view: 'home',
+          zoom: 1
+        }}
+        onMenu={() => undefined}
+        onUndo={() => undefined}
+        onPitch={() => undefined}
+        canPitch
+        summary="Game"
+        instruction={instruction}
+        ruleChips={<RuleChips state={state} teams={TEAMS} />}
+      />
+    )
+    const row = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>('[data-testid="ruleChipsRow"]')
+    await render(screen())
+    await layOut('ruleChipsRow', 24)
+    await wait(300)
+    expect(row()?.getAttribute('aria-hidden')).not.equals('true')
+    await render(screen('Tap where the ball landed'))
+    // Still drawn as it goes, as it was, but read by nobody and untouched.
+    expect(row()?.textContent).includes('VISITORS HR 0/1')
+    expect(row()?.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(row()!).pointerEvents).equals('none')
+    await wait(300)
+    expect(row()).equals(null)
+    await render(screen())
+    expect(row()?.textContent).includes('VISITORS HR 0/1')
+    expect(row()?.getAttribute('aria-hidden')).not.equals('true')
   })
 })

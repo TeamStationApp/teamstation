@@ -8,6 +8,7 @@ import {
   pillShadow
 } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 
 export type BadgeTone =
   'win' | 'loss' | 'honour' | 'neutral' | 'live' | 'umpire'
@@ -24,6 +25,11 @@ export interface BadgeProps {
   compact?: boolean
   /** Lift it off the page with a raised button's shadow. */
   raised?: boolean
+  /**
+   * Cross-fades a new label where the old one stood, for a pill that stays
+   * on the screen as what it counts changes (`CrossFade`).
+   */
+  fade?: boolean
 }
 
 /**
@@ -40,9 +46,22 @@ export function Badge(props: BadgeProps): React.ReactElement {
     tone = 'neutral',
     wrap = false,
     compact = false,
-    raised = false
+    raised = false,
+    fade = false
   } = props
   const styles = getStyles(useTheme())
+  const text = (
+    <Text
+      style={[
+        styles.label,
+        compact && styles.compactLabel,
+        styles[`${tone}Text`]
+      ]}
+      numberOfLines={wrap ? undefined : 1}
+    >
+      {label}
+    </Text>
+  )
   return (
     <View
       testID="settings-pill-badge"
@@ -54,16 +73,7 @@ export function Badge(props: BadgeProps): React.ReactElement {
         raised && styles.raised
       ]}
     >
-      <Text
-        style={[
-          styles.label,
-          compact && styles.compactLabel,
-          styles[`${tone}Text`]
-        ]}
-        numberOfLines={wrap ? undefined : 1}
-      >
-        {label}
-      </Text>
+      {fade ? <CrossFade value={label}>{text}</CrossFade> : text}
     </View>
   )
 }

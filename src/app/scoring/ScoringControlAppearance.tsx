@@ -2,6 +2,7 @@ import React from 'react'
 import { Text, View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CrossFade } from '../components/CrossFade'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ControlIcon } from './ScoringControlArt'
@@ -84,23 +85,27 @@ export function ControlFace({
           <ControlIcon kind={kind} size={kind === 'foul' ? 16 : 14} />
         </ButtonIcon>
       )}
-      <Text
-        testID="scoring-control-label"
-        selectable={false}
-        numberOfLines={2}
-        style={{
-          alignSelf: 'stretch',
-          color: CONTROL_COLORS[kind].text,
-          fontFamily: theme.regularTextFont,
-          fontSize: kind === 'contact' || kind === 'ball' ? 12 : 11,
-          lineHeight: 13,
-          fontWeight: '900',
-          textAlign: 'center',
-          letterSpacing: kind === 'contact' || kind === 'ball' ? 0.6 : 0
-        }}
-      >
-        {label}
-      </Text>
+      {/* A face the rules change as the count moves (a two-strike foul's
+          FREE FOUL, then FOUL — OUT) cross-fades where it stands. */}
+      <CrossFade value={label} style={{ alignSelf: 'stretch' }}>
+        <Text
+          testID="scoring-control-label"
+          selectable={false}
+          numberOfLines={2}
+          style={{
+            alignSelf: 'stretch',
+            color: CONTROL_COLORS[kind].text,
+            fontFamily: theme.regularTextFont,
+            fontSize: kind === 'contact' || kind === 'ball' ? 12 : 11,
+            lineHeight: 13,
+            fontWeight: '900',
+            textAlign: 'center',
+            letterSpacing: kind === 'contact' || kind === 'ball' ? 0.6 : 0
+          }}
+        >
+          {label}
+        </Text>
+      </CrossFade>
       {kind === 'ball' && (
         <Text
           selectable={false}

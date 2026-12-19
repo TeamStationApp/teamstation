@@ -3460,7 +3460,9 @@ function ScoringPanel(props: {
   }
   // One card at a time at the top of the field: the rule choices sheet,
   // then a plan-sync card, then the rules card; the setup toast waits for
-  // the rules card to be put away.
+  // the sheet to close and the rules card to be put away, so it comes once,
+  // after both, and never stands behind the sheet only to go as the card
+  // takes its place.
   const gameRules = rulesOf(session)
   const choicesPending = gameRules.pending.length > 0 && !pitched
   const choicesShown = choicesOpen && choicesPending && !status.readOnly
@@ -3471,6 +3473,7 @@ function ScoringPanel(props: {
     !choicesShown
   const setupWarning =
     !rulesCardUp &&
+    !choicesShown &&
     !status.readOnly &&
     setupEditable(state) &&
     !menu &&
@@ -4579,28 +4582,28 @@ function ScoringPanel(props: {
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
-      {rulesCardUp && (
-        <RulesCard
-          rules={gameRules}
-          teams={{
-            home: session.gameData.teams.home.name,
-            away: session.gameData.teams.away.name
-          }}
-          editable={
-            rulesAnswer?.mayEdit === true &&
-            !pitched &&
-            props.persistent &&
-            !status.readOnly
-          }
-          own={rulesAnswer?.own ?? null}
-          client={client}
-          gameId={props.gameId}
-          onDismiss={() => {
-            setRulesCardDismissed(true)
-          }}
-          onAnswered={takeRules}
-        />
-      )}
+      {/* Mounted while down too, so that it goes as it came. */}
+      <RulesCard
+        shown={rulesCardUp}
+        rules={gameRules}
+        teams={{
+          home: session.gameData.teams.home.name,
+          away: session.gameData.teams.away.name
+        }}
+        editable={
+          rulesAnswer?.mayEdit === true &&
+          !pitched &&
+          props.persistent &&
+          !status.readOnly
+        }
+        own={rulesAnswer?.own ?? null}
+        client={client}
+        gameId={props.gameId}
+        onDismiss={() => {
+          setRulesCardDismissed(true)
+        }}
+        onAnswered={takeRules}
+      />
       {hrQuestion === 'kind' && (
         <HomeRunKindSheet
           kind={state.pendingPlay?.homeRunKind ?? 'in-park'}

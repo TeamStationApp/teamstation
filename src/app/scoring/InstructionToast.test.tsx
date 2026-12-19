@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { fadingIn } from '../../test/fadingIn'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -106,6 +107,43 @@ describe('scoring instruction and completion toast', function () {
       done.click()
     })
     expect(finished).equals(1)
+  })
+  it('cross-fades the home-run kind when the landing changes it, while the trajectory changes in place', async function () {
+    const frame = async (): Promise<void> => {
+      // Reanimated starts a fade in the frame after the commit.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const toast = (status: string, detail: string): React.ReactElement => (
+      <InstructionToast
+        instruction="Drag where the ball was hit"
+        status={status}
+        detail={detail}
+      />
+    )
+    const kind = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Home run type value"]')
+    const trajectory = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Ball trajectory value"]')
+    await render(toast('In-the-park Home Run', '45° Fly Ball'))
+    await frame()
+    expect(fadingIn(kind())).equals(false)
+    const before = kind()
+    const angle = trajectory()
+    await render(toast('Home Run', '50° Fly Ball'))
+    await frame()
+    // The new kind, named and drawn anew, fades in over the old.
+    expect(kind()).not.equals(before)
+    expect(kind()?.textContent).equals('Home Run')
+    expect(
+      host.querySelector('[aria-label="Home run type: Home Run"]')
+    ).not.equals(null)
+    expect(fadingIn(kind())).equals(true)
+    // The trajectory follows the drag in the node it has.
+    expect(trajectory()).equals(angle)
+    expect(trajectory()?.textContent).equals('50° Fly Ball')
+    expect(fadingIn(trajectory())).equals(false)
   })
   it('uses one clock for the numeric countdown and left-anchored shrinking line', async function () {
     let finished = 0

@@ -21,6 +21,7 @@ import type { GameState } from '../../common/scoring/state'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import {
   InstructionToast,
@@ -634,25 +635,33 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         {props.onDismissHint != null && (
           <SwitchHitterHint bounds={bounds} onDismiss={props.onDismissHint} />
         )}
-        {props.ruleChips != null &&
-          frame?.side !== true &&
-          props.instruction == null &&
-          props.remainingMs == null &&
-          props.onFinish == null && (
-            <View
-              pointerEvents="none"
+        {props.ruleChips != null && frame?.side !== true && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: bounds == null ? 75 : bounds.y + bounds.height + 4,
+              left: bounds?.x ?? 12,
+              right: bounds == null ? 12 : undefined,
+              width: bounds?.width
+            }}
+          >
+            {/* The chips go as the toast comes over the board, and come back
+                as it goes: they grow and shrink under the board as they fade,
+                or with Reduce Motion on only fade. */}
+            <Reveal
               testID="ruleChipsRow"
-              style={{
-                position: 'absolute',
-                top: bounds == null ? 75 : bounds.y + bounds.height + 4,
-                left: bounds?.x ?? 12,
-                right: bounds == null ? 12 : undefined,
-                width: bounds?.width
-              }}
+              appear
+              shown={
+                props.instruction == null &&
+                props.remainingMs == null &&
+                props.onFinish == null
+              }
             >
               {props.ruleChips}
-            </View>
-          )}
+            </Reveal>
+          </View>
+        )}
         {props.children}
         <View
           pointerEvents="box-none"

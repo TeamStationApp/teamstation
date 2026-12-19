@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
+import { fadingIn } from '../../test/fadingIn'
 import { scoringSession } from '../../test/scoringSession'
 import { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
@@ -114,6 +115,38 @@ describe('the pitch buttons’ faces', function () {
       )
     })
     expect(label()).equals('FOUL\nBALL')
+  })
+
+  it('cross-fades the Foul face as the count changes it, FOUL BALL to FREE FOUL to FOUL — OUT, and stands at once when first drawn', async function () {
+    const labelNode = (): Element | null =>
+      document.querySelector('[data-testid="scoring-control-label"]')
+    const face = async (words?: string): Promise<void> => {
+      await act(async () => {
+        root?.render(
+          <ThemeProvider>
+            <ControlFace kind="foul" face={words} />
+          </ThemeProvider>
+        )
+      })
+      // Reanimated starts a fade in the frame after the commit.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    await render(<ControlFace kind="foul" />)
+    await face()
+    expect(fadingIn(labelNode())).equals(false)
+    for (const words of [
+      lstrings.scoring_control_courtesy_foul,
+      lstrings.scoring_control_foul_out
+    ]) {
+      const before = labelNode()
+      await face(words)
+      // Drawn anew, fading in where the old face fades out.
+      expect(labelNode()).not.equals(before)
+      expect(label()).equals(words)
+      expect(fadingIn(labelNode()), words).equals(true)
+    }
   })
 
   it('names the Foul button "Free Foul" with a courtesy foul left and "Foul — Out" once it is used', async function () {

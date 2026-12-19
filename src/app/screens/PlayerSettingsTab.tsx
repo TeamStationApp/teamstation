@@ -96,14 +96,17 @@ export function PlayerSettingsTab(
   const [error, setError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
-  // The positions the team fields: Baseball's until its rules are read, and
-  // with no team or on a failed read.
-  const [offered, setOffered] = useState(BASEBALL_POSITIONS)
+  // The positions the team fields: Baseball's with no team or on a failed
+  // read, and none while its rules are read, when the form waits, so that its
+  // position picker is first drawn as the team fields and never redrawn.
+  const [offered, setOffered] = useState<readonly PlayerPosition[] | undefined>(
+    teamId == null ? BASEBALL_POSITIONS : undefined
+  )
 
   // The team's own rules, read beside the roster once per opening: its
   // positions are what a coach may give here.
   useEffect(() => {
-    setOffered(BASEBALL_POSITIONS)
+    setOffered(teamId == null ? BASEBALL_POSITIONS : undefined)
     if (teamId == null) return
     let cancelled = false
     // Any failure, thrown or refused, leaves Baseball's.
@@ -112,7 +115,9 @@ export function PlayerSettingsTab(
       .then(({ rules }) => {
         if (!cancelled) setOffered(playerPositionsFor(rules))
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) setOffered(BASEBALL_POSITIONS)
+      })
     return () => {
       cancelled = true
     }
@@ -163,7 +168,7 @@ export function PlayerSettingsTab(
       </Card>
     )
   }
-  if (saved == null || draft == null) {
+  if (saved == null || draft == null || offered == null) {
     return (
       <Card>
         <Text style={styles.muted}>{lstrings.player_loading}</Text>

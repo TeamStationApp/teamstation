@@ -194,6 +194,7 @@ export function ScoringNoticeBar({
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
   // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
+  // With Reduce Motion on the same progress fades the strip in place instead.
   const [progress] = useState(() => new Animated.Value(1))
   const [exiting, setExiting] = useState<Display>()
   const shown = notice != null
@@ -202,34 +203,38 @@ export function ScoringNoticeBar({
     if (notice != null) last.current = { notice, compact }
   }, [notice, compact])
   useLayoutEffect(() => {
-    if (!shown && !reducedMotion) setExiting(last.current)
-    if (reducedMotion || (!shown && last.current == null)) {
-      progress.setValue(shown ? 0 : 1)
+    if (!shown) setExiting(last.current)
+    if (!shown && last.current == null) {
+      progress.setValue(1)
       setExiting(undefined)
-      if (!shown) last.current = undefined
       return
     }
-    const slide = Animated.timing(progress, {
+    const move = Animated.timing(progress, {
       toValue: shown ? 0 : 1,
-      duration: 200,
+      // A fade comes and goes as `presenceMotion`'s do.
+      duration: !reducedMotion ? 200 : shown ? 160 : 120,
       useNativeDriver: Platform.OS !== 'web'
     })
-    slide.start(({ finished }) => {
+    move.start(({ finished }) => {
       if (finished && !shown) {
         last.current = undefined
         setExiting(undefined)
       }
     })
     return () => {
-      slide.stop()
+      move.stop()
     }
   }, [progress, reducedMotion, shown])
   const current = notice != null ? { notice, compact } : exiting
   if (current == null) return null
+  // Going, it is drawn as it last was, its Done pill included, and takes no
+  // touch.
   const ruleDone =
-    notice?.kind === 'rule' && notice.id != null && onRuleDone != null
+    current.notice.kind === 'rule' &&
+    current.notice.id != null &&
+    onRuleDone != null
   const heldButton = notice?.kind === 'held' && held != null
-  const button = heldButton || ruleDone
+  const button = shown && (heldButton || ruleDone)
   // A rule notice's text stops short of its Done pill and the gap before it.
   const textWidth = ruleDone
     ? fieldWidth - DONE_WIDTH - RULE_DONE_GAP * 2
@@ -246,6 +251,7 @@ export function ScoringNoticeBar({
       testID={notice?.kind === 'report' ? 'scoringNotice' : undefined}
       pointerEvents={button ? 'box-none' : 'none'}
       accessibilityLiveRegion={notice?.kind === 'report' ? 'polite' : undefined}
+      aria-hidden={!shown}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       style={{
@@ -257,19 +263,24 @@ export function ScoringNoticeBar({
         zIndex: 150,
         overflow: 'hidden',
         backgroundColor: theme.scoringNoticeFill,
+        opacity: reducedMotion
+          ? progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+          : 1,
         transform: [
           {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
+            translateY: reducedMotion
+              ? 0
+              : progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, stripHeight]
+                })
           }
         ]
       }}
     >
       {ruleDone ? (
         <View
-          pointerEvents="box-none"
+          pointerEvents={shown ? 'box-none' : 'none'}
           // The text area only, as a notice's text: the strip's foot is the
           // safe-area inset, where Android's navigation buttons take a tap.
           style={{
@@ -289,7 +300,8 @@ export function ScoringNoticeBar({
               fitLabel
               label={lstrings.common_done}
               onPress={() => {
-                if (notice?.id != null) onRuleDone?.(notice.id)
+                if (shown && current.notice.id != null)
+                  onRuleDone?.(current.notice.id)
               }}
             />
           </View>

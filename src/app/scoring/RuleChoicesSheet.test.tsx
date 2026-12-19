@@ -357,6 +357,12 @@ describe('the rule choices on the scoring screen', function () {
       document.querySelector('[data-testid="rulesCard"]')
     expect(byLabel('Start with these rules')).not.equals(null)
     expect(card()).equals(null)
+    // The setup toast waits for the sheet too: it never stands behind it,
+    // only to go as the card takes the sheet's place.
+    expect(document.body.textContent).not.includes(
+      "Answer the game's rule choices"
+    )
+    expect(byLabel('Answer')).equals(null)
     await click('Cancel')
     expect(byLabel('Start with these rules')).equals(null)
     expect(posts).deep.equals([])

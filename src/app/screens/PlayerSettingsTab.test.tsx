@@ -606,6 +606,36 @@ describe('a player’s settings form', function () {
     ])
   })
 
+  it('waits for the team’s rules before drawing the form, so its positions are first drawn as the team fields them', async function () {
+    let answer: (rules: unknown) => void = () => undefined
+    const client = Object.assign(settingsClient([jordan], []), {
+      teamRules: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        })
+    })
+    await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    // The roster is read, the rules not yet: no picker of Baseball's nine.
+    expect(document.querySelector('[aria-label="Player position CF"]')).equals(
+      null
+    )
+    expect(text()).includes('Loading')
+    await act(async () => {
+      answer({ presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules })
+      await delay(10)
+    })
+    expect(checked('Player position CF')).equals(true)
+    expect(
+      document.querySelector('[aria-label="Player position SF"]')
+    ).not.equals(null)
+  })
+
   it('offers Baseball’s positions with no team or on a failed read', async function () {
     let asked = 0
     const failing = Object.assign(settingsClient([jordan], []), {

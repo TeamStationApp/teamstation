@@ -1,6 +1,7 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { CrossFade } from '../components/CrossFade'
 import { useTheme } from '../theme/ThemeContext'
 import { GuidanceDetail } from './GuidanceDetail'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
@@ -150,18 +151,18 @@ export function InstructionToast({
           </Pressable>
         </View>
       )}
-      {[
-        { label: 'Home run type', value: status },
-        { label: 'Ball trajectory', value: detail }
-      ]
-        .filter(item => item.value != null)
-        .map(item => (
-          <GuidanceDetail
-            key={item.label}
-            label={item.label}
-            value={item.value!}
-          />
-        ))}
+      {status != null && (
+        // The landing's kind is a word that changes as it is dropped
+        // ("In-the-park Home Run", then "Home Run"): it cross-fades.
+        <CrossFade value={status}>
+          <GuidanceDetail label="Home run type" value={status} />
+        </CrossFade>
+      )}
+      {/* The trajectory follows the drag degree by degree: it changes in
+          place. */}
+      {detail != null && (
+        <GuidanceDetail label="Ball trajectory" value={detail} />
+      )}
       {(remainingMs != null || onFinish != null) && (
         <View
           pointerEvents="box-none"

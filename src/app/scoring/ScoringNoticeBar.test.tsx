@@ -299,6 +299,120 @@ describe('the scoring notice bar', function () {
     expect(getComputedStyle(bar()!).pointerEvents).equals('none')
   })
 
+  /**
+   * Animated.timing, observed: each move's target and duration. A test page's
+   * Animated (its mock) ends each move at once; these end only when `ended`
+   * is called, as a move on a phone or in a browser ends after its duration.
+   */
+  const observeTiming = (
+    moves: Array<{ to: number; duration?: number }>
+  ): { ended: () => Promise<void>; restore: () => void } => {
+    const timing = Animated.timing
+    const ends: Array<() => void> = []
+    const observedTiming: typeof Animated.timing = (value, config) => {
+      moves.push({ to: Number(config.toValue), duration: config.duration })
+      const move = timing(value, config)
+      return {
+        ...move,
+        start: callback => {
+          ends.push(() => {
+            const moved = value as Animated.Value
+            moved.setValue(Number(config.toValue))
+            callback?.({ finished: true })
+          })
+        },
+        stop: () => undefined
+      }
+    }
+    Object.defineProperty(Animated, 'timing', {
+      configurable: true,
+      value: observedTiming
+    })
+    return {
+      ended: async () => {
+        await act(async () => {
+          for (const end of ends.splice(0)) end()
+        })
+      },
+      restore: () => {
+        Object.defineProperty(Animated, 'timing', {
+          configurable: true,
+          value: timing
+        })
+      }
+    }
+  }
+  const rule: ScoringNotice = {
+    kind: 'rule',
+    id: '9',
+    text: 'Over the home-run limit — batter out, inning over.'
+  }
+
+  it('slides a rule notice away after Done as it came, its text and Done pill where they stood, hidden and untouched', async () => {
+    reduced = false
+    done.splice(0)
+    const moves: Array<{ to: number; duration?: number }> = []
+    const { ended, restore } = observeTiming(moves)
+    try {
+      await draw(rule)
+      await ended()
+      await draw(null)
+      expect(moves).deep.equals([
+        { to: 0, duration: 200 },
+        { to: 1, duration: 200 }
+      ])
+      // Going, it is drawn as it was: the text clear of the Done pill.
+      const text = host.querySelector<HTMLElement>(
+        '[data-testid="scoringRuleNoticeText"]'
+      )
+      expect(text?.style.width).equals('232px')
+      expect(text?.textContent).includes('Over the home-run limit')
+      const pill = host.querySelector<HTMLElement>(
+        '[data-testid="scoring-rule-notice-done"]'
+      )!
+      expect(pill.textContent).equals('Done')
+      expect(getComputedStyle(pill).pointerEvents).equals('none')
+      expect(
+        text!.parentElement!.parentElement!.getAttribute('aria-hidden')
+      ).equals('true')
+      await act(async () => {
+        pill.click()
+      })
+      expect(done).deep.equals([])
+      await ended()
+      expect(host.textContent).equals('')
+    } finally {
+      restore()
+    }
+  })
+
+  it('with Reduce Motion on, fades a rule notice in and out where it stands rather than sliding', async () => {
+    reduced = true
+    const moves: Array<{ to: number; duration?: number }> = []
+    const { ended, restore } = observeTiming(moves)
+    try {
+      await draw(rule)
+      const strip = host.querySelector<HTMLElement>(
+        '[data-testid="scoringRuleNoticeText"]'
+      )!.parentElement!.parentElement!
+      // No slide: it stands in the strip, fading in from nothing.
+      expect(strip.style.transform).not.includes('translateY(40px)')
+      expect(strip.style.opacity).equals('0')
+      await ended()
+      expect(strip.style.opacity).equals('1')
+      await draw(null)
+      expect(moves).deep.equals([
+        { to: 0, duration: 160 },
+        { to: 1, duration: 120 }
+      ])
+      expect(host.textContent).includes('Over the home-run limit')
+      await ended()
+      expect(host.textContent).equals('')
+    } finally {
+      restore()
+    }
+  })
+
   it('keeps a rule notice and its Done pill in the text area, clear of a 48-point bottom inset', async () => {
     await draw(
       { kind: 'rule', id: '8', text: 'Over the home-run limit — batter out.' },

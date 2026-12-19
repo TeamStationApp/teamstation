@@ -1,7 +1,9 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import type { GameLineupsResponse, TeamStationClient } from '../../common/api'
 import {
@@ -18,9 +20,11 @@ import {
 } from '../../common/scoring/session'
 import { COALESCE_MS } from '../../common/screenScope'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
+import { fadingIn } from '../../test/fadingIn'
 import { FakeScopeSocket, testClock } from '../../test/fakeScreenScope'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
@@ -83,8 +87,9 @@ const answerOf = (
   own
 })
 
-// eslint-disable-next-line @typescript-eslint/unbound-method
 const getContext = HTMLCanvasElement.prototype.getContext
+const query = AccessibilityInfo.isReduceMotionEnabled
+const subscribe = AccessibilityInfo.addEventListener
 let root: Root | undefined
 afterEach(async function () {
   await act(async () => {
@@ -93,7 +98,51 @@ afterEach(async function () {
   root = undefined
   document.body.replaceChildren()
   HTMLCanvasElement.prototype.getContext = getContext
+  if (AccessibilityInfo.isReduceMotionEnabled !== query) {
+    // The setting each view remembers goes back to the page's own.
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+    await mount(<Heard />)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  }
 })
+
+/** A view that hears the Reduce Motion setting, which every view then remembers. */
+function Heard(): null {
+  useMotionPreference()
+  return null
+}
+
+/** Reduce Motion off, as every view hears it. */
+async function moving(): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => false
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  await mount(<Heard />)
+  await act(async () => {
+    root?.unmount()
+  })
+  root = undefined
+  document.body.replaceChildren()
+}
+
+/**
+ * Tells the view around the card how tall the card laid out: jsdom lays out
+ * nothing.
+ */
+async function layOutCard(height: number): Promise<void> {
+  const inner = card()!.parentElement as HTMLElement & {
+    __reactLayoutHandler?: (event: unknown) => void
+  }
+  await act(async () => {
+    inner.__reactLayoutHandler?.({
+      nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
+    })
+  })
+}
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 4; i++)
@@ -202,6 +251,58 @@ describe('the rules card', function () {
     expect(getComputedStyle(card()!).borderTopWidth).equals('2px')
     await click('Dismiss')
     expect(pressed).deep.equals(['dismiss'])
+  })
+
+  it('cross-fades each line the rules change where it stands, and stands at once as it is first drawn', async function () {
+    const B = rulesForGame({
+      homeRules: {
+        presetId: 'ipride.B',
+        rules: { ...PRESETS['ipride.B'].rules }
+      },
+      awayRules: {
+        presetId: 'ipride.B',
+        rules: { ...PRESETS['ipride.B'].rules }
+      },
+      divisions: {
+        home: { id: 'd2', class: 'B' },
+        away: { id: 'd2', class: 'B' }
+      }
+    })
+    const view = (rules: GameRulesForGame): React.ReactElement => (
+      <RulesCard
+        rules={rules}
+        teams={TEAMS}
+        editable={false}
+        own={null}
+        client={{} as unknown as TeamStationClient}
+        gameId="g1"
+        onDismiss={() => undefined}
+        onAnswered={() => undefined}
+      />
+    )
+    await mount(view(IPRIDE_C))
+    const line = (words: string): HTMLElement | undefined =>
+      [...card()!.querySelectorAll<HTMLElement>('[dir]')].find(
+        each => each.textContent === words
+      )
+    const [summary, named] = rulesCardLines(IPRIDE_C, TEAMS)
+    // The card comes as a whole; its lines do not fade of their own.
+    expect(fadingIn(line(summary), card())).equals(false)
+    expect(fadingIn(line(named), card())).equals(false)
+    await act(async () => {
+      root?.render(<ThemeProvider>{view(B)}</ThemeProvider>)
+    })
+    await settle()
+    const [nextSummary, nextNamed] = rulesCardLines(B, TEAMS)
+    expect(nextSummary).not.equals(summary)
+    expect(nextNamed).equals(
+      'Rules: iPride · Division B · Hosts C (B) vs Visitors C (B)'
+    )
+    // Each changed line is drawn anew, fading in where the old fades out.
+    expect(fadingIn(line(nextSummary), card())).equals(true)
+    expect(fadingIn(line(nextNamed), card())).equals(true)
+    // What stays, stays.
+    expect(fadingIn(byLabel('Dismiss'), card())).equals(false)
   })
 
   it('lists every rule under the eight bold group headers in a full-screen sheet with Done, as rows with no button role', async function () {
@@ -629,6 +730,28 @@ describe('the rules card on the scoring screen', function () {
     expect(card()).equals(null)
     expect(document.body.textContent).includes('Insufficient batting lineup.')
     expect(byLabel('Set Lineup')).not.equals(null)
+  })
+
+  it('goes up as it fades on Dismiss, drawn until it has gone but read by nobody and untouched, then unmounts', async function () {
+    await moving()
+    await scoring(NINE(), () =>
+      json(404, { code: 'notFound', message: 'Not found' })
+    )
+    expect(card()).not.equals(null)
+    await layOutCard(120)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    await click('Dismiss')
+    // Still drawn as it goes, as it was.
+    expect(card()?.textContent).includes('iPride · Division C')
+    const going = card()!.parentElement!.parentElement!
+    expect(going.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(going.parentElement!).pointerEvents).equals('none')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    expect(card()).equals(null)
   })
 
   it('is not mounted while a plan-sync card is up, and comes back once it is answered', async function () {
