@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { CARD_HIDE_MS } from '../../../../src/app/player/cardScrub'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import { signedInName } from '../../../core/accountSession'
 import { BlockedError } from '../../../core/result'
@@ -82,6 +83,9 @@ import {
 import {
   anglesShown,
   angleTour,
+  barAttempt,
+  barNote,
+  type BarTry,
   CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
@@ -1156,30 +1160,36 @@ async function playbackReliability(
    * take's length, the knob's time) is read from this same tree.
    */
   const showBar = async (): Promise<{ bar: Found; nodes: Found[] }> => {
-    // A tap can be lost: iPhone Safari's "Swipe up for full screen" hint
-    // takes the first touch after full screen. A read that finds no bar
-    // means the controls are hidden, so tapping again cannot hide a bar
-    // that is showing. Three taps, each given 5 s.
-    for (let taps = 1; ; taps++) {
+    // The bar hides CARD_HIDE_MS after the tap that calls it up, and a tap
+    // can be lost (iPhone Safari's "Swipe up for full screen" hint takes
+    // the first touch after full screen): every read gets its own tap
+    // right before it, and each read is timed against the bar's time up.
+    const tries: BarTry[] = []
+    for (;;) {
       await callBar()
+      const readFrom = Date.now()
+      const nodes = await tree()
       // The browser names the slider; Android's app tree gives a SeekBar its
       // value as text instead, so there it is found by what it is.
-      const until = Date.now() + 5000
-      for (;;) {
-        const nodes = await tree()
-        const bar =
-          findExact(nodes, 'Position in the game')[0] ??
-          nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
-        if (bar != null) return { bar, nodes }
-        if (Date.now() > until) break
-        await pause(300)
+      const bar =
+        findExact(nodes, 'Position in the game')[0] ??
+        nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
+      tries.push({ readMs: Date.now() - readFrom, found: bar != null })
+      const next = barAttempt(tries, CARD_HIDE_MS, platform)
+      if (next.action === 'found' && bar != null) {
+        barNotes.push(barNote(tries, CARD_HIDE_MS))
+        return { bar, nodes }
       }
-      if (taps === 3) {
-        const found = await waitFor('Position in the game', undefined, 1)
-        return { bar: found, nodes: [found] }
+      if (next.action === 'blocked') throw new BlockedError(next.reason)
+      if (next.action === 'fail') {
+        const shot = join(artifacts, `missing-bar-${Date.now()}.png`)
+        writeFileSync(shot, await device.screenshot())
+        throw new Error(`${next.reason} (see ${shot})`)
       }
     }
   }
+  /** How each call for the scrub bar went, noted on the first scrub. */
+  const barNotes: string[] = []
 
   /** Android's own "Viewing full screen" card, which sits over the grid until dismissed. */
   const dismissSystemCards = async (): Promise<void> => {
@@ -1717,6 +1727,11 @@ async function playbackReliability(
         )
         from = target
       }
+      // How the bar was found, against how long it stays up: Mason's tree
+      // read speed, on the record.
+      steps
+        .find(step => step.step.startsWith(`${count}: scrub 1 `))
+        ?.notes.push(...barNotes.splice(0))
       // The ✕ shows with the controls, which can hide again before the
       // tree is read: tapped for again, then the sheet pulled down.
       const closing = Date.now()

@@ -7,6 +7,9 @@ import type { Found } from './device'
 import {
   anglesShown,
   angleTour,
+  BAR_TRIES,
+  barAttempt,
+  barNote,
   CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
@@ -127,6 +130,56 @@ describe('playback probe: phone steps', function () {
       action: 'fail',
       reason: 'no Close on screen after 2 taps in 7 s'
     })
+  })
+
+  it('taps for the scrub bar before every read, up to four times', function () {
+    const missed = { readMs: 900, found: false }
+    const steps: string[] = []
+    for (let n = 1; n <= BAR_TRIES; n++) {
+      steps.push(barAttempt(Array(n).fill(missed), CARD_HIDE_MS, 'ios').action)
+    }
+    assert.deepEqual(steps, ['tap', 'tap', 'tap', 'fail'])
+    assert.deepEqual(
+      barAttempt([missed, { readMs: 1200, found: true }], CARD_HIDE_MS, 'ios'),
+      { action: 'found' }
+    )
+  })
+
+  it('fails a bar a fast read never saw, naming every read', function () {
+    const tries = [2500, 900, 3100, 2400].map(readMs => ({
+      readMs,
+      found: false
+    }))
+    assert.deepEqual(barAttempt(tries, 2000, 'ios'), {
+      action: 'fail',
+      reason:
+        'no Position in the game on screen after 4 taps (tree reads 2500, 900, 3100, 2400 ms)'
+    })
+  })
+
+  it('blocks on Mason when every read was slower than the bar stays up', function () {
+    const tries = [2500, 2200.4, 3100, 2400].map(readMs => ({
+      readMs,
+      found: false
+    }))
+    assert.deepEqual(barAttempt(tries, 2000, 'ios'), {
+      action: 'blocked',
+      reason:
+        'mason-gap:ios-tree-read: the scrub bar shows for 2000 ms after a tap, and every tree read after one took longer (2500, 2200, 3100, 2400 ms)'
+    })
+  })
+
+  it('notes which tap found the bar and how long each read took', function () {
+    assert.equal(
+      barNote(
+        [
+          { readMs: 2310.6, found: false },
+          { readMs: 1840, found: true }
+        ],
+        2000
+      ),
+      'scrub bar found on tap 2; tree reads 2311, 1840 ms (the bar stays up 2000 ms)'
+    )
   })
 
   it('scrolls Home for its card up to three times', function () {
