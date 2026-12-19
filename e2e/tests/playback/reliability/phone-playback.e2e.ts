@@ -1292,8 +1292,14 @@ async function playbackReliability(
       // Safari held before is noted (by name and nonce: every world's
       // viewer has the same name, and addresses stay out of the notes).
       const held = await signedInName(device, 10_000)
-      const signsOut =
-        held !== undefined && noteOf(device) !== world.accounts.viewer.email
+      // `ctx.signIn` keeps a session only when this process signed this
+      // viewer in on Safari (`noteOf`) and the account button still names
+      // the viewer (`signedOutUnlessAs`); every other session is signed out.
+      const viewerAccount = world.accounts.viewer
+      const kept =
+        held !== undefined &&
+        noteOf(device) === viewerAccount.email &&
+        held === viewerAccount.displayName
       await ctx.signIn('viewer', device)
       const now = await signedInName(device, 10_000)
       if (now === undefined)
@@ -1301,7 +1307,7 @@ async function playbackReliability(
       const named = (name: string): string =>
         name === '' ? 'an unnamed account' : name
       cardNotes.push(
-        `Safari held ${held === undefined ? 'no session' : `a session (${named(held)})`}; ${signsOut ? 'signed out' : 'kept'}; signed in as this world's viewer ${named(now)} (world ${world.nonce})`
+        `Safari held ${held === undefined ? 'no session; nothing to sign out' : `a session (${named(held)}); ${kept ? 'kept' : 'signed out'}`}; signed in as this world's viewer ${named(now)} (world ${world.nonce})`
       )
     } else if (findExact(await tree(), /^E-MAIL ADDRESS$/i).length > 0) {
       await ctx.signIn('viewer', device)
