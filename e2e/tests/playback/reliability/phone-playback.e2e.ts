@@ -1155,21 +1155,28 @@ async function playbackReliability(
    * take's length, the knob's time) is read from this same tree.
    */
   const showBar = async (): Promise<{ bar: Found; nodes: Found[] }> => {
-    await callBar()
-    // The browser names the slider; Android's app tree gives a SeekBar its
-    // value as text instead, so there it is found by what it is.
-    const until = Date.now() + 5000
-    for (;;) {
-      const nodes = await tree()
-      const bar =
-        findExact(nodes, 'Position in the game')[0] ??
-        nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
-      if (bar != null) return { bar, nodes }
-      if (Date.now() > until) {
+    // A tap can be lost: iPhone Safari's "Swipe up for full screen" hint
+    // takes the first touch after full screen. A read that finds no bar
+    // means the controls are hidden, so tapping again cannot hide a bar
+    // that is showing. Three taps, each given 5 s.
+    for (let taps = 1; ; taps++) {
+      await callBar()
+      // The browser names the slider; Android's app tree gives a SeekBar its
+      // value as text instead, so there it is found by what it is.
+      const until = Date.now() + 5000
+      for (;;) {
+        const nodes = await tree()
+        const bar =
+          findExact(nodes, 'Position in the game')[0] ??
+          nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
+        if (bar != null) return { bar, nodes }
+        if (Date.now() > until) break
+        await pause(300)
+      }
+      if (taps === 3) {
         const found = await waitFor('Position in the game', undefined, 1)
         return { bar: found, nodes: [found] }
       }
-      await pause(300)
     }
   }
 
