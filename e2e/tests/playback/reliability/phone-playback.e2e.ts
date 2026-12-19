@@ -406,9 +406,15 @@ async function endLiveSetup(
   viewer: { token: string }
 ): Promise<{ ended: number; problems: string[] }> {
   const problems: string[] = []
+  // Each stop bounded like /end: the control client would wait out remux's
+  // 21 min on a stack that takes the request and never answers, before the
+  // report is written.
   for (const id of setup.sending) {
     try {
-      await remux(ctx, { action: 'broadcast-stop', id })
+      await withinTime(
+        CALL_WITHIN_MS,
+        async () => await remux(ctx, { action: 'broadcast-stop', id })
+      )
     } catch (error) {
       problems.push(
         `broadcast ${id}: ${error instanceof Error ? error.message : String(error)}`
