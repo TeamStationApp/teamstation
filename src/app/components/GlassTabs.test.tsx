@@ -645,10 +645,13 @@ describe('the glass tab strip', function () {
     // Another strip with the same key, straight after: its pill travels
     // from where the last one was, so it is lifted on the way.
     await render(<Harness initial="past" handover="sections" />)
-    // Until its tabs are laid out it draws no pill, so no label shows its
-    // active face on the bare strip.
+    // Before its tabs are laid out it already draws the pill where the last
+    // one left it, under All, with All's label active over it and Past's
+    // idle on the bare strip: no frame without a pill, or with a white label
+    // on the bare strip.
+    expect(placed(), 'unplaced').deep.equals(under(200, WIDTHS[2]))
     expect(opacity(face('Past', 'active')), 'Past unplaced').equals(0)
-    expect(opacity(face('All', 'active')), 'All unplaced').equals(0)
+    expect(opacity(face('All', 'active')), 'All unplaced').equals(1)
     // Held at the travel's first frame: the pill starts under All, and All's
     // label is active over it, to follow it out.
     const clock = holdClock()
@@ -683,6 +686,47 @@ describe('the glass tab strip', function () {
     })
     Date.now = () => now() + 4000
     await render(<Harness initial="all" />)
+    expect(heldHandovers()).deep.equals([])
+  })
+
+  it('hands the pill over to a strip that replaces one in the same commit, however long the pill rested', async function () {
+    onIos()
+    await render(<Harness key="game" initial="all" handover="dwell" />)
+    await layOut()
+    await settle(500)
+    // Longer than the handover's 1.5 seconds on All before the switch: the
+    // strip going is still showing, so the pill is still handed over.
+    const now = Date.now
+    Date.now = () => now() + 2000
+    restore.push(() => {
+      Date.now = now
+    })
+    const clock = holdClock()
+    await rerender(<Harness key="videos" initial="past" handover="dwell" />)
+    // The first frame draws the pill under All, with All's label active over
+    // it and Past's idle.
+    expect(placed(), 'first frame').deep.equals(under(200, WIDTHS[2]))
+    expect(opacity(face('All', 'active')), 'All first frame').equals(1)
+    expect(opacity(face('Past', 'active')), 'Past first frame').equals(0)
+    // Laid out, held at the travel's first frame: the pill is still under
+    // All, and All's label follows it out.
+    await layOut()
+    expect(placed(), 'travel start').deep.equals(under(200, WIDTHS[2]))
+    expect(opacity(face('All', 'active')), 'All at the start').equals(1)
+    expect(opacity(face('Past', 'active')), 'Past at the start').equals(0)
+    // Partway, All has started to let go as the trailing edge leaves it.
+    await clock.tick(200)
+    expect(opacity(face('All', 'active')), 'All partway').lessThan(1)
+    clock.release()
+    await settle()
+    expect(placed()).deep.equals(under(0, WIDTHS[0]))
+    expect(opacity(face('All', 'active')), 'All at rest').equals(0)
+    expect(opacity(face('Past', 'active')), 'Past at rest').equals(1)
+    // Let go of, so the next case starts with no handover held.
+    await act(async () => {
+      root?.unmount()
+    })
+    Date.now = () => now() + 4000
     expect(heldHandovers()).deep.equals([])
   })
 

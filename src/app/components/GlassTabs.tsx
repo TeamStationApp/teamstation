@@ -108,8 +108,18 @@ export function GlassTabs<Id extends string = string>(
     Record<string, { x: number; width: number } | undefined>
   >({})
 
-  const left = useSharedValue(0)
-  const right = useSharedValue(0)
+  /**
+   * Where a strip this one replaces in the same screen (`handover`) left its
+   * pill: read once, as the strip mounts, so its trail and its pill's first
+   * place agree whatever time has passed since that pill last moved.
+   */
+  const [takeover] = React.useState(() =>
+    handover == null ? undefined : handedOver(handover)
+  )
+  // A strip that takes over the pill draws it where the other left it from
+  // its first frame, so the pill never vanishes between the two strips.
+  const left = useSharedValue(takeover?.left ?? 0)
+  const right = useSharedValue(takeover?.right ?? 0)
   const lift = useSharedValue(1)
   /**
    * The pill's own opacity: below 1 only through a Reduce Motion fade, or
@@ -139,7 +149,7 @@ export function GlassTabs<Id extends string = string>(
     leaving: Id | undefined
     before: Id | undefined
   }>(() => {
-    const from = handover == null ? undefined : handedOver(handover)?.id
+    const from = takeover?.id
     return {
       selected,
       leaving: from == null || from === selected ? undefined : (from as Id),
@@ -184,11 +194,10 @@ export function GlassTabs<Id extends string = string>(
     if (first) {
       // A strip this one replaces in the same screen (`handover`) left its
       // pill a moment ago: it starts there and travels here.
-      const recent = handover == null ? undefined : handedOver(handover)
-      if (recent != null && recent.x !== frame.x) {
-        left.value = recent.left
-        right.value = recent.right
-        lastX.current = recent.x
+      if (takeover != null && takeover.x !== frame.x) {
+        left.value = takeover.left
+        right.value = takeover.right
+        lastX.current = takeover.x
         travel = true
       } else {
         // Placed, not faded in: it starts with no width, and iOS's glass
@@ -344,6 +353,9 @@ export function GlassTabs<Id extends string = string>(
     () => ({ left, right, shown, clear }),
     [left, right, shown, clear]
   )
+  // The tab the pill rests under until it is placed for the selected one: a
+  // pill taken over starts under the tab the other strip had selected.
+  const pillHome = takeover != null && frame == null ? takeover.id : selected
 
   return (
     <ScrollView
@@ -393,6 +405,7 @@ export function GlassTabs<Id extends string = string>(
               label={tab.label}
               badge={tab.badge}
               selected={isSelected}
+              home={tab.id === pillHome}
               follows={isSelected || leaving}
               animated={isSelected || leaving || tab.id === trail.before}
               from={at == null ? undefined : at.x + geometry.side}
@@ -438,6 +451,8 @@ const GlassTab = React.memo(function GlassTab(props: {
   label: string
   badge: string | undefined
   selected: boolean
+  /** The tab the pill rests under before the tabs are laid out. */
+  home: boolean
   /** The selected tab, or the one the pill is leaving. */
   follows: boolean
   /**
@@ -495,7 +510,7 @@ const GlassTab = React.memo(function GlassTab(props: {
       {props.animated ? (
         <FollowingFaces
           {...faces}
-          selected={selected}
+          home={props.home}
           follows={props.follows}
           reduced={props.reduced}
           from={props.from}
@@ -596,18 +611,18 @@ function Faces(props: {
  * label starts or stops following the pill over a short ease, so one the
  * pill already covers when it is chosen (a second tap while the pill
  * crosses it) or still covers when it is let go eases to its share rather
- * than jumping to it. Until the pill is placed, every label is idle, as no
- * pill is drawn under any; a placed pill whose label is not yet laid out
- * leaves the selected label as active as it follows. While the iOS pill is
- * lifted to clear glass, the active face turns from the filled pill's label
- * colour to the tab bar's on clear glass (`navTabActiveColor`), so it stays
- * legible.
+ * than jumping to it. While the pill has no width every label is idle, as no
+ * pill is drawn under any; a pill drawn before the labels are laid out
+ * leaves the label it rests under (`home`) as active as it follows. While
+ * the iOS pill is lifted to clear glass, the active face turns from the
+ * filled pill's label colour to the tab bar's on clear glass
+ * (`navTabActiveColor`), so it stays legible.
  */
 function FollowingFaces(props: {
   label: string
   badge: string | undefined
   small: boolean
-  selected: boolean
+  home: boolean
   follows: boolean
   reduced: boolean
   from: number | undefined
@@ -615,7 +630,7 @@ function FollowingFaces(props: {
   placed: React.RefObject<string | undefined>
   pill: PillValues
 }): React.ReactElement {
-  const { selected, follows, reduced, from, to } = props
+  const { home, follows, reduced, from, to } = props
   const { left, right, shown, clear } = props.pill
   const theme = useTheme()
   // How far this label follows the pill: eased in and out, never flipped. A
@@ -631,11 +646,11 @@ function FollowingFaces(props: {
       reduceMotion: ReduceMotion.Never
     })
   }, [follow, follows, reduced])
-  const deps = [selected, from, to]
+  const deps = [home, from, to]
   const activeStyle = useAnimatedStyle(
     () => ({
       opacity: faceActive(
-        selected,
+        home,
         follow.value,
         from,
         to,
@@ -651,7 +666,7 @@ function FollowingFaces(props: {
       opacity:
         1 -
         faceActive(
-          selected,
+          home,
           follow.value,
           from,
           to,
@@ -774,8 +789,10 @@ const GlassPill = React.memo(function GlassPill(props: {
  * that replaces another in the same screen (an event's Videos is a layout of
  * its own) can carry the pill across rather than have it jump. `live` counts
  * the strips with the key that are showing; `at` is when one last placed its
- * pill or went. A handover counts while another strip with the key still
- * shows (sliding out), or within `HANDOVER_MS` of the last one going. An
+ * pill or went. A strip reads it once, as it mounts and before it counts
+ * itself: a handover counts while another strip with the key still shows
+ * (going in the same commit, or sliding out), however long ago its pill last
+ * moved, or within `HANDOVER_MS` of the last one going. An
  * entry with no strip left is dropped once that has passed, so the store
  * holds only strips on screen or just gone.
  */
@@ -815,11 +832,14 @@ function holdHandover(key: string): () => void {
   }
 }
 
-/** Where `key`'s pill is, from a strip still showing or just gone. */
+/**
+ * Where `key`'s pill is, from a strip still showing or just gone: for a strip
+ * mounting now, which has not counted itself yet.
+ */
 function handedOver(key: string): HandedPill | undefined {
   const entry = handovers.get(key)
   if (entry?.pill == null) return undefined
-  const fresh = entry.live > 1 || Date.now() - entry.at < HANDOVER_MS
+  const fresh = entry.live > 0 || Date.now() - entry.at < HANDOVER_MS
   return fresh ? entry.pill : undefined
 }
 
@@ -900,13 +920,13 @@ const TRAIL_MS = 350
  * How far a label shows its active face: the share of its box the pill
  * covers, times the pill's opacity, times how far the label follows the pill
  * (`follow`: 1 for the selected tab and the one the pill is leaving, 0 for
- * the rest, eased between). A pill not yet placed (no width) leaves every
- * label idle, so a label never shows its active face on bare background; a
- * label not yet laid out under a placed pill is as active as it follows if
- * it is the selected one.
+ * the rest, eased between). A pill with no width leaves every label idle, so
+ * a label never shows its active face on bare background; a label not yet
+ * laid out under a drawn pill is as active as it follows if it is the one
+ * the pill rests under (`home`).
  */
 export function faceActive(
-  selected: boolean,
+  home: boolean,
   follow: number,
   from: number | undefined,
   to: number | undefined,
@@ -916,7 +936,7 @@ export function faceActive(
 ): number {
   'worklet'
   if (follow <= 0 || right <= left) return 0
-  if (from == null || to == null) return selected ? follow * shown : 0
+  if (from == null || to == null) return home ? follow * shown : 0
   const width = to - from
   const covered =
     width <= 0
