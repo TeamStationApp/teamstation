@@ -3945,11 +3945,12 @@ export const UPLOAD_BODY_CHARS = 64 * 1024
  */
 export type StoredChange = 'game' | 'details'
 
-/** How a read takes `storedFirst`, `offlineFirst` or `storedOrNothing`, for the screens that ask for one. */
+/** How a read takes `storedFirst`, `offlineFirst`, `storedOrNothing` or `fromServer`, for the screens that ask for one. */
 export interface ReadOptions {
   storedFirst?: boolean
   offlineFirst?: boolean
   storedOrNothing?: { gameId: string; waitMs?: number }
+  fromServer?: boolean
 }
 
 function readOptions(options: ReadOptions | undefined): RequestOptions {
@@ -3958,7 +3959,8 @@ function readOptions(options: ReadOptions | undefined): RequestOptions {
     ...(options?.offlineFirst === true ? { offlineFirst: true } : {}),
     ...(options?.storedOrNothing == null
       ? {}
-      : { storedOrNothing: options.storedOrNothing })
+      : { storedOrNothing: options.storedOrNothing }),
+    ...(options?.fromServer === true ? { fromServer: true } : {})
   }
 }
 
@@ -5936,8 +5938,14 @@ export class TeamStationClient {
     )
   }
 
-  async group(ref: GroupRef): Promise<GroupDetail> {
-    return await this.request('GET', groupPath(ref), asGroupDetail)
+  async group(ref: GroupRef, options?: ReadOptions): Promise<GroupDetail> {
+    return await this.request(
+      'GET',
+      groupPath(ref),
+      asGroupDetail,
+      undefined,
+      readOptions(options)
+    )
   }
 
   async createGroup(body: CreateGroup): Promise<{
@@ -7001,11 +7009,13 @@ export class TeamStationClient {
     )
   }
 
-  async season(id: string): Promise<SeasonDetail> {
+  async season(id: string, options?: ReadOptions): Promise<SeasonDetail> {
     return await this.request(
       'GET',
       `/seasons/${encodeURIComponent(id)}`,
-      asSeasonDetail
+      asSeasonDetail,
+      undefined,
+      readOptions(options)
     )
   }
 

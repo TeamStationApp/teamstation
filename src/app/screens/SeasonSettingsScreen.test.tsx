@@ -1,14 +1,20 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
+import type { DivisionPair } from '../../common/gameRules/pairs'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { GroupRef } from '../../common/groupCreation'
 import { asSeasonDetail, type SeasonDetail } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { servedGameRules } from '../../common/servedGameRules'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { DivisionPairsCard } from './DivisionPairsCard'
+import { gameRulesRowLabel } from './gameRulesDraft'
 import { SeasonSettingsScreen } from './SeasonSettingsScreen'
 
 let root: Root | undefined
@@ -51,7 +57,17 @@ async function fill(label: string, value: string): Promise<void> {
   })
 }
 
-const season = (divisions: number, canManage = true): SeasonDetail =>
+/** What the Game Rules rows opened, with the seed each was given. */
+let gameRulesOpened: unknown[] = []
+const RESOLVED = servedGameRules(
+  resolveGameRules([{ level: 'league', stored: { preset: 'ipride.A' } }])
+)
+
+const season = (
+  divisions: number,
+  canManage = true,
+  rules: { pairs?: DivisionPair[] | null; names?: string[] } = {}
+): SeasonDetail =>
   asSeasonDetail({
     id: 'szn_spring',
     name: 'Spring 2027',
@@ -61,31 +77,47 @@ const season = (divisions: number, canManage = true): SeasonDetail =>
     leagueId: 'lea_demo',
     divisions: Array.from({ length: divisions }, (unused, i) => ({
       id: `sea_${i}`,
-      name: `Division ${i}`,
+      name: rules.names?.[i] ?? `Division ${i}`,
       logoUrl: null,
       leaguePictureUrl: null,
       teams: 0
     })),
     league: { id: 'lea_demo', name: 'Demo League', logoUrl: null },
-    canManage
+    canManage,
+    ...(canManage
+      ? { gameRules: null, divisionPairs: rules.pairs ?? null }
+      : {}),
+    resolvedGameRules: RESOLVED
   })
 
 interface Fake {
   client: TeamStationClient
   calls: unknown[][]
+  /** How many reads were made. */
+  reads: number
   fail: { read: boolean; write: boolean }
+  /** What a failed read throws, when not a plain error. */
+  readError?: Error
+  /** When set, a read answers what it found only once this settles. */
+  readHold?: Promise<void>
+  /** When set, a write whose fields name one of these waits for it. */
+  writeHold?: { field: string; until: Promise<void> }
 }
 function fake(shown: SeasonDetail): Fake {
   let held = shown
   const f: Fake = {
     client: undefined as unknown as TeamStationClient,
     calls: [],
+    reads: 0,
     fail: { read: false, write: false }
   }
   f.client = {
     season: async () => {
-      if (f.fail.read) throw new Error('No such season')
-      return held
+      f.reads++
+      if (f.fail.read) throw f.readError ?? new Error('No such season')
+      const found = held
+      await f.readHold
+      return found
     },
     updateSeason: async (
       id: string,
@@ -94,7 +126,14 @@ function fake(shown: SeasonDetail): Fake {
       f.calls.push(['update', id, fields])
       if (f.fail.write) throw new Error('That name is taken')
       held = { ...held, ...fields }
-      return held
+      const answer = held
+      if (f.writeHold != null && Object.hasOwn(fields, f.writeHold.field))
+        await f.writeHold.until
+      return answer
+    },
+    /** Sets what the next read answers, as another writer would. */
+    hold: (next: SeasonDetail) => {
+      held = next
     },
     deleteSeason: async (id: string) => {
       f.calls.push(['delete', id])
@@ -116,6 +155,7 @@ function screen(
           client={f.client}
           seasonId="szn_spring"
           onDeleted={league => deleted.push(league)}
+          onOpenGameRules={(id, seed) => gameRulesOpened.push([id, seed])}
         />
       </SceneShownProvider>
     </ThemeProvider>
@@ -265,19 +305,675 @@ describe('Season settings', () => {
       expect(button(gone), gone).equals(undefined)
   })
 
-  it('shows a failed read again in the form’s place', async () => {
+  it('keeps the form under a failed read again, with its error and Retry', async () => {
     const f = fake(season(0))
     await mount(f)
+    await fill('Season name', 'Spring Ba')
+    // The read on its return answers 503: the form and the name typed stay.
+    f.fail.read = true
+    f.readError = new HttpError('unavailable', 'No such season')
+    await showAgain(f)
+    expect(text()).includes('No such season')
+    expect(nameField()?.value).equals('Spring Ba')
     expect(button('Delete season')).not.equals(undefined)
-    // Deleted elsewhere: the read on its return answers 404.
+    f.fail.read = false
+    await press('Retry season')
+    expect(nameField()?.value).equals('Spring Ba')
+    expect(text()).not.includes('No such season')
+    expect(button('Retry season')).equals(undefined)
+  })
+
+  // Deleted elsewhere (404), or no longer an admin (403).
+  for (const code of ['notFound', 'forbidden'] as const)
+    it(`shows a failed read again in the form’s place: ${code}`, async () => {
+      const f = fake(season(0))
+      await mount(f)
+      expect(button('Delete season')).not.equals(undefined)
+      // The read on its return is refused.
+      f.fail.read = true
+      f.readError = new HttpError(code, 'No such season')
+      await showAgain(f)
+      expect(text()).includes('No such season')
+      expect(nameField()).equals(null)
+      expect(button('Delete season')).equals(undefined)
+      expect(button('Retry season')).not.equals(undefined)
+      f.fail.read = false
+      await press('Retry season')
+      expect(nameField()?.value).equals('Spring 2027')
+      expect(text()).not.includes('No such season')
+    })
+})
+
+describe('Season settings’ rules', () => {
+  afterEach(() => {
+    gameRulesOpened = []
+  })
+  const BC = { names: ['B', 'C'] }
+  const pairCard = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="division-pairs"]')!
+  const named = (label: string): HTMLElement | undefined =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[role="button"], [role="switch"]'
+      )
+    ].find(node => {
+      const name = node.getAttribute('aria-label') ?? node.textContent ?? ''
+      return name === label || name.startsWith(`${label}, `)
+    })
+  async function tap(label: string): Promise<void> {
+    const node = named(label)
+    expect(node, label).not.equals(undefined)
+    await act(async () => {
+      node!.click()
+    })
+    await settle()
+  }
+  const value = (label: string): string =>
+    document.querySelector(`[aria-label^="${label}: "]`)?.textContent ?? ''
+
+  it('opens the season’s Game Rules from its Rules section, after the dates hint', async () => {
+    const f = fake(season(2))
+    await mount(f)
+    const shown = text()
+    expect(shown.indexOf('Its divisions take these dates')).lessThan(
+      shown.indexOf('RULES')
+    )
+    expect(named('Game Rules')?.getAttribute('aria-label')).equals(
+      'Game Rules, iPride · Division A — from League'
+    )
+    await tap('Game Rules')
+    expect(gameRulesOpened).deep.equals([
+      [
+        'szn_spring',
+        { gameRules: null, resolvedGameRules: RESOLVED, canManage: true }
+      ]
+    ])
+  })
+
+  it('gives anyone else the read-only row and no pair editor', async () => {
+    const f = fake(season(2, false))
+    await mount(f)
+    expect(text().indexOf('Game Rules')).lessThan(
+      text().indexOf('Only a current administrator')
+    )
+    expect(pairCard()).equals(null)
+    await tap('Game Rules')
+    expect(gameRulesOpened).has.length(1)
+  })
+
+  it('lists each pair of divisions, and a hint for one division', async () => {
+    const f = fake(season(3))
+    await mount(f)
+    for (const pair of [
+      'DIVISION 0 VS DIVISION 1',
+      'DIVISION 0 VS DIVISION 2',
+      'DIVISION 1 VS DIVISION 2'
+    ])
+      expect(text()).includes(pair)
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    await mount(fake(season(1)))
+    expect(text()).includes(
+      'Add a second division to set rules for games between divisions.'
+    )
+  })
+
+  it('saves a pair’s rules from the answer, and says so', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    expect(text()).includes('B VS C')
+    const save = (): HTMLElement | undefined =>
+      named('Save games between divisions')
+    expect(save()!.getAttribute('aria-disabled')).equals('true')
+    await tap('Home run limit (B vs C)')
+    await tap('Lower division’s')
+    for (let i = 0; i < 4; i++)
+      await tap('Increase Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('5 runs')
+    await tap('Exhibition (B vs C)')
+    const reads = f.calls.length
+    await tap('Save games between divisions')
+    expect(f.calls.slice(reads)).deep.equals([
+      [
+        'update',
+        'szn_spring',
+        {
+          divisionPairs: [
+            {
+              a: 'sea_0',
+              b: 'sea_1',
+              homeRuns: 'lower',
+              runLimit: { runs: 5 },
+              exhibition: true
+            }
+          ]
+        }
+      ]
+    ])
+    expect(text()).includes('Games between divisions saved')
+    // Back to the defaults stores none.
+    await tap('Home run limit (B vs C)')
+    await tap('Each team its own')
+    for (let i = 0; i < 4; i++)
+      await tap('Decrease Run limit per half-inning (B vs C)')
+    await tap('Exhibition (B vs C)')
+    expect(text()).not.includes('Games between divisions saved')
+    await tap('Save games between divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'update',
+      'szn_spring',
+      { divisionPairs: null }
+    ])
+  })
+
+  it('shows a refused pair save inside the card, above its Save, and keeps the draft', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    await tap('Exhibition (B vs C)')
+    f.fail.write = true
+    await tap('Save games between divisions')
+    const alert = pairCard().querySelector('[role="alert"]')
+    expect(alert?.textContent).equals('That name is taken')
+    expect(
+      alert!.compareDocumentPosition(named('Save games between divisions')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    expect((named('Exhibition (B vs C)') as HTMLInputElement).checked).equals(
+      true
+    )
+  })
+
+  it('loads a stored pair in either order, and an odd run limit among its steps', async () => {
+    const f = fake(
+      season(2, true, {
+        ...BC,
+        pairs: [
+          {
+            a: 'sea_1',
+            b: 'sea_0',
+            homeRuns: 'higher',
+            runLimit: { runs: 2 },
+            exhibition: true
+          }
+        ]
+      })
+    )
+    await mount(f)
+    expect(named('Home run limit (B vs C)')?.getAttribute('aria-label')).equals(
+      'Home run limit (B vs C), Higher division’s'
+    )
+    expect(value('Run limit per half-inning (B vs C)')).equals('2 runs')
+    expect((named('Exhibition (B vs C)') as HTMLInputElement).checked).equals(
+      true
+    )
+    await tap('Decrease Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('At game start')
+    await tap('Increase Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('3 runs')
+  })
+
+  it('keeps a pair being edited across Save name and a new read', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    await tap('Exhibition (A vs B)')
+    await fill('Season name', 'Spring Ball')
+    await press('Save name')
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+    // Another writer stored A vs C: the read brings it, and keeps the edit.
+    ;(f.client as unknown as { hold: (s: SeasonDetail) => void }).hold(
+      season(3, true, {
+        names: ['A', 'B', 'C'],
+        pairs: [
+          {
+            a: 'sea_0',
+            b: 'sea_2',
+            homeRuns: 'home',
+            runLimit: 'off',
+            exhibition: false
+          }
+        ]
+      })
+    )
+    await showAgain(f)
+    expect(named('Home run limit (A vs C)')?.getAttribute('aria-label')).equals(
+      'Home run limit (A vs C), Home team’s'
+    )
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+  })
+
+  /** A promise and what settles it. */
+  function gate(): { until: Promise<void>; open: () => void } {
+    let open: () => void = () => undefined
+    const until = new Promise<void>(resolve => {
+      open = resolve
+    })
+    return { until, open }
+  }
+  const exhibition = (): boolean =>
+    (named('Exhibition (B vs C)') as HTMLInputElement).checked
+  const saveDisabled = (): boolean =>
+    named('Save games between divisions')!.getAttribute('aria-disabled') ===
+    'true'
+
+  it('keeps saved pairs when a read begun before the save lands after it', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    const read = gate()
+    f.readHold = read.until
+    await showAgain(f)
+    f.readHold = undefined
+    await tap('Exhibition (B vs C)')
+    await tap('Save games between divisions')
+    expect(text()).includes('Games between divisions saved')
+    read.open()
+    await settle()
+    expect(exhibition()).equals(true)
+    expect(saveDisabled()).equals(true)
+  })
+
+  it('keeps saved pairs when a name saved before them answers after them', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    const name = gate()
+    f.writeHold = { field: 'name', until: name.until }
+    await fill('Season name', 'Spring Ball')
+    await press('Save name')
+    await tap('Exhibition (B vs C)')
+    await tap('Save games between divisions')
+    name.open()
+    await settle()
+    expect(text()).includes('Name saved')
+    expect(nameField()!.value).equals('Spring Ball')
+    expect(exhibition()).equals(true)
+    expect(saveDisabled()).equals(true)
+  })
+
+  it('keeps a pair edited while the pairs save', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    const pairs = gate()
+    f.writeHold = { field: 'divisionPairs', until: pairs.until }
+    await tap('Exhibition (A vs B)')
+    await tap('Save games between divisions')
+    await tap('Exhibition (A vs C)')
+    pairs.open()
+    await settle()
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+    expect((named('Exhibition (A vs C)') as HTMLInputElement).checked).equals(
+      true
+    )
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+  })
+
+  it('keeps a pair set back during its save as an edit over what was sent', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    const pairs = gate()
+    f.writeHold = { field: 'divisionPairs', until: pairs.until }
+    await tap('Exhibition (A vs B)')
+    await tap('Save games between divisions')
+    // Set back to the stored value while the save sends Exhibition on.
+    await tap('Exhibition (A vs B)')
+    pairs.open()
+    await settle()
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      false
+    )
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+  })
+
+  it('keeps a pair set to what a refused save sent as an edit', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    const pairs = gate()
+    const client = f.client as unknown as {
+      updateSeason: (id: string, fields: object) => Promise<SeasonDetail>
+    }
+    client.updateSeason = async () => {
+      await pairs.until
+      throw new Error('That name is taken')
+    }
+    await tap('Exhibition (A vs B)')
+    await tap('Save games between divisions')
+    // Off, then on again: what the save sent, so no edit while it runs.
+    await tap('Exhibition (A vs B)')
+    await tap('Exhibition (A vs B)')
+    pairs.open()
+    await settle()
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+  })
+
+  it('shows what a save sent for a pair set back and on again while it runs', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    const pairs = gate()
+    f.writeHold = { field: 'divisionPairs', until: pairs.until }
+    await tap('Exhibition (B vs C)')
+    await tap('Save games between divisions')
+    await tap('Exhibition (B vs C)')
+    expect(exhibition()).equals(false)
+    // On again: what the save sent, shown while it runs, not what is stored.
+    await tap('Exhibition (B vs C)')
+    expect(exhibition()).equals(true)
+    pairs.open()
+    await settle()
+    expect(exhibition()).equals(true)
+    expect(saveDisabled()).equals(true)
+  })
+
+  it('lets a pair set back during a refused save follow the next read, with Save off', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    const pairs = gate()
+    const client = f.client as unknown as {
+      updateSeason: (id: string, fields: object) => Promise<SeasonDetail>
+      hold: (s: SeasonDetail) => void
+    }
+    client.updateSeason = async () => {
+      await pairs.until
+      throw new Error('No signal')
+    }
+    await tap('Exhibition (B vs C)')
+    await tap('Save games between divisions')
+    // Set back to what is stored while the save runs; the save is refused.
+    await tap('Exhibition (B vs C)')
+    pairs.open()
+    await settle()
+    expect(exhibition()).equals(false)
+    expect(saveDisabled()).equals(true)
+    // Another writer makes B vs C an exhibition: the read brings it.
+    client.hold(
+      season(2, true, {
+        ...BC,
+        pairs: [
+          {
+            a: 'sea_0',
+            b: 'sea_1',
+            homeRuns: 'own',
+            runLimit: 'off',
+            exhibition: true
+          }
+        ]
+      })
+    )
+    await showAgain(f)
+    expect(exhibition()).equals(true)
+    expect(saveDisabled()).equals(true)
+  })
+
+  it('lets a pair edited back to what is stored follow the next read, with Save off', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    await tap('Exhibition (B vs C)')
+    await tap('Exhibition (B vs C)')
+    expect(saveDisabled()).equals(true)
+    // Another writer makes B vs C an exhibition: the read brings it.
+    ;(f.client as unknown as { hold: (s: SeasonDetail) => void }).hold(
+      season(2, true, {
+        ...BC,
+        pairs: [
+          {
+            a: 'sea_0',
+            b: 'sea_1',
+            homeRuns: 'own',
+            runLimit: 'off',
+            exhibition: true
+          }
+        ]
+      })
+    )
+    await showAgain(f)
+    expect(exhibition()).equals(true)
+    expect(saveDisabled()).equals(true)
+  })
+
+  it('keeps unsaved pair edits across a failed read again and its Retry', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    await tap('Exhibition (A vs B)')
+    await tap('Exhibition (A vs C)')
+    await tap('Exhibition (B vs C)')
+    // Back from Game Rules: the read on return answers 503.
     f.fail.read = true
     await showAgain(f)
     expect(text()).includes('No such season')
-    expect(nameField()).equals(null)
-    expect(button('Delete season')).equals(undefined)
     f.fail.read = false
     await press('Retry season')
-    expect(nameField()?.value).equals('Spring 2027')
-    expect(text()).not.includes('No such season')
+    for (const pair of ['A vs B', 'A vs C', 'B vs C'])
+      expect(
+        (named(`Exhibition (${pair})`) as HTMLInputElement).checked,
+        pair
+      ).equals(true)
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+  })
+
+  it('reads from the server once this phone stored a Game Rules write, and offline hands no seed from its copy', async () => {
+    const f = fake(season(2))
+    const copy = await f.client.season('szn_spring')
+    let offline = false
+    const asked: unknown[] = []
+    f.client.season = async (id, options) => {
+      asked.push(options)
+      if (offline && options?.fromServer === true) throw new Error('No signal')
+      return copy
+    }
+    await mount(f)
+    expect(asked).deep.equals([undefined])
+    // A pair saved on this phone, then the signal drops: the copy predates it.
+    await tap('Exhibition (Division 0 vs Division 1)')
+    await tap('Save games between divisions')
+    offline = true
+    await showAgain(f)
+    expect(asked.at(-1)).deep.equals({ fromServer: true })
+    expect(text()).includes('No signal')
+    expect(
+      (named('Exhibition (Division 0 vs Division 1)') as HTMLInputElement)
+        .checked
+    ).equals(true)
+    await tap('Game Rules')
+    expect(gameRulesOpened.at(-1)).deep.equals(['szn_spring', undefined])
+  })
+
+  it('opens Game Rules from the read under way while it reads again', async () => {
+    const f = fake(season(2))
+    await mount(f)
+    const read = gate()
+    f.readHold = read.until
+    await showAgain(f)
+    await tap('Game Rules')
+    expect(gameRulesOpened).has.length(1)
+    const [id, seed] = gameRulesOpened[0] as [string, unknown]
+    expect(id).equals('szn_spring')
+    expect(seed).instanceOf(Promise)
+    read.open()
+    expect(await seed).deep.equals({
+      gameRules: null,
+      resolvedGameRules: RESOLVED,
+      canManage: true
+    })
+    await settle()
+    await tap('Game Rules')
+    expect(gameRulesOpened.at(-1)).deep.equals([
+      'szn_spring',
+      { gameRules: null, resolvedGameRules: RESOLVED, canManage: true }
+    ])
+  })
+
+  it('reads again when a pair or name save drops a read under way, so its rules, dates and Game Rules follow', async () => {
+    const newer = servedGameRules(
+      resolveGameRules([
+        { level: 'league', stored: { preset: 'ipride.A' } },
+        { level: 'season', stored: { preset: 'usaSoftball.slowpitch.mens.AA' } }
+      ])
+    )
+    const before = gameRulesRowLabel(RESOLVED, 'season')
+    const after = gameRulesRowLabel(newer, 'season')
+    expect(after).not.equals(before)
+    for (const save of ['pairs', 'name'] as const) {
+      gameRulesOpened = []
+      const f = fake(season(2, true, BC))
+      await mount(f)
+      expect(text()).includes(before)
+      // Game Rules saved elsewhere, and the dates moved: the read on show
+      // brings both, and is still under way when the save answers.
+      ;(f.client as unknown as { hold: (s: SeasonDetail) => void }).hold({
+        ...season(2, true, BC),
+        startsOn: '2027-04-01',
+        gameRules: { preset: 'usaSoftball.slowpitch.mens.AA' },
+        resolvedGameRules: newer
+      })
+      const read = gate()
+      f.readHold = read.until
+      await showAgain(f)
+      f.readHold = undefined
+      if (save === 'pairs') {
+        await tap('Exhibition (B vs C)')
+        await tap('Save games between divisions')
+        expect(text(), save).includes('Games between divisions saved')
+      } else {
+        await fill('Season name', 'Spring Ball')
+        await press('Save name')
+        expect(text(), save).includes('Name saved')
+      }
+      await settle()
+      expect(text(), save).includes(after)
+      expect(text(), save).includes(
+        seasonPeriodLabel('2027-04-01', '2027-05-31')
+      )
+      // The dropped read lands late and brings nothing back.
+      read.open()
+      await settle()
+      expect(text(), save).includes(after)
+      if (save === 'pairs') expect(exhibition()).equals(true)
+      else expect(nameField()!.value).equals('Spring Ball')
+      // Nothing is left reading: Game Rules opens from what the screen holds.
+      await tap('Game Rules')
+      expect(gameRulesOpened.at(-1), save).deep.equals([
+        'szn_spring',
+        {
+          gameRules: { preset: 'usaSoftball.slowpitch.mens.AA' },
+          resolvedGameRules: newer,
+          canManage: true
+        }
+      ])
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
+  })
+
+  it('starts no read for a save that answers once the screen has gone', async () => {
+    const f = fake(season(2))
+    await mount(f)
+    // A read under way (shown again), and a name save held past the screen.
+    const read = gate()
+    f.readHold = read.until
+    await showAgain(f)
+    const write = gate()
+    f.writeHold = { field: 'name', until: write.until }
+    await fill('Season name', 'Spring Ball')
+    await press('Save name')
+    const reads = f.reads
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    write.open()
+    read.open()
+    await settle()
+    expect(f.calls.at(-1)).deep.equals([
+      'update',
+      'szn_spring',
+      { name: 'Spring Ball' }
+    ])
+    expect(f.reads).equals(reads)
+  })
+
+  it('at 20 divisions sends only the edited pair, and a name keystroke re-renders no pair', async () => {
+    const twenty = season(20)
+    const f = fake(twenty)
+    await mount(f)
+    await tap('Exhibition (Division 3 vs Division 7)')
+    await tap('Save games between divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'update',
+      'szn_spring',
+      {
+        divisionPairs: [
+          {
+            a: 'sea_3',
+            b: 'sea_7',
+            homeRuns: 'own',
+            runLimit: 'off',
+            exhibition: true
+          }
+        ]
+      }
+    ])
+    // The card alone, re-rendered by its parent with the same props.
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    const commits: string[] = []
+    const onSaved = (): void => undefined
+    // Each render of the card reads how many divisions it has.
+    let renders = 0
+    const divisions = new Proxy(twenty.divisions, {
+      get: (target, key, receiver) => {
+        if (key === 'length') renders++
+        return Reflect.get(target, key, receiver) as unknown
+      }
+    })
+    function Parent({ typed }: { typed: string }): React.ReactElement {
+      return (
+        <ThemeProvider>
+          <span>{typed}</span>
+          <Profiler id="pairs" onRender={(id, phase) => commits.push(phase)}>
+            <DivisionPairsCard
+              client={f.client}
+              seasonId="szn_spring"
+              divisions={divisions}
+              divisionPairs={twenty.divisionPairs}
+              onSaved={onSaved}
+            />
+          </Profiler>
+        </ThemeProvider>
+      )
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<Parent typed="S" />)
+    })
+    await settle()
+    const settled = renders
+    expect(settled).greaterThan(0)
+    expect(commits[0]).equals('mount')
+    await act(async () => {
+      root!.render(<Parent typed="Sp" />)
+    })
+    await settle()
+    expect(renders).equals(settled)
   })
 })
