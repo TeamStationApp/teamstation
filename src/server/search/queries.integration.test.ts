@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import type { Kysely, KyselyPlugin } from 'kysely'
+import { type Kysely, type KyselyPlugin, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
 import type { SearchAsk, SearchGroupResult } from '../../common/search/types'
@@ -16,9 +16,11 @@ import { READER_CACHE_MS, type ReaderCache, readerCache } from './readerCache'
 /**
  * How many queries a search reads, and how many of them wait on another:
  * the e2e `search` world, searched by its coach, signed in, in mode `all`.
- * Every query is slowed by `ROUND_TRIP_MS` after it answers, so the time a
- * search takes, in round trips, is its longest chain of queries that wait on
- * one another. `TS_QUERY_REPORT=1` prints what each search took.
+ * Its queries run in lockstep rounds: every query in flight answers
+ * together, then the next round starts. So the round trips a search waits,
+ * its `rounds`, are its longest chain of queries that wait on one another,
+ * however slow the database or the machine. `TS_QUERY_REPORT=1` prints what
+ * each search took.
  *
  * A search socket keeps what it reads about the reader alone
  * (`readerCache`): its first search reads it beside the rest (`cold`), a
@@ -29,9 +31,6 @@ import { READER_CACHE_MS, type ReaderCache, readerCache } from './readerCache'
  * (`personAffiliations`), read side by side, each a fixed number of reads
  * however many people are found.
  */
-
-/** Each query's added wait, as a droplet's round trip to its database. */
-const ROUND_TRIP_MS = 60
 
 interface Bound {
   queries: number
@@ -72,22 +71,104 @@ const CASES: Array<{
 interface Counted {
   db: Kysely<Database>
   queries: () => number
+  rounds: () => number
+  /** Resolves when the next answer or failure is held. */
+  held: () => Promise<void>
 }
 
-/** `db`, counting each query it answers and slowing each by `delayMs`. */
-function counted(db: Kysely<Database>, delayMs: number): Counted {
+/**
+ * `db`, counting each query it answers and running its queries in lockstep
+ * rounds: an answer, or a failure, is held until every query asked is
+ * answered or has failed, then all of them are given out together and the
+ * round is counted. A branch thus moves one database round trip per round,
+ * a query that fails included, whatever the real latency, CPU or GC. Only
+ * answers count as queries.
+ *
+ * A query counts as asked where it is executed, not in `transformQuery`:
+ * Kysely calls `transformQuery` for subqueries too, which are never answered
+ * on their own. Every builder of the returned db executes through its one
+ * executor, so the executor's `executeQuery` is wrapped, and each ask is
+ * kept under its query's id (a builder executed twice keeps its id). An
+ * executor derived from it later keeps the plugin but not the wrapper: the
+ * db's or a builder's `withPlugin()` or `withSchema()`, a raw builder with
+ * plugins of its own, `transaction()` and `connection()`; `stream()` is the
+ * same executor's own method, which the wrapper leaves alone (each chunk is
+ * an answer). The search opens none. An answer to a query whose ask is not
+ * pending fails that query at once, naming them, rather than closing a round
+ * early. `withoutPlugins()` keeps neither the plugin nor the wrapper: its
+ * queries go uncounted, with no error.
+ */
+function counted(db: Kysely<Database>): Counted {
   let queries = 0
+  let rounds = 0
+  let checking = false
+  let held: Array<() => void> = []
+  let waiting: Array<() => void> = []
+  // The asks not yet answered or failed, by query id.
+  const asked = new Map<string, number>()
+  const take = (id: string): boolean => {
+    const pending = asked.get(id) ?? 0
+    if (pending === 0) return false
+    if (pending === 1) asked.delete(id)
+    else asked.set(id, pending - 1)
+    return true
+  }
+  const check = (): void => {
+    if (asked.size !== 0 || held.length === 0 || checking) return
+    checking = true
+    // After this turn's microtasks and I/O: a query asked meanwhile keeps
+    // the round open, and its own answer checks again.
+    setImmediate(() => {
+      checking = false
+      if (asked.size !== 0 || held.length === 0) return
+      rounds++
+      const release = held
+      held = []
+      for (const resolve of release) resolve()
+    })
+  }
+  const hold = async (): Promise<void> => {
+    await new Promise<void>(resolve => {
+      held.push(resolve)
+      const woken = waiting
+      waiting = []
+      for (const wake of woken) wake()
+      check()
+    })
+  }
   const plugin: KyselyPlugin = {
     transformQuery: args => args.node,
     transformResult: async args => {
+      if (!take(args.queryId.queryId))
+        throw new Error(
+          'counted(): a query was answered that its executor never asked; it ran outside the counted executor (withPlugin, withSchema, a raw builder with plugins, transaction, connection or stream)'
+        )
       queries++
-      await new Promise(resolve => setTimeout(resolve, delayMs))
+      await hold()
       return args.result
     }
   }
+  const lockstep = db.withPlugin(plugin)
+  const executor = lockstep.getExecutor()
+  const run = executor.executeQuery.bind(executor)
+  executor.executeQuery = async (query, options) => {
+    const id = query.queryId.queryId
+    asked.set(id, (asked.get(id) ?? 0) + 1)
+    try {
+      return await run(query, options)
+    } catch (error) {
+      // A failure after its answer was taken has had its round.
+      if (take(id)) await hold()
+      throw error
+    }
+  }
   return {
-    db: db.withPlugin(plugin),
-    queries: () => queries
+    db: lockstep,
+    queries: () => queries,
+    rounds: () => rounds,
+    held: async () => {
+      await new Promise<void>(resolve => waiting.push(resolve))
+    }
   }
 }
 
@@ -138,13 +219,11 @@ describe('search engine queries', function () {
 
   /** The queries a search reads and the round trips it waits, in turn. */
   async function measure(
-    run: (db: Kysely<Database>) => Promise<unknown>
+    run: (db: Kysely<Database>, counter: Counted) => Promise<unknown>
   ): Promise<{ queries: number; rounds: number }> {
-    const counter = counted(f.h.db, ROUND_TRIP_MS)
-    const started = Date.now()
-    await run(counter.db)
-    const rounds = Math.floor((Date.now() - started) / ROUND_TRIP_MS)
-    return { queries: counter.queries(), rounds }
+    const counter = counted(f.h.db)
+    await run(counter.db, counter)
+    return { queries: counter.queries(), rounds: counter.rounds() }
   }
 
   const peopleIn = (answer: Awaited<ReturnType<typeof searchOnce>>): string[] =>
@@ -193,6 +272,130 @@ describe('search engine queries', function () {
       within(ranking, jev)
     })
   }
+
+  /** One fast read of `users`. */
+  const user = async (db: Kysely<Database>): Promise<unknown> =>
+    await db.selectFrom('users').select('id').limit(1).execute()
+
+  it('counts a round once every query in it is answered, however long the slowest takes', async function () {
+    const measured = await measure(async (db, counter) => {
+      await Promise.all([
+        (async () => {
+          // Asked once the other branch's first answer is held, so it is
+          // the round's slowest query however slow that answer was.
+          await counter.held()
+          await sql`select pg_sleep(0.3)`.execute(db)
+          await user(db)
+        })(),
+        (async () => {
+          await user(db)
+          await user(db)
+        })()
+      ])
+    })
+    expect(measured).deep.equals({ queries: 4, rounds: 2 })
+  })
+
+  it('counts the rounds of the longest chain beside a branch that holds the CPU', async function () {
+    const measured = await measure(async db => {
+      await Promise.all([
+        (async () => {
+          await user(db)
+          const until = Date.now() + 200
+          while (Date.now() < until) {
+            // The machine is busy: nothing else runs.
+          }
+          await user(db)
+        })(),
+        (async () => {
+          await user(db)
+          await user(db)
+          await user(db)
+        })()
+      ])
+    })
+    expect(measured).deep.equals({ queries: 5, rounds: 3 })
+  })
+
+  it('counts no round for a pause with no query', async function () {
+    const measured = await measure(async db => {
+      await Promise.all([user(db), user(db), user(db)])
+      await new Promise(resolve => setTimeout(resolve, 300))
+      await user(db)
+    })
+    expect(measured).deep.equals({ queries: 4, rounds: 2 })
+  })
+
+  it('counts a subquery as part of its query, not a query of its own', async function () {
+    const measured = await measure(async db => {
+      await Promise.all([
+        db
+          .selectFrom('users')
+          .select('id')
+          .where(eb => eb.exists(db.selectFrom('users').select('id')))
+          .limit(1)
+          .execute(),
+        user(db)
+      ])
+    })
+    expect(measured).deep.equals({ queries: 2, rounds: 1 })
+  })
+
+  it('closes a round when a query in it fails, and gives the failure to its caller', async function () {
+    let failed: unknown
+    const measured = await measure(async (db, counter) => {
+      await Promise.all([
+        (async () => {
+          try {
+            // Asked once the other branch's answer is held, so the failure
+            // is the round's last to arrive and must close it.
+            await counter.held()
+            await sql`select 1 / 0 as x`.execute(db)
+          } catch (error) {
+            failed = error
+          }
+        })(),
+        (async () => {
+          await user(db)
+          await user(db)
+        })()
+      ])
+    })
+    expect(String(failed)).includes('division by zero')
+    expect(measured).deep.equals({ queries: 2, rounds: 2 })
+  })
+
+  it('counts a query that fails as a round trip of its branch', async function () {
+    const measured = await measure(async db => {
+      await Promise.all([
+        user(db),
+        (async () => {
+          try {
+            await sql`select 1 / 0 as x`.execute(db)
+          } catch {
+            // Waits on the failing query: the branch's second round.
+            await user(db)
+          }
+        })()
+      ])
+    })
+    expect(measured).deep.equals({ queries: 2, rounds: 2 })
+  })
+
+  it('keeps a round open for a query asked after its last answer, in the same turn', async function () {
+    const measured = await measure(async (db, counter) => {
+      await Promise.all([
+        user(db),
+        (async () => {
+          // Asked in the turn the other branch's answer, the round's last,
+          // is held, before the round would close.
+          await counter.held()
+          await user(db)
+        })()
+      ])
+    })
+    expect(measured).deep.equals({ queries: 2, rounds: 1 })
+  })
 
   /** A second search world, whose coach the next case changes. */
   async function otherCoach(): Promise<{ coach: Actor; nonce: string }> {

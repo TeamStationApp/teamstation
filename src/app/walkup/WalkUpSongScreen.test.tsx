@@ -11,6 +11,7 @@ import { HeaderSlotProvider } from '../components/headerSlot'
 import type { PreferenceStorage } from '../scoring/scoringPreferenceStore'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { deviceLinkStore } from './resolveSong'
+import { SEARCH_MIN_LENGTH } from './useSongSearch'
 import type {
   MusicAccess,
   PlaybackState,
@@ -76,10 +77,59 @@ interface Played {
   fade: { inMs: number; outMs: number }
 }
 
+/** Who waits for the fake store's answer to a term, failed or not. */
+let searchWaiters: Array<{ term: string; resolve: () => void }> = []
+
+/**
+ * Longer than any store answer takes on a busy machine, and shorter than
+ * mocha's 20 s case timeout, so a search that never reaches the store fails
+ * naming its term. A passing run never waits it.
+ */
+const SEARCH_ANSWER_BOUND_MS = 5000
+
+/**
+ * The next answer the fake store gives a search for `term` (trimmed, as the
+ * screen sends it), and a turn of the event loop after it, so the screen has
+ * taken it in. A search waits for its debounce timer and the store's promise,
+ * which a busy machine can stretch past any fixed delay: the test waits for
+ * the answer instead. Only a search reaches the store, so the caller must
+ * make one (a term of at least SEARCH_MIN_LENGTH that the field does not
+ * already hold, or Retry); an answer to any other term, such as a stale one,
+ * does not count. With no answer within SEARCH_ANSWER_BOUND_MS it throws
+ * `no search answered for "<term>"`.
+ */
+async function nextSearchAnswer(term: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    // The executor runs at the call, so the waiter is in place before the
+    // caller types the term or presses Retry.
+    await Promise.race([
+      new Promise<void>(resolve => {
+        searchWaiters.push({ term, resolve })
+      }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`no search answered for "${term}"`))
+        }, SEARCH_ANSWER_BOUND_MS)
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+  await delay(0)
+}
+
+function answered(term: string): void {
+  const waiting = searchWaiters.filter(waiter => waiter.term === term)
+  searchWaiters = searchWaiters.filter(waiter => waiter.term !== term)
+  for (const { resolve } of waiting) resolve()
+}
+
 function fakeMusic(
   options: {
     access?: () => Promise<MusicAccess>
     results?: SongCandidate[]
+    search?: (term: string) => Promise<SongCandidate[]>
     pickFile?: () => Promise<SongCandidate | null>
   } = {}
 ): WalkUpMusic & { played: Played[]; stops: number[]; asked: number } {
@@ -95,7 +145,14 @@ function fakeMusic(
       return await (options.access?.() ??
         Promise.resolve('authorized' as const))
     },
-    search: async () => options.results ?? [fixture, centerfield],
+    search: async (term: string) => {
+      try {
+        return await (options.search?.(term) ??
+          Promise.resolve(options.results ?? [fixture, centerfield]))
+      } finally {
+        answered(term)
+      }
+    },
     pickFile: options.pickFile ?? (async () => null),
     play: async (
       handle: string,
@@ -199,10 +256,18 @@ const disabled = (label: string): boolean =>
 const labelled = (label: string): boolean =>
   document.querySelector(`[aria-label="${label}"]`) != null
 
+/**
+ * Types `term` into the search field and waits for the store's answer to it.
+ * Only a term the screen searches for reaches the store: at least
+ * SEARCH_MIN_LENGTH long once trimmed, and not what the field already holds.
+ */
 async function search(term: string): Promise<void> {
   const input = document.querySelector<HTMLInputElement>(
     'input[aria-label="Search"]'
   )!
+  expect(term.trim().length, term).gte(SEARCH_MIN_LENGTH)
+  expect(input.value, term).not.equals(term)
+  const answer = nextSearchAnswer(term.trim())
   await act(async () => {
     // React listens for the native value setter, not the property itself.
     // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -214,13 +279,14 @@ async function search(term: string): Promise<void> {
     input.dispatchEvent(new window.Event('input', { bubbles: true }))
   })
   await act(async () => {
-    await delay(400)
+    await answer
   })
 }
 const readout = (id: string): string =>
   document.querySelector(`[data-testid="walkup-${id}"]`)?.textContent ?? ''
 
 afterEach(async function () {
+  searchWaiters = []
   Platform.OS = web
   await act(async () => {
     root?.unmount()
@@ -325,16 +391,21 @@ describe('the song picker’s search', function () {
       root?.unmount()
     })
     let fail = true
-    const music = fakeMusic()
-    music.search = async () => {
-      if (fail) throw new Error('Failed to request developer token')
-      return [centerfield]
-    }
+    const music = fakeMusic({
+      search: async () => {
+        if (fail) throw new Error('Failed to request developer token')
+        return [centerfield]
+      }
+    })
     await render({ music })
     await search('centerfield')
     expect(text()).includes('Failed to request developer token')
     fail = false
+    const retried = nextSearchAnswer('centerfield')
     await press('Retry')
+    await act(async () => {
+      await retried
+    })
     expect(text()).includes('Centerfield')
   })
 })
