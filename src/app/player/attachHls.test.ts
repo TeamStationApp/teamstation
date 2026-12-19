@@ -18,6 +18,7 @@ import {
 import { LIVE_DELAY_SEC } from './liveDelay'
 import { REJOIN_GIVE_UP_MS } from './liveRejoin'
 import { playbackOf } from './playbackSession'
+import { setTracing, traceOf } from './playerTrace'
 import type { PlayIntent } from './playIntent'
 import { shouldResumeAfterRecovery } from './resumeAfterRecovery'
 import type { VideoHandle } from './videoHandle'
@@ -2247,5 +2248,109 @@ describe('which live players have their stalls reported', function () {
     // A recording has no live stalls to report.
     expect(reportsLiveStalls({ wantsToPlay })).equals(false)
     expect(reportsLiveStalls(undefined)).equals(false)
+  })
+})
+
+describe('the ?debug=1 trace of a Safari tile (U2)', function () {
+  const url = 'https://example.com/media/vid_example/master.m3u8'
+  afterEach(function () {
+    setTracing(undefined)
+  })
+
+  /**
+   * A held grid tile sent far, as a scrub sends it: it seeks, loads a little,
+   * stands; the seek watch retries in the range it holds, then reloads it.
+   */
+  function script(): { video: IphoneVideo; detach: () => void } {
+    const video = new IphoneVideo()
+    const clock = manualClock()
+    const detach = attachNativeHls(
+      video,
+      url,
+      undefined,
+      {
+        wantsToPlay: () => false,
+        isLive: () => true,
+        buffer: { aheadSec: 30 }
+      },
+      clock
+    )
+    // The prime at attach: played silently, loaded, paused at its first frame.
+    video.emit('canplay')
+    video.emit('pause')
+    clock.advance(1000)
+    video.readyState = 1
+    video.buffered = { length: 1, start: () => 48, end: () => 52 }
+    video.currentTime = 51.9
+    video.seeking = true
+    video.emit('seeking')
+    clock.advance(200)
+    video.emit('progress')
+    clock.advance(200)
+    video.emit('progress')
+    clock.advance(SEEK_STUCK_MS)
+    // The retry's own seek, which stands as well.
+    video.emit('seeking')
+    clock.advance(SEEK_STUCK_MS)
+    video.emit('emptied')
+    video.emit('loadedmetadata')
+    return { video, detach }
+  }
+
+  it('records each event and step with where the element stood', function () {
+    setTracing(true)
+    const { video } = script()
+    const entries = traceOf(video)?.entries() ?? []
+    const what = entries.map(entry => entry.what)
+    // The last sixteen: the prime's own `play()` at attach has gone.
+    expect(what).deep.equals([
+      'play/m',
+      'loadedmetadata',
+      'canplay',
+      'pause():prime',
+      'canplay',
+      'pause',
+      'seeking',
+      'progress',
+      'retry',
+      'seekTo:stall_recovery',
+      'seeking',
+      'reload:unwanted',
+      'emptied',
+      'loadedmetadata',
+      'seekBack',
+      'seekTo:reload_restore'
+    ])
+    const at = (name: string): (typeof entries)[number] | undefined =>
+      entries.find(entry => entry.what === name)
+    expect(at('seeking')).deep.include({ sec: 51.9, ready: 1 })
+    expect(at('progress')?.count).equals(2)
+    expect(at('seekTo:stall_recovery')).deep.include({ sec: 48 })
+    expect(at('play/m')).deep.include({ ready: 0 })
+    video.emit('seeked')
+    expect(traceOf(video)?.entries().at(-1)?.what).equals('seeked')
+  })
+
+  it('records nothing with the readout off, and the tile does just the same', function () {
+    setTracing(true)
+    const traced = script()
+    setTracing(false)
+    const plain = script()
+    setTracing(true)
+    expect(traceOf(plain.video)?.entries()).deep.equals([])
+    for (const key of [
+      'currentTime',
+      'paused',
+      'muted',
+      'loads',
+      'plays',
+      'readyState'
+    ] as const) {
+      expect(plain.video[key], key).deep.equals(traced.video[key])
+    }
+    // Its listeners go with it either way.
+    traced.detach()
+    plain.detach()
+    expect(traced.video.attached()).equals(plain.video.attached())
   })
 })

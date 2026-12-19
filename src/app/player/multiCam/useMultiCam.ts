@@ -15,6 +15,7 @@ import { type SeekFlash, useFlash } from '../GestureFeedback'
 import { livePlaybackRetryDelay } from '../liveRejoin'
 import { openBeforeEnd } from '../openAt'
 import { markSeek } from '../playbackSession'
+import { trace, traceLine } from '../playerTrace'
 import type { PlayIntent } from '../playIntent'
 import {
   type GridZone,
@@ -236,6 +237,15 @@ function secondsSince(now: number, since: number | undefined): number {
 
 /** How often a joining tile looks to see whether the game has reached it. */
 const JOIN_POLL_MS = 30
+
+/**
+ * A step the grid takes on a tile, in its `?debug=1` trace (`playerTrace.ts`):
+ * `seek:<why>` for a place it sends it to, which the trace's times count
+ * from, and `pause():<site>` for a pause. Nothing with the readout off.
+ */
+function noteTile(element: TileHandle, what: string): void {
+  trace(element, what, what.startsWith('seek:') ? { seek: true } : undefined)
+}
 
 /**
  * How long before the game reaches a tile waiting where it stands that it is
@@ -620,7 +630,8 @@ export function useMultiCam(
    */
   const [soundBlocked, setSoundBlocked] = useState(false)
   const soundBlockedRef = useRef(false)
-  const playTile = useCallback((element: TileHandle): void => {
+  const playTile = useCallback((element: TileHandle, site: string): void => {
+    noteTile(element, `play():${site}`)
     element.play().catch((error: unknown) => {
       const refused = error instanceof Error && error.name === 'NotAllowedError'
       if (!refused || element.muted) return
@@ -987,12 +998,15 @@ export function useMultiCam(
       // sound.
       if (correction?.kind === 'park') {
         // A live camera behind the game waits where it opened.
-        if (correction.reason !== 'notYet')
+        if (correction.reason !== 'notYet') {
           element.currentTime =
             correction.reason === 'beforeStart'
               ? 0
               : (mediaLengthOf(element) ?? element.currentTime)
+          noteTile(element, 'seek:park')
+        }
         intents.current.set(id, false)
+        noteTile(element, 'pause():park')
         element.pause()
         setTiles(current => ({
           ...current,
@@ -1003,6 +1017,7 @@ export function useMultiCam(
 
       if (toSec != null) {
         element.currentTime = toSec
+        noteTile(element, 'seek:arrive')
         seekedAt.current.set(id, Date.now())
       }
       // One that arrives in the middle of a crawl joins it at once, rather
@@ -1020,8 +1035,11 @@ export function useMultiCam(
       const run =
         crawling || (playing && flowing.current && !leftOut.current.has(id))
       intents.current.set(id, run)
-      if (run) playTile(element)
-      else element.pause()
+      if (run) playTile(element, 'arrive')
+      else {
+        noteTile(element, 'pause():arrive')
+        element.pause()
+      }
       // The last tile to arrive is often the one the others were waiting for.
       if (!crawling && !flowing.current && instant != null) {
         gateRef.current?.(instant)
@@ -1116,8 +1134,12 @@ export function useMultiCam(
     if (target == null) return
     if (element.playbackRate !== 1) element.playbackRate = 1
     intents.current.set(video.id, false)
-    if (!element.paused) element.pause()
+    if (!element.paused) {
+      noteTile(element, 'pause():join')
+      element.pause()
+    }
     element.currentTime = target + leadSec
+    noteTile(element, 'seek:join')
     seekedAt.current.set(video.id, Date.now() + leadSec * 1000)
     const begun = Date.now()
     const start = (): void => {
@@ -1126,7 +1148,7 @@ export function useMultiCam(
       const go =
         playingRef.current && flowing.current && !leftOut.current.has(video.id)
       intents.current.set(video.id, go)
-      if (go) playTile(element)
+      if (go) playTile(element, 'join')
     }
     joining.current.set(
       video.id,
@@ -1141,7 +1163,10 @@ export function useMultiCam(
         // the handle takes that for a play. Left running, it moved on as
         // fast as the game, never reached, and the watchdog leaves a joining
         // tile to its join: it ran that far ahead for good.
-        if (!element.paused) element.pause()
+        if (!element.paused) {
+          noteTile(element, 'pause():join_wait')
+          element.pause()
+        }
         const now = gameNow(video.id)
         const there = wallAt(video, element.currentTime)
         // Nothing to follow: as good a guess as any is the lead itself.
@@ -1203,7 +1228,10 @@ export function useMultiCam(
           return
         }
         // Held for the game, though its player started itself (`joinAhead`).
-        if (!element.paused) element.pause()
+        if (!element.paused) {
+          noteTile(element, 'pause():far_wait')
+          element.pause()
+        }
         const now = gameNow(video.id)
         const there = wallAt(video, element.currentTime)
         if (there == null) return
@@ -1229,7 +1257,7 @@ export function useMultiCam(
           flowing.current &&
           !leftOut.current.has(video.id)
         intents.current.set(video.id, go)
-        if (go) playTile(element)
+        if (go) playTile(element, 'far_start')
       }, JOIN_POLL_MS)
     )
   }
@@ -1341,7 +1369,10 @@ export function useMultiCam(
         if (correction.kind === 'park') {
           farSent.current.delete(video.id)
           intents.current.set(video.id, false)
-          if (!element.paused) element.pause()
+          if (!element.paused) {
+            noteTile(element, 'pause():park')
+            element.pause()
+          }
           // Waiting for its live footage to reach the game: left where it is,
           // with nothing sought, until its mapping says the footage is there.
           if (correction.reason === 'notYet') {
@@ -1375,6 +1406,7 @@ export function useMultiCam(
             )
           ) {
             element.currentTime = edge
+            noteTile(element, 'seek:edge')
             seekedAt.current.set(video.id, Date.now())
           }
           setTiles(current =>
@@ -1399,7 +1431,10 @@ export function useMultiCam(
         const farSide = farSideOfHole(video, wallMs)
         if (farSide != null) {
           intents.current.set(video.id, false)
-          if (!element.paused) element.pause()
+          if (!element.paused) {
+            noteTile(element, 'pause():far')
+            element.pause()
+          }
           const sent = farSent.current.get(video.id)
           if (
             Math.abs(element.currentTime - farSide) > 0.5 &&
@@ -1407,6 +1442,7 @@ export function useMultiCam(
           ) {
             farSent.current.set(video.id, farSide)
             element.currentTime = farSide
+            noteTile(element, 'seek:far')
             seekedAt.current.set(video.id, Date.now())
           } else if (element.seeking !== true && run && crawl.current == null) {
             // There, or where its player landed sent there, and still:
@@ -1489,6 +1525,7 @@ export function useMultiCam(
             !(settle && isOurSilence(now, seekedAt.current.get(video.id)))
           ) {
             element.currentTime = correction.toSec
+            noteTile(element, `seek:${mode}`)
             // We moved it, so it will draw nothing for a moment: that silence
             // is this view's own doing, for a second and a half and no longer.
             // The baseline stays. Deleting it made the next look read as "it
@@ -1509,8 +1546,9 @@ export function useMultiCam(
         )
         intents.current.set(video.id, run)
         if (run && element.paused) {
-          playTile(element)
+          playTile(element, mode)
         } else if (!run && !element.paused) {
+          noteTile(element, `pause():${mode}`)
           element.pause()
         }
       }
@@ -1644,6 +1682,7 @@ export function useMultiCam(
     for (const [id, element] of elements.current) {
       if (element.paused) continue
       intents.current.set(id, false)
+      noteTile(element, 'pause():hold')
       element.pause()
     }
   }, [chosen, heardId])
@@ -1690,6 +1729,7 @@ export function useMultiCam(
         heldPlace.current.set(video.id, target)
         seekedAt.current.set(video.id, Date.now())
         element.currentTime = across
+        noteTile(element, 'seek:held_across')
         return true
       }
       if (heldPlace.current.get(video.id) === target) return false
@@ -1703,6 +1743,7 @@ export function useMultiCam(
       heldPlace.current.set(video.id, target)
       seekedAt.current.set(video.id, Date.now())
       element.currentTime = target
+      noteTile(element, 'seek:held')
       return true
     },
     []
@@ -1818,6 +1859,10 @@ export function useMultiCam(
         setAtWallMs(startAt)
       }
       flowing.current = true
+      for (const video of waited) {
+        const element = elements.current.get(video.id)
+        if (element != null) noteTile(element, 'release')
+      }
       shortSince.current.clear()
       // A stall recorded while everybody was held is forgotten: what it
       // measured was the hold.
@@ -1921,6 +1966,16 @@ export function useMultiCam(
       })
       const heard = chosen.find(video => video.id === heardId)
       const waits = [...shortSince.current.values()]
+      // What each tile's player did since the newest seek, after every tile
+      // and the clock, so a readout cut short loses these first.
+      const traces = chosen.flatMap(video => {
+        const element = elements.current.get(video.id)
+        const line =
+          element == null
+            ? null
+            : traceLine(names.get(video.id) ?? video.id, element)
+        return line == null ? [] : [line]
+      })
       lines.push(
         `clock ${((clockMs - (takeRef.current?.fromMs ?? clockMs)) / 1000).toFixed(1)}s  ` +
           `${flowing.current ? 'playing' : 'held'}  ahead ≤ ${ceiling.toFixed(0)}s` +
@@ -1932,7 +1987,7 @@ export function useMultiCam(
                 ? ` ${secondsSince(now, Math.min(...waits))}s`
                 : ''))
       )
-      setReadout(lines)
+      setReadout([...lines, ...traces])
     }
 
     // A tile that has stopped moving on its own. By the clock, never by the
@@ -2372,8 +2427,11 @@ export function useMultiCam(
         // watchdog lets it.
         const run = next && flowing.current && !leftOut.current.has(video.id)
         intents.current.set(video.id, run)
-        if (run) playTile(element)
-        else element.pause()
+        if (run) playTile(element, 'viewer')
+        else {
+          noteTile(element, 'pause():viewer')
+          element.pause()
+        }
       }
       return next
     })

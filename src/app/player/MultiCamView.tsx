@@ -77,6 +77,44 @@ function otherButton(event: { pointerType: string; button: number }): boolean {
 }
 
 /**
+ * How much of the picture the `?debug=1` readout may cover, from the top of
+ * the topmost angle: the half above the e2e rig's burned-in counter, which
+ * starts at 0.56 of the picture (`testPattern.ts` `LAYOUT.counter.y`).
+ */
+export const READOUT_PICTURE_SHARE = 0.5
+
+/** Of the player's width, the most the readout may take. */
+const READOUT_WIDTH_SHARE = 0.6
+
+/**
+ * The `?debug=1` readout's bounds, in pixels, for its own box (`top` is the
+ * box's top): no wider than `READOUT_WIDTH_SHARE` of the player, and ending
+ * `READOUT_PICTURE_SHARE` down the topmost angle, or at once when it starts
+ * below that. On the positioned box itself, never on a line inside it: the
+ * box is as big as its lines, so a share of it bounds nothing.
+ */
+export function readoutBounds(
+  layout: PlayerLayout,
+  size: { width: number; height: number },
+  top: number
+): { maxWidth: number; maxHeight: number } {
+  const topmost = layout.tiles.reduce<Rect | null>(
+    (found, tile) => (found == null || tile.y < found.y ? tile : found),
+    null
+  )
+  const bottom = topOfAngles(layout) + READOUT_PICTURE_SHARE * (topmost?.h ?? 0)
+  return {
+    maxWidth: READOUT_WIDTH_SHARE * size.width,
+    maxHeight: Math.max(0, bottom - top)
+  }
+}
+
+/** The readout's own trace lines (`playerTrace.ts`), drawn after the rest. */
+function isTraceLine(line: string): boolean {
+  return line.startsWith('trace ')
+}
+
+/**
  * Four angles of one game, playing together, in a browser.
  *
  * The pictures are ours to place, so the browser's own controls are off and
@@ -592,14 +630,30 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
       {debug && mc.readout.length > 0 ? (
         <View
           testID="playerReadout"
-          style={styles.readout}
+          style={[
+            styles.readout,
+            readoutBounds(
+              layout,
+              { width, height },
+              theme.rem(theme.spaceSmRem)
+            )
+          ]}
           pointerEvents="none"
         >
-          {mc.readout.map(line => (
-            <Text key={line} style={styles.readoutText}>
-              {line}
+          {mc.readout
+            .filter(line => !isTraceLine(line))
+            .map(line => (
+              <Text key={line} style={styles.readoutText}>
+                {line}
+              </Text>
+            ))}
+          {/* Last, so a readout cut short at its bound loses these first;
+              cut, they are still in the page, where the e2e rig reads them. */}
+          {mc.readout.some(isTraceLine) ? (
+            <Text style={styles.readoutText}>
+              {mc.readout.filter(isTraceLine).join('\n')}
             </Text>
-          ))}
+          ) : null}
         </View>
       ) : null}
 
@@ -997,13 +1051,16 @@ const getStyles = cacheStyles((theme: Theme) => ({
   readout: {
     position: 'absolute',
     // Above the tiles and clear of the notice, which sits at the top middle.
+    // Its bounds (`readoutBounds`) are measured from this top.
     zIndex: 6,
     top: theme.rem(theme.spaceSmRem),
     left: theme.rem(theme.spaceSmRem),
     paddingVertical: theme.rem(theme.spaceXsRem),
     paddingHorizontal: theme.rem(theme.spaceSmRem),
     borderRadius: theme.rem(0.375),
-    backgroundColor: 'rgba(0, 0, 0, 0.72)'
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    // Bounded where it is drawn (`readoutBounds`): what does not fit is cut.
+    overflow: 'hidden'
   },
   readoutText: {
     color: '#9cff9c',

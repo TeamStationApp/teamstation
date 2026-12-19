@@ -14,6 +14,7 @@ import {
 import type { WallAnchor } from '../../../common/wallTimeline'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { NativeVideoHandle } from '../nativeVideoHandle'
+import { setTracing } from '../playerTrace'
 import { SLOW_RATE } from '../slowMotion'
 import type { VideoEventName } from '../videoHandle'
 import type { AngleVideo } from '../wallClock'
@@ -1665,6 +1666,55 @@ describe('useMultiCam buffering', function () {
     await ticks(2)
     expect(mc().readout[2]).match(/ {2}playing {2}ahead ≤ \d+s {2}heard A$/)
     expect(tiles.A.paused).equals(false)
+  })
+
+  it('adds each tile’s trace after the tiles and the clock, only for a tile that keeps one (U4)', async function () {
+    this.timeout(5000)
+    setTracing(true)
+    try {
+      const { mc, tiles } = await grid({}, { debug: true }, tiles => {
+        fill(tiles.A, [120, 123])
+        fill(tiles.B, [60, 70])
+      })
+      await ticks(1)
+      const [a, b, clock, ...traces] = mc().readout
+      expect(a).match(/^A {8} buf /)
+      expect(b).match(/^B {8} buf /)
+      expect(clock).match(/^clock /)
+      // Each tile the grid sent somewhere and held, in the tiles' order.
+      expect(traces.map(line => line.split('  ')[0])).deep.equals([
+        'trace A',
+        'trace B'
+      ])
+      expect(traces[0]).match(/ [+-]\d+ seek:arrive 120\.0 r4 /)
+      expect(traces[0]).match(/ pause\(\):arrive 120\.0 r4/)
+      // The gate's release and the play it makes are in the trace too.
+      fill(tiles.A, [120, 126])
+      await ticks(2)
+      expect(tiles.A.paused).equals(false)
+      const [traceA] = mc().readout.slice(3)
+      expect(traceA).match(/ release \S+ r4 .* play\(\):open /)
+    } finally {
+      setTracing(undefined)
+    }
+  })
+
+  it('draws no trace for a tile that keeps none, as a phone app’s, and the rest as before (U4)', async function () {
+    this.timeout(5000)
+    setTracing(false)
+    try {
+      const { mc } = await grid({}, { debug: true }, tiles => {
+        fill(tiles.A, [120, 123])
+        fill(tiles.B, [60, 70])
+      })
+      await ticks(1)
+      const lines = mc().readout
+      expect(lines.length).equals(3)
+      expect(lines.some(line => line.startsWith('trace '))).equals(false)
+      expect(lines[2]).match(/^clock /)
+    } finally {
+      setTracing(undefined)
+    }
   })
 
   it('a tile’s readout line carries its seekable end, network state and seeking', async function () {

@@ -8,7 +8,8 @@ import {
   LIVE_SEGMENT_SEC,
   liveLanding,
   type LiveLandingInput,
-  playShortfallSec
+  playShortfallSec,
+  stepLiveLanding
 } from './landing'
 import { parseReadout, type Readout } from './readout'
 
@@ -172,6 +173,33 @@ describe('playback probe: live landing', function () {
     assert.deepEqual(liveLanding(input({ snapshots: [] })), {
       reason: "the live bar's total could not be read from the readout"
     })
+  })
+
+  it('measures nothing on a filmed step that read no readout, never failing it', function () {
+    // live-one-angle-filmed on a browser's tree: no snapshot, no clock.
+    assert.equal(
+      stepLiveLanding(input({ snapshots: [] }), {
+        filming: true,
+        gotSec: null
+      }),
+      null
+    )
+  })
+
+  it('still judges a filmed step that read a clock, and an unfilmed one as before', function () {
+    const snapshots = [snap(10_000, 396, 400)]
+    const filmed = stepLiveLanding(input({ snapshots }), {
+      filming: true,
+      gotSec: 396
+    })
+    assert.deepEqual(filmed, liveLanding(input({ snapshots })))
+    assert.deepEqual(
+      stepLiveLanding(input({ snapshots: [] }), {
+        filming: false,
+        gotSec: null
+      }),
+      { reason: "the live bar's total could not be read from the readout" }
+    )
   })
 
   it('counts no start span when the player never said it was playing', function () {

@@ -28,8 +28,13 @@ import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tileRects } from './multiCam/layout'
-import { GAP, playerLayout } from './multiCam/playerLayout'
-import { MultiCamView } from './MultiCamView'
+import { GAP, type PlayerLayout, playerLayout } from './multiCam/playerLayout'
+import {
+  MultiCamView,
+  READOUT_PICTURE_SHARE,
+  readoutBounds
+} from './MultiCamView'
+import { setTracing } from './playerTrace'
 import { logoRect } from './sponsors/overlayRects'
 
 let root: Root | undefined
@@ -295,6 +300,55 @@ describe("the grid beside Tess's chat", function () {
       const readout = document.querySelector('[data-testid="playerReadout"]')
       expect(readout?.textContent).match(/clock -?[0-9.]+s/)
     } finally {
+      Reflect.deleteProperty(globalThis, 'location')
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('bounds the readout on its own positioned box, its trace last, in pixels (U4)', async function () {
+    this.timeout(15000)
+    window.history.replaceState(null, '', '/?debug=1')
+    Object.assign(globalThis, { location: window.location })
+    setTracing(true)
+    try {
+      await grid({ width: 393, height: 852, playable: true, ids: ['a', 'b'] })
+      playAt(20)
+      playingIs(true)
+      await settle(1500)
+      const readout = document.querySelector<HTMLElement>(
+        '[data-testid="playerReadout"]'
+      )
+      expect(readout).not.equals(null)
+      if (readout == null) return
+      // On the player's root, which is laid on the page: its containing
+      // block is the player, not a box only as big as its lines.
+      expect(readout.parentElement?.parentElement).equals(document.body)
+      const style = getComputedStyle(readout)
+      expect(style.position).equals('absolute')
+      // Written as one property or as its two axes, it cuts what does not fit.
+      expect([style.overflow, style.overflowY]).include('hidden')
+      // Numbers of pixels, never shares of a box sized by its content.
+      expect(readout.style.maxWidth).match(/^[0-9.]+px$/)
+      expect(readout.style.maxHeight).match(/^[0-9.]+px$/)
+      expect(px(readout.style.maxWidth)).closeTo(0.6 * 393, 0.01)
+      const rects = tiles().map(tile => ({
+        y: px(tile.style.top),
+        h: px(tile.style.height)
+      }))
+      const topmost = rects.reduce((a, b) => (b.y < a.y ? b : a))
+      const top = px(style.top)
+      expect(px(readout.style.maxHeight)).closeTo(
+        Math.max(0, topmost.y + READOUT_PICTURE_SHARE * topmost.h - top),
+        0.01
+      )
+      // The trace lines come last, as one text, after the tiles and clock.
+      const last = readout.lastElementChild
+      expect(last?.textContent).match(/^trace /)
+      expect(readout.children.length).greaterThan(1)
+      for (const child of [...readout.children].slice(0, -1))
+        expect(child.textContent).not.match(/^trace /)
+    } finally {
+      setTracing(undefined)
       Reflect.deleteProperty(globalThis, 'location')
       window.history.replaceState(null, '', '/')
     }
@@ -1194,5 +1248,43 @@ describe('U19 the sponsor reel on the grid', function () {
     await layOutBoards(607, 247)
     expect(reelShown()).equals(null)
     expect(overlays().length).greaterThan(0)
+  })
+})
+
+describe('the readout’s bounds (U4)', function () {
+  const layoutOf = (tiles: PlayerLayout['tiles']): PlayerLayout => ({
+    tiles,
+    board: null,
+    boardClip: null,
+    box: null,
+    boardCell: false,
+    reel: null
+  })
+
+  it('one angle at full screen, sideways: 60 % of the width, down to half the picture', function () {
+    const layout = layoutOf([{ x: 76, y: 0, w: 699, h: 393 }])
+    const bounds = readoutBounds(layout, { width: 852, height: 393 }, 8)
+    expect(bounds.maxWidth).closeTo(0.6 * 852, 1e-9)
+    expect(bounds.maxHeight).closeTo(0.5 * 393 - 8, 1e-9)
+  })
+
+  it('two angles upright: to half the topmost angle, wherever it is listed', function () {
+    const layout = layoutOf([
+      { x: 0, y: 430, w: 393, h: 221 },
+      { x: 0, y: 200, w: 393, h: 221 }
+    ])
+    const bounds = readoutBounds(layout, { width: 393, height: 852 }, 8)
+    expect(bounds.maxWidth).closeTo(0.6 * 393, 1e-9)
+    expect(8 + bounds.maxHeight).closeTo(200 + 0.5 * 221, 1e-9)
+    // A box that starts below that line has no room at all.
+    expect(
+      readoutBounds(layout, { width: 393, height: 852 }, 400).maxHeight
+    ).equals(0)
+  })
+
+  it('no angles: nothing below the top to give', function () {
+    expect(
+      readoutBounds(layoutOf([]), { width: 400, height: 800 }, 8)
+    ).deep.equals({ maxWidth: 240, maxHeight: 0 })
   })
 })

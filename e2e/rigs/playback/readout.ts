@@ -9,6 +9,12 @@
  * Fields between `to` and `playing`/`paused` (`end`, `net`, `seeking`, and
  * whatever the player adds there next) are skipped, and fields after the
  * stall are read by name, so a line that grows keeps parsing.
+ *
+ * After them, one `trace` line per tile that keeps one (`playerTrace.ts`):
+ * what its player did since the newest seek, kept as it is (`Readout.trace`)
+ * and never read as a tile or the clock.
+ *
+ *   trace 1st  -120 pause():hold 51.9 r1  +0 seek:exact 51.9 r1  +8 seeking 51.9 r1
  */
 export interface TileReadout {
   name: string
@@ -38,6 +44,8 @@ export interface Readout {
   atMs: number
   tiles: TileReadout[]
   clock: ClockReadout | null
+  /** Each tile's `trace` line, as drawn; empty when the readout keeps none. */
+  trace: string[]
   /**
    * When the read was asked for, where it took long (an iPhone's tree):
    * `atMs` is the middle of the read, and the lines it carries can be
@@ -123,22 +131,32 @@ const CLOCK = /^clock (-?[0-9.]+)s\s+(playing|held)(.*)$/
 const SINGLE =
   /^(playing|paused) ready (\d+) net \S+(?: seeking)? at (-?[0-9.]+) seekable \S+ buf (?:-?[0-9.]+–(-?[0-9.]+)|—)/
 
+/** Whether a line is a tile's `trace` line (`playerTrace.ts` `traceLine`). */
+function isTrace(line: string): boolean {
+  return line.startsWith('trace ')
+}
+
 /** The name a single player's readout is judged under. */
 export const SINGLE_PLAYER = 'player'
 
 /**
  * The readout's lines among the screen's text: the grid's tiles and clock,
- * and the game page's own player's first line, which says where its element
- * is. Safari on an iPhone draws that player's readout over its counter, so
- * there the element's position is what can be judged.
+ * its tiles' `trace` lines, and the game page's own player's first line,
+ * which says where its element is. Safari on an iPhone draws that player's
+ * readout over its counter, so there the element's position is what can be
+ * judged. The trace lines are drawn as one text, a line each, so each text
+ * is read line by line.
  */
 export function readoutLines(texts: string[]): string[] {
-  return texts.filter(
-    text =>
-      / buf -?[0-9.]+s {2}ready /.test(text) ||
-      /^clock -?[0-9.]+s /.test(text) ||
-      SINGLE.test(text.trim())
-  )
+  return texts
+    .flatMap(text => text.split('\n'))
+    .filter(
+      text =>
+        / buf -?[0-9.]+s {2}ready /.test(text) ||
+        /^clock -?[0-9.]+s /.test(text) ||
+        isTrace(text.trim()) ||
+        SINGLE.test(text.trim())
+    )
 }
 
 /**
@@ -149,6 +167,8 @@ export function readoutLines(texts: string[]): string[] {
 export function readoutEnd(texts: string[]): number | null {
   let longest: number | null = null
   for (const line of readoutLines(texts).map(text => text.trim())) {
+    // A trace's numbers are where its player went, not how long the take is.
+    if (isTrace(line)) continue
     const found = TILE.test(line)
       ? /\send (\d+(?:\.\d+)?)\b/.exec(line)
       : /\bseekable -?[0-9.]+–(\d+(?:\.\d+)?)\b/.exec(line)
@@ -168,8 +188,14 @@ export function parseReadout(lines: string[], atMs: number): Readout {
   const tiles: TileReadout[] = []
   const single: TileReadout[] = []
   let clock: ClockReadout | null = null
+  const trace: string[] = []
   for (const raw of lines) {
     const line = raw.trim()
+    // Before anything else: a trace's entries are never a tile or the clock.
+    if (isTrace(line)) {
+      trace.push(line)
+      continue
+    }
     const own = SINGLE.exec(line)
     if (own != null) {
       const atSec = Number(own[3])
@@ -216,7 +242,12 @@ export function parseReadout(lines: string[], atMs: number): Readout {
       }
     }
   }
-  return { atMs, tiles: tiles.length > 0 ? tiles : single.slice(0, 1), clock }
+  return {
+    atMs,
+    tiles: tiles.length > 0 ? tiles : single.slice(0, 1),
+    clock,
+    trace
+  }
 }
 
 /** A number field's text as a number; null when absent or not a number. */

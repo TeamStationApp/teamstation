@@ -16,6 +16,7 @@ import {
   surfaceOf,
   videoIdOf
 } from './playbackSession'
+import { trace, tracing } from './playerTrace'
 import type { PlayIntent } from './playIntent'
 import { shouldResumeAfterRecovery } from './resumeAfterRecovery'
 import { seekableEndOf, type VideoHandle } from './videoHandle'
@@ -236,6 +237,51 @@ type NativeHlsEvent =
   | 'emptied'
   | 'durationchange'
   | 'progress'
+  | 'waiting'
+  | 'stalled'
+  | 'playing'
+
+/**
+ * The element's own events the `?debug=1` trace keeps (`playerTrace.ts`), in
+ * the order they come.
+ */
+const TRACED_EVENTS: readonly NativeHlsEvent[] = [
+  'seeking',
+  'seeked',
+  'waiting',
+  'stalled',
+  'progress',
+  'emptied',
+  'loadedmetadata',
+  'canplay',
+  'playing',
+  'play',
+  'pause'
+]
+
+/**
+ * Records each of the element's `TRACED_EVENTS` in its trace, `play` and
+ * `pause` with `/m` while it is muted; nothing, and no listener, with the
+ * readout off.
+ */
+function traceEvents(
+  video: NativeHlsVideo,
+  clock: RetryClock
+): (() => void) | undefined {
+  if (!tracing()) return undefined
+  const listeners = TRACED_EVENTS.map(name => {
+    const listener = (): void => {
+      const muted = (name === 'play' || name === 'pause') && video.muted
+      trace(video, muted ? `${name}/m` : name, { atMs: clock.now() })
+    }
+    video.addEventListener(name, listener)
+    return [name, listener] as const
+  })
+  return () => {
+    for (const [name, listener] of listeners)
+      video.removeEventListener(name, listener)
+  }
+}
 
 /**
  * A playlist's fragments as a wall-clock mapping, when every one of them is
@@ -377,6 +423,10 @@ export function attachNativeHls(
   let restoredAt: number | null = null
   let restoreTimer: unknown
   const live = intent?.isLive != null
+  /** One of this file's own steps, in the `?debug=1` trace. */
+  const note = (what: string): void => {
+    trace(video, what, { atMs: clock.now() })
+  }
 
   // The same split as the hls.js path: a pause during a recovery is the
   // recovery's doing, any other is the viewer's.
@@ -403,6 +453,7 @@ export function attachNativeHls(
     markSeek(video, kind)
     ownSeekTarget = sec
     video.currentTime = sec
+    note(`seekTo:${kind}`)
   }
   /** To the live point, `LIVE_DELAY_SEC` behind the newest footage; false when there is no live range to go to. */
   /** The live point, `LIVE_DELAY_SEC` behind the newest footage; null without a live range to go to. */
@@ -462,8 +513,10 @@ export function attachNativeHls(
     lookTimer = undefined
   }
   const playIfWanted = (wantedAtEnd: boolean | undefined): void => {
-    if (wantsToPlay() || wantedAtEnd === false)
+    if (wantsToPlay() || wantedAtEnd === false) {
+      note('play():run_out')
       video.play().catch(() => undefined)
+    }
   }
   const readPlaylist = async (): Promise<string> => {
     const response = await fetch(url, { cache: 'no-store' })
@@ -484,8 +537,10 @@ export function attachNativeHls(
             noteResumeAt()
             setRecovering(true)
             reload()
-            if (!wantsToPlay() && wanted === false)
+            if (!wantsToPlay() && wanted === false) {
+              note('play():rejoin')
               video.play().catch(() => undefined)
+            }
           }
         })
   const lookAfterRunOut = (): void => {
@@ -590,7 +645,10 @@ export function attachNativeHls(
     })
     setRecovering(false)
     resumeAtSec = 0
-    if (resume) video.play().catch(() => undefined)
+    if (resume) {
+      note('play():restore')
+      video.play().catch(() => undefined)
+    }
   }
 
   const seekBack = (): void => {
@@ -600,6 +658,7 @@ export function attachNativeHls(
     // no later reload takes it for the watch's.
     const forSeek = seekWatchReload
     seekWatchReload = false
+    note('seekBack')
     if (resumeAtSec <= 0) return
     seekTo(resumeAtSec, 'reload_restore')
     if (!live || forSeek) return
@@ -614,11 +673,15 @@ export function attachNativeHls(
     video.addEventListener('loadedmetadata', seekBack, { once: true })
     // Asked before the load: a reset element is paused.
     const wanted = wantsToPlay()
+    note(wanted ? 'reload' : 'reload:unwanted')
     video.load()
     // An iPhone loads nothing into an element that has not been played: a
     // reload left there sat blank, paused and without an error for good, and
     // its `canplay` — which `recovered` waits on to play it — never came.
-    if (wanted) video.play().catch(() => undefined)
+    if (wanted) {
+      note('play():reload')
+      video.play().catch(() => undefined)
+    }
   }
 
   /** Pictures again: the trouble has passed, and it may resume. */
@@ -638,7 +701,10 @@ export function attachNativeHls(
       setRecovering(false)
       resumeAtSec = 0
     }
-    if (wanted) video.play().catch(() => undefined)
+    if (wanted) {
+      note('play():recovered')
+      video.play().catch(() => undefined)
+    }
   }
 
   /**
@@ -695,6 +761,7 @@ export function attachNativeHls(
     if (!seekRetried && from != null && from < target) {
       seekRetried = true
       retrySeek = true
+      note('retry')
       // Back to the segment it is in, never further: a buffered range runs
       // across every segment Safari holds in a row, and its start can be
       // minutes behind.
@@ -726,6 +793,7 @@ export function attachNativeHls(
    * where footage is still arriving rather than where it would not come.
    */
   const lastResort = (): void => {
+    note('last_resort')
     seekGaveUp = true
     setRecovering(false)
     resumeAtSec = 0
@@ -804,6 +872,8 @@ export function attachNativeHls(
     }, wait)
   }
 
+  // First, so each event is in the trace before the steps it sets off.
+  const stopTracing = traceEvents(video, clock)
   video.addEventListener('play', onPlay)
   video.addEventListener('pause', onPause)
   video.addEventListener('ended', onEnded)
@@ -821,7 +891,13 @@ export function attachNativeHls(
   const stopPriming =
     intent?.buffer == null
       ? undefined
-      : primeSilently(video, wantsToPlay, intent.onSoundHeld, intent.muted)
+      : primeSilently(
+          video,
+          wantsToPlay,
+          intent.onSoundHeld,
+          intent.muted,
+          note
+        )
 
   // Safari can stop reading a live playlist without an error to say so; only
   // the single live viewer is watched for it, as the phones are.
@@ -843,6 +919,7 @@ export function attachNativeHls(
 
   return () => {
     stopPriming?.()
+    stopTracing?.()
     stopDates?.()
     stopWatching?.()
     if (timer != null) clock.clearTimeout(timer)
@@ -883,7 +960,9 @@ function primeSilently(
   video: NativeHlsVideo,
   wantsToPlay: () => boolean,
   onSoundHeld?: () => void,
-  wantsMuted?: () => boolean
+  wantsMuted?: () => boolean,
+  /** Records a step in the `?debug=1` trace. */
+  note?: (what: string) => void
 ): () => void {
   if (!video.paused) return () => undefined
   const before = video.muted
@@ -900,7 +979,10 @@ function primeSilently(
       if (!sound()) onSoundHeld?.()
       return
     }
-    if (reached) video.pause()
+    if (reached) {
+      note?.('pause():prime')
+      video.pause()
+    }
     video.muted = sound()
   }
   const primed = (): void => {
@@ -908,6 +990,7 @@ function primeSilently(
   }
   video.addEventListener('canplay', primed)
   video.muted = true
+  note?.('play():prime')
   video.play().catch(() => {
     finish(false)
   })
