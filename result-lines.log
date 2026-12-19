@@ -1,0 +1,21 @@
+1440: 16 rows
+  Quorra Longline: {"label":"Quorra Longline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":2185,"clipWidth":790}}
+  Quorra Shortline: {"label":"Quorra Shortline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":85,"clipWidth":790}}
+  Quorra Comets: {"label":"Quorra Comets","height":75,"pill":"TeamFollow","ticker":{"height":18,"textWidth":2060,"clipWidth":790}}
+  Longline transforms: matrix(1, 0, 0, 1, -23.1984, 0) | matrix(1, 0, 0, 1, -35.196, 0) | matrix(1, 0, 0, 1, -47.196, 0) | matrix(1, 0, 0, 1, -59.5944, 0) | matrix(1, 0, 0, 1, -71.1936, 0) | matrix(1, 0, 0, 1, -83.5944, 0) | matrix(1, 0, 0, 1, -95.5944, 0) | matrix(1, 0, 0, 1, -107.594, 0) | matrix(1, 0, 0, 1, -119.592, 0)
+1440 reduced motion: 16 rows
+  Quorra Longline: {"label":"Quorra Longline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":2185,"clipWidth":790}}
+  Quorra Shortline: {"label":"Quorra Shortline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":85,"clipWidth":790}}
+  Quorra Comets: {"label":"Quorra Comets","height":75,"pill":"TeamFollow","ticker":{"height":18,"textWidth":2060,"clipWidth":790}}
+  Longline transforms: matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0)
+390: 16 rows
+  Quorra Longline: {"label":"Quorra Longline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":2185,"clipWidth":236}}
+  Quorra Shortline: {"label":"Quorra Shortline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":85,"clipWidth":236}}
+  Quorra Comets: {"label":"Quorra Comets","height":98,"pill":"TeamFollow","ticker":{"height":18,"textWidth":2060,"clipWidth":236}}
+  Longline transforms: matrix(1, 0, 0, 1, -23.2008, 0) | matrix(1, 0, 0, 1, -35.5992, 0) | matrix(1, 0, 0, 1, -47.5992, 0) | matrix(1, 0, 0, 1, -59.5968, 0) | matrix(1, 0, 0, 1, -71.5992, 0) | matrix(1, 0, 0, 1, -83.5968, 0) | matrix(1, 0, 0, 1, -95.9976, 0) | matrix(1, 0, 0, 1, -107.998, 0) | matrix(1, 0, 0, 1, -119.998, 0)
+390 reduced motion: 16 rows
+  Quorra Longline: {"label":"Quorra Longline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":2185,"clipWidth":236}}
+  Quorra Shortline: {"label":"Quorra Shortline","height":75,"pill":"Person","ticker":{"height":18,"textWidth":85,"clipWidth":236}}
+  Quorra Comets: {"label":"Quorra Comets","height":98,"pill":"TeamFollow","ticker":{"height":18,"textWidth":2060,"clipWidth":236}}
+  Longline transforms: matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0) | matrix(1, 0, 0, 1, 0, 0)
+Add players: [{"label":"Quorra Longline, Guardian of Maximiliana Featherstonehaugh-Abernathy, Bartholomew Wolfeschlegelstein-Hausen, Evangelina Montgomery-Cholmondeley, Christopherson Vanderbilt-Ashworth, Anastasiya Papadopoulou-Rosenthal, Fitzgerald Kowalczyk-Marchetti · Quorra Pioneers, Quorra Mariners, Quorra Falcons, Quorra Rivals, Demo Hawks","height":75,"emblem":{"width":40,"height":40},"kindPill":false,"toggle":false,"remove":false,"lines":[18],"ticker":{"height":18,"textWidth":2185,"clipWidth":824}},{"label":"Quorra Shortline, Demo Hawks","height":75,"emblem":{"width":40,"height":40},"kindPill":false,"toggle":false,"remove":false,"lines":[18],"ticker":{"height":18,"textWidth":85,"clipWidth":824}}]

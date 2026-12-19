@@ -1,0 +1,70 @@
+client app-OMC5E55M.js
+create 201
+
+START (92 frames)
+  0 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y557 h48 s1.00 o1.00 n1
+  48 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y557 h48 s1.00 o0.50 n1
+  149 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y556 h43 s0.90 o0.50 n1
+  166 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y556 h38 s0.79 o0.50 n1
+  182 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y555 h33 s0.69 o0.50 n1
+  197 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y554 h28 s0.58 o0.50 n1
+  216 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y553 h23 s0.48 o0.50 n1
+  233 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y553 h18 s0.37 o0.50 n1
+  247 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y552 h13 s0.27 o0.50 n1
+  266 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y551 h8 s0.17 o0.50 n1
+  282 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y550 h3 s0.06 o0.50 n1
+  294 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+
+FINALIZE (92 frames)
+  0 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y583 h48 s1.00 o1.00 n1
+  45 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y583 h48 s1.00 o0.50 n1
+  146 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y580 h43 s0.90 o0.50 n1
+  160 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y576 h38 s0.79 o0.50 n1
+  177 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y573 h33 s0.69 o0.50 n1
+  198 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y569 h28 s0.58 o0.50 n1
+  211 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y566 h23 s0.48 o0.50 n1
+  230 ms: rename y155 h21 s1.00 o1.00 n1 | ratings y209 h21 s1.00 o1.00 n1 | players y350 h21 s1.00 o1.00 n1 | results y470 h21 s1.00 o1.00 n1 | do - | progress - | dialog y562 h18 s0.37 o0.50 n1
+  245 ms: rename y155 h21 s1.00 o0.75 n1 | ratings y196 h21 s1.00 o1.00 n1 | players y336 h21 s1.00 o1.00 n1 | results y457 h21 s1.00 o1.00 n1 | do - | progress - | dialog y559 h13 s0.27 o0.50 n1
+  258 ms: rename y155 h21 s1.00 o0.52 n1 | ratings y184 h21 s1.00 o1.00 n1 | players y324 h21 s1.00 o1.00 n1 | results y444 h21 s1.00 o1.00 n1 | do - | progress - | dialog y556 h8 s0.17 o0.50 n1
+  278 ms: rename y155 h21 s1.00 o0.34 clipped n1 | ratings y175 h21 s1.00 o1.00 n1 | players y315 h21 s1.00 o1.00 n1 | results y435 h21 s1.00 o1.00 n1 | do - | progress - | dialog y552 h3 s0.06 o0.50 n1
+  295 ms: rename y155 h21 s1.00 o0.21 clipped n1 | ratings y168 h21 s1.00 o1.00 n1 | players y308 h21 s1.00 o1.00 n1 | results y428 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+  315 ms: rename y155 h21 s1.00 o0.12 clipped n1 | ratings y163 h21 s1.00 o1.00 n1 | players y303 h21 s1.00 o1.00 n1 | results y423 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+  326 ms: rename y155 h21 s1.00 o0.06 clipped n1 | ratings y159 h21 s1.00 o1.00 n1 | players y300 h21 s1.00 o1.00 n1 | results y420 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+  345 ms: rename y155 h21 s1.00 o0.02 clipped n1 | ratings y158 h21 s1.00 o1.00 n1 | players y298 h21 s1.00 o1.00 n1 | results y418 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+  362 ms: rename y155 h21 s1.00 o0.01 clipped n1 | ratings y157 h21 s1.00 o1.00 n1 | players y297 h21 s1.00 o1.00 n1 | results y417 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+  382 ms: rename - | ratings y155 h21 s1.00 o1.00 n1 | players y296 h21 s1.00 o1.00 n1 | results y416 h21 s1.00 o1.00 n1 | do - | progress - | dialog -
+
+RUBRIC ADD (49 frames)
+  0 ms: lastRemove y509 h36 s1.00 o1.00 n7 | lastName y503 h48 s1.00 o1.00 n7 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  45 ms: lastRemove y565 h36 s1.00 o0.00 clipped n8 | lastName y559 h48 s1.00 o0.00 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  65 ms: lastRemove y565 h36 s1.00 o0.01 clipped n8 | lastName y559 h48 s1.00 o0.01 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  80 ms: lastRemove y565 h36 s1.00 o0.22 clipped n8 | lastName y559 h48 s1.00 o0.22 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  95 ms: lastRemove y565 h36 s1.00 o0.39 clipped n8 | lastName y559 h48 s1.00 o0.39 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  111 ms: lastRemove y565 h36 s1.00 o0.54 clipped n8 | lastName y559 h48 s1.00 o0.54 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  134 ms: lastRemove y565 h36 s1.00 o0.66 n8 | lastName y559 h48 s1.00 o0.66 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  149 ms: lastRemove y565 h36 s1.00 o0.76 n8 | lastName y559 h48 s1.00 o0.76 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  164 ms: lastRemove y565 h36 s1.00 o0.84 n8 | lastName y559 h48 s1.00 o0.84 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  183 ms: lastRemove y565 h36 s1.00 o0.90 n8 | lastName y559 h48 s1.00 o0.90 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  199 ms: lastRemove y565 h36 s1.00 o0.94 n8 | lastName y559 h48 s1.00 o0.94 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  212 ms: lastRemove y565 h36 s1.00 o0.97 n8 | lastName y559 h48 s1.00 o0.97 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  234 ms: lastRemove y565 h36 s1.00 o0.99 n8 | lastName y559 h48 s1.00 o0.99 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  244 ms: lastRemove y565 h36 s1.00 o1.00 n8 | lastName y559 h48 s1.00 o1.00 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+
+RUBRIC PROBLEM (49 frames)
+  2 ms: lastRemove y565 h36 s1.00 o1.00 n8 | lastName y559 h48 s1.00 o1.00 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+
+RUBRIC REMOVE (49 frames)
+  19 ms: lastRemove y565 h36 s1.00 o1.00 n8 | lastName y559 h48 s1.00 o1.00 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  67 ms: lastRemove y565 h36 s1.00 o0.98 n8 | lastName y559 h48 s1.00 o0.97 n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  79 ms: lastRemove y565 h36 s1.00 o0.70 n8 | lastName y559 h48 s1.00 o0.70 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  97 ms: lastRemove y565 h36 s1.00 o0.48 clipped n8 | lastName y559 h48 s1.00 o0.48 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  115 ms: lastRemove y565 h36 s1.00 o0.31 clipped n8 | lastName y559 h48 s1.00 o0.31 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  130 ms: lastRemove y565 h36 s1.00 o0.19 clipped n8 | lastName y559 h48 s1.00 o0.19 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  148 ms: lastRemove y565 h36 s1.00 o0.10 clipped n8 | lastName y559 h48 s1.00 o0.10 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  164 ms: lastRemove y565 h36 s1.00 o0.05 clipped n8 | lastName y559 h48 s1.00 o0.05 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  183 ms: lastRemove y565 h36 s1.00 o0.02 clipped n8 | lastName y559 h48 s1.00 o0.02 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  200 ms: lastRemove y565 h36 s1.00 o0.00 clipped n8 | lastName y559 h48 s1.00 o0.00 clipped n8 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+  213 ms: lastRemove y509 h36 s1.00 o1.00 n7 | lastName y503 h48 s1.00 o1.00 n7 | add y911 h21 s1.00 o1.00 n1 | save y911 h21 s1.00 o1.00 n1
+
+page errors 3 console Failed to load resource: the server responded with a status of 401 () ; console Failed to load resource: the server responded with a status of 401 () ; console Failed to load resource: the server responded with a status of 401 ()
+swapped 34

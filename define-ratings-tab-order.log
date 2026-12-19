@@ -1,0 +1,32 @@
+$ key Tab
+rubric-A-description
+$ key Tab
+rubric-A-type
+$ key Tab
+rubric-A-minimum
+$ key Tab
+rubric-A-maximum
+$ key Tab
+rubric-B-name
+$ key Shift+Tab
+rubric-A-maximum
+$ key Shift+Tab
+rubric-A-minimum
+$ key Shift+Tab
+rubric-A-type
+$ key Shift+Tab
+rubric-A-description
+$ key Shift+Tab
+rubric-A-name
+$ tap rubric-C-maximum
+rubric-C-maximum
+$ key Tab
+(Remove rating C)
+$ key Tab
+(Add rating)
+$ key Tab
+(Save ratings)
+$ tap rubric-A-name
+rubric-A-name
+$ key Shift+Tab
+(Account, Ada Lee)

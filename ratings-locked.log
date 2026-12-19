@@ -1,0 +1,26 @@
+$ curl -s https://develop5.teamstation.app/api/v1/health | jq -r .version
+1.6.0-20261216-225001-b3094a93e
+# "Start lock check" is a copy of "UI polish check", started a moment ago from its overview (Start assessments, then the dialog's Start assessments).
+$ curl -s -H "Authorization: Bearer <redacted>" https://develop5.teamstation.app/api/v1/leagues/lea_jlnH-6Az9NTf1uP8/assessments/5417fc29-cbc7-4b2b-a7a2-ec2d227c7a81/results | jq '{assessment: .assessment | {name, state, rubricLocked, started, ratings: (.rubric | length)}, playersObserved: [.players[].observed] | add}'
+{
+  "assessment": {
+    "name": "Start lock check",
+    "state": "open",
+    "rubricLocked": true,
+    "started": false,
+    "ratings": 7
+  },
+  "playersObserved": 0
+}
+$ BODY=$(curl -s -H "Authorization: Bearer <redacted>" https://develop5.teamstation.app/api/v1/leagues/lea_jlnH-6Az9NTf1uP8/assessments/5417fc29-cbc7-4b2b-a7a2-ec2d227c7a81 | jq -c '{version, ratings: .rubric}')   # the stored ratings, unchanged
+$ curl -s -i -X PUT -H "Authorization: Bearer <redacted>" -H 'Content-Type: application/json' --data "$BODY" https://develop5.teamstation.app/api/v1/leagues/lea_jlnH-6Az9NTf1uP8/assessments/5417fc29-cbc7-4b2b-a7a2-ec2d227c7a81/rubric | grep -iE '^HTTP|^content-type|^\{'
+HTTP/2 409 
+content-type: application/json; charset=utf-8
+{"code":"conflict","message":"This assessment has started, so its ratings are locked. Duplicate the setup to revise them."}
+$ curl -s -H "Authorization: Bearer <redacted>" https://develop5.teamstation.app/api/v1/leagues/lea_jlnH-6Az9NTf1uP8/assessments/5417fc29-cbc7-4b2b-a7a2-ec2d227c7a81 | jq '{state, rubricLocked, version, ratings: (.rubric | length)}'
+{
+  "state": "open",
+  "rubricLocked": true,
+  "version": 5,
+  "ratings": 7
+}

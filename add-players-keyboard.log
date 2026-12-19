@@ -1,0 +1,12 @@
+$ key type "willie" (the field focused once)
+$ key ArrowDown
+picked: Willie Mays, Demo Hawks
+$ key Enter
+added: Willie Mays; field: ""
+$ key type "willie"
+$ key ArrowDown
+$ key ArrowDown
+picked: Willie McCovey, Demo Hawks
+$ key Enter
+added: Willie McCovey; field: ""
+staged: Billy Lee, Ernie Banks, Willie Mays, Willie McCovey

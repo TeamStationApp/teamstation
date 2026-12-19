@@ -1,0 +1,2492 @@
+$ TS_COVERAGE_BASE=origin/paul/leagueAssessmentsDraft2Built npm run coverage.assessmentsDraft -- combined
+head a63d54fd48148de96e4fd34c1afaaa31f821d180 tree 3ac2bd7b228305f3aefa65c1b69056b00dbe582b
+
+> teamstation@1.6.0 coverage.assessmentsDraft
+> node scripts/assessments-draft-coverage.mjs combined
+
+
+
+  assessment browser coverage
+    ✔ identifies a staged tree across clones with different Git abbreviations (42ms)
+    ✔ merges disjoint node and browser hits under one original path
+    ✔ rejects a copied old receipt and unbound legacy counters in the current directory
+    ✔ rejects a stale script, source map and embedded original independently
+
+
+  4 passing (54ms)
+
+[Reanimated] Reduced motion setting is enabled on this device. This warning is visible only in the development mode. Some animations will be disabled by default. You can override the behavior for individual animations, see https://docs.swmansion.com/react-native-reanimated/docs/guides/troubleshooting#reduced-motion-setting-is-enabled-on-this-device.
+"shadow*" style props are deprecated. Use "boxShadow".
+(node:5077) [THREE_CJS_DEPRECATED] DeprecationWarning: `require("three")` is deprecated and will be removed.
+Replace `const THREE = require("three")` with `import * as THREE from "three"`.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+
+  
+    league assessment and draft navigation
+      ✔ round trips encoded addresses and keeps the two league lists and every station screen distinct
+props.pointerEvents is deprecated. Use style.pointerEvents
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ opens a league assessment from the Seasons tab and navigates into its results (1899ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ opens the independent draft list from the league (834ms)
+Image: style.resizeMode is deprecated. Please use props.resizeMode.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ restores players on reload, over its parent (664ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ restores assessors on reload, over its parent (642ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ restores players/add on reload, over its parent (738ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ restores assessors/add on reload, over its parent (699ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ restores the assessment detail as the parent of a cold results link (687ms)
+
+  
+    the Search tab
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ is a stack of its own, with Search at its root and no Back there (1939ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ asks on every change, shows the lexicographic answer, then Jev’s, and never an older answer (946ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ counts each search once as search_submitted, with how many it found and not what was typed (1315ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+An update to DeviceApprovalPrompt inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to NotificationAskHost inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to SearchScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to SearchScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to SearchScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ counts a search once it settles, and not again when it is only asked again (3131ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ counts a settled search for the account that searched, and not once its socket has closed (774ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ puts a chosen location pill in the field, clearing the text, and takes it out with its X (1169ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ takes the chosen place out with Backspace in an empty field, and keeps it while there is text to delete (931ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ in a browser, puts the field under the title, its pills under it and the results below (736ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ on a phone, docks the pills above the field and keeps the same focused input when they appear (751ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ follows at once, flips back when the follow fails, and draws no Follow on the reader’s own group (1289ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ SS1: draws each result’s kind pill, and its associations as one panning line (829ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ opens each kind on its own page (2780ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ opens a team from Search on the team’s own page, as anybody signed in who is not a member reads it (1230ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ says it needs a connection while the socket is down, and searches again once it is back (1894ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ says to sign in again once the server closes for a session it no longer takes, and asks no more with it (1984ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ shows a refused search, and signed out searches with no token (482ms)
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+[Reanimated] Reading from `value` during component render. Please ensure that you don't access the `value` property nor use `get` method of a shared value while React is rendering a component.
+
+If you don't want to see this message, you can disable the `strict` mode. Refer to:
+https://docs.swmansion.com/react-native-reanimated/docs/debugging/logger-configuration for more details.
+      ✔ offers following on a follow address only to a signed-in reader (994ms)
+      ✔ opens a discovery address on the Search tab, and following on Home
+
+  
+    editable rating wheel
+      ✔ uses keyboard, bounds, N/A and numeric validation on the same editor (176ms)
+      ✔ supports assistive adjustment and direct activation, and rejects off-step decimals (95ms)
+      ✔ commits the value a drag comes to rest on once and ignores cancelled and vertical gestures (970ms)
+
+  
+    a player registration over another administrator’s change
+      ✔ shows both dates and a refusal, and offers the chosen date again (303ms)
+      ✔ has no refusal line until there is one (295ms)
+      ✔ creates a player from the name typed, with no birth date until one is chosen (339ms)
+
+  
+    league field entry and review
+      ✔ keeps the entry search focused while filtering on android (128ms)
+      ✔ keeps the results search focused while filtering on android (143ms)
+      ✔ keeps the entry search focused while filtering on web (82ms)
+      ✔ keeps the results search focused while filtering on web (104ms)
+      ✔ restores the last rated player once as rows receive their layout (40ms)
+      ✔ keeps the authored two-line note keyed to its original player across sorting and navigation (468ms)
+      ✔ dismisses an unchanged note without enqueuing an edit and saves a deliberate clear (1111ms)
+      ✔ recovers a failed note after leaving and reapplies it only after the assessor reviews the other saved value (280ms)
+      ✔ shows the personal empty state when only another assessor has ratings (100ms)
+      ✔ shows the saved value after a version conflict and reapplies the queued reading only when asked (336ms)
+      ✔ lets an assessor scroll both axes from the keyboard and dismiss the sheet without changing inclusion
+      ✔ shows per-author observations and exports only the selected columns in displayed sort order (400ms)
+      ✔ explains a zero divisor in an original and only in an included combined result (60ms)
+      ✔ retains the old inclusion on failure and retries the same player and assessor (88ms)
+      ✔ disables inclusion controls for a coach and after permanent close (61ms)
+      ✔ blocks competing text columns, invalid formulas and deleting referenced numeric ratings (387ms)
+    defining ratings from the keyboard and saving them directly
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Pressable inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Pressable inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ tabs right across a row, then to the next row’s first cell, and back (R1) (986ms)
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ moves Enter down to the same field in the next row (R2) (139ms)
+An update to Pressable inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Pressable inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ makes the whole Type cell a link-blue press target at the value size (R3) (718ms)
+      ✔ saves directly with Save ratings, with no review step (R4) (113ms)
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ saves nothing with problems, lists them once inline and focuses the first (R5) (233ms)
+An update to RubricEditor inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ has no Save ratings and no focusable Type cell when read-only (R6) (116ms)
+      ✔ grows and collapses rows and problem lines, cross-fades type cells, and moves what is below (Q3) (503ms)
+      ✔ says when every rating letter is in use, and adds no more (Q36) (3273ms)
+    field station selection and save recovery
+TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+    at getElementType (/root/precommit/kit/work/lib/assessment-draft-unit.cjs:39457:55)
+    at isValidKeyPress (/root/precommit/kit/work/lib/assessment-draft-unit.cjs:39465:25)
+    at Document.keyupHandler (/root/precommit/kit/work/lib/assessment-draft-unit.cjs:39530:53)
+    at Document.callTheUserObjectsOperation (/root/precommit/kit/work/node_modules/jsdom/lib/generated/idl/EventListener.js:26:30)
+    at innerInvokeEventListeners (/root/precommit/kit/work/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:360:16)
+    at invokeEventListeners (/root/precommit/kit/work/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:296:3)
+    at DocumentImpl._dispatch (/root/precommit/kit/work/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:243:9)
+    at DocumentImpl.dispatchEvent (/root/precommit/kit/work/node_modules/jsdom/lib/jsdom/living/events/EventTarget-impl.js:114:17)
+    at Document.dispatchEvent (/root/precommit/kit/work/node_modules/jsdom/lib/generated/idl/EventTarget.js:241:34)
+    at /root/precommit/kit/work/lib/assessment-draft-unit.cjs:330206:20
+    at process.env.NODE_ENV.exports.act (/root/precommit/kit/work/node_modules/react/cjs/react.development.js:814:22)
+    at Context.<anonymous> (/root/precommit/kit/work/lib/assessment-draft-unit.cjs:330205:39)
+      ✔ selects stations from the sheet and the keyboard, then retries the original decimal cell (664ms)
+An update to AssessmentEntry inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AssessmentEntry inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AssessmentEntry inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to HorizontalWheel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to HorizontalWheel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ keeps all 26 stations inside the bounded scroll area of the sheet and selects the last one (174ms)
+      ✔ omits numeric entry for a rubric without numeric stations and removes the pencil when notes are absent (61ms)
+    assessment rubric corrections and result filters
+      ✔ links a validation problem to its field and locks the definitions after the first saved reading (1073ms)
+      ✔ edits each rating cell in the umpire schedule’s boxed cell, red when invalid, with a red Remove (599ms)
+      ✔ retains search and coverage on closing player details and reports a failed export (273ms)
+
+  
+    league field navigation
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ opens a listed draft by identity
+      ✔ scrolls the header with the score columns while the player number stays fixed (158ms)
+      ✔ opens the rating sheet from the header and switches station once the sheet has left (580ms)
+      ✔ has no inline station menu and no press-and-drag selection on the header (110ms)
+      ✔ puts the wheel beside the player on a wide screen and beneath the name on a phone (164ms)
+      ✔ keeps a row's height while saving, saved and once "Saved" fades, and opens actions for a failed save (2865ms)
+
+  
+    league assessment management
+      ✔ downloads the administrator’s filtered results using the selected columns and sort order (198ms)
+      ✔ updates a visible player sheet when another assessor saves a reading (4248ms)
+      ✔ creates and duplicates setup through the administrator forms, a gap between the field and its button (288ms)
+      ✔ shows Players and Assessors rows on the overview in place of the lists and the numbering action
+      ✔ numbers unnumbered players from the Players screen’s top row and says how many it numbered (85ms)
+      ✔ opens a player for the tryout number and birth date, saves each, and removes him only after a red confirmation (856ms)
+      ✔ reports a registration it cannot read or save, and offers the chosen date again over another administrator’s change (291ms)
+      ✔ removes an assessor from the Assessors screen only after the red confirmation (99ms)
+      ✔ shows read-only viewers, and a closed assessment, the lists with no numbering, Add buttons or tap actions (44ms)
+      ✔ renames the assessment and completes it only after a separate confirmation (502ms)
+      ✔ holds the closure confirmation during a pending request and re-enables cancellation and retry after rejection (239ms)
+      ✔ exposes results to a coach and provides entry exclusively for the assigned assessor
+      ✔ separates the list heading, list and a text-width Create assessment below it by the page gap (90ms)
+      ✔ ends the overview with the people card, the assessment rows, then one green action (121ms)
+[Reanimated] Selected easing is not currently supported on web. Using linear easing instead.
+      ✔ grows the overview’s rows and hints in and out, fades its green action, and moves its cards with them (Q1, Q32) (300ms)
+      ✔ starts an assessment only after a confirmation that its ratings lock (272ms)
+    adding league players and assessors
+      ✔ asks the Search engine for league people and lists those already added, with their avatars, lines and red X, while the field is empty (P1, X1) (306ms)
+      ✔ adds a pressed result, clears the field and keeps focus there, and keeps the person’s row after the field is cleared (P2, X2) (590ms)
+      ✔ keeps Save grey and disabled until the staged set differs from the saved one (P3) (899ms)
+      ✔ stages adds and removals across searches and applies them only on Save, one version after another (P4) (486ms)
+      ✔ writes nothing on Cancel (P4) (110ms)
+      ✔ confirms, in red, on Save before removing players with recorded ratings, and writes nothing when that is cancelled (P5) (396ms)
+      ✔ puts a green round Create player button right of the search field, at its height, opening the create dialog (P6) (164ms)
+An update to _VirtualizedList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ adds and removes assessors among sign-in-capable league people, with no create button and no confirmation (P7) (257ms)
+An update to _VirtualizedList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+      ✔ warns before leaving with staged changes (P8) (187ms)
+      ✔ keeps the staged changes through a failed Save, refreshes, and applies them on retry (311ms)
+      ✔ says when nothing matches, when the search is refused, when it needs a connection, and when the session ends (1275ms)
+      ✔ adds from the shared phone keyboard dock, clearing the query and keeping the field (188ms)
+      ✔ asks the pool route, once typing settles, where the app has no search socket (1510ms)
+      ✔ draws each draft team with the Search row and a red X, across pages, with none on one that may not be removed (X3, X4) (340ms)
+      ✔ virtualizes the list, and reads the added rows’ details once, keeping the names when it fails (P9) (1425ms)
+      ✔ picks a result with the arrow keys on the web, and adds it with Enter, keeping the field focused (K1–K5) (745ms)
+      ✔ creates a player with an explicitly chosen birth date and omits a cleared date (1265ms)
+      ✔ retains the manual creation identity through a retry and starts a new one when reopened (610ms)
+    reviewed enrollment in the league player pool
+      ✔ reviews an eligible same-name identity before selecting the existing player (541ms)
+      ✔ reviews an eligible same-name identity before creating another (532ms)
+      ✔ asks again before replaying an unacknowledged match after dismissing its review (856ms)
+      ✔ removes the old results and open player sheet when a returning viewer has lost access (206ms)
+      ✔ creates a player from the shared form and retries a lost enrollment with the same key (431ms)
+An update to _VirtualizedList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+    league assessment actions and recovery
+      ✔ refreshes a failed league-day request and opens the day after validating and saving its definitions (285ms)
+      ✔ retries a temporary inclusion failure with the same reviewed switch and version (159ms)
+      ✔ refreshes a stale inclusion and lets the admin keep the saved value or reapply with the current version (342ms)
+      ✔ routes assessor writes and admin inclusion changes through the selected league and assessment (409ms)
+
+  
+    the blue action pill
+      ✔ is the shared Button in the score action blue, keeping its other props
+
+  
+    draggable bottom sheet
+      ✔ slides up from below and eases to rest without passing it (714ms)
+      ✔ springs back from a short drag, never above where it rests (1398ms)
+      ✔ follows the finger down and leaves once dragged past a third, then reports it (1404ms)
+      ✔ leaves on a downward fling, however short the drag (1404ms)
+      ✔ settles back when the system cancels the drag (1402ms)
+      ✔ leaves after a choice, the backdrop or Back, once only (2822ms)
+      ✔ lets a list that scrolls keep its drags, and leaves at once under reduced motion (50ms)
+
+  
+    a view that grows open and collapses shut
+      ✔ draws what the screen first shows at once, and keeps it drawn while it collapses (498ms)
+      ✔ grows in when it is added open to what is on screen (238ms)
+      ✔ draws nothing when it starts shut
+    a list that keeps what it lost while it collapses
+      ✔ keeps a removed item in its place, shut, until it has collapsed (467ms)
+      ✔ keys children by their own keys, or by place
+
+  
+    horizontal wheel
+      ✔ keeps a 40 pt pitch and a seven-number width from 320 pt up, and five below (75ms)
+      ✔ shrinks and dims numbers with their distance from the centre
+      ✔ follows a drag, coasts a flick on to the projected number and commits once at rest (910ms)
+      ✔ snaps a slow release to the nearest number and clamps a flick at either end (1666ms)
+      ✔ stretches past an end and settles back without committing (444ms)
+      ✔ returns a drag the system cancels to the committed value (442ms)
+      ✔ opens entry on a 100 ms stationary hold on the centre only (762ms)
+      ✔ glides a tapped side number to the centre and commits it (533ms)
+      ✔ stops a coasting wheel on a touch and rests it on the nearest number (774ms)
+      ✔ steps by one from the keyboard and assistive technology (619ms)
+      ✔ leaves a vertical drag to the list (431ms)
+      ✔ turns with a trackpad swipe and comes to rest once the swipe stops (373ms)
+
+  
+    the league age cutoff row
+      ✔ chooses a date on the calendar, or leaves it, then saves; a refusal shows (276ms)
+
+  
+    a people list’s empty section
+      ✔ offers its add as the blue Add Game pill under the header, with no card (288ms)
+      ✔ draws nothing under an empty kept section with no add (284ms)
+
+  
+    the picker dialog
+      ✔ rises above the keyboard, and a tap while it is up reaches what it lands on (42ms)
+      ✔ pads above the keyboard on iOS and shrinks to it on Android, whose modal window stays full height (115ms)
+      ✔ is 28 rem wide at most unless asked otherwise
+      ✔ scales from its centre over a fading backdrop, and stays drawn while it leaves (240ms)
+
+  
+    the remove badge
+      ✔ draws a red 24-point circle with a white X in a 44-point target, named for what it removes (49ms)
+      ✔ does nothing while disabled
+
+  
+    the round icon button
+      ✔ draws a raised circle of its size and colour, its icon in the button text colour, and presses (526ms)
+      ✔ fades to half and takes no press while disabled
+      ✔ eases to half when it turns disabled, and back (510ms)
+      ✔ moves the phone’s own shadow and elevation on a phone (436ms)
+
+  
+    the search field
+      ✔ F1: hands each key to its caller first, and removes the place on Backspace unless the caller prevented it
+      ✔ F2: hands its input to inputRef, which focuses it, and draws as before with neither prop
+
+  
+    a search result row
+      ✔ names each kind and writes its city and associations beneath the name
+      ✔ opens the group and follows it through separate targets, with the kind pill before Follow
+      ✔ draws Follow at the kind pill’s 20 points, with a 12-point label and a target 44 points tall (93ms)
+      ✔ reads Following when followed, and draws no Follow pill for none or for a person
+      ✔ shares only the name line with the pills, and runs the lines beneath the full text width (500ms)
+      ✔ SR1: draws no kind pill when told not to, and gives the name the pills’ width (59ms)
+      ✔ SR2: draws long associations as one panning line, and a group’s city on one line (218ms)
+      ✔ SR3: adds on a press and removes only through its red X, in the chevron’s place (55ms)
+      ✔ SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected (533ms)
+      ✔ reads a colour with no alpha for the fill to fade from
+      ✔ opens the result through its chevron row, with no X, when not choosing
+      ✔ breaks a name between words: what fits beside the pills, and the rest on the full-width line
+      ✔ draws the rest of a measured name on its own full-width line, and keeps what fits beside the pills (57ms)
+
+  
+    a confirmed action
+      ✔ shows a refusal and closes after a write, drawn while open (453ms)
+      ✔ shows a refusal and closes after a write, drawn while open (450ms)
+      ✔ shows a refusal and closes after a write, kept drawn while it slides away (877ms)
+
+  
+    league draft screens
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ places draft search on android and leaves the mapping screen clear (251ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ places draft search on web and leaves the mapping screen clear (207ms)
+      ✔ sorts the manager’s grid by three independent priorities, leaving empty cells last in both directions (835ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ saves the league-wide cutoff from an admin draft and reloads the board (158ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ reviews a matching manual registration and retains its retry key for the existing player (576ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ reviews a matching manual registration and retains its retry key for a distinct player (821ms)
+      ✔ shows live source attribution and preserves a manual unrated player in the available pool (136ms)
+      ✔ selects source days, deselects duplicate matches and sends the reviewed pool with source versions (126ms)
+      ✔ reviews a mapping between independently defined columns and retains the original definitions (591ms)
+      ✔ shows an outdated mapping and confirms the definitions currently displayed
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ shows ambiguous source columns for admin reconciliation and retries the same create form (743ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ requires review of the latest mapping after a concurrent editor saves (154ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ keeps an unavailable player out of a manager’s pick choices after refresh (78ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ requires the designated manager to confirm a pick and shows other managers the warning and the read-only board (363ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ starts a new round with the first team and ignores an undone selection when counting the remaining pool (126ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ dismisses private player details when a refresh finds the manager has lost draft access (195ms)
+      ✔ blocks publication after a failed preview and loads a fresh review on retry (49ms)
+      ✔ sends only the reviewed token after explicit confirmation and disables a fully delivered family batch (49ms)
+    draft administration from the league
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ creates a round robin draft when the admin chooses it over snake order (125ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ creates a named draft in the selected season and navigates to the saved record (161ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ previews snake turns in setup and saves a different pick order before start (146ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ shows a manager the setup pick order without a control (38ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ shows the sources and a missing manager, removes a pool player through a red confirmation and starts the draft (698ms)
+      ✔ refreshes a rejected family preview and confirms the replacement recipient list (59ms)
+    live draft administration
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ pauses, resumes, records an explicit proxy, undoes that pick and reviews publication and announcements separately (886ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ returns from source selection and saves a metric mapping without leaving draft setup, and says when no assessment is open or closed (D4) (164ms)
+An update to LeagueDraftScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to LeagueDraftScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to LeagueDraftScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to LeagueDraftScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to LeagueDraftScreen inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+    draft setup lists
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ lists the team order with a grip, the manager or a proxy switch beside the team, and a red remove badge (74ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ saves the order once when a row is dropped or moved by the keyboard or a screen reader, sliding the rows a keyboard drop passes (1636ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ T6: leaves a touch on a team row’s body to the page and marks the grip (59ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ T7: lifts a team row after a held touch or at once from its grip, never from a swipe (1556ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ T8: holds the draft page still while a team row is held, and lets it scroll after a drop or a cancel (2014ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ confirms the remove badge with a red Remove team and saves the order without the team (575ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ allows and then stops a league admin proxy with the switch, one teams write each (269ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ shows a manager the order without grips, switches or badges, and none once the draft starts (70ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ adds teams with Search rows and red X badges, removes one after the red warning, and appends the added team to the order (D3) (866ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ D1: shows the draft’s teams with their emblems and lines from choices, read once however often the board refreshes, and Save only once changed (1142ms)
+An update to _VirtualizedList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ D2: puts the round create button beside Add player manually’s field, opening the create dialog (417ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ warns once for several teams removed, and writes nothing on Cancel (687ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ adds and removes pool players, each write on the version the last one answered (D3) (948ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ confirms removing a rated pool player in red, and writes nothing when that is cancelled (825ms)
+[Reanimated] animatedRef is not initialized in useScrollOffset. Make sure to pass the animated ref to the scrollable component to get scroll offset updates.
+      ✔ reads the board again after a refused pool write, and Save then adds only what is still missing (630ms)
+      ✔ chooses assessments and preview players with switches instead of Selected pills (145ms)
+
+  
+    the shared search socket
+      ✔ is none where the app provides no factory
+      ✔ is none where a socket cannot be made, so a screen asks over HTTP
+      ✔ makes one signed-in socket for the client’s server, and closes it when the screen goes
+      ✔ is the socket Add Existing Player searches its candidates over
+
+  
+    a drag list’s page scroll
+      ✔ measures the page, and steps it within its content
+      ✔ reads where the page stands, though no scroll was heard
+      ✔ glides at the speed it is given only while a row is held, and stops on letting go (1409ms)
+      ✔ glides on the UI thread on the phone apps, within the page’s content (610ms)
+    a drag list without a page
+      ✔ measures where it is drawn when laid out, and draws a lifted card from there (117ms)
+
+  
+    undo ticker
+      ✔ knows a box in the window from one beside or past it
+      ✔ pans its overflow on a shared value after the start pause, and measures again for the next pass (246ms)
+      ✔ never starts off screen, and starts within one start pause once on screen (2318ms)
+      ✔ finishes its pass when moved off screen, and starts no other (276ms)
+      ✔ stays still when the text fits, when not enabled and under reduced motion (340ms)
+      ✔ starts over at 0 on new text, and is reset with its timer cleared on unmount (1173ms)
+
+  
+    the league age cutoff in settings
+      ✔ saves four-digit civil years before 1900 and observes the lower bound (876ms)
+      ✔ changes only the suggested cutoff year without having to reselect August 31 (509ms)
+      ✔ saves the explicit suggestion, a custom date, and a cleared cutoff to the same league (808ms)
+      ✔ keeps an unsuccessfully saved cutoff available for correction and retry (470ms)
+      ✔ only offers the editor on a managed league (925ms)
+    team management's player rows
+      ✔ lists Add Player and Create Player after the administrator rows, and opens each for the team (604ms)
+      ✔ shows a roster manager who is not an administrator only the two player rows (576ms)
+      ✔ offers no player rows on a season, on an external team, or to a viewer (1755ms)
+    group settings identity and individual saves
+      ✔ places umpire settings after league management with the same section gap (414ms)
+      ✔ keeps invitation failures recoverable and removes the empty section after retry (291ms)
+      ✔ releases an invalidated name save when a parent removal refreshes the same group (750ms)
+      ✔ loads a new visit instead of carrying its predecessor’s draft or pending save (683ms)
+      ✔ keeps participation above parents and ends only the chosen participation, with retry (1396ms)
+      ✔ shows team identity and saves the name without leaving settings (966ms)
+      ✔ shows season identity and saves the name without leaving settings (956ms)
+      ✔ shows league identity and saves the name without leaving settings (949ms)
+Not implemented: HTMLCanvasElement's getContext() method: without installing the canvas npm package
+      ✔ saves pictures through the sheet and preserves an unsaved name (1024ms)
+      ✔ keeps failed name saves recoverable and refuses blank names (1299ms)
+      ✔ does not expose administrative controls to a viewer and retries loading errors (862ms)
+      ✔ blocks competing saves and does not navigate on a stale completion (638ms)
+    the Playing Time Rules row on settings
+      ✔ opens a team’s and a season’s rules from a chevron row that says whose apply (3607ms)
+      ✔ has no row on a league, or for somebody who cannot change the settings (1733ms)
+    a league’s SafeSport switch
+      ✔ is hidden when the manage page does not say, or cannot be read (1183ms)
+      ✔ is off by default, and asks before it turns on; Cancel leaves it off (619ms)
+      ✔ saves on once confirmed, and off without asking (627ms)
+      ✔ puts the switch back and says so when a save fails (605ms)
+      ✔ starts afresh on another league while a save is still out (604ms)
+    U13 a league’s Sponsor features row
+      ✔ shows for a league administrator on ios, with the Premium pill, and opens the sponsor menu (331ms)
+      ✔ shows for a league administrator on android, with the Premium pill, and opens the sponsor menu (325ms)
+      ✔ shows for a league administrator on web, with the Premium pill, and opens the sponsor menu (322ms)
+      ✔ is absent on a team, on a season, and for a league viewer who cannot manage it (921ms)
+
+  
+    a sponsor credit table row
+      ✔ turns Deactivate into the blue Add Game Save while its remaining number is changed, and saves it (355ms)
+
+  
+    ChangeBatch
+Received `false` for a non-boolean attribute `collapsable`.
+
+If you want to write it to the DOM, pass a string instead: collapsable="false" or collapsable={value.toString()}.
+
+If you used to conditionally omit it with collapsable={condition && value}, pass collapsable={condition ? value : undefined} instead.
+      ✔ shows a reply’s changes as one table of plain words, with no request in sight
+      ✔ identifies two player registrations, the requested action and a clear before the organizer holds Confirm
+      ✔ opens the request of each change, method, path and body, and folds it again
+      ✔ confirms every pending change, in order, with one full hold (107ms)
+      ✔ takes no hold while Tess answers, says Confirming… while they run, and shows a Status column once any has ended (67ms)
+      ✔ offers Expand only beside a pane, and opens the table over it (93ms)
+
+  
+    management.test.tsx
+      ✔ preserves labeled checkbox rendering and disabled selection behavior
+      ✔ removes unused levels immediately and confirms used level removal (119ms)
+      ✔ uses the same catalog behavior for custom types and protects their dependencies (102ms)
+      ✔ enables the season requirements on coming back with a level and a type (123ms)
+      ✔ reads the seasons again on coming back from an edit (82ms)
+      ✔ hides Next until selection and applies above the chosen seasons (530ms)
+      ✔ manages note definitions with the requested copy and destructive warning (104ms)
+      ✔ summarizes saved per-type requirements on the season list
+      ✔ gives spare width to names while retaining readable narrow columns
+      ✔ keeps long custom certification labels on one line within their column (209ms)
+      ✔ sets selected certifications opposite the tapped cell and keeps drag selections (1005ms)
+      ✔ surfaces failed candidate searches and retries without changing the query (171ms)
+      ✔ draws each umpire’s and each candidate’s affiliation line through the shared line, and none for an empty one (254ms)
+      ✔ gates management actions and persists both settings (317ms)
+      ✔ ends with Send me notifications, under Enable Team Credits, open with management off (45ms)
+      ✔ keeps requirements disabled for an enabled league with no levels (47ms)
+      ✔ reports a failed mutation and allows retry (47ms)
+      ✔ ignores mouse dragging and toggles individual checkboxes once (123ms)
+      ✔ keeps Save clean for selection and reverted edits, preserves failed drafts, and reloads explicitly (683ms)
+      ✔ opens profiles directly when clean and only after an explicit successful save when dirty (278ms)
+      the league’s season order
+        ✔ puts a season at an insertion point, counted in the list as it stands
+        ✔ offers Sort on a list of two or more seasons, not on one nor on the edit (75ms)
+        ✔ shows grips, a red Cancel and Save, and hides the checkboxes and Next (603ms)
+        ✔ slides the grips in when motion is not reduced, and out on Cancel (817ms)
+        ✔ moves a season with the keyboard: Space, an arrow, Enter (370ms)
+        ✔ drops a dragged season before or after a row (1508ms)
+        ✔ U1: in reorder mode, leaves a touch on a season row to the page and lifts from the grip at once (994ms)
+        ✔ U2: holds the Screen still while a season is held, and saves a drop as before (1455ms)
+        ✔ U3: glides on from where the page was scrolled to, while a season is held at its foot (1418ms)
+        ✔ saves the working order and shows the order the server answers (550ms)
+        ✔ shows a failed save and stays in reorder mode (327ms)
+        ✔ restores the order read on Cancel, and saves nothing (529ms)
+        ✔ leaves reorder mode when the list is read again on coming back (574ms)
+
+  
+    spreadsheet umpire notes
+      ✔ navigates the visible grid and stops at boundaries or missing cells
+      ✔ selects the whole note as the cell takes focus, before any timer runs
+      ✔ edits in the shared boxed sheet cell, with its border, padding and height, and commits through it (69ms)
+      ✔ saves with Enter, selects existing text, tabs right and wraps, reverses, cancels and clears (175ms)
+      ✔ commits blur and click once, and ignores fast keys during the save (52ms)
+      ✔ uses native submit to save and focus the next row with its text selected
+      ✔ discards a permanently conflicting native draft without saving again
+      ✔ restores failed-save focus only after the input is editable again
+      ✔ retries an edited failed note on blur on web (41ms)
+      ✔ retries an edited failed note on blur on ios (41ms)
+      ✔ retains a failed draft and focus for retry and ignores composing Enter (110ms)
+      ✔ does not resurrect an editor after the league changes or the grid unmounts (82ms)
+
+  
+    schedule event creation entry card
+      ✔ opens game creation from its labeled action (297ms)
+      ✔ opens event creation from its labeled action (285ms)
+
+  
+    shared calendar, five-minute wheels and timezone autocomplete
+      ✔ reconfirms an off-grid second-fold time at the nearest five minutes (66ms)
+      ✔ reconfirms an off-grid second-fold endTime at the nearest five minutes (59ms)
+      ✔ advances the calendar date when reconfirming a near-midnight time (57ms)
+      ✔ advances the calendar date when reconfirming a near-midnight endTime (60ms)
+      ✔ preserves the loaded day and offset when a repeated end clock precedes its start (56ms)
+      ✔ reconfirms an inferred repeated-hour end without changing its offset (74ms)
+      ✔ selects distant leap dates and a five-minute time with an automatically advanced end (501ms)
+      ✔ cancels calendar/time choices and prevents invalid years without losing the draft (266ms)
+      ✔ searches timezones and commits only a complete selection (2795ms)
+      ✔ lists time zones as rows with their offset, marks the chosen one and cancels in red text (1054ms)
+      ✔ chooses a month from a grid of plain cells (113ms)
+      ✔ snaps a scrolled minute wheel to five-minute values (326ms)
+      ✔ positions a delayed content layout at the saved time once and preserves subsequent scrolling (47ms)
+    the Safari time wheel
+      ✔ is one time field on an iPhone, saved rounded down to five minutes (44ms)
+      ✔ is one time field on an iPad asking for the desktop site, saved rounded down to five minutes
+      ✔ keeps the time through Safari’s Reset and the morning hours (42ms)
+      ✔ keeps the three wheels in a desktop browser (53ms)
+
+  
+    U10 the phone’s sponsor file chooser
+      ✔ opens the photo album for one picture for a logo or row image (289ms)
+      ✔ opens the album’s videos for a reel (288ms)
+      ✔ does nothing for a cancelled pick (287ms)
+      ✔ says why the album could not be opened, and shows the screen’s refusal (580ms)
+
+  
+    the sponsor file drop zone
+      ✔ takes a dropped file and ignores a drag of text (290ms)
+      ✔ takes the file chosen in the browser’s chooser (289ms)
+      ✔ lights while a file is over it, and not after it leaves or drops (305ms)
+      ✔ shows the sentence for a refused file under the zone (285ms)
+    reading a video’s length
+      ✔ resolves the length from the video’s metadata
+      ✔ rejects when the video cannot be read
+      ✔ rejects when the length has not come within its time
+
+  assessor edits across saves and conflicts
+    ✔ awaits an existing request on flush and can accept the newer saved value without writing again
+    ✔ saves a corrected note after definitive validation failure, edited during the request
+    ✔ saves a corrected note after definitive validation failure, edited after the request
+    ✔ coalesces unsettled values, keeps cells separate, and replays the identical lost acknowledgement before a newer value
+
+  horizontal assessment rating wheel
+    ✔ opens direct entry on a stationary centered release at exactly 100 ms
+    ✔ cancels a hold permanently on scroll or drag, even when the finger returns to its start
+    ✔ snaps a drag on the 40 pt pitch, left toward maximum and right toward N/A
+    ✔ projects a release on UIKit deceleration, snaps it to a number and clamps it to the scale
+    ✔ resists a drag past either end, more the further it goes
+    ✔ sizes seven numbers on a phone and five on a narrower screen, and dims them away from the centre
+    ✔ distinguishes N/A, zero and decimal increments relative to each minimum
+
+  the rating grid’s keyboard order
+    ✔ lists each row’s editable cells: bounds for numbers, a formula, or neither for text
+    ✔ moves right across a row, then to the next row’s first cell, and back
+    ✔ answers none past the last cell and before the first, so focus can leave the grid
+    ✔ moves down to the same field in the nearest row that has it
+    ✔ has no cells in a read-only grid, and answers none from anywhere
+
+  edge scrolling
+    ✔ moves the page by its speed over the frame’s time
+    ✔ stops at the top and at the end of the content
+    ✔ leaves the offset as it is at no speed
+    ✔ gives no speed inside the band, a slow one up to the edge and more past it
+
+  shared roster dragging
+    ✔ spaces roster cards one rem apart, the body text size in both themes
+    ✔ distinguishes taps, valid drops, invalid releases and clipped targets
+    ✔ chooses the smallest nested target and uses fresh bounds on release
+    ✔ discards stale asynchronous hover and release after team/mode cancellation
+    ✔ previews insertion edges and recomputes them at release
+    ✔ splits the gap between two lineup cards between them, so a release there is never lost
+    ✔ splits the gap between two defensive positions between them as well
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 80px (reversed false)
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 80px (reversed true)
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 120px (reversed false)
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 120px (reversed true)
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 240px (reversed false)
+    ✔ drops on the visible SS/P edge instead of neighboring padding at 240px (reversed true)
+    ✔ takes a drop anywhere below the top of the end target, inside its list, as the end
+    ✔ keeps an end target with no list to bound it to its own card and half gaps
+    ✔ auto-scrolls only an active drag at a visible edge and remeasures
+    ✔ keeps a stationary drop zone in the middle of short scroll regions
+    ✔ freezes full-card geometry, keeps the grab offset and follows scroll without gap feedback
+    ✔ closes the gap a dragged card leaves by its height plus the card gap
+    ✔ leaves a fixed target where it is when a card above it lifts
+    ✔ ignores stale source measurements and cancels failed measurements
+    a page that scrolls past its edges
+      ✔ T1: leaves the page still more than 12 px inside both edges
+      ✔ T2: scrolls slowly from 12 px inside an edge and faster past it, up to 150 px/s
+      ✔ T3: leaves the page still for a point past an edge but beside the page
+      ✔ T4: steps a list with no edge as before, in its 36 px band, and sets it no speed
+      ✔ T5: sets no speed before the drag moves, and stops the page on drop and on cancel
+      ✔ moves targets in no list of their own with the page as it scrolls
+
+  unscored entry
+    ✔ requires all three score fields to be absent
+
+  the scoring entry on the Game page
+    ✔ scores an unscored game, continues one TeamStation scores, and offers nothing else
+    ✔ takes up an imported game whose plays hold their records, like a scored one
+
+  CachingClient
+    ✔ reviews a registration online and purges legacy Tess conversations on an offline revisit
+    ✔ keeps the people each search for a team found, newest first and each once, for Add Existing Player (U43)
+    ✔ keeps what the search socket found for a team as an answer of the route is kept, with its words
+    ✔ keeps a typed search’s people beside the list with nothing typed, each with the words that found him, under the cap
+    ✔ keeps with each person a typed search found only the words that found him, as the route says
+    ✔ keeps no more than the cap of found people, the newest answer’s first (51ms)
+    ✔ answers a GET that fails to leave the device from the store, the first time (Cache hit)
+    ✔ answers a stored-first read from the phone before its held request settles, and tells the game once when the answer differs
+    ✔ stops waiting for work that takes no signal once the signal aborts (2.harness-review.1)
+    ✔ aborts with a DOMException where the runtime has one, and with an Error named AbortError on a phone, which has none
+    ✔ tells the first listener of a change that came back before anyone listened (3.harness-review.1)
+    ✔ tells no game when a stored-first read differs only by a picture’s new signature (71ms)
+    ✔ tells only the game a stored-first read of it changed, and none for tag choices or a read that fails (51ms)
+    ✔ throws the offline error for a document never stored (Cache miss)
+    ✔ keeps a season’s games apart from the person’s whole list (Season query)
+    ✔ answers a pending document as stored, even when the server answered (Pending document)
+    ✔ drops a stored document the server says is gone or not this person’s, and keeps a pending one
+    ✔ stores the server digest of lineups and plays
+    ✔ answers an offlineFirst read from the phone at once once no signal is known, asks the server behind it, and leaves every other read network-first (Offline answers at once) (322ms)
+    ✔ never sends a stored copy’s read again twice at once, however the signal flaps (3.harness-review.3, 4.harness-review.1) (86ms)
+    ✔ knows a placeholder opponent seen only on a schedule page, so its roster answers at once with no signal (1.harness-review.10)
+    ✔ answers each list’s stored first page offline, and fails a later page never stored as offline (First page)
+    ✔ opens the file only for a known user, keeps it, and deletes it on sign-out
+Offline document cache unavailable: Error: disk full
+    at CachingClient.openCache (/root/precommit/kit/work/src/app/sync/cachingClient.test.ts:1197:15)
+    at /root/precommit/kit/work/src/app/sync/cachingClient.ts:824:29
+    at async Object.store (/root/precommit/kit/work/src/app/sync/cachingClient.ts:429:26)
+    at async Outbox.drainRows (/root/precommit/kit/work/src/app/sync/outbox.ts:4094:21)
+    at async Outbox.drainOnce (/root/precommit/kit/work/src/app/sync/outbox.ts:4065:7)
+    at async /root/precommit/kit/work/src/app/sync/outbox.ts:1328:11
+    at async Outbox.drain (/root/precommit/kit/work/src/app/sync/outbox.ts:1337:5)
+    ✔ misses, and answers from the server, when the file will not open or write
+    ✔ throws the offline error for a stored body this version cannot read
+    ✔ keeps the account’s age band, and answers it offline
+    ✔ answers a pending document the server sent back unreadable as the server answer
+    ✔ keeps an unmapped read under its path, and leaves an empty answer as it was
+    the schedule set
+      ✔ recognizes each schedule read, and leaves Home’s recent game and a lookup to the documents
+      ✔ keeps each window of a season apart, and offline Past paints only past games
+      ✔ answers a stored later page offline for its cursor, with its counts, cursors and anchor
+      ✔ joins a team’s cursor-only later page to its first page, back and forth, and paints it offline after it
+      ✔ keeps a first page opened on the next game apart from one opened at the start, and one of another limit
+      ✔ keeps one row per game and shape: a team’s summary never replaces the person’s game
+      ✔ paints All, never read, from what Upcoming and Past stored, a game with no start last, and Videos from the games with one
+      ✔ replaces a page with its next answer: a dropped game leaves, a changed score is the row, and nothing else is read
+      ✔ answers a team opened offline, and a team never opened has no games
+      ✔ answers a whole list a server error refused with that error, not the store
+      ✔ upgrades the schedule lists an older build stored, once, and leaves the documents
+    screen reads
+      ✔ answers Home, a team, a season, a league, a game and its plays offline once their screens read them
+      ✔ stores no stream, playback, clock, session or chat sync read, and keeps the chat list
+      ✔ reads roles from the network while a row is stored
+      ✔ reads the server for the outbox while a queued write holds the row, and records its body beside the phone’s, keeping the digest the write is built on
+      ✔ still paints Home on a phone that only has the stored home lists
+
+  document keys
+    ✔ names exactly the GETs the phone keeps
+
+  the web client
+    ✔ has no cached documents
+
+  registration review input
+    ✔ normalizes source names with stable keys and preserves true zero
+    ✔ preserves only reviewed calendar values, distinguishing omission from a clear
+    ✔ rejects malformed, duplicate, oversized and unresolved registration rows
+
+  draft ratings across imported player identities and assessment days
+    ✔ weights distinct observations, keeps zero, shares equivalent formulas, and leaves manual players unrated
+    ✔ compares the referenced definition chain before combining copied formulas
+    ✔ separates historical days with the same local ID and honors their recorded mapping until a field is replaced
+    ✔ projects original readings only for linked identities and retains a source if a player leaves its sheet
+    ✔ combines raw observations on the same day under one pool representative and keeps their source identities
+    ✔ separates a mapped formula after either reviewed dependency changes, even if both definitions become identical
+    ✔ keeps independent or scale-changed definitions apart unless explicitly mapped, and guards against a duplicate column in one day
+
+  league age on a full civil cutoff
+    ✔ accepts finite real civil dates and rejects invalid or partial dates
+    ✔ returns only completed years that are certain from month and year
+    ✔ uses the last possible anniversary of all four February year combinations
+    ✔ accepts exact past and present registration dates and explicit clears
+    ✔ uses the precise birthday before, on and after the cutoff, including leap anniversaries
+
+  league assessment client
+    ✔ encodes identities and query parameters and sends versioned edits to the collection they belong to
+
+  typed draft requests
+    ✔ encodes both identifiers, preserves reviewed versions and separates publication and family confirmation
+    ✔ asks the draft team search for one season and keeps the lines Search draws a team with
+    ✔ reads a draft’s team or player choices with the picture and lines Search draws them with
+
+  teamOnTurn
+    ✔ runs every other snake round from the last team back to the first
+    ✔ starts every round robin round with the first team
+    ✔ gives every pick to a single team and none without teams
+
+  search socket constants
+    ✔ names the path and limits
+
+  searchShowsKinds
+    ✔ draws kind pills for the general search only
+
+  location ids
+    ✔ writes each kind
+
+  asSeq
+    ✔ takes non-negative integers only
+
+  asLocation
+    ✔ keeps each kind and drops unknown keys
+    ✔ refuses a bad shape
+    ✔ needs a city its city, region and geonames: id
+    ✔ needs a region its region and region: id
+    ✔ needs a country its country: id
+    ✔ keeps a location with no coordinates
+
+  asSearchResult
+    ✔ reads groups and people
+    ✔ refuses a bad row
+    ✔ reads Add Existing Player’s card on a person, with its optional formats only when present
+
+  asSearchFrame
+    ✔ reads a search for everything
+    ✔ reads a people search for a team and a game
+    ✔ refuses a bad frame
+    ✔ takes forTeam only in mode people, and forGame only with it
+    ✔ reads a league search for players or assessors, in mode people alone
+
+  askOfFrame
+    ✔ keeps the ask and drops the envelope
+
+  asSearchServerFrame
+    ✔ reads results at both stages
+    ✔ reads errors with and without a seq
+    ✔ refuses a bad frame
+
+  searchServerFrameOf
+    ✔ reads a whole frame as asSearchServerFrame does, dropping nothing
+    ✔ leaves out only the rows it cannot read, and says which
+    ✔ refuses a frame whose own fields are wrong
+
+  league assessment migration contract
+    ✔ registers one reversible migration and keys observations and inclusion to both enrolled identities
+    ✔ registers 140 after 134, moving completed assessments to open and allowing only setup, open and closed
+
+  assessment API decisions with independent database replies
+    ✔ copies only the source rubric and eligible sign-in assessors into the new pool
+    ✔ validates setup before changing state and stamps the league admin on closure
+    ✔ preserves the original participant when a league admin re-adds a merged identity or edits its tryout number
+    ✔ numbers only unnumbered players, in last-name order, with the lowest free numbers, and counts them
+    ✔ deletes a removed player’s entries only when asked, and never an assessor’s
+    ✔ verifies candidates, preserves occupied numbers and removes unused registrations
+    ✔ records own numeric zero and shared notes under the correct compound key, then recognizes a replay
+    ✔ saves an entry with no reviewed definition and reads a stored rubric without the retired review flag
+    ✔ scopes inclusion to exactly one player and assessor with its own version
+    ✔ presents the public player label, authored notes and each formula result through both result formats
+    ✔ PE1: answers the added players’ and assessors’ pictures and lines in one read after the access check
+
+  league participant search contracts
+    ✔ requires explicit scopes, accepts only their own filters and bounds every page
+    ✔ bounds exact review, compares single names to their visible spelling, and projects only registration versions
+    ✔ finds a fully known name without exposing hidden parts during pool search
+    ✔ paginates matching visible names across batches while keeping each displayed source
+
+  assessment registration review and decision rules
+    ✔ builds a per-row review, lets intervening unrelated changes stand and records exactly the chosen outcomes
+    ✔ caps partial-name scans on a public initial and counts ambiguity only for shown matches
+    ✔ rejects stale identities, mismatched number owners, repeated selections and unbounded ambiguous rows
+
+  resolving private registrations across account merges
+    ✔ resolves a page of people once, requires agreement among merged dates and keeps independent people separate
+    ✔ binds corrections to the reviewed version and consolidates a cleared date on the surviving identity
+    ✔ replays a completed correction without writing again and records a deliberate first clear
+
+  league draft API decisions at the database boundary
+    ✔ gives each draft team to add the picture, city line and associations the search engine reads
+    ✔ CH1: answers the draft teams’ and pool players’ pictures and lines to the administrator or a participating head coach
+    ✔ projects manager-visible summaries in one filtered draft query regardless of history size
+    ✔ creates and retries an independent season draft, validates teams, roster identities and source versions, and maps imported metrics
+    ✔ refuses to preview an import from an assessment still in setup
+    ✔ returns the reserved identity through a keyed create retry and never reapplies a changed form
+    ✔ asks the administrator to choose and binds their choice and dated version to the receipt
+    ✔ validates current designation and state on confirmations, including undo, replay and pause
+    ✔ binds publication and delivery to a reviewed projection and preserves confirmation receipts
+    ✔ documents both explicit review/confirmation workflows
+
+  the API document
+    ✔ lets an assessment move only to open or closed, with no reviewed definitions
+    ✔ OA2: documents the added people of an assessment and the choices of a draft, with their kinds and answers
+    ✔ publishes the optional retry interval for Tess confirmations and history
+    ✔ declares nullable replay pitcher hit batters and strikes
+    ✔ declares the normalized mark and the legacy client hashes of password sign-in and change
+    ✔ describes every route the server answers
+    ✔ describes nothing the server does not answer
+    ✔ describes the search socket, its frames and its close codes
+    ✔ describes a player’s settings, with the positions a coach may give
+    ✔ declares the team suggestions and the public team row fields
+    ✔ lets a practice be created and kept without a title
+    ✔ documents guardian invitations and requests beside the other relationship requests
+    ✔ describes a roster entry’s section, staff roles and inherited pill
+    ✔ documents optional authentication and the public game projection
+    ✔ declares each parameter of an operation once
+    ✔ says who may read public games, and what a public list takes
+    ✔ documents the umpire schedule’s sort, the league default and the season order
+    ✔ documents an admin’s own Umpire Management Notifications, a notice’s game as `around`, and League management
+    ✔ documents umpire availability: saving your own, querying the list by it, and an umpire’s commitments
+    ✔ lists every role flag, the assistant included, wherever roles are named
+    ✔ describes what a guardian may read and change
+    ✔ says which of a player's teams they play on now
+    ✔ narrows a player's highlights by the stats filter
+    ✔ describes a player's stats split into rows, last in the answer
+    ✔ describes the box-score stats field and the events play contract
+    ✔ publishes the replay capabilities for reading and saving scoring records
+    ✔ describes when a lineup change was made, and the later one winning (U44)
+    ✔ describes the stored play as Gumbo, with its codes and extensions
+    ✔ describes the node settings once, a speed hold above 0, for reading and replacing them
+    ✔ says only whether a Jev key is set, and documents the key routes for node administrators
+
+  keepsPerson
+    ✔ keeps for Add Existing Player only somebody every typed word found
+    ✔ keeps for Add Existing Player somebody one typed word alone found
+    ✔ keeps everybody listed with nothing typed
+    ✔ keeps for the search elsewhere anybody one typed word found
+
+  storedNamesFound
+    ✔ asks for everybody with no typed word
+    ✔ asks for Add Existing Player only rows every typed word is in, so a search no row matches in full reads one empty page
+    ✔ asks for the search elsewhere rows any one typed word is in
+    ✔ asks for a typed % or _ as itself
+
+  storedHits
+    ✔ counts for the search elsewhere the typed words in each row
+    ✔ counts nothing for Add Existing Player, whose every row holds every typed word
+    ✔ counts nothing with no typed word
+
+  ownWords
+    ✔ finds Manny Machado for Add Existing Player by "ma manny", the surname begun first
+    ✔ finds him by "manny ma" too
+    ✔ gives each typed word a name word of its own: "ma ma" does not find one "ma" name
+    ✔ finds a typed word inside a name word, as the ranking does
+    ✔ lists for the search elsewhere the words that found somebody
+    ✔ finds nothing with nothing typed or no name
+
+  nameWords
+    ✔ reads a display name that repeats the first and last names once
+    ✔ keeps the display name words the first and last names do not hold
+    ✔ lets no typed word take a name word the display name only repeats
+
+  assignedScore
+    ✔ scores the typed words each on a name word of its own, best first
+    ✔ matches as many typed words as ownWords does
+
+  personScore
+    ✔ ranks Add Existing Player alike whatever the display name
+    ✔ ranks Manny Machado first for "ma manny", whatever his display name
+    ✔ ranks Jo Adell, his surname hidden and both names typed whole, as if read in full
+    ✔ ranks the search elsewhere as before, on all three names
+
+  people search reach
+    ✔ uses managing and active participant teams to resolve people within the caller’s reachable league
+
+  league people search
+    ✔ finds the league's players or sign-in assessors in place of the reach and wards
+    ✔ finds nobody for a reader who may not administer the league
+    ✔ fails the search when the administrator check itself fails
+
+  registration table pages
+    ✔ preserves CSV cell and source row identity across quotes, embedded newlines, BOM and pages
+    ✔ aligns JSON objects by key, including optional fields and nested data
+    ✔ reads tabular Markdown, TSV and unstructured lines with their positions
+    ✔ maps original birth cells in CSV, pasted TSV, Markdown and JSON, asking for unresolved date order
+    ✔ keeps oversized pages bounded and accepts an empty last page
+    ✔ budgets escaped column names and the whole paging envelope
+    ✔ reports malformed data and enforces size and page bounds
+
+  changed executable line coverage gate
+    ✔ requires source expressions even when a report omits their statements
+    ✔ distinguishes multiline JSX delimiters from runtime props, comparisons and division
+    ✔ selects hunk lines and excludes deleted-only hunks
+    ✔ gates uncovered and unmapped executable code and accepts covered/type-only code
+
+  compiler-proven erased TypeScript coverage lines
+    ✔ removes covered and uncovered interface/alias lines without mutating the original counters
+    ✔ retains mixed type/runtime lines and an actual uncovered return
+    ✔ excludes erased import/export forms and specifiers, including trailing separators
+    ✔ excludes static linkage while retaining adjacent runtime statements
+    ✔ excludes field type declarations while preserving initializers and computed names
+    ✔ keeps executable class base expressions, enums and namespaces
+    ✔ parses TSX without hiding JSX or a mixed annotation and initializer
+    ✔ keeps all counters when syntax is invalid or source is not TypeScript
+    ✔ does not remove counters outside the source or on an ambiguous blank line
+
+  runtime coverage excludes trivia
+    ✔ does not let added comments or blank lines dilute an uncovered statement
+    ✔ does not let closing punctuation dilute an uncovered statement
+    ✔ excludes plain parameter lines while preserving defaults, rest and expressions
+    ✔ retains strings, multiline literals and code beside comments
+    ✔ keeps nested template and regex contents while dropping surrounding trivia
+
+  native mapped V8 coverage evidence
+    ✔ requires mappings and real counters for every scored native line
+    ✔ rejects partial mapping loss within an otherwise measured source
+    ✔ ignores whitespace boundary mappings from a following executed statement
+    ✔ does not borrow an outer count from an original end-of-expression mapping
+    ✔ uses recorded generated tokens when a line-preserving compiler has imprecise columns
+    ✔ rejects a missing owning-function counter instead of borrowing the module count
+    ✔ rejects a missing parent function even when its nested callback shares a covered source line
+    ✔ preserves an unexecuted block range as zero, not its enclosing count
+
+  changed-line counts from every report
+    ✔ keeps unit coverage at 90 while requiring 95 for combined coverage
+    ✔ computes the percent, and fails under 90 overall or for a new file alone
+    ✔ lists a changed file with no record as missing, and ignores lines with no code
+    ✔ reads Istanbul as lineReport always has
+    ✔ reads a recorded xccov file report and a recorded lcov report
+    ✔ reads a JaCoCo XML report by package directory, a line counting its covered instructions
+    ✔ resolves pathspecs to the top level from anywhere inside it
+
+  addresses
+    ✔ carries a saved filter’s time zone through the umpire schedule’s address
+    ✔ carries the umpire schedule’s sort for the visit through its address, none included
+    ✔ opens Umpire Management Notifications from its address, a screen of its league
+    ✔ carries the game the umpire schedule opens on through its address
+    ✔ keeps the umpire schedule’s game only when it is a game id, so a bad one opens on the next game (2.harness-review.2)
+    ✔ carries the umpire schedule’s chosen no-filter through its address, and nothing else for filter (6.harness-review.3)
+    ✔ writes and reads User Management, its tabs and another person’s account
+    ✔ writes and reads Add People opened by Add Admin, with or without a team return
+    ✔ round-trips team return context on every settings child
+    ✔ writes and reads a team's Add Player, which no season or league has
+    ✔ writes and reads a team's Create Player, which no season or league has
+    ✔ round-trips a season’s date-range screen, which no team or league has
+    ✔ round-trips a season’s and a team’s Playing Time Rules, which a league has none of
+    ✔ round-trips team settings return addresses, including aliases and selected sections
+    ✔ round-trips the separate game settings screen and the Home season tabs and schedule filters
+    ✔ preserves bounded OAuth interaction and native approval paths
+    ✔ round-trips creation, public profiles, linking, settings and notifications including parent context
+    ✔ reads the home screen from the root
+    ✔ reads and writes the scoring choices page, retaining old links and the scorer address
+    ✔ reads and writes a game's replay
+    ✔ reads and writes a game scoreboard override dashboard
+    ✔ carries a game, its video and the moment in it
+    ✔ writes that address back exactly
+    ✔ carries the angles showing at once, in the order they are laid out
+    ✔ writes an arrangement back as a link somebody can send
+    ✔ never draws more than four, whatever the address asks for
+    ✔ drops empty entries rather than opening a tile with no video
+    ✔ ignores a sound or a zoom with no angles to apply them to
+    ✔ reads and writes DJ Game at /games/<id>/dj (U28)
+    ✔ reads and writes Coach Game at /games/<id>/coach/<teamId> (U26)
+    ✔ round-trips every kind of screen
+    ✔ reads and writes Create API key at /account/api-keys/new
+    ✔ reads and writes Chat devices and linking at /chat/devices and /chat/link
+    ✔ reads and writes the chat list, a chat, its members and a new DM
+    ✔ reads and writes the reported messages at /admin/chat/reports
+    ✔ has no chat bench outside a phone build made for it
+    ✔ reads the bench’s address where the build has one
+    ✔ reads an invite link at the address PeerTube used
+    ✔ keeps the section a team or season link asked for
+    ✔ carries the half of a game screen that is showing
+    ✔ falls back to the home screen rather than a blank page
+    ✔ opens a schedule on what is coming
+    ✔ keeps a filter that was asked for
+    ✔ ignores a filter it does not recognise
+
+  a player
+    ✔ opens on Videos, with nothing else on the address
+    ✔ carries what the stats are narrowed to, and reads it back
+    ✔ drops a filter from the tab it does not belong to
+    ✔ carries what the videos are narrowed to, and reads it back
+    ✔ carries the Teams tab, with or without a team, and reads it back
+    ✔ ignores a year that is not one
+    ✔ falls back to home without an id
+    ✔ carries the team it was opened for to Settings, and reads it back
+    ✔ keeps the team it was opened for beside the Stats filter
+    ✔ carries the team it was opened for to Walk-up, and reads it back
+    ✔ opens Videos for Walk-up with no team whose song it would be
+    ✔ carries Settings with no team, and reads it back
+
+  an address with no tab
+    ✔ takes out the tab and keeps the rest of the query
+
+  where sign-in sends you afterwards
+    ✔ accepts a path on this site
+    ✔ refuses another site
+    ✔ refuses nothing at all
+
+  the phone document cache
+    ✔ names a bounded file for the exact user and API origin
+    ✔ stores an answer with its revision and digest, and replaces it with the next
+    ✔ keeps only the newest documents of one path with a query, never a pending one or a short key
+    ✔ keeps a pending document over a server answer
+    ✔ adds the server body column and the schedule tables to a file made before them, and keeps a schedule page with its cursors
+    ✔ keeps only the schedule pages a first page or whole list reaches, and the games they name
+    ✔ names no game for a schedule page it cannot read, and keeps the games the others name (1.harness-review.5)
+    ✔ reads the schedule list documents an older build kept into the set once
+    ✔ runs one transaction at a time, and goes on after one that failed
+    ✔ returns an inflight outbox row whose lease ran out to pending on open (Lease)
+    ✔ deletes the database file on sign-out (Sign-out)
+    ✔ gives a second account on the same device none of the first account’s documents
+    ✔ queues, updates and removes writes, and records players made on the phone
+    ✔ adds the outbox message, names, background, fold version and log columns to a file made before them, and reads a bad dependency list as none (U36)
+
+  ageOn
+    ✔ reaches an age on the first of the month after the birth month
+    ✔ rolls a December birth into January of the next year
+    ✔ reads the day in UTC
+
+  asAgeBody
+    ✔ takes a year and a month, 18 or older, or both null, or null
+    ✔ refuses a day, a bad month or year, a future month, apple, and anything not an object
+
+  asMyAgeBody
+    ✔ takes a month or 18 or older, each with an Apple range, or Apple alone at 18 or more
+    ✔ refuses everything else
+
+  the Apple range
+    ✔ runs from its lower bound to its upper, or to 17 under 18 with none
+    ✔ says when an answer falls outside it
+    ✔ takes a birth month that is this month at either age it could be
+
+  birth month text
+    ✔ writes and reads YYYY-MM
+
+  ageBandOf
+    ✔ is 13 and 18 from the first of the month after the birth month
+    ✔ is one month short until then
+    ✔ lets a birth month win over isAdult
+    ✔ reads isAdult only without a birth month
+
+  a player’s stats answer
+    ✔ reads the split rows beside the totals
+    ✔ reads an answer from a server that sends no split rows
+    ✔ refuses a split by anything but a team or a game
+
+  api client
+    ✔ carries canonical identities in account, player and role mutations
+    ✔ reads the account’s affiliations, and refuses a group of another kind
+    ✔ writes a game availability switch and reads the two exclusion lists
+    ✔ posts a game guest to its side and returns the minted identity
+    ✔ keeps node access filters on the existing users collection and escapes name/email searches
+    ✔ tells the app a chat call refused for want of an age
+    ✔ fetches a replay step’s narration with the client’s session, and says where it is
+    ✔ reads account tag choices and writes escaped event assignments and removals
+    ✔ narrows a player's highlights by the stats filter, and pages with it
+    ✔ lists, makes and revokes the account’s API keys
+    ✔ reads the Web Push key, none while the server sends none, registers a device with its switches, changes them and deletes it
+    ✔ gives up on a push registration call that gets no answer by the deadline (83ms)
+    ✔ never changes offline by a push registration call: not when it fails, and not when it is answered
+    ✔ sets and clears the node’s Jev key
+    ✔ keeps no roster candidates on the web, and asks nothing to
+    ✔ requests team pitching with optional season filtering
+    ✔ sets somebody’s roles on one level, and reads the caller’s own
+    ✔ sets a player’s settings on a team, and reads back the roster entry
+    ✔ creates a roster player and reads back the roster entry
+    ✔ sets and clears a walk-up song, and reads it on the roster
+    ✔ reads a team's default lineup and a game's lineups
+    ✔ reads and saves a game’s plans, refusing an answer that does not read
+    ✔ reads one team’s column for the inning in play, aborts it on its signal, and tells why the route refused
+    ✔ cleans a lineup save, refusing an index past its players
+    ✔ reads DJ Game's batters and songs, and refuses a bad source (U27)
+    ✔ renames a camera with nothing but its label
+    ✔ asks for a device’s stream, says it holds its recording, and dismisses the reminder
+    ✔ finds, follows and unfollows teams, and reads what a fan may
+    ✔ links, lists and unlinks guardians, and sets birth months and SafeSport
+    ✔ reads chats, members, the log, candidates and adults, and starts, adds to and leaves DMs
+    ✔ registers, resumes and revokes chat devices, publishes keys, and links devices
+    ✔ reads epochs, makes one, and lists and fills grant requests
+    ✔ posts and pages chat messages, moves read cursors, and reports
+    ✔ uploads attachment parts as bytes and reads attachments
+    ✔ reads isPlayer on team grants, and season and league grants without it
+    ✔ reads how a team is seen, and a list from before that was said
+    ✔ cleans a team list
+    ✔ reads whether a listed team is full or external, full when not said
+    ✔ reads an answer the same whatever revision header it carries, and keeps none
+    ✔ refuses a response of the wrong shape rather than passing it on
+    ✔ turns an error body back into the same error the server threw
+    ✔ does not choke on an error body that is not our shape
+    ✔ keeps authoritative authorization refusals recognizable even when a proxy returns a non-JSON body
+    ✔ carries the token once signed in, and drops it on sign-out
+    ✔ sends a JSON body only when there is one
+    ✔ escapes an id rather than pasting it into the path
+    ✔ reads schedule pages with what they asked for, escaped
+    ✔ reads public pages of a team or a season, with their own rows
+    ✔ reads an umpire page with its columns, and its query as the whole one
+    ✔ reads and changes the caller’s own Umpire Management Notifications
+    ✔ saves the schedule’s default sort and the league’s season order
+    ✔ reads, saves and queries umpire availability, and reads commitments
+    ✔ reads umpireAvailability on a profile only when the server sends it
+    ✔ cleans a page and refuses a bare array as one
+    ✔ asks for people by each external id, escaped
+    ✔ asks for the players the signed-in person is a guardian of
+    ✔ trims a trailing slash off the base so paths do not double up
+    ✔ reads a game's plays and the at-bat in progress
+    ✔ scores into a game live, naming TeamStation and only what changed
+    ✔ keeps completed scoring ancestry off ordinary pitch uploads
+    ✔ sends retained ancestry only after a definitive conflict
+    ✔ sends retained ancestry only after a definitive idempotencyKeyReused
+    ✔ never retries retained scoring history as a newly signed-in user
+    ✔ never repeatedly retries retained ancestry after status 401
+    ✔ never repeatedly retries retained ancestry after status 503
+    ✔ never repeatedly retries retained ancestry after status 409
+    ✔ names the lineups base a live save was built on, and reads the digests back
+    ✔ reads a save of either shape for its digests and generation (asPostedEdits)
+    ✔ reads sacrifice bunts on a batting line, and none from an older server
+    ✔ reads a game whose stored line score carries Gumbo's innings
+    ✔ asks for a season's standings by its escaped id
+    ✔ retains reserved and replacement identities across game proposal responses
+    ✔ asks the standings collection for explicit exhibition inclusion and cleans authorized season stats
+    ✔ signs in by code, by link, and by a sign-in approved elsewhere, and signs out
+    ✔ keeps the token a code sign-in took when a claim it raced comes back after it
+    ✔ claims a sign-in asked for while a token the server refused is still held
+    ✔ reads a game's scoring and scoreboard flags, and their defaults from a server from before them
+    ✔ keeps each side’s logo on the newest game, and reads a missing one as none
+    ✔ asks for seasons, their games and teams, the newest game and who is signed in
+    ✔ asks for a sign-in with the platform and the app that should open the link
+    ✔ names the device spending a link, and only when there is one
+    ✔ names the sign-in it is waiting on when an installed app spends its link, once
+    ✔ names its server’s origin and asks it for its OpenID issuer
+    ✔ keeps the server’s answer when the body breaks off, and is offline only for a success cut short
+    ✔ asks for team suggestions around a team, a season or both, and keeps search rows
+
+  the ids and pictures a group’s tile is drawn from
+    ✔ keeps a live game’s team ids, and reads an older answer as none
+    ✔ keeps a season’s league picture, and reads an older answer as none
+
+  a timed request over XMLHttpRequest, as the phone sends one (1.harness-review.1)
+    ✔ reads a long answer on a slow link to its end, though it takes far longer than the deadline (211ms)
+    ✔ takes no answer by the deadline, or a body that stops arriving, as no signal, and lets go of the request (163ms)
+    ✔ keeps a refusal whose body stalls the server’s, and tells a refused session
+    ✔ throws the caller’s own cancel as its own, and a request that never left as no signal
+    ✔ takes a write whose body is still going up as the link working, though the upload takes longer than the deadline (5.harness-review.1) (210ms)
+    ✔ keeps a push registration call that misses its deadline, or never leaves, from changing offline, and still tells the missed deadline (203ms)
+    ✔ leaves a request with a body of bytes to fetch
+
+  a highlight’s end
+    ✔ is read where the server sends it, and absent from an older server
+
+  a session the server refuses
+    ✔ is told on a 401, and not for a sign-in attempt refused
+
+  a build the server is newer than
+    ✔ names its protocol on every call, and is told when a save is refused as too old
+
+  who is signed in, with no signal
+    ✔ throws when the question cannot leave the device, and is null only for nobody
+    ✔ adds an existing player by id to a roster or a game, and reads a notice or a pending request
+    ✔ asks for roster candidates on the users collection, and a cancelled one is not offline
+
+  account selection client
+    ✔ encodes group, query and repeated exclusions and cleans minimal account results
+    ✔ adds an account without needing an email and preserves roles and retry identity
+
+  writes a screen does not wait for (U37, U44)
+    ✔ forwards background to the request of each listed write, and nothing without it
+    ✔ reads changedAt on a lineup save as an ISO time, and refuses anything else
+
+  chat recovery API compatibility
+    ✔ keeps legacy epoch URLs and independently requests precise box delivery
+    ✔ uses scoped history queues with distinct typed responses
+
+  TV login phone-link request
+    ✔ serializes the server-selected phone origin
+    ✔ serializes the build-selected phone origin
+
+  a person’s tile, coloured by their id alone
+    ✔ carries no public label on any person, even from a server that sends one
+    ✔ keeps the umpire block’s league when it is sent, and cleans a stored game without it
+    ✔ gives public staff their id, which picks their colour, and none from an older server
+
+  the request deadline
+    ✔ is ten seconds
+    ✔ throws offline and sets offline when no answer begins by the deadline, and a later answer clears it
+    ✔ throws offline and sets offline when an answer begins and its body stalls past the deadline (3.harness-review.2) (41ms)
+    ✔ throws the caller’s own cancel during the body as its own, never as no signal (1.harness-review.2)
+    ✔ tells onDeadlineMissed when no answer begins by the deadline, or a body stalls, and never for an answer in time (408ms)
+    ✔ answers offline when the onDeadlineMissed listener throws
+    ✔ reads a body that keeps arriving past the deadline to its end, and is not offline (4.harness-review.1) (66ms)
+    ✔ gives a body the platform cannot stream a deadline that grows with its length (4.harness-review.1) (51ms)
+    ✔ reads a body as a whole where the runtime has no TextDecoder to stream it with
+    ✔ keeps a caller’s own cancel its own, never offline
+    ✔ gives an upload none: bytes, and JSON over 64 KiB (134ms)
+    ✔ gives a small write the queue sends the deadline
+    ✔ gives a write outside the queue none: a schedule preview answers after it, and is not offline (61ms)
+    ✔ reads a league umpire chat’s kind, and refuses a kind it does not know
+
+  league assessment rubric
+    ✔ calculates each assessor separately; keeps zero distinct from an absent score
+    ✔ evaluates nested formulas, left associativity, constants and operator precedence
+    ✔ allows absent readings to clear a station and preserves the decimal grid from its minimum
+    ✔ propagates a zero divisor and keeps a missing right operand missing
+    ✔ locates the offending token in a+b
+    ✔ locates the offending token in =(A+B
+    ✔ locates the offending token in =+A
+    ✔ locates the offending token in =A+
+    ✔ locates the offending token in =A+Z
+    ✔ locates the offending token in =A+D
+    ✔ locates the offending token in =A)
+    ✔ locates the offending token in =() 
+    ✔ locates the offending token in =4A
+    ✔ locates the offending token in =A(B)
+    ✔ locates the offending token in =A%2
+    ✔ locates the offending token in =.-1
+    ✔ locates the offending token in =-A
+    ✔ locates the offending token in =
+    ✔ locates the offending token in =3..1
+    ✔ locates the offending token in =1+*2
+    ✔ identifies self and indirect cycles without looping in an editing preview
+    ✔ identifies a referenced deleted row, type conversion or replacement and permits renaming
+    ✔ preserves the existing Text row when an earlier numeric row is converted or a row is appended
+    ✔ validates both bounds, identities, letters, names, types and the 26-row limit
+
+  assessment result filters, sorting and ranks
+    ✔ sorts names independently and uses numeric number order, missing last in both directions
+    ✔ ties included scores on stable identity, and gives missing scores no rank
+    ✔ filters by the visible identity or number and recorded skill coverage
+    ✔ personal results include an excluded assessor’s original zero and their missing formulas
+
+  what an API key may call
+    ✔ names only routes the server mounts
+    ✔ leaves out every area the issue keeps from a key
+    ✔ asks read of a read and write of a change, in its own area
+    ✔ matches as Express does: any case, one trailing slash, one segment a parameter
+    ✔ skips the session only for a sessionless read below the API prefix
+    ✔ lets every key read health, the time and the API document
+    ✔ lets any read send a GraphQL query, which asks each field’s family itself
+
+  Tess's system prompt
+    ✔ allows every user to read TeamStation source, using the cached map, while keeping live data authenticated
+    ✔ keeps the indexed map and commit in the cached prefix, never the person context
+    ✔ caches the instructions and the sitemap for an hour, and not the request’s own context
+    ✔ says what Tess may do: decline before any tool, confirm every change, no live scoring, path links
+    ✔ has her link every player she names to their profile, by the userId she read
+    ✔ indexes the API she may use, with bodies for writes, and leaves the refused routes out
+    ✔ tells her how to page the umpire leaderboard in either direction
+    ✔ tells her how to find an available umpire: the league, availability, commitments, and who was left out
+    ✔ indexes the asking admin’s own Umpire Management Notifications, read and changed
+    ✔ reads GraphQL with its own tool: named in the instructions, left out of the index, and not refused
+    ✔ carries the generated sitemap as it is checked in
+    ✔ names the person, and leaves the time and the screen to each message
+
+
+  877 passing (3m)
+
+
+
+  the migration session
+    ✔ has the idle-in-transaction limit off, where any other session has it on
+
+  migrations
+    ✔ refuses a server older than Postgres 18 before it runs anything
+    ✔ applies every migration, then reports them as already applied (1073ms)
+    ✔ rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans (194ms)
+    ✔ upgrades and rolls back the two coach migrations without touching master’s camera data (284ms)
+    ✔ adopts the earlier coach migration history without reinstalling either column (273ms)
+    ✔ adds the chat age confirmation columns, and drops them again with 129 (537ms)
+    ✔ moves a completed assessment to open with 140, and refuses completed after it
+    ✔ creates the tables the app expects
+    ✔ seeds the highlight timing settings
+    ✔ refuses reverse migrations that cannot put back what they took, without changing the applied schema (313ms)
+
+  reverse at the 069userIds identity boundary
+    ✔ refuses through the runner without changing its schema or ledger (723ms)
+
+  reverse at the 071deletedAccounts identity boundary
+    ✔ refuses through the runner without changing its schema or ledger (724ms)
+
+  reversible migration history before persistent guest identities
+    ✔ rolls back and reapplies historical schemas, including below the baseline (1211ms)
+    ✔ refuses to cross the persistent guest boundary even before the account cutover
+
+  the baseline
+    ✔ refuses a database with history from before the rewrite, and touches nothing (117ms)
+    ✔ does not guard a list that stops short of the baseline (93ms)
+
+  upgrade from the oauth migration history
+    ✔ applies only the missing migrations and preserves existing users (917ms)
+
+  upgrade from the chat migration history
+    ✔ applies only the missing migrations and preserves existing users (900ms)
+
+  upgrade from the deployed migration history
+    ✔ applies only the missing migrations and preserves existing users (974ms)
+
+  a migration's step
+    ✔ runs after up's SQL, in its transaction
+    ✔ rolls back up's SQL when its step throws
+    ✔ rewrites a JSON column in keyset batches, writing only the rows it changes (146ms)
+
+  deleting an account
+    ✔ empties the account and every account merged into it (1559ms)
+    ✔ refuses a machine token, and a request nobody signed (213ms)
+    ✔ keeps the last node administrator (232ms)
+    ✔ reads the pictures to remove with the rows locked, so a picture saved meanwhile waits for the delete (5.harness-review.4) (210ms)
+    ✔ removes personal details, family links and roles, and cannot be brought back (452ms)
+    ✔ removes everything Tess keeps of the person, and nobody else’s (412ms)
+    ✔ removes the person’s push addresses, with their switches, and reminders sent, and nobody else’s (408ms)
+    ✔ removes the umpire availability saved under the person and every account merged into it, and nobody else’s (6.harness-review.2) (610ms)
+    ✔ removes the umpire notices chosen by the person and every account merged into it, and nobody else’s (619ms)
+    ✔ writes no notification receipts back for a deleted account’s open umpire digests at the next sweep (632ms)
+    ✔ names a deleted umpire "Deleted user" in the admins’ sign-up and withdraw notices, which keep no name (3.harness-review.2) (512ms)
+Tess source index missing; build it with npm run tess.source-index -- build { path: '/root/precommit/kit/work/lib/server/tess/source.db' }
+    ✔ keeps nothing Tess writes after it, from a turn still running or one begun later (303ms)
+    ✔ keeps the last administrator of a team, and lets a second one go (437ms)
+    ✔ stays deleted: no lifted suspension, and no import, brings anything back (797ms)
+    ✔ names them "Deleted user" wherever other people read them, with no stored text to change (470ms)
+
+  league player assessment HTTP lifecycle
+    ✔ keeps a multiword given name together under the assessor’s name permissions (80ms)
+    ✔ assigns only league-associated assessors whose account can sign in, with or without a team (46ms)
+    ✔ keeps an empty sheet editable after a real note is cleared, with the ratings locked from the start (214ms)
+    ✔ removes a rated player only when told to discard his entries, deleting them and his inclusions in the same change (192ms)
+    ✔ saves an entry with no reviewed definition and reads a stored rubric without the retired review flag (75ms)
+    ✔ retains individual observations and notes, pools included calculated values, and permanently closes after corrections (581ms)
+    ✔ limits access by league, duplicates setup with stable rating IDs and empty scores, and keeps days independent (224ms)
+    ✔ restores the closed sheet and rejects stale writes after restarting the API and its database pool (116ms)
+    ✔ serializes a queued save with closure and refuses a stale sheet after the close commits (71ms)
+    ✔ S1: answers the added people’s pictures and Search’s lines in a fixed number of statements, and nowhere else (3470ms)
+
+  league pool selection in existing collections
+    ✔ returns matching players with visible history, pages by identity, filters historical seasons and teams, and refuses a division (124ms)
+    ✔ offers seasonal and direct historical teams and excludes visitors from the prior-team filter (53ms)
+    ✔ continues past an empty historical search page to the later visible result (107ms)
+    ✔ credits a prior season only to the players already on the team by its closing day (55ms)
+    ✔ finds and assigns the signing survivor of a retained league or season membership (152ms)
+    ✔ answers players and assessors from the same population as the league search (238ms)
+    ✔ finds eligible sign-in users without a coach role and limits draft teams to one league season (72ms)
+
+  an assessment as a live draft source
+    ✔ returns only imported players, observes edits and retains final values after closure (167ms)
+
+  reviewing and committing league registrations
+    ✔ distinguishes eligible namesakes using only team history in the reviewing league (73ms)
+    ✔ accepts a date-free review and retry receipt issued before exact registrations (47ms)
+    ✔ keeps a merged registration on its historical participant for both bulk review and single adds (189ms)
+    ✔ recognizes both old tryout numbers when two enrolled players merge, keeping their separate participant rows (130ms)
+    ✔ replays an accepted batch after closure only for the same authorized caller and input (67ms)
+    ✔ binds the submitted date and every intervening edit to the review, preserving omission and private retry receipts (295ms)
+    ✔ keeps the existing team creation destination and handedness when a coach adds a new roster player (54ms)
+    ✔ matches only visible name halves or the complete known name for the admin and Tess (169ms)
+    ✔ preserves numbers and source order, creates pool-only identities, and resolves repeated or stale confirmations (224ms)
+    ✔ rechecks eligibility and closure, rolls back collisions, and limits lookup to eligible identities (146ms)
+    ✔ lets Tess read a parsed row, review it through the API and show one change before the admin confirms (365ms)
+
+  private dated league registrations
+    ✔ lets another admin correct a player whose only league affiliation is this draft (58ms)
+    ✔ reviews current named draft matches, saves a chosen registration exactly once, and permits an explicit namesake (270ms)
+    ✔ filters namesakes to eligible current identities and keeps simultaneous registrations distinct across drafts only on explicit request (101ms)
+    ✔ restricts dates to the administering league and keeps them out of global profile data (144ms)
+    ✔ serializes concurrent changes, tolerates a lost response, and persists a reviewed clear (48ms)
+    ✔ uses a canonical answer first, inherits agreement, and requires correction for conflicting aliases (149ms)
+
+  current assessment results in a separate draft pool
+    ✔ returns only the certain age of the canonical survivor and the chosen playing year to an authorized coach (304ms)
+    ✔ reads exact dates only from this league and puts only calculated ages on the coach board (129ms)
+    ✔ finds a manually created pool player for later registrations only in the owning league (92ms)
+    ✔ replays a lost manual-create response after the board refresh and refuses a reused key with different details (51ms)
+    ✔ collects both imported identities under their shared survivor while keeping the original two source links (116ms)
+    ✔ groups only real setup copies when independent clients reuse a rating ID (354ms)
+    ✔ keeps a board readable when an editable source changes, repairs the mapping and prunes links on removal (604ms)
+    ✔ creates snake drafts by default, keeps a chosen order on retry, and changes it only during setup (99ms)
+    ✔ lists only the current manager’s participating drafts, across historical drafts and merged designations (46ms)
+    ✔ rechecks the current season and team before granting board and pick access (70ms)
+    ✔ retains imported identities, reads the latest sources for every entrant and leaves accepted picks untouched (258ms)
+    ✔ lists only the season’s eligible teams to add, each with the picture, city and associations Search shows
+    ✔ keeps nonparticipants out and rechecks the source and season before saving (43ms)
+    ✔ S2: answers the draft teams’ and pool players’ pictures and lines in a fixed number of statements, to its administrator or a participating head coach (289ms)
+
+  fixed turn league draft reservations
+    ✔ serializes racing confirmations, honors current designation, and repeats the fixed order without team limits (140ms)
+    ✔ runs snake rounds from the last team back to the first, including after undo at the turn (144ms)
+    ✔ revalidates identities at confirmation, reflects unavailable rows on refresh and ends on the last eligible person (138ms)
+    ✔ requires a proxy when the designated coach cannot sign in (57ms)
+    ✔ requires explicit proxy for a missing coach and allows a partial last round or an early finish (51ms)
+
+  group and inbox client contracts over real HTTP
+    ✔ cleans discovery, owned groups and minimal public profiles without granting access (134ms)
+    ✔ persists only a league administrator’s valid civil cutoff and returns it in group detail (265ms)
+storing a team picture for tem_6sSIcimI_q9Sq26N SpaceRefusal: Upload of images/team/c54e7c9564d0b31a6f3103be09e1c174-96.png answered 503 Unavailable
+    at putObject (/root/precommit/kit/work/src/server/media/images.ts:279:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async storeImage (/root/precommit/kit/work/src/server/media/images.ts:831:7)
+    at async storePicture (/root/precommit/kit/work/src/server/teams/storeTeamPictures.ts:194:14)
+    at async storeTeamLogo (/root/precommit/kit/work/src/server/teams/storeTeamPictures.ts:255:10)
+    at async storeGroupPhoto (/root/precommit/kit/work/src/server/groups/groupPhoto.ts:24:5)
+    at async /root/precommit/kit/work/src/server/groups/createGroup.ts:173:16
+    at async /root/precommit/kit/work/src/server/db/atomic.ts:64:22
+    at async file:///root/precommit/kit/work/node_modules/kysely/dist/kysely.js:680:32
+    at async DefaultConnectionProvider.provideConnection (file:///root/precommit/kit/work/node_modules/kysely/dist/driver/default-connection-provider.js:10:20)
+    at async atomic (/root/precommit/kit/work/src/server/db/atomic.ts:60:14)
+    at async createGroup (/root/precommit/kit/work/src/server/groups/createGroup.ts:36:10)
+    at async /root/precommit/kit/work/src/server/routes/groups.ts:812:30 {
+  status: 503
+}
+    ✔ uploads group pictures, reuses catalog objects and keeps independent settings and retry identity (852ms)
+    ✔ reviews parents, records either-side unlink information and keeps viewing separate from decision (99ms)
+    ✔ keeps shared approvals current, retries idempotently, and removes only competition membership (257ms)
+    ✔ exposes preflight only to node admins and blocks new management until explicit replacements and custody are ready (49ms)
+
+  the non-member view through the client
+    ✔ cleans the non-member view of a team and a game, and branches on membersOnly (206ms)
+
+  Tess's routes
+    ✔ reviews an attachment through separate conversation turns and enrolls only each confirmed registration (378ms)
+    ✔ maps birth-date cells from uploaded CSV and TSV files through preview and separate confirmations (213ms)
+    ✔ needs a session on every route
+    ✔ answers 503 on every route when the server has no key for Tess
+    ✔ refuses a machine token, and a request Tess’s own tools sent
+    ✔ holds a conversation: send, read back, and the week’s usage
+    ✔ says whether Tess is answering, and shows a message with the id the app sent it with
+    ✔ names no running turn once its claim has lapsed
+    ✔ answers the new message and everything after it, Tess’s tool rounds as one reply (75ms)
+    ✔ confirms a reply’s changes by one request, as JSON and streamed, its client id naming the turn (89ms)
+    ✔ stops a turn by its client id: 204 idle or running, and another person’s stop changes nothing (1259ms)
+    ✔ links the players Tess names by what the API told her, in every answer, and stores her words as they were
+    ✔ reads the names Tess links once a turn, from the messages that carry them, and none to show a stored message
+    ✔ takes a picture at its limit, 5 MB of base64, and names it in a message (615ms)
+    ✔ keeps the 1 MB limit on every other route, a message to Tess included
+    ✔ refuses a malformed message
+    ✔ reads no attachment’s bytes to show the conversation (43ms)
+    ✔ streams a turn as server-sent events, and ends with the body the JSON route answers
+    ✔ answers JSON as before without the Accept, and refuses before a turn as JSON with it (57ms)
+    ✔ sends the failure of a turn already begun as an error event, with the status and body it would have had (54ms)
+    ✔ keeps a long turn’s stream open with a comment while Tess works (334ms)
+    ✔ keeps a confirmed batch’s stream open with a comment while its changes run (299ms)
+    ✔ opens the stream before compacting for a message, keeps it open, and refuses once compacted as an error event (332ms)
+    ✔ goes on with a turn whose stored message cannot be shown, and leaves its event out
+    ✔ says in its error event whether the turn’s message is kept, its stored event shown or not
+    ✔ finishes and stores a turn whose app went away mid-stream (53ms)
+    ✔ streams a confirm: the change as it ended first, then Tess’s report, then the body the JSON route answers (55ms)
+
+  search engine queries
+    ✔ "hawk <nonce>" signed in reads at most 40 queries in 10 round trips once the socket keeps the reader's reads, 60 in 21 before, 57 in 21 with no socket, and Jev's facts 9 in 5 (2807ms)
+    ✔ "hawks <nonce>" signed in reads at most 7 queries in 4 round trips once the socket keeps the reader's reads, 17 in 5 before, 10 in 5 with no socket, and Jev's facts 2 in 3 (629ms)
+    ✔ keeps the reader's reads for 15 s: a membership taken away loses the people it found once they are that old (2341ms)
+    ✔ keeps one reader's reads at a time, and none that failed (2228ms)
+    ✔ shows a Follow made over REST on the next search, inside the cache window (2245ms)
+
+  league people search
+    ✔ finds only the league's people: members of it and its seasons, role holders, members of its teams and its pool (121ms)
+    ✔ finds only those of them who can sign in for an assessor search, whatever their age
+    ✔ answers nobody to a reader who may not administer the league
+    ✔ finds a match far down the id order in the first answer (163ms)
+    ✔ draws each person as the Search screen does, with their picture and associations
+    ✔ leaves a Search-screen ask without forLeague as it was: the whole reach and the reader's wards (53ms)
+
+  Tess's changes
+    ✔ stores a proposed change as pending and shows its card, from the stored request (42ms)
+    ✔ rechecks league rights for private registration cards on history and confirmation
+    ✔ runs the change once however often it is confirmed, then Tess reports it (83ms)
+    ✔ shows a change lost mid-run as unknown, and refuses to run it again with a note to check it (61ms)
+    ✔ records when a confirmed change began to run (54ms)
+    ✔ answers 404 for another person’s change, and for no change at all (48ms)
+    ✔ answers 409 for a change past its time, and marks it expired
+    ✔ stores a write the server refused as failed, with its answer (53ms)
+    ✔ refuses a live-scoring write when it is proposed, so no card is shown
+    ✔ checks a stored change against the deny list again before running it (63ms)
+    ✔ keeps the change done when Tess cannot report it (97ms)
+    ✔ streams a confirm whose report fails: the change shows done before, and the answer is still the change (57ms)
+    ✔ stores a change the server gave no answer to as unknown, and says to check it (213ms)
+    ✔ keeps a pre-execution refusal pending and retries only the remaining batch entry (88ms)
+    ✔ asks for a fresh proposal when a refused write cannot retry before expiry
+    ✔ stores a change’s details in their order and shows them on its card (66ms)
+    ✔ asks again for details that are too many, too long or not words (132ms)
+    ✔ proposes at most one hold’s changes in a turn, and tells Tess to propose the rest once these are confirmed (428ms)
+    ✔ runs a reply’s changes in the order held, one failing leaving the rest to run, then Tess reports once (89ms)
+    ✔ runs nothing of a batch with another person’s change, one not pending, or one past its time (80ms)
+    ✔ refuses a batch with a change lost mid-run, and marks it unknown (43ms)
+    ✔ streams a batch: each change as it ended first, then Tess’s one report (65ms)
+    ✔ keeps a batch done when Tess cannot report it (60ms)
+    ✔ goes on with the batch when a change cannot run after all, and says it did not
+    ✔ runs a batch accepted whole as a whole, though its time passes between its first change and its last
+    ✔ marks each change of a long batch as starting when it starts, so one running is not shown lost
+    ✔ stores the last change of a batch as unknown when its run breaks off, and keeps the rest
+    ✔ stores the last change of a batch as failed when it breaks off before it runs
+
+
+  165 passing (1m)
+
+unit suite: 4900 changed executable lines covered out of 5323 instrumented
+integration suite: 1374 changed executable lines covered out of 1415 instrumented
+src/app/App.tsx 11/11 uncovered 
+src/app/assessments/AssessmentEntry.tsx 135/137 uncovered 315,530
+src/app/assessments/AssessorSheet.tsx 1/1 uncovered 
+src/app/assessments/LeagueAssessmentsScreen.tsx 485/498 uncovered 782,783,844,980,998,999,1054,1119,1120,1144,1147,1148,1149
+src/app/assessments/PlayerRegistrationDialog.tsx 194/198 uncovered 117,118,173,293
+src/app/assessments/PoolSearch.tsx 430/438 uncovered 672,797,804,805,806,807,809,810
+src/app/assessments/RubricEditor.tsx 156/164 uncovered 174,175,176,200,227,261,371,391
+src/app/assessments/entryQueue.ts 6/6 uncovered 
+src/app/assessments/rubricNavigation.ts 22/22 uncovered 
+src/app/components/ActionButton.tsx 3/3 uncovered 
+src/app/components/AddEventCard.tsx 1/1 uncovered 
+src/app/components/ChoiceSheet.tsx 2/2 uncovered 
+src/app/components/DragSheet.tsx 186/188 uncovered 66,153
+src/app/components/EventScheduleFields.tsx 33/33 uncovered 
+src/app/components/Expanding.tsx 95/95 uncovered 
+src/app/components/HorizontalWheel.tsx 260/267 uncovered 71,158,171,187,188,224,242
+src/app/components/LeagueAgeCutoffRow.tsx 98/100 uncovered 89,92
+src/app/components/MotionListCard.tsx 12/12 uncovered 
+src/app/components/PeopleList.tsx 1/1 uncovered 
+src/app/components/PickerDialog.tsx 74/74 uncovered 
+src/app/components/RemoveBadge.tsx 36/36 uncovered 
+src/app/components/RoundIconButton.tsx 75/75 uncovered 
+src/app/components/Screen.tsx 5/5 uncovered 
+src/app/components/SearchField.tsx 6/6 uncovered 
+src/app/components/SearchResultRow.tsx 90/92 uncovered 235,238
+src/app/components/Sheet.tsx 60/61 uncovered 147
+src/app/components/stateMotion.ts 74/75 uncovered 88
+src/app/components/useConfirmedAction.tsx 65/65 uncovered 
+src/app/components/wheelTouch.ts 24/24 uncovered 
+src/app/drafts/DraftImports.tsx 44/44 uncovered 
+src/app/drafts/DraftMetrics.tsx 70/72 uncovered 117,118
+src/app/drafts/DraftPool.tsx 47/47 uncovered 
+src/app/drafts/DraftSort.tsx 177/177 uncovered 
+src/app/drafts/DraftTeamOrder.tsx 137/137 uncovered 
+src/app/drafts/LeagueDraftScreen.tsx 295/301 uncovered 912,946,971,972,973,995
+src/app/hooks/searchSocketFactory.ts 19/19 uncovered 
+src/app/hooks/useRosterCandidates.ts 1/1 uncovered 
+src/app/navigation/routes.ts 14/14 uncovered 
+src/app/scoring/RosterDrag.tsx 56/58 uncovered 243,244
+src/app/scoring/RosterDragContext.tsx 118/119 uncovered 125
+src/app/scoring/UndoTicker.tsx 56/58 uncovered 109,110
+src/app/scoring/edgeScroll.ts 16/16 uncovered 
+src/app/scoring/rosterGesture.ts 17/17 uncovered 
+src/app/screens/GroupSettingsScreen.tsx 8/8 uncovered 
+src/app/screens/SearchScreen.tsx 5/5 uncovered 
+src/app/sponsors/CreditTable.tsx 1/1 uncovered 
+src/app/sponsors/SponsorFileDrop.native.tsx 1/1 uncovered 
+src/app/sponsors/SponsorFileDrop.tsx 1/1 uncovered 
+src/app/sync/cacheStore.ts 3/3 uncovered 
+src/app/sync/documentKeys.ts 6/6 uncovered 
+src/app/theme/tsBallpark.ts 4/4 uncovered 
+src/app/theme/tsDark.ts 4/4 uncovered 
+src/app/umpires/UmpireRequirementsScreen.tsx 81/82 uncovered 227
+src/app/umpires/shared.tsx 22/22 uncovered 
+src/app/umpires/useUmpireNoteEditor.tsx 1/1 uncovered 
+src/common/api.ts 17/17 uncovered 
+src/common/assessmentEnrollment.ts 3/3 uncovered 
+src/common/draftRatings.ts 1/1 uncovered 
+src/common/leagueAge.ts 44/44 uncovered 
+src/common/leagueAssessmentClient.ts 23/23 uncovered 
+src/common/leagueDraftClient.ts 43/43 uncovered 
+src/common/leagueDrafts.ts 8/8 uncovered 
+src/common/observability/serverCodeFiles.ts 4/4 uncovered 
+src/common/publicGroups.ts 4/4 uncovered 
+src/common/search/types.ts 15/15 uncovered 
+src/migrate/migrations/137leagueAgeCutoff.ts 5/5 uncovered 
+src/migrate/migrations/138leaguePlayerRegistrations.ts 11/11 uncovered 
+src/migrate/migrations/139draftPickOrder.ts 5/5 uncovered 
+src/migrate/migrations/140leagueAssessmentStates.ts 9/9 uncovered 
+src/migrate/migrations/index.ts 5/5 uncovered 
+src/server/account/deleteAccount.ts 4/4 uncovered 
+src/server/assessments/access.ts 30/30 uncovered 
+src/server/assessments/candidates.ts 84/84 uncovered 
+src/server/assessments/enrollment.ts 16/16 uncovered 
+src/server/assessments/openApi.ts 81/81 uncovered 
+src/server/assessments/people.ts 44/44 uncovered 
+src/server/assessments/playerRegistrations.ts 105/105 uncovered 
+src/server/assessments/results.ts 6/6 uncovered 
+src/server/assessments/service.ts 47/47 uncovered 
+src/server/auth/apiKeyFamilies.ts 2/2 uncovered 
+src/server/drafts/board.ts 90/90 uncovered 
+src/server/drafts/choices.ts 95/95 uncovered 
+src/server/drafts/openApi.ts 104/104 uncovered 
+src/server/drafts/setup.ts 75/75 uncovered 
+src/server/drafts/turns.ts 1/1 uncovered 
+src/server/groups/openApi.ts 5/5 uncovered 
+src/server/groups/publicSummary.ts 5/5 uncovered 
+src/server/openapi.ts 9/9 uncovered 
+src/server/routes/groups.ts 14/14 uncovered 
+src/server/routes/leagueAssessments.ts 25/25 uncovered 
+src/server/routes/leagueDrafts.ts 9/9 uncovered 
+src/server/routes/teams.ts 1/1 uncovered 
+src/server/routes/users.ts 7/7 uncovered 
+src/server/search/engine.ts 2/2 uncovered 
+src/server/search/gather.ts 48/48 uncovered 
+src/server/tess/changes.ts 68/68 uncovered 
+src/server/tess/loopback.ts 4/4 uncovered 
+src/server/tess/prompt.ts 1/1 uncovered 
+src/server/tess/registrationConfirmation.ts 137/137 uncovered 
+src/server/tess/registrationTable.ts 61/61 uncovered 
+src/server/tess/tools.ts 38/38 uncovered 
+combined 98.80% 5259/5323 missing instrumentation: 

@@ -1,0 +1,7 @@
+swipe: row 3 from 1039 to -Infinity
+long press: row 1 at 302, after the drop 302
+bottom: no room past the page's edge on screen
+bottom: held at 2337 for 2500 ms, let go at 2146 (stroke 4790 ms); the page glided 286 px
+bottom: team 5 dropped at 8; last in view at the lift 7
+top: held at 305 for 1000 ms, let go at 361 (stroke 3704 ms); the page glided by an unread amount
+top: team 12 dropped at 11; first in view at the lift 12

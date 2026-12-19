@@ -1,0 +1,8 @@
+swipe: row 3 from 744 to 48
+long press: row 1 at 142, after the drop 142
+bottom: no room past the page's edge on screen
+bottom: held at 2421 for 2500 ms, let go at 2303 (stroke 4431 ms); the page glided 580 px
+bottom: season 9 dropped at 14; last in view at the lift 11
+top: no room past the page's edge on screen
+top: held at 3 for 3500 ms, let go at 121 (stroke 5418 ms); the page glided 1072 px
+top: season 9 dropped at 3; first in view at the lift 8

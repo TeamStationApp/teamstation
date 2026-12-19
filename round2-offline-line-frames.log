@@ -1,0 +1,47 @@
+client app-OMC5E55M.js
+
+OFFLINE (481 frames)
+  4 ms: line y159 h17 s1.00 o0.00 clipped n1 | row y412 h74 s0.99 o1.00 n4 | list y166 h835 s1.00 o0.00 n2 | field y113 h44 s1.00 o1.00 n1
+  20 ms: line y159 h17 s1.00 o0.00 clipped n1 | row y413 h74 s0.99 o0.90 n4 | list y166 h835 s1.00 o0.08 n2 | field y113 h44 s1.00 o1.00 n1
+  35 ms: line y160 h17 s1.00 o0.15 clipped n1 | row y413 h74 s0.99 o0.79 n4 | list y170 h831 s1.00 o0.15 n2 | field y113 h44 s1.00 o1.00 n1
+  52 ms: line y162 h17 s1.00 o0.34 clipped n1 | row y413 h74 s0.99 o0.69 n4 | list y175 h827 s1.00 o0.23 n2 | field y113 h44 s1.00 o1.00 n1
+  70 ms: line y163 h17 s1.00 o0.49 clipped n1 | row y413 h74 s0.99 o0.58 n4 | list y178 h823 s1.00 o0.30 n2 | field y113 h44 s1.00 o1.00 n1
+  82 ms: line y164 h17 s1.00 o0.63 clipped n1 | row y414 h74 s0.99 o0.48 n4 | list y182 h819 s1.00 o0.38 n2 | field y113 h44 s1.00 o1.00 n1
+  106 ms: line y164 h17 s1.00 o0.73 clipped n1 | row y414 h74 s0.99 o0.37 n4 | list y184 h817 s1.00 o0.45 n2 | field y113 h44 s1.00 o1.00 n1
+  118 ms: line y165 h17 s1.00 o0.82 clipped n1 | row y414 h75 s0.99 o0.27 n4 | list y186 h815 s1.00 o0.53 n2 | field y113 h44 s1.00 o1.00 n1
+  135 ms: line y166 h17 s1.00 o0.88 clipped n1 | row y414 h75 s0.99 o0.17 n4 | list y188 h813 s1.00 o0.61 n2 | field y113 h44 s1.00 o1.00 n1
+  151 ms: line y166 h17 s1.00 o0.93 clipped n1 | row y414 h75 s1.00 o0.06 n4 | list y189 h812 s1.00 o0.68 n2 | field y113 h44 s1.00 o1.00 n1
+  172 ms: line y166 h17 s1.00 o0.96 n1 | row - | list y190 h811 s1.00 o0.76 n1 | field y113 h44 s1.00 o1.00 n1
+  182 ms: line y166 h17 s1.00 o0.98 n1 | row - | list y190 h811 s1.00 o0.83 n1 | field y113 h44 s1.00 o1.00 n1
+  199 ms: line y166 h17 s1.00 o0.99 n1 | row - | list y190 h811 s1.00 o0.91 n1 | field y113 h44 s1.00 o1.00 n1
+  221 ms: line y166 h17 s1.00 o1.00 n1 | row - | list y191 h810 s1.00 o0.99 n1 | field y113 h44 s1.00 o1.00 n1
+  234 ms: line y166 h17 s1.00 o1.00 n1 | row - | list y191 h810 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  1319 ms: line y166 h17 s1.00 o1.00 n1 | row - | list y191 h776 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+
+ONLINE (901 frames)
+  11 ms: line y166 h17 s1.00 o1.00 n1 | row - | list y191 h776 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7228 ms: line y166 h17 s1.00 o1.00 n1 | row - | list y191 h810 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7410 ms: line y165 h17 s1.00 o0.77 clipped n1 | row - | list y185 h816 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7429 ms: line y163 h17 s1.00 o0.53 clipped n1 | row - | list y179 h822 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7442 ms: line y162 h17 s1.00 o0.35 clipped n1 | row - | list y175 h826 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7461 ms: line y161 h17 s1.00 o0.22 clipped n1 | row - | list y172 h829 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7474 ms: line y160 h17 s1.00 o0.12 clipped n1 | row - | list y169 h832 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7490 ms: line y160 h17 s1.00 o0.06 clipped n1 | row - | list y168 h833 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7514 ms: line y159 h17 s1.00 o0.02 clipped n1 | row y250 h75 s1.00 o1.00 n2 | list y167 h834 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7524 ms: line y159 h17 s1.00 o0.01 clipped n1 | row y250 h75 s1.00 o0.08 n2 | list y167 h834 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7541 ms: line - | row y249 h75 s1.00 o0.15 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7561 ms: line - | row y249 h75 s1.00 o0.23 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7577 ms: line - | row y249 h75 s1.00 o0.30 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7593 ms: line - | row y249 h75 s1.00 o0.38 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7609 ms: line - | row y249 h75 s1.00 o0.46 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7626 ms: line - | row y249 h75 s1.00 o0.53 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7642 ms: line - | row y249 h75 s1.00 o0.61 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7658 ms: line - | row y249 h75 s1.00 o0.68 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7678 ms: line - | row y249 h75 s1.00 o0.76 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7693 ms: line - | row y249 h75 s1.00 o0.83 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7707 ms: line - | row y249 h75 s1.00 o0.91 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7725 ms: line - | row y249 h75 s1.00 o0.98 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+  7745 ms: line - | row y249 h75 s1.00 o1.00 n2 | list y166 h835 s1.00 o1.00 n1 | field y113 h44 s1.00 o1.00 n1
+
+page errors 
+swapped 23
