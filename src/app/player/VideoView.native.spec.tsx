@@ -242,3 +242,76 @@ describe("the phone's picture opened at a moment", function () {
     })
   })
 })
+
+describe("the phone tile's start, restart and refill", function () {
+  const TILE = {
+    aheadSec: 30,
+    startSec: 2,
+    rebufferSec: 5,
+    behindSec: 20,
+    heapShare: 0.15
+  }
+
+  /** Renders on `os`, putting `Platform.OS` back after. */
+  async function on<T>(os: string, run: () => Promise<T>): Promise<T> {
+    const original = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    try {
+      Object.defineProperty(Platform, 'OS', { ...original, value: os })
+      return await run()
+    } finally {
+      Object.defineProperty(Platform, 'OS', original)
+    }
+  }
+
+  /** The source object the last drawn player was handed. */
+  function drawnSource(): Record<string, unknown> {
+    return drawnVideos.at(-1)!.props.source as Record<string, unknown>
+  }
+
+  function drawnConfig(): Record<string, unknown> {
+    return drawnSource().bufferConfig as Record<string, unknown>
+  }
+
+  it('on Android, tells the player both numbers and the handle the difference', async function () {
+    let handle: NativeVideoHandle | null = null
+    const onHandle = (given: unknown): void => {
+      handle = given as NativeVideoHandle | null
+    }
+    await on('android', async () => {
+      await show({ onHandle, buffer: TILE })
+      expect(drawnConfig()).deep.include({
+        bufferForPlaybackMs: 2000,
+        bufferForPlaybackAfterRebufferMs: 5000
+      })
+      expect(handle!.refillSec).equals(3)
+      const first = drawnSource()
+
+      // The same numbers keep the same source; a new restart is a new one.
+      await show({ onHandle, buffer: { ...TILE } })
+      expect(drawnSource()).equals(first)
+      await show({ onHandle, buffer: { ...TILE, rebufferSec: 6 } })
+      expect(drawnSource()).not.equals(first)
+      expect(drawnConfig().bufferForPlaybackAfterRebufferMs).equals(6000)
+      expect(handle!.refillSec).equals(4)
+
+      // With no buffer the player keeps its own and nothing is refilled.
+      await show({ onHandle })
+      expect(handle!.refillSec).equals(0)
+      expect(drawnConfig()).not.have.property('bufferForPlaybackMs')
+      expect(drawnConfig()).not.have.property(
+        'bufferForPlaybackAfterRebufferMs'
+      )
+    })
+  })
+
+  it('on iOS, refills nothing', async function () {
+    let handle: NativeVideoHandle | null = null
+    const onHandle = (given: unknown): void => {
+      handle = given as NativeVideoHandle | null
+    }
+    await on('ios', async () => {
+      await show({ onHandle, buffer: TILE })
+      expect(handle!.refillSec).equals(0)
+    })
+  })
+})

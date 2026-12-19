@@ -62,14 +62,18 @@ export interface VideoViewProps {
    * Only a phone reads this. In a browser the buffer is hls.js's, set where
    * the source is attached (`attachHls`), and the multi-camera grid moves it
    * while it plays. A phone's player cannot be moved once it is built, so it
-   * is told everything up front: load `aheadSec` ahead, start and restart
-   * only once it holds `startSec`, keep `behindSec` of what it has shown,
-   * and on Android stop loading at `heapShare` of the app's heap. Left out,
-   * AVPlayer and ExoPlayer use their own defaults.
+   * is told everything up front: load `aheadSec` ahead, start at its first
+   * open and after every seek only once it holds `startSec`, start again
+   * after running dry while playing only once it holds `rebufferSec`, keep
+   * `behindSec` of what it has shown, and on Android stop loading at
+   * `heapShare` of the app's heap. Left out, AVPlayer and ExoPlayer use their
+   * own defaults; AVPlayer takes neither start number.
    */
   buffer?: {
     aheadSec: number
     startSec: number
+    /** After the player ran dry while playing; left out, `startSec`. */
+    rebufferSec?: number
     behindSec: number
     heapShare: number
   }
@@ -117,4 +121,18 @@ export function audioSession(primary: boolean): {
  */
 export function forwardBufferSec(buffer?: { aheadSec: number }): number {
   return buffer?.aheadSec ?? AHEAD_SEC
+}
+
+/**
+ * Seconds a phone tile that ran dry, and was stopped by the grid, still lacks
+ * when its player says ready again: the grid's pause makes ExoPlayer judge
+ * it on `startSec`, not `rebufferSec`, so the grid waits out the difference
+ * (`refilled`). Never below 0; 0 with no buffer.
+ */
+export function refillSec(buffer?: {
+  startSec: number
+  rebufferSec?: number
+}): number {
+  if (buffer == null) return 0
+  return Math.max(0, (buffer.rebufferSec ?? buffer.startSec) - buffer.startSec)
 }

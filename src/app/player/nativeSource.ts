@@ -8,7 +8,13 @@ export interface NativeSourceOptions {
   /** A game still being written, watched on its own. */
   live: boolean
   aheadSec?: number
+  /** What the player holds before it plays, at its first open and after a seek. */
   startSec?: number
+  /**
+   * What it holds before it plays again after running dry while playing;
+   * left out, `startSec`.
+   */
+  rebufferSec?: number
   behindSec?: number
   heapShare?: number
   /**
@@ -33,6 +39,7 @@ export function nativeSource(
     live,
     aheadSec = AHEAD_SEC,
     startSec,
+    rebufferSec,
     behindSec = BEHIND_SEC,
     heapShare,
     openAtSec
@@ -53,11 +60,14 @@ export function nativeSource(
       minBufferMs: aheadSec * 1000,
       maxBufferMs: aheadSec * 1000,
       backBufferDurationMs: behindSec * 1000,
-      ...(startSec == null
+      // ExoPlayer applies the first at its first open and after a seek, the
+      // second only after it ran out while playing.
+      ...(startSec == null ? {} : { bufferForPlaybackMs: startSec * 1000 }),
+      ...(rebufferSec == null && startSec == null
         ? {}
         : {
-            bufferForPlaybackMs: startSec * 1000,
-            bufferForPlaybackAfterRebufferMs: startSec * 1000
+            bufferForPlaybackAfterRebufferMs:
+              (rebufferSec ?? startSec ?? 0) * 1000
           }),
       // Read only under `DependingOnMemory`: the library builds the buffer to
       // prefer time over size, so without it nothing but the seconds above
