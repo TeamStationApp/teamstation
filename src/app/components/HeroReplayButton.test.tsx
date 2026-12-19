@@ -89,6 +89,14 @@ async function pulses(target: () => HTMLElement): Promise<boolean> {
 
 const noop = (): void => undefined
 
+type LayoutTarget = HTMLElement & {
+  __reactLayoutHandler: (event: {
+    nativeEvent: {
+      layout: { x: number; y: number; width: number; height: number }
+    }
+  }) => void
+}
+
 describe('the game hero’s Live / Replay button', function () {
   it('fills a live face red and a replay face green, each with a white label, and leaves an untoned face as it was', async function () {
     const container = await render(
@@ -131,22 +139,49 @@ describe('the game hero’s Live / Replay button', function () {
         <HeroReplayButton kind="replay" label="Replay" onPress={noop} />
       </>
     )
-    const section = faceOf(
-      container.querySelector<HTMLElement>('[role="tablist"]')!
-    )
+    // The section pill is the glass strip's: one pill drawn under the
+    // selected tab, reaching past its label box (the target less its sides)
+    // by the pill's padding.
+    const strip = container.querySelector<HTMLElement>('[role="tablist"]')!
+    const target = strip.querySelector<HTMLElement>('[role="tab"]')!
+    const width = 120
+    await act(async () => {
+      ;(target as LayoutTarget).__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width, height: 48 } }
+      })
+    })
+    // The pill's animated style is written on the next frame.
+    await act(async () => {
+      await delay(50)
+    })
+    const pill = strip.querySelector<HTMLElement>(
+      '[data-testid="glass-tab-pill"]'
+    )!
+    const sides =
+      parseFloat(getComputedStyle(target).paddingLeft) +
+      parseFloat(getComputedStyle(target).paddingRight)
+    const padding = (parseFloat(pill.style.width) - (width - sides)) / 2
     const hero = faceOf(button(container))
-    for (const property of [
-      'height',
-      'minHeight',
-      'paddingLeft',
-      'paddingRight',
-      'borderTopLeftRadius'
-    ] as const)
-      expect(getComputedStyle(hero)[property], property).equals(
-        getComputedStyle(section)[property]
-      )
+    const heroStyle = getComputedStyle(hero)
+    const pillStyle = getComputedStyle(pill)
+    expect(heroStyle.height, 'height').equals(pillStyle.height)
+    expect(heroStyle.minHeight, 'minHeight').equals(pillStyle.height)
+    expect(parseFloat(heroStyle.paddingLeft), 'paddingLeft').closeTo(
+      padding,
+      0.01
+    )
+    expect(parseFloat(heroStyle.paddingRight), 'paddingRight').closeTo(
+      padding,
+      0.01
+    )
+    expect(heroStyle.borderTopLeftRadius, 'borderTopLeftRadius').equals(
+      pillStyle.borderTopLeftRadius
+    )
+    const sectionLabel = target.querySelector<HTMLElement>(
+      '[data-testid="glass-tab-face-active"] div[dir]'
+    )!
     expect(getComputedStyle(labelOf(hero)).fontSize).equals(
-      getComputedStyle(labelOf(section)).fontSize
+      getComputedStyle(sectionLabel).fontSize
     )
   })
 
