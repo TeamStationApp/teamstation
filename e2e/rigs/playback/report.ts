@@ -71,7 +71,7 @@ function landingLines(report: RunReport): string[] {
     '',
     '## Landing',
     '',
-    '| Step | Want | Got | Error | Tolerance | Track / edge / read |',
+    '| Step | Want | Got | Error | Tolerance | Track / edge / read / window |',
     '| --- | --- | --- | --- | --- | --- |'
   ]
   let largest: { error: number; toleranceSec: number } | null = null
@@ -84,7 +84,7 @@ function landingLines(report: RunReport): string[] {
     )
       largest = { error, toleranceSec }
     lines.push(
-      `| ${cell(step)} | ${sec(wantSec)} | ${gotSec == null ? '—' : sec(gotSec)} | ${error == null ? '—' : `${error >= 0 ? '+' : ''}${sec(error)}`} | ${sec(toleranceSec)} | ${terms.trackSec.toFixed(2)} / ${terms.edgeSec.toFixed(2)} / ${terms.readSec.toFixed(2)} s |`
+      `| ${cell(step)} | ${sec(wantSec)} | ${gotSec == null ? '—' : sec(gotSec)} | ${error == null ? '—' : `${error >= 0 ? '+' : ''}${sec(error)}`} | ${sec(toleranceSec)} | ${terms.trackSec.toFixed(2)} / ${terms.edgeSec.toFixed(2)} / ${terms.readSec.toFixed(2)} / ${terms.windowSec.toFixed(2)} s |`
     )
   }
   lines.push(

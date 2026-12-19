@@ -187,7 +187,7 @@ describe('playback probe: report', function () {
           wantSec,
           gotSec,
           toleranceSec,
-          terms: { trackSec: 0.5, edgeSec: 4.95, readSec: 3 },
+          terms: { trackSec: 0.5, edgeSec: 4.95, readSec: 3, windowSec: 1.5 },
           edgeAgeMs: 1500
         }
       }
@@ -213,11 +213,11 @@ describe('playback probe: report', function () {
         [
           '## Landing',
           '',
-          '| Step | Want | Got | Error | Tolerance | Track / edge / read |',
+          '| Step | Want | Got | Error | Tolerance | Track / edge / read / window |',
           '| --- | --- | --- | --- | --- | --- |',
-          '| 1: scrub 1 to 25 % | 50.0 s | 51.2 s | +1.2 s | 3.2 s | 0.50 / 4.95 / 3.00 s |',
-          '| 1: scrub 4 to 90 % | 180.0 s | 176.6 s | -3.4 s | 8.4 s | 0.50 / 4.95 / 3.00 s |',
-          '| 1: scrub 5 to 10 % | 20.0 s | — | — | 2.0 s | 0.50 / 4.95 / 3.00 s |',
+          '| 1: scrub 1 to 25 % | 50.0 s | 51.2 s | +1.2 s | 3.2 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
+          '| 1: scrub 4 to 90 % | 180.0 s | 176.6 s | -3.4 s | 8.4 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
+          '| 1: scrub 5 to 10 % | 20.0 s | — | — | 2.0 s | 0.50 / 4.95 / 3.00 / 1.50 s |',
           '',
           'largest error: 3.4 s (tolerance 8.4 s at that step)',
           '',

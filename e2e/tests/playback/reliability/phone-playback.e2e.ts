@@ -1021,7 +1021,8 @@ async function playbackReliability(
         snapshots,
         releaseAtMs,
         heldUntilMs,
-        playingByMs
+        playingByMs,
+        playFromMs: releaseAtMs + startMs
       })
       if ('reason' in resolved) unread = resolved.reason
       else {
@@ -1077,7 +1078,7 @@ async function playbackReliability(
     if (onBar != null) {
       const { terms } = onBar
       verdict.notes.push(
-        `landing: want ${onBar.wantSec.toFixed(1)} s within ${onBar.toleranceSec.toFixed(1)} s (track ${terms.trackSec.toFixed(2)} + edge ${terms.edgeSec.toFixed(2)} + read ${terms.readSec.toFixed(2)} s; edge read ${(onBar.edgeAgeMs / 1000).toFixed(1)} s from the release)`
+        `landing: want ${onBar.wantSec.toFixed(1)} s within ${onBar.toleranceSec.toFixed(1)} s (track ${terms.trackSec.toFixed(2)} + edge ${terms.edgeSec.toFixed(2)} + read ${terms.readSec.toFixed(2)} + window ${terms.windowSec.toFixed(2)} s; edge read ${(onBar.edgeAgeMs / 1000).toFixed(1)} s from the release)`
       )
     } else if (landing != null && live && source === 'none') {
       verdict.notes.push(

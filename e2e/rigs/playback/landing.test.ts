@@ -7,7 +7,8 @@ import {
   barEdgeNote,
   LIVE_SEGMENT_SEC,
   liveLanding,
-  type LiveLandingInput
+  type LiveLandingInput,
+  playShortfallSec
 } from './landing'
 import { parseReadout, type Readout } from './readout'
 
@@ -37,6 +38,7 @@ function input(over: Partial<LiveLandingInput>): LiveLandingInput {
     releaseAtMs: 10_000,
     heldUntilMs: 0,
     playingByMs: 0,
+    playFromMs: 10_000,
     ...over
   }
 }
@@ -44,7 +46,12 @@ function input(over: Partial<LiveLandingInput>): LiveLandingInput {
 function landed(over: Partial<LiveLandingInput>): {
   wantSec: number
   toleranceSec: number
-  terms: { trackSec: number; edgeSec: number; readSec: number }
+  terms: {
+    trackSec: number
+    edgeSec: number
+    readSec: number
+    windowSec: number
+  }
   edgeAgeMs: number
 } {
   const result = liveLanding(input(over))
@@ -100,9 +107,27 @@ describe('playback probe: live landing', function () {
       playingByMs: 2600
     })
     assert.equal(read.terms.readSec, 3)
+    assert.equal(read.terms.windowSec, 0)
     assert.equal(
       read.toleranceSec,
       read.terms.trackSec + read.terms.edgeSec + read.terms.readSec
+    )
+  })
+
+  it('widens the tolerance by the seconds the clock lost while playing', function () {
+    // Played 10 s from 11 000 ms while the clock went 100 → 108.5: 1.5 s lost.
+    const got = landed({
+      snapshots: [snap(11_000, 100, 104), snap(21_000, 108.5, 114)],
+      fraction: 0.5,
+      playFromMs: 11_000
+    })
+    assert.equal(got.terms.windowSec, 1.5)
+    assert.equal(
+      got.toleranceSec,
+      got.terms.trackSec +
+        got.terms.edgeSec +
+        got.terms.readSec +
+        got.terms.windowSec
     )
   })
 
@@ -165,6 +190,35 @@ describe('playback probe: live landing', function () {
       playingByMs: 2000
     })
     assert.equal(got.terms.readSec, 1)
+  })
+})
+
+describe("playback probe: the play window's clock shortfall", function () {
+  it('is the time passed less the clock advance, first playing to last', function () {
+    assert.equal(
+      playShortfallSec([snap(1000, 10, 20), snap(11_000, 18, 30)], 1000),
+      2
+    )
+  })
+
+  it('starts at the first snapshot at or after the play, not a held one', function () {
+    const snapshots = [
+      snap(500, 0, 20),
+      snap(1000, 50, 60, 10, 50, true),
+      snap(2000, 50, 60),
+      snap(12_000, 60, 70)
+    ]
+    assert.equal(playShortfallSec(snapshots, 800), 0)
+  })
+
+  it('is never below 0, and 0 without two snapshots', function () {
+    assert.equal(
+      playShortfallSec([snap(1000, 10, 20), snap(2000, 12, 22)], 0),
+      0
+    )
+    assert.equal(playShortfallSec([snap(1000, 10, 20)], 0), 0)
+    assert.equal(playShortfallSec([], 0), 0)
+    assert.equal(playShortfallSec([snap(1000, 10, 20)], 5000), 0)
   })
 })
 

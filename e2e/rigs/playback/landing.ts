@@ -14,6 +14,12 @@ export interface LandingTerms {
   edgeSec: number
   /** The readout's age and the span in which the start is uncertain. */
   readSec: number
+  /**
+   * The play window's clock shortfall (`playShortfallSec`): the landing is
+   * read from the window's last snapshot, carried back at 1 s/s, so every
+   * second the clock lost while playing lowers it by a second.
+   */
+  windowSec: number
 }
 
 /** A scrub step's landing, as the report's landing table shows it. */
@@ -35,6 +41,8 @@ export interface LiveLandingInput {
   /** `readoutStart`'s span: the last read that said held, the first that said playing. */
   heldUntilMs: number
   playingByMs: number | null
+  /** When the play began (the release plus the step's start), in ms. */
+  playFromMs: number
 }
 
 export type LiveLanding =
@@ -65,12 +73,34 @@ function nearestEdge(
 }
 
 /**
+ * How many seconds the take's clock fell behind the time that passed while
+ * playing: between the first snapshot at or after `fromMs` whose clock
+ * says playing (not held) and the last snapshot with a clock (the one the
+ * landing is read from), the time between them less the clock's advance.
+ * Never below 0; 0 with no such pair.
+ */
+export function playShortfallSec(
+  snapshots: readonly Readout[],
+  fromMs: number
+): number {
+  const first = snapshots.find(
+    s => s.clock != null && !s.clock.held && s.atMs >= fromMs
+  )
+  const last = snapshots.findLast(s => s.clock != null)
+  if (first?.clock == null || last?.clock == null || last.atMs <= first.atMs)
+    return 0
+  const passed = (last.atMs - first.atMs) / 1000
+  return Math.max(0, passed - (last.clock.clockSec - first.clock.clockSec))
+}
+
+/**
  * Where a scrub on a live take should land, and how close it must: the
  * bar's total at the release is the live edge of the snapshot nearest it
  * (`liveEdgeSec`), with the few seconds between them taken off, never a
  * total modelled over minutes. The tolerance is what the live bar can
  * resolve: one point of the track, the edge's segment step and age scaled
- * by the fraction, and the readout's age and start span; never under 1 s.
+ * by the fraction, the readout's age and start span, and the seconds the
+ * clock lost while playing; never under 1 s.
  */
 export function liveLanding(input: LiveLandingInput): LiveLanding {
   const { fraction, trackWidthPt, releaseAtMs, heldUntilMs, playingByMs } =
@@ -85,11 +115,15 @@ export function liveLanding(input: LiveLandingInput): LiveLanding {
     edgeSec: fraction * (LIVE_SEGMENT_SEC + edgeAgeMs / 1000),
     readSec:
       READOUT_REFRESH_MS / 1000 +
-      (playingByMs == null ? 0 : Math.max(0, playingByMs - heldUntilMs) / 1000)
+      (playingByMs == null ? 0 : Math.max(0, playingByMs - heldUntilMs) / 1000),
+    windowSec: playShortfallSec(input.snapshots, input.playFromMs)
   }
   return {
     wantSec: fraction * total,
-    toleranceSec: Math.max(1, terms.trackSec + terms.edgeSec + terms.readSec),
+    toleranceSec: Math.max(
+      1,
+      terms.trackSec + terms.edgeSec + terms.readSec + terms.windowSec
+    ),
     terms,
     edgeAgeMs
   }
