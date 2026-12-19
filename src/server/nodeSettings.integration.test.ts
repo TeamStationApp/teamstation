@@ -8,6 +8,7 @@ import {
   type NodeSettings,
   type SponsorSettings
 } from '../common/nodeSettings'
+import { PRIMARY_HOST } from '../common/primaryUrl'
 import { userIdOfGumbo } from '../common/userId'
 import { type GroupFixture, groupFixture } from '../test/groupFixtures'
 import { SESSION_COOKIE } from './auth/tokens'
@@ -299,15 +300,15 @@ describe('node settings', function () {
     )
   })
 
-  it('U1 stores the ingest host, keeps it when a save omits it, and reads it through a 30 s cache a write forgets', async () => {
+  it('U1 stores the ingest host for this deployment, keeps it when a save omits it, and reads it through a 30 s cache a write forgets', async () => {
+    // The test servers run as the product's own host.
+    const own = PRIMARY_HOST
     const now = Date.now()
     // No row: the deployment's own host.
-    expect(await liveIngestSettings(f.h.db, now)).deep.equals({
+    expect(await liveIngestSettings(f.h.db, own, now)).deep.equals({
       ingestHost: ''
     })
-    expect(await streamHost(f.h.db, 'own.example.test')).equals(
-      'own.example.test'
-    )
+    expect(await streamHost(f.h.db, own)).equals(own)
 
     const set = await f.h.request(
       'PUT',
@@ -320,15 +321,14 @@ describe('node settings', function () {
       ingestHost: 'ingest.example.test'
     })
     // The write forgot this worker's cache, so the next read has it.
-    expect(await streamHost(f.h.db, 'own.example.test')).equals(
-      'ingest.example.test'
-    )
+    expect(await streamHost(f.h.db, own)).equals('ingest.example.test')
     const row = await f.h.db
       .selectFrom('system_settings')
       .select(['value', 'updated_by'])
       .where('key', '=', INGEST_HOST_SETTING)
       .executeTakeFirstOrThrow()
-    expect(row.value).equals('ingest.example.test')
+    // Stored with the deployment it was set on.
+    expect(row.value).deep.equals({ host: 'ingest.example.test', for: own })
     expect(row.updated_by).equals(userIdOfGumbo(105))
 
     // A save without `live`, as the settings card sends, keeps it.
@@ -341,20 +341,41 @@ describe('node settings', function () {
 
     // Another worker's write reaches this one within 30 s, with no restart.
     const later = now + 1000
-    expect(await liveIngestSettings(f.h.db, later)).deep.equals({
+    expect(await liveIngestSettings(f.h.db, own, later, true)).deep.equals({
       ingestHost: 'ingest.example.test'
     })
     await f.h.db
       .updateTable('system_settings')
-      .set({ value: JSON.stringify('other.example.test') })
+      .set({
+        value: JSON.stringify({ host: 'other.example.test', for: own })
+      })
       .where('key', '=', INGEST_HOST_SETTING)
       .execute()
-    expect((await liveIngestSettings(f.h.db, later + 29000)).ingestHost).equals(
-      'ingest.example.test'
+    expect(
+      (await liveIngestSettings(f.h.db, own, later + 29000)).ingestHost
+    ).equals('ingest.example.test')
+    expect(
+      (await liveIngestSettings(f.h.db, own, later + 31000)).ingestHost
+    ).equals('other.example.test')
+
+    // A row copied from another deployment's database names nothing here:
+    // a seat or develop restored from production keeps its own host.
+    await f.h.db
+      .updateTable('system_settings')
+      .set({
+        value: JSON.stringify({
+          host: 'ingest.example.test',
+          for: 'production.example.test'
+        })
+      })
+      .where('key', '=', INGEST_HOST_SETTING)
+      .execute()
+    expect(await liveIngestSettings(f.h.db, own, Date.now(), true)).deep.equals(
+      { ingestHost: '' }
     )
-    expect((await liveIngestSettings(f.h.db, later + 31000)).ingestHost).equals(
-      'other.example.test'
-    )
+    expect(await streamHost(f.h.db, own)).equals(own)
+    const read = await f.h.request('GET', '/node/settings', undefined, 105)
+    expect((await read.json()).live).deep.equals({ ingestHost: '' })
 
     // Empty puts the deployment's own host back.
     const cleared = await f.h.request(
@@ -364,37 +385,44 @@ describe('node settings', function () {
       105
     )
     expect(cleared.status).equals(200)
-    expect(await streamHost(f.h.db, 'own.example.test')).equals(
-      'own.example.test'
-    )
+    expect(await streamHost(f.h.db, own)).equals(own)
 
-    // A malformed row, or one that is not a string, reads as no host.
-    for (const bad of ['rtmp://x.example.test:1936', 42, 'has space']) {
+    // A malformed row, or one with no deployment, reads as no host.
+    for (const bad of [
+      { host: 'rtmp://x.example.test:1936', for: own },
+      { host: 42, for: own },
+      { host: 'ingest.example.test' },
+      'ingest.example.test',
+      42
+    ]) {
       await f.h.db
         .updateTable('system_settings')
         .set({ value: JSON.stringify(bad) })
         .where('key', '=', INGEST_HOST_SETTING)
         .execute()
-      expect(await liveIngestSettings(f.h.db, Date.now(), true)).deep.equals({
-        ingestHost: ''
-      })
+      expect(
+        await liveIngestSettings(f.h.db, own, Date.now(), true)
+      ).deep.equals({ ingestHost: '' })
     }
 
-    // The save refuses a URL, a port or a path, and changes nothing.
-    for (const ingestHost of [
-      'rtmp://ingest.example.test',
-      'ingest.example.test:1936',
-      'ingest.example.test/live'
+    // The save refuses a URL, a port, a path or a misspelt field, and
+    // changes nothing.
+    for (const live of [
+      { ingestHost: 'rtmp://ingest.example.test' },
+      { ingestHost: 'ingest.example.test:1936' },
+      { ingestHost: 'ingest.example.test/live' },
+      {},
+      { host: 'ingest.example.test' }
     ]) {
       const refused = await f.h.request(
         'PUT',
         '/node/settings',
-        { ...changed, live: { ingestHost } },
+        { ...changed, live },
         105
       )
       expect(refused.status).equals(400)
-      expect(JSON.stringify(await refused.json())).contains(
-        'live.ingestHost must be a host name'
+      expect(JSON.stringify(await refused.json())).matches(
+        /live\.(ingestHost must be a host name|host is not a setting)/
       )
     }
     // Only a node administrator sets it.

@@ -58,7 +58,8 @@ let distributionCache: { at: number; value: DistributionSettings } | undefined
 
 let sponsorCache: { at: number; value: SponsorSettings } | undefined
 
-let liveCache: { at: number; value: LiveIngestSettings } | undefined
+/** The stored ingest host and the deployment it was set for, as last read. */
+let liveCache: { at: number; value: StoredIngestHost | null } | undefined
 
 /**
  * Forgets the cached scoreboard, replay, about-screen links, sponsor and
@@ -72,21 +73,28 @@ export function forgetScoreboardSettings(): void {
   liveCache = undefined
 }
 
-/** The `system_settings` key the RTMP ingest host is stored under. */
+/**
+ * The `system_settings` key the RTMP ingest host is stored under, as
+ * `{ "host": "<ingest host>", "for": "<deployment host>" }`.
+ */
 export const INGEST_HOST_SETTING = 'live.ingestHost'
 
+interface StoredIngestHost {
+  host: string
+  /** The deployment the host was set on: its own host, `primaryHost`. */
+  for: string
+}
+
 /**
- * The host stream URLs name, as a node administrator set it: empty for the
- * deployment's own host, and for a missing or malformed row. Cached for 30 s
+ * The row as stored, or null for a missing or malformed one. Cached for 30 s
  * like the other node settings, so a change reaches every worker within that
  * and needs no restart.
  */
-export async function liveIngestSettings(
+async function storedIngestHost(
   db: Kysely<Database>,
-  now: number = Date.now(),
-  /** Read the row even when the cache is current, and cache what it says. */
-  fresh = false
-): Promise<LiveIngestSettings> {
+  now: number,
+  fresh: boolean
+): Promise<StoredIngestHost | null> {
   if (!fresh && liveCache != null && now - liveCache.at < CACHE_MS)
     return liveCache.value
   const row = await db
@@ -94,28 +102,48 @@ export async function liveIngestSettings(
     .select('value')
     .where('key', '=', INGEST_HOST_SETTING)
     .executeTakeFirst()
-  let ingestHost = ''
-  if (row != null)
+  let value: StoredIngestHost | null = null
+  const raw = row?.value as Record<string, unknown> | null | undefined
+  if (raw != null && typeof raw === 'object' && typeof raw.for === 'string')
     try {
-      ingestHost = asIngestHost(row.value)
+      value = { host: asIngestHost(raw.host), for: raw.for }
     } catch {
       /* A malformed stored host falls back to the deployment's own. */
     }
-  const value = { ingestHost }
   liveCache = { at: now, value }
   return value
 }
 
 /**
- * The host a stream URL names: the node's ingest host when one is set, else
- * `fallback`, the deployment's own host.
+ * The host stream URLs name on this deployment, as a node administrator set
+ * it: empty for the deployment's own host. A row set on another deployment
+ * counts as none: every seat and the develop database start as a copy of
+ * production's, and production's ingest host is not theirs.
+ */
+export async function liveIngestSettings(
+  db: Kysely<Database>,
+  /** This deployment's own host, `primaryHost`. */
+  deploymentHost: string,
+  now: number = Date.now(),
+  /** Read the row even when the cache is current, and cache what it says. */
+  fresh = false
+): Promise<LiveIngestSettings> {
+  const stored = await storedIngestHost(db, now, fresh)
+  return {
+    ingestHost: stored?.for === deploymentHost ? stored.host : ''
+  }
+}
+
+/**
+ * The host a stream URL names: the node's ingest host when one is set on
+ * this deployment, else `deploymentHost`, the deployment's own host.
  */
 export async function streamHost(
   db: Kysely<Database>,
-  fallback: string
+  deploymentHost: string
 ): Promise<string> {
-  const { ingestHost } = await liveIngestSettings(db)
-  return ingestHost === '' ? fallback : ingestHost
+  const { ingestHost } = await liveIngestSettings(db, deploymentHost)
+  return ingestHost === '' ? deploymentHost : ingestHost
 }
 
 /** The `system_settings` key the node's uploaded sample video's object is under. */
@@ -482,7 +510,9 @@ export async function scoreboardSettings(
 /** Every node setting, for the node administration screen. */
 export async function nodeSettings(
   db: Kysely<Database>,
-  actor: Actor
+  actor: Actor,
+  /** This deployment's own host, which the ingest host is set for. */
+  deploymentHost: string
 ): Promise<NodeSettings> {
   await requireNodeAdmin(
     db,
@@ -498,7 +528,7 @@ export async function nodeSettings(
     distribution: await distributionSettings(db, Date.now(), true),
     jev: { configured: (await jevKey(db)) != null },
     sponsors: await sponsorSettings(db, Date.now(), true),
-    live: await liveIngestSettings(db, Date.now(), true)
+    live: await liveIngestSettings(db, deploymentHost, Date.now(), true)
   }
 }
 
@@ -574,7 +604,9 @@ export async function clearJevKey(
 export async function setNodeSettings(
   db: Kysely<Database>,
   actor: Actor,
-  settings: NodeSettingsUpdate
+  settings: NodeSettingsUpdate,
+  /** This deployment's own host, which an ingest host is stored for. */
+  deploymentHost: string
 ): Promise<{ replacedSampleKey: string | null }> {
   const admin = await requireNodeAdmin(
     db,
@@ -594,7 +626,12 @@ export async function setNodeSettings(
     ...(sponsors == null ? [] : sponsorRows(sponsors)),
     ...(live == null
       ? []
-      : [[INGEST_HOST_SETTING, live.ingestHost] as [string, unknown]]),
+      : [
+          [
+            INGEST_HOST_SETTING,
+            { host: live.ingestHost, for: deploymentHost }
+          ] as [string, unknown]
+        ]),
     ...(replay == null
       ? []
       : [['replay.pitchSec', replay.pitchSec] as [string, unknown]]),

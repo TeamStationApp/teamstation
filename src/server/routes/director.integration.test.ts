@@ -511,7 +511,8 @@ describe('what TS Director is offered', function () {
         .insertInto('system_settings')
         .values({
           key: INGEST_HOST_SETTING,
-          value: JSON.stringify('ingest.example')
+          // Set on this deployment, the one the routes call live.example.
+          value: JSON.stringify({ host: 'ingest.example', for: 'live.example' })
         })
         .execute()
       forgetScoreboardSettings()

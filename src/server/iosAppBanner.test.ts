@@ -8,6 +8,7 @@ import {
   asNodeSettingsUpdate,
   defaultNodeSettings
 } from '../common/nodeSettings'
+import { PRIMARY_HOST } from '../common/primaryUrl'
 import { type Database, makeDatabase } from './db/database'
 import { withActor } from './middleware/withAuth'
 import {
@@ -241,7 +242,8 @@ describe('the public Safari product and its stored link', () => {
       await setNodeSettings(
         db,
         { userId: 'fixture-admin', isAdmin: true, scopes: [] },
-        asNodeSettingsUpdate({ ...defaultNodeSettings, distribution })
+        asNodeSettingsUpdate({ ...defaultNodeSettings, distribution }),
+        PRIMARY_HOST
       )
     }
     const read = async (): Promise<string> =>
