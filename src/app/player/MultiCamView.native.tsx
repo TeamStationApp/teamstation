@@ -1,8 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
-  Animated,
   type GestureResponderEvent,
-  LayoutAnimation,
   NativeModules,
   PanResponder,
   Platform,
@@ -11,11 +16,30 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  type GestureTouchEvent,
+  useManualGesture
+} from 'react-native-gesture-handler'
+import Reanimated, {
+  cancelAnimation,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming
+} from 'react-native-reanimated'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import type { LogoPlacement } from '../../common/nodeSettings'
 import type { GameSponsorLogo } from '../../common/sponsors/types'
 import { Modal } from '../components/Modal'
+import { EASE_OUT, FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { lstrings, sprintf } from '../locales/strings'
 import { useVideoAnalytics } from '../observability/useVideoAnalytics'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -25,7 +49,7 @@ import type { ParkReason } from './multiCam/align'
 import { ExitButton, exitClearance, gridControls } from './multiCam/barParts'
 import { TILE_BUFFER } from './multiCam/buffering'
 import { GridRelease } from './multiCam/gridRelease'
-import { edgeToEdge, type Rect } from './multiCam/layout'
+import { dragSlots, edgeToEdge, gridShape, type Rect } from './multiCam/layout'
 import {
   gridRotation,
   type NativeOrientation
@@ -39,9 +63,9 @@ import {
 } from './multiCam/playerLayout'
 import { claimsSwipe, commitsSwipe, followOf } from './multiCam/sheetSwipe'
 import { tileNotice } from './multiCam/tileNotice'
+import { TILE_SLIDE_MS, type TileMove, tileMove } from './multiCam/tileSlide'
 import {
   type MultiCamProps,
-  type TileDrag,
   type TileHandle,
   useMultiCam
 } from './multiCam/useMultiCam'
@@ -78,6 +102,8 @@ interface Touch {
   tile: number | null
   /** It has moved its tile while carrying it. */
   carried: boolean
+  /** The slot the carried tile would land in, as the grid was last told. */
+  target: number | null
 }
 
 /** `TSOrientation`, which lets the sheet turn with the phone on both. */
@@ -85,11 +111,129 @@ const rotation = gridRotation(
   NativeModules.TSOrientation as NativeOrientation | undefined
 )
 
-function shuffle(): void {
-  LayoutAnimation.configureNext(
-    LayoutAnimation.create(200, 'easeInEaseOut', 'opacity')
+/**
+ * The viewer's Reduce Motion setting, as Reanimated read it when the app
+ * started; a test stands in for it here.
+ */
+export const tileMotion = { reduced: useReducedMotion }
+
+/** Every move here eases to a stop, whatever Reanimated reads of the setting. */
+const SLIDE = {
+  duration: TILE_SLIDE_MS,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+/** With Reduce Motion on, what moves fades out where it is drawn… */
+const DIP_MS = 120
+const DIP = { duration: DIP_MS, reduceMotion: ReduceMotion.Never }
+/** …and back in where it goes. */
+const RISE = { duration: 160, reduceMotion: ReduceMotion.Never }
+/** A value taken at once, at the bottom of the dip. */
+const atDip = (to: number): number => {
+  'worklet'
+  return withDelay(
+    DIP_MS,
+    withTiming(to, { duration: 0, reduceMotion: ReduceMotion.Never }),
+    ReduceMotion.Never
   )
 }
+
+/** The tile a held finger carries, and how far it has carried it. */
+interface HeldTile {
+  /** Its index, or -1 with none held. */
+  index: SharedValue<number>
+  x: SharedValue<number>
+  y: SharedValue<number>
+}
+
+/** Where a phone tile is drawn: its slot, the slide to it and its layer. */
+interface TileMotion {
+  left: SharedValue<number>
+  top: SharedValue<number>
+  width: SharedValue<number>
+  height: SharedValue<number>
+  slideX: SharedValue<number>
+  slideY: SharedValue<number>
+  /** 2 while it settles, over its neighbours; else 1. */
+  raised: SharedValue<number>
+  opacity: SharedValue<number>
+}
+
+/**
+ * On the UI thread: takes a tile from where it is drawn to `slot` by `move`
+ * (`tileMove`). A slide eases from where it is drawn, so a second one
+ * replaces one in flight; a settle eases from under the finger, the held
+ * translate folded into the slide in the same frame; a jump puts it there.
+ * With Reduce Motion on, a slide or a settle fades out where the tile is
+ * drawn and in at its slot.
+ */
+function moveTileTo(
+  motion: TileMotion,
+  held: HeldTile,
+  move: TileMove,
+  slot: Rect,
+  reduced: boolean
+): void {
+  'worklet'
+  const { left, top, width, height, slideX, slideY, raised, opacity } = motion
+  if (move === 'none') return
+  if (move === 'jump') {
+    cancelAnimation(opacity)
+    left.value = slot.x
+    top.value = slot.y
+    width.value = slot.w
+    height.value = slot.h
+    slideX.value = 0
+    slideY.value = 0
+    opacity.value = 1
+    raised.value = 1
+    return
+  }
+  const settling = move === 'settle'
+  // Only the tile let go settles, and the held translate is its own.
+  const carried = settling && held.index.value >= 0
+  const drawnX = left.value + slideX.value + (carried ? held.x.value : 0)
+  const drawnY = top.value + slideY.value + (carried ? held.y.value : 0)
+  if (settling) {
+    held.index.value = -1
+    held.x.value = 0
+    held.y.value = 0
+    raised.value = 2
+  }
+  const lower = (finished?: boolean): void => {
+    'worklet'
+    if (settling && finished === true) raised.value = 1
+  }
+  if (reduced) {
+    left.value = drawnX
+    top.value = drawnY
+    slideX.value = 0
+    slideY.value = 0
+    left.value = atDip(slot.x)
+    top.value = atDip(slot.y)
+    width.value = atDip(slot.w)
+    height.value = atDip(slot.h)
+    opacity.value = withSequence(
+      ReduceMotion.Never,
+      withTiming(0, DIP),
+      withTiming(1, RISE, lower)
+    )
+    return
+  }
+  cancelAnimation(opacity)
+  opacity.value = 1
+  left.value = slot.x
+  top.value = slot.y
+  width.value = slot.w
+  height.value = slot.h
+  slideX.value = drawnX - slot.x
+  slideY.value = drawnY - slot.y
+  slideX.value = withTiming(0, SLIDE)
+  slideY.value = withTiming(0, SLIDE, lower)
+}
+
+/** The modal's own root for Gesture Handler: Android draws it in a window of its own. */
+const GESTURE_ROOT = { flex: 1 }
 
 /** Which tile, if any, a point in the grid's box is on. */
 function tileAt(rects: Rect[], x: number, y: number): number | null {
@@ -109,7 +253,7 @@ function tileAt(rects: Rect[], x: number, y: number): number | null {
  * tabs and the status bar included — sliding up from the bottom. A downward
  * swipe anywhere on it, on the pictures, the controls or the scrub line,
  * pulls it down with the finger, and one that goes far enough, or fast
- * enough, closes it; one that does not lets it spring back. A grabber in the
+ * enough, closes it; one that does not lets it ease back up. A grabber in the
  * top inset says so. The ✕ and Android's Back close it the same way. It
  * turns with the phone,
  * the one screen of the app that does: upright the angles are stacked one
@@ -120,7 +264,8 @@ function tileAt(rects: Rect[], x: number, y: number): number | null {
  * squares, a press held on the +10 s square crawls, and a press held a second
  * on a tile picks the tile up: in a column the others slide out of its way
  * and it is put where it is let go, in a grid it swaps with the one it is
- * dropped on — the browser's rules, through the same calls.
+ * dropped on — the browser's rules, through the same calls. The tile follows
+ * the finger, and every tile eases to its slot, on the UI thread.
  *
  * The game's board is drawn as the browser draws it (`GridScoreboard`): in a
  * band above the column upright, over the top-left angle sideways, at the
@@ -130,11 +275,13 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
   // The grid's way out, for Android's Back, which the modal hears rather
   // than the grid inside it.
   const closeRef = useRef<(ended?: boolean) => void>(() => undefined)
+  // With Reduce Motion on, it fades in, as it fades out (`close`).
+  const reduced = tileMotion.reduced()
   return (
     <Modal
       visible
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       supportedOrientations={['portrait', 'landscape']}
       statusBarTranslucent
       navigationBarTranslucent
@@ -143,12 +290,14 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
       }}
     >
       <StatusBar hidden />
-      {/* Its own safe area, measured in the modal's window: right through
-          the turn on iOS, where the root turns with the sheet a beat behind
-          it, and on Android, where the modal is a dialog of its own. */}
-      <SafeAreaProvider>
-        <MultiCamGrid {...props} closeRef={closeRef} />
-      </SafeAreaProvider>
+      <GestureHandlerRootView style={GESTURE_ROOT}>
+        {/* Its own safe area, measured in the modal's window: right through
+            the turn on iOS, where the root turns with the sheet a beat behind
+            it, and on Android, where the modal is a dialog of its own. */}
+        <SafeAreaProvider>
+          <MultiCamGrid {...props} closeRef={closeRef} />
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
     </Modal>
   )
 }
@@ -230,12 +379,40 @@ function MultiCamGrid(
     zoomedIndex
   )
 
+  // Read once, for the sheet and every tile: with it on, what would move
+  // fades out where it is and in where it goes.
+  const reduced = tileMotion.reduced()
+  const reducedRef = useRef(reduced)
+  reducedRef.current = reduced
+
   /**
    * The sheet's offset down the screen: 0 where it sits, following a finger
-   * that pulls it, and the screen's height once it has gone.
+   * that pulls it, and the screen's height once it has gone. Written from
+   * the finger's moves with no render; every move of its own on the UI
+   * thread.
    */
-  const translateY = useRef(new Animated.Value(0)).current
+  const translateY = useSharedValue(0)
+  /** Its opacity, which only Reduce Motion's fades change. */
+  const sheetOpacity = useSharedValue(1)
+  const sheetStyle = useAnimatedStyle(() => ({
+    opacity: sheetOpacity.value,
+    transform: [{ translateY: translateY.value }]
+  }))
   const closing = useRef(false)
+  /** What the close tells the screen, read when it began. */
+  const closedAt = useRef<{
+    atWallMs: number | null
+    playing: boolean
+  } | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  /** The sheet has gone: the screen hears it once. */
+  const finishClose = useCallback((): void => {
+    const at = closedAt.current
+    if (at == null) return
+    closedAt.current = null
+    onCloseRef.current(at.atWallMs, at.playing)
+  }, [])
   /**
    * Slides the sheet away, then tells the screen where the grid had got to
    * and whether it was playing — or, at a highlight's end, that it stopped
@@ -245,15 +422,24 @@ function MultiCamGrid(
     if (closing.current) return
     closing.current = true
     // Read now: the tiles may be gone by the time the slide ends.
-    const atWallMs = mc.wallNow() ?? mc.atWallMs
-    const playing = mc.playing && !ended
-    Animated.timing(translateY, {
-      toValue: height,
+    closedAt.current = {
+      atWallMs: mc.wallNow() ?? mc.atWallMs,
+      playing: mc.playing && !ended
+    }
+    // Finished or cut short, the screen hears of it.
+    const gone = (): void => {
+      'worklet'
+      scheduleOnRN(finishClose)
+    }
+    const timing = {
       duration: 200,
-      useNativeDriver: true
-    }).start(() => {
-      onClose(atWallMs, playing)
-    })
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    }
+    // Down off the edge it came in from, from wherever the finger left it;
+    // with Reduce Motion on, it fades out there instead.
+    if (reducedRef.current) sheetOpacity.value = withTiming(0, timing, gone)
+    else translateY.value = withTiming(height, timing, gone)
   }
   closeRef.current = close
   const closeLatest = useRef(close)
@@ -269,23 +455,17 @@ function MultiCamGrid(
         !closing.current && claimsSwipe(gesture.dx, gesture.dy),
       onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_event, gesture) => {
-        translateY.setValue(followOf(gesture.dy))
+        translateY.value = followOf(gesture.dy)
       },
       onPanResponderRelease: (_event, gesture) => {
         if (commitsSwipe(gesture.dy, gesture.vy, heightRef.current)) {
           closeLatest.current()
           return
         }
-        Animated.spring(translateY, {
-          toValue: 0,
-          useNativeDriver: true
-        }).start()
+        settleSheet(translateY, sheetOpacity, reducedRef.current)
       },
       onPanResponderTerminate: () => {
-        Animated.spring(translateY, {
-          toValue: 0,
-          useNativeDriver: true
-        }).start()
+        settleSheet(translateY, sheetOpacity, reducedRef.current)
       }
     })
   ).current
@@ -307,9 +487,6 @@ function MultiCamGrid(
         closeRef.current()
       },
       rects: layout.tiles,
-      // The others slide aside rather than jump when a dragged tile changes
-      // the place it would land in.
-      beforeShuffle: shuffle,
       // A phone's players read no dates: each tile is placed by its video's
       // wall timeline, where the server has one.
       fallbackMapping: board.mappingOf
@@ -333,6 +510,7 @@ function MultiCamGrid(
     attaching,
     attached,
     dropTile,
+    openingSec,
     moveTile,
     pressCancel,
     pressEnd,
@@ -351,6 +529,47 @@ function MultiCamGrid(
   }, [])
 
   const touch = useRef<Touch | null>(null)
+  const { columns } = gridShape(width, height, mc.rects.length)
+
+  // The tile a held finger carries follows it here, on the UI thread: the
+  // press below decides what the touch means, and this only watches it.
+  const heldIndex = useSharedValue(-1)
+  const heldX = useSharedValue(0)
+  const heldY = useSharedValue(0)
+  const held = useMemo<HeldTile>(
+    () => ({ index: heldIndex, x: heldX, y: heldY }),
+    [heldIndex, heldX, heldY]
+  )
+  const downId = useSharedValue(-1)
+  const downX = useSharedValue(0)
+  const downY = useSharedValue(0)
+  // Never active, so it takes the touch from no one: neither the press's
+  // responder nor the views under it.
+  const watching = useMemo(
+    () => ({
+      cancelsJSResponder: false,
+      cancelsTouchesInView: false,
+      onTouchesDown: (event: GestureTouchEvent) => {
+        'worklet'
+        const first = event.changedTouches[0]
+        if (event.numberOfTouches !== 1 || first == null) return
+        downId.value = first.id
+        downX.value = first.absoluteX
+        downY.value = first.absoluteY
+      },
+      onTouchesMove: (event: GestureTouchEvent) => {
+        'worklet'
+        if (heldIndex.value < 0) return
+        for (const one of event.allTouches) {
+          if (one.id !== downId.value) continue
+          heldX.value = one.absoluteX - downX.value
+          heldY.value = one.absoluteY - downY.value
+        }
+      }
+    }),
+    [downId, downX, downY, heldIndex, heldX, heldY]
+  )
+  const watcher = useManualGesture(watching)
 
   const [coalescing, setCoalescing] = useState(false)
   const [release] = useState(() => new GridRelease(setCoalescing))
@@ -361,6 +580,17 @@ function MultiCamGrid(
     [release]
   )
   const armed = mc.armedTile
+  // The tile picked up follows the finger from its next move; put down, its
+  // own settle (each tile's effect, which runs before this one) has already
+  // taken where it was drawn.
+  useLayoutEffect(() => {
+    scheduleOnUI((index: number) => {
+      'worklet'
+      heldIndex.value = index
+      heldX.value = 0
+      heldY.value = 0
+    }, armed ?? -1)
+  }, [armed, heldIndex, heldX, heldY])
 
   // The grid's own press does the rest — a tap's square, a scrub, a crawl,
   // a tile picked up — from the same points the browser hands it.
@@ -382,7 +612,8 @@ function MultiCamGrid(
       pageX,
       pageY,
       tile,
-      carried: false
+      carried: false,
+      target: null
     }
   }
 
@@ -394,7 +625,12 @@ function MultiCamGrid(
     if (beyondSlop(x, y)) release.finish()
     pressMove(held.id, held.x + x, held.y + y)
     if (held.tile == null || armed !== held.tile) return
+    // The tile is under the finger already (`heldX`); the grid hears only
+    // of the first move and of a change of the slot it would land in.
+    const { target } = dragSlots(mc.rects, columns, held.tile, { x, y })
+    if (held.carried && target === held.target) return
     held.carried = true
+    held.target = target
     moveTile(held.tile, x, y)
   }
 
@@ -430,10 +666,7 @@ function MultiCamGrid(
       : null
 
   return (
-    <Animated.View
-      style={[styles.screen, { transform: [{ translateY }] }]}
-      {...swipe.panHandlers}
-    >
+    <Reanimated.View style={[styles.screen, sheetStyle]} {...swipe.panHandlers}>
       {/* The sheet's own: it can be pulled down. In the top inset, above
           the pictures, and never one of the video controls. */}
       <View
@@ -449,162 +682,201 @@ function MultiCamGrid(
         ]}
         pointerEvents="none"
       />
-      <View style={[styles.box, { left: 0, top: 0, width, height }]}>
-        {mc.chosen.map((video, index) => (
-          <Tile
-            key={video.id}
-            videoId={video.id}
-            url={mc.urls[video.id] ?? null}
-            unavailable={mc.urls[video.id] === null}
-            onGiveUp={askAgain}
-            // Silent throughout a crawl, whichever angle is heard.
-            muted={
-              mc.slow !== 0 ||
-              video.id !== mc.heardId ||
-              mc.soundBlocked ||
-              mc.soundOff ||
-              mc.gameDucked
-            }
-            deferGridRelease={coalescing}
-            onAttaching={attaching}
-            onAttached={attached}
-            wantsToPlay={() => mc.intents.current.get(video.id) === true}
-            rect={mc.shownRects[index] ?? { x: 0, y: 0, w: 0, h: 0 }}
-            dragging={mc.drag?.index === index ? mc.drag : null}
-            armed={armed === index}
-            name={mc.names.get(video.id) ?? video.title}
-            parked={mc.tiles[video.id]?.parked ?? null}
-            waiting={tileWaiting(video.id)}
-            unplaceable={video.startAt == null}
-            takeRef={takeElement(video.id)}
-            onWallMapping={mc.takeMapping(video.id)}
-            heard={video.id === mc.heardId}
-            logo={
-              logoPlacement == null || sponsors?.logo == null
-                ? null
-                : { ...sponsors.logo, placement: logoPlacement }
+      <GestureDetector gesture={watcher}>
+        <View style={[styles.box, { left: 0, top: 0, width, height }]}>
+          {mc.chosen.map((video, index) => (
+            <Tile
+              key={video.id}
+              index={index}
+              videoId={video.id}
+              url={mc.urls[video.id] ?? null}
+              openAtSec={openingSec(video.id)}
+              unavailable={mc.urls[video.id] === null}
+              onGiveUp={askAgain}
+              // Silent throughout a crawl, whichever angle is heard.
+              muted={
+                mc.slow !== 0 ||
+                video.id !== mc.heardId ||
+                mc.soundBlocked ||
+                mc.soundOff ||
+                mc.gameDucked
+              }
+              deferGridRelease={coalescing}
+              onAttaching={attaching}
+              onAttached={attached}
+              wantsToPlay={() => mc.intents.current.get(video.id) === true}
+              rect={mc.shownRects[index] ?? NO_RECT}
+              dragged={mc.drag?.index === index}
+              standingAside={mc.drag != null && mc.drag.index !== index}
+              held={held}
+              reduced={reduced}
+              armed={armed === index}
+              name={mc.names.get(video.id) ?? video.title}
+              parked={mc.tiles[video.id]?.parked ?? null}
+              waiting={tileWaiting(video.id)}
+              unplaceable={video.startAt == null}
+              takeRef={takeElement(video.id)}
+              onWallMapping={mc.takeMapping(video.id)}
+              heard={video.id === mc.heardId}
+              logo={
+                logoPlacement == null || sponsors?.logo == null
+                  ? null
+                  : { ...sponsors.logo, placement: logoPlacement }
+              }
+            />
+          ))}
+
+          <SponsorReel
+            reels={reels ?? []}
+            wallNow={wallNow}
+            rect={layout.reel}
+            muted={mc.soundOff || mc.soundBlocked || mc.slow !== 0}
+            paused={!mc.playing}
+            game={
+              props.gameId == null
+                ? undefined
+                : {
+                    id: props.gameId,
+                    leagueId: sponsors?.leagueId ?? null,
+                    live: props.videos.some(video => video.status === 'live')
+                  }
             }
           />
-        ))}
 
-        <SponsorReel
-          reels={reels ?? []}
-          wallNow={wallNow}
-          rect={layout.reel}
-          muted={mc.soundOff || mc.soundBlocked || mc.slow !== 0}
-          paused={!mc.playing}
-          game={
-            props.gameId == null
-              ? undefined
-              : {
-                  id: props.gameId,
-                  leagueId: sponsors?.leagueId ?? null,
-                  live: props.videos.some(video => video.status === 'live')
-                }
-          }
-        />
+          <GridScoreboard board={board} layout={layoutFor} />
 
-        <GridScoreboard board={board} layout={layoutFor} />
-
-        {/* Every touch on the grid, over the tiles and under the bar. */}
-        <View
-          testID="grid-touches"
-          style={styles.touches}
-          onStartShouldSetResponder={() => true}
-          // A press still waiting to be something lets the sheet's swipe
-          // have the finger; a scrub, a crawl or a carried tile keeps it.
-          onResponderTerminationRequest={() =>
-            touch.current == null || pressYields(touch.current.id)
-          }
-          onResponderGrant={onGrant}
-          onResponderMove={onMove}
-          onResponderRelease={onRelease}
-          onResponderTerminate={onTerminate}
-        />
-
-        {/* The controls, over the touches, on the block of videos. */}
-        <View
-          style={[styles.controls, { left: 0, top: 0, width, height }]}
-          pointerEvents="box-none"
-        >
+          {/* Every touch on the grid, over the tiles and under the bar. */}
           <View
-            style={[
-              styles.flashBox,
-              { left: block.x, top: block.y, width: block.w, height: block.h }
-            ]}
-            pointerEvents="none"
-          >
-            <SeekFlashView flash={mc.flash} />
-          </View>
-          <ZoneIcons
-            icons={icons}
-            visible={mc.controlsShown}
-            playing={mc.playing}
-            soundOff={mc.soundOff}
-          />
-          {/* Top right of the block, clear of the finger holding the crawl
-              on the right, and stepped left of the way out while that
-              shows. */}
-          <SlowMoBadge
-            rate={mc.slow}
-            top={block.y + gap}
-            right={
-              blockRight + gap + (mc.controlsShown ? exitClearance(theme) : 0)
+            testID="grid-touches"
+            style={styles.touches}
+            onStartShouldSetResponder={() => true}
+            // A press still waiting to be something lets the sheet's swipe
+            // have the finger; a scrub, a crawl or a carried tile keeps it.
+            onResponderTerminationRequest={() =>
+              touch.current == null || pressYields(touch.current.id)
             }
-          />
-          <ExitButton
-            onPressStateChange={mc.handleControlsPressed}
-            visible={mc.controlsShown}
-            onPress={() => {
-              close()
-            }}
-            top={exitTop - gap}
-            right={blockRight}
+            onResponderGrant={onGrant}
+            onResponderMove={onMove}
+            onResponderRelease={onRelease}
+            onResponderTerminate={onTerminate}
           />
 
-          {/* On the pictures, below the board's band: over the band it would
-            hide the score. */}
-          {notice != null ? (
+          {/* The controls, over the touches, on the block of videos. */}
+          <View
+            style={[styles.controls, { left: 0, top: 0, width, height }]}
+            pointerEvents="box-none"
+          >
             <View
               style={[
-                styles.notice,
-                {
-                  // At the top of the highest angle, as the browser's grid puts
-                  // it, so it is never over the board.
-                  top: Math.max(safe.y, topOfAngles(layout)) + gap
-                }
+                styles.flashBox,
+                { left: block.x, top: block.y, width: block.w, height: block.h }
               ]}
               pointerEvents="none"
             >
-              <Text style={styles.noticeText}>{notice}</Text>
+              <SeekFlashView flash={mc.flash} />
             </View>
-          ) : null}
-
-          {mc.take != null && mc.atWallMs != null ? (
-            <MultiCamBar
-              onJumpToPresent={mc.anyLive ? mc.jumpToPresent : undefined}
-              onPressStateChange={mc.handleControlsPressed}
-              window={mc.take}
-              atMs={mc.atWallMs}
-              angles={mc.barAngles(mc.take)}
-              onTrackRect={setTrackRect}
-              visible={mc.scrubShown}
-              frame={{
-                left: block.x,
-                width: block.w,
-                bottom: height - (block.y + block.h)
-              }}
+            <ZoneIcons
+              icons={icons}
+              visible={mc.controlsShown}
+              playing={mc.playing}
+              soundOff={mc.soundOff}
             />
-          ) : null}
+            {/* Top right of the block, clear of the finger holding the crawl
+              on the right, and stepped left of the way out while that
+              shows. */}
+            <SlowMoBadge
+              rate={mc.slow}
+              top={block.y + gap}
+              right={
+                blockRight + gap + (mc.controlsShown ? exitClearance(theme) : 0)
+              }
+            />
+            <ExitButton
+              onPressStateChange={mc.handleControlsPressed}
+              visible={mc.controlsShown}
+              onPress={() => {
+                close()
+              }}
+              top={exitTop - gap}
+              right={blockRight}
+            />
+
+            {/* On the pictures, below the board's band: over the band it would
+            hide the score. Fades in and out, as the tiles' own notice does;
+            keyed by its words, so a change of them cross-fades. */}
+            {notice != null ? (
+              <Reanimated.View
+                key={notice}
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+                style={[
+                  styles.notice,
+                  {
+                    // At the top of the highest angle, as the browser's grid puts
+                    // it, so it is never over the board.
+                    top: Math.max(safe.y, topOfAngles(layout)) + gap
+                  }
+                ]}
+                pointerEvents="none"
+              >
+                <Text style={styles.noticeText}>{notice}</Text>
+              </Reanimated.View>
+            ) : null}
+
+            {mc.take != null && mc.atWallMs != null ? (
+              <MultiCamBar
+                onJumpToPresent={mc.anyLive ? mc.jumpToPresent : undefined}
+                onPressStateChange={mc.handleControlsPressed}
+                window={mc.take}
+                atMs={mc.atWallMs}
+                angles={mc.barAngles(mc.take)}
+                onTrackRect={setTrackRect}
+                visible={mc.scrubShown}
+                frame={{
+                  left: block.x,
+                  width: block.w,
+                  bottom: height - (block.y + block.h)
+                }}
+              />
+            ) : null}
+          </View>
         </View>
-      </View>
-    </Animated.View>
+      </GestureDetector>
+    </Reanimated.View>
   )
 }
 
+const NO_RECT: Rect = { x: 0, y: 0, w: 0, h: 0 }
+
+/**
+ * A pull let go short of closing, or taken away: the sheet eases back up to
+ * its place, never past it; with Reduce Motion on, it dips out and back in
+ * there.
+ */
+function settleSheet(
+  translateY: SharedValue<number>,
+  opacity: SharedValue<number>,
+  reduced: boolean
+): void {
+  if (reduced) {
+    opacity.value = withSequence(
+      ReduceMotion.Never,
+      withTiming(0, DIP),
+      withTiming(1, RISE)
+    )
+    translateY.value = atDip(0)
+    return
+  }
+  translateY.value = withTiming(0, SLIDE)
+}
+
 function Tile(props: {
+  /** Its place in the grid's order. */
+  index: number
   videoId: string
   url: string | null
+  /** Where its phone player opens a new source (`VideoViewProps.openAtSec`). */
+  openAtSec: number | null
   unavailable: boolean
   onGiveUp: (videoId: string) => void
   muted: boolean
@@ -612,8 +884,16 @@ function Tile(props: {
   onAttaching: (id: string) => number | null
   onAttached: (id: string, element: TileHandle, toSec: number | null) => void
   wantsToPlay: () => boolean
+  /** Its slot, or the one it stands aside to while another is carried. */
   rect: Rect
-  dragging: TileDrag | null
+  /** It is the tile carried. */
+  dragged: boolean
+  /** Another tile is carried. */
+  standingAside: boolean
+  /** The tile a held finger carries, which is drawn under it. */
+  held: HeldTile
+  /** Reduce Motion: it fades to a new slot rather than travelling. */
+  reduced: boolean
   /** Picked up, and waiting to be dropped. */
   armed: boolean
   name: string
@@ -628,10 +908,14 @@ function Tile(props: {
   logo?: (GameSponsorLogo & { placement: LogoPlacement }) | null
 }): React.ReactElement {
   const {
+    index,
     videoId,
     url,
     rect,
-    dragging,
+    dragged,
+    standingAside,
+    held,
+    reduced,
     armed,
     name,
     parked,
@@ -644,6 +928,7 @@ function Tile(props: {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const notice = tileNotice({ unavailable, unplaceable, parked, waiting })
   const [handle, setHandle] = useState<TileHandle | null>(null)
   useVideoAnalytics(handle, videoId, url, heard)
   const takeHandle = useCallback((next: VideoHandle | null): void => {
@@ -705,31 +990,72 @@ function Tile(props: {
     if (handle != null) handle.muted = muted
   }, [handle, muted])
 
+  // Where it is drawn, on the UI thread: its slot, the slide that eases it
+  // there, and the finger's travel while it is the tile held.
+  const left = useSharedValue(rect.x)
+  const top = useSharedValue(rect.y)
+  const width = useSharedValue(rect.w)
+  const height = useSharedValue(rect.h)
+  const slideX = useSharedValue(0)
+  const slideY = useSharedValue(0)
+  const raised = useSharedValue(1)
+  const opacity = useSharedValue(1)
+  const motion = useMemo<TileMotion>(
+    () => ({ left, top, width, height, slideX, slideY, raised, opacity }),
+    [left, top, width, height, slideX, slideY, raised, opacity]
+  )
+  const drawn = useAnimatedStyle(() => {
+    const holding = held.index.value === index
+    return {
+      left: left.value,
+      top: top.value,
+      width: width.value,
+      height: height.value,
+      opacity: opacity.value,
+      zIndex: holding ? 2 : raised.value,
+      transform: [
+        { translateX: slideX.value + (holding ? held.x.value : 0) },
+        { translateY: slideY.value + (holding ? held.y.value : 0) }
+      ]
+    }
+  })
+  // Each change of its slot, or of the drag, is one move on the UI thread.
+  const last = useRef({ rect, standingAside, dragged })
+  useLayoutEffect(() => {
+    const slot = { x: rect.x, y: rect.y, w: rect.w, h: rect.h }
+    const next = { rect: slot, standingAside, dragged }
+    const move = tileMove(last.current, next)
+    last.current = next
+    if (move === 'none') return
+    scheduleOnUI(() => {
+      'worklet'
+      moveTileTo(motion, held, move, slot, reduced)
+    })
+  }, [
+    rect.x,
+    rect.y,
+    rect.w,
+    rect.h,
+    standingAside,
+    dragged,
+    motion,
+    held,
+    reduced
+  ])
+
   return (
-    <View
+    <Reanimated.View
       // A picture, named for its angle, to assistive technology — and to the
       // end-to-end suite, which finds each tile's place on the glass by it.
       accessible
       accessibilityRole="image"
       accessibilityLabel={sprintf(lstrings.angles_tile_label, name)}
-      style={[
-        styles.tile,
-        {
-          left: rect.x,
-          top: rect.y,
-          width: rect.w,
-          height: rect.h,
-          transform: [
-            { translateX: dragging?.x ?? 0 },
-            { translateY: dragging?.y ?? 0 }
-          ],
-          zIndex: dragging != null ? 2 : 1
-        }
-      ]}
+      style={[styles.tile, drawn]}
       pointerEvents="none"
     >
       <VideoView
         source={url}
+        openAtSec={props.openAtSec}
         onHandle={takeHandle}
         resizeMode="contain"
         buffer={TILE_BUFFER}
@@ -746,19 +1072,33 @@ function Tile(props: {
           placement={props.logo.placement}
         />
       ) : null}
-      {armed ? <View style={styles.tileArmed} /> : null}
+      {armed ? (
+        // Fades in as the hold picks it up, and out as it is put down.
+        <Reanimated.View
+          testID="tile-armed"
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          style={styles.tileArmed}
+        />
+      ) : null}
       {parked != null ||
       unavailable ||
       unplaceable ||
       waiting ||
       !hasPicture ? (
-        <View style={styles.tileParked}>
-          <Text style={styles.tileParkedText}>
-            {tileNotice({ unavailable, unplaceable, parked, waiting })}
-          </Text>
-        </View>
+        // Fades in over a tile with no picture and out over its first one;
+        // keyed by its words, so a change of them while it stays up
+        // cross-fades.
+        <Reanimated.View
+          key={notice}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          style={styles.tileParked}
+        >
+          <Text style={styles.tileParkedText}>{notice}</Text>
+        </Reanimated.View>
       ) : null}
-    </View>
+    </Reanimated.View>
   )
 }
 

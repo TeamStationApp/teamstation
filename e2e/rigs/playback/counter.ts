@@ -283,6 +283,39 @@ export function stoppedAtEnd(
 }
 
 /**
+ * When a scrub that landed on the take's end itself first showed it: the
+ * first reading from `fromMs` within a second's frames of `lastFrame`, with
+ * every later readable reading there too, and the last reading read there.
+ * Such a landing has nothing left to play; the app shows the last frame and
+ * says every angle has ended (`isFinished`), so its pictures never move, and
+ * that is its start. A reading that could not be read between two at the end
+ * is a misread; unreadable readings to the last are a picture that went
+ * black, which is no landing. Null when no reading showed the end, one after
+ * it showed elsewhere, or the last could not be read.
+ */
+export function landedAtEnd(
+  readings: readonly CounterReading[],
+  fromMs: number,
+  lastFrame: number,
+  fps: number = PATTERN_FPS
+): number | null {
+  const from = readings.filter(reading => reading.atMs >= fromMs)
+  const atEnd = (frame: number | null): boolean =>
+    frame != null && Math.abs(frame - lastFrame) <= fps
+  const first = from.findIndex(reading => atEnd(reading.frame))
+  if (first < 0) return null
+  const later = from.slice(first + 1)
+  if (
+    later.length === 0 ||
+    !atEnd(later[later.length - 1].frame) ||
+    later.some(one => one.frame != null && !atEnd(one.frame))
+  ) {
+    return null
+  }
+  return from[first].atMs
+}
+
+/**
  * Where steady playback begins: the first reading from which the frame
  * number rises, at half real speed or better, at every one of the next `run`
  * readings. Before it, a picture that has just landed can still show the last

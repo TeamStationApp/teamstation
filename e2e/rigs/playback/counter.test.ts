@@ -8,6 +8,7 @@ import {
   endsWithinReadings,
   firstShowing,
   judgeCounter,
+  landedAtEnd,
   MAX_INTERVAL_RATIO,
   stoppedAtEnd,
   TAKE_END_SLACK_MS,
@@ -272,6 +273,48 @@ describe('playback probe: counter misreads', function () {
     )
     // Nothing read after the start: nothing to say.
     assert.equal(takeEndAt(readings, 13_000, last), null)
+  })
+
+  it('takes a scrub that lands on the take end itself as shown there, as an Android scrub to 100 % showed', function () {
+    // run-20261219-002447-75139, 10-1-scrub-3-to-100-: the scrub landed on
+    // 337817, the take's last frame, and the app said every angle had ended.
+    const readings = recorded([
+      [0, 5653],
+      [1675, 5653],
+      [2794, 337817],
+      [4027, 337817],
+      [5297, null],
+      [6547, 337817],
+      [7656, 337816]
+    ])
+    const last = 337817
+    assert.equal(landedAtEnd(readings, 0, last), 2794)
+    assert.equal(stoppedAtEnd(readings, 2794, last), null)
+    // A landing short of the end plays on: not a landing on the end.
+    const short = recorded([
+      [0, 5653],
+      [1277, 337517],
+      [2676, 337586]
+    ])
+    assert.equal(landedAtEnd(short, 0, last), null)
+    // Shown the end, then elsewhere (looped): not a landing on the end.
+    assert.equal(
+      landedAtEnd([...readings, { atMs: 9000, frame: 120 }], 0, last),
+      null
+    )
+    // Nothing read from the start on: nothing to say.
+    assert.equal(landedAtEnd(readings, 8000, last), null)
+    // One end frame, then black: no landing, whatever was shown once.
+    const black = recorded([
+      [0, 5653],
+      [2794, 337817],
+      [4027, null],
+      [5297, null],
+      [6547, null]
+    ])
+    assert.equal(landedAtEnd(black, 0, last), null)
+    // One end frame and nothing after it: nothing shows it stayed.
+    assert.equal(landedAtEnd(black.slice(0, 2), 0, last), null)
   })
 
   it('fails a crawl through most of the window whose steady run only finishes after it', function () {

@@ -4,9 +4,15 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
+import { masonCannot } from '../../../core/masonCannot'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { stillFrames, videoSeconds, videoSize } from '../../../core/video'
+import {
+  recordScreen,
+  stillFrames,
+  videoSeconds,
+  videoSize
+} from '../../../core/video'
 import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
 import {
   ChromePage,
@@ -19,6 +25,7 @@ import {
   endsWithinReadings,
   firstShowing,
   judgeCounter,
+  landedAtEnd,
   namesAngle,
   readCounter,
   readLabel,
@@ -142,6 +149,8 @@ const LIVE_SECONDS = 3600
 const CONTENT: Content = 'tp+'
 
 type Device = DeviceDriver & {
+  /** One unbroken held stroke through `points`, as Mason draws it. */
+  dragPath: (args: Record<string, unknown>) => Promise<unknown>
   startRecording: (options: { path: string }) => Promise<unknown>
   stopRecording: (options: { path: string }) => Promise<unknown>
   artifact: (file: string) => Promise<Uint8Array>
@@ -726,7 +735,22 @@ async function playbackReliability(
         // Where the counter says the play began, and pictures too alike for
         // the luma over which it moved on at real speed: no freeze there.
         motion = analyzeMotion(samples, releaseAtMs, rules, clean)
-        if (motion.startMs != null) {
+        // A scrub that landed on the take's end itself has nothing to play:
+        // the app shows the last frame and says every angle has ended. Its
+        // pictures never move; showing the end is its start, and it must
+        // stay there.
+        const endLanding =
+          motion.startMs == null && lastFrame != null
+            ? landedAtEnd(clean, releaseAtMs, lastFrame)
+            : null
+        if (endLanding != null && lastFrame != null) {
+          motion = { ...motion, startMs: endLanding - releaseAtMs }
+          takeEnds.push({
+            tile: region.tile,
+            problem: stoppedAtEnd(clean, endLanding, lastFrame),
+            atMs: endLanding
+          })
+        } else if (motion.startMs != null) {
           const from = releaseAtMs + motion.startMs
           // A landing that reaches the take's end before the step's last
           // picture plays to there and stops, as the app should
@@ -919,6 +943,37 @@ async function playbackReliability(
     const bottom = Math.max(...rects.map(rect => rect.y + rect.h))
     const y = top + ((row + 0.5) * (bottom - top)) / 4
     return `${Math.round(screenWidth / 2)},${Math.round(y)}`
+  }
+
+  /**
+   * A point of the press grid over the block of videos, 4 columns by 4 rows:
+   * `column` and `row` from 0, the point the square's middle.
+   */
+  const gridPoint = async (
+    column: number,
+    row: number
+  ): Promise<{ x: number; y: number }> => {
+    const rects = (await tileRegions()).map(region => region.rect)
+    const left = Math.min(...rects.map(rect => rect.x))
+    const right = Math.max(...rects.map(rect => rect.x + rect.w))
+    const top = Math.min(...rects.map(rect => rect.y))
+    const bottom = Math.max(...rects.map(rect => rect.y + rect.h))
+    return {
+      x: Math.round(left + ((column + 0.5) * (right - left)) / 4),
+      y: Math.round(top + ((row + 0.5) * (bottom - top)) / 4)
+    }
+  }
+
+  /** The press grid's row through a tile's middle, above the scrub row. */
+  const rowThrough = async (rect: Rect): Promise<number> => {
+    const rects = (await tileRegions()).map(region => region.rect)
+    const top = Math.min(...rects.map(one => one.y))
+    const bottom = Math.max(...rects.map(one => one.y + one.h))
+    const middle = rect.y + rect.h / 2
+    return Math.min(
+      2,
+      Math.max(0, Math.floor(((middle - top) / (bottom - top)) * 4))
+    )
   }
 
   /**
@@ -1408,31 +1463,104 @@ async function playbackReliability(
         )
         from = target
       }
+      // A filmed app run with angles to swap films a held drag, unjudged, as
+      // `grid-drag.mp4`: the first angle carried onto the second's slot and
+      // back, so the order ends as it began, then a short slow pull let go,
+      // which the sheet eases back from. Mason's refusal is noted, not failed.
+      if (sampling === 'recording' && !browserSurface && count >= 2) {
+        const refused: string[] = []
+        const unless = async (
+          what: string,
+          action: () => Promise<unknown>
+        ): Promise<void> => {
+          try {
+            await action()
+          } catch (error) {
+            if (!masonCannot(error, { commands: ['dragPath', 'swipe'] }))
+              throw error
+            refused.push(
+              `${what}: ${error instanceof Error ? error.message : String(error)}`
+            )
+          }
+        }
+        /** Holds the tile in slot `from` until it is picked up, carries it to slot `to`'s centre, and lets go. */
+        const carry = async (from: number, to: number): Promise<void> => {
+          const rects = (await tileRegions()).map(region => region.rect)
+          const start = await gridPoint(1, await rowThrough(rects[from]))
+          const end = rects[to]
+          // Called up last, right before the hold: a hold that only reveals
+          // them owns no action, and they hide again 2 s after the tap
+          // (`BAR_HIDE_MS`), which the tree reads above can outlast.
+          await callControls()
+          await unless(`carry ${from + 1} to ${to + 1}`, async () => {
+            await device.dragPath({
+              points: [
+                `${start.x},${start.y}`,
+                `${Math.round(end.x + end.w / 2)},${Math.round(end.y + end.h / 2)}`
+              ],
+              // Past `HOLD_MS` (500 ms), so the hold picks the tile up.
+              holdDuration: 900,
+              duration: 2400
+            })
+          })
+        }
+        await recordScreen(device, artifacts, 'grid-drag', async () => {
+          await carry(0, 1)
+          await pause(400)
+          await carry(1, 0)
+          await pause(400)
+          // Under a quarter of the screen and slow: the sheet stays up.
+          const from = await gridPoint(1, 1)
+          await unless('short pull', async () => {
+            await device.swipe({
+              start: `${from.x},${from.y}`,
+              end: `${from.x},${Math.round(from.y + screenHeight * 0.08)}`,
+              duration: 600
+            })
+          })
+          await pause(600)
+        })
+        if (refused.length > 0) {
+          writeFileSync(
+            join(artifacts, 'grid-drag-refused.txt'),
+            refused.join('\n') + '\n'
+          )
+        }
+      }
       // The ✕ shows with the controls, which can hide again before the
       // tree is read: tapped for again, then the sheet pulled down.
-      const closing = Date.now()
-      let close: Found | undefined
-      for (let taps = 0; ; taps++) {
-        const next = closeAttempt(
-          close,
-          taps,
-          Date.now() - closing,
-          !browserSurface
-        )
-        if (next.action === 'fail') throw new Error(next.reason)
-        if (next.action === 'close') {
-          await tapNode(next.node)
-          break
+      const closeGrid = async (): Promise<void> => {
+        const closing = Date.now()
+        let close: Found | undefined
+        for (let taps = 0; ; taps++) {
+          const next = closeAttempt(
+            close,
+            taps,
+            Date.now() - closing,
+            !browserSurface
+          )
+          if (next.action === 'fail') throw new Error(next.reason)
+          if (next.action === 'close') {
+            await tapNode(next.node)
+            break
+          }
+          if (next.action === 'drag') {
+            await device.swipe(next.swipe)
+            break
+          }
+          await callControls()
+          close = findExact(await tree(), 'Close')[0]
         }
-        if (next.action === 'drag') {
-          await device.swipe(next.swipe)
-          break
-        }
-        await callControls()
-        close = findExact(await tree(), 'Close')[0]
+        // Closed: the game page is back.
+        if (!browserSurface) await waitFor('Watch full screen')
       }
-      // Closed: the game page is back.
-      if (!browserSurface) await waitFor('Watch full screen')
+      // A filmed app run keeps the close, unjudged, as `grid-close.mp4`:
+      // the card's landing cover fading off the restored picture.
+      if (sampling === 'recording' && !browserSurface) {
+        await recordScreen(device, artifacts, 'grid-close', closeGrid)
+      } else {
+        await closeGrid()
+      }
     }
     // Every step of this scenario passed, or it fails with their reasons;
     // with no failure, a step the pictures could not see blocks it.

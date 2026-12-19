@@ -38,6 +38,8 @@
 - changed: The practice settings screen is titled Schedule Practices, and its switch reads Prefer same day each week.
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
+- changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
+- fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
 - changed: Test infrastructure: the phone playback tests judge the player's own picture (its frame counter, the angle name it shows and how it moves) and report a step whose start the screenshots could not see as not measured rather than as a pass or a fail

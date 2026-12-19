@@ -4026,3 +4026,106 @@ describe('a tile a hole away from the moment', function () {
     expect(acrossHole(video, 200, T0 + 200_000, 2)).equals(false)
   })
 })
+
+describe('useMultiCam opening a tile’s source at its moment (openingSec)', function () {
+  it('opens a recorded angle where its restore will put it, and marks nothing as restoring', async function () {
+    const { mc, tiles } = await grid()
+    // Two minutes into the take: A two minutes in, B (a minute later) one.
+    expect(mc().openingSec('A')).equals(120)
+    expect(mc().openingSec('B')).equals(60)
+    // Asked at every render, as the tiles ask it: no tile is held out of
+    // the clock as restoring, so the pause still stops where they stand.
+    for (let render = 0; render < 3; render++) {
+      mc().openingSec('A')
+      mc().openingSec('B')
+    }
+    tiles.A.currentTime = 120.8
+    tiles.B.currentTime = 60.8
+    await act(async () => {
+      mc().toggle()
+    })
+    expect(mc().atWallMs).closeTo(T0 + 120_800, 1e-3)
+  })
+
+  it('answers what attaching answers, and the attach that follows lands as without it', async function () {
+    const { mc } = await grid()
+    const fresh = new FakeTile()
+    let opening: number | null = null
+    let toSec: number | null = null
+    await act(async () => {
+      opening = mc().openingSec('B')
+      mc().takeElement('B')(fresh)
+      toSec = mc().attaching('B')
+      mc().attached('B', fresh, toSec)
+    })
+    expect(opening).equals(60)
+    expect(toSec).equals(60)
+    expect(fresh.currentTime).equals(60)
+  })
+
+  it('opens an angle outside the moment, or one that cannot be placed, as before', async function () {
+    // Thirty seconds in: B had not started.
+    const early = await grid({ atMs: T0 + 30_000 })
+    expect(early.mc().openingSec('A')).equals(30)
+    expect(early.mc().openingSec('B')).equals(null)
+    expect(early.mc().openingSec('nowhere')).equals(null)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    // Past A's end: its ten minutes ran out half a minute before, and B's,
+    // a minute later to start, still run.
+    const late = await grid({ atMs: T0 + 630_000 })
+    expect(late.mc().openingSec('A')).equals(null)
+    expect(late.mc().openingSec('B')).equals(570)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    const unplaced = await grid({
+      videos: [{ ...video('A', 0), startAt: null }, video('B', 60)]
+    })
+    expect(unplaced.mc().openingSec('A')).equals(null)
+    expect(unplaced.mc().openingSec('B')).equals(60)
+  })
+
+  it('opens an angle the moment is at the end of a second short of its end', async function () {
+    // Ten minutes in: A's ten minutes end there; B's, a minute later, run.
+    const { mc } = await grid({ atMs: T0 + 600_000 })
+    expect(mc().openingSec('A')).equals(599)
+    expect(mc().openingSec('B')).equals(540)
+    // The restore still puts it at the end itself.
+    expect(mc().attaching('A')).equals(600)
+  })
+
+  it('leaves a live angle to join at its live point, while its restore still sends it to the moment', async function () {
+    const { mc } = await grid({
+      videos: [video('A', 0), liveVideo('B', 60)]
+    })
+    expect(mc().openingSec('A')).equals(120)
+    expect(mc().openingSec('B')).equals(null)
+    // As on base: in range, so `attaching` sends it there and `attached`
+    // writes it.
+    const fresh = new FakeTile()
+    let toSec: number | null = null
+    await act(async () => {
+      mc().takeElement('B')(fresh)
+      toSec = mc().attaching('B')
+      mc().attached('B', fresh, toSec)
+    })
+    expect(toSec).equals(60)
+    expect(fresh.currentTime).equals(60)
+  })
+
+  it('opens as before with no moment to restore to', async function () {
+    // A live take opened with no moment named has none until its tiles say
+    // where they are.
+    const { mc } = await grid({
+      videos: [video('A', 0), liveVideo('B', 60)],
+      atMs: undefined
+    })
+    expect(mc().atWallMs).equals(null)
+    expect(mc().openingSec('A')).equals(null)
+    expect(mc().openingSec('B')).equals(null)
+  })
+})

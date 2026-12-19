@@ -4,6 +4,8 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
+import { drawnVideos } from '../../test/stubs/reactNativeVideo'
+import type { NativeVideoHandle } from './nativeVideoHandle'
 import { VideoView } from './VideoView.native'
 
 let root: Root | undefined
@@ -172,5 +174,71 @@ describe("the phone's picture and its volume (U27)", function () {
       handle!.volume = 0.2
     })
     expect((await handed({ onHandle })).volume).equals(0.2)
+  })
+})
+
+describe("the phone's picture opened at a moment", function () {
+  const V1 = 'https://media.example.test/v1/index.m3u8'
+  const V2 = 'https://media.example.test/v2/index.m3u8'
+  const V3 = 'https://media.example.test/v3/index.m3u8'
+
+  /** Renders on `os`, putting `Platform.OS` back after. */
+  async function on<T>(os: string, run: () => Promise<T>): Promise<T> {
+    const original = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    try {
+      Object.defineProperty(Platform, 'OS', { ...original, value: os })
+      return await run()
+    } finally {
+      Object.defineProperty(Platform, 'OS', original)
+    }
+  }
+
+  /** The source object the last drawn player was handed. */
+  function drawnSource(): Record<string, unknown> {
+    return drawnVideos.at(-1)!.props.source as Record<string, unknown>
+  }
+
+  it('on Android, opens each address at the moment it came with, kept for that address', async function () {
+    let handle: NativeVideoHandle | null = null
+    const onHandle = (given: unknown): void => {
+      handle = given as NativeVideoHandle | null
+    }
+    await on('android', async () => {
+      await show({ onHandle, source: V1, openAtSec: 30 })
+      const first = drawnSource()
+      expect(first.startPosition).equals(30_000)
+      expect(handle!.opening).equals(30)
+      expect(handle!.currentTime).equals(30)
+
+      // The caller clears its resume once restored: the same object, so
+      // ExoPlayer is not handed a new source.
+      await show({ onHandle, source: V1, openAtSec: undefined })
+      expect(drawnSource()).equals(first)
+      expect(drawnSource().startPosition).equals(30_000)
+      expect(handle!.opening).equals(30)
+
+      await show({ onHandle, source: V2, openAtSec: 45 })
+      expect(drawnSource().startPosition).equals(45_000)
+      expect(handle!.opening).equals(45)
+      expect(handle!.currentTime).equals(45)
+
+      await show({ onHandle, source: V3 })
+      expect(drawnSource()).not.have.property('startPosition')
+      expect(handle!.opening).equals(null)
+      expect(handle!.currentTime).equals(0)
+    })
+  })
+
+  it('on iOS, opens at the start and leaves the restore to seek', async function () {
+    let handle: NativeVideoHandle | null = null
+    const onHandle = (given: unknown): void => {
+      handle = given as NativeVideoHandle | null
+    }
+    await on('ios', async () => {
+      await show({ onHandle, source: V1, openAtSec: 30 })
+      expect(drawnSource()).not.have.property('startPosition')
+      expect(handle!.opening).equals(null)
+      expect(handle!.currentTime).equals(0)
+    })
   })
 })

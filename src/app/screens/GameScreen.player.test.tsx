@@ -18,7 +18,9 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
+import { sameMoment } from '../player/angleSwitch'
 import { HAVE_METADATA } from '../player/videoHandle'
+import { resumeSecondsAt } from '../player/wallClock'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -141,6 +143,10 @@ async function page(
   const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
+  cardOpens = []
+  const committed = (): void => {
+    cardOpens.push(cardOpenOf(host))
+  }
   let current = props
   const draw = async (): Promise<void> => {
     await act(async () => {
@@ -151,16 +157,18 @@ async function page(
               <PaneFrameProvider
                 frame={options.frame == null ? null : { ...options.frame }}
               >
-                <GameScreen
-                  signedIn
-                  client={client}
-                  gameId="g1"
-                  initialTab="watch"
-                  onAngles={next => {
-                    changes.push(next)
-                  }}
-                  {...current}
-                />
+                <React.Profiler id="page" onRender={committed}>
+                  <GameScreen
+                    signedIn
+                    client={client}
+                    gameId="g1"
+                    initialTab="watch"
+                    onAngles={next => {
+                      changes.push(next)
+                    }}
+                    {...current}
+                  />
+                </React.Profiler>
               </PaneFrameProvider>
             </SceneShownProvider>
           </GestureHandlerRootView>
@@ -179,6 +187,78 @@ async function page(
       await draw()
     }
   }
+}
+
+interface Fiber {
+  memoizedProps?: unknown
+  child?: Fiber | null
+  sibling?: Fiber | null
+  stateNode?: unknown
+}
+
+/** What GameScreen handed the card's `VideoView` in one commit. */
+interface CardOpen {
+  source: unknown
+  openAtSec: unknown
+}
+
+/** Each commit's card source and open moment, from the page's Profiler. */
+let cardOpens: CardOpen[] = []
+
+/**
+ * The `source` and `openAtSec` GameScreen hands the card's `VideoView` in
+ * the tree just committed under `host`: the first component handed an
+ * `openAtSec` (GameScreen always passes it, null included; the web grid's
+ * tiles do not). The web `VideoView` ignores it, so it is read from React's
+ * fibers, from the root's current tree. Both undefined with no card.
+ */
+function cardOpenOf(host: HTMLElement): CardOpen {
+  const key = Object.keys(host).find(name =>
+    name.startsWith('__reactContainer')
+  )
+  const container = (host as unknown as Record<string, Fiber | undefined>)[
+    key ?? ''
+  ]
+  const fiberRoot = container?.stateNode as { current?: Fiber } | undefined
+  const stack: Fiber[] = fiberRoot?.current == null ? [] : [fiberRoot.current]
+  while (stack.length > 0) {
+    const fiber = stack.pop()!
+    const props = fiber.memoizedProps
+    if (props != null && typeof props === 'object' && 'openAtSec' in props) {
+      const handed = props as { source?: unknown; openAtSec?: unknown }
+      return { source: handed.source, openAtSec: handed.openAtSec }
+    }
+    if (fiber.sibling != null) stack.push(fiber.sibling)
+    if (fiber.child != null) stack.push(fiber.child)
+  }
+  return { source: undefined, openAtSec: undefined }
+}
+
+/**
+ * The `openAtSec` the card's player was handed at the commit its source last
+ * became one whose address includes `address`: what a phone's player
+ * captures, once, for that source.
+ */
+function openedAt(address: string): unknown {
+  for (let index = cardOpens.length - 1; index >= 0; index--) {
+    const { source, openAtSec } = cardOpens[index]
+    if (
+      typeof source === 'string' &&
+      source.includes(address) &&
+      (index === 0 || cardOpens[index - 1].source !== source)
+    )
+      return openAtSec
+  }
+  throw new Error(`The card was never handed ${address}`)
+}
+
+/**
+ * Waits out the landing cover's `FADE_OUT` (120 ms), after which it has gone.
+ */
+async function fadedOut(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 150))
+  })
 }
 
 /** The videos page's own `<video>`, inside the app's root. */
@@ -715,6 +795,7 @@ describe("the videos page's picture and the full-screen player (U12)", function 
         seeking = false
         video.dispatchEvent(new window.Event(playing ? 'seeked' : 'timeupdate'))
       })
+      await fadedOut()
       expect(landing()).equals(null)
       expect(video.currentTime).closeTo(40, 0.001)
       expect(video.paused).equals(!playing)
@@ -785,6 +866,11 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     })
     // The address back once they close, for a fresh player to load.
     expect(video.getAttribute('data-has-source')).equals('true')
+    // Opened at the ✕'s moment, so a phone's first picture is that one.
+    expect(openedAt('/media/v1/')).closeTo(
+      resumeSecondsAt(videoOf('v1', START), Date.parse(START) + 40_000, NaN),
+      0.001
+    )
     const landing = (): Element | null =>
       document.querySelector('[data-testid="gameVideoLanding"]')
     expect(landing()).not.equals(null)
@@ -794,6 +880,44 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     await waitToLand()
     expect(video.currentTime).closeTo(40, 0.001)
     expect(played()).greaterThan(0)
+  })
+
+  it('in the app, opens the picture Back brings back where the grid was opened, and lands it at the grid’s moment', async function () {
+    asApp()
+    const view = await page([videoOf('v1', START)])
+    const video = inline()
+    drive(video, 30)
+    await act(async () => {
+      video.dispatchEvent(new window.Event('timeupdate'))
+    })
+    // The grid opens, and is at 55 s when Back takes it away.
+    await view.rerender({
+      angles: ['v1'],
+      audioId: 'v1',
+      from: { videoId: 'v1', sec: 55 }
+    })
+    expect(video.getAttribute('data-has-source')).equals('false')
+    const tile = [...document.querySelectorAll('video')].at(-1)!
+    drive(tile, 55)
+    Object.defineProperty(tile, 'paused', { configurable: true, value: false })
+    video.currentTime = 0
+    await view.rerender({
+      angles: undefined,
+      audioId: undefined,
+      from: undefined
+    })
+    expect(video.getAttribute('data-has-source')).equals('true')
+    // The resume the card held as its address came back is the one written
+    // as it stood down: it opens where the grid was opened, under the cover.
+    expect(openedAt('/media/v1/')).closeTo(30, 0.001)
+    const landing = (): Element | null =>
+      document.querySelector('[data-testid="gameVideoLanding"]')
+    expect(landing()).not.equals(null)
+    await act(async () => {
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await waitToLand()
+    expect(video.currentTime).closeTo(55, 0.001)
   })
 
   it('in the app, holds the page’s live pill still under the angles, and pulses it once they close (issue 317)', async function () {
@@ -1170,11 +1294,68 @@ describe('Videos tab autoplay', function () {
       expect(asks).equals(2)
       const video = inline()
       expect(video.src).includes('ask=2')
+      // No resume before it played: the new address opens as before.
+      expect(openedAt('ask=2')).equals(null)
       await act(async () => {
         ready = 4
         video.dispatchEvent(new window.Event('loadedmetadata'))
       })
       expect(video.currentTime, 'the link’s moment, not the start').equals(600)
+    } finally {
+      if (canPlay != null) Object.defineProperty(proto, 'canPlayType', canPlay)
+      else Reflect.deleteProperty(proto, 'canPlayType')
+    }
+  })
+
+  it('gives up on a recording after it played, and opens the new address where it had got to', async function () {
+    this.timeout(20000)
+    const canPlay = Object.getOwnPropertyDescriptor(proto, 'canPlayType')
+    Object.defineProperty(proto, 'canPlayType', {
+      configurable: true,
+      value: () => 'maybe'
+    })
+    try {
+      let asks = 0
+      await page(
+        [videoOf('v1', START)],
+        { autoPlay: false },
+        {
+          playback: async videoId => {
+            asks += 1
+            return {
+              ...playable(videoId),
+              url: `/media/${videoId}/master.m3u8?ask=${asks}`
+            }
+          }
+        }
+      )
+      const first = inline()
+      // It has played to 37.5 s.
+      await act(async () => {
+        first.currentTime = 37.5
+        first.dispatchEvent(new window.Event('timeupdate'))
+      })
+      Object.defineProperty(first, 'error', {
+        configurable: true,
+        get: () => ({ code: 2 })
+      })
+      for (const waitMs of [1100, 2100, 4100, 0]) {
+        await act(async () => {
+          first.dispatchEvent(new window.Event('error'))
+          await new Promise(resolve => setTimeout(resolve, waitMs))
+        })
+      }
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      expect(asks).equals(2)
+      const video = inline()
+      expect(video.src).includes('ask=2')
+      expect(openedAt('ask=2')).equals(37.5)
+      await act(async () => {
+        video.dispatchEvent(new window.Event('loadedmetadata'))
+      })
+      expect(video.currentTime).equals(37.5)
     } finally {
       if (canPlay != null) Object.defineProperty(proto, 'canPlayType', canPlay)
       else Reflect.deleteProperty(proto, 'canPlayType')
@@ -1296,6 +1477,8 @@ describe('Videos tab autoplay', function () {
     video.pause()
     await select('Box score')
     await select('Videos')
+    // The card's new player opens at the saved second, and lands there.
+    expect(openedAt('/media/v1/')).equals(44)
     expect(inline().currentTime).equals(44)
     expect(inline().paused).equals(false)
   })
@@ -1546,6 +1729,26 @@ describe('another angle, at the same moment (U23)', function () {
     await waitToLand()
     expect(video.currentTime).closeTo(300, 0.001)
     expect(played()).equals(0)
+  })
+
+  it('opens the new angle at the unrounded moment it switches at, and lands there', async function () {
+    // v2 began 12.25 s after v1: the same moment is 12.25 s earlier in it.
+    const v1 = videoOf('v1', START)
+    const v2 = videoOf('v2', new Date(Date.parse(START) + 12_250).toISOString())
+    await page([v1, v2])
+    const video = inline()
+    drive(video, 100.3)
+    video.play = async () => undefined
+    await pick(1)
+    const moment = sameMoment(v1, v2, 100.3)
+    expect(moment).closeTo(88.05, 1e-9)
+    expect(openedAt('/media/v2/')).closeTo(moment, 1e-9)
+    drive(video, 0)
+    await act(async () => {
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await waitToLand()
+    expect(video.currentTime).closeTo(moment, 0.001)
   })
 
   it('copies the position, kept inside, to or from a recording with no start', async function () {

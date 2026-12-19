@@ -16,6 +16,7 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   asGameDetail,
@@ -71,6 +72,7 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
@@ -92,6 +94,7 @@ import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
 import { MultiCamView } from '../player/MultiCamView'
+import { cardOpenSec } from '../player/openAt'
 import { playableHere } from '../player/playable'
 import { playbackOutcome, startFetchLog } from '../player/playbackFetchLog'
 import { markSeek, playbackOf } from '../player/playbackSession'
@@ -867,6 +870,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         sec?: number
         /** the wall time to put it at, from the full-screen player. */
         wallMs?: number
+        /**
+         * Where a phone's player opens the new source (`cardOpenSec`): an
+         * angle switch's moment, unrounded, so the restore's seek to it is
+         * answered where the player already stands.
+         */
+        openSec?: number
         playing: boolean
       }
     | undefined
@@ -1927,8 +1936,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         : switchTarget(current, fromMapping, player.currentTime)
     setResumeAt(
       wallMs == null
-        ? { videoId: next.id, sec, playing: !player.paused }
-        : { videoId: next.id, wallMs, playing: !player.paused }
+        ? { videoId: next.id, sec, openSec: sec, playing: !player.paused }
+        : { videoId: next.id, wallMs, openSec: sec, playing: !player.paused }
     )
     setVideo(next)
     // The address names the angle, so it has to follow the angle. Without
@@ -2635,6 +2644,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 controls={false}
                 muted={!cardSound}
                 live={freshStatus === 'live'}
+                // A phone opens the new address at the moment it is going
+                // to, not at the recording's first frame. Read with the
+                // game's own status, as `live` is.
+                openAtSec={cardOpenSec(
+                  resumeAt,
+                  video == null
+                    ? undefined
+                    : { ...video, status: freshStatus ?? video.status }
+                )}
               />
               {debug ? (
                 <SinglePlayerReadout element={playerNode} state={debugState} />
@@ -2644,8 +2662,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                   the frame it had before, or the recording's first, is not
                   that moment — and a sheet pulled down shows this card. */}
               {backFromGrid || showAngles ? (
-                <View
+                // Fades in as the grid's sheet slides up over the card, and
+                // off the restored picture once it lands.
+                <Animated.View
                   testID="gameVideoLanding"
+                  entering={FADE_IN}
+                  exiting={FADE_OUT}
                   style={styles.landing}
                   pointerEvents="none"
                 />
