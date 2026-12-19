@@ -54,6 +54,11 @@ import {
   toPixels
 } from '../../../rigs/playback/device'
 import {
+  barEdgeNote,
+  type LandingEvidence,
+  liveLanding
+} from '../../../rigs/playback/landing'
+import {
   CALL_WITHIN_MS,
   endCameras,
   liveBeforeStart,
@@ -635,8 +640,15 @@ async function playbackReliability(
       }>
     >,
     action: () => Promise<void>,
-    /** For a scrub: where on the bar's clock it should land, in seconds. */
-    landing?: { wantSec: number; toleranceSec: number },
+    /**
+     * For a scrub: where on the bar's clock it should land, in seconds, and
+     * how close; or, for a live take on a browser, where along the track it
+     * was let go, so the bar's total is read from the readout's live edge at
+     * the release (`liveLanding`).
+     */
+    landing?:
+      | { wantSec: number; toleranceSec: number }
+      | { live: { fraction: number; trackWidthPt: number } },
     /** The action is a touch, whose lifting the page will report. */
     expectsPointer = true,
     /**
@@ -998,6 +1010,25 @@ async function playbackReliability(
         : counted.length > 0
           ? counted.sort((a, b) => a - b)[Math.floor(counted.length / 2)]
           : null
+    // A live take on a browser: the bar's total at the release, read from
+    // the readout's live edge, and the tolerance the live bar can resolve.
+    let judged: { wantSec: number; toleranceSec: number } | undefined
+    let onBar: LandingEvidence | undefined
+    let unread: string | undefined
+    if (landing != null && 'live' in landing) {
+      const resolved = liveLanding({
+        ...landing.live,
+        snapshots,
+        releaseAtMs,
+        heldUntilMs,
+        playingByMs
+      })
+      if ('reason' in resolved) unread = resolved.reason
+      else {
+        judged = resolved
+        onBar = { ...resolved, gotSec }
+      }
+    } else judged = landing
     // The play window, ended at the first take's end where a scrub landed
     // near it.
     const windowed = snapshots.filter(
@@ -1028,12 +1059,31 @@ async function playbackReliability(
       // landed: the counter is not read from a filmed step. Not judged, and
       // said so, rather than failed.
       landing:
-        landing == null || (filming && gotSec == null)
+        judged == null || (filming && gotSec == null)
           ? undefined
-          : { ...landing, gotSec },
+          : {
+              wantSec: judged.wantSec,
+              toleranceSec: judged.toleranceSec,
+              gotSec
+            },
       ...(filmSpreadMs == null ? {} : { filmSpreadMs })
     })
     if (filmNote != null) verdict.notes.push(filmNote)
+    if (unread != null) {
+      // Never the old tolerance in its place: the step fails, saying why.
+      verdict.reasons.push(unread)
+      verdict.pass = false
+    }
+    if (onBar != null) {
+      const { terms } = onBar
+      verdict.notes.push(
+        `landing: want ${onBar.wantSec.toFixed(1)} s within ${onBar.toleranceSec.toFixed(1)} s (track ${terms.trackSec.toFixed(2)} + edge ${terms.edgeSec.toFixed(2)} + read ${terms.readSec.toFixed(2)} s; edge read ${(onBar.edgeAgeMs / 1000).toFixed(1)} s from the release)`
+      )
+    } else if (landing != null && live && source === 'none') {
+      verdict.notes.push(
+        'landing judged loosely: the app has no readout to read the live bar from'
+      )
+    }
     if (landing != null && filming && gotSec == null) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
@@ -1049,6 +1099,7 @@ async function playbackReliability(
       evidence: {
         tiles,
         readout: snapshots,
+        ...(onBar == null ? {} : { landing: onBar }),
         rounds,
         shots: shots.length,
         videos: !verdict.pass && page != null ? await page.videos() : undefined,
@@ -1585,6 +1636,9 @@ async function playbackReliability(
         // has been sending.
         const sendingFor = (totalReadAt - setup.sendingSince) / 1000
         const wrong = ownTake(total, sendingFor)
+        // The readout's snapshots of the step watched just before.
+        const before = steps.at(-1)?.evidence as { readout?: Readout[] } | null
+        const watchedBefore = before?.readout ?? []
         // Read before the step is built, and never thrown: the step is
         // always pushed, and the wrong-take reason is what the row throws.
         const cameras =
@@ -1603,7 +1657,19 @@ async function playbackReliability(
           startMs: null,
           reasons: wrong == null ? [] : [wrong],
           notes: [
-            `total ${total.toFixed(1)} s from ${read.from}; this run's first camera has sent for ${sendingFor.toFixed(1)} s`
+            `total ${total.toFixed(1)} s from ${read.from}; this run's first camera has sent for ${sendingFor.toFixed(1)} s`,
+            // A browser's readout has the live edge: the bar's total is
+            // checked against it, from the step watched just before.
+            ...(browserSurface
+              ? [
+                  barEdgeNote({
+                    totalSec: total,
+                    from: read.from,
+                    totalReadAt,
+                    snapshots: watchedBefore
+                  })
+                ]
+              : [])
           ],
           ...(cameras === undefined ? {} : { evidence: { cameras } })
         })
@@ -1628,10 +1694,15 @@ async function playbackReliability(
               })
             )
           },
-          {
-            wantSec: target * totalNow(),
-            toleranceSec: Math.max(60, totalNow() * 0.02)
-          },
+          // A browser reads the live bar's total from its readout at the
+          // drag. The app has no readout: its live total is modelled from
+          // the one read above, at max(60 s, 2 %), and noted as loose.
+          live && browserSurface
+            ? { live: { fraction: target, trackWidthPt: track.w } }
+            : {
+                wantSec: target * totalNow(),
+                toleranceSec: Math.max(60, totalNow() * 0.02)
+              },
           true,
           // A recorded take ends; a live one runs on.
           live ? undefined : LAST_FRAME
