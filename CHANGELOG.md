@@ -1,5 +1,9 @@
 # teamstation
 
+## 1.6.2 (2026-12-18)
+
+- added: A node administrator can set the host RTMP stream URLs name (`live.ingestHost` in `PUT /node/settings`), so encoders publish straight to the server while the API runs behind a load balancer; every worker uses a change within 30 seconds, with no restart, and with no host set stream URLs name the deployment's own host as before
+
 ## 1.6.1 (2026-12-17)
 
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
