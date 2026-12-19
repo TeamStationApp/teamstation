@@ -43,6 +43,15 @@ export const OWN_TAKE_AHEAD_SEC = 10
 export const NONE_LIVE_WITHIN_MS = 30_000
 /** How often they ask while waiting. */
 export const NONE_LIVE_EVERY_MS = 1000
+/**
+ * The most one teardown or sweep call (a camera's /end, the sweep's first
+ * reads) may take: a stack that takes the request and never answers holds
+ * the run this long, not the network's own minutes.
+ */
+export const CALL_WITHIN_MS = 10_000
+
+/** An abort signal that fires after `ms`, injectable for the unit tests. */
+export type Timeout = (ms: number) => AbortSignal
 
 function described(value: unknown): string {
   // `undefined` and a function stringify to nothing.
@@ -52,6 +61,42 @@ function described(value: unknown): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** What `withinTime` rejects with once its bound has passed. */
+export class NoAnswer extends Error {}
+
+/**
+ * `call`, given a signal that aborts after `ms`, raced against it: a call
+ * that never answers (or a step of it that cannot take the signal, such as
+ * a sign-in) rejects with `NoAnswer`, naming the bound, instead of waiting
+ * on the network. A call that fails because the signal aborted does too.
+ */
+export async function withinTime<T>(
+  ms: number,
+  call: (signal: AbortSignal) => Promise<T>,
+  timeout: Timeout = ms => AbortSignal.timeout(ms)
+): Promise<T> {
+  const signal = timeout(Math.max(1, ms))
+  const noAnswer = (): NoAnswer =>
+    new NoAnswer(`no answer within ${(Math.max(1, ms) / 1000).toFixed(1)} s`)
+  let cut: () => void = () => {}
+  const bound = new Promise<never>((_resolve, reject) => {
+    cut = () => {
+      reject(noAnswer())
+    }
+  })
+  // Never an unhandled rejection where the call settled first.
+  bound.catch(() => {})
+  if (signal.aborted) cut()
+  else signal.addEventListener('abort', cut, { once: true })
+  try {
+    return await Promise.race([call(signal), bound])
+  } catch (error) {
+    throw signal.aborted && !(error instanceof NoAnswer) ? noAnswer() : error
+  } finally {
+    signal.removeEventListener('abort', cut)
+  }
 }
 
 /**
@@ -87,18 +132,25 @@ export function openCameras(list: unknown): OpenCamera[] {
 
 /**
  * Ends every camera in `ids` with `end` (which answers the HTTP status),
- * going on past one that fails. `ended` counts those that answered 200;
- * `problems` has one line for each that did not.
+ * each call bounded by `withinMs` (`withinTime`), going on past one that
+ * fails. `ended` counts those that answered 200; `problems` has one line
+ * for each that did not.
  */
 export async function endCameras(
   ids: readonly string[],
-  end: (id: string) => Promise<number>
+  end: (id: string, signal: AbortSignal) => Promise<number>,
+  options: { withinMs?: number; timeout?: Timeout } = {}
 ): Promise<{ ended: number; problems: string[] }> {
+  const { withinMs = CALL_WITHIN_MS, timeout } = options
   let ended = 0
   const problems: string[] = []
   for (const id of ids) {
     try {
-      const status = await end(id)
+      const status = await withinTime(
+        withinMs,
+        async signal => await end(id, signal),
+        timeout
+      )
       if (status === 200) ended++
       else problems.push(`camera ${id}: answered ${status}`)
     } catch (error) {
@@ -138,11 +190,15 @@ export function stillLive(
 /**
  * Asks `read` every `everyMs` until `stillLive` is empty: `[]` then, else
  * the last read's lines once `withinMs` has passed, each prefixed
- * `still live after <s> s:`. A read that throws is not clear, and its error
- * is the line.
+ * `still live after <s> s:` with the time actually waited. Each read gets
+ * only the time left (`withinTime`), so a stack that never answers ends the
+ * wait with the bound; after the first, no read is begun with less than
+ * `everyMs` left. A read that throws is not clear, and its error is the
+ * line; a read the bound cut keeps an earlier read's lines where there are
+ * some, since it says nothing of the server.
  */
 export async function waitNoneLive(
-  read: () => Promise<{ cameras: unknown; live: unknown }>,
+  read: (signal: AbortSignal) => Promise<{ cameras: unknown; live: unknown }>,
   ids: readonly string[],
   gameId: string,
   options: {
@@ -150,6 +206,7 @@ export async function waitNoneLive(
     everyMs?: number
     now?: () => number
     sleep?: (ms: number) => Promise<void>
+    timeout?: Timeout
   } = {}
 ): Promise<string[]> {
   const {
@@ -158,21 +215,30 @@ export async function waitNoneLive(
     now = Date.now,
     sleep = async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))
-    }
+    },
+    timeout
   } = options
   const began = now()
-  for (;;) {
-    let lines: string[]
+  let lines: string[] = []
+  const waited = (): string[] => {
+    const prefix = `still live after ${Math.round((now() - began) / 1000)} s:`
+    return lines.map(line => `${prefix} ${line}`)
+  }
+  for (let reads = 0; ; reads++) {
+    const left = withinMs - (now() - began)
+    if (reads > 0 && left < everyMs) return waited()
     try {
-      lines = stillLive(await read(), ids, gameId)
+      const state = await withinTime(left, read, timeout)
+      lines = stillLive(state, ids, gameId)
     } catch (error) {
-      lines = [`read failed: ${messageOf(error)}`]
+      // A read the bound cut used up the time left, and says nothing of
+      // the server: an earlier read's lines stand where there are some.
+      const cut = error instanceof NoAnswer
+      if (!cut || lines.length === 0)
+        lines = [`read failed: ${messageOf(error)}`]
+      if (cut) return waited()
     }
     if (lines.length === 0) return []
-    if (now() - began >= withinMs) {
-      const prefix = `still live after ${Math.round(withinMs / 1000)} s:`
-      return lines.map(line => `${prefix} ${line}`)
-    }
     await sleep(everyMs)
   }
 }

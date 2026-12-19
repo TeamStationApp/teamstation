@@ -54,12 +54,15 @@ import {
   toPixels
 } from '../../../rigs/playback/device'
 import {
+  CALL_WITHIN_MS,
   endCameras,
   liveBeforeStart,
   type MadeCamera,
+  NoAnswer,
   openCameras,
   ownTake,
-  waitNoneLive
+  waitNoneLive,
+  withinTime
 } from '../../../rigs/playback/liveIsolation'
 import {
   analyzeMotion,
@@ -234,6 +237,22 @@ async function naming<T>(step: string, action: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * `call` bounded by `CALL_WITHIN_MS` (`withinTime`); a call cut by the
+ * bound throws naming `step`.
+ */
+async function bounded<T>(
+  step: string,
+  call: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  try {
+    return await withinTime(CALL_WITHIN_MS, call)
+  } catch (error) {
+    if (error instanceof NoAnswer) throw new Error(`${step}: ${error.message}`)
+    throw error
+  }
+}
+
+/**
  * A live row's cameras, filled in as they are made, so the scenario's
  * `finally` ends every one made before a throw: the scorer's token, each
  * camera once the server answered 201, each broadcast once it started, and
@@ -246,17 +265,42 @@ interface LiveSetup {
   sendingSince: number
 }
 
-/** `GET /games/:id/live-streams` and `GET /live`, as one read for `waitNoneLive`. */
+/**
+ * `GET /games/:id/live-streams` and `GET /live`, as one read for
+ * `waitNoneLive`, both cut by `signal`.
+ */
 async function liveState(
   ctx: HarnessContext,
   world: FixtureManifest,
   token: string,
-  viewer: { token: string }
+  viewer: { token: string },
+  signal: AbortSignal
 ): Promise<{ cameras: unknown; live: unknown }> {
   return {
-    cameras: await liveCameras(ctx, world, token),
-    live: await liveList(ctx, world, viewer)
+    cameras: await liveCameras(ctx, world, token, signal),
+    live: await liveList(ctx, world, viewer, signal)
   }
+}
+
+/** A camera's /end, cut by `signal`: `endCameras` bounds each one. */
+async function endCamera(
+  api: string,
+  token: string,
+  gameId: string,
+  id: string,
+  signal: AbortSignal
+): Promise<number> {
+  return await naming(
+    `ending camera ${id} at ${api}`,
+    async () =>
+      await endLiveStream(
+        api,
+        token,
+        gameId,
+        { streamId: id },
+        async (url, init) => await fetch(url, { ...init, signal })
+      )
+  )
 }
 
 /**
@@ -284,20 +328,21 @@ async function liveAngles(
   )
   const token = setup.token
   // Before anything sends: whatever is already open on the live game ends.
-  const already = openCameras(await liveCameras(ctx, world, token)).map(
-    camera => camera.id
-  )
+  // Every call here is bounded, so a stack that never answers fails the row
+  // in seconds rather than holding the phone for the network's minutes.
+  const already = openCameras(
+    await bounded(
+      `listing the live game's cameras at ${api}`,
+      async signal => await liveCameras(ctx, world, token, signal)
+    )
+  ).map(camera => camera.id)
   if (already.length > 0) {
     const swept = await endCameras(
       already,
-      async id =>
-        await naming(
-          `ending camera ${id} at ${api}`,
-          async () => await endLiveStream(api, token, gameId, { streamId: id })
-        )
+      async (id, signal) => await endCamera(api, token, gameId, id, signal)
     )
     const left = await waitNoneLive(
-      async () => await liveState(ctx, world, token, viewer),
+      async signal => await liveState(ctx, world, token, viewer, signal),
       already,
       gameId
     )
@@ -308,7 +353,13 @@ async function liveAngles(
       )
     }
   }
-  const before = liveBeforeStart(await liveList(ctx, world, viewer), gameId)
+  const before = liveBeforeStart(
+    await bounded(
+      `listing what is live at ${api}`,
+      async signal => await liveList(ctx, world, viewer, signal)
+    ),
+    gameId
+  )
   if (before != null) throw new Error(before)
   for (const label of ANGLES.slice(0, count)) {
     const made = await naming(
@@ -371,15 +422,10 @@ async function endLiveSetup(
   const gameId = world.ids.liveGame
   const ended = await endCameras(
     ids,
-    async id =>
-      await naming(
-        `ending camera ${id} at ${api}`,
-        async () =>
-          await endLiveStream(api, setup.token, gameId, { streamId: id })
-      )
+    async (id, signal) => await endCamera(api, setup.token, gameId, id, signal)
   )
   const left = await waitNoneLive(
-    async () => await liveState(ctx, world, setup.token, viewer),
+    async signal => await liveState(ctx, world, setup.token, viewer, signal),
     ids,
     gameId
   )
@@ -389,11 +435,12 @@ async function endLiveSetup(
   }
 }
 
-/** The live game's cameras, as the scorer is shown them. */
+/** The live game's cameras, as the scorer is shown them; cut by `signal`. */
 async function liveCameras(
   ctx: HarnessContext,
   world: FixtureManifest,
-  token: string
+  token: string,
+  signal?: AbortSignal
 ): Promise<unknown> {
   const api = stackApi(ctx)
   const listed = await naming(
@@ -401,7 +448,7 @@ async function liveCameras(
     async () =>
       await fetch(
         `${api}/games/${encodeURIComponent(world.ids.liveGame)}/live-streams`,
-        { headers: { authorization: `Bearer ${token}` } }
+        { headers: { authorization: `Bearer ${token}` }, signal }
       )
   )
   return listed.ok

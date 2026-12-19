@@ -5,11 +5,28 @@ import { describe, it } from 'mocha'
 import {
   endCameras,
   liveBeforeStart,
+  NoAnswer,
   openCameras,
   ownTake,
   stillLive,
-  waitNoneLive
+  type Timeout,
+  waitNoneLive,
+  withinTime
 } from './liveIsolation'
+
+/** A call that never answers, though it is given a signal. */
+const never = async <T>(): Promise<T> =>
+  await new Promise<T>(() => {
+    // Never settles.
+  })
+
+/** A timeout that fires at once, recording each bound it was given. */
+function firesAtOnce(bounds: number[]): Timeout {
+  return ms => {
+    bounds.push(ms)
+    return AbortSignal.abort()
+  }
+}
 
 const camera = (
   id: string,
@@ -114,6 +131,26 @@ describe('playback probe: live isolation', function () {
       })
     })
 
+    it('bounds each call, names the one that never answered, and goes on', async function () {
+      const bounds: number[] = []
+      const timeout: Timeout = ms => {
+        bounds.push(ms)
+        return bounds.length === 1
+          ? AbortSignal.abort()
+          : AbortSignal.timeout(60_000)
+      }
+      const result = await endCameras(
+        ['a', 'b'],
+        async id => (id === 'a' ? await never<number>() : 200),
+        { withinMs: 10_000, timeout }
+      )
+      assert.deepEqual(bounds, [10_000, 10_000])
+      assert.deepEqual(result, {
+        ended: 1,
+        problems: ['camera a: no answer within 10.0 s']
+      })
+    })
+
     it('makes no call for no cameras', async function () {
       let calls = 0
       assert.deepEqual(
@@ -170,11 +207,13 @@ describe('playback probe: live isolation', function () {
   })
 
   describe('waitNoneLive', function () {
-    const clock = (): {
+    interface Clock {
       now: () => number
       sleep: (ms: number) => Promise<void>
       slept: number[]
-    } => {
+      advance: (ms: number) => void
+    }
+    const clock = (): Clock => {
       let at = 0
       const slept: number[] = []
       return {
@@ -183,9 +222,29 @@ describe('playback probe: live isolation', function () {
           slept.push(ms)
           at += ms
         },
-        slept
+        slept,
+        advance: ms => {
+          at += ms
+        }
       }
     }
+    /**
+     * Records each bound given; from the `from`th on (counted from 0), the
+     * fake clock moves on by the bound and then the signal fires, as a
+     * read that never answers is cut. Earlier bounds never fire in a test.
+     */
+    const cutsAfter =
+      (c: Clock, bounds: number[], from = 0): Timeout =>
+      ms => {
+        bounds.push(ms)
+        if (bounds.length <= from) return AbortSignal.timeout(3_600_000)
+        const controller = new AbortController()
+        setTimeout(() => {
+          c.advance(ms)
+          controller.abort()
+        }, 0)
+        return controller.signal
+      }
     const clear = { cameras: list([]), live: [] }
     const open = { cameras: list([camera('a', 'idle')]), live: [] }
 
@@ -243,6 +302,36 @@ describe('playback probe: live isolation', function () {
       assert.deepEqual(c.slept, [500, 500, 500, 500])
     })
 
+    it('gives each read only the time left, and stops at the bound when a read never answers', async function () {
+      const c = clock()
+      const bounds: number[] = []
+      const result = await waitNoneLive(
+        async () => await never(),
+        ['a'],
+        'g1',
+        { ...c, timeout: cutsAfter(c, bounds) }
+      )
+      assert.deepEqual(bounds, [30_000])
+      assert.deepEqual(result, [
+        'still live after 30 s: read failed: no answer within 30.0 s'
+      ])
+    })
+
+    it('reports the time actually waited, keeping the lines a cut read did not replace', async function () {
+      const c = clock()
+      const bounds: number[] = []
+      let reads = 0
+      const result = await waitNoneLive(
+        async () => (++reads === 1 ? open : await never()),
+        ['a'],
+        'g1',
+        { ...c, withinMs: 5000, timeout: cutsAfter(c, bounds, 1) }
+      )
+      // The first read answers at once; the second gets the 4 s left.
+      assert.deepEqual(bounds, [5000, 4000])
+      assert.deepEqual(result, ['still live after 5 s: camera a (L-a, idle)'])
+    })
+
     it('waits with real timers by default', async function () {
       let reads = 0
       const result = await waitNoneLive(
@@ -253,6 +342,46 @@ describe('playback probe: live isolation', function () {
       )
       assert.deepEqual(result, [])
       assert.equal(reads, 2)
+    })
+  })
+
+  describe('withinTime', function () {
+    it('answers what the call answers in time', async function () {
+      assert.equal(await withinTime(1000, async () => 7), 7)
+    })
+
+    it('rejects with NoAnswer, naming the bound, when the call never answers', async function () {
+      const bounds: number[] = []
+      await assert.rejects(
+        withinTime(2500, async () => await never(), firesAtOnce(bounds)),
+        (error: unknown) =>
+          error instanceof NoAnswer &&
+          error.message === 'no answer within 2.5 s'
+      )
+      assert.deepEqual(bounds, [2500])
+    })
+
+    it('turns a call cut by its signal into NoAnswer', async function () {
+      await assert.rejects(
+        withinTime(
+          1000,
+          async signal => {
+            signal.throwIfAborted()
+            return 1
+          },
+          () => AbortSignal.abort()
+        ),
+        NoAnswer
+      )
+    })
+
+    it('passes on a failure of the call itself', async function () {
+      await assert.rejects(
+        withinTime(1000, async () => {
+          throw new Error('fetch failed')
+        }),
+        /^Error: fetch failed$/
+      )
     })
   })
 
