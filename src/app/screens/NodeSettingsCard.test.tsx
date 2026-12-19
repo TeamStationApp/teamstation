@@ -140,6 +140,8 @@ describe('NodeSettingsCard', function () {
         const sent = structuredClone(settings)
         stored = {
           ...sent,
+          // A save without the ingest host keeps the stored one.
+          live: sent.live ?? stored.live,
           jev: stored.jev,
           sponsors: {
             ...(sent.sponsors ?? stored.sponsors),
@@ -244,7 +246,8 @@ describe('NodeSettingsCard', function () {
       },
       distribution: defaultNodeSettings.distribution,
       jev: defaultNodeSettings.jev,
-      sponsors: defaultNodeSettings.sponsors
+      sponsors: defaultNodeSettings.sponsors,
+      live: defaultNodeSettings.live
     })
     await render(server.client)
     expect(text().toLowerCase()).contains('scoreboard settings')
@@ -408,7 +411,23 @@ describe('NodeSettingsCard', function () {
     await press('Save')
     // The defaults sit on the wheels' stops, so they are put back exactly.
     expect(shownSettings(defaultNodeSettings)).deep.equals(defaultNodeSettings)
-    expect(server.saved.at(-1)).deep.equals(defaultNodeSettings)
+    const { live: _live, ...sent } = defaultNodeSettings
+    expect(server.saved.at(-1)).deep.equals(sent)
+  })
+
+  it('never sends the ingest host, so a save keeps the one set through the API', async function () {
+    const server = fake()
+    server.store({
+      ...defaultNodeSettings,
+      live: { ingestHost: 'ingest.example.test' }
+    })
+    await render(server.client)
+    await pick('Replay pitch delay', 'Pitch delay (seconds) 12')
+    await press('Save')
+    expect(server.saved.at(-1)).not.have.property('live')
+    expect((await server.client.nodeSettings()).live).deep.equals({
+      ingestHost: 'ingest.example.test'
+    })
   })
 
   it('is on the node administration screen, above the accounts', async function () {

@@ -126,7 +126,7 @@ export async function tvFixture(
     },
     '127.0.0.1',
     (app, { db, media }) => {
-      app.use('/api/v1', nodeAdministrationRoutes(db, media.space))
+      app.use('/api/v1', nodeAdministrationRoutes(db, '127.0.0.1', media.space))
       app.use('/api/v1', eventListRoutes(db, media))
       app.use('/api/v1', userRoutes(db, media.space))
       app.use('/api/v1', followRoutes(db, media))

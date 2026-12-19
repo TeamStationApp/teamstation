@@ -14,8 +14,10 @@ import { SESSION_COOKIE } from './auth/tokens'
 import {
   distributionSettings,
   forgetScoreboardSettings,
+  INGEST_HOST_SETTING,
   JEV_KEY_SETTING,
   jevKey,
+  liveIngestSettings,
   replayPitchSec,
   replaySettings,
   scoreboardOverlayFor,
@@ -23,7 +25,8 @@ import {
   speedHoldMs,
   SPONSOR_SAMPLE_SETTING,
   sponsorOverlay,
-  sponsorSettings
+  sponsorSettings,
+  streamHost
 } from './nodeSettings'
 import { forgetSettings, highlightSettings } from './settings'
 
@@ -65,7 +68,8 @@ describe('node settings', function () {
       iosAppStoreUrl: 'https://apps.apple.com/us/app/test/id00123/?src=🏟️#store'
     },
     jev: { configured: false },
-    sponsors: defaultSponsorSettings
+    sponsors: defaultSponsorSettings,
+    live: { ingestHost: 'ingest.example.test' }
   }
 
   /** Placements off the defaults in every group, and an uploaded sample. */
@@ -293,6 +297,144 @@ describe('node settings', function () {
     expect(await distributionSettings(f.h.db, Date.now(), true)).deep.equals(
       changed.distribution
     )
+  })
+
+  it('U1 stores the ingest host for this deployment, keeps it when a save omits it, and reads it through a 30 s cache a write forgets', async () => {
+    // The test server's deployment host, which its live routes name.
+    const own = 'localhost'
+    const now = Date.now()
+    // No row: the deployment's own host.
+    expect(await liveIngestSettings(f.h.db, own, now)).deep.equals({
+      ingestHost: ''
+    })
+    expect(await streamHost(f.h.db, own)).equals(own)
+
+    const set = await f.h.request(
+      'PUT',
+      '/node/settings',
+      { ...changed, live: { ingestHost: ' Ingest.Example.TEST ' } },
+      105
+    )
+    expect(set.status).equals(200)
+    expect((await set.json()).live).deep.equals({
+      ingestHost: 'ingest.example.test'
+    })
+    // The write forgot this worker's cache, so the next read has it.
+    expect(await streamHost(f.h.db, own)).equals('ingest.example.test')
+    const row = await f.h.db
+      .selectFrom('system_settings')
+      .select(['value', 'updated_by'])
+      .where('key', '=', INGEST_HOST_SETTING)
+      .executeTakeFirstOrThrow()
+    // Stored with the deployment it was set on.
+    expect(row.value).deep.equals({ host: 'ingest.example.test', for: own })
+    expect(row.updated_by).equals(userIdOfGumbo(105))
+
+    // A save without `live`, as the settings card sends, keeps it.
+    const { live: _live, ...card } = changed
+    const kept = await f.h.request('PUT', '/node/settings', card, 105)
+    expect(kept.status).equals(200)
+    expect((await kept.json()).live).deep.equals({
+      ingestHost: 'ingest.example.test'
+    })
+
+    // Another worker's write reaches this one within 30 s, with no restart.
+    const later = now + 1000
+    expect(await liveIngestSettings(f.h.db, own, later, true)).deep.equals({
+      ingestHost: 'ingest.example.test'
+    })
+    await f.h.db
+      .updateTable('system_settings')
+      .set({
+        value: JSON.stringify({ host: 'other.example.test', for: own })
+      })
+      .where('key', '=', INGEST_HOST_SETTING)
+      .execute()
+    expect(
+      (await liveIngestSettings(f.h.db, own, later + 29000)).ingestHost
+    ).equals('ingest.example.test')
+    expect(
+      (await liveIngestSettings(f.h.db, own, later + 31000)).ingestHost
+    ).equals('other.example.test')
+
+    // A row copied from another deployment's database names nothing here:
+    // a seat or develop restored from production keeps its own host.
+    await f.h.db
+      .updateTable('system_settings')
+      .set({
+        value: JSON.stringify({
+          host: 'ingest.example.test',
+          for: 'production.example.test'
+        })
+      })
+      .where('key', '=', INGEST_HOST_SETTING)
+      .execute()
+    expect(await liveIngestSettings(f.h.db, own, Date.now(), true)).deep.equals(
+      { ingestHost: '' }
+    )
+    expect(await streamHost(f.h.db, own)).equals(own)
+    const read = await f.h.request('GET', '/node/settings', undefined, 105)
+    expect((await read.json()).live).deep.equals({ ingestHost: '' })
+
+    // Empty puts the deployment's own host back.
+    const cleared = await f.h.request(
+      'PUT',
+      '/node/settings',
+      { ...changed, live: { ingestHost: '' } },
+      105
+    )
+    expect(cleared.status).equals(200)
+    expect(await streamHost(f.h.db, own)).equals(own)
+
+    // A malformed row, or one with no deployment, reads as no host.
+    for (const bad of [
+      { host: 'rtmp://x.example.test:1936', for: own },
+      { host: 42, for: own },
+      { host: 'ingest.example.test' },
+      'ingest.example.test',
+      42
+    ]) {
+      await f.h.db
+        .updateTable('system_settings')
+        .set({ value: JSON.stringify(bad) })
+        .where('key', '=', INGEST_HOST_SETTING)
+        .execute()
+      expect(
+        await liveIngestSettings(f.h.db, own, Date.now(), true)
+      ).deep.equals({ ingestHost: '' })
+    }
+
+    // The save refuses a URL, a port, a path or a misspelt field, and
+    // changes nothing.
+    for (const live of [
+      { ingestHost: 'rtmp://ingest.example.test' },
+      { ingestHost: 'ingest.example.test:1936' },
+      { ingestHost: 'ingest.example.test/live' },
+      {},
+      { host: 'ingest.example.test' }
+    ]) {
+      const refused = await f.h.request(
+        'PUT',
+        '/node/settings',
+        { ...changed, live },
+        105
+      )
+      expect(refused.status).equals(400)
+      expect(JSON.stringify(await refused.json())).matches(
+        /live\.(ingestHost must be a host name|host is not a setting)/
+      )
+    }
+    // Only a node administrator sets it.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          '/node/settings',
+          { ...changed, live: { ingestHost: 'evil.example.test' } },
+          101
+        )
+      ).status
+    ).equals(403)
   })
 
   it('returns one fresh public ID across settings writes, omissions and malformed storage', async () => {
