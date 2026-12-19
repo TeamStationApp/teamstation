@@ -230,15 +230,17 @@ function numberOr(text: string | undefined): number | null {
  * clock stands for each tile's `to` (where the clock points the element;
  * while held after a scrub, the clock is drawn at the target whatever the
  * element says), so a tile's seekable end lies `end − to` past the clock.
- * `at` stands in for `to` only where `to` is `—`. The furthest across the
- * tiles; null without a clock or any tile's `end`.
+ * A tile whose `to` is `—` is not on the take's clock (the bar leaves it out
+ * of its end too), nor is the page's single player: both are left out. The
+ * furthest across the tiles left; null without a clock or any such tile's
+ * `end`.
  */
 export function liveEdgeSec(snapshot: Readout): number | null {
   if (snapshot.clock == null) return null
   let ahead: number | null = null
   for (const tile of snapshot.tiles) {
-    if (tile.endSec == null) continue
-    const past = tile.endSec - (tile.toSec ?? tile.atSec)
+    if (tile.endSec == null || tile.toSec == null) continue
+    const past = tile.endSec - tile.toSec
     if (ahead == null || past > ahead) ahead = past
   }
   return ahead == null ? null : snapshot.clock.clockSec + ahead

@@ -416,15 +416,41 @@ describe('playback probe: readout', function () {
       assert.equal(liveEdgeSec(readout), 342)
     })
 
-    it('uses at where to is —', function () {
+    it('leaves out a tile whose to is —, however far behind its end', function () {
       const readout = parseReadout(
         [
-          line('Primary', '200.0', '—', '204.0'),
+          line('Primary', '200.0', '200.0', '204.0'),
+          line('Home', '50.0', '—', '90.0'),
           'clock 200.0s  playing  ahead ≤ 30s'
         ],
         0
       )
       assert.equal(liveEdgeSec(readout), 204)
+      assert.equal(
+        liveEdgeSec(
+          parseReadout(
+            [
+              line('Primary', '200.0', '—', '204.0'),
+              'clock 200.0s  playing  ahead ≤ 30s'
+            ],
+            0
+          )
+        ),
+        null
+      )
+    })
+
+    it('leaves out the single player, which is not on the clock', function () {
+      // No grid tile: the single player is the snapshot's one tile.
+      const readout = parseReadout(
+        [
+          'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0',
+          'clock 29.1s  playing  ahead ≤ 30s'
+        ],
+        0
+      )
+      assert.equal(readout.tiles[0].name, SINGLE_PLAYER)
+      assert.equal(liveEdgeSec(readout), null)
     })
 
     it('reads the single player from its seekable range', function () {
