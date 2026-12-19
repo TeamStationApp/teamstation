@@ -285,7 +285,7 @@ export function GlassTabs<Id extends string = string>(
       if (chosen || before == null || pushedOut) {
         scroll.current?.scrollTo({
           x: Math.max(0, (start + end) / 2 - stripWidth / 2),
-          animated: chosen
+          animated: chosen && !reduced
         })
       }
       shownSpan.current = { start, end, width: stripWidth }
@@ -298,7 +298,8 @@ export function GlassTabs<Id extends string = string>(
     stripWidth,
     rowStart,
     geometry.side,
-    geometry.pill
+    geometry.pill,
+    reduced
   ])
 
   // Counted while it shows; going, it stamps when, for one that takes over.
