@@ -54,6 +54,7 @@
 - fixed: Safari on iPhone: after a seek, the one-angle player starts again as soon as its picture is ready, instead of staying on "Waiting for the pictures to catch up…" (#242)
 - fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
 - fixed: Test infrastructure: phone playback's live rows end every camera they make, end any already open on the live game before they send, and check that the player shows their own take, so a row on a shared stack no longer plays an earlier row's camera; in a phone's browser a live scrub must land within what the live bar can resolve, a few seconds, rather than a minute, and the run's report lists each scrub's landing
+- fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 
 ## 1.6.2 (2026-12-18)
 
