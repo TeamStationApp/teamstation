@@ -8,7 +8,7 @@ import { AccessibilityInfo } from 'react-native'
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import type { GamePlay, GameState } from '../../common/scoring/state'
-import { fadeDone, fadingIn, leaving } from '../../test/drawnFade'
+import { drawnFade, fadeDone, fadingIn, leaving } from '../../test/drawnFade'
 import { scoringSession } from '../../test/scoringSession'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { BaseballScreen } from '../field/BaseballScreen'
@@ -270,16 +270,18 @@ describe('the rule chips', () => {
       expect(row()?.getAttribute('aria-hidden')).equals('true')
       expect(getComputedStyle(row()!).pointerEvents).equals('none')
       steady()
+      // A CSS fade out, which the platform runs from the first frame it
+      // draws; drawn until it ends.
+      expect(drawnFade(row())).deep.include({ from: 1, to: 0, duration: 120 })
       await wait(60)
       expect(row(), 'still fading').not.equals(null)
-      expect(Number(row()!.style.opacity)).lessThan(1)
       steady()
       await fadeDone(act)
       expect(row()).equals(null)
       await render(screen())
       expect(row()?.textContent).includes('VISITORS HR 0/1')
       expect(row()?.getAttribute('aria-hidden')).not.equals('true')
-      expect(Number(row()!.style.opacity)).equals(0)
+      expect(drawnFade(row())).deep.include({ from: 0, to: 1, duration: 160 })
       steady()
       await fadeDone(act)
       expect(Number(row()!.style.opacity)).equals(1)

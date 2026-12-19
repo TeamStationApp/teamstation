@@ -1,36 +1,40 @@
-import React, { useCallback, useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { StyleProp, ViewStyle } from 'react-native'
 import Animated, {
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  type CSSAnimationKeyframes,
+  cubicBezier
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
-import { EASE_OUT } from './presenceMotion'
+import { FADE_IN_MS, FADE_OUT_MS } from './presenceMotion'
 
-// As `presenceMotion`'s fades: what comes fades in, what goes fades out a
-// little faster. A fade is the motion with Reduce Motion on as well, so
-// Reanimated's own reading of that setting must not skip it.
-const SHOW = {
-  duration: 160,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
+const FADING_IN: CSSAnimationKeyframes = {
+  from: { opacity: 0 },
+  to: { opacity: 1 }
 }
-const HIDE = {
-  duration: 120,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
+const FADING_OUT: CSSAnimationKeyframes = {
+  from: { opacity: 1 },
+  to: { opacity: 0 }
 }
+
+/** `EASE_OUT`'s curve: the app's screen transitions' ease to a stop. */
+const EASING = cubicBezier(0.2, 0.9, 0.3, 1)
+
+/**
+ * How long past its fade a view that went is still drawn if the fade never
+ * reported its end (a screen hidden as it went, where nothing animates).
+ */
+const LATE_MS = 400
 
 /**
  * A view that fades in where it stands as `shown` turns on and fades out where
  * it stands as it turns off, never changing its size or place: the same view
  * throughout, so what it holds stays drawn as it was until its fade ends
- * (`onHidden`), read by nobody and taking no touch while it goes. Each fade
- * starts with the first frame drawn after the change, not at the commit, so a
- * page slow to paint that frame still shows the fade from its start.
+ * (`onHidden`), read by nobody and taking no touch while it goes.
+ *
+ * The fade is a Reanimated CSS animation: CSS keyframes on the web, which the
+ * browser starts with the first frame it draws, however long that frame takes
+ * to come, and Reanimated's own on the UI thread natively. It is the motion
+ * with Reduce Motion on as well: it only fades.
  */
 export function FadeView({
   shown,
@@ -38,6 +42,8 @@ export function FadeView({
   onHidden,
   style,
   testID,
+  pointerEvents,
+  accessibilityLiveRegion,
   children
 }: {
   shown: boolean
@@ -47,31 +53,55 @@ export function FadeView({
   onHidden?: () => void
   style?: StyleProp<ViewStyle>
   testID?: string
+  /** The touches it takes while shown; going, it takes none. */
+  pointerEvents?: ViewStyle['pointerEvents']
+  accessibilityLiveRegion?: 'none' | 'polite' | 'assertive'
   children?: React.ReactNode
 }): React.ReactElement {
-  const opacity = useSharedValue(from ?? (shown ? 1 : 0))
-  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  // It moves once `shown` changes, or from its first drawing if `from` is not
+  // where `shown` puts it.
+  const [moving, setMoving] = useState(from != null && from !== (shown ? 1 : 0))
+  const [was, setWas] = useState(shown)
+  if (was !== shown) {
+    setWas(shown)
+    setMoving(true)
+  }
   const hidden = useRef(onHidden)
   hidden.current = onHidden
-  const ended = useCallback(() => {
+  const going = useRef(false)
+  going.current = moving && !shown
+  const ended = (): void => {
+    if (!going.current) return
+    going.current = false
     hidden.current?.()
-  }, [])
+  }
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      opacity.value = withTiming(shown ? 1 : 0, shown ? SHOW : HIDE, done => {
-        'worklet'
-        if (done === true && !shown) scheduleOnRN(ended)
-      })
-    })
+    if (shown || !moving) return
+    const late = setTimeout(ended, FADE_OUT_MS + LATE_MS)
     return () => {
-      cancelAnimationFrame(frame)
+      clearTimeout(late)
     }
-  }, [shown, opacity, ended])
+  }, [shown, moving])
   return (
     <Animated.View
       testID={testID}
+      accessibilityLiveRegion={accessibilityLiveRegion}
       aria-hidden={!shown}
-      style={[style, !shown && { pointerEvents: 'none' }, animated]}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[
+        style,
+        { opacity: shown ? 1 : 0 },
+        (!shown || pointerEvents != null) && {
+          pointerEvents: shown ? pointerEvents : 'none'
+        },
+        moving && {
+          animationName: shown ? FADING_IN : FADING_OUT,
+          animationDuration: shown ? FADE_IN_MS : FADE_OUT_MS,
+          animationTimingFunction: EASING
+        }
+      ]}
+      onCSSAnimationEnd={ended}
     >
       {children}
     </Animated.View>

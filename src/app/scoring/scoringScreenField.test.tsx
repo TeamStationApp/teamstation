@@ -19,6 +19,7 @@ import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import {
@@ -4211,10 +4212,8 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     )
     expect(text()).includes('Over the home-run limit — batter out.')
     await press('Done')
-    // It slides away from the first frame drawn after Done, then is gone.
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 40))
-    })
+    // It fades away where it stands (Reduce Motion, as here), then is gone.
+    await fadeDone()
     expect(text()).not.includes('Over the home-run limit')
     // Put away, it stays away across a redraw.
     await render({})

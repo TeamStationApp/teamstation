@@ -30,11 +30,21 @@ export const EASE_OUT = (progress: number): number => {
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
 
+/** How long what comes in place takes to fade in, in milliseconds. */
+export const FADE_IN_MS = 160
+
+/** How long what goes in place takes to fade out: a little less. */
+export const FADE_OUT_MS = 120
+
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
-export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
+export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
+  ReduceMotion.Never
+)
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
+export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
+  ReduceMotion.Never
+)
 
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never

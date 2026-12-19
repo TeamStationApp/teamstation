@@ -4,7 +4,12 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text, View } from 'react-native'
 
-import { drawnOpacity, fadeDone, leaving } from '../../test/drawnFade'
+import {
+  drawnFade,
+  drawnOpacity,
+  fadeDone,
+  leaving
+} from '../../test/drawnFade'
 import { CrossFade } from './CrossFade'
 
 let root: Root | undefined
@@ -47,6 +52,7 @@ describe('CrossFade', () => {
     await render('FOUL BALL')
     expect(said()).has.length(1)
     expect(drawnOpacity(shown())).equals(1)
+    expect(drawnFade(shown().parentElement), 'still').equals(null)
     const first = shown()
     await render('FOUL BALL', 1)
     expect(said()).has.length(1)
@@ -58,12 +64,21 @@ describe('CrossFade', () => {
     await render('FOUL BALL')
     const place = shown().parentElement!.parentElement!
     await render('FREE FOUL')
-    // The new words start unseen; the old stay as drawn, over them.
+    // The new words fade in from unseen, as the old fade out over them: CSS
+    // fades the platform runs from the first frame it draws.
     expect(shown().textContent).equals('FREE FOUL0')
-    expect(drawnOpacity(shown(), place)).equals(0)
+    expect(drawnFade(shown().parentElement)).deep.include({
+      from: 0,
+      to: 1,
+      duration: 160
+    })
     expect(outgoing().map(node => node.textContent)).deep.equals(['FOUL BALL0'])
     const layer = outgoing()[0].parentElement!
-    expect(drawnOpacity(outgoing()[0], place)).equals(1)
+    expect(drawnFade(layer)).deep.include({ from: 1, to: 0, duration: 120 })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    expect(outgoing(), 'drawn until its fade ends').has.length(1)
     // In the same view as the new words, over its top left, as wide.
     expect(layer.parentElement).equals(place)
     expect([

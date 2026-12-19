@@ -20,7 +20,7 @@ import {
 } from '../../common/scoring/session'
 import { COALESCE_MS } from '../../common/screenScope'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
-import { fadeDone, fadingIn } from '../../test/drawnFade'
+import { drawnFade, fadeDone, fadingIn } from '../../test/drawnFade'
 import { FakeScopeSocket, testClock } from '../../test/fakeScreenScope'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -744,9 +744,14 @@ describe('the rules card on the scoring screen', function () {
       expect(getComputedStyle(going.parentElement!).pointerEvents).equals(
         'none'
       )
-      // Its size and place stay: only its opacity moves.
+      // Its size and place stay: only its opacity moves, in a CSS fade out
+      // the platform runs from the first frame it draws.
       expect([going.style.height, going.style.position]).deep.equals(['', ''])
-      expect(Number(going.style.opacity)).at.most(1)
+      expect(drawnFade(going)).deep.include({ from: 1, to: 0, duration: 120 })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+      expect(card(), 'drawn until its fade ends').not.equals(null)
       await fadeDone(act)
       expect(card()).equals(null)
       // Not a word of it is left to fade on its own.

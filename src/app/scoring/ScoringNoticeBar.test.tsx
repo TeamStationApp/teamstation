@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Animated, Platform, Text } from 'react-native'
 
+import { drawnFade, fadeDone } from '../../test/drawnFade'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -102,7 +103,7 @@ describe('the scoring notice bar', function () {
       expect(label().dataset.testid).equals('scoringSaveStatus')
       expect(box.querySelector('[role="button"]')).equals(null)
       await draw(null)
-      await nextFrame()
+      await fadeDone(undefined, host)
       expect(host.textContent).equals('')
     })
   it('has AA contrast in both themes', () => {
@@ -401,35 +402,32 @@ describe('the scoring notice bar', function () {
     }
   })
 
-  it('with Reduce Motion on, fades a rule notice in and out where it stands rather than sliding', async () => {
+  it('with Reduce Motion on, fades a rule notice in and out where it stands in CSS fades, rather than sliding, and lets it go when its fade ends', async () => {
     reduced = true
     const moves: Array<{ to: number; duration?: number }> = []
-    const { started, ended, restore } = observeTiming(moves)
+    const { restore } = observeTiming(moves)
     try {
       await draw(rule)
       const strip = host.querySelector<HTMLElement>(
         '[data-testid="scoringRuleNoticeText"]'
       )!.parentElement!.parentElement!
-      // No slide: it stands in the strip, fading in from nothing.
-      expect(strip.style.transform).not.includes('translateY(40px)')
-      expect(strip.style.opacity).equals('0')
-      await ended()
-      expect(strip.style.opacity).equals('1')
-      const before = started()
+      // No slide: it stands in the strip, fading in from nothing, in CSS
+      // keyframes the platform runs from the first frame it draws.
+      expect(strip.style.transform).not.includes('translateY')
+      expect(drawnFade(strip)).deep.include({ from: 0, to: 1, duration: 160 })
       await draw(null)
-      expect(moves).deep.equals([
-        { to: 0, duration: 160 },
-        { to: 1, duration: 120 }
-      ])
-      // The fade out starts with the first frame drawn after Done, not in
-      // its commit: until then the strip stands as it was, wholly seen.
-      expect(started()).equals(before)
-      expect(strip.style.opacity).equals('1')
+      expect(drawnFade(strip)).deep.include({ from: 1, to: 0, duration: 120 })
+      // No timed value moves it.
+      expect(moves).deep.equals([])
+      // Going, it is drawn as it was, read by nobody and untouched, however
+      // long the first frame takes to come.
+      expect(strip.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(strip).pointerEvents).equals('none')
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 100))
+      })
       expect(host.textContent).includes('Over the home-run limit')
-      await nextFrame()
-      expect(started()).equals(before + 1)
-      expect(host.textContent).includes('Over the home-run limit')
-      await ended()
+      await drawnFade(strip)!.end()
       expect(host.textContent).equals('')
     } finally {
       restore()
