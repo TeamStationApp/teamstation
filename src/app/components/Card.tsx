@@ -56,6 +56,14 @@ export function Card(props: CardProps): React.ReactElement {
   )
 }
 
+/**
+ * A flush card's own look (its fill, hairline, corners and shadow), for an
+ * animated view that must draw the card itself (`GameRuleHeight`).
+ */
+export function useCardStyle(): ViewStyle {
+  return getStyles(useTheme()).card
+}
+
 /** One padded section of a flush card. Its parent must not add another inset. */
 export function CardContent({
   style,

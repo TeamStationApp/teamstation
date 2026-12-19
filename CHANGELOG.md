@@ -296,6 +296,7 @@
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 - fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 - fixed: A game page whose live connection gets no answer tries again after about 6 seconds, instead of showing an old score for half a minute or more
+- added: Game Rules: a league's, season's, division's or team's admins pick the rules its games are scored by (Baseball, USA Softball Slowpitch or iPride, with discipline and class) and change single rules, each showing where its value comes from; everyone else reads them. A season's settings set, for each pair of its divisions, whose home-run limit applies, a run limit per half-inning and whether their games are exhibitions.
 
 ## 1.6.2 (2026-12-18)
 
