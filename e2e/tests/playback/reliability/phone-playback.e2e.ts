@@ -1573,6 +1573,18 @@ async function playbackReliability(
         // has been sending.
         const sendingFor = (totalReadAt - setup.sendingSince) / 1000
         const wrong = ownTake(total, sendingFor)
+        // Read before the step is built, and never thrown: the step is
+        // always pushed, and the wrong-take reason is what the row throws.
+        const cameras =
+          wrong == null
+            ? undefined
+            : await bounded(
+                `listing the live game's cameras at ${stackApi(ctx)}`,
+                async signal =>
+                  await liveCameras(ctx, world, setup.token, signal)
+              ).catch((error: unknown) => ({
+                unread: error instanceof Error ? error.message : String(error)
+              }))
         steps.push({
           step: `${count}: own take`,
           pass: wrong == null,
@@ -1581,13 +1593,7 @@ async function playbackReliability(
           notes: [
             `total ${total.toFixed(1)} s from ${read.from}; this run's first camera has sent for ${sendingFor.toFixed(1)} s`
           ],
-          ...(wrong == null
-            ? {}
-            : {
-                evidence: {
-                  cameras: await liveCameras(ctx, world, setup.token)
-                }
-              })
+          ...(cameras === undefined ? {} : { evidence: { cameras } })
         })
         if (wrong != null) throw new Error(wrong)
       }
