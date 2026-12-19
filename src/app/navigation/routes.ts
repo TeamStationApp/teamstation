@@ -95,6 +95,12 @@ export type CreationRoute =
     } & SettingsContext)
   /** A division's or a team's Playing Time Rules, set from its settings. */
   | { name: 'playingTimeRules'; kind: 'division' | 'team'; id: string }
+  /** A league's, season's, division's or team's Game Rules, set from its settings. */
+  | {
+      name: 'gameRules'
+      kind: 'league' | 'season' | 'division' | 'team'
+      id: string
+    }
   | { name: 'nodeAdministration' }
   /** Node administration's User Management, on one of its tabs. */
   | { name: 'userManagement'; tab?: UserManagementTab }
@@ -267,6 +273,7 @@ export function isCreationRoute(route: {
     'groupSettings',
     'groupLocation',
     'playingTimeRules',
+    'gameRules',
     'groupAddPeople',
     'groupInvites',
     'teamCreatePlayer',
@@ -794,6 +801,8 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
       if (!isSeasonId(seasonId)) return { name: 'home' }
       if (parts[2] === 'players') return { name: 'seasonPlayers', seasonId }
       if (parts[2] !== 'settings') return { name: 'season', seasonId }
+      if (parts[3] === 'game-rules')
+        return { name: 'gameRules', kind: 'season', id: seasonId }
       // `time-frame`, linked before its dates were a row there, is settings.
       return { name: 'seasonSettings', seasonId }
     }
@@ -836,6 +845,8 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
           return { name: 'groupLocation', kind: id, id: groupId, ...context }
         if (parts[4] === 'playing-time' && id !== 'league')
           return { name: 'playingTimeRules', kind: id, id: groupId }
+        if (parts[4] === 'game-rules')
+          return { name: 'gameRules', kind: id, id: groupId }
         // An address with no page of its own opens the settings: a division's
         // `time-frame`, still linked by older apps, is a row there.
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
@@ -1430,6 +1441,10 @@ export function routePath(route: Route): string {
         '/drafts' +
         programSuffix(route)
       )
+    case 'gameRules':
+      return route.kind === 'season'
+        ? `/seasons/${encodeURIComponent(route.id)}/settings/game-rules`
+        : settingsChildPath({ kind: route.kind, id: route.id }, 'game-rules')
     case 'autoScheduler':
     case 'fieldManager':
     case 'schedulerLeagues':

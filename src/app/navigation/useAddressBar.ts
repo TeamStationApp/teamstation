@@ -480,5 +480,5 @@ export function useBrowserBack(
     return () => {
       window.removeEventListener('popstate', onPop)
     }
-  }, [onRoute, beforeLeave])
+  }, [onRoute, beforeLeave, holds])
 }
