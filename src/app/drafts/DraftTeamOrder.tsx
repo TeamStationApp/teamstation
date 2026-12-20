@@ -27,9 +27,11 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
  * scrolls the page; and a drop, or a screen reader's or keyboard's move,
  * hands `onChange` the new order to save. While a row is held the page stands
  * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
- * has an "Allow proxy" switch at the row's right, past a thin divider and
- * just left of its red remove badge. Anyone else sees the order alone. A
- * team's name opens its page. A team taken out fades and collapses, and the
+ * has a switch in the "Allow proxy" column, and every row a red remove
+ * badge, centred, in the "Remove" column; the headings sit over the list as
+ * a table's, so the name has the row's width. While a row is dragged the
+ * rows it passes move apart to open its place. Anyone else sees the order
+ * alone. A team's name opens its page. A team taken out fades and collapses, and the
  * rows below move up into its place.
  */
 export function DraftTeamOrder({
@@ -82,7 +84,11 @@ export function DraftTeamOrder({
               onPress={() => {
                 onOpenTeam?.(team.teamId, team.name)
               }}
-              style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+              // No wider than the column, so the web ellipsizes the name.
+              style={({ pressed }) => [
+                styles.nameLink,
+                pressed && styles.pressed
+              ]}
             >
               <Text style={styles.title} numberOfLines={1}>
                 {index + 1 + '. ' + team.name}
@@ -95,11 +101,9 @@ export function DraftTeamOrder({
                   : 'Missing Manager/Head Coach')}
             </Text>
           </View>
-          {editable && team.managerId == null && (
-            <>
-              <View style={styles.divider} />
-              <View style={styles.proxy}>
-                <Text style={styles.subtitle}>Allow proxy</Text>
+          {editable && (
+            <View style={styles.proxyColumn}>
+              {team.managerId == null && (
                 <Switch
                   accessibilityLabel={'Allow proxy for ' + team.name}
                   value={team.allowProxy}
@@ -112,11 +116,11 @@ export function DraftTeamOrder({
                     )
                   }}
                 />
-              </View>
-            </>
+              )}
+            </View>
           )}
           {editable && (
-            <View style={styles.badge}>
+            <View style={styles.removeColumn}>
               <RemoveBadge
                 accessibilityLabel={'Remove ' + team.name}
                 disabled={busy}
@@ -156,6 +160,13 @@ export function DraftTeamOrder({
       </RosterDrag>
     )
   }
+  // Column headings over the switches and the remove badges, as a table's.
+  const header = (
+    <View style={styles.header}>
+      <Text style={[styles.heading, styles.proxyColumn]}>{'Allow\nproxy'}</Text>
+      <Text style={[styles.heading, styles.removeColumn]}>Remove</Text>
+    </View>
+  )
   const list = (
     // A team that comes or goes grows or collapses, and the rows below and
     // the card's edge move with it; a reorder moves nothing at its drop, as
@@ -170,7 +181,10 @@ export function DraftTeamOrder({
     </MotionListCard>
   )
   return editable ? (
-    <RosterDragGroup pageScroll={pageScroll}>{list}</RosterDragGroup>
+    <RosterDragGroup pageScroll={pageScroll}>
+      {header}
+      {list}
+    </RosterDragGroup>
   ) : (
     list
   )
@@ -204,14 +218,28 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'flex-start',
     gap: theme.rem(0.125)
   },
+  nameLink: {
+    maxWidth: '100%'
+  },
   pressed: {
     opacity: 0.6
   },
-  // A thin rule between the name and the proxy group, as other dividers.
-  divider: {
-    width: 1,
-    alignSelf: 'stretch',
-    backgroundColor: theme.glassBorderColor
+  // The headings line up over the rows' columns: the same right inset and
+  // gap as a row's content.
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'flex-end',
+    gap: theme.rem(theme.spaceMdRem),
+    paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+    paddingBottom: theme.rem(0.25)
+  },
+  heading: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.75),
+    lineHeight: theme.rem(0.9),
+    color: theme.secondaryTextColor,
+    textAlign: 'center'
   },
   title: {
     fontFamily: theme.semiBoldTextFont,
@@ -224,20 +252,17 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.875),
     color: theme.secondaryTextColor
   },
-  proxy: {
+  // A fixed column, so every switch sits under its heading.
+  proxyColumn: {
+    width: theme.rem(3.5),
     flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.rem(0.5)
+    alignItems: 'center'
   },
-  // The badge's 24-point circle in the content's top right corner, its
-  // larger target reaching past the padding without heightening the row.
-  badge: {
-    marginLeft: 'auto',
+  // The badge centred in its column, at the row's middle.
+  removeColumn: {
+    width: theme.rem(3.25),
     flexShrink: 0,
-    alignSelf: 'flex-start',
-    marginTop: -10,
-    marginRight: -10,
-    marginBottom: -10
+    alignItems: 'center',
+    justifyContent: 'center'
   }
 }))
