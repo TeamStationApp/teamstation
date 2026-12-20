@@ -474,7 +474,7 @@ export default defineHarness({
           await browser.capture('reset-confirm.png')
           stack.note(
             file,
-            `scoring menu: "${row.replace('\n', ' / ')}"; the sheet: "Resets all game plays: 7 at-bats in 2 innings will be lost." with Reset and Swap\n`
+            `scoring menu: "${row.replaceAll('\n', ' / ')}"; the sheet: "Resets all game plays: 7 at-bats in 2 innings will be lost." with Reset and Swap\n`
           )
           await browser.tap('Reset and Swap')
           await browser.waitText(`Batter ${world.players.home[0].name}`, 60000)
