@@ -24,6 +24,7 @@
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
+- changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
@@ -58,6 +59,7 @@
 - fixed: Test infrastructure: phone playback's live rows end every camera they make, end any already open on the live game before they send, and check that the player shows their own take, so a row on a shared stack no longer plays an earlier row's camera; in a phone's browser a live scrub must land within what the live bar can resolve, a few seconds, rather than a minute, and the run's report lists each scrub's landing
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 - fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
+- fixed: Searching for people by name no longer waits about two seconds on each search
 
 ## 1.6.2 (2026-12-18)
 
