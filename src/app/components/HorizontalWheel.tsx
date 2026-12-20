@@ -356,9 +356,7 @@ function wheelMotion(
       } else
         glide(
           clamp(
-            Math.round(
-              start.index + (x - latest.current.width / 2) / STEP
-            )
+            Math.round(start.index + (x - latest.current.width / 2) / STEP)
           ),
           0,
           true

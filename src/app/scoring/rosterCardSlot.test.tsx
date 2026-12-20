@@ -69,7 +69,25 @@ describe('roster card slot', function () {
       marginTop: 0,
       marginBottom: card.height + ROSTER_CARD_GAP
     })
-    // The lifted card never opens a gap on itself, nor a non-lineup target.
+    // A draft's team order row opens room like a lineup card, on either side.
+    expect(
+      layout(lifted({ target: 'draft-team-2', edge: 'before' }), {
+        target: 'draft-team-2',
+        player: 4
+      })
+    ).includes({
+      height: 49,
+      marginTop: card.height + ROSTER_CARD_GAP,
+      marginBottom: 0
+    })
+    expect(
+      layout(lifted({ target: 'draft-team-2', edge: 'after' }), {
+        target: 'draft-team-2',
+        player: 4
+      })
+    ).includes({ marginTop: 0, marginBottom: card.height + ROSTER_CARD_GAP })
+    // The lifted card never opens a gap on itself, nor any target other than
+    // a lineup or a draft's team order.
     expect(
       layout(lifted({ target: 'lineup-3' }), {
         source: 'held',
@@ -77,9 +95,13 @@ describe('roster card slot', function () {
         player: 7
       })
     ).includes({ height: 0, marginTop: 0, marginBottom: 0 })
-    expect(
-      layout(lifted({ target: 'defense-P' }), { target: 'defense-P' })
-    ).includes({ marginTop: 0, marginBottom: 0 })
+    for (const target of ['defense-P', 'draft-pool-3', 'bench-1']) {
+      const over = lifted({ target, edge: 'before' })
+      expect(layout(over, { target })).includes({
+        marginTop: 0,
+        marginBottom: 0
+      })
+    }
     expect(
       layout(lifted(), { source: 'held', player: 7 }, true).duration
     ).equals(0)
@@ -239,6 +261,21 @@ describe('roster card slot', function () {
       extent: card.height + ROSTER_CARD_GAP,
       edge: 'after'
     })
+    // The team order row under the pointer opens one too, on its side.
+    expect(rosterSlotDrag(moved(10), 'other', 'draft-team-2')).deep.equals({
+      live: true,
+      collapsed: false,
+      extent: card.height + ROSTER_CARD_GAP,
+      edge: 'after'
+    })
+    expect(
+      rosterSlotDrag(moved(10, { edge: 'before' }), 'other', 'draft-team-2')
+    ).deep.equals({
+      live: true,
+      collapsed: false,
+      extent: card.height + ROSTER_CARD_GAP,
+      edge: 'before'
+    })
     expect(rosterSlotDrag(null, 'held', 'lineup-1')).deep.equals({
       live: false,
       collapsed: false,
@@ -284,17 +321,25 @@ describe('roster card slot', function () {
         for (const listen of engine.listeners) listen(preview)
       })
     }
-    await publish(lifted({ y: 0, target: 'draft-team-1', edge: 'before' }))
+    await publish(lifted({ y: 0, target: 'draft-team-3', edge: 'before' }))
     const lift = { ...commits }
+    // Moves over rows other than these two, or over none, draw neither.
     for (let y = 1; y <= 20; y++)
       await publish(
         lifted({
           y,
-          target: y % 2 === 0 ? 'draft-team-1' : undefined,
+          target: y % 2 === 0 ? 'draft-team-3' : undefined,
           edge: y % 3 === 0 ? 'after' : 'before'
         })
       )
     expect(commits).deep.equals(lift)
+    // Moving onto a row opens room there: that row draws, once per side.
+    await publish(lifted({ y: 21, target: 'draft-team-1', edge: 'before' }))
+    const over = { ...commits }
+    expect(over.other).greaterThan(lift.other)
+    expect(over.held).equals(lift.held)
+    await publish(lifted({ y: 22, target: 'draft-team-1', edge: 'before' }))
+    expect(commits).deep.equals(over)
     await publish(null)
     expect(commits.held).greaterThan(lift.held)
     expect(commits.other).greaterThan(lift.other)

@@ -32,6 +32,42 @@ const wait = async (n: number): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, n))
   })
 }
+/** Chooses a `SegmentedPill` region, by its label. */
+const tab = async (label: string): Promise<void> => {
+  const node = document.querySelector<HTMLElement>(
+    '[role="tab"][aria-label="' + label + '"]'
+  )
+  if (node == null) throw Error('Missing tab ' + label)
+  await act(async () => {
+    node.click()
+  })
+}
+/** A button whose icon is drawn ahead of its label. */
+const iconButton = (label: string): HTMLElement => {
+  const node = [
+    ...document.querySelectorAll<HTMLElement>('[role="button"]')
+  ].find(n => n.textContent?.trim().endsWith(label) === true)
+  if (node == null) throw Error('Missing button ' + label)
+  return node
+}
+/** A row's green check, shown once its save lands. */
+const savedMark = (): boolean =>
+  document.querySelector('[aria-label="Saved"]') != null
+/** Whether any control is labelled, or reads, `label`. */
+const hasButton = (label: string): boolean => {
+  try {
+    button(label)
+    return true
+  } catch {
+    return false
+  }
+}
+/** A colour as the browser reports it. */
+const colour = (value: string): string => {
+  const probe = document.createElement('div')
+  probe.style.color = value
+  return probe.style.color
+}
 
 describe('league field entry and review', () => {
   for (const platform of ['android', 'web'] as const) {
@@ -53,7 +89,6 @@ describe('league field entry and review', () => {
               <AssessmentResultsView
                 data={data}
                 userId="cal"
-                onBack={() => {}}
                 onInclude={async () => {}}
                 onExport={async () => {}}
               />
@@ -200,14 +235,15 @@ describe('league field entry and review', () => {
     await click('Edit Observation for Ted Williams')
     await changeField('Observation note', 'Charged the ball\nQuick transfer')
     await click('Done')
-    await click('Player #')
+    await click('Player number')
     await wait(225)
     expect(
       writes.map(c => [c.playerId, c.ratingId, c.value, c.version])
     ).deep.eq([['ted', 'note', 'Charged the ball\nQuick transfer', 1]])
-    expect(page()).contains('Saved')
-    await click('Back')
-    expect(back).eq(1)
+    expect(savedMark()).eq(true)
+    // The entry page has no Back of its own.
+    expect(hasButton('Back')).eq(false)
+    expect(back).eq(0)
   })
   it('dismisses an unchanged note without enqueuing an edit and saves a deliberate clear', async () => {
     const writes: EntryCell[] = []
@@ -287,7 +323,7 @@ describe('league field entry and review', () => {
       [1, 'Quick transfer'],
       [3, 'Quick transfer']
     ])
-    expect(page()).contains('Saved')
+    expect(savedMark()).eq(true)
     expect(page()).not.contains('Apply my edit')
   })
   it('shows the personal empty state when only another assessor has ratings', async () => {
@@ -298,14 +334,13 @@ describe('league field entry and review', () => {
         userId="new-assessor"
         onInclude={async () => {}}
         onExport={async () => {}}
-        onBack={() => {}}
       />
     )
     expect(page()).not.contains('No ratings yet')
-    await click('My ratings')
+    await tab('My ratings')
     expect(page()).contains('2 players · 0 complete · 0 partial · 2 unrated')
     expect(page()).contains('No ratings yet')
-    await click('Combined ratings')
+    await tab('Combined ratings')
     expect(page()).not.contains('No ratings yet')
   })
   it('shows the saved value after a version conflict and reapplies the queued reading only when asked', async () => {
@@ -420,23 +455,25 @@ describe('league field entry and review', () => {
         onExport={async (q, columns) => {
           output = { q, columns }
         }}
-        onBack={() => {}}
       />
     )
     expect(page()).contains('2 players · 1 complete · 0 partial · 1 unrated')
     expect(page()).contains('Cal Ripken: Clean throw')
     await click('Throwing')
     await click('Throwing ascending')
-    await click('My ratings')
+    await tab('My ratings')
     await click('Columns')
-    const observed = [
-      ...document.querySelectorAll<HTMLElement>('[role="checkbox"]')
-    ].find(c => c.textContent?.includes('Skills observed') === true)!
+    const observed = document.querySelector<HTMLInputElement>(
+      'input[role="switch"][aria-label="Show Skills observed"]'
+    )!
     await act(async () => {
       observed.click()
     })
+    expect(observed.checked).eq(false)
     await click('Done')
-    await click('Export CSV')
+    await act(async () => {
+      iconButton('Export CSV').click()
+    })
     const sent = output as { q: Record<string, unknown>; columns: string[] }
     expect(sent.q).deep.include({
       sort: 'rating/arm',
@@ -448,7 +485,7 @@ describe('league field entry and review', () => {
     expect(page()).contains('Ozzie Smith')
     expect(page()).contains('Clean throw')
     await click('Done')
-    await click('Combined ratings')
+    await tab('Combined ratings')
   })
   it('explains a zero divisor in an original and only in an included combined result', async () => {
     const data = fieldExample()
@@ -903,7 +940,7 @@ describe('field station selection and save recovery', () => {
       ['ted', 'field', 3.6, 0],
       ['ted', 'field', 3.6, 0]
     ])
-    expect(page()).contains('Saved')
+    expect(savedMark()).eq(true)
     await changeField('Find by number or name', 'unmatched')
     expect(page()).contains('No matching players.')
     await changeField('Find by number or name', '10')
@@ -992,7 +1029,7 @@ describe('field station selection and save recovery', () => {
         onBack={() => {}}
       />
     )
-    await click('Player # ascending')
+    await click('Player number ascending')
     expect(page().indexOf('Frank Thomas')).lessThan(
       page().indexOf('Ted Williams')
     )
@@ -1107,7 +1144,6 @@ describe('assessment rubric corrections and result filters', () => {
         onExport={async () => {
           throw Error('Export unavailable')
         }}
-        onBack={() => {}}
       />
     )
     await click('Coverage · all')
@@ -1122,7 +1158,361 @@ describe('assessment rubric corrections and result filters', () => {
     expect(page()).contains('Coverage · unrated')
     await changeField('Find by number or name', 'missing')
     expect(page()).contains('No matching players.')
-    await click('Export CSV')
+    await act(async () => {
+      iconButton('Export CSV').click()
+    })
     expect(page()).contains('Export unavailable')
+  })
+})
+describe('the Draft3 assessment screens', () => {
+  /** Sizes the window, as `useWindowDimensions` reads it, until undone. */
+  function windowSize(width: number, height: number): () => void {
+    const element = document.documentElement
+    const old = ['clientWidth', 'clientHeight'].map(
+      key => [key, Object.getOwnPropertyDescriptor(element, key)] as const
+    )
+    for (const [key, value] of [
+      ['clientWidth', width],
+      ['clientHeight', height]
+    ] as const)
+      Object.defineProperty(element, key, {
+        configurable: true,
+        get: () => value
+      })
+    window.dispatchEvent(new window.Event('resize'))
+    return () => {
+      for (const [key, descriptor] of old)
+        if (descriptor != null) Object.defineProperty(element, key, descriptor)
+        else Reflect.deleteProperty(element, key)
+      window.dispatchEvent(new window.Event('resize'))
+    }
+  }
+  const results = async (
+    onExport: () => Promise<void> = async () => {}
+  ): Promise<void> => {
+    close = await mountAssessment(
+      <AssessmentResultsView
+        data={fieldExample()}
+        userId="cal"
+        onInclude={async () => {}}
+        onExport={onExport}
+      />
+    )
+  }
+  const entry = async (
+    onWrite: (cell: EntryCell) => Promise<{ version: number }> = async () => ({
+      version: 1
+    })
+  ): Promise<void> => {
+    close = await mountAssessment(
+      <AssessmentEntry
+        data={fieldExample()}
+        userId="cal"
+        onWrite={onWrite}
+        onBack={() => {}}
+      />
+    )
+  }
+  /** The heading's own text node, inside its sort button. */
+  const headingText = (label: string): HTMLElement =>
+    [...button(label).querySelectorAll<HTMLElement>('[dir="auto"]')].at(-1)!
+
+  it('heads the results’ number column “#”, its sort arrow on the same line, and keeps each row’s height across a sort by number', async () => {
+    await results()
+    const rowHeights = (): string[] =>
+      [...document.querySelectorAll<HTMLElement>('[aria-label^="View "]')].map(
+        row => row.style.height
+      )
+    const before = rowHeights()
+    expect(before.length).greaterThan(0)
+    expect(new Set(before)).deep.eq(new Set(['54px']))
+    // Sorted by number from the start: “#” and its arrow, one line.
+    expect(headingText('Player number ascending').textContent).eq('# ↑')
+    expect(
+      getComputedStyle(headingText('Player number ascending')).whiteSpace
+    ).eq('nowrap')
+    await click('Player number ascending')
+    expect(headingText('Player number descending').textContent).eq('# ↓')
+    expect(
+      getComputedStyle(headingText('Player number descending')).whiteSpace
+    ).eq('nowrap')
+    expect(rowHeights()).deep.eq(before)
+    // The entry table's heading is the same “#”, spoken as the number.
+    await close!()
+    close = undefined
+    await entry()
+    expect(headingText('Player number ascending').textContent).eq('# ↑')
+    await click('Player number ascending')
+    expect(headingText('Player number descending').textContent).eq('# ↓')
+  })
+
+  it('keeps each entry row on one line on a narrow phone, the name ending in an ellipsis and the wheel at its right', async () => {
+    const restore = windowSize(320, 640)
+    try {
+      await entry()
+      const wheel = document.querySelector<HTMLElement>(
+        '[aria-label="Throwing for Ted Williams"]'
+      )!
+      const note = button('Edit Observation for Ted Williams')
+      // The row that holds both the player and the wheel.
+      let row = wheel.parentElement
+      while (row != null && !row.contains(note)) row = row.parentElement
+      expect(row).not.eq(null)
+      expect(getComputedStyle(row!).flexDirection).eq('row')
+      const name = [...row!.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === 'Ted Williams'
+      )!
+      expect(getComputedStyle(name).whiteSpace).eq('nowrap')
+      expect(getComputedStyle(name).textOverflow).eq('ellipsis')
+      // Number, name, then the wheel.
+      expect(
+        name.compareDocumentPosition(wheel) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.eq(0)
+    } finally {
+      restore()
+    }
+  })
+
+  it('turns the number into a spinner while a rating saves, then a green check, then fades the number back', async () => {
+    let finish: (version: { version: number }) => void = () => {}
+    await entry(
+      async () =>
+        await new Promise<{ version: number }>(resolve => {
+          finish = resolve
+        })
+    )
+    const status = (): HTMLElement =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="assessment-save-status"]'
+        )
+      ].find(
+        node =>
+          node.parentElement?.textContent?.includes('Ted Williams') === true
+      )!
+    const number = (): HTMLElement =>
+      [...status().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === '10'
+      )!
+    const shown = (): number => {
+      const opacity = number().style.opacity
+      return Number(opacity === '' ? '1' : opacity)
+    }
+    expect(shown()).eq(1)
+    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Throwing for Ted Williams"]')!
+        .dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'ArrowRight',
+            bubbles: true
+          })
+        )
+    })
+    await wait(200)
+    // Saving: a spinner in the number's place, which fades out under it.
+    expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
+    await wait(400)
+    expect(shown()).eq(0)
+    await act(async () => {
+      finish({ version: 2 })
+    })
+    await wait(50)
+    // Saved: the spinner turns to the green check.
+    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+    const check = status().querySelector<HTMLElement>('[aria-label="Saved"]')
+    expect(check).not.eq(null)
+    expect(check!.childElementCount).greaterThan(0)
+    expect(shown()).eq(0)
+    // Two seconds on the check fades, and the number fades back in.
+    await wait(2000 + 300 + 400)
+    expect(status().querySelector('[aria-label="Saved"]')).eq(null)
+    expect(shown()).eq(1)
+    // The column kept its width throughout.
+    expect(status().style.width).eq(2 * getTheme().rem(1) + 'px')
+  })
+
+  it('shows Combined and My ratings as one SegmentedPill', async () => {
+    await results()
+    const pill = document.querySelector<HTMLElement>(
+      '[role="tablist"][aria-label="Ratings shown"]'
+    )!
+    expect(pill).not.eq(null)
+    const tabs = [...pill.querySelectorAll<HTMLElement>('[role="tab"]')]
+    expect(tabs.map(t => t.getAttribute('aria-label'))).deep.eq([
+      'Combined ratings',
+      'My ratings'
+    ])
+    expect(tabs.map(t => t.getAttribute('aria-selected'))).deep.eq([
+      'true',
+      'false'
+    ])
+    // Neither is a button of its own any more.
+    expect(
+      [...document.querySelectorAll('[role="button"]')].filter(n =>
+        ['Combined ratings', 'My ratings'].includes(n.textContent ?? '')
+      )
+    ).length(0)
+    await tab('My ratings')
+    expect(tabs.map(t => t.getAttribute('aria-selected'))).deep.eq([
+      'false',
+      'true'
+    ])
+  })
+
+  it('draws the AssessorSheet’s green Done at the foot on a phone and at the top right on the web', async () => {
+    const data = fieldExample()
+    const green = colour(getTheme().primaryButtonColor)
+    const previous = Platform.OS
+    try {
+      for (const platform of ['web', 'ios'] as const) {
+        Platform.OS = platform
+        let dismissed = 0
+        close = await mountAssessment(
+          <AssessorSheet
+            assessment={data.assessment}
+            player={data.players[0]}
+            onClose={() => {
+              dismissed++
+            }}
+            onInclude={async () => {}}
+          />
+        )
+        const done = [
+          ...document.querySelectorAll<HTMLElement>('[role="button"]')
+        ].filter(n => n.textContent === 'Done')
+        expect(done, platform).length(1)
+        expect(getComputedStyle(done[0]).backgroundColor, platform).eq(green)
+        const rows = document.querySelector(
+          '[data-testid="assessment-assessor-rows"]'
+        )!
+        const after =
+          rows.compareDocumentPosition(done[0]) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+        if (platform === 'web') {
+          // Above the rows, the last thing in the title's row.
+          expect(after, platform).eq(0)
+          expect(done[0].parentElement!.textContent).contains(
+            data.assessment.name
+          )
+          expect(done[0].parentElement!.lastElementChild).eq(done[0])
+        } else {
+          // Below the rows, at the sheet's foot.
+          expect(after, platform).not.eq(0)
+        }
+        await act(async () => {
+          done[0].click()
+        })
+        expect(dismissed, platform).eq(1)
+        await close()
+        close = undefined
+      }
+    } finally {
+      Platform.OS = previous
+    }
+  })
+
+  it('draws Export CSV as a secondary pill with the share_windows icon', async () => {
+    let exported = 0
+    await results(async () => {
+      exported++
+    })
+    const exportButton = iconButton('Export CSV')
+    // The web draws the icon by its name, ahead of the label.
+    expect(exportButton.textContent).contains('share_windows')
+    expect(nativeProp<string>(exportButton, 'kind')).eq('secondary')
+    expect(getComputedStyle(exportButton).backgroundColor).eq(
+      colour(getTheme().secondaryButtonColor)
+    )
+    await act(async () => {
+      exportButton.click()
+    })
+    expect(exported).eq(1)
+  })
+
+  it('has no Back on Results, Define ratings or entry', async () => {
+    let backs = 0
+    const onBack = (): void => {
+      backs++
+    }
+    const data = fieldExample()
+    for (const screen of [
+      <AssessmentResultsView
+        key="results"
+        data={data}
+        userId="cal"
+        onInclude={async () => {}}
+        onExport={async () => {}}
+      />,
+      <RubricEditor
+        key="rubric"
+        assessment={data.assessment}
+        onSave={async () => {}}
+        onBack={onBack}
+      />,
+      <AssessmentEntry
+        key="entry"
+        data={data}
+        userId="cal"
+        onWrite={async () => ({ version: 1 })}
+        onBack={onBack}
+      />
+    ]) {
+      close = await mountAssessment(screen)
+      expect(page()).contains(
+        screen.key === 'rubric' ? 'Define ratings' : data.assessment.name
+      )
+      expect(hasButton('Back'), String(screen.key)).eq(false)
+      await close()
+      close = undefined
+    }
+    expect(backs).eq(0)
+  })
+
+  it('opens Visible columns as a bottom Sheet at most ¾ of the screen high, every column’s Switch on', async () => {
+    const restore = windowSize(390, 800)
+    try {
+      await results()
+      const sheet = (): HTMLElement | null =>
+        document.querySelector<HTMLElement>(
+          '[data-testid="assessment-columns-sheet"]'
+        )
+      expect(sheet()).eq(null)
+      await click('Columns')
+      expect(sheet()).not.eq(null)
+      expect(sheet()!.textContent).contains('Visible columns')
+      // From the bottom of the screen, no higher than three quarters of it.
+      expect(getComputedStyle(sheet()!.parentElement!).justifyContent).eq(
+        'flex-end'
+      )
+      expect(sheet()!.style.maxHeight).eq('600px')
+      const switches = [
+        ...sheet()!.querySelectorAll<HTMLInputElement>('input[role="switch"]')
+      ]
+      expect(switches.length).greaterThan(1)
+      expect(switches.every(s => s.checked)).eq(true)
+      const labels = switches.map(s => s.getAttribute('aria-label') ?? '')
+      expect(labels.every(label => label.startsWith('Show '))).eq(true)
+      expect(labels).includes('Show Skills observed')
+      // A row names its column beside its switch.
+      for (const label of labels)
+        expect(sheet()!.textContent).contains(label.slice('Show '.length))
+      // Off, then on again.
+      const observed = switches[labels.indexOf('Show Skills observed')]
+      await act(async () => {
+        observed.click()
+      })
+      expect(observed.checked).eq(false)
+      await act(async () => {
+        observed.click()
+      })
+      expect(observed.checked).eq(true)
+      await click('Done')
+      await wait(EXIT_MS + 120)
+      expect(sheet()).eq(null)
+    } finally {
+      restore()
+    }
   })
 })

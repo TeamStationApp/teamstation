@@ -134,12 +134,14 @@ describe('editable rating wheel', () => {
         await new Promise(resolve => setTimeout(resolve, 400))
       })
     }
-    // Two 40 pt steps left of 0, toward the maximum.
+    // Past two 20 pt steps left of where the touch began, toward the
+    // maximum, settling back onto the second: the numbers sit at half the
+    // wheel's pitch, a number to each 20 pt.
     await pan('onBegin', 100, 40)
     await pan('onActivate', 90, 40)
-    await pan('onUpdate', 25, 40)
-    await pan('onDeactivate', 25, 40)
-    await pan('onFinalize', 25, 40)
+    await pan('onUpdate', 55, 40)
+    await pan('onDeactivate', 55, 40)
+    await pan('onFinalize', 55, 40)
     expect(writes).deep.eq([])
     await rest()
     expect(writes).deep.eq([2])
@@ -151,9 +153,12 @@ describe('editable rating wheel', () => {
     await pan('onFinalize', 50, 40, true)
     await rest()
     expect(writes).deep.eq([2])
-    await pan('onBegin', 100, 40)
+    // A hold on the centre number, the middle of the five-number wheel,
+    // opens entry.
+    expect(view().style.width).eq('100px')
+    await pan('onBegin', 50, 40)
     await new Promise(resolve => setTimeout(resolve, 110))
-    await pan('onFinalize', 100, 40, true)
+    await pan('onFinalize', 50, 40, true)
     expect(document.querySelector('[aria-label="Enter rating"]')).not.eq(null)
   })
 })

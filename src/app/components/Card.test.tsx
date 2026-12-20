@@ -167,4 +167,42 @@ describe('card content spacing', () => {
     })
     expect(presses).equals(1)
   })
+
+  it('keeps a row’s press and draws no chevron with chevron={false}', async () => {
+    let presses = 0
+    const chevrons = (node: Element): number =>
+      [...node.querySelectorAll('*')].filter(
+        n => n.childElementCount === 0 && n.textContent === 'chevron_right'
+      ).length
+    const card = await render(
+      <ListCard>
+        <ListRow
+          title="Opens with a chevron"
+          onPress={() => {
+            presses++
+          }}
+        />
+        <ListRow
+          title="Opens without one"
+          chevron={false}
+          onPress={() => {
+            presses += 10
+          }}
+        />
+      </ListCard>,
+      tsBallpark
+    )
+    const [withChevron, without] = [
+      ...card.querySelectorAll<HTMLElement>('[role="button"]')
+    ]
+    // One chevron in the card: the first row's.
+    expect(chevrons(card)).equals(1)
+    expect(withChevron.textContent).contains('chevron_right')
+    expect(chevrons(without)).equals(0)
+    expect(without.textContent).not.contains('chevron_right')
+    await act(async () => {
+      without.click()
+    })
+    expect(presses).equals(10)
+  })
 })

@@ -288,6 +288,12 @@ interface Setup {
   playbackUrl?: (videoId: string) => string | null
   /** The person umpires for a league: Home offers Help Umpire. */
   onOpenUmpireSchedule?: () => void
+  /** A league's assessments and drafts, by league id. */
+  assessments?: (leagueId: string) => Promise<unknown[]>
+  assessment?: (leagueId: string, id: string) => Promise<unknown>
+  drafts?: (leagueId: string) => Promise<unknown[]>
+  /** Given, Home can open a started assessment and draft. */
+  runs?: boolean
 }
 
 interface Calls {
@@ -299,6 +305,10 @@ interface Calls {
   guardedAsked: number
   playbacks: string[]
   details: string[]
+  /** Each league's assessments, assessment and drafts asked for. */
+  asked: string[]
+  /** Each assessment and draft opened, with its league. */
+  runs: string[][]
 }
 
 async function mount(setup: Setup = {}): Promise<Calls> {
@@ -310,9 +320,30 @@ async function mount(setup: Setup = {}): Promise<Calls> {
     players: [],
     guardedAsked: 0,
     playbacks: [],
-    details: []
+    details: [],
+    asked: [],
+    runs: []
   }
   const client = {
+    assessments: {
+      list: async (leagueId: string) => {
+        calls.asked.push('assessments ' + leagueId)
+        const list = await (setup.assessments ?? (async () => []))(leagueId)
+        return { canAdmin: false, assessments: list }
+      },
+      detail: async (leagueId: string, id: string) => {
+        calls.asked.push('assessment ' + leagueId + ' ' + id)
+        if (setup.assessment == null) throw new Error('No assessment')
+        return await setup.assessment(leagueId, id)
+      }
+    },
+    drafts: {
+      list: async (leagueId: string) => {
+        calls.asked.push('drafts ' + leagueId)
+        const list = await (setup.drafts ?? (async () => []))(leagueId)
+        return { canAdmin: false, drafts: list }
+      }
+    },
     guardedPlayers: async () => {
       calls.guardedAsked++
       return await (setup.players ?? (async () => []))()
@@ -429,6 +460,20 @@ async function mount(setup: Setup = {}): Promise<Calls> {
                 : (...args) => {
                     calls.players.push(args)
                   }
+            }
+            onOpenAssessment={
+              setup.runs === true
+                ? (leagueId, id) => {
+                    calls.runs.push(['assessment', leagueId, id])
+                  }
+                : undefined
+            }
+            onOpenDraft={
+              setup.runs === true
+                ? (leagueId, id) => {
+                    calls.runs.push(['draft', leagueId, id])
+                  }
+                : undefined
             }
           />
         </ThemeProvider>
@@ -1248,6 +1293,271 @@ describe('the home screen’s players', function () {
     // The newest one is the one a tap uses.
     await press(labelled('Jordan P'))
     expect(opened).deep.equals(['third'])
+  })
+})
+
+/** A league with a picture, so its emblem can be found in a row. */
+function pictured(id: string, name: string): PublicGroup {
+  return asPublicGroup({
+    id,
+    kind: 'league',
+    name,
+    imageUrl: `https://img.example/${id}.png`,
+    locality: null
+  })
+}
+
+/** An assessment as a league's list carries it, in `state`. */
+function assessmentRow(
+  leagueId: string,
+  id: string,
+  name: string,
+  state: 'setup' | 'open' | 'closed'
+): unknown {
+  return {
+    id,
+    leagueId,
+    name,
+    state,
+    version: 1,
+    createdAt: '2026-05-01T00:00:00.000Z',
+    closedAt: null,
+    closedBy: null,
+    playerCount: 12,
+    assessorCount: 2
+  }
+}
+
+/** A draft as a league's list carries it, in `state`. */
+function draftRow(
+  leagueId: string,
+  id: string,
+  name: string,
+  state: 'setup' | 'live' | 'paused' | 'finished' | 'published'
+): unknown {
+  return {
+    id,
+    leagueId,
+    name,
+    seasonId: 'sea_spring',
+    state,
+    version: 1,
+    pickOrder: 'snake'
+  }
+}
+
+/** The rows of the Assessments and Drafts section, by their labels. */
+function runRows(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="button"]')]
+    .map(node => node.getAttribute('aria-label') ?? '')
+    .filter(label => label.startsWith('Run '))
+}
+
+describe('the home screen’s assessments and drafts', function () {
+  // The Shell reads the account's chat age on mount: confirmed here.
+  confirmedChatAgeHooks()
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  })
+
+  it('lists them between Your Players and Help Umpire, under the league’s emblem, and opens each', async function () {
+    const calls = await mount({
+      runs: true,
+      players: async () => [guarded(7, 'Jordan P')],
+      groups: async () => [pictured('lea_alta', 'Alta League')],
+      onOpenUmpireSchedule: () => undefined,
+      assessments: async leagueId => [
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open'),
+        assessmentRow(leagueId, 'sun', 'Sunday tryouts', 'open'),
+        assessmentRow(leagueId, 'mon', 'Monday tryouts', 'setup'),
+        assessmentRow(leagueId, 'old', 'Old tryouts', 'closed')
+      ],
+      // Only Saturday's assessors include this person.
+      assessment: async (leagueId, id) => ({
+        id,
+        name: id === 'sat' ? 'Saturday tryouts' : 'Sunday tryouts',
+        assigned: id === 'sat'
+      }),
+      drafts: async leagueId => [
+        draftRow(leagueId, 'd_live', 'Spring draft', 'live'),
+        draftRow(leagueId, 'd_paused', 'Fall draft', 'paused'),
+        draftRow(leagueId, 'd_setup', 'Setup draft', 'setup'),
+        draftRow(leagueId, 'd_done', 'Finished draft', 'finished'),
+        draftRow(leagueId, 'd_out', 'Published draft', 'published')
+      ]
+    })
+    await act(async () => {
+      await delay(20)
+    })
+    const page = text()
+    expect(page.indexOf('YOUR PLAYERS')).lessThan(
+      page.indexOf('ASSESSMENTS AND DRAFTS')
+    )
+    expect(page.indexOf('ASSESSMENTS AND DRAFTS')).lessThan(
+      page.indexOf('HELP UMPIRE')
+    )
+    // An assigned open assessment, and the live and the paused draft.
+    expect(runRows()).deep.equals([
+      'Run Assessment, Saturday tryouts',
+      'Run Draft, Spring draft',
+      'Run Draft, Fall draft'
+    ])
+    // Only the open assessments are read for whether this person rates.
+    const read = calls.asked.filter(call => call.startsWith('assessment '))
+    expect(read).members(['assessment lea_alta sat', 'assessment lea_alta sun'])
+    expect(read).has.lengthOf(2)
+    for (const label of runRows())
+      expect(
+        labelled(label).querySelector(
+          'img[src="https://img.example/lea_alta.png"]'
+        ),
+        label
+      ).not.equals(null)
+    await press(labelled('Run Assessment, Saturday tryouts'))
+    await press(labelled('Run Draft, Fall draft'))
+    expect(calls.runs).deep.equals([
+      ['assessment', 'lea_alta', 'sat'],
+      ['draft', 'lea_alta', 'd_paused']
+    ])
+  })
+
+  it('keeps the other leagues’ rows when one league cannot be read', async function () {
+    const calls = await mount({
+      runs: true,
+      groups: async () => [
+        pictured('lea_alta', 'Alta League'),
+        pictured('lea_bay', 'Bay League')
+      ],
+      assessments: async leagueId => {
+        if (leagueId === 'lea_alta') throw new Error('No league')
+        return [assessmentRow(leagueId, 'sat', 'Bay tryouts', 'open')]
+      },
+      assessment: async (leagueId, id) => ({
+        id,
+        name: 'Bay tryouts',
+        assigned: true
+      }),
+      drafts: async leagueId => {
+        if (leagueId === 'lea_alta') throw new Error('No league')
+        return [draftRow(leagueId, 'd_bay', 'Bay draft', 'live')]
+      }
+    })
+    await act(async () => {
+      await delay(20)
+    })
+    expect(calls.asked).includes('assessments lea_alta')
+    expect(calls.asked).includes('drafts lea_alta')
+    expect(runRows()).deep.equals([
+      'Run Assessment, Bay tryouts',
+      'Run Draft, Bay draft'
+    ])
+    expect(text()).not.includes('No league')
+  })
+
+  it('has no section and asks nothing when Home cannot open them, or there are none', async function () {
+    const lists = {
+      groups: async () => [pictured('lea_alta', 'Alta League')],
+      assessments: async (leagueId: string) => [
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open')
+      ],
+      assessment: async (leagueId: string, id: string) => ({
+        id,
+        name: 'Saturday tryouts',
+        assigned: true
+      }),
+      drafts: async (leagueId: string) => [
+        draftRow(leagueId, 'd_live', 'Spring draft', 'live')
+      ]
+    }
+    const unable = await mount(lists)
+    await act(async () => {
+      await delay(20)
+    })
+    expect(text()).includes('Alta League')
+    expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
+    expect(unable.asked).deep.equals([])
+    await act(async () => {
+      root?.unmount()
+    })
+
+    // Nothing started that this person takes part in: no section either.
+    const none = await mount({
+      ...lists,
+      runs: true,
+      assessment: async (leagueId: string, id: string) => ({
+        id,
+        name: 'Saturday tryouts',
+        assigned: false
+      }),
+      drafts: async (leagueId: string) => [
+        draftRow(leagueId, 'd_setup', 'Spring draft', 'setup')
+      ]
+    })
+    await act(async () => {
+      await delay(20)
+    })
+    expect(none.asked).includes('drafts lea_alta')
+    expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
+    expect(runRows()).deep.equals([])
+  })
+
+  it('asks for nothing with no signal', async function () {
+    const phone = await storedHomePhone({
+      teams: [],
+      seasons: [],
+      leagues: [
+        {
+          ...pictured('lea_alta', 'Alta League'),
+          direct: true,
+          source: 'member'
+        }
+      ]
+    })
+    const asked: string[] = []
+    Object.assign(phone.client.assessments, {
+      list: async (leagueId: string) => {
+        asked.push('assessments ' + leagueId)
+        throw new TypeError('Load failed')
+      }
+    })
+    Object.assign(phone.client.drafts, {
+      list: async (leagueId: string) => {
+        asked.push('drafts ' + leagueId)
+        throw new TypeError('Load failed')
+      }
+    })
+    try {
+      const host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <HomeScreen
+              client={phone.client}
+              now={JUST_AFTER}
+              onOpenTeam={() => undefined}
+              onOpenSeason={() => undefined}
+              onOpenGame={() => undefined}
+              onOpenAssessment={() => undefined}
+              onOpenDraft={() => undefined}
+            />
+          </ThemeProvider>
+        )
+      })
+      await act(async () => {
+        await delay(30)
+      })
+      expect(phone.client.offline).equals(true)
+      expect(text()).includes('Alta League')
+      expect(asked).deep.equals([])
+      expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
+    } finally {
+      await phone.done()
+    }
   })
 })
 

@@ -282,12 +282,10 @@ export function LeagueAssessmentsScreen({
     string,
     PoolDetail
   > | null>(null)
+  // Only the lists read them here: an Add page's search reads the same
+  // people once, through `readPeople`.
   const listRole =
-    page === 'players' || page === 'playersAdd'
-      ? 'player'
-      : page === 'assessors' || page === 'assessorsAdd'
-        ? 'assessor'
-        : null
+    page === 'players' ? 'player' : page === 'assessors' ? 'assessor' : null
   const listVersion = detail?.version
   useEffect(() => {
     if (!shown || recordId == null || listRole == null) return
@@ -645,7 +643,6 @@ export function LeagueAssessmentsScreen({
       <AssessmentResultsView
         data={data}
         userId={userId}
-        onBack={onBack}
         onExport={exportCsv}
         onInclude={async (p, a, included, v) => {
           try {

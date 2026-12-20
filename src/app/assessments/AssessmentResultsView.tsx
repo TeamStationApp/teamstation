@@ -43,7 +43,6 @@ interface Props {
   userId: string
   onInclude: AssessorSheetProps['onInclude']
   onExport: (query: ResultQuery, columns: string[]) => Promise<void>
-  onBack: () => void
 }
 export function AssessmentResultsView({
   data,

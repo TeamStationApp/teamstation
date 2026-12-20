@@ -10,6 +10,7 @@ import {
   nativeProp
 } from '../../test/assessmentUiHarness'
 import { Wheel } from './Wheel'
+import { WHEEL_PITCH } from './wheelTouch'
 
 let close: (() => Promise<void>) | undefined
 let restoreWidth: (() => void) | undefined
@@ -82,6 +83,13 @@ async function mount(start = 5, width = 1440): Promise<Mounted> {
   close = await mountAssessment(<Held />)
   return { writes, opened: () => opened }
 }
+/**
+ * The on-screen step between numbers: half the logical `WHEEL_PITCH` that
+ * the offset and snapping keep. A seven-number wheel is 140 points wide, its
+ * centre at 70.
+ */
+const STEP = WHEEL_PITCH / 2
+const CENTRE = 70
 const wheel = (): HTMLElement =>
   document.querySelector<HTMLElement>('[aria-label="Arm for Ted"]')!
 const number = (i: number): HTMLElement =>
@@ -98,7 +106,7 @@ async function pan(
   ).config
   await act(async () => {
     config[name]({
-      x: 140,
+      x: CENTRE,
       y: 24,
       velocityX: 0,
       canceled: false,
@@ -144,31 +152,42 @@ async function until(done: () => boolean, ms = 3000): Promise<void> {
 }
 
 describe('horizontal wheel', () => {
-  it('keeps a 40 pt pitch and a seven-number width from 320 pt up, and five below', async () => {
+  it('draws its numbers 20 points apart, half the 40-point pitch, seven wide from 320 pt up, and five below', async () => {
+    expect(STEP).eq(20)
     for (const width of [320, 768, 1440]) {
       await mount(5, width)
-      expect(wheel().style.width, String(width)).eq('280px')
-      for (const i of [2, 4, 5, 6, 8]) expect(placeOf(i)).eq((i - 5) * 40)
+      expect(wheel().style.width, String(width)).eq('140px')
+      for (const i of [2, 4, 5, 6, 8]) expect(placeOf(i)).eq((i - 5) * STEP)
       await close!()
       close = undefined
     }
     await mount(5, 300)
-    expect(wheel().style.width).eq('200px')
-    expect(placeOf(7)).eq(80)
+    expect(wheel().style.width).eq('100px')
+    expect(placeOf(7)).eq(2 * STEP)
   })
-  it('shrinks and dims numbers with their distance from the centre', async () => {
+  it('draws the centre number at full size, and each further one smaller, dimmed toward the edge', async () => {
     await mount(5)
     const look = (i: number): [number, number] => [
       Number(/scale\(([\d.]+)\)/.exec(number(i).style.transform)![1]),
       Number(number(i).style.opacity)
     ]
+    // `numberScale`: 1 at the centre, halved by two numbers out, and 15%
+    // smaller again for each number, compounding.
+    const numberScale = (d: number): number =>
+      (1 / (1 + 0.5 * d)) * Math.pow(0.85, d)
     expect(look(5)).deep.eq([1, 1])
     const [scale, opacity] = look(6)
-    expect(scale).closeTo(0.9, 1e-6)
+    expect(scale).closeTo(numberScale(1), 1e-6)
+    expect(scale).closeTo(0.85 / 1.5, 1e-6)
     expect(opacity).closeTo(1 - 0.65 / 3, 1e-6)
     expect(look(4)).deep.eq(look(6))
-    expect(look(8)[0]).closeTo(0.7, 1e-6)
+    expect(look(7)[0]).closeTo(numberScale(2), 1e-6)
+    expect(look(8)[0]).closeTo(numberScale(3), 1e-6)
     expect(look(8)[1]).closeTo(0.35, 1e-6)
+    // Each number out is smaller than the one before it.
+    const scales = [5, 6, 7, 8].map(i => look(i)[0])
+    for (let at = 1; at < scales.length; at++)
+      expect(scales[at]).lessThan(scales[at - 1])
     // The one in the centre is drawn as the current value.
     expect(number(5).textContent).eq('5')
   })
@@ -179,59 +198,80 @@ describe('horizontal wheel', () => {
       value: (ms: number) => ticks.push(ms)
     })
     const { writes } = await mount(5)
-    await pan('onBegin', { x: 140 })
-    await pan('onActivate', { x: 120 })
-    await pan('onUpdate', { x: 100 })
+    await pan('onBegin', { x: CENTRE })
+    await pan('onActivate', { x: CENTRE - 10 })
+    await pan('onUpdate', { x: CENTRE - 20 })
     await wait(30)
+    // One step of the finger is one number.
     expect(placeOf(6)).eq(0)
-    // 260 points a second carries 130 points: three more numbers.
-    await pan('onDeactivate', { x: 100, velocityX: -260 })
-    await pan('onFinalize', { x: 100 })
+    // 200 points a second, 400 in the offset's units, carries 200 of them:
+    // five more numbers.
+    await pan('onDeactivate', { x: CENTRE - 20, velocityX: -200 })
+    await pan('onFinalize', { x: CENTRE - 20 })
     await wait(100)
     expect(writes).deep.eq([])
-    expect(placeOf(7)).within(-40, 40)
+    // Coasting: past 6, short of 11.
+    expect(placeOf(6)).lessThan(0)
+    expect(placeOf(11)).greaterThan(0)
     await until(() => writes.length > 0)
-    expect(writes).deep.eq([9])
-    expect(placeOf(9)).eq(0)
-    // A tick for each number passed: 6 under the finger, then 7, 8 and 9
+    expect(writes).deep.eq([11])
+    expect(placeOf(11)).eq(0)
+    // A tick for each number passed: 6 under the finger, then 7 to 11
     // (a dropped frame can fold two into one).
-    expect(ticks.length).within(3, 4)
+    expect(ticks.length).within(5, 6)
     expect(ticks.every(ms => ms === 8)).eq(true)
     await wait(200)
-    expect(writes).deep.eq([9])
+    expect(writes).deep.eq([11])
+  })
+  it('scales a drag to WHEEL_PITCH units: each 20 points of finger is one number', async () => {
+    const { writes } = await mount(5)
+    // 40 points left, released still: two numbers on.
+    await flick(CENTRE, CENTRE - 2 * STEP, 0)
+    await until(() => writes.length > 0)
+    expect(writes).deep.eq([7])
+    expect(placeOf(7)).eq(0)
+    // 20 points right: one number back.
+    await flick(CENTRE, CENTRE + STEP, 0)
+    await until(() => writes.length > 1)
+    expect(writes).deep.eq([7, 6])
+    // Under half a step, 9 points, rests where it was.
+    await flick(CENTRE, CENTRE - 9, 0)
+    await wait(400)
+    expect(writes).deep.eq([7, 6])
+    expect(placeOf(6)).eq(0)
   })
   it('snaps a slow release to the nearest number and clamps a flick at either end', async () => {
     const { writes } = await mount(5)
-    await flick(140, 115, -50)
+    await flick(CENTRE, CENTRE - 12, -25)
     await until(() => writes.length > 0)
     expect(writes).deep.eq([6])
-    await flick(140, 100, -5000)
+    await flick(CENTRE, CENTRE - 20, -2500)
     await until(() => writes.length > 1)
     expect(writes).deep.eq([6, 20])
     expect(placeOf(20)).eq(0)
-    await flick(140, 400, 5000)
+    await flick(CENTRE, CENTRE + 130, 2500)
     await until(() => writes.length > 2)
     expect(writes).deep.eq([6, 20, 0])
   })
   it('stretches past an end and settles back without committing', async () => {
     const { writes } = await mount(0)
-    await pan('onBegin', { x: 100 })
-    await pan('onUpdate', { x: 300 })
+    await pan('onBegin', { x: 50 })
+    await pan('onUpdate', { x: 150 })
     await wait(30)
-    // Dragged 200 points past N/A, it moves less than that.
-    expect(placeOf(0)).within(1, 199)
-    await pan('onDeactivate', { x: 300 })
-    await pan('onFinalize', { x: 300 })
+    // Dragged 100 points past N/A, it moves less than that.
+    expect(placeOf(0)).within(1, 99)
+    await pan('onDeactivate', { x: 150 })
+    await pan('onFinalize', { x: 150 })
     await wait(400)
     expect(placeOf(0)).eq(0)
     expect(writes).deep.eq([])
   })
   it('returns a drag the system cancels to the committed value', async () => {
     const { writes } = await mount(5)
-    await pan('onBegin', { x: 140 })
-    await pan('onUpdate', { x: 60 })
-    await pan('onDeactivate', { x: 60, canceled: true })
-    await pan('onFinalize', { x: 60, canceled: true })
+    await pan('onBegin', { x: CENTRE })
+    await pan('onUpdate', { x: CENTRE - 40 })
+    await pan('onDeactivate', { x: CENTRE - 40, canceled: true })
+    await pan('onFinalize', { x: CENTRE - 40, canceled: true })
     await wait(400)
     expect(placeOf(5)).eq(0)
     expect(writes).deep.eq([])
@@ -245,26 +285,45 @@ describe('horizontal wheel', () => {
     await wait(110)
     await pan('onFinalize', { y: 40, canceled: true })
     expect(opened()).eq(0)
-    await pan('onBegin', { x: 175 })
+    // Outside the centre's target, a hold is a tap on 6.
+    await pan('onBegin', { x: CENTRE + 17.5 })
     await wait(110)
-    await pan('onFinalize', { x: 175, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 17.5, canceled: true })
     expect(opened()).eq(0)
     await wait(400)
     await pan('onBegin', {})
     await wait(110)
-    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 1, y: 25, canceled: true })
     expect(opened()).eq(1)
+    expect(writes).deep.eq([6])
+  })
+  it('takes a hold as the centre within STEP * 0.75, 15 points, either side', async () => {
+    const { writes, opened } = await mount(5)
+    for (const x of [CENTRE + 14, CENTRE - 14]) {
+      await pan('onBegin', { x })
+      await wait(110)
+      await pan('onFinalize', { x, canceled: true })
+    }
+    expect(opened()).eq(2)
+    expect(writes).deep.eq([])
+    // Just past it, the hold is a tap that glides the next number in.
+    await pan('onBegin', { x: CENTRE + STEP * 0.75 + 1 })
+    await wait(110)
+    await pan('onFinalize', { x: CENTRE + STEP * 0.75 + 1, canceled: true })
+    expect(opened()).eq(2)
+    await until(() => writes.length > 0)
     expect(writes).deep.eq([6])
   })
   it('glides a tapped side number to the centre and commits it', async () => {
     const { writes } = await mount(5)
-    await pan('onBegin', { x: 225 })
-    await pan('onFinalize', { x: 225, canceled: true })
+    // 42.5 points right of the centre: 2.1 steps, so 7.
+    await pan('onBegin', { x: CENTRE + 42.5 })
+    await pan('onFinalize', { x: CENTRE + 42.5, canceled: true })
     expect(writes).deep.eq([])
     await until(() => writes.length > 0)
     expect(writes).deep.eq([7])
-    await pan('onBegin', { x: 30 })
-    await pan('onFinalize', { x: 30, canceled: true })
+    await pan('onBegin', { x: CENTRE - 55 })
+    await pan('onFinalize', { x: CENTRE - 55, canceled: true })
     await until(() => writes.length > 1)
     expect(writes).deep.eq([7, 4])
   })
@@ -340,18 +399,18 @@ describe('horizontal wheel', () => {
   })
   it('stops a coasting wheel on a touch and rests it on the nearest number', async () => {
     const { writes, opened } = await mount(5)
-    await flick(140, 100, -3000)
+    await flick(CENTRE, CENTRE - 20, -1500)
     await wait(60)
-    await pan('onBegin', { x: 225 })
+    await pan('onBegin', { x: CENTRE + 42.5 })
     await wait(110)
-    await pan('onFinalize', { x: 225, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 42.5, canceled: true })
     await until(() => writes.length > 0)
     expect(writes).length(1)
     expect(writes[0]).within(7, 19)
     expect(placeOf(writes[0])).eq(0)
     expect(opened()).eq(0)
     // One stopped by a scroll of the list rests the same way.
-    await flick(140, 180, 3000)
+    await flick(CENTRE, CENTRE + 20, 1500)
     await wait(60)
     await pan('onBegin', {})
     await pan('onFinalize', { y: 70, canceled: true })
@@ -415,7 +474,7 @@ describe('horizontal wheel', () => {
     // The pan fails on the vertical move; nothing turns or opens.
     await pan('onBegin', {})
     await wait(110)
-    await pan('onFinalize', { x: 141, y: 70, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 1, y: 70, canceled: true })
     await wait(300)
     expect(placeOf(5)).eq(0)
     expect(writes).deep.eq([])
@@ -464,25 +523,25 @@ describe('horizontal wheel', () => {
       )
     }
     close = await mountAssessment(<Filtered />)
-    // Released toward 9, as in the coast above, and taken away mid-coast.
-    await pan('onBegin', { x: 140 })
-    await pan('onUpdate', { x: 100 })
-    await pan('onDeactivate', { x: 100, velocityX: -260 })
-    await pan('onFinalize', { x: 100 })
+    // Released toward 11, as in the coast above, and taken away mid-coast.
+    await pan('onBegin', { x: CENTRE })
+    await pan('onUpdate', { x: CENTRE - 20 })
+    await pan('onDeactivate', { x: CENTRE - 20, velocityX: -200 })
+    await pan('onFinalize', { x: CENTRE - 20 })
     await wait(30)
     expect(writes).deep.eq([])
     await click('Hide')
     expect(wheel()).eq(null)
-    expect(writes).deep.eq([9])
+    expect(writes).deep.eq([11])
     expect(document.querySelector('[data-testid="held"]')?.textContent).eq(
-      'held 9'
+      'held 11'
     )
     await close()
     close = undefined
     // One the touch never released saves nothing when it goes.
     const held = await mount(5)
-    await pan('onBegin', { x: 140 })
-    await pan('onUpdate', { x: 100 })
+    await pan('onBegin', { x: CENTRE })
+    await pan('onUpdate', { x: CENTRE - 20 })
     await close!()
     close = undefined
     expect(held.writes).deep.eq([])
@@ -503,8 +562,9 @@ describe('horizontal wheel', () => {
     })
     expect(writes).deep.eq([20])
     await wait(400)
-    await pan('onBegin', { x: 140 })
-    await pan('onUpdate', { x: 260 })
+    // 60 points right: three numbers back.
+    await pan('onBegin', { x: CENTRE })
+    await pan('onUpdate', { x: CENTRE + 60 })
     await wait(30)
     expect(placeOf(17)).eq(0)
     expect(gesture().config).eq(first.config)
@@ -521,30 +581,30 @@ describe('horizontal wheel', () => {
     expect(drawn().every(kind => kind === 'resting')).eq(true)
     const resting = shown.map(look)
     // A finger down alone leaves them plain, where they were.
-    await pan('onBegin', { x: 140 })
+    await pan('onBegin', { x: CENTRE })
     expect(drawn().every(kind => kind === 'resting')).eq(true)
     expect(shown.map(look)).deep.eq(resting)
     // The pan's activation swaps in the animated numbers; they stay through
     // the drag and the coast, and go once it rests.
-    await pan('onActivate', { x: 100 })
+    await pan('onActivate', { x: CENTRE - 20 })
     expect(drawn().every(kind => kind === 'animated')).eq(true)
-    await pan('onUpdate', { x: 100 })
-    await pan('onDeactivate', { x: 100, velocityX: -260 })
-    await pan('onFinalize', { x: 100 })
+    await pan('onUpdate', { x: CENTRE - 20 })
+    await pan('onDeactivate', { x: CENTRE - 20, velocityX: -200 })
+    await pan('onFinalize', { x: CENTRE - 20 })
     await wait(30)
     expect(drawn().every(kind => kind === 'animated')).eq(true)
     await until(() => writes.length > 0)
     await until(() => drawn().every(kind => kind === 'resting'))
-    expect(writes).deep.eq([9])
+    expect(writes).deep.eq([11])
     expect(drawn().every(kind => kind === 'resting')).eq(true)
-    expect(placeOf(9)).eq(0)
-    expect(placeOf(10)).eq(40)
+    expect(placeOf(11)).eq(0)
+    expect(placeOf(12)).eq(STEP)
     // A touch that only opens entry rests again at once, where it was.
     await pan('onBegin', {})
     await wait(110)
-    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 1, y: 25, canceled: true })
     expect(drawn().every(kind => kind === 'resting')).eq(true)
-    expect(placeOf(9)).eq(0)
+    expect(placeOf(11)).eq(0)
     // A step from outside glides animated, from the plain look, and rests.
     await act(async () => {
       wheel().dispatchEvent(
@@ -555,11 +615,11 @@ describe('horizontal wheel', () => {
       )
     })
     expect(drawn().every(kind => kind === 'animated')).eq(true)
-    expect(placeOf(9)).within(-40, 0)
+    expect(placeOf(11)).within(-STEP, 0)
     await wait(400)
     expect(drawn().every(kind => kind === 'resting')).eq(true)
-    expect(placeOf(10)).eq(0)
-    expect(writes).deep.eq([9, 10])
+    expect(placeOf(12)).eq(0)
+    expect(writes).deep.eq([11, 12])
   })
   it('never swaps the numbers for a tap or a scroll of the list that starts on the wheel', async () => {
     const { writes, opened } = await mount(5)
@@ -569,7 +629,7 @@ describe('horizontal wheel', () => {
     await pan('onBegin', {})
     expect(plain()).eq(true)
     await wait(30)
-    await pan('onFinalize', { x: 141, y: 70, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 1, y: 70, canceled: true })
     await wait(30)
     expect(plain()).eq(true)
     // A touch that only finds the wheel never slides its strip either.
@@ -583,13 +643,13 @@ describe('horizontal wheel', () => {
     await pan('onBegin', {})
     await wait(110)
     expect(plain()).eq(true)
-    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 1, y: 25, canceled: true })
     expect(opened()).eq(1)
     expect(plain()).eq(true)
     // A tap on a side number stays plain until the lift glides the wheel.
-    await pan('onBegin', { x: 225 })
+    await pan('onBegin', { x: CENTRE + 42.5 })
     expect(plain()).eq(true)
-    await pan('onFinalize', { x: 225, canceled: true })
+    await pan('onFinalize', { x: CENTRE + 42.5, canceled: true })
     expect(drawn().every(kind => kind === 'animated')).eq(true)
     await until(() => writes.length > 0 && plain())
     expect(writes).deep.eq([7])
@@ -604,7 +664,7 @@ describe('horizontal wheel', () => {
       wheel(),
       'gesture'
     ).config
-    await pan('onBegin', { x: 140 })
+    await pan('onBegin', { x: CENTRE })
     // The UI thread's frame: Reanimated's mappers, which draw the offset.
     const frame = (globalThis as { __mapperRun?: () => void }).__mapperRun
     expect(frame).a('function')
@@ -619,7 +679,7 @@ describe('horizontal wheel', () => {
     }
     try {
       config.onActivate({
-        x: 100,
+        x: CENTRE - 20,
         y: 24,
         velocityX: 0,
         canceled: false,
@@ -631,11 +691,11 @@ describe('horizontal wheel', () => {
     } finally {
       globalThis.queueMicrotask = queue
     }
-    // The finger moved 40 points: the plain numbers went with it.
+    // The finger moved 20 points, one step: the plain numbers went with it.
     expect(drawn().every(kind => kind === 'resting')).eq(true)
     const sliding = strip()
-    expect(sliding!.style.transform).eq('translateX(-40px)')
-    expect(placeInStrip(6)).eq(40)
+    expect(sliding!.style.transform).eq('translateX(-20px)')
+    expect(placeInStrip(6)).eq(STEP)
     expect(placeOf(6)).eq(0)
     // The JS thread catches up: the animated numbers come in inside the same
     // strip, each where the plain one was, with 6 now in the centre.
@@ -643,55 +703,55 @@ describe('horizontal wheel', () => {
       for (const task of held.splice(0)) task()
     })
     expect(strip()).eq(sliding)
-    expect(sliding!.style.transform).eq('translateX(-40px)')
+    expect(sliding!.style.transform).eq('translateX(-20px)')
     expect(drawn().every(kind => kind === 'animated')).eq(true)
     for (const i of [3, 4, 5, 6, 7, 8, 9]) {
-      expect(placeInStrip(i)).eq((i - 5) * 40)
-      expect(placeOf(i)).eq((i - 6) * 40)
+      expect(placeInStrip(i)).eq((i - 5) * STEP)
+      expect(placeOf(i)).eq((i - 6) * STEP)
     }
-    await pan('onDeactivate', { x: 100, velocityX: 0 })
-    await pan('onFinalize', { x: 100 })
+    await pan('onDeactivate', { x: CENTRE - 20, velocityX: 0 })
+    await pan('onFinalize', { x: CENTRE - 20 })
   })
   it('draws the moving numbers inside the strip, each fixed where the wheel last rested', async () => {
     await mount(5)
     const resting = strip()
-    await pan('onBegin', { x: 140 })
-    await pan('onActivate', { x: 100 })
-    await pan('onUpdate', { x: 100 })
+    await pan('onBegin', { x: CENTRE })
+    await pan('onActivate', { x: CENTRE - 20 })
+    await pan('onUpdate', { x: CENTRE - 20 })
     await wait(30)
     // Awake, the numbers are animated and still in the strip they rested in.
     expect(strip()).eq(resting)
     expect(drawn().every(kind => kind === 'animated')).eq(true)
     for (const i of [2, 5, 8]) {
       expect(resting!.contains(number(i))).eq(true)
-      expect(placeInStrip(i)).eq((i - 5) * 40)
+      expect(placeInStrip(i)).eq((i - 5) * STEP)
     }
-    expect(translateOf(resting)).eq(-40)
+    expect(translateOf(resting)).eq(-STEP)
     // Further on, only the strip moves; the numbers keep their places in it.
-    await pan('onUpdate', { x: 20 })
+    await pan('onUpdate', { x: CENTRE - 60 })
     await until(() => number(12) != null)
-    expect(translateOf(strip())).eq(-120)
-    for (const i of [5, 8]) expect(placeInStrip(i)).eq((i - 5) * 40)
+    expect(translateOf(strip())).eq(-3 * STEP)
+    for (const i of [5, 8]) expect(placeInStrip(i)).eq((i - 5) * STEP)
     // One that comes in mid-drag, rendered with the offset past 5, is placed
-    // from the anchor, not from that offset: 7 pitches along the strip.
+    // from the anchor, not from that offset: 7 steps along the strip.
     expect(strip()!.contains(number(12))).eq(true)
-    expect(placeInStrip(12)).eq(280)
-    expect(placeOf(12)).eq(160)
-    await pan('onDeactivate', { x: 20, velocityX: 0 })
-    await pan('onFinalize', { x: 20 })
+    expect(placeInStrip(12)).eq(7 * STEP)
+    expect(placeOf(12)).eq(4 * STEP)
+    await pan('onDeactivate', { x: CENTRE - 60, velocityX: 0 })
+    await pan('onFinalize', { x: CENTRE - 60 })
   })
   it('keys a new resting strip at each rest, which draws no transform of its own', async () => {
     const { writes } = await mount(5)
     const first = strip()
     // At rest, and on a bare touch, the strip's style is empty.
     expect(first!.style.transform).eq('')
-    await pan('onBegin', { x: 140 })
-    await pan('onFinalize', { x: 141, y: 70, canceled: true })
+    await pan('onBegin', { x: CENTRE })
+    await pan('onFinalize', { x: CENTRE + 1, y: 70, canceled: true })
     await wait(30)
     expect(strip()).eq(first)
     expect(first!.style.transform).eq('')
     // A drag moves this strip, and the rest replaces it with a clean one.
-    await flick(140, 115, -50)
+    await flick(CENTRE, CENTRE - 12, -25)
     await until(() => writes.length > 0)
     await until(() => drawn().every(kind => kind === 'resting'))
     expect(writes).deep.eq([6])
@@ -699,7 +759,7 @@ describe('horizontal wheel', () => {
     expect(second).not.eq(first)
     expect(second!.style.transform).eq('')
     expect(placeInStrip(6)).eq(0)
-    expect(placeInStrip(7)).eq(40)
+    expect(placeInStrip(7)).eq(STEP)
     // A glide from outside wakes and rests it too: a new strip again, empty.
     await act(async () => {
       wheel().dispatchEvent(
@@ -716,7 +776,8 @@ describe('horizontal wheel', () => {
   })
   it('turns with a trackpad swipe and comes to rest once the swipe stops', async () => {
     const { writes } = await mount(5)
-    for (const deltaX of [30, 30, 25]) {
+    // 42.5 points of swipe, 85 in the offset's units: just past 7.
+    for (const deltaX of [15, 15, 12.5]) {
       const swipe = new window.WheelEvent('wheel', {
         deltaX,
         bubbles: true,
@@ -728,7 +789,7 @@ describe('horizontal wheel', () => {
       expect(swipe.defaultPrevented).eq(true)
     }
     await wait(30)
-    expect(placeOf(7)).eq(-5)
+    expect(placeOf(7)).eq(-2.5)
     expect(writes).deep.eq([])
     await until(() => writes.length > 0)
     expect(writes).deep.eq([7])

@@ -175,11 +175,8 @@ describe('league field navigation', () => {
     ).eq(null)
     expect(button('Rating station, Throwing')).not.eq(null)
   })
-  it('puts the wheel beside the player on a wide screen and beneath the name on a phone', async () => {
-    for (const [width, beside] of [
-      [1024, true],
-      [390, false]
-    ] as const) {
+  it("keeps the wheel beside the player, at the row's right, on a wide screen and on a phone", async () => {
+    for (const width of [1024, 390]) {
       const restore = windowWidth(width)
       try {
         close = await mountAssessment(
@@ -194,17 +191,16 @@ describe('league field navigation', () => {
           '[data-testid="assessment-save-status"]'
         )[1]
         const row = slot.parentElement!.parentElement!
-        expect(getComputedStyle(row).flexDirection, String(width)).eq(
-          beside ? 'row' : 'column'
-        )
+        expect(getComputedStyle(row).flexDirection, String(width)).eq('row')
         const heading = [...document.querySelectorAll('div')].some(
           node => node.textContent === 'Rating'
         )
-        expect(heading, String(width)).eq(beside)
+        expect(heading, String(width)).eq(true)
         const wheel = document.querySelector<HTMLElement>(
           '[aria-label="Throwing for Ted Williams"]'
         )!
-        expect(wheel.style.width).eq('280px')
+        // The numbers sit at half the pitch, so the wheel is half as wide.
+        expect(wheel.style.width).eq('140px')
         await close()
         close = undefined
       } finally {
@@ -212,7 +208,7 @@ describe('league field navigation', () => {
       }
     }
   })
-  it('keeps a row\'s height while saving, saved and once "Saved" fades, and opens actions for a failed save', async () => {
+  it("keeps a row's height while its number shows the save, and opens actions for a failed save", async () => {
     const answers: Array<(fail: boolean) => void> = []
     close = await mountAssessment(
       <AssessmentEntry
@@ -242,13 +238,16 @@ describe('league field navigation', () => {
     const shape = (): string[] => [
       String(row.childElementCount),
       slot().style.width,
-      slot().style.height
+      slot().style.minHeight
     ]
     const idle = shape()
     expect(idle[0]).eq('1')
     expect(idle[2]).not.eq('')
-    // An idle slot draws nothing that animates.
-    expect(slot().childElementCount).eq(0)
+    // An idle slot is the player's number alone, nothing that animates.
+    expect(slot().childElementCount).eq(1)
+    expect(slot().textContent).eq('10')
+    const mark = (label: 'Saving' | 'Saved'): Element | null =>
+      slot().querySelector('[aria-label="' + label + '"]')
     const step = async (): Promise<void> => {
       await act(async () => {
         wheel.dispatchEvent(
@@ -260,21 +259,22 @@ describe('league field navigation', () => {
       })
     }
     await step()
-    expect(slot().querySelector('[aria-label="Saving"]')).not.eq(null)
-    expect(slot().textContent).not.contains('Saved')
+    expect(mark('Saving')).not.eq(null)
+    expect(mark('Saved')).eq(null)
     expect(shape()).deep.eq(idle)
     await wait(200)
     await act(async () => {
       answers.shift()!(false)
     })
-    expect(slot().textContent).eq('Saved')
-    expect(slot().querySelector('[aria-label="Saving"]')).eq(null)
+    expect(mark('Saved')).not.eq(null)
+    expect(mark('Saving')).eq(null)
     expect(shape()).deep.eq(idle)
     await wait(1700)
-    expect(slot().textContent).eq('Saved')
+    expect(mark('Saved')).not.eq(null)
     await wait(600)
-    expect(slot().textContent).eq('')
-    expect(slot().childElementCount).eq(0)
+    expect(mark('Saved')).eq(null)
+    expect(slot().childElementCount).eq(1)
+    expect(slot().textContent).eq('10')
     expect(shape()).deep.eq(idle)
     await step()
     await wait(200)
@@ -284,6 +284,7 @@ describe('league field navigation', () => {
     expect(row.textContent).contains('Connection interrupted')
     expect(button('Retry save')).not.eq(null)
     expect(row.childElementCount).eq(2)
-    expect(slot().textContent).eq('')
+    expect(mark('Saving')).eq(null)
+    expect(mark('Saved')).eq(null)
   })
 })

@@ -1358,7 +1358,7 @@ function YourTurnCard(): React.ReactElement {
         }),
         Animated.delay(500)
       ]),
-      { resetBeforeIteration: true }
+      { iterations: -1, resetBeforeIteration: true }
     )
     loop.start()
     return () => {

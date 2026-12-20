@@ -338,6 +338,48 @@ describe('a search result row', function () {
     ).equals('Person')
   })
 
+  it('keeps endSpace clear at the row’s right, beyond its inset, and none by default', async function () {
+    const inset = getTheme().rem(getTheme().cardContentInsetRem)
+    /** The row of emblem and text, by its left inset, and its right one. */
+    const insets = (): Array<[number, number]> =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="search-result-row"] *'
+        )
+      ]
+        .filter(
+          node =>
+            node.contains(
+              document.querySelector('[data-testid="search-result-name"]')
+            ) && parseFloat(getComputedStyle(node).paddingLeft) === inset
+        )
+        .map(node => [
+          parseFloat(getComputedStyle(node).paddingLeft),
+          parseFloat(getComputedStyle(node).paddingRight)
+        ])
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        kindPill={false}
+        onAdd={() => undefined}
+      />
+    )
+    expect(insets()).deep.equals([[inset, inset]])
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        kindPill={false}
+        endSpace={40}
+        onAdd={() => undefined}
+      />
+    )
+    expect(insets()).deep.equals([[inset, inset + 40]])
+  })
+
   it('SR2: draws long associations as one panning line, and a group’s city on one line', async function () {
     const long = Array.from(
       { length: 12 },

@@ -322,6 +322,12 @@ describe('ScoringCandidateCard', function () {
       root?.unmount()
     })
     root = undefined
+    // A case here that mounts the sheet measures boxes and holds timers:
+    // later files in the same process must get the page back as it was.
+    timers?.restore()
+    timers = undefined
+    restoreRects?.()
+    restoreRects = undefined
     document.body.innerHTML = ''
   })
 
