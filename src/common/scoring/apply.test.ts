@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
 import {
   after,
@@ -428,6 +428,12 @@ describe('applying plate-appearance results', function () {
 })
 
 describe('applying lineup changes', function () {
+  afterEach(function () {
+    // On a tree without the side guard either refusal case pollutes the
+    // prototype; keep that from leaking into later tests.
+    delete (Object.prototype as Record<string, unknown>).battingOrder
+  })
+
   it('substitutes a player into the same slot and position', function () {
     let state = after(game(), {
       type: 'lineup',
@@ -523,6 +529,29 @@ describe('applying lineup changes', function () {
       { type: 'lineup', kind: 'roster', side: 'home' }
     ] as ScoringAction[])
       expect(applyAction(game(), action).problems[0].code).equals('malformed')
+    for (const side of ['__proto__', 'constructor'])
+      expect(
+        applyAction(game(), {
+          type: 'lineup',
+          kind: 'battingOrder',
+          side,
+          order: [1]
+        } as unknown as ScoringAction).problems[0]
+      ).deep.equals({
+        code: 'malformed',
+        message: `lineup: Expected one of: "away" | "home", got "${side}" at .side`
+      })
+  })
+
+  it('refuses a side that is neither team and leaves Object.prototype alone', function () {
+    const state = game()
+    state.deferredLineups = [
+      { type: 'lineup', kind: 'battingOrder', side: '__proto__', order: [1] }
+    ] as never
+    const closedPlay = strikeout(state)
+    expect(closedPlay.lineupWarning).match(/Say which team$/)
+    const blank: Record<string, unknown> = {}
+    expect(blank.battingOrder).equals(undefined)
   })
 
   it('makes a lineup change wait for the play being decided', function () {
