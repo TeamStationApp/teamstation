@@ -18,7 +18,6 @@ import {
   Pressable,
   Text,
   TextInput,
-  useWindowDimensions,
   View
 } from 'react-native'
 import Animated, {
@@ -56,12 +55,14 @@ import { useLeagueSearchField } from './useLeagueSearchField'
 type Player = AssessmentResults['players'][number]
 const playerKey = (player: Player): string => player.userId
 
+/** The number column: room for two large digits, such as 88, and its sort arrow. */
+const NUMBER_WIDTH_REM = 2
+
 export function AssessmentEntry({
   data,
   userId,
   onWrite,
-  queueOwner = onWrite,
-  onBack
+  queueOwner = onWrite
 }: {
   data: AssessmentResults
   userId: string
@@ -92,9 +93,11 @@ export function AssessmentEntry({
   /** The rating tapped in the sheet, switched to once the sheet has left. */
   const chosen = useRef<string | null>(null)
   const wheelWidth = useHorizontalWheelWidth()
-  const screen = useWindowDimensions()
-  /** Room for the player beside the wheel; otherwise the wheel goes beneath. */
-  const inline = screen.width >= wheelWidth + theme.rem(20)
+  /**
+   * The wheel always sits at the row's right, beside the player: the name
+   * takes what is left and ends in an ellipsis when it does not fit.
+   */
+  const inline = true
   const [noteDraft, setNote] = useState<{
     playerId: string
     initialValue: string
@@ -167,7 +170,7 @@ export function AssessmentEntry({
         sort(column)
       }}
       accessibilityLabel={
-        label +
+        (label === '#' ? 'Player number' : label) +
         (order.column === column
           ? order.descending
             ? ' descending'
@@ -175,8 +178,9 @@ export function AssessmentEntry({
           : '')
       }
     >
-      <Text style={[s.tableText, s.tableHeading]}>
-        {label} {order.column === column ? (order.descending ? '↓' : '↑') : ''}
+      <Text numberOfLines={1} style={[s.tableText, s.tableHeading]}>
+        {label}
+        {order.column === column ? (order.descending ? ' ↓' : ' ↑') : ''}
       </Text>
     </Pressable>
   )
@@ -239,7 +243,6 @@ export function AssessmentEntry({
   return (
     <View style={{ flex: 1, gap: theme.rem(0.4) }}>
       <View style={s.row}>
-        <Button kind="text" compact label="Back" onPress={onBack} />
         <Text style={[s.text, s.tableHeading]}>{assessment.name}</Text>
       </View>
       {station == null ? (
@@ -335,7 +338,7 @@ export function AssessmentEntry({
           )}
           {search.inline}
           <View style={[s.tableRow, { paddingVertical: 8 }]}>
-            {heading('number', 'Player #', { width: theme.rem(3.5) })}
+            {heading('number', '#', { width: NUMBER_WIDTH_REM * theme.rem(1) })}
             {heading('name', 'Player name', { flex: 1 })}
             {inline && (
               <Text
@@ -569,15 +572,25 @@ const EntryRow = memo(function EntryRow(
         <View
           style={{
             flex: inline ? 1 : undefined,
+            minWidth: 0,
             minHeight: 44,
             flexDirection: 'row',
             alignItems: 'center'
           }}
         >
-          <Text style={[s.text, { width: theme.rem(3.5) }]}>
+          <Text
+            numberOfLines={1}
+            style={[s.text, { width: NUMBER_WIDTH_REM * theme.rem(1) }]}
+          >
             {props.number ?? '—'}
           </Text>
-          <Text style={[s.text, { flex: 1 }]}>{props.name}</Text>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[s.text, { flex: 1, minWidth: 0 }]}
+          >
+            {props.name}
+          </Text>
           {noteId != null && (
             <Pressable
               accessibilityRole="button"
