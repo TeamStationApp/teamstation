@@ -309,7 +309,7 @@ export function CreateGroupScreen({
                 kind === 'league'
                   ? 'North Park Little League, Springfield Little League, or San Diego Blazers'
                   : kind === 'division'
-                    ? '2027 Spring Division or Labor Day Classic'
+                    ? 'Majors, Minors, AAA, AA, 10U, 11U'
                     : kind === 'season'
                       ? 'Spring 2027 or Fall 2027'
                       : 'Hawks'
