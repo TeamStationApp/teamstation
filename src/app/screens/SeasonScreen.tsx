@@ -3,6 +3,7 @@ import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
+import type { PublicGroup } from '../../common/publicGroups'
 import {
   readEverySeason,
   type SeasonDetail,
@@ -72,6 +73,8 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const [menu, setMenu] = useState<Menu | undefined>()
   /** The league's other seasons, newest-ending first, once read. */
   const [others, setOthers] = useState<SeasonSummary[] | undefined>()
+  /** The league's divisions with no season, most recent first. */
+  const [loose, setLoose] = useState<PublicGroup[]>([])
   /**
    * A copy's retry key, by this season and the one it copies from, until the
    * copy answers: chosen again after a failure, a copy that was made but
@@ -132,8 +135,22 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
 
   /** The league's seasons but this one, for the copy and add sheets. */
   const readOthers = (leagueId: string): void => {
-    readEverySeason(client, leagueId)
-      .then(seasons => {
+    Promise.all([
+      readEverySeason(client, leagueId),
+      client.group({ kind: 'league', id: leagueId })
+    ])
+      .then(([seasons, league]) => {
+        setLoose(
+          league.children
+            .filter(child => child.kind === 'division' && child.season == null)
+            .sort((a, b) =>
+              (a.startsOn ?? '') === (b.startsOn ?? '')
+                ? a.name.localeCompare(b.name)
+                : (a.startsOn ?? '') < (b.startsOn ?? '')
+                  ? 1
+                  : -1
+            )
+        )
         setOthers(seasons.filter(other => other.id !== seasonId))
       })
       .catch((caught: unknown) => {
@@ -456,6 +473,21 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
         <ChoiceSheet
           title={others == null ? 'Loading seasons…' : 'Add existing division'}
           choices={[
+            // The league's divisions with no season, most recent first.
+            ...(others == null ? [] : loose).map(division => ({
+              label: division.name,
+              id: division.id,
+              detail: `${seasonPeriodLabel(division.startsOn ?? null, division.endsOn ?? null)} · No season · Adds it to this season`,
+              onPress: () => {
+                run(async () => {
+                  await client.updateGroup(
+                    { kind: 'division', id: division.id },
+                    { seasonId }
+                  )
+                  return await client.season(seasonId)
+                })
+              }
+            })),
             // Its season's dates tell apart divisions named alike, such as
             // a 10U from each year in seasons of their own.
             ...elsewhere.map(({ division, other }) => ({
