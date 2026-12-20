@@ -4,7 +4,15 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { PerspectiveCamera, Vector3 } from 'three'
 
+import {
+  applyFieldCamera,
+  SCORING_BOTTOM_EXTENSION,
+  SCORING_CAMERA
+} from '../../../src/app/field/cameraModel'
+import { BASES } from '../../../src/app/field/fieldModel'
+import { scoringFrame } from '../../../src/app/field/scoringFrame'
 import {
   cancelRunner,
   center,
@@ -28,6 +36,9 @@ import {
 } from './phoneWebScorer'
 
 const FIELD = { x: 0, y: 100, width: 390, height: 600 }
+
+/** The field's bounds on develop's failing swing-single run's iPhone. */
+const PHONE_FIELD = { x: 0, y: 119, width: 393, height: 641 }
 
 /** Safari opened with no settle waits, as a fake phone needs none. */
 const NO_WAIT = { stepMs: 0, settleMs: 0 }
@@ -274,6 +285,64 @@ describe('phoneWebScorer', () => {
     const targets = g.targets(2)
     expect(targets).to.have.keys(['safe', 'out'])
     expect(Number.isFinite(targets.safe.x)).equals(true)
+  })
+
+  it('projects the field through the scoring frame on the phone', () => {
+    const g = fieldGeometry(PHONE_FIELD)
+    const near = (p: { x: number; y: number }, x: number, y: number): void => {
+      expect(p.x).closeTo(x, 3)
+      expect(p.y).closeTo(y, 3)
+    }
+    near(g.project(0, -18.44, 6), 197, 476)
+    near(g.project(DEFENDERS['1B'].x, DEFENDERS['1B'].z, 6), 280, 425)
+    near(g.project(DEFENDERS['3B'].x, DEFENDERS['3B'].z, 6), 111, 427)
+    near(g.project(DEFENDERS.LF.x, DEFENDERS.LF.z, 6), 61, 373)
+  })
+
+  it("matches a camera fitted through the app's own scoring frame", () => {
+    const { width, height } = PHONE_FIELD
+    const frame = scoringFrame({
+      width,
+      height,
+      insets: { top: 0, bottom: 0, left: 0, right: 0 },
+      platform: 'web'
+    })
+    const camera = new PerspectiveCamera()
+    applyFieldCamera(camera, {
+      width,
+      height,
+      view: 'home',
+      zoom: SCORING_CAMERA.zoom,
+      tilt: SCORING_CAMERA.cameraTilt,
+      heightOffset: SCORING_CAMERA.cameraHeight,
+      bottomExtension: SCORING_BOTTOM_EXTENSION,
+      frame: frame.camera
+    })
+    const points: Array<[number, number, number]> = [
+      ...BASES.map(b => [b.x, b.z, 0.7] as [number, number, number]),
+      [0, -95, 0.7],
+      [0, -133, 8]
+    ]
+    const atTop = fieldGeometry({ ...PHONE_FIELD, y: 0 })
+    const lower = fieldGeometry({ ...PHONE_FIELD, y: 100 })
+    for (const [x, z, y] of points) {
+      const p = new Vector3(x, y, z).project(camera)
+      const expected = {
+        x: ((p.x + 1) / 2) * width,
+        y: ((1 - p.y) / 2) * height
+      }
+      const top = atTop.project(x, z, y)
+      expect(top.x).closeTo(expected.x, 1e-6)
+      expect(top.y).closeTo(expected.y, 1e-6)
+      const moved = lower.project(x, z, y)
+      expect(moved.x).closeTo(top.x, 1e-6)
+      expect(moved.y).closeTo(top.y + 100, 1e-6)
+    }
+  })
+
+  it('presses the pitcher above where the frame-less camera put it', () => {
+    // The frame-less camera put this press at y 511, below the mound.
+    expect(fieldGeometry(PHONE_FIELD).project(0, -18.44, 6).y).lessThan(500)
   })
 
   /**

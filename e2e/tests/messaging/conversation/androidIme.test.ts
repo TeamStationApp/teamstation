@@ -214,7 +214,7 @@ describe('androidIme: the chat2 IME contract from Mason keyboardVisible', functi
       },
       { runDir, mode: 'open' }
     )
-    expect(seen).deep.equals([['keyboardVisible', null]])
+    expect(seen).deep.equals([['keyboardVisible', undefined]])
     expect(signals).lengthOf(2)
     expect(signals[0]).instanceOf(AbortSignal)
     expect(signals[1]).equals(signals[0])

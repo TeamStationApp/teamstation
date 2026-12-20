@@ -2,8 +2,13 @@ import { writeFileSync } from 'node:fs'
 
 import { PerspectiveCamera, Vector3 } from 'three'
 
-import { applyFieldCamera } from '../../../src/app/field/cameraModel'
+import {
+  applyFieldCamera,
+  SCORING_BOTTOM_EXTENSION,
+  SCORING_CAMERA
+} from '../../../src/app/field/cameraModel'
 import { BASES, createPlayers } from '../../../src/app/field/fieldModel'
+import { scoringFrame } from '../../../src/app/field/scoringFrame'
 import { runnerTargets } from '../../../src/app/scoring/runnerDrag'
 import { signedInName, signedOutUnlessAs } from '../../core/accountSession'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
@@ -174,16 +179,39 @@ export interface FieldGeometry {
   targets: (base: number) => Record<string, Point>
 }
 
-/** The field's camera as the scoring screen sets it, over `field`'s bounds. */
+/**
+ * The field's camera as the scoring screen sets it, over `field`'s bounds:
+ * fitted through `scoringFrame`, as `ScoringScreen` and `FieldScene` fit it.
+ * The scoring route sets `viewport-fit=cover`, so Safari can report
+ * safe-area insets to it. They are zero here only because the scoring page is
+ * portrait-only and cannot scroll, so Safari's toolbar stays shown: the frame
+ * is the web's with zero insets, and the canvas is the field's own bounds.
+ * Anywhere that does not hold (landscape, or the toolbar collapsed), the
+ * projection must take the page's insets.
+ *
+ * Valid for phone fields only: on a phone the field spans the scoring root,
+ * so the frame built from the field's size is the app's own. A side-column
+ * layout narrows the field below the root, which the field's bounds cannot
+ * show; every `scoring/phone-web/*` scenario runs on an iPhone, where the
+ * side column never applies.
+ */
 export function fieldGeometry(field: Bounds): FieldGeometry {
+  const frame = scoringFrame({
+    width: field.width,
+    height: field.height,
+    insets: { top: 0, bottom: 0, left: 0, right: 0 },
+    platform: 'web'
+  })
   const camera = new PerspectiveCamera()
   applyFieldCamera(camera, {
-    ...field,
+    width: field.width,
+    height: field.height,
     view: 'home',
-    zoom: 1.25,
-    tilt: (-11 * Math.PI) / 180,
-    heightOffset: 33,
-    bottomExtension: 112
+    zoom: SCORING_CAMERA.zoom,
+    tilt: SCORING_CAMERA.cameraTilt,
+    heightOffset: SCORING_CAMERA.cameraHeight,
+    bottomExtension: SCORING_BOTTOM_EXTENSION,
+    frame: frame.camera
   })
   const project = (x: number, z: number, y = 0.7): Point => {
     const p = new Vector3(x, y, z).project(camera)
