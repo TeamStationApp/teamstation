@@ -710,7 +710,11 @@ export function LeagueDraftScreen({
                   />
                 )
               }
-            : { detail: pickOrderLabels[board.pickOrder] })}
+            : {
+                end: (
+                  <Text style={s.text}>{pickOrderLabels[board.pickOrder]}</Text>
+                )
+              })}
         />
       </ListCard>
     )
@@ -1029,16 +1033,14 @@ export function LeagueDraftScreen({
             <>
               <Text style={[s.text, s.tableHeading]}>Draft settings</Text>
               <DraftSourceSummary board={board} leading={cutoffRow} />
-              <ListCard>
-                <DraftTeamOrder
-                  teams={board.teams}
-                  editable={false}
-                  busy={busy}
-                  onOpenTeam={onOpenTeam}
-                  onChange={() => undefined}
-                  onRemove={() => undefined}
-                />
-              </ListCard>
+              <DraftTeamOrder
+                teams={board.teams}
+                editable={false}
+                busy={busy}
+                onOpenTeam={onOpenTeam}
+                onChange={() => undefined}
+                onRemove={() => undefined}
+              />
               {pickOrderCard}
             </>
           )}
