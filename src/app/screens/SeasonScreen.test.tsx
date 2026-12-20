@@ -110,7 +110,9 @@ interface Fake {
 function fake(
   shown: SeasonDetail,
   others: SeasonSummary[] = [],
-  pageSize = 50
+  pageSize = 50,
+  /** The league's divisions with no season: name and start date. */
+  loose: Array<{ id: string; name: string; startsOn: string | null }> = []
 ): Fake {
   const f: Fake = {
     client: undefined as unknown as TeamStationClient,
@@ -130,6 +132,30 @@ function fake(
     return f.shown
   }
   f.client = {
+    // The league read: every division, with its season and dates.
+    group: async (ref: GroupRef) => {
+      expect(ref).deep.equals({ kind: 'league', id: league.id })
+      return {
+        children: [
+          ...all.flatMap(one =>
+            one.divisions.map(row => ({
+              id: row.id,
+              kind: 'division',
+              name: row.name,
+              startsOn: one.startsOn,
+              endsOn: one.endsOn,
+              season: { id: one.id, name: one.name }
+            }))
+          ),
+          ...loose.map(row => ({
+            ...row,
+            kind: 'division',
+            endsOn: null,
+            season: null
+          }))
+        ]
+      }
+    },
     season: async (id: string) => {
       f.reads++
       if (f.fail.read) throw new Error('No such season')
@@ -478,10 +504,10 @@ describe('the Season screen', () => {
       [...document.querySelectorAll('[role="button"]')]
         .map(node => node.getAttribute('aria-label'))
         .filter(label =>
-          ['Fall 2026 · X', 'Y', 'A division with no league'].includes(label!)
+          ['X', 'Y', 'A division with no league'].includes(label!)
         )
-    ).deep.equals(['Fall 2026 · X', 'Y', 'A division with no league'])
-    await press('Fall 2026 · X')
+    ).deep.equals(['X', 'Y', 'A division with no league'])
+    await press('X')
     expect(f.calls.find(call => call[0] === 'move')).deep.equals([
       'move',
       { kind: 'division', id: 'sea_x' },
@@ -502,6 +528,43 @@ describe('the Season screen', () => {
     ])
   })
 
+  it('lists undated divisions, then newest to oldest, and its search keeps every match', async () => {
+    const f = fake(
+      spring([]),
+      [
+        summary('szn_fall', 'Fall 2025', '2025-11-30', [
+          division('sea_x', '10U')
+        ])
+      ],
+      50,
+      [
+        { id: 'sea_old', name: '11U', startsOn: '2024-03-01' },
+        { id: 'sea_majors', name: 'Majors', startsOn: null },
+        { id: 'sea_new', name: '10U', startsOn: '2026-03-01' }
+      ]
+    )
+    await mount(f)
+    await press('Add divisions')
+    await press('Add existing division')
+    const rows = (): string[] =>
+      [...document.querySelectorAll('[role="button"]')]
+        .map(node => node.getAttribute('aria-label')!)
+        .filter(label => ['Majors', '10U', '11U'].includes(label))
+    expect(rows()).deep.equals(['Majors', '10U', '10U', '11U'])
+    const search = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search divisions"]'
+    )
+    expect(search).not.equals(null)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(search, '10u')
+      search!.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    expect(rows()).deep.equals(['10U', '10U'])
+  })
+
   it('tells same-named divisions and seasons apart by their dates, each its own row', async () => {
     // A 10U from each year, each in a season of its own named as it is.
     const f = fake(spring([]), [
@@ -519,8 +582,8 @@ describe('the Season screen', () => {
         ...document.querySelectorAll<HTMLElement>('[role="button"]')
       ].filter(node => node.getAttribute('aria-label') === '10U')
       expect(rows.map(node => node.textContent)).deep.equals([
-        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · Moves it into this season`,
-        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · Moves it into this season`
+        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · 10U · Moves it into this season`,
+        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · 10U · Moves it into this season`
       ])
       await act(async () => {
         rows[1].click()
