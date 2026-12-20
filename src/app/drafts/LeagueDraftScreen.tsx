@@ -23,6 +23,7 @@ import { Button, ListCard, ListRow, Screen } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { ChoiceScene } from '../components/ChoiceScene'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
+import { useModalsOpen } from '../components/modalPresence'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { SearchField } from '../components/SearchField'
@@ -166,8 +167,30 @@ export function LeagueDraftScreen({
   } | null>(null)
   // Each dialog's subject, kept drawn while the dialog scales away after it
   // closes.
-  const createOpen = create != null && !chooseSeason
+  // The season list and the create dialog take turns: each waits until the
+  // other's modal has finished going, since iOS drops a modal presented
+  // while another is still being dismissed and leaves the screen blocked.
+  const modalsOpen = useModalsOpen()
+  const [seasonScene, setSeasonScene] = useState<'off' | 'waiting' | 'on'>(
+    'off'
+  )
+  const [createWaiting, setCreateWaiting] = useState(false)
+  const createOpen = create != null && !chooseSeason && !createWaiting
   const shownCreate = useHeld(createOpen ? create : null)
+  useEffect(() => {
+    if (chooseSeason) {
+      if (seasonScene === 'off') setSeasonScene('waiting')
+      else if (
+        seasonScene === 'waiting' &&
+        shownCreate == null &&
+        modalsOpen === 0
+      )
+        setSeasonScene('on')
+    } else if (seasonScene !== 'off') {
+      setSeasonScene('off')
+      setCreateWaiting(true)
+    } else if (createWaiting && modalsOpen === 0) setCreateWaiting(false)
+  }, [chooseSeason, seasonScene, shownCreate, modalsOpen, createWaiting])
   const manualOpen =
     manual != null && board?.canAdmin === true && board.state === 'setup'
   const shownManual = useHeld(manualOpen ? manual : null)
@@ -1027,7 +1050,7 @@ export function LeagueDraftScreen({
           </DialogStack>
         </PickerDialog>
       )}
-      {chooseSeason && (
+      {chooseSeason && seasonScene === 'on' && (
         <ChoiceScene
           title="Choose season"
           choices={seasons.map(g => ({
