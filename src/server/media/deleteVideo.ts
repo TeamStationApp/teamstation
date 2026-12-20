@@ -1,5 +1,5 @@
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 
 import type { Kysely, Transaction } from 'kysely'
 
@@ -81,6 +81,19 @@ export async function deleteVideo(
       'That recording came from the old server, which this one only reads. It cannot be deleted here.'
     )
   }
+  // The id names its own directory directly under work/videos. One that
+  // resolves anywhere else (`..`, `../x`, an absolute path) or names another
+  // directory on the way (`x/../vid_b`, `vid_b/sub`) is refused before the
+  // Space, the files or the rows are touched.
+  const videosDir = resolve(mediaRoot, 'work', 'videos')
+  const local = resolve(videosDir, videoId)
+  if (
+    !local.startsWith(videosDir + sep) ||
+    dirname(local) !== videosDir ||
+    local !== videosDir + sep + videoId
+  ) {
+    throw badRequest('That recording cannot be deleted here.')
+  }
   const cameras = await db
     .selectFrom('live_streams')
     .select(['state'])
@@ -105,7 +118,6 @@ export async function deleteVideo(
     removedFromSpace = deleted
   }
 
-  const local = join(mediaRoot, 'work', 'videos', videoId)
   await rm(local, { recursive: true, force: true })
 
   // The rows change together, and the game's event hears of it from the
