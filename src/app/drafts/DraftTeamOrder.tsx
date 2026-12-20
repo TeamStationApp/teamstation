@@ -161,10 +161,18 @@ export function DraftTeamOrder({
     )
   }
   // Column headings over the switches and the remove badges, as a table's.
+  // "Team order" heads the list at the left, on the same line as them.
   const header = (
     <View style={styles.header}>
-      <Text style={[styles.heading, styles.proxyColumn]}>{'Allow\nproxy'}</Text>
-      <Text style={[styles.heading, styles.removeColumn]}>Remove</Text>
+      <Text style={[styles.heading, styles.orderHeading]}>Team order</Text>
+      {editable && (
+        <>
+          <Text style={[styles.heading, styles.proxyColumn]}>
+            {'Allow\nproxy'}
+          </Text>
+          <Text style={[styles.heading, styles.removeColumn]}>Remove</Text>
+        </>
+      )}
     </View>
   )
   const list = (
@@ -186,7 +194,10 @@ export function DraftTeamOrder({
       {list}
     </RosterDragGroup>
   ) : (
-    list
+    <View>
+      {header}
+      {list}
+    </View>
   )
 }
 
@@ -240,6 +251,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     lineHeight: theme.rem(0.9),
     color: theme.secondaryTextColor,
     textAlign: 'center'
+  },
+  orderHeading: {
+    flex: 1,
+    textAlign: 'left'
   },
   title: {
     fontFamily: theme.semiBoldTextFont,

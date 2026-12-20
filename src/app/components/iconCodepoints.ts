@@ -60,4 +60,6 @@ export const iconCodepoints: Record<IconName, number> = {
   group: 0xe7ef,
   swap_horiz: 0xe8d4,
   share_windows: 0xf613,
+  undo: 0xe166,
+  sports_score: 0xf06e
 }
