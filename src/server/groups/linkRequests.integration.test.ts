@@ -526,13 +526,12 @@ describe('a parent request that puts a division in a league season', function ()
   })
 
   it('answers a team already playing in another division of the season with the 409, and changes nothing', async () => {
-    const regular = (
-      await f.h.db
-        .selectFrom('divisions')
-        .select('season_id')
-        .where('id', '=', f.divisionA)
-        .executeTakeFirstOrThrow()
-    ).season_id!
+    // League A's administrators put Demo Regular in Fall 2028.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: FALL })
+      .where('id', '=', f.divisionA)
+      .execute()
     await f.h.db
       .insertInto('division_teams')
       .values([
@@ -540,20 +539,21 @@ describe('a parent request that puts a division in a league season', function ()
         { team_id: f.teamA, division_id: f.standaloneDivision, active: true }
       ])
       .execute()
-    const id = await ask('season-link-conflict', regular)
+    const id = await ask('season-link-conflict', FALL)
     const before = await standalone()
     const refused = await accept(id)
     expect(refused.status).equals(409)
+    // The team and the division it already plays in, by name.
     expect(await refused.json()).property(
       'message',
-      'This team already plays in Demo Regular this season'
+      'Demo Hawks already plays in Demo Regular this season'
     )
     expect(await status(id)).equals('pending')
     expect(await standalone()).deep.equals(before)
     expect(before).property('league_id', null)
   })
 
-  it('still accepts a request stored with no season, which gives the division its own', async () => {
+  it('still accepts a request stored with no season, which leaves the division in none', async () => {
     const id = await ask('season-link-none')
     const terms = (
       await f.h.db
@@ -567,25 +567,31 @@ describe('a parent request that puts a division in a league season', function ()
     expect(
       Object.keys(terms.preview.expected).some(key => key.startsWith('season:'))
     ).equals(false)
+    const seasons = async (): Promise<number> =>
+      (await f.h.db.selectFrom('seasons').select('id').execute()).length
+    const held = await seasons()
     expect(
       await accept(id).then(async response => await response.json())
     ).property('status', 'accepted')
-    const own = await f.h.db
-      .selectFrom('divisions')
-      .innerJoin('seasons', 'seasons.id', 'divisions.season_id')
-      .select(['seasons.name', 'seasons.league_id', 'divisions.timezone'])
-      .select(eb =>
-        eb
-          .fn<string>('to_char', ['divisions.ends_on', eb.val('YYYY-MM-DD')])
-          .as('endsOn')
-      )
-      .where('divisions.id', '=', f.standaloneDivision)
-      .executeTakeFirstOrThrow()
-    expect(own).deep.equals({
-      name: 'Demo Standalone',
+    // In the league, in no season, on its own dates; no season is made.
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select(['league_id', 'season_id', 'dates_overridden', 'timezone'])
+        .select(eb =>
+          eb
+            .fn<string>('to_char', ['divisions.ends_on', eb.val('YYYY-MM-DD')])
+            .as('endsOn')
+        )
+        .where('divisions.id', '=', f.standaloneDivision)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
       league_id: f.leagueA,
+      season_id: null,
+      dates_overridden: false,
       timezone: 'UTC',
       endsOn: '2027-05-31'
     })
+    expect(await seasons()).equals(held)
   })
 })

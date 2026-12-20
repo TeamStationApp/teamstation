@@ -46,8 +46,8 @@ const cleanPublicGroup = asObject({
    */
   leaguePictureUrl: asOptional(nullable(asString), null),
   /**
-   * A division's season; null for a league, a team or a division with no
-   * league, and absent on older servers.
+   * A division's season; null for a division in no season, a league or a
+   * team, and absent on older servers.
    */
   season: asOptional(nullable(asSeasonRef), null),
   /** True when a division's dates are its own rather than its season's. */
@@ -169,6 +169,13 @@ export const asGroupDetail = asObject({
    * and create its players. False on every division and league.
    */
   canManageRoster: asOptional(asBoolean, false),
+  /**
+   * A signed-in administrator of a division's league (never an API token):
+   * they add the division to one of the league's seasons or take it out.
+   * False on a league-less division, a team and a league, and absent on older
+   * servers.
+   */
+  canChangeSeason: asOptional(asBoolean, false),
   /** What this level stores: null is Default, which inherits. */
   playerNamePrivacy: asOptional(asEither(asNull, asPlayerNamePrivacy), null),
   /** The format this level's players are shown in. */

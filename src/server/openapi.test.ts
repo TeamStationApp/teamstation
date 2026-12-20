@@ -747,6 +747,35 @@ describe('the API document', function () {
       pattern: '^szn_'
     })
     expect(fields.seasonId.description).includes('null')
+    expect(fields.seasonId.description).includes('403')
+    expect(fields.seasonId.description).includes('naming the team')
+    // No division renames a season of its own any more.
+    expect(edit.description).not.includes('season of its own')
+    // The group read says who may move a division between seasons.
+    const groupRead = paths['/divisions/{id}'].get
+    expect(groupRead.description).includes('`canChangeSeason`')
+    expect(groupRead.description).includes('null for a division in no season')
+    // Every division of a league, for Add existing division.
+    const leagueDivisions = paths['/league-divisions'].get
+    expect(leagueDivisions.parameters).deep.equals([
+      {
+        name: 'league',
+        in: 'query',
+        required: true,
+        schema: { type: 'string' }
+      }
+    ])
+    const answer =
+      leagueDivisions.responses[200].content['application/json'].schema
+    expect(answer.required).deep.equals(['league', 'divisions'])
+    expect(
+      answer.properties.divisions.items.properties.season.type
+    ).deep.equals(['object', 'null'])
+    expect(Object.keys(leagueDivisions.responses).sort()).deep.equals([
+      '200',
+      '400',
+      '404'
+    ])
     expect(fields.datesOverridden.type).equals('boolean')
     expect(fields.datesOverridden.description).includes('`false`')
     expect(edit.description).includes('override')

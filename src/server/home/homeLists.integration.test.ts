@@ -635,16 +635,24 @@ describe('GET /me/home', function () {
     await leagueMember(reader.id, harbor)
     await divisionMember(reader.id, zed)
     await follow(reader.id, 'division', followed)
-    // Bravo's season is named for the spring, not for Bravo.
-    const { season_id: spring } = await database()
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', bravo)
-      .executeTakeFirstOrThrow()
+    // Harbor's administrators put Bravo in Spring 2027, on Bravo's dates;
+    // Alpha and Charlie stay in no season, as they were made.
+    const spring = makeId('season')
     await database()
-      .updateTable('seasons')
-      .set({ name: 'Spring 2027' })
-      .where('id', '=', spring!)
+      .insertInto('seasons')
+      .values({
+        id: spring,
+        league_id: harbor,
+        name: 'Spring 2027',
+        starts_on: '2026-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await database()
+      .updateTable('divisions')
+      .set({ season_id: spring })
+      .where('id', '=', bravo)
       .execute()
     const home = await lists(reader.token)
     expect(ids(home.divisions)).deep.equals([
@@ -660,8 +668,8 @@ describe('GET /me/home', function () {
       season: { id: spring, name: 'Spring 2027' },
       endsOn: '2027-05-31'
     })
-    expect(row(alpha)).deep.include({ endsOn: '2026-06-30' })
-    expect(row(alpha)).nested.property('season.name', 'Alpha')
+    expect(row(alpha)).deep.include({ endsOn: '2026-06-30', season: null })
+    expect(row(charlie)).deep.include({ season: null })
     expect(row(zed)).deep.include({ season: null, endsOn: '2026-04-30' })
     expect(row(followed)).deep.include({
       source: 'follow',

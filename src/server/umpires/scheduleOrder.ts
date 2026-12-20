@@ -38,6 +38,7 @@ export function encodeUmpireCursor(cursor: UmpireCursor): string {
           row.divisionId,
           row.divisionName,
           row.divisionPriority,
+          row.divisionStartsOn,
           row.levelName
         ],
         direction
@@ -67,7 +68,7 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     sort == null ||
     (direction !== 'next' && direction !== 'prev') ||
     !Array.isArray(row) ||
-    row.length !== 7
+    row.length !== 8
   )
     throw badRequest(notOurs)
   const [
@@ -77,6 +78,7 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     divisionId,
     divisionName,
     divisionPriority,
+    divisionStartsOn,
     levelName
   ] = row as unknown[]
   if (
@@ -89,6 +91,9 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     typeof divisionId !== 'string' ||
     typeof divisionName !== 'string' ||
     (divisionPriority !== null && !Number.isInteger(divisionPriority)) ||
+    (divisionStartsOn !== null &&
+      (typeof divisionStartsOn !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(divisionStartsOn))) ||
     typeof levelName !== 'string'
   )
     throw badRequest(notOurs)
@@ -101,6 +106,7 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
       divisionId,
       divisionName,
       divisionPriority: divisionPriority as number | null,
+      divisionStartsOn,
       levelName
     },
     direction

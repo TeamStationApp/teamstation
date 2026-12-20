@@ -71,4 +71,51 @@ describe('the league division order', function () {
     // The rows passed in are left in their order.
     expect(rows[0].id).equals('sea_c')
   })
+
+  it('orders those with no position by start date, newest first, a Date and a string alike, none last', function () {
+    const rows = [
+      { id: 'sea_none', name: 'Alpha', position: null, starts_on: null },
+      {
+        id: 'sea_old',
+        name: 'Alpha',
+        position: null,
+        starts_on: '2025-03-01'
+      },
+      {
+        id: 'sea_new',
+        name: 'Zulu',
+        position: null,
+        starts_on: new Date(2027, 2, 1)
+      },
+      {
+        id: 'sea_mid_b',
+        name: 'Minors',
+        position: null,
+        starts_on: '2026-03-01'
+      },
+      {
+        id: 'sea_mid_a',
+        name: 'Majors',
+        position: null,
+        starts_on: new Date(2026, 2, 1)
+      },
+      {
+        id: 'sea_pinned',
+        name: 'Pinned',
+        position: 1,
+        starts_on: '2020-01-01'
+      }
+    ]
+    expect(orderDivisions(rows).map(row => row.id)).deep.equals([
+      // A position first, however old.
+      'sea_pinned',
+      'sea_new',
+      // One start date, a Date and a string: by name.
+      'sea_mid_a',
+      'sea_mid_b',
+      'sea_old',
+      // No start date last.
+      'sea_none'
+    ])
+  })
 })

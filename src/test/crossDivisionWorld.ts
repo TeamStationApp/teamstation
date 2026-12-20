@@ -49,8 +49,8 @@ export interface CrossDivisionWorld {
  * one, D; a division with no league, L; their teams; and the games that cross
  * them. Every id carries `nonce`, so several worlds share one database.
  *
- * Seasons go in first and divisions with their `season_id`, so the default
- * season trigger (`144thinSeasons`) leaves them where they are put. Each
+ * Seasons go in first and divisions with their `season_id`, as a league's
+ * administrators put them there (`144thinSeasons`). Each
  * division is the parent of its active teams, as a league's own teams are, so
  * a division's scopes reach the same teams before and after the ownership
  * cutover (`creation.hierarchyReady`). The suites add their own users, stat

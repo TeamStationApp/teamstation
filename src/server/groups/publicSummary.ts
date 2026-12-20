@@ -56,6 +56,18 @@ const KIND_ORDER: Record<GroupKind, number> = {
   team: 2
 }
 
+/**
+ * A stored locality as a public group carries it. Older installed clients
+ * bound its optional place reference to 30 characters, so a longer one is
+ * left out here; storage and the opt-in city lookup keep the full id.
+ */
+export function servedLocality(stored: unknown): PublicGroup['locality'] {
+  const locality = stored == null ? null : asLocality(stored)
+  if (locality?.placeId != null && locality.placeId.length > 30)
+    locality.placeId = null
+  return locality
+}
+
 export async function publicGroup(
   db: Kysely<Database>,
   ref: GroupRef,
@@ -127,18 +139,13 @@ export async function publicGroup(
           .where('id', '=', row.league_id)
           .executeTakeFirst()
       )?.locality ?? null
-  const visibleLocality = locality == null ? null : asLocality(locality)
-  // Older installed clients bound this optional reference to 30 characters.
-  // Keep full provider IDs in storage and the opt-in city lookup response.
-  if (visibleLocality?.placeId != null && visibleLocality.placeId.length > 30)
-    visibleLocality.placeId = null
   return {
     id: row.id,
     kind: ref.kind,
     name: row.name,
     parentNames,
     imageUrl: imageUrl(space, row.logo_path, PROFILE_SIZE),
-    locality: visibleLocality,
+    locality: servedLocality(locality),
     startsOn: 'starts_on' in row ? calendarDateText(row.starts_on) : null,
     endsOn: 'ends_on' in row ? calendarDateText(row.ends_on) : null,
     timezone: 'timezone' in row ? row.timezone : 'UTC',
@@ -735,6 +742,17 @@ export async function groupDetail(
       ref.kind === 'team' &&
       actor != null &&
       actor.apiTokenId == null &&
-      canManageRoster(await roleScopes(db, actor.userId, actor.isAdmin), ref.id)
+      canManageRoster(
+        await roleScopes(db, actor.userId, actor.isAdmin),
+        ref.id
+      ),
+    // Adding a league division to a season, or taking it out, is its
+    // league's administrators' (`PUT /groups/division/:id` `seasonId`).
+    canChangeSeason:
+      ref.kind === 'division' &&
+      group.leagueId != null &&
+      actor != null &&
+      actor.apiTokenId == null &&
+      (await canAdminister(db, actor, { kind: 'league', id: group.leagueId }))
   }
 }
