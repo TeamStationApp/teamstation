@@ -60,7 +60,8 @@ export function SegmentedPill<Id extends string | number>({
   onSelect,
   accessibilityLabel,
   disabled = false,
-  fit = 'fill'
+  fit = 'fill',
+  size = 'small'
 }: {
   /** Two to four. */
   options: ReadonlyArray<SegmentedPillOption<Id>>
@@ -69,6 +70,12 @@ export function SegmentedPill<Id extends string | number>({
   accessibilityLabel: string
   disabled?: boolean
   fit?: 'fill' | 'content'
+  /**
+   * A content-width capsule's size: `small` beside a row's name, or
+   * `button`, a compact button's 36 points and 14-point labels, for one on
+   * a row of buttons.
+   */
+  size?: 'small' | 'button'
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -228,6 +235,7 @@ export function SegmentedPill<Id extends string | number>({
             }}
             style={({ pressed }) => [
               content ? styles.contentRegion : styles.region,
+              content && size === 'button' && styles.buttonRegion,
               pressed && styles.pressed
             ]}
           >
@@ -237,6 +245,7 @@ export function SegmentedPill<Id extends string | number>({
               style={[
                 styles.label,
                 content && styles.contentLabel,
+                content && size === 'button' && styles.buttonLabel,
                 active && styles.activeLabel
               ]}
             >
@@ -289,6 +298,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center'
   },
+  buttonRegion: {
+    height: 36,
+    paddingHorizontal: pillPadding(36)
+  },
   pressed: { opacity: 0.85 },
   label: {
     fontFamily: theme.semiBoldTextFont,
@@ -296,5 +309,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.pillTextColor
   },
   contentLabel: { fontSize: theme.rem(CONTENT_LABEL_REM) },
+  buttonLabel: { fontSize: 14 },
   activeLabel: { color: '#ffffff' }
 }))

@@ -105,11 +105,13 @@ export function DraftPool({
       ])
   )
   const unavailable = new Set(board.unavailablePlayerIds)
+  // Available, by default, or the players already picked.
   const rows = board.players.filter(
     p =>
-      (!available ||
-        (!picked.has(p.userId) &&
-          (board.state === 'setup' || !unavailable.has(p.userId)))) &&
+      (available
+        ? !picked.has(p.userId) &&
+          (board.state === 'setup' || !unavailable.has(p.userId))
+        : picked.has(p.userId)) &&
       (p.name.toLowerCase().includes(query.trim().toLowerCase()) ||
         p.sources.some(
           a => a.number != null && String(a.number).includes(query.trim())
@@ -168,9 +170,10 @@ export function DraftPool({
             <SegmentedPill
               accessibilityLabel="Players shown"
               fit="content"
+              size="button"
               options={[
-                { id: 'picked', label: 'Show picked' },
-                { id: 'available', label: 'Show available' }
+                { id: 'available', label: 'Show available' },
+                { id: 'picked', label: 'Show picked' }
               ]}
               selected={available ? 'available' : 'picked'}
               onSelect={id => {
@@ -215,22 +218,25 @@ export function DraftPool({
               style={s.tableRow}
             >
               <UmpireCell compact divided width={175}>
-                <Text style={s.text}>{p.name}</Text>
-                <Text style={s.tableHint}>
-                  {picked.has(p.userId)
-                    ? 'Picked by ' + picked.get(p.userId)
-                    : unavailable.has(p.userId)
-                      ? 'Unavailable'
-                      : 'Available'}
-                  {unrated(p) ? ' · Unrated' : ''}
-                </Text>
-                <Text style={s.tableHint}>
-                  {p.sources
-                    .map(a =>
-                      a.number == null ? a.assessmentName : '#' + a.number
-                    )
-                    .join(' · ')}
-                </Text>
+                {/* As far from the rules as the one-value cells' words. */}
+                <View style={{ paddingVertical: theme.rem(0.5) }}>
+                  <Text style={s.text}>{p.name}</Text>
+                  <Text style={s.tableHint}>
+                    {picked.has(p.userId)
+                      ? 'Picked by ' + picked.get(p.userId)
+                      : unavailable.has(p.userId)
+                        ? 'Unavailable'
+                        : 'Available'}
+                    {unrated(p) ? ' · Unrated' : ''}
+                  </Text>
+                  <Text style={s.tableHint}>
+                    {p.sources
+                      .map(a =>
+                        a.number == null ? a.assessmentName : '#' + a.number
+                      )
+                      .join(' · ')}
+                  </Text>
+                </View>
               </UmpireCell>
               {showAge && (
                 <UmpireCell compact divided width={98}>
