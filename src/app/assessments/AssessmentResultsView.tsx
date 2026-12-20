@@ -252,7 +252,8 @@ export function AssessmentResultsView({
         {assessment.canAdmin && (
           <Button
             compact
-            kind="text"
+            kind="secondary"
+            icon="share_windows"
             label="Export CSV"
             busy={exporting}
             onPress={() => {
