@@ -505,7 +505,12 @@ describe('the league page', () => {
   })
   it('says a league with no seasons has none, and offers a visitor no Create', async () => {
     const api = leagueClient(async () => ({ seasons: [], more: false }))
-    api.group = async () => ({ ...detail, canManage: false })
+    // No divisions either: one with no season would list on its own.
+    api.group = async () => ({
+      ...detail,
+      children: detail.children.filter(child => child.kind !== 'division'),
+      canManage: false
+    })
     await mount(render(api))
     await settle()
     expect(text()).includes('No seasons in this league yet.')
