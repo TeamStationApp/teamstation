@@ -1,9 +1,12 @@
 import { expect } from 'chai'
+import { asArray } from 'cleaners'
 import { sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Client } from 'pg'
 
+import { TeamStationClient } from '../../common/api'
 import { makeId } from '../../common/ids'
+import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import {
   asSeasonDetail,
   asSeasonPage,
@@ -17,6 +20,7 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
+import { groupRoutes } from './groups'
 import { seasonRoutes } from './seasons'
 import { umpireRoutes } from './umpires'
 
@@ -24,9 +28,11 @@ const DAY = 86400000
 
 /**
  * The season routes on `groupFixture`: Babe Ruth (101) administers Demo
- * League A, whose Demo Regular and Demo Playoffs each have a season of their
- * own; 102 administers Demo League B; Ichiro (104) is made an administrator
- * of Demo Regular alone; 105 administers the node.
+ * League A, whose Demo Regular and Demo Playoffs are made in no season, as
+ * every league division is, and then each put in a season named as it is;
+ * 102 administers Demo League B, whose Demo Tournament is put in one the
+ * same way; Ichiro (104) is made an administrator of Demo Regular alone; 105
+ * administers the node.
  */
 describe('a league’s seasons', function () {
   this.timeout(120000)
@@ -34,6 +40,8 @@ describe('a league’s seasons', function () {
   let listener: Client | undefined
   const heard: Array<Record<string, unknown>> = []
   let key = 0
+  /** The queries the counted group routes have made. */
+  let counted = 0
 
   const call = async (
     method: string,
@@ -189,6 +197,17 @@ describe('a league’s seasons', function () {
     f = await groupFixture(undefined, undefined, (app, { db, media }) => {
       app.use('/api/v1', seasonRoutes(db, media))
       app.use('/api/v1', umpireRoutes(db, media))
+      // The group routes again, on a handle that counts every query.
+      const countingDb = db.withPlugin({
+        transformQuery(args) {
+          counted++
+          return args.node
+        },
+        async transformResult(args) {
+          return args.result
+        }
+      })
+      app.use('/api/v1/counted', groupRoutes(countingDb, media))
     })
     await f.h.db
       .insertInto('scope_roles')
@@ -201,6 +220,37 @@ describe('a league’s seasons', function () {
         granted_by: userIdOfGumbo(101)
       })
       .execute()
+    // Each division of the fixture in no season, until put in one here.
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select('id')
+        .where('season_id', 'is not', null)
+        .execute()
+    ).deep.equals([])
+    for (const [divisionId, leagueId, seasonName] of [
+      [f.divisionA, f.leagueA, 'Demo Regular'],
+      [f.playoffs, f.leagueA, 'Demo Playoffs'],
+      [f.divisionB, f.leagueB, 'Demo Tournament']
+    ]) {
+      const seasonId = makeId('season')
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: seasonId,
+          league_id: leagueId,
+          name: seasonName,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: seasonId })
+        .where('id', '=', divisionId)
+        .execute()
+    }
     const { rows } = await sql<{
       name: string
     }>`select current_database() as name`.execute(f.h.db)
@@ -217,24 +267,12 @@ describe('a league’s seasons', function () {
     await f?.h.close()
   })
 
-  it('gives a league division made with no season one of its own, and a league-less one none', async function () {
-    const regular = await seasonOf(f.divisionA)
-    expect(regular).match(/^szn_/)
-    expect(
-      await f.h.db
-        .selectFrom('seasons')
-        .select(['league_id', 'name'])
-        .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
-        .where('id', '=', regular)
-        .executeTakeFirst()
-    ).deep.equals({
-      league_id: f.leagueA,
-      name: 'Demo Regular',
-      startsOn: '2027-03-01'
-    })
-    expect(await seasonOf(f.playoffs)).not.equals(regular)
+  it('leaves a league division made with no season in none, making no season, and a league-less one none', async function () {
     expect(await seasonOf(f.standaloneDivision)).equals(null)
-    // Made now, through POST /divisions, the same.
+    const seasons = async (): Promise<number> =>
+      (await f.h.db.selectFrom('seasons').select('id').execute()).length
+    const held = await seasons()
+    // Made now, through POST /divisions, in a league or not: in none.
     for (const parent of [{ kind: 'league', id: f.leagueA }, undefined]) {
       const made = await call('POST', '/divisions', {
         name: 'Demo Made',
@@ -247,16 +285,90 @@ describe('a league’s seasons', function () {
       })
       expect(made.status).equals(201)
       const { id } = (await made.json()) as { id: string }
-      const seasonId = await seasonOf(id)
-      if (parent == null) expect(seasonId).equals(null)
-      else
-        expect(await read(seasonId!)).deep.include({
-          name: 'Demo Made',
-          startsOn: '2027-06-01',
-          endsOn: '2027-08-31',
-          leagueId: f.leagueA
-        })
+      expect(await seasonOf(id), JSON.stringify(parent)).equals(null)
     }
+    expect(await seasons()).equals(held)
+  })
+
+  it('lists every division of a league, in a season or in none, as the league’s divisions read, in one query', async function () {
+    // Demo Made, from the case before, is in no season.
+    const held = await f.h.db
+      .selectFrom('divisions')
+      .select('id')
+      .where('league_id', '=', f.leagueA)
+      .execute()
+    expect(held.length).greaterThan(2)
+    counted = 0
+    const asked = (rest: string): string => `/divisions?view=public${rest}`
+    const answer = await call(
+      'GET',
+      `/counted${asked(`&league=${f.leagueA}`)}`,
+      undefined,
+      null
+    )
+    expect(answer.status).equals(200)
+    expect(counted).equals(1)
+    const read = asArray(asPublicGroup)(await answer.json())
+    // Every one of the league's, and no other league's.
+    expect(read.map(division => division.id).sort()).deep.equals(
+      held.map(row => row.id).sort()
+    )
+    // Each as the group read gives it, its season with it.
+    for (const division of read) {
+      const group = asGroupDetail(
+        await (
+          await call('GET', `/divisions/${division.id}`, undefined, null)
+        ).json()
+      ).group
+      expect(division, division.name).deep.equals(group)
+    }
+    const regular = read.find(one => one.id === f.divisionA)!
+    expect(regular).deep.include({
+      kind: 'division',
+      parentNames: ['Demo League A'],
+      leagueId: f.leagueA,
+      season: { id: await seasonOf(f.divisionA), name: 'Demo Regular' }
+    })
+    // The app's client reads the same.
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)!
+    })
+    expect(await client.leagueDivisions(f.leagueA)).deep.equals(read)
+    const made = read.find(one => one.name === 'Demo Made')!
+    expect(made).deep.include({ season: null, startsOn: '2027-06-01' })
+    // Newest start first.
+    const starts = read.map(one => one.startsOn ?? '')
+    expect(starts).deep.equals(starts.toSorted().reverse())
+    // A league holding no division, one there is not, and none named.
+    await f.h.db
+      .insertInto('leagues')
+      .values({ id: 'lea_season_empty', name: 'Demo Empty League' })
+      .execute()
+    expect(
+      await (
+        await call('GET', asked('&league=lea_season_empty'), undefined, null)
+      ).json()
+    ).deep.equals([])
+    expect(
+      await status('GET', asked('&league=lea_missing'), undefined, null)
+    ).equals(404)
+    for (const rest of [
+      '&league=',
+      `&league=${'x'.repeat(101)}`,
+      `&league=${f.leagueA}&league=${f.leagueB}`,
+      `&league=${f.leagueA}&query=demo`
+    ])
+      expect(await status('GET', asked(rest), undefined, null), rest).equals(
+        400
+      )
+    // The filter is the public view's: the private list refuses it, and the
+    // public one without it is the discovery it always was.
+    expect(await status('GET', `/divisions?league=${f.leagueA}`)).equals(400)
+    const every = asArray(asPublicGroup)(
+      await (await call('GET', asked(''), undefined, null)).json()
+    )
+    expect(every.some(one => one.leagueId === f.leagueB)).equals(true)
   })
 
   it('lists a league’s seasons newest-ending first, a page at a time, each with its divisions in order', async function () {
@@ -295,10 +407,9 @@ describe('a league’s seasons', function () {
     expect(list.status).equals(200)
     const page = asSeasonPage(await list.json())
     expect(page.more).equals(false)
-    // Demo Made, Demo Playoffs and Demo Regular end on dates between.
+    // Demo Playoffs and Demo Regular end on a date between.
     expect(page.seasons.map(season => season.name)).deep.equals([
       'Demo Next',
-      'Demo Made',
       'Demo Playoffs',
       'Demo Regular',
       'Demo Past'
@@ -334,7 +445,7 @@ describe('a league’s seasons', function () {
         teams: 2
       }
     ])
-    expect(page.seasons[3].divisions.map(division => division.id)).deep.equals([
+    expect(page.seasons[2].divisions.map(division => division.id)).deep.equals([
       f.divisionA
     ])
 
@@ -348,15 +459,15 @@ describe('a league’s seasons', function () {
       return [answer.seasons.map(season => season.name), answer.more]
     }
     expect(await pageOf('limit=2')).deep.equals([
-      ['Demo Next', 'Demo Made'],
+      ['Demo Next', 'Demo Playoffs'],
       true
     ])
-    expect(await pageOf('limit=2&offset=2')).deep.equals([
-      ['Demo Playoffs', 'Demo Regular'],
-      true
+    expect(await pageOf('limit=3&offset=1')).deep.equals([
+      ['Demo Playoffs', 'Demo Regular', 'Demo Past'],
+      false
     ])
-    expect(await pageOf('limit=2&offset=4')).deep.equals([['Demo Past'], false])
-    expect(await pageOf('offset=5')).deep.equals([[], false])
+    expect(await pageOf('limit=2&offset=3')).deep.equals([['Demo Past'], false])
+    expect(await pageOf('offset=4')).deep.equals([[], false])
     expect(await pageOf('limit=50')).deep.include.members([false])
 
     // A league with none, and a league there is not.

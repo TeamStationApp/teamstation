@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { after, afterEach, before, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
@@ -1304,8 +1305,22 @@ describe('umpire schedule sort (#348)', function () {
     'division,certification',
     '-date,divisionPriority'
   ]
+  // Each division's start date, as the database holds it now.
+  const startsOn = async (): Promise<Record<string, string>> =>
+    Object.fromEntries(
+      (
+        await f.h.db
+          .selectFrom('divisions')
+          .select('id')
+          .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
+          .where('league_id', '=', f.leagueA)
+          .execute()
+      ).map(row => [row.id, row.startsOn])
+    )
+  let starts: Record<string, string> = {}
   // The rows the server answers, in the order the common comparator gives
-  // their keys, read from each row, its division's priority and its day.
+  // their keys, read from each row, its division's priority and start date,
+  // and its day.
   const expected = (
     rows: UmpireGameRow[],
     sort: UmpireSortKey[],
@@ -1320,6 +1335,7 @@ describe('umpire schedule sort (#348)', function () {
         divisionId: row.divisionId,
         divisionName: row.divisionName,
         divisionPriority: priorities[row.divisionId] ?? null,
+        divisionStartsOn: starts[row.divisionId] ?? null,
         levelName: row.levelName
       }))
       .sort(umpireRowOrder(sort))
@@ -1403,6 +1419,7 @@ describe('umpire schedule sort (#348)', function () {
         game('gam_sort_late', fall, '2027-04-06T06:30:00Z')
       ] as any)
       .execute()
+    starts = await startsOn()
   })
   after(async () => {
     if (old == null) delete process.env.TS_UMPIRE_NOW
@@ -1555,6 +1572,46 @@ describe('umpire schedule sort (#348)', function () {
       )
     } finally {
       await f.h.db.deleteFrom('division_umpire_priorities').execute()
+    }
+  })
+
+  it('orders divisions with no position by start date under Division 1→9 and 9→1, page after page', async () => {
+    // Fall Minors started a year before Demo Regular, and neither has a
+    // position: Demo Regular, the newer, comes first, Fall Minors first the
+    // other way.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ starts_on: '2026-03-01' })
+      .where('id', '=', fall)
+      .execute()
+    starts = await startsOn()
+    try {
+      expect(starts[fall]).equals('2026-03-01')
+      expect(starts[f.divisionA]).equals('2027-03-01')
+      const first = await read('&sort=divisionPriority')
+      expect(first.games[0].divisionName).equals('Demo Regular')
+      expect(first.games.at(-1).divisionName).equals('Fall Minors')
+      expect(ids(first.games)).deep.equals(
+        expected(first.games, ['divisionPriority'], {})
+      )
+      expect(await walk('&sort=divisionPriority&paged=1&limit=4')).deep.equals(
+        ids(first.games)
+      )
+      const last = await read('&sort=-divisionPriority')
+      expect(last.games[0].divisionName).equals('Fall Minors')
+      expect(ids(last.games)).deep.equals(
+        expected(last.games, ['-divisionPriority'], {})
+      )
+      expect(await walk('&sort=-divisionPriority&paged=1&limit=4')).deep.equals(
+        ids(last.games)
+      )
+    } finally {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ starts_on: '2027-03-01' })
+        .where('id', '=', fall)
+        .execute()
+      starts = await startsOn()
     }
   })
 

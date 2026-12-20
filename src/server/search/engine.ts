@@ -222,8 +222,8 @@ async function associationsOf(
     const league =
       group.leagueId == null ? undefined : leagues.get(group.leagueId)
     if (group.kind === 'division') {
-      // Its season beside its league, unless it is named as the division,
-      // as each division's own season is: then it adds nothing.
+      // Its season beside its league, unless it is named as the division:
+      // then it adds nothing.
       const season = seasonBeside(group.name, group.season)
       out.set(
         key,

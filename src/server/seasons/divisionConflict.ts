@@ -4,7 +4,7 @@ import { conflict, type HttpError } from '../../common/errors'
 import type { Database } from '../db/database'
 
 /**
- * The 409 for a refusal of migration 135's triggers: `TS001` when a team
+ * The 409 for a refusal of migration 144's triggers: `TS001` when a team
  * would play in two divisions of one season (its `detail` names the other
  * division), `TS002` when a division's season is not its league's. Undefined
  * for any other error.
@@ -34,8 +34,10 @@ export async function withDivisionConflict<T>(
 
 /**
  * Refuses a division joining a season while one of its active teams plays
- * in another division of that season, before the trigger would: the same
- * 409, naming the other division.
+ * in another division of that season, before the trigger would: a 409 naming
+ * the team and the other division, "Tigers already plays in 10U this season".
+ * The trigger's own refusal, left for a race between two joins, names only
+ * the division.
  */
 export async function refuseSeasonConflict(
   db: Kysely<Database>,
@@ -51,13 +53,17 @@ export async function refuseSeasonConflict(
         .onRef('theirs.division_id', '!=', 'mine.division_id')
     )
     .innerJoin('divisions', 'divisions.id', 'theirs.division_id')
-    .select('divisions.name')
+    .innerJoin('teams', 'teams.id', 'mine.team_id')
+    .select(['divisions.name', 'teams.name as teamName'])
     .where('mine.division_id', '=', divisionId)
     .where('mine.active', '=', true)
     .where('divisions.season_id', '=', seasonId)
     .orderBy('divisions.name')
     .orderBy('divisions.id')
+    .orderBy('teams.name')
     .executeTakeFirst()
   if (other != null)
-    throw conflict(`This team already plays in ${other.name} this season`)
+    throw conflict(
+      `${other.teamName} already plays in ${other.name} this season`
+    )
 }

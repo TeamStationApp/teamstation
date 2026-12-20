@@ -290,6 +290,7 @@ describe('GET /events query', function () {
       divisionId: 'sea_1',
       divisionName: 'Demo Regular',
       divisionPriority: 1,
+      divisionStartsOn: '2027-03-01',
       levelName: 'majors'
     }
     const cursor = encodeUmpireCursor({
@@ -386,6 +387,7 @@ describe('GET /events query', function () {
         divisionId: 'sea_1',
         divisionName: 'Demo Regular',
         divisionPriority: 1,
+        divisionStartsOn: null,
         levelName: 'majors'
       },
       direction: 'next'

@@ -2146,7 +2146,7 @@ const cleanDivisionSummary = asObject({
    * none of its own; null without a league. Absent on older servers.
    */
   leaguePictureUrl: asOptional(asNullable(asString), null),
-  /** Its season; null without a league, and absent on older servers. */
+  /** Its season; null for a division in no season, and absent on older servers. */
   season: asOptional(asNullable(asSeasonRef), null),
   /** The end date that applies to it; null from an older server. */
   endsOn: asOptional(asNullable(asString), null)
@@ -6979,6 +6979,18 @@ export class TeamStationClient {
       'GET',
       `/seasons?${params.toString()}`,
       asSeasonPage
+    )
+  }
+
+  /**
+   * Every division of the league, in a season or in none, with its season:
+   * one read of the divisions alone, for Add existing division's list.
+   */
+  async leagueDivisions(leagueId: string): Promise<PublicGroup[]> {
+    return await this.request(
+      'GET',
+      `/divisions?${new URLSearchParams({ view: 'public', league: leagueId }).toString()}`,
+      asArray(asPublicGroup)
     )
   }
 

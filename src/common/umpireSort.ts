@@ -3,8 +3,9 @@
  * direction, then the game's day, start and id.
  *
  * `date` is the calendar day in the zone the schedule is shown in, `division`
- * the division's name, `divisionPriority` the league's division priority (divisions
- * with none after those with one, by name) and `certification` the division's
+ * the division's name, `divisionPriority` the league division order (divisions
+ * with a position first, by position, then by start date, newest first, then
+ * by name) and `certification` the division's
  * required umpire level. A leading `-` runs a key the other way. `division` and
  * `divisionPriority` are one field, Division, so a sort holds at most one of them.
  * In a query or a route a sort is its keys joined by commas, and `none` is
@@ -141,6 +142,11 @@ export interface UmpireSortRow {
   divisionName: string
   /** The league's position for the division, 1 first; null when it has none. */
   divisionPriority: number | null
+  /**
+   * The division's start date, `YYYY-MM-DD`, which orders divisions with no
+   * position; null when it has none.
+   */
+  divisionStartsOn: string | null
   levelName: string
 }
 
@@ -170,13 +176,23 @@ function keyOrder(key: UmpireSortKey): RowOrder {
     case 'certification':
       return (a, b) => sign * compareNames(a.levelName, b.levelName)
     default:
-      // No priority comes last both ways; ties fall back to name A→Z.
+      // The league division order: no priority comes last both ways; two
+      // with none by start date, newest first (oldest first the other way),
+      // no start date last both ways; ties fall back to name A→Z.
       return (a, b) => {
         const pa = a.divisionPriority
         const pb = b.divisionPriority
         if (pa != null && pb != null && pa !== pb) return sign * (pa - pb)
         if (pa == null && pb != null) return 1
         if (pa != null && pb == null) return -1
+        if (pa == null && pb == null) {
+          const sa = a.divisionStartsOn
+          const sb = b.divisionStartsOn
+          if (sa != null && sb == null) return -1
+          if (sa == null && sb != null) return 1
+          if (sa != null && sb != null && sa !== sb)
+            return sign * compareText(sb, sa)
+        }
         return compareDivisions(a, b)
       }
   }

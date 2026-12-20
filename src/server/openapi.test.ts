@@ -747,6 +747,25 @@ describe('the API document', function () {
       pattern: '^szn_'
     })
     expect(fields.seasonId.description).includes('null')
+    expect(fields.seasonId.description).includes('403')
+    expect(fields.seasonId.description).includes('naming the team')
+    // No division renames a season of its own any more.
+    expect(edit.description).not.includes('season of its own')
+    // The group read says who may move a division between seasons.
+    const groupRead = paths['/divisions/{id}'].get
+    expect(groupRead.description).includes('`canChangeSeason`')
+    expect(groupRead.description).includes('null for a division in no season')
+    // Every division of a league, for Add existing division.
+    const league = paths['/divisions'].get.parameters.find(
+      (one: { name: string }) => one.name === 'league'
+    )
+    expect(league).deep.include({
+      in: 'query',
+      schema: { type: 'string', maxLength: 100 }
+    })
+    expect(league.description).includes('view=public')
+    expect(league.description).includes('404')
+    expect(Object.keys(paths)).not.includes('/league-divisions')
     expect(fields.datesOverridden.type).equals('boolean')
     expect(fields.datesOverridden.description).includes('`false`')
     expect(edit.description).includes('override')
