@@ -5947,7 +5947,9 @@ export class TeamStationClient {
 
   async updateGroup(
     ref: GroupRef,
-    fields: Partial<Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey'>> & {
+    fields: Partial<
+      Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey' | 'seasonId'>
+    > & {
       /** Null goes back to Default. */
       playerNamePrivacy?: PlayerNamePrivacy | null
       /**
@@ -5957,9 +5959,10 @@ export class TeamStationClient {
       playingTimeRules?: PlayingTimeRules | null
       /**
        * Moves a division into another season of its league, for the league's
-       * admins. Dates sent for a division with a season override its season's.
+       * admins; null takes it out of its season, back to its league. Dates
+       * sent for a division with a season override its season's.
        */
-      seasonId?: string
+      seasonId?: string | null
       /** False takes the season's dates back; an override is set by dates. */
       datesOverridden?: false
     }

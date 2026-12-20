@@ -2909,6 +2909,9 @@ function Shell(props: AppProps): React.ReactElement {
             push({ name: 'createGroup', kind })
           }}
           onOpenGroup={openGroup}
+          onOpenSeason={seasonId => {
+            push({ name: 'season', seasonId })
+          }}
           onOpenPlayer={openPlayer}
           onOpenUmpireSchedule={
             umpireLeagues.length === 0
@@ -4025,6 +4028,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         id={top.team.id}
         team={top.team}
+        onOpenGroup={openGroup}
         onLoaded={team => {
           teamNames.current.set(top.team.id, team.name)
         }}

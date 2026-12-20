@@ -310,7 +310,7 @@ describe('the Season screen', () => {
     await mount(f, true, false)
     expect(text()).includes('No divisions yet')
     expect(button('Sort divisions')).equals(undefined)
-    expect(button('Add divisions')!.textContent).equals('+')
+    expect(button('Add divisions')!.textContent).equals('Add Division')
     expect(button(AUTO_SCHEDULER)).equals(undefined)
   })
 

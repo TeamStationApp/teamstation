@@ -30,6 +30,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { eventName, type PlayerRsvpCounts } from '../../common/eventInfo'
+import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail } from '../../common/publicGroups'
 import type { Role } from '../../common/roles'
 import type { SponsoredRow } from '../../common/sponsors/types'
@@ -63,6 +64,7 @@ import {
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -111,11 +113,13 @@ import {
 } from './format'
 import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { MembershipAccess } from './MembershipAccess'
+import { TeamOrgs } from './OrgsTab'
 import { PublicTeamContent } from './PublicTeamContent'
 import { hasScheduleRsvpLine, ScheduleRsvpControl } from './ScheduleRsvpControl'
 import { battingColumns, pitchingColumns } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { nameGoesBelowControls } from './teamCardLayout'
+import { teamOrgs } from './teamOrgs'
 import { rowWindow } from './whenFilter'
 
 /** The first read of each list, which the screen makes as it opens. */
@@ -141,6 +145,10 @@ export interface TeamScreenProps {
    * reads anything else of a team.
    */
   publicDetail?: GroupDetail
+  /** The team's group read, whose league and divisions the Orgs tab lists. */
+  orgsDetail?: GroupDetail
+  /** A league or division on the Orgs tab. */
+  onOpenGroup?: (ref: GroupRef) => void
   /**
    * Somebody signed in who is not a member, following the team or not: the
    * members' page less what is kept for members. No batting or pitching and no player pages, which answer them `404`.
@@ -209,7 +217,7 @@ export interface TeamScreenProps {
   onLoadChatPreview?: (ids: string[]) => void
 }
 
-type TabId = 'videos' | 'schedule' | 'team' | 'stats' | 'chats'
+type TabId = 'videos' | 'schedule' | 'team' | 'stats' | 'chats' | 'orgs'
 
 /**
  * The section a `?tab=` names, or the one this screen opens on.
@@ -228,7 +236,9 @@ const TABS = [
   { id: 'schedule' as const, label: 'Schedule' },
   { id: 'team' as const, label: 'Team' },
   { id: 'stats' as const, label: 'Stats' },
-  { id: 'chats' as const, label: 'Chats' }
+  { id: 'chats' as const, label: 'Chats' },
+  // The league it reports to and the divisions it is in.
+  { id: 'orgs' as const, label: 'Orgs' }
 ]
 
 /**
@@ -551,7 +561,20 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   useChatsTabGate(tab, 'videos', chooseTab)
 
   // Which way a pill change slides the content.
-  const tabIndex = TABS.findIndex(item => item.id === tab)
+  const orgs = teamOrgs(props.orgsDetail)
+  const tabs =
+    orgs.league == null && orgs.divisions.length === 0
+      ? TABS.filter(item => item.id !== 'orgs')
+      : TABS
+  const tabIndex = tabs.findIndex(item => item.id === tab)
+  const orgsTab = (
+    <TeamOrgs
+      league={orgs.league}
+      divisions={orgs.divisions}
+      onOpenLeague={id => props.onOpenGroup?.({ kind: 'league', id })}
+      onOpenDivision={id => props.onOpenGroup?.({ kind: 'division', id })}
+    />
+  )
   // The latest handler under one identity: a division's cards, kept built
   // across pill changes, are drawn again only when their games change.
   const openGame = useStableCallback(onOpenGame)
@@ -593,40 +616,39 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             {place != null && onManage != null && (
               <Badge label={placeLabel(place)} tone="honour" />
             )}
-            {(place != null || follows || onManage != null) && (
-              <View
-                testID="team-card-end"
-                style={[
-                  styles.identityEnd,
-                  place == null && onManage == null && styles.identityEndLevel
-                ]}
-              >
-                {place != null && onManage == null && (
-                  <Badge label={placeLabel(place)} tone="honour" />
-                )}
-                {follows && (
-                  <FollowButton
-                    client={client}
-                    group={{ kind: 'team', id: team.id }}
-                    name={team.name}
-                  />
-                )}
-                {onManage != null && (
-                  <View testID="team-card-gear" style={styles.gear}>
-                    {publicDetail == null ? (
-                      <ManageGear
-                        client={client}
-                        scopeType="team"
-                        scopeId={team.id}
-                        onPress={onManage}
-                      />
-                    ) : (
-                      <SettingsGear label="Team settings" onPress={onManage} />
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
+            <View
+              testID="team-card-end"
+              style={[
+                styles.identityEnd,
+                place == null && onManage == null && styles.identityEndLevel
+              ]}
+            >
+              <KindPill label="Team" />
+              {place != null && onManage == null && (
+                <Badge label={placeLabel(place)} tone="honour" />
+              )}
+              {follows && (
+                <FollowButton
+                  client={client}
+                  group={{ kind: 'team', id: team.id }}
+                  name={team.name}
+                />
+              )}
+              {onManage != null && (
+                <View testID="team-card-gear" style={styles.gear}>
+                  {publicDetail == null ? (
+                    <ManageGear
+                      client={client}
+                      scopeType="team"
+                      scopeId={team.id}
+                      onPress={onManage}
+                    />
+                  ) : (
+                    <SettingsGear label="Team settings" onPress={onManage} />
+                  )}
+                </View>
+              )}
+            </View>
           </View>
           {nameBelowControls && identityWords}
         </Card>
@@ -634,7 +656,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
       <PillBand part={pinned.pillBand}>
         <PillTabs
-          tabs={TABS}
+          tabs={tabs}
           selected={tab}
           onSelect={selected => {
             chooseTab(selected)
@@ -672,7 +694,9 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             part={pinned.content}
             testID="teamTabContent"
           >
-            {tab === 'chats' ? (
+            {tab === 'orgs' ? (
+              orgsTab
+            ) : tab === 'chats' ? (
               <ChatLinks
                 chats={props.chats ?? []}
                 onOpen={props.onOpenChat}
@@ -698,6 +722,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             part={pinned.content}
             testID="teamTabContent"
           >
+            {tab === 'orgs' && orgsTab}
             {tab === 'chats' && (
               <ChatLinks
                 chats={props.chats ?? []}

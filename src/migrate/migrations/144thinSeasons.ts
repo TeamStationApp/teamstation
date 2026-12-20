@@ -1,16 +1,16 @@
 import type { Migration } from '../runner'
 
 /**
- * A season (`szn_`) belongs to a league and groups the league's divisions:
- * every league division has exactly one, a league-less one none. The season
- * holds the dates. A division's own `starts_on`, `ends_on`, `timezone` and
+ * A season (`szn_`) belongs to a league and groups some of the league's
+ * divisions: a league division is in at most one, or reports straight to its
+ * league; a league-less one is in none. The season holds the dates. A division's own `starts_on`, `ends_on`, `timezone` and
  * `year` stay the dates that apply to it: its season's, copied by the triggers
  * here, while `dates_overridden` is false; its own while true, which writing
  * other dates on it sets. So every reader of a division's dates reads the
  * right ones unchanged.
  *
- * `up` wraps each league division in a season of its own, with its name,
- * league, dates and timezone. A team is active in at most one division per
+ * `up` makes no seasons: every division keeps reporting to its league until a
+ * league administrator makes a season and adds divisions to it. A team is active in at most one division per
  * season, which the constraint triggers check after every statement that could
  * break it: `TS001`, with the other division's name as its detail. A season
  * that is not its division's league's is `TS002`. Both are `not deferrable`,
@@ -38,64 +38,28 @@ create index seasons_league on seasons (league_id, ends_on desc);
 alter table divisions add column season_id text;
 alter table divisions add column dates_overridden boolean not null default false;
 
--- Every league division gets a season of its own, named and dated as it is.
-update divisions set season_id = ts_make_id('szn') where league_id is not null;
-insert into seasons (id, league_id, name, starts_on, ends_on, timezone, created_at)
-select season_id, league_id, name, starts_on, ends_on, timezone, created_at
-from divisions where season_id is not null;
-
 -- No action, so it is checked at the end of the statement: deleting a league
 -- cascades to its divisions and its seasons in one.
 alter table divisions add constraint divisions_season_id_fkey
   foreign key (season_id) references seasons (id);
 create index divisions_season on divisions (season_id);
 
--- A league division written with no season gets one of its own, as up gave
--- the existing ones; leaving its league clears its season and its override.
--- An update that leaves league_id alone is never touched, so a season of
--- another league, or none, reaches divisions_season_league. An insert of a
--- division that is already there makes none: a before trigger runs ahead of
--- on conflict, so an upsert's season would stay behind, empty.
-create function divisions_default_season() returns trigger
+-- A division that leaves its league leaves its season and its override with
+-- it. An update that leaves league_id alone is never touched.
+create function divisions_leave_season() returns trigger
 language plpgsql as $fn$
 begin
-  if tg_op = 'INSERT' then
-    if new.league_id is null or new.season_id is not null then
-      return new;
-    end if;
-    if exists (select 1 from divisions where id = new.id) then
-      return new;
-    end if;
-  else
-    if new.league_id is not distinct from old.league_id then
-      return new;
-    end if;
-    if new.league_id is null then
-      new.season_id := null;
-      new.dates_overridden := false;
-      return new;
-    end if;
-    -- A season of the new league that the same statement set stays.
-    if new.season_id is distinct from old.season_id and exists (
-      select 1 from seasons
-      where id = new.season_id and league_id = new.league_id
-    ) then
-      return new;
-    end if;
+  if new.league_id is null and old.league_id is not null then
+    new.season_id := null;
+    new.dates_overridden := false;
   end if;
-  new.season_id := ts_make_id('szn');
-  insert into seasons (id, league_id, name, starts_on, ends_on, timezone)
-  values (
-    new.season_id, new.league_id, new.name, new.starts_on, new.ends_on,
-    new.timezone
-  );
   return new;
 end $fn$;
-create trigger divisions_default_season
-before insert or update of league_id on divisions
-for each row execute function divisions_default_season();
+create trigger divisions_leave_season
+before update of league_id on divisions
+for each row execute function divisions_leave_season();
 
--- Runs after divisions_default_season, by name, so a new season's dates land.
+-- Runs after divisions_leave_season, by name.
 -- A division that takes its season's dates is given them when written, when
 -- it joins a season and when its override is dropped. Its dates written
 -- otherwise, in a season it stays in, are its own from then on: the override
@@ -160,8 +124,7 @@ execute function seasons_dates_to_divisions();
 create function divisions_season_league() returns trigger
 language plpgsql as $fn$
 begin
-  if (new.season_id is null) <> (new.league_id is null) or (
-    new.season_id is not null and not exists (
+  if new.season_id is not null and (new.league_id is null or not exists (
       select 1 from seasons
       where id = new.season_id and league_id = new.league_id
     )
@@ -256,13 +219,13 @@ drop trigger division_teams_one_per_season on division_teams;
 drop trigger divisions_season_league on divisions;
 drop trigger seasons_dates_to_divisions on seasons;
 drop trigger divisions_season_dates on divisions;
-drop trigger divisions_default_season on divisions;
+drop trigger divisions_leave_season on divisions;
 drop function divisions_one_per_season_on_move();
 drop function division_teams_one_per_season();
 drop function divisions_season_league();
 drop function seasons_dates_to_divisions();
 drop function divisions_season_dates();
-drop function divisions_default_season();
+drop function divisions_leave_season();
 
 -- Before 143's down renames "divisionId" back to "seasonId": a parent
 -- request's attach names its season under that key, and its expected state

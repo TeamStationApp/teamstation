@@ -22,6 +22,7 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { KindPill } from '../components/KindPill'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -285,6 +286,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               <View ref={handoff.ref} collapsable={false} style={styles.words}>
                 <Text style={styles.name}>{season.name}</Text>
               </View>
+              <KindPill label="Season" />
               {season.canManage && (
                 <SettingsGear
                   label="Season settings"
@@ -344,7 +346,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                           ]
                         : []),
                       {
-                        label: '+',
+                        label: 'Add Division',
                         accessibilityLabel: 'Add divisions',
                         onPress: () => {
                           setActionError('')
