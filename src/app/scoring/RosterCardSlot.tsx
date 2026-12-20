@@ -13,6 +13,14 @@ import type { RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 
 /**
+ * Targets the card under the pointer opens room beside, pushing the cards
+ * past it out of the way: a lineup's, and the draft's team order.
+ */
+const opensRoom = (target?: string): boolean =>
+  target?.startsWith('lineup') === true ||
+  target?.startsWith('draft-team-') === true
+
+/**
  * Whether the card for `source` is lifted out of its list by a drag. The list
  * item itself takes back the card gap then: a margin inside the item cannot
  * leave it, so only the item can close its place to one gap.
@@ -75,7 +83,7 @@ export function rosterSlotDrag(
   source: string,
   target?: string
 ): RosterSlotDrag {
-  const lineup = target?.startsWith('lineup') === true
+  const lineup = opensRoom(target)
   const collapsed = preview?.source === source && preview.cardRect != null
   const extent =
     preview?.target === target &&
@@ -136,7 +144,7 @@ export function rosterSlotLayoutFor(
     reduced
   }: { target?: string; player?: number; height: number; reduced: boolean }
 ): RosterSlotLayout {
-  const lineup = target?.startsWith('lineup') === true
+  const lineup = opensRoom(target)
   return {
     animated: player != null || lineup,
     height: drag.collapsed ? 0 : height,
