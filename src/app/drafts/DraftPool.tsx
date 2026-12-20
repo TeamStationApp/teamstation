@@ -1,11 +1,13 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import type { DraftPlayerRatings } from '../../common/draftRatings'
 import { assessmentReadingText } from '../../common/leagueAssessments'
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
+import { useModalsOpen } from '../components/modalPresence'
 import { PickerDialog } from '../components/PickerDialog'
+import { SegmentedPill } from '../components/SegmentedPill'
 import { useHeld } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -139,6 +141,16 @@ export function DraftPool({
   const chosen = board.players.find(p => p.userId === detail)
   // Kept drawn while its dialog scales away after it closes.
   const selected = useHeld(chosen)
+  // What a button in the details asked for, once the details have gone:
+  // iOS drops a modal presented while another is still being dismissed,
+  // and the confirmation would never show.
+  const [after, setAfter] = useState<(() => void) | null>(null)
+  const modalsOpen = useModalsOpen()
+  useEffect(() => {
+    if (after == null || modalsOpen > 0 || selected != null) return
+    setAfter(null)
+    after()
+  }, [after, modalsOpen, selected])
   const fields = board.metrics.flatMap(metric => metric.sources)
   return (
     <View style={{ gap: 6 }}>
@@ -150,24 +162,24 @@ export function DraftPool({
         onToggleAge={() => {
           setShowAge(v => !v)
         }}
+        trailing={
+          picked.size > 0 ||
+          (unavailable.size > 0 && board.state !== 'setup') ? (
+            <SegmentedPill
+              accessibilityLabel="Players shown"
+              fit="content"
+              options={[
+                { id: 'picked', label: 'Show picked' },
+                { id: 'available', label: 'Show available' }
+              ]}
+              selected={available ? 'available' : 'picked'}
+              onSelect={id => {
+                setAvailable(id === 'available')
+              }}
+            />
+          ) : undefined
+        }
       />
-      {(picked.size > 0 ||
-        (unavailable.size > 0 && board.state !== 'setup')) && (
-        <Button
-          kind="text"
-          compact
-          label={
-            available
-              ? unavailable.size > 0
-                ? 'Show all players'
-                : 'Show picked players'
-              : 'Show available only'
-          }
-          onPress={() => {
-            setAvailable(v => !v)
-          }}
-        />
-      )}
       <ScrollView horizontal keyboardShouldPersistTaps="handled">
         <View>
           <View style={s.tableRow}>
@@ -247,125 +259,133 @@ export function DraftPool({
         </View>
       </ScrollView>
       {rows.length === 0 && <Text style={s.hint}>No matching players.</Text>}
-      {selected != null && (
-        <PickerDialog
-          visible={chosen != null}
-          scrollable={false}
-          onClose={() => {
-            setDetail(null)
-          }}
-        >
-          <UmpireHeading>{selected.name}</UmpireHeading>
-          <ScrollView
-            testID="draft-player-readings"
-            style={{ flexShrink: 1 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            {selected.sources.length === 0 && (
-              <Text style={s.hint}>Manually added · Unrated</Text>
-            )}
-            {board.metrics.length > 0 && (
-              <Text style={[s.text, s.tableHeading]}>Combined ratings</Text>
-            )}
-            {board.metrics.map(m => (
-              <Text key={m.id} style={s.text}>
-                {m.name} ·{' '}
-                {selected.combined[m.id]?.value == null
-                  ? 'N/A'
-                  : Number(selected.combined[m.id].value!.toFixed(3))}{' '}
-                · {contributors(selected.combined[m.id]?.contributors)}
-              </Text>
-            ))}
-            {selected.sources.map(source => (
-              <View
-                key={JSON.stringify([
-                  source.assessmentId,
-                  source.sourcePlayerId
-                ])}
-                style={{ gap: 4 }}
-              >
-                <Text style={[s.text, s.tableHeading]}>
-                  {source.assessmentName}
-                  {source.number == null ? '' : ' · #' + source.number} ·
-                  Original readings
+      {/* Always mounted, closing by `visible`: iOS leaves a modal
+          unmounted while up on the screen, invisible over every touch. */}
+      <PickerDialog
+        visible={chosen != null}
+        scrollable={false}
+        onClose={() => {
+          setDetail(null)
+        }}
+      >
+        {selected != null && (
+          <>
+            <UmpireHeading>{selected.name}</UmpireHeading>
+            <ScrollView
+              testID="draft-player-readings"
+              style={{ flexShrink: 1 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {selected.sources.length === 0 && (
+                <Text style={s.hint}>Manually added · Unrated</Text>
+              )}
+              {board.metrics.length > 0 && (
+                <Text style={[s.text, s.tableHeading]}>Combined ratings</Text>
+              )}
+              {board.metrics.map(m => (
+                <Text key={m.id} style={s.text}>
+                  {m.name} ·{' '}
+                  {selected.combined[m.id]?.value == null
+                    ? 'N/A'
+                    : Number(selected.combined[m.id].value!.toFixed(3))}{' '}
+                  · {contributors(selected.combined[m.id]?.contributors)}
                 </Text>
-                {source.observations.map(o => (
-                  <View key={o.assessorId}>
-                    <Text style={s.text}>
-                      {o.author} ·{' '}
-                      {o.included
-                        ? 'Included'
-                        : 'Excluded from combined ratings'}
-                    </Text>
-                    {fields
-                      .filter(
-                        field => field.assessmentId === source.assessmentId
-                      )
-                      .map(({ rating }) => (
-                        <Text key={rating.id} style={s.hint}>
-                          {rating.name} ·{' '}
-                          {assessmentReadingText(o.scores[rating.id])}
-                        </Text>
-                      ))}
-                  </View>
-                ))}
-              </View>
-            ))}
-            {selected.notes.length > 0 && (
-              <Text style={[s.text, s.tableHeading]}>Shared notes</Text>
-            )}
-            {selected.notes.map(n => (
-              <View
-                key={JSON.stringify([
-                  n.assessmentId,
-                  n.sourcePlayerId,
-                  n.assessorId
-                ])}
-              >
-                <Text style={[s.text, s.tableHeading]}>
-                  {n.author} ·{' '}
-                  {
-                    selected.sources.find(
-                      a => a.assessmentId === n.assessmentId
-                    )?.assessmentName
-                  }
-                  {n.included ? '' : ' · Excluded from combined ratings'}
-                </Text>
-                <Text style={s.text}>{n.text}</Text>
-              </View>
-            ))}
-          </ScrollView>
-          {onRemove != null && (
-            <Button
-              kind="text"
-              label="Remove from draft pool"
-              textColor={theme.dangerColor}
-              onPress={() => {
-                onRemove(selected)
-                setDetail(null)
-              }}
-            />
-          )}
-          {onSelect != null &&
-            !picked.has(selected.userId) &&
-            !unavailable.has(selected.userId) && (
+              ))}
+              {selected.sources.map(source => (
+                <View
+                  key={JSON.stringify([
+                    source.assessmentId,
+                    source.sourcePlayerId
+                  ])}
+                  style={{ gap: 4 }}
+                >
+                  <Text style={[s.text, s.tableHeading]}>
+                    {source.assessmentName}
+                    {source.number == null ? '' : ' · #' + source.number} ·
+                    Original readings
+                  </Text>
+                  {source.observations.map(o => (
+                    <View key={o.assessorId}>
+                      <Text style={s.text}>
+                        {o.author} ·{' '}
+                        {o.included
+                          ? 'Included'
+                          : 'Excluded from combined ratings'}
+                      </Text>
+                      {fields
+                        .filter(
+                          field => field.assessmentId === source.assessmentId
+                        )
+                        .map(({ rating }) => (
+                          <Text key={rating.id} style={s.hint}>
+                            {rating.name} ·{' '}
+                            {assessmentReadingText(o.scores[rating.id])}
+                          </Text>
+                        ))}
+                    </View>
+                  ))}
+                </View>
+              ))}
+              {selected.notes.length > 0 && (
+                <Text style={[s.text, s.tableHeading]}>Shared notes</Text>
+              )}
+              {selected.notes.map(n => (
+                <View
+                  key={JSON.stringify([
+                    n.assessmentId,
+                    n.sourcePlayerId,
+                    n.assessorId
+                  ])}
+                >
+                  <Text style={[s.text, s.tableHeading]}>
+                    {n.author} ·{' '}
+                    {
+                      selected.sources.find(
+                        a => a.assessmentId === n.assessmentId
+                      )?.assessmentName
+                    }
+                    {n.included ? '' : ' · Excluded from combined ratings'}
+                  </Text>
+                  <Text style={s.text}>{n.text}</Text>
+                </View>
+              ))}
+            </ScrollView>
+            {onRemove != null && (
               <Button
-                label="Select player"
+                kind="text"
+                label="Remove from draft pool"
+                textColor={theme.dangerColor}
                 onPress={() => {
-                  onSelect(selected)
+                  setAfter(() => () => {
+                    onRemove(selected)
+                  })
                   setDetail(null)
                 }}
               />
             )}
-          <Button
-            label="Done"
-            kind="text"
-            onPress={() => {
-              setDetail(null)
-            }}
-          />
-        </PickerDialog>
-      )}
+            {onSelect != null &&
+              !picked.has(selected.userId) &&
+              !unavailable.has(selected.userId) && (
+                <Button
+                  label="Select player"
+                  onPress={() => {
+                    setAfter(() => () => {
+                      onSelect(selected)
+                    })
+                    setDetail(null)
+                  }}
+                />
+              )}
+            <Button
+              label="Done"
+              kind="text"
+              onPress={() => {
+                setDetail(null)
+              }}
+            />
+          </>
+        )}
+      </PickerDialog>
     </View>
   )
 }
