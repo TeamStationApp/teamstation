@@ -639,7 +639,8 @@ describe("a division's season and its dates", function () {
       )
       while (!heard.some(payload => payload.mark === mark))
         await new Promise(resolve => setTimeout(resolve, 10))
-      expect(heard.map(payload => payload.divisionId)).includes(f.divisionA)
+      // One of the division itself, not of its games: its open pages read it.
+      expect(heard).deep.include({ divisionId: f.divisionA })
     } finally {
       await listener.end()
     }

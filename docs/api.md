@@ -31,6 +31,15 @@ collection that already exists**, never a new path:
   season or in none, one bounded read
   ([`src/server/routes/groups.ts`](../src/server/routes/groups.ts)).
 
+So does asking for less of one thing: `GET /divisions/:id?view=brief` answers
+`{ group, parents, canSeePeople }`, each as the whole answer has it, in a
+number of queries that does not grow with the division's teams or games. A
+member's Division page, which reads its teams and games elsewhere, asks it each
+time it is shown. A phone keeps one copy of a division for offline, the whole
+answer: a brief one is written into it, and the whole one is read behind that
+page only while the phone has none. It is the same route, so it has the same
+readers and spends from the same allowance.
+
 So the teams a division holds are `GET /teams?division=…`, not
 `/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not
 `/teams/search`.

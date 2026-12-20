@@ -812,6 +812,8 @@ describe('a division of the next schedule', () => {
     const sheet = sheets()[0]
     await tapLabel('Demo Regular')
     expect(text()).includes('Replace this division’s game windows?')
+    // The old title fades out over the new one.
+    await settle(300)
     expect(text()).not.includes('Copy game windows from')
     // The same sheet, never unmounted, and no other beside it.
     expect(sheets()).length(1)

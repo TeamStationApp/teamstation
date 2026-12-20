@@ -10,7 +10,7 @@ import Animated, {
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { isDivisionRow, ROSTER_CARD_GAP } from './rosterLayout'
 
 /**
  * Whether the card for `source` is lifted out of its list by a drag. The list
@@ -34,21 +34,31 @@ export function useRosterLifted(source: string): boolean {
   return lifted
 }
 
+/** The height of a slot that stands at its card's own. */
+const AUTO = -1
+
 /**
  * A card's view inside its slot. In an animated slot the card is laid out out
  * of flow, so Yoga sizes it from its own content whatever height the slot is
  * animating through: in flow, a phone measures it against the slot's definite
  * height, so a lifted card measured 0, reopened to 0 after its drop and drew
  * over the card below it. The slot's own height gives the card its room. A
- * slot that does not animate keeps its card in flow and follows it.
+ * slot that does not animate keeps its card in flow and follows it, and so
+ * does a division row's, which takes no height from a measure.
  */
-export const rosterSlotCardStyle = (animated: boolean): ViewStyle =>
-  animated ? { position: 'absolute', top: 0, left: 0, right: 0 } : {}
+export const rosterSlotCardStyle = (outOfFlow: boolean): ViewStyle =>
+  outOfFlow ? { position: 'absolute', top: 0, left: 0, right: 0 } : {}
 
 export interface RosterSlotLayout {
-  /** Whether the slot animates at all: a player's card, or a lineup target. */
+  /**
+   * Whether the slot animates at all: a player's card, or a target that
+   * opens a gap (a lineup row or a division row).
+   */
   animated: boolean
-  height: number
+  /** Its card is laid out out of the flow, at the height measured. */
+  outOfFlow: boolean
+  /** `auto` stands at the card's own height, whatever that is. */
+  height: number | 'auto'
   marginTop: number
   marginBottom: number
   opacity: number
@@ -58,10 +68,16 @@ export interface RosterSlotLayout {
 
 /**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
- * under the pointer opens one card and one gap before or after itself. While
+ * under the pointer opens one card and one gap before or after itself, and
+ * the division row (`division-*`, the Season screen's and Umpire
+ * requirements' Sort) one row. While
  * a drag is live the slots move over 160 ms. With no drag, at rest, after a
  * drop or a cancel, every slot settles at once: the dropped card lands in the
  * space the drag held open for it, so nothing around it moves.
+ *
+ * A division row is drawn in its slot whether or not its list is being
+ * sorted, so its slot stands at its card's own height, in the flow: only the
+ * row lifted closes, from the height it was lifted at.
  */
 export function rosterSlotLayout({
   preview,
@@ -78,18 +94,23 @@ export function rosterSlotLayout({
   height: number
   reduced: boolean
 }): RosterSlotLayout {
-  const lineup = target?.startsWith('lineup') === true
+  const division = isDivisionRow(target)
+  const opens = target?.startsWith('lineup') === true || division
   const collapsed = preview?.source === source && preview.cardRect != null
+  // Lineup cards stand apart by the card gap; division rows abut in their
+  // card, so a division row opens its own height alone, the room it takes
+  // back at the drop.
   const extent =
     preview?.target === target &&
     preview?.cardRect != null &&
-    lineup &&
+    opens &&
     !collapsed
-      ? preview.cardRect.height + ROSTER_CARD_GAP
+      ? preview.cardRect.height + (division ? 0 : ROSTER_CARD_GAP)
       : 0
   return {
-    animated: player != null || lineup,
-    height: collapsed ? 0 : height,
+    animated: player != null || opens,
+    outOfFlow: !division && (player != null || opens),
+    height: collapsed ? 0 : division ? 'auto' : height,
     marginTop: preview?.edge !== 'after' ? extent : 0,
     marginBottom: preview?.edge === 'after' ? extent : 0,
     opacity: collapsed ? 0 : 1,
@@ -121,7 +142,11 @@ export function RosterCardSlot({
     height,
     reduced
   })
-  const slotHeight = useSharedValue(layout.height)
+  const slotHeight = useSharedValue(
+    layout.height === 'auto' ? AUTO : layout.height
+  )
+  /** The height the card was lifted at, while it is. */
+  const lifted = layout.height === 0 ? preview?.cardRect?.height : undefined
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
   useEffect(() => {
@@ -140,10 +165,16 @@ export function RosterCardSlot({
             duration: layout.duration,
             reduceMotion: ReduceMotion.Never
           })
-    slotHeight.value = move(layout.height)
+    if (layout.height === 'auto') slotHeight.value = AUTO
+    else {
+      // A slot at its card's own height closes from the height lifted.
+      if (lifted != null && slotHeight.value === AUTO) slotHeight.value = lifted
+      slotHeight.value = move(layout.height)
+    }
     top.value = move(layout.marginTop)
     bottom.value = move(layout.marginBottom)
   }, [
+    lifted,
     layout.height,
     layout.marginTop,
     layout.marginBottom,
@@ -153,7 +184,7 @@ export function RosterCardSlot({
     bottom
   ])
   const style = useAnimatedStyle(() => ({
-    height: slotHeight.value,
+    height: slotHeight.value === AUTO ? ('auto' as const) : slotHeight.value,
     marginTop: top.value,
     marginBottom: bottom.value
   }))
@@ -168,11 +199,16 @@ export function RosterCardSlot({
       style={layout.animated ? style : undefined}
     >
       <View
-        onLayout={event => {
-          setHeight(event.nativeEvent.layout.height)
-        }}
+        // A slot at its card's own height asks for no measure.
+        onLayout={
+          layout.outOfFlow || !layout.animated
+            ? event => {
+                setHeight(event.nativeEvent.layout.height)
+              }
+            : undefined
+        }
         style={{
-          ...rosterSlotCardStyle(layout.animated),
+          ...rosterSlotCardStyle(layout.outOfFlow),
           opacity: layout.opacity
         }}
       >

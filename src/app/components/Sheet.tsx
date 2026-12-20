@@ -32,6 +32,8 @@ export interface SheetProps {
   bottom?: number
   /** The sheet's own look: its colour, border, padding and gaps. */
   style?: StyleProp<ViewStyle>
+  /** Once a sheet hidden while drawn has gone from the screen (`Modal`). */
+  onDismiss?: () => void
   testID?: string
   children: React.ReactNode
 }
@@ -51,6 +53,7 @@ export function Sheet(props: SheetProps): React.ReactElement {
     claims,
     bottom,
     style,
+    onDismiss,
     testID,
     children
   } = props
@@ -65,6 +68,7 @@ export function Sheet(props: SheetProps): React.ReactElement {
       animationType={reduced ? 'fade' : 'slide'}
       visible={visible}
       claims={claims}
+      onDismiss={onDismiss}
       onRequestClose={() => {
         close?.()
       }}

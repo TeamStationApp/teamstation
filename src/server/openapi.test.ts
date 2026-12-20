@@ -755,6 +755,22 @@ describe('the API document', function () {
     const groupRead = paths['/divisions/{id}'].get
     expect(groupRead.description).includes('`canChangeSeason`')
     expect(groupRead.description).includes('null for a division in no season')
+    // A division alone, for a page that reads its teams and games elsewhere.
+    const view = groupRead.parameters.find(
+      (one: { name: string }) => one.name === 'view'
+    )
+    expect(view).deep.include({
+      in: 'query',
+      schema: { type: 'string', enum: ['brief'] }
+    })
+    expect(view.description).includes('{ group, parents, canSeePeople }')
+    expect(view.description).includes('400')
+    for (const kind of ['leagues', 'teams'])
+      expect(
+        paths[`/${kind}/{id}`].get.parameters.map(
+          (one: { name: string }) => one.name
+        )
+      ).deep.equals(['id'])
     // Every division of a league, for Add existing division.
     const league = paths['/divisions'].get.parameters.find(
       (one: { name: string }) => one.name === 'league'

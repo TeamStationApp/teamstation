@@ -16,6 +16,7 @@ const subscribe = AccessibilityInfo.addEventListener
 let root: Root | undefined
 let host: HTMLDivElement
 let changed: (value: boolean) => void
+let listeners = 0
 let removed = 0
 async function mount(view: React.ReactElement): Promise<void> {
   if (root == null) {
@@ -28,8 +29,10 @@ async function mount(view: React.ReactElement): Promise<void> {
   })
 }
 function observe(): void {
+  listeners = 0
   removed = 0
   AccessibilityInfo.addEventListener = (_name, listener) => {
+    listeners++
     changed = listener as (value: boolean) => void
     return {
       remove: () => {
@@ -161,5 +164,37 @@ describe('live motion preference and guidance shadow', () => {
       })
       root = undefined
     }
+  })
+  it('asks the device once and listens once, however many views ask', async () => {
+    let queries = 0
+    observe()
+    AccessibilityInfo.isReduceMotionEnabled = async () => {
+      queries++
+      return false
+    }
+    const many = (count: number): React.ReactElement => (
+      <>
+        {Array.from({ length: count }, (_, index) => (
+          <Probe key={index} remembered={index % 2 === 0} />
+        ))}
+      </>
+    )
+    await mount(many(30))
+    expect(host.textContent).equals('false'.repeat(30))
+    // More of them later start from the answer already heard.
+    await mount(many(60))
+    expect(host.textContent).equals('false'.repeat(60))
+    expect([queries, listeners]).deep.equals([1, 1])
+    await act(async () => {
+      changed(true)
+    })
+    expect(host.textContent).equals('true'.repeat(60))
+    await mount(many(1))
+    expect(removed).equals(0)
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    expect(removed).equals(1)
   })
 })

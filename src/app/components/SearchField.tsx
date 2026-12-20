@@ -3,17 +3,18 @@ import { Pressable, TextInput, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { FadeSlot } from './FadeSlot'
 import { LocationPill } from './LocationPill'
 
 /** The field's height before it is measured. */
 export const SEARCH_FIELD_HEIGHT = 48
 
 /**
- * The search field Search and Add Player share (`docs/ui-rules.md`, "A
- * search field floats at the bottom"): a leading search icon, a chosen
- * place's pill when there is one, the input, and a clear button while it
- * holds text. Its parent places it: at the top in a browser, in a
- * `SearchFieldDock` riding the keyboard on a phone or tablet.
+ * The search field Search, Add Player and the group link screen share
+ * (`docs/ui-rules.md`, "A search field floats at the bottom"): a leading
+ * search icon, a chosen place's pill when there is one, the input, and a
+ * clear button while it holds text. Its parent places it: at the top in a
+ * browser, in a `SearchFieldDock` riding the keyboard on a phone or tablet.
  */
 export function SearchField({
   testID,
@@ -37,6 +38,7 @@ export function SearchField({
   const theme = useTheme()
   const styles = getStyles(theme)
   const handleRemove = place?.onRemove
+  const clearable = value !== '' && !disabled
   return (
     <View testID={testID} style={[styles.field, disabled && styles.disabled]}>
       <ButtonIcon name="search" size={1.25} color={theme.secondaryTextColor} />
@@ -61,9 +63,11 @@ export function SearchField({
         autoCorrect={false}
         autoCapitalize={autoCapitalize}
         returnKeyType="search"
-        style={styles.input}
+        style={[styles.input, clearable && styles.besideClear]}
       />
-      {value !== '' && !disabled && (
+      {/* It fades in over the field's end with the first key, and out as the
+          field is cleared; the input keeps its size. */}
+      <FadeSlot shown={clearable} style={styles.clearSlot}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Clear search"
@@ -78,7 +82,7 @@ export function SearchField({
             color={theme.secondaryTextColor}
           />
         </Pressable>
-      )}
+      </FadeSlot>
     </View>
   )
 }
@@ -115,6 +119,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.inputTextColor,
     fontFamily: theme.regularTextFont,
     fontSize: 16
+  },
+  // The text ends short of the clear button, drawn over the input's end.
+  besideClear: {
+    boxSizing: 'content-box' as const,
+    paddingRight: 52
+  },
+  clearSlot: {
+    position: 'absolute' as const,
+    right: 4,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center' as const
   },
   clear: {
     width: 44,

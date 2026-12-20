@@ -1,10 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
-} from 'react-native-reanimated'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -22,12 +18,20 @@ import {
   TextWidthButton
 } from '../components'
 import { Badge } from '../components/Badge'
+import { CrossFade } from '../components/CrossFade'
 import { PickerDialog } from '../components/PickerDialog'
+import {
+  useMovedTransition,
+  useReorderedTransition
+} from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
-import { useMotionPreference } from '../components/useMotionPreference'
+import { SlideSlot } from '../components/SlideSlot'
+import { useReducedSwap } from '../components/useReducedSwap'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
-import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
+import { RosterDrag, RosterDragGroup } from '../scoring/RosterDrag'
+import { SortGrip } from '../scoring/SortGrip'
 import { useTheme } from '../theme/ThemeContext'
 import {
   UmpireError,
@@ -35,9 +39,6 @@ import {
   useUmpireStyles,
   useUmpireWork
 } from './shared'
-
-/** The grip column's width once it has slid in. */
-const GRIP_WIDTH = 36
 
 /**
  * `list` with the division at `from` put at insertion point `to`, counted in
@@ -52,44 +53,178 @@ export function moveDivision<T>(list: T[], from: number, to: number): T[] {
   return next
 }
 
+const divisionKey = (division: UmpireDivision): string => division.id
+
 /**
- * A division's drag handle, left of its icon in reorder mode. It slides in
- * from no width and fades in, or is simply there under Reduce Motion.
+ * One division: its requirements, its tick, and in Sort its grip. Drawn again
+ * only for its own changes, so a tick on one row leaves the others alone.
  */
-function DivisionGrip({
-  label,
-  color,
-  reduced
+const DivisionRow = React.memo(function DivisionRow({
+  id,
+  division,
+  index,
+  shown,
+  appear,
+  layout,
+  types,
+  editing,
+  reordering,
+  gripped,
+  checked,
+  onToggle,
+  onMove,
+  onGone
 }: {
-  label: string
-  color: string
-  reduced: boolean
+  id: string
+  division: UmpireDivision
+  /** Its place in the order, or -1 as it goes. */
+  index: number
+  shown: boolean
+  appear: boolean
+  layout: BaseAnimationBuilder | undefined
+  types: UmpireType[]
+  editing: boolean
+  reordering: boolean
+  gripped: boolean
+  checked: boolean
+  onToggle: (id: string) => void
+  /** Moves the division at `from` to before `to`, both counted from 0. */
+  onMove: (from: number, to: number) => void
+  onGone: (id: string) => void
 }): React.ReactElement {
-  const shown = useSharedValue(reduced ? 1 : 0)
-  useEffect(() => {
-    shown.value = reduced ? 1 : withTiming(1, { duration: 200 })
-  }, [reduced, shown])
-  const style = useAnimatedStyle(() => ({
-    width: GRIP_WIDTH * shown.value,
-    opacity: shown.value
-  }))
-  return (
-    <Animated.View
-      style={[
-        {
-          alignSelf: 'stretch',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          paddingLeft: 16,
-          paddingVertical: 10
-        },
-        style
-      ]}
-    >
-      <RosterGrip label={label} color={color} />
-    </Animated.View>
+  const s = useUmpireStyles()
+  const theme = useTheme()
+  // A row on its way out is no longer in the order.
+  const active = reordering && index >= 0
+  const row = (
+    <ListRow
+      title={division.name}
+      group={{
+        kind: 'division',
+        id: division.id,
+        leagueId: division.leagueId,
+        name: division.name,
+        uri: division.logoUrl,
+        leagueUri: division.leaguePictureUrl
+      }}
+      detailContent={
+        // A re-read that gives it requirements eases its height, the
+        // hint and the badges taking each other's place through a fade.
+        <Reveal resizes testID={`division-requirements-${division.id}`}>
+          <CrossFade id={division.requirement == null ? 'none' : 'set'}>
+            <View style={s.row}>
+              {division.requirement == null ? (
+                <Text style={s.hint}>No requirements</Text>
+              ) : (
+                <>
+                  <Badge wrap label={division.requirement.levelName} />
+                  {division.requirement.types.map(c => (
+                    <Badge
+                      key={c.typeId}
+                      wrap
+                      label={`${types.find(t => t.id === c.typeId)?.name ?? 'Type'}: ${c.required} required, ${c.optional} optional`}
+                    />
+                  ))}
+                </>
+              )}
+            </View>
+          </CrossFade>
+        </Reveal>
+      }
+      end={
+        // Drawn throughout: it slides closed as Sort starts and open again
+        // as it ends, the title column widening and narrowing with it.
+        <SlideSlot
+          shown={!editing && !gripped}
+          width={48}
+          gapBefore={theme.rem(theme.spaceMdRem)}
+        >
+          <Checkbox
+            hideLabel
+            label={`Select ${division.name}`}
+            checked={checked}
+            onPress={() => {
+              onToggle(division.id)
+            }}
+          />
+        </SlideSlot>
+      }
+    />
   )
-}
+  const body = (
+    <View
+      testID={`division-priority-row-${division.id}`}
+      style={{
+        flexDirection: 'row',
+        backgroundColor: theme.cardBackgroundColor
+      }}
+    >
+      {!editing && (
+        <SortGrip
+          shown={gripped}
+          label={sprintf(
+            lstrings.umpire_division_priority_drag_named,
+            division.name
+          )}
+          color={theme.secondaryTextColor}
+        />
+      )}
+      <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
+    </View>
+  )
+  return (
+    <Reveal
+      shown={shown}
+      appear={appear}
+      layout={layout}
+      onGone={() => {
+        onGone(id)
+      }}
+    >
+      {editing ? (
+        // The edit step never sorts: its rows are the rows alone.
+        body
+      ) : (
+        // One drag wrapper whether or not Sort is on, so nothing remounts as
+        // it starts or ends: outside Sort it holds no drag (no player, no
+        // drop, no keys), and its grip has no width.
+        <RosterDrag
+          playerId={active ? index + 1 : undefined}
+          targetId={`division-${index}`}
+          label={
+            active
+              ? sprintf(
+                  lstrings.umpire_division_priority_move_named,
+                  division.name
+                )
+              : undefined
+          }
+          roleDescription={lstrings.umpire_division_priority_row}
+          insertionLabel={lstrings.umpire_division_priority_insertion}
+          insertion="row"
+          immediate
+          immediateMouseDrag
+          onDropPlayer={
+            active
+              ? (from, edge) => {
+                  onMove(from - 1, index + (edge === 'after' ? 1 : 0))
+                }
+              : undefined
+          }
+          onReorder={
+            active
+              ? delta => {
+                  onMove(index, delta > 0 ? index + delta + 1 : index + delta)
+                }
+              : undefined
+          }
+        >
+          {body}
+        </RosterDrag>
+      )}
+    </Reveal>
+  )
+})
 
 export function UmpireRequirementsScreen({
   client,
@@ -106,7 +241,8 @@ export function UmpireRequirementsScreen({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const reduced = useMotionPreference()
+  // The page's gap (`listPage`), which what comes and goes in it takes along.
+  const gap = theme.rem(1)
   const { error, busy, run, live } = useUmpireWork(league)
   const [divisions, setDivisions] = useState<UmpireDivision[]>([])
   // Reorder mode's working copy of the division order, or none outside it.
@@ -119,6 +255,11 @@ export function UmpireRequirementsScreen({
   const [picker, setPicker] = useState<
     'level' | { typeId: string; count: 'required' | 'optional' }
   >()
+  // The picker the dialog draws: the last one opened, kept while it fades
+  // out on close.
+  const lastPicker = useRef(picker)
+  if (picker != null) lastPicker.current = picker
+  const shownPicker = picker ?? lastPicker.current
   const pickerGeneration = useRef(0)
   const pickerRevision = pickerGeneration.current
   const changePicker = (next: typeof picker): void => {
@@ -163,118 +304,85 @@ export function UmpireRequirementsScreen({
   }, [client, league, live, run, firstDivisionId, reveals])
   const editing = divisionIds != null
   const reordering = order != null
+  // With Reduce Motion the grips and the ticks change places inside the
+  // list's own fade.
+  const { drawn: gripped, fade } = useReducedSwap(
+    reordering,
+    String(reordering)
+  )
   const sortable = !editing && divisions.length >= 2
-  const shownDivisions =
-    order ??
-    divisions.filter(division => !editing || divisionIds.includes(division.id))
-  const divisionRow = (
-    division: UmpireDivision,
-    index: number
-  ): React.ReactNode => {
-    const row = (
-      <ListRow
-        title={division.name}
-        group={{
-          kind: 'division',
-          id: division.id,
-          leagueId: division.leagueId,
-          name: division.name,
-          uri: division.logoUrl,
-          leagueUri: division.leaguePictureUrl
-        }}
-        detailContent={
-          <View style={s.row} testID={`division-requirements-${division.id}`}>
-            {division.requirement == null ? (
-              <Text style={s.hint}>No requirements</Text>
-            ) : (
-              <>
-                <Badge wrap label={division.requirement.levelName} />
-                {division.requirement.types.map(c => (
-                  <Badge
-                    key={c.typeId}
-                    wrap
-                    label={`${types.find(t => t.id === c.typeId)?.name ?? 'Type'}: ${c.required} required, ${c.optional} optional`}
-                  />
-                ))}
-              </>
-            )}
-          </View>
-        }
-        end={
-          editing || reordering ? undefined : (
-            <Checkbox
-              hideLabel
-              label={`Select ${division.name}`}
-              checked={selected.includes(division.id)}
-              onPress={() => {
-                setSelected(ids =>
-                  ids.includes(division.id)
-                    ? ids.filter(id => id !== division.id)
-                    : [...ids, division.id]
-                )
-              }}
-            />
-          )
-        }
-      />
+  const shownDivisions = useMemo(
+    () =>
+      order ??
+      divisions.filter(
+        division => divisionIds == null || divisionIds.includes(division.id)
+      ),
+    [order, divisions, divisionIds]
+  )
+  // A division a re-read adds grows in and one it drops collapses out; those
+  // of the first read stand there.
+  const rows = useLeaving(shownDivisions, divisionKey)
+  const moved = useMovedTransition(
+    rows.entries
+      .filter(entry => entry.shown)
+      .map(entry => entry.key)
+      .sort()
+      .join(' ')
+  )
+  // A drop or a key's move is the reader's own, and lands where it was
+  // aimed; any other change of order (Cancel) slides the rows back.
+  const dropped = useRef(false)
+  const reordered = useReorderedTransition(
+    rows.entries
+      .filter(entry => entry.shown)
+      .map(entry => entry.key)
+      .join(' '),
+    dropped
+  )
+  const readBefore = useRef(false)
+  useEffect(() => {
+    if (divisions.length > 0) readBefore.current = true
+  }, [divisions])
+  // The last error, drawn while its line collapses.
+  const lastError = useRef(error)
+  if (error !== '') lastError.current = error
+  // One identity each, so a tick draws again only the row it changed.
+  const handleGone = rows.gone
+  const toggle = useCallback((id: string): void => {
+    setSelected(ids =>
+      ids.includes(id) ? ids.filter(other => other !== id) : [...ids, id]
     )
-    if (!reordering) return <View key={division.id}>{row}</View>
-    return (
-      <RosterDrag
-        key={division.id}
-        playerId={index + 1}
-        targetId={`division-${index}`}
-        label={sprintf(
-          lstrings.umpire_division_priority_move_named,
-          division.name
-        )}
-        roleDescription={lstrings.umpire_division_priority_row}
-        insertionLabel={lstrings.umpire_division_priority_insertion}
-        insertion="row"
-        immediate
-        immediateMouseDrag
-        onDropPlayer={(id, edge) => {
-          setOrder(held =>
-            held == null
-              ? held
-              : moveDivision(held, id - 1, index + (edge === 'after' ? 1 : 0))
-          )
-        }}
-        onReorder={delta => {
-          setOrder(held =>
-            held == null
-              ? held
-              : moveDivision(
-                  held,
-                  index,
-                  delta > 0 ? index + delta + 1 : index + delta
-                )
-          )
-        }}
-      >
-        <View
-          testID={`division-priority-row-${division.id}`}
-          style={{
-            flexDirection: 'row',
-            backgroundColor: theme.cardBackgroundColor
-          }}
-        >
-          <DivisionGrip
-            label={sprintf(
-              lstrings.umpire_division_priority_drag_named,
-              division.name
-            )}
-            color={theme.secondaryTextColor}
-            reduced={reduced}
-          />
-          <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
-        </View>
-      </RosterDrag>
-    )
-  }
+  }, [])
+  /** Moves the division at `from` in the order arranged to before `to`. */
+  const arrange = useCallback((from: number, to: number): void => {
+    dropped.current = true
+    setOrder(held => (held == null ? held : moveDivision(held, from, to)))
+  }, [])
+  let index = -1
   const list = (
     <ListCard testID="division-priority-list">
-      {shownDivisions.map(divisionRow)}
+      {rows.entries.map(({ key, item, shown, fresh }) => {
+        if (shown) index += 1
+        return (
+          <DivisionRow
+            key={key}
+            id={key}
+            division={item}
+            index={shown ? index : -1}
+            shown={shown}
+            appear={fresh && readBefore.current}
+            layout={moved ?? reordered}
+            types={types}
+            editing={editing}
+            reordering={reordering}
+            gripped={gripped}
+            checked={selected.includes(key)}
+            onToggle={toggle}
+            onMove={arrange}
+            onGone={handleGone}
+          />
+        )
+      })}
     </ListCard>
   )
   return (
@@ -293,13 +401,18 @@ export function UmpireRequirementsScreen({
               gap: theme.rem(0.5)
             }}
           >
-            <Text style={[s.text, { flex: 1 }]}>
+            {/* As wide as its words, so Sort and Cancel, which differ in
+                width, move only its box's edge where it wraps. */}
+            <Text style={[s.text, { flexShrink: 1 }]}>
               Select divisions to apply umpire needs.
             </Text>
             {sortable && (
+              // Sort and Cancel take each other's place through a fade.
               <Button
                 kind="text"
                 compact
+                fadeLabel="end"
+                style={{ marginLeft: 'auto' }}
                 label={
                   reordering
                     ? lstrings.umpire_division_priority_cancel
@@ -377,15 +490,19 @@ export function UmpireRequirementsScreen({
             />
           </>
         )}
-        {reordering ? <RosterDragGroup>{list}</RosterDragGroup> : list}
-        {reordering && (
+        {/* Drawn whether or not Sort is on, so its rows never remount. */}
+        <RosterDragGroup>
+          <Animated.View style={fade}>{list}</Animated.View>
+        </RosterDragGroup>
+        <Reveal shown={reordering} gapBefore={gap}>
           <Button
             label={lstrings.umpire_division_priority_save}
             accessibilityLabel={lstrings.umpire_division_priority_save_named}
-            disabled={busy}
+            disabled={busy || !reordering}
             testID="division-priority-save"
             style={{ alignSelf: 'flex-start' }}
             onPress={() => {
+              if (order == null) return
               const ids = order.map(division => division.id)
               run(async () => {
                 const saved = await client.setUmpireDivisionPriority(
@@ -399,8 +516,11 @@ export function UmpireRequirementsScreen({
               })
             }}
           />
-        )}
-        {!editing && !reordering && selected.length > 0 && (
+        </Reveal>
+        <Reveal
+          shown={!editing && !reordering && selected.length > 0}
+          gapBefore={gap}
+        >
           <TextWidthButton
             label="Next"
             color="#1565C0"
@@ -408,60 +528,68 @@ export function UmpireRequirementsScreen({
               onNext(selected)
             }}
           />
-        )}
-        {picker != null && (
-          <PickerDialog
-            onClose={() => {
-              changePicker(undefined)
-            }}
-          >
-            <Wheel
-              label={
-                picker === 'level'
-                  ? 'Required umpire level'
-                  : countTitle(picker.typeId, picker.count)
-              }
-              options={
-                picker === 'level'
-                  ? levels.map((_, i) => i)
-                  : [0, 1, 2, 3, 4, 5, 6]
-              }
-              value={
-                picker === 'level'
-                  ? Math.max(
-                      0,
-                      levels.findIndex(l => l.id === levelId)
+        </Reveal>
+        {/* Kept drawn, so it fades out on close as it faded in. */}
+        <PickerDialog
+          visible={picker != null}
+          onClose={() => {
+            changePicker(undefined)
+          }}
+        >
+          {shownPicker != null && (
+            <>
+              <Wheel
+                label={
+                  shownPicker === 'level'
+                    ? 'Required umpire level'
+                    : countTitle(shownPicker.typeId, shownPicker.count)
+                }
+                options={
+                  shownPicker === 'level'
+                    ? levels.map((_, i) => i)
+                    : [0, 1, 2, 3, 4, 5, 6]
+                }
+                value={
+                  shownPicker === 'level'
+                    ? Math.max(
+                        0,
+                        levels.findIndex(l => l.id === levelId)
+                      )
+                    : (counts.find(c => c.typeId === shownPicker.typeId)?.[
+                        shownPicker.count
+                      ] ?? 0)
+                }
+                format={n =>
+                  shownPicker === 'level' ? (levels[n]?.name ?? '') : String(n)
+                }
+                width={220}
+                onChange={n => {
+                  // Closed (fading out), it changes nothing.
+                  if (picker == null) return
+                  if (pickerGeneration.current !== pickerRevision) return
+                  if (picker === 'level') setLevelId(levels[n].id)
+                  else
+                    setCounts(held =>
+                      held.map(c =>
+                        c.typeId === picker.typeId
+                          ? { ...c, [picker.count]: n }
+                          : c
+                      )
                     )
-                  : (counts.find(c => c.typeId === picker.typeId)?.[
-                      picker.count
-                    ] ?? 0)
-              }
-              format={n =>
-                picker === 'level' ? (levels[n]?.name ?? '') : String(n)
-              }
-              width={220}
-              onChange={n => {
-                if (pickerGeneration.current !== pickerRevision) return
-                if (picker === 'level') setLevelId(levels[n].id)
-                else
-                  setCounts(held =>
-                    held.map(c =>
-                      c.typeId === picker.typeId
-                        ? { ...c, [picker.count]: n }
-                        : c
-                    )
-                  )
-              }}
-            />
-            <Button
-              label="Done"
-              onPress={() => {
-                changePicker(undefined)
-              }}
-            />
-          </PickerDialog>
-        )}
-        <UmpireError error={error} />
+                }}
+              />
+              <Button
+                label="Done"
+                onPress={() => {
+                  changePicker(undefined)
+                }}
+              />
+            </>
+          )}
+        </PickerDialog>
+        <Reveal shown={error !== ''} gapBefore={gap}>
+          <UmpireError error={lastError.current} />
+        </Reveal>
       </View>
     </Screen>
   )

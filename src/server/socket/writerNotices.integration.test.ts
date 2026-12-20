@@ -687,7 +687,7 @@ describe('notices from the writes', function () {
         { gameId, byPost: true },
         { teamId: f.teamA },
         { teamId: f.standaloneTeam },
-        { divisionId: f.divisionA }
+        { divisionId: f.divisionA, ofGames: true }
       ])
     })
   })

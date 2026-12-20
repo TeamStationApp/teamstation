@@ -42,9 +42,16 @@ When a picker needs a search field, or holds more than a screenful of rows,
 it is its own scene that slides up from the bottom (a full-screen `Modal`
 with `animationType="slide"`). The scene has its title and a red **Cancel**
 text button at the top. Cancelling changes nothing. Choosing a row closes the
-scene and returns the choice. `TeamSelectorScene` and the time zone picker
-are the examples. Such a picker is
-never a list expanding inside a card on the screen beneath.
+scene and returns the choice. `PickerScene`
+(`src/app/components/PickerScene.tsx`) is the frame, which fades with Reduce
+Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
+examples. Such a picker is never a list expanding inside a card on the screen
+beneath.
+
+A list with no limit, read once the picker is up, is always a scene, however
+few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty
+and error states, with Retry, are in the scene. A `ChoiceSheet` is for a few
+choices known as it opens.
 
 ### A search field floats at the bottom
 

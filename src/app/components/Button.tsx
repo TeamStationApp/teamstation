@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -11,7 +11,9 @@ import {
 
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ArrivingText } from './ArrivingText'
 import { ButtonIcon } from './ButtonIcon'
+import { CrossFade } from './CrossFade'
 import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
 
@@ -48,6 +50,12 @@ export interface ButtonProps {
    * fits it itself, and the web picks the size from the measured widths.
    */
   fit?: number
+  /**
+   * New words fade in where the old ones fade out, drawn over them from this
+   * edge. The button stays the one it was, so it keeps the keyboard's focus.
+   * Not with `fit`, which measures one label.
+   */
+  fadeLabel?: 'center' | 'end'
   /** For a device test that must tell this button from text that reads the same. */
   testID?: string
   /** Points the target reaches past a shell drawn shorter than 48. */
@@ -88,7 +96,8 @@ export function Button(props: ButtonProps): React.ReactElement {
     labelStyle,
     testID,
     hitSlop,
-    fit
+    fit,
+    fadeLabel
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -110,6 +119,24 @@ export function Button(props: ButtonProps): React.ReactElement {
     labelStyle
   ]
   const size = StyleSheet.flatten(labelStyles)?.fontSize
+  // The label fades back in where the spinner stood once it is no longer busy.
+  const wasBusy = useRef(false)
+  if (busy) wasBusy.current = true
+  const Label: React.ComponentType<React.ComponentProps<typeof Text>> =
+    wasBusy.current && !busy ? ArrivingText : Text
+  const words = (
+    <Label
+      ref={fadeLabel == null ? fitted.text : undefined}
+      numberOfLines={1}
+      {...fitted.textProps}
+      style={[
+        labelStyles,
+        fitted.scale < 1 && size != null && { fontSize: size * fitted.scale }
+      ]}
+    >
+      {busy ? busyLabel : label}
+    </Label>
+  )
 
   return (
     <Pressable
@@ -147,18 +174,13 @@ export function Button(props: ButtonProps): React.ReactElement {
           {icon != null && (
             <ButtonIcon name={icon} size={1.125} color={markColor} />
           )}
-          <Text
-            ref={fitted.text}
-            numberOfLines={1}
-            {...fitted.textProps}
-            style={[
-              labelStyles,
-              fitted.scale < 1 &&
-                size != null && { fontSize: size * fitted.scale }
-            ]}
-          >
-            {busy ? busyLabel : label}
-          </Text>
+          {fadeLabel == null ? (
+            words
+          ) : (
+            <CrossFade id={label} anchor={fadeLabel}>
+              {words}
+            </CrossFade>
+          )}
         </>
       )}
       {busy && <ActivityIndicator color={markColor} />}

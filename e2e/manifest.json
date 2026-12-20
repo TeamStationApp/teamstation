@@ -38372,7 +38372,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38412,7 +38413,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38452,7 +38454,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38492,7 +38495,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38532,7 +38536,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38572,7 +38577,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38612,7 +38618,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38652,7 +38659,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38692,7 +38700,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -38732,7 +38741,8 @@
         "src/common/names.ts",
         "src/app/components/teamTile.ts",
         "src/app/components/initials.ts",
-        "src/app/components/FittedInitials.tsx"
+        "src/app/components/FittedInitials.tsx",
+        "src/app/screens/OrgsTab.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -54684,12 +54694,11 @@
     },
     {
       "id": "schedule/league/safari-teams-card#navigation-and-leave",
-      "title": "In Safari on the iPhone, a league’s Teams card opens its screens and leaves a team only after review",
+      "title": "In Safari on the iPhone, a team’s Parent Organizations card leaves its league only after review",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/LeaguePage.tsx",
         "src/app/components/ActionRow.tsx",
-        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/useBreakParent.tsx"
       ],
       "stack": "isolated",
@@ -54722,47 +54731,10 @@
       "file": "e2e/tests/schedule/league/safari-teams-card.e2e.ts"
     },
     {
-      "id": "schedule/league/teams-card#card-matches-parent-card",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/components/ActionRow.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/useBreakParent.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 7,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/league/teams-card",
-      "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
-    },
-    {
       "id": "schedule/league/teams-card#dark-and-large-text",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
+      "title": "Division Settings’ teams card matches the Parent Organizations card, which leaves a league only after review",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/LeaguePage.tsx",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -54795,10 +54767,9 @@
     },
     {
       "id": "schedule/league/teams-card#division-participants-card",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
+      "title": "Division Settings’ teams card matches the Parent Organizations card, which leaves a league only after review",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/LeaguePage.tsx",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",
@@ -54831,46 +54802,9 @@
     },
     {
       "id": "schedule/league/teams-card#navigation-and-leave",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
+      "title": "Division Settings’ teams card matches the Parent Organizations card, which leaves a league only after review",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/components/ActionRow.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/useBreakParent.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 7,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/league/teams-card",
-      "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
-    },
-    {
-      "id": "schedule/league/teams-card#readonly-and-empty",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/LeaguePage.tsx",
         "src/app/components/ActionRow.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/ParticipationList.tsx",

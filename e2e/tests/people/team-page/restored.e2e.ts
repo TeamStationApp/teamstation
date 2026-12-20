@@ -25,7 +25,7 @@ import {
 
 const WORLD = 'team-restoration'
 const WIDE = { width: 1440, height: 1000 }
-const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats']
+const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats', 'Orgs']
 const MEMBERS_ONLY =
   'You need to be a member of this team to see individual player stats.'
 

@@ -2036,6 +2036,237 @@ describe('CachingClient', function () {
       ).deep.equals([])
     })
   })
+
+  describe('one stored copy of a division', function () {
+    const WHOLE = '/divisions/sea_1'
+    const BRIEF = `${WHOLE}?view=brief`
+    const brief = (
+      name: string,
+      canSeePeople = true
+    ): Record<string, unknown> => ({
+      group: { id: 'sea_1', name },
+      parents: [],
+      canSeePeople
+    })
+    const whole = (
+      name: string,
+      canViewPrivate = true
+    ): Record<string, unknown> => ({
+      ...brief(name, canViewPrivate),
+      games: ['g'],
+      canViewPrivate
+    })
+    const stored = async (
+      client: CachingClient,
+      key: string
+    ): Promise<unknown> => await client.cached(key, raw => raw)
+    const settle = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+
+    it('reads the whole one once for a member’s page, then keeps it with each brief answer', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U') }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      // The two reads of one opening ask for it once between them.
+      await Promise.all([rawRead(client, BRIEF), rawRead(client, BRIEF)])
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+      routes[BRIEF].body = brief('12U Gold')
+      expect(await rawRead(client, BRIEF)).deep.equals(brief('12U Gold'))
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+      // Its newest name, and the rest as it was: one copy.
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U Gold'))
+      expect(await stored(client, BRIEF)).equals(undefined)
+      net.offline = true
+      expect(await rawRead(client, WHOLE)).deep.equals(whole('12U Gold'))
+    })
+
+    it('answers a brief read offline from the whole one, newer than a brief one it had', async function () {
+      const routes: Record<string, Answer> = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { status: 500, body: { error: 'internal' } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      // The whole one did not come: the brief one is what the phone has.
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, BRIEF)).deep.equals(brief('12U'))
+      routes[WHOLE] = { body: whole('12U Gold') }
+      await rawRead(client, WHOLE)
+      net.offline = true
+      const calls = net.calls.length
+      expect(await rawRead(client, BRIEF)).deep.equals(whole('12U Gold'))
+      await settle()
+      // An answer from the phone's own copy asks for nothing more.
+      expect(net.calls.length).equals(calls + 1)
+    })
+
+    it('reads again a whole one from before this person belonged to it', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U', false) }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      routes[WHOLE].body = whole('12U')
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+    })
+
+    it('reads again a whole one from before this person left it', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U', false) },
+        [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      const now = { ...whole('12U', false), canManage: false }
+      routes[WHOLE].body = now
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, WHOLE)).deep.equals(now)
+      // The two agree again: a brief answer is written in, with no read.
+      routes[BRIEF].body = brief('12U Gold', false)
+      const calls = net.calls.length
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.length).equals(calls + 1)
+      expect(await stored(client, WHOLE)).deep.equals({
+        ...now,
+        ...brief('12U Gold', false)
+      })
+    })
+
+    it('keeps no copy that says a person who left belongs, though the whole read fails', async function () {
+      const routes: Record<string, Answer> = {
+        [BRIEF]: { body: brief('12U', false) },
+        [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      routes[WHOLE] = { status: 500, body: { error: 'internal' } }
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+      expect(await stored(client, WHOLE)).equals(undefined)
+      net.offline = true
+      expect(await rawRead(client, BRIEF)).deep.equals(brief('12U', false))
+    })
+
+    for (const [name, second] of [
+      ['reads it again', { body: whole('12U', false) }],
+      [
+        'keeps the brief one when that read fails',
+        { status: 500, body: { error: 'internal' } }
+      ]
+    ] as Array<[string, Answer]>)
+      it(`keeps no whole one answered before this person left and landed after: ${name}`, async function () {
+        const routes: Record<string, Answer> = {
+          [BRIEF]: { body: brief('12U') },
+          [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+        }
+        const net = server(routes)
+        let release = (): void => undefined
+        const held = new Promise<void>(resolve => {
+          release = resolve
+        })
+        let first = true
+        const client = clientOf((async (url: string, init?: RequestInit) => {
+          const answer = await net.fetch(url, init)
+          if (first && String(url).endsWith(WHOLE)) {
+            first = false
+            await held
+          }
+          return answer
+        }) as typeof fetch)
+        client.openFor('usr_1')
+        await rawRead(client, BRIEF)
+        await settle()
+        // Answered as a member; he is removed while it is on its way.
+        routes[BRIEF] = { body: brief('12U', false) }
+        routes[WHOLE] = second
+        await rawRead(client, BRIEF)
+        await settle()
+        expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+        release()
+        await settle()
+        expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+        const left = second.status == null
+        expect(await stored(client, WHOLE)).deep.equals(
+          left ? whole('12U', false) : undefined
+        )
+        net.offline = true
+        expect(await rawRead(client, BRIEF)).deep.equals(
+          left ? whole('12U', false) : brief('12U', false)
+        )
+      })
+
+    it('reads the whole one for a second person while the first one’s is still out', async function () {
+      const net = server({
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U') }
+      })
+      let release = (): void => undefined
+      const held = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let first = true
+      const client = clientOf((async (url: string, init?: RequestInit) => {
+        const answer = await net.fetch(url, init)
+        if (first && String(url).endsWith(WHOLE)) {
+          first = false
+          await held
+        }
+        return answer
+      }) as typeof fetch)
+      client.openFor('usr_1')
+      await rawRead(client, BRIEF)
+      await settle()
+      client.openFor('usr_2')
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+      release()
+      await settle()
+    })
+
+    it('forgets both once the server says the division is gone', async function () {
+      const routes: Record<string, Answer | undefined> = {
+        [WHOLE]: { body: whole('12U') }
+      }
+      const client = clientOf(server(routes).fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      const refused = await rawRead(client, BRIEF).catch(
+        (error: unknown) => error
+      )
+      expect(refused).instanceOf(Error)
+      expect(await stored(client, WHOLE)).equals(undefined)
+      // The other way round: the brief one came, and the whole one is gone.
+      routes[BRIEF] = { body: brief('12U') }
+      routes[WHOLE] = undefined
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, BRIEF)).equals(undefined)
+    })
+  })
 })
 
 describe('document keys', function () {
@@ -2094,6 +2325,13 @@ describe('document keys', function () {
     expect(networkOnly('/games/g/plans')).equals(false)
     expect(fallbackKeyOf('roster.full.t')).equals('roster.t')
     expect(fallbackKeyOf('roster.t')).equals(undefined)
+    expect(fallbackKeyOf('/divisions/d?view=brief')).equals('/divisions/d')
+    for (const key of [
+      '/divisions/d',
+      '/leagues/l?view=brief',
+      '/divisions/d/teams?view=brief'
+    ])
+      expect(fallbackKeyOf(key), key).equals(undefined)
   })
   it('tells only an event location’s mapUnavailable answer as a map outage', function () {
     const outage = { latitude: null, longitude: null, mapUnavailable: true }

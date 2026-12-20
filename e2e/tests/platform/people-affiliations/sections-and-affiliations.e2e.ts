@@ -86,24 +86,32 @@ export default defineHarness({
         peoplePath('league', world.ids.leagueA),
         'ADMINS'
       )
-      await waitForText(web, 'Guardian of Mookie Betts')
+      // A league's People lists its Admins and Staff only: its spectators,
+      // families and followers are its divisions' and teams'.
+      await waitForText(web, 'STAFF')
       await ctx.checkpoint('league-people', {
         expect: [
+          { text: 'ADMINS' },
           { text: 'STAFF' },
-          { text: 'SPECTATORS' },
-          { text: 'FAMILY MEMBERS' },
-          { text: 'FOLLOWERS' },
-          { text: 'Freddie Freeman' },
-          { text: 'Aaron Judge' },
+          { text: 'SPECTATORS', absent: true },
+          { text: 'FAMILY MEMBERS', absent: true },
+          { text: 'FOLLOWERS', absent: true },
           { text: 'PLAYERS', absent: true }
         ],
         readBack: async () => {
-          expect(await bodyText(web)).not.includes('PLAYERS')
+          const text = await bodyText(web)
+          for (const section of [
+            'PLAYERS',
+            'SPECTATORS',
+            'FAMILY MEMBERS',
+            'FOLLOWERS'
+          ])
+            expect(text, section).not.includes(section)
           expect(
             await leafCount(web, 'Mookie Betts'),
             'no row for Mookie'
           ).equals(0)
-          expect(await bodyText(web)).includes('Guardian of Mookie Betts')
+          expect(text).not.includes('Guardian of Mookie Betts')
         },
         golden: await worldGolden(web, world)
       })

@@ -1,11 +1,13 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef } from 'react'
+import { Pressable, Text } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Card } from './Card'
+import { CrossFade } from './CrossFade'
 import { EditBadge } from './EditBadge'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
+import { Reveal } from './Reveal'
 import type { GroupTileSource } from './teamTile'
 
 export function HeroCard({
@@ -45,11 +47,20 @@ export function HeroCard({
 )): React.ReactElement {
   const styles = getStyles(useTheme())
   const { person, group } = identity
+  // What is drawn first stands; a changed name, line or picture (a rename,
+  // new dates) takes its place through a fade, the card keeping its height.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  // A renamed group's tile draws new initials.
   const emblem =
     person != null ? (
       <PersonEmblem key={uri} {...person} name={name} uri={uri} size={3.5} />
     ) : (
-      <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
+      <CrossFade id={`${name}\n${uri ?? ''}`} hold>
+        <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
+      </CrossFade>
     )
   const label = `${uri == null || uri === '' ? 'Add' : 'Change'} ${person != null ? 'photo' : 'picture'}`
   return (
@@ -69,10 +80,17 @@ export function HeroCard({
           <EditBadge style={styles.pencil} />
         </Pressable>
       )}
-      <View style={styles.identity}>
-        <Text style={styles.name}>{name}</Text>
-        {secondary != null && <Text style={styles.secondary}>{secondary}</Text>}
-      </View>
+      {/* A longer name that wraps is a real change of height: eased. */}
+      <Reveal resizes boxStyle={styles.identityBox} style={styles.identity}>
+        <CrossFade id={name} hold>
+          <Text style={styles.name}>{name}</Text>
+        </CrossFade>
+        {secondary != null && (
+          <CrossFade id={secondary} appear={drawn.current} hold>
+            <Text style={styles.secondary}>{secondary}</Text>
+          </CrossFade>
+        )}
+      </Reveal>
       {end}
     </Card>
   )
@@ -85,7 +103,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   emblem: { position: 'relative' as const },
   pencil: { right: -theme.rem(0.125), bottom: -theme.rem(0.125) },
-  identity: { flex: 1, gap: theme.rem(0.25) },
+  identityBox: { flex: 1 },
+  identity: { gap: theme.rem(0.25) },
   name: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1.375),
