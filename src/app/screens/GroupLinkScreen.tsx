@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { ParentAction, ParentPreview } from '../../common/groupLinks'
@@ -8,13 +9,31 @@ import type { PublicGroup } from '../../common/publicGroups'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { GroupSearchCard } from '../components/GroupSearchCard'
+import {
+  FADE_IN,
+  FADE_OUT,
+  useMovedTransition
+} from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
+  type ExistingDivision,
   rankExistingDivisions,
   searchExistingDivisions
 } from './existingDivisions'
 import type { GroupLinkChoice } from './GroupScreen'
+
+const NO_GROUPS: readonly PublicGroup[] = []
+const groupKey = (group: PublicGroup): string => group.id
+/** A league division as the "In <League>" section ranks and searches it. */
+const existing = (group: PublicGroup): ExistingDivision => ({
+  id: group.id,
+  name: group.name,
+  startsOn: group.startsOn ?? null,
+  endsOn: group.endsOn ?? null,
+  seasonName: group.season?.name ?? null
+})
 
 export function GroupLinkScreen({
   client,
@@ -27,7 +46,9 @@ export function GroupLinkScreen({
   onSent: (id: string, result?: { status: string; message: string }) => void
   onCancel: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const [query, setQuery] = useState('')
   const [candidates, setCandidates] = useState<PublicGroup[]>([])
   const [selected, setSelected] = useState<PublicGroup | undefined>()
@@ -52,35 +73,29 @@ export function GroupLinkScreen({
     choice.subject.kind === 'league' &&
     choice.targetKind === 'division' &&
     choice.relationship === 'parent'
-  const [leagueName, setLeagueName] = useState('')
-  const [leagueDivisions, setLeagueDivisions] = useState<PublicGroup[]>([])
+  /** The league's divisions not in this season, once read: one lean read. */
+  const [leagueRead, setLeagueRead] = useState<
+    { name: string; divisions: readonly PublicGroup[] } | undefined
+  >()
+  /** Why that read failed, until the next one answers. */
+  const [leagueError, setLeagueError] = useState('')
   useEffect(() => {
     if (!fromSeason) return
     let active = true
-    client.group({ kind: 'league', id: choice.subject.id }).then(
-      detail => {
+    client.leagueDivisions(choice.subject.id).then(
+      read => {
         if (!active) return
-        setLeagueName(detail.group.name)
-        const own = detail.children.filter(
-          child =>
-            child.kind === 'division' && child.season?.id !== choice.seasonId
-        )
-        const byId = new Map(own.map(child => [child.id, child]))
-        setLeagueDivisions(
-          rankExistingDivisions(
-            own.map(child => ({
-              id: child.id,
-              name: child.name,
-              startsOn: child.startsOn ?? null,
-              endsOn: child.endsOn ?? null,
-              seasonName: child.season?.name ?? null
-            }))
-          ).map(row => byId.get(row.id)!)
-        )
+        setLeagueRead({
+          name: read.league.name,
+          divisions: read.divisions.filter(
+            division => division.season?.id !== choice.seasonId
+          )
+        })
+        setLeagueError('')
       },
       (error: unknown) => {
         if (active)
-          setError(
+          setLeagueError(
             error instanceof Error
               ? error.message
               : 'The league could not load. Retry.'
@@ -91,18 +106,26 @@ export function GroupLinkScreen({
       active = false
     }
   }, [client, fromSeason, choice.subject.id, choice.seasonId, retry])
-  const shownLeagueDivisions = fromSeason
-    ? searchExistingDivisions(
-        leagueDivisions.map(group => ({
-          id: group.id,
-          name: group.name,
-          startsOn: group.startsOn ?? null,
-          endsOn: group.endsOn ?? null,
-          seasonName: group.season?.name ?? null
-        })),
-        query
-      ).map(row => leagueDivisions.find(group => group.id === row.id)!)
-    : []
+  const leagueDivisions = leagueRead?.divisions ?? NO_GROUPS
+  // Ranked once per read, and each row found again by its id, not searched
+  // for, as the query changes.
+  const ranked = useMemo(
+    () => rankExistingDivisions(leagueDivisions.map(existing)),
+    [leagueDivisions]
+  )
+  const byId = useMemo(
+    () => new Map(leagueDivisions.map(group => [group.id, group])),
+    [leagueDivisions]
+  )
+  const shownLeagueDivisions = useMemo(
+    () =>
+      fromSeason
+        ? searchExistingDivisions(ranked, query).flatMap(
+            row => byId.get(row.id) ?? []
+          )
+        : NO_GROUPS,
+    [fromSeason, ranked, byId, query]
+  )
   /** One of the league's own divisions, moved into the season. */
   const moveIn = async (group: PublicGroup): Promise<void> => {
     if (working.current || choice.seasonId == null) return
@@ -393,6 +416,32 @@ export function GroupLinkScreen({
       if (current()) setBusy(false)
     }
   }
+  // Cards come and go as the query changes, those that stay moving to their
+  // new places.
+  const leagueCards = useLeaving(shownLeagueDivisions, groupKey)
+  const resultCards = useLeaving(candidates, groupKey)
+  const shownError = error !== '' ? error : leagueError
+  const moved = useMovedTransition(
+    [leagueCards.entries, resultCards.entries]
+      .map(list =>
+        list
+          .filter(entry => entry.shown)
+          .map(entry => entry.key)
+          .join(' ')
+      )
+      .join('|')
+  )
+  // Cards that come with the section come as part of it; only those joining
+  // a section already drawn grow in on their own.
+  const leagueListed = shownLeagueDivisions.length > 0
+  const sectionWas = useRef(leagueListed)
+  useEffect(() => {
+    sectionWas.current = leagueListed
+  })
+  const hint =
+    query === ''
+      ? 'Your groups are shown first. Search to invite a group managed by someone else.'
+      : 'Choose the group to invite.'
   return (
     <Screen>
       <View style={styles.page}>
@@ -407,7 +456,12 @@ export function GroupLinkScreen({
             : 'Division participation lets the division administrators schedule games between its active participants. It does not grant general team-management permissions or change its parents.'}
         </Text>
         {batchStep != null ? (
-          <View style={styles.card}>
+          <Animated.View
+            key="batch"
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            style={styles.card}
+          >
             <Text style={styles.name}>Add an explicit parent change</Text>
             <Button
               label={
@@ -522,22 +576,33 @@ export function GroupLinkScreen({
                 setQuery('')
               }}
             />
-          </View>
+          </Animated.View>
         ) : selected == null ? (
-          <>
+          <Animated.View
+            key="search"
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            style={styles.page}
+          >
             <TextField
               label="Search by name or city"
               value={query}
               onChangeText={setQuery}
             />
-            {shownLeagueDivisions.length > 0 && (
-              <>
-                <Text style={styles.name}>
-                  {leagueName === '' ? 'In this league' : `In ${leagueName}`}
-                </Text>
-                {shownLeagueDivisions.map(group => (
+            <Reveal shown={leagueListed} gapBefore={gap} style={styles.page}>
+              <Text style={styles.name}>{`In ${leagueRead?.name ?? ''}`}</Text>
+              {leagueCards.entries.map(({ key, item: group, shown, fresh }) => (
+                <Reveal
+                  key={key}
+                  shown={shown}
+                  appear={fresh && sectionWas.current}
+                  gapBefore={gap}
+                  layout={moved}
+                  onGone={() => {
+                    leagueCards.gone(key)
+                  }}
+                >
                   <GroupSearchCard
-                    key={group.id}
                     group={group}
                     accessibilityLabel={`Add ${group.name}${group.season == null ? '' : `, ${group.season.name}`}`}
                     disabled={busy}
@@ -545,25 +610,38 @@ export function GroupLinkScreen({
                       moveIn(group).catch(() => undefined)
                     }}
                   />
-                ))}
-                <Text style={styles.name}>Other divisions</Text>
-              </>
-            )}
-            <Text style={styles.hint}>
-              {query === ''
-                ? 'Your groups are shown first. Search to invite a group managed by someone else.'
-                : 'Choose the group to invite.'}
-            </Text>
-            {candidates.map(group => (
-              <GroupSearchCard
-                key={group.id}
-                group={group}
-                accessibilityLabel={`Choose ${group.name}${candidates.filter(candidate => candidate.name === group.name).length < 2 || group.locality == null ? '' : ', ' + localityLabel(group.locality)}`}
-                disabled={busy}
-                onPress={() => {
-                  select(group).catch(() => undefined)
+                </Reveal>
+              ))}
+              <Text style={styles.name}>Other divisions</Text>
+            </Reveal>
+            <Animated.View
+              key={hint}
+              entering={FADE_IN}
+              exiting={FADE_OUT}
+              layout={moved}
+            >
+              <Text style={styles.hint}>{hint}</Text>
+            </Animated.View>
+            {resultCards.entries.map(({ key, item: group, shown, fresh }) => (
+              <Reveal
+                key={key}
+                shown={shown}
+                appear={fresh}
+                gapBefore={gap}
+                layout={moved}
+                onGone={() => {
+                  resultCards.gone(key)
                 }}
-              />
+              >
+                <GroupSearchCard
+                  group={group}
+                  accessibilityLabel={`Choose ${group.name}${candidates.filter(candidate => candidate.name === group.name).length < 2 || group.locality == null ? '' : ', ' + localityLabel(group.locality)}`}
+                  disabled={busy || !shown}
+                  onPress={() => {
+                    select(group).catch(() => undefined)
+                  }}
+                />
+              </Reveal>
             ))}
             <Button
               label="Retry candidates"
@@ -572,115 +650,117 @@ export function GroupLinkScreen({
                 setRetry(retry + 1)
               }}
             />
-          </>
+          </Animated.View>
         ) : (
-          <Card style={styles.card}>
-            <Text style={styles.name}>{selected.name}</Text>
-            {selected.parentNames.length > 0 && (
-              <Text style={styles.hint}>
-                Current parents: {selected.parentNames.join(', ')}
-              </Text>
-            )}
-            {preview?.explanation.map((line, index) => (
-              <Text key={index} style={styles.hint}>
-                {line}
-              </Text>
-            ))}
-            {choice.relationship === 'parent' && (
-              <>
+          <Animated.View key="review" entering={FADE_IN} exiting={FADE_OUT}>
+            <Card style={styles.card}>
+              <Text style={styles.name}>{selected.name}</Text>
+              {selected.parentNames.length > 0 && (
                 <Text style={styles.hint}>
-                  Review every change together. Removals are applied before
-                  additions. Each added parent and child must approve this exact
-                  batch. Either endpoint may approve a parent removal.
+                  Current parents: {selected.parentNames.join(', ')}
                 </Text>
-                {actions.map((action, index) => (
-                  <View key={index}>
-                    <Text style={styles.hint}>
-                      {action.operation === 'attach' ? 'Add' : 'Remove'}{' '}
-                      {labels[`${action.parent.kind}:${action.parent.id}`] ??
-                        action.parent.kind}{' '}
-                      as parent of{' '}
-                      {labels[`${action.child.kind}:${action.child.id}`] ??
-                        action.child.kind}
-                    </Text>
-                    <Button
-                      label={`Remove change ${index + 1}`}
-                      kind="secondary"
-                      disabled={busy}
-                      onPress={() => {
-                        setActions(previous =>
-                          previous.filter((_, row) => row !== index)
-                        )
-                        setPreview(undefined)
-                        setMayBoth(false)
-                      }}
-                    />
-                  </View>
-                ))}
-                <Button
-                  label="Add another parent change"
-                  kind="secondary"
-                  disabled={busy}
-                  onPress={() => {
-                    setBatchStep('child')
-                    setBatchChild(undefined)
-                    setQuery('')
-                  }}
-                />
-                <Button
-                  label="Review all parent changes"
-                  kind="secondary"
-                  disabled={busy || actions.length === 0}
-                  onPress={() => {
-                    const current = begin()
-                    setBusy(true)
-                    review(actions, current)
-                      .catch((error: unknown) => {
-                        if (!current()) return
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'These changes are incompatible. Adjust the batch and review again.'
-                        )
-                      })
-                      .finally(() => {
-                        if (current()) setBusy(false)
-                      })
-                  }}
-                />
-              </>
-            )}
-            <Text style={styles.hint}>
-              {mayBoth
-                ? 'You can approve every affected group. Save applies these connections immediately.'
-                : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
-            </Text>
-            <Button
-              label={mayBoth ? 'Save' : 'Send invitation'}
-              busy={busy}
-              disabled={choice.relationship === 'parent' && preview == null}
-              onPress={() => {
-                send().catch(() => undefined)
-              }}
-            />
-            <Button
-              label="Choose another group"
-              kind="secondary"
-              disabled={busy}
-              onPress={() => {
-                begin()
-                setSelected(undefined)
-                setPreview(undefined)
-                setMayBoth(false)
-              }}
-            />
-          </Card>
+              )}
+              {preview?.explanation.map((line, index) => (
+                <Text key={index} style={styles.hint}>
+                  {line}
+                </Text>
+              ))}
+              {choice.relationship === 'parent' && (
+                <>
+                  <Text style={styles.hint}>
+                    Review every change together. Removals are applied before
+                    additions. Each added parent and child must approve this
+                    exact batch. Either endpoint may approve a parent removal.
+                  </Text>
+                  {actions.map((action, index) => (
+                    <View key={index}>
+                      <Text style={styles.hint}>
+                        {action.operation === 'attach' ? 'Add' : 'Remove'}{' '}
+                        {labels[`${action.parent.kind}:${action.parent.id}`] ??
+                          action.parent.kind}{' '}
+                        as parent of{' '}
+                        {labels[`${action.child.kind}:${action.child.id}`] ??
+                          action.child.kind}
+                      </Text>
+                      <Button
+                        label={`Remove change ${index + 1}`}
+                        kind="secondary"
+                        disabled={busy}
+                        onPress={() => {
+                          setActions(previous =>
+                            previous.filter((_, row) => row !== index)
+                          )
+                          setPreview(undefined)
+                          setMayBoth(false)
+                        }}
+                      />
+                    </View>
+                  ))}
+                  <Button
+                    label="Add another parent change"
+                    kind="secondary"
+                    disabled={busy}
+                    onPress={() => {
+                      setBatchStep('child')
+                      setBatchChild(undefined)
+                      setQuery('')
+                    }}
+                  />
+                  <Button
+                    label="Review all parent changes"
+                    kind="secondary"
+                    disabled={busy || actions.length === 0}
+                    onPress={() => {
+                      const current = begin()
+                      setBusy(true)
+                      review(actions, current)
+                        .catch((error: unknown) => {
+                          if (!current()) return
+                          setError(
+                            error instanceof Error
+                              ? error.message
+                              : 'These changes are incompatible. Adjust the batch and review again.'
+                          )
+                        })
+                        .finally(() => {
+                          if (current()) setBusy(false)
+                        })
+                    }}
+                  />
+                </>
+              )}
+              <Text style={styles.hint}>
+                {mayBoth
+                  ? 'You can approve every affected group. Save applies these connections immediately.'
+                  : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
+              </Text>
+              <Button
+                label={mayBoth ? 'Save' : 'Send invitation'}
+                busy={busy}
+                disabled={choice.relationship === 'parent' && preview == null}
+                onPress={() => {
+                  send().catch(() => undefined)
+                }}
+              />
+              <Button
+                label="Choose another group"
+                kind="secondary"
+                disabled={busy}
+                onPress={() => {
+                  begin()
+                  setSelected(undefined)
+                  setPreview(undefined)
+                  setMayBoth(false)
+                }}
+              />
+            </Card>
+          </Animated.View>
         )}
-        {error !== '' && (
+        <Reveal shown={shownError !== ''} gapBefore={gap}>
           <Text accessibilityRole="alert" style={styles.error}>
-            {error}
+            {shownError}
           </Text>
-        )}
+        </Reveal>
         <CancelAction label="Cancel" disabled={busy} onPress={onCancel} />
       </View>
     </Screen>

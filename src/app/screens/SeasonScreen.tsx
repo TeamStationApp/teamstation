@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -23,10 +23,13 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { KindPill } from '../components/KindPill'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
-import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
+import { RosterDrag, RosterDragGroup } from '../scoring/RosterDrag'
+import { SortGrip } from '../scoring/SortGrip'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveDivision } from '../umpires/UmpireRequirementsScreen'
 import type { GroupLinkChoice } from './GroupScreen'
@@ -46,7 +49,10 @@ export interface SeasonScreenProps {
   onAutoScheduler?: (league: GroupRef) => void
 }
 
-/** What the "+" menu has open: itself, or one of its sheets. */
+const NO_DIVISIONS: SeasonDivision[] = []
+const divisionKey = (division: SeasonDivision): string => division.id
+
+/** What Add Division has open: its menu, or the copy sheet. */
 type Menu = 'add' | 'copy'
 
 /**
@@ -100,6 +106,34 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     [begin, client, seasonId]
   )
   useNoticedRead(load)
+  const sorting = order != null && season?.canManage === true
+  // The season read again while it is sorted keeps up the order arranged, so
+  // Done still lists every division once, as the server asks.
+  const shown = useMemo(
+    () =>
+      season == null
+        ? NO_DIVISIONS
+        : order != null && season.canManage
+          ? arranged(order, season.divisions)
+          : season.divisions,
+    [order, season]
+  )
+  // Rows that join (a copy, or the season read again on the way back from
+  // moving a division in) grow in; one that leaves collapses out. Those that
+  // come with the season's first answer stand there.
+  const rows = useLeaving(shown, divisionKey)
+  const moved = useMovedTransition(
+    rows.entries
+      .filter(entry => entry.shown)
+      .map(entry => entry.key)
+      .sort()
+      .join(' ')
+  )
+  const listed = rows.entries.length > 0
+  const listedBefore = useRef(listed)
+  useEffect(() => {
+    listedBefore.current = listed
+  })
 
   /**
    * Runs one change at a time; its answer, when it is the season, is shown,
@@ -176,10 +210,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     name: season.league.name,
     uri: season.league.logoUrl
   }
-  const sorting = order != null && season.canManage
-  // The season read again while it is sorted keeps up the order arranged, so
-  // Done still lists every division once, as the server asks.
-  const shown = sorting ? arranged(order, season.divisions) : season.divisions
   const startSort = (): void => {
     setActionError('')
     setOrder(season.divisions.map(division => division.id))
@@ -218,59 +248,89 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       }
     )
   }
+  const sectionGap = theme.rem(theme.spaceMdRem)
+  // Each row keeps its drag wrapper whether or not Sort is on, so nothing
+  // remounts as Sort starts or ends: outside Sort it holds no drag (no
+  // player, no drop, no keys), and its grip has no width.
   const divisionRow = (
     division: SeasonDivision,
     index: number
   ): React.ReactElement => {
-    const row = (
-      <ListRow
-        title={division.name}
-        accessibilityLabel={`Open ${division.name}`}
-        group={{
-          kind: 'division',
-          id: division.id,
-          leagueId: season.leagueId,
-          name: division.name,
-          uri: division.logoUrl,
-          leagueUri: division.leaguePictureUrl
-        }}
-        onPress={() => {
-          props.onOpenDivision({ kind: 'division', id: division.id })
-        }}
-      />
-    )
-    if (!sorting) return <View key={division.id}>{row}</View>
+    // A row on its way out is no longer in the order.
+    const active = sorting && index >= 0
     return (
       <RosterDrag
-        key={division.id}
-        playerId={index + 1}
+        playerId={active ? index + 1 : undefined}
         targetId={`division-${index}`}
-        label={`Reorder ${division.name}`}
+        label={active ? `Reorder ${division.name}` : undefined}
         roleDescription="draggable division row"
         insertionLabel="Division insertion point"
         insertion="row"
         immediate
         immediateMouseDrag
-        onDropPlayer={(id, edge) => {
-          arrange(id - 1, index + (edge === 'after' ? 1 : 0))
-        }}
-        onReorder={delta => {
-          arrange(index, delta > 0 ? index + delta + 1 : index + delta)
-        }}
+        onDropPlayer={
+          active
+            ? (id, edge) => {
+                arrange(id - 1, index + (edge === 'after' ? 1 : 0))
+              }
+            : undefined
+        }
+        onReorder={
+          active
+            ? delta => {
+                arrange(index, delta > 0 ? index + delta + 1 : index + delta)
+              }
+            : undefined
+        }
       >
         <View style={[styles.dragRow, styles.cardSurface]}>
-          <View style={styles.grip}>
-            <RosterGrip
-              label={`Drag ${division.name}`}
-              color={theme.secondaryTextColor}
+          <SortGrip
+            shown={sorting}
+            label={`Drag ${division.name}`}
+            color={theme.secondaryTextColor}
+          />
+          <View style={styles.dragContent}>
+            <ListRow
+              title={division.name}
+              accessibilityLabel={`Open ${division.name}`}
+              group={{
+                kind: 'division',
+                id: division.id,
+                leagueId: season.leagueId,
+                name: division.name,
+                uri: division.logoUrl,
+                leagueUri: division.leaguePictureUrl
+              }}
+              onPress={() => {
+                props.onOpenDivision({ kind: 'division', id: division.id })
+              }}
             />
           </View>
-          <View style={styles.dragContent}>{row}</View>
         </View>
       </RosterDrag>
     )
   }
-  const list = <ListCard>{shown.map(divisionRow)}</ListCard>
+  let index = -1
+  const list = (
+    <ListCard>
+      {rows.entries.map(({ key, item, shown: kept, fresh }) => {
+        if (kept) index += 1
+        return (
+          <Reveal
+            key={key}
+            shown={kept}
+            appear={fresh && listedBefore.current}
+            layout={moved}
+            onGone={() => {
+              rows.gone(key)
+            }}
+          >
+            {divisionRow(item, kept ? index : -1)}
+          </Reveal>
+        )
+      })}
+    </ListCard>
+  )
   const copyFrom = others ?? []
   return (
     <Screen onScroll={handoff.handleScroll}>
@@ -343,7 +403,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                         : []),
                       {
                         label: 'Add Division',
-                        accessibilityLabel: 'Add divisions',
+                        accessibilityLabel: 'Add Division',
                         onPress: () => {
                           setActionError('')
                           setOthers(undefined)
@@ -354,20 +414,21 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                     ]
             }
           />
-          {actionError !== '' && (
+          <Reveal shown={actionError !== ''} gapBefore={sectionGap}>
             <Text accessibilityRole="alert" style={styles.error}>
               {actionError}
             </Text>
-          )}
-          {busy && <Text style={styles.muted}>Saving…</Text>}
-          {shown.length === 0 ? (
+          </Reveal>
+          <Reveal shown={busy} gapBefore={sectionGap}>
+            <Text style={styles.muted}>Saving…</Text>
+          </Reveal>
+          {rows.entries.length === 0 ? (
             <Card>
               <Text style={styles.muted}>No divisions yet</Text>
             </Card>
-          ) : sorting ? (
-            <RosterDragGroup>{list}</RosterDragGroup>
           ) : (
-            list
+            // Drawn whether or not Sort is on, so its rows never remount.
+            <RosterDragGroup>{list}</RosterDragGroup>
           )}
         </View>
         {season.canManage && props.onAutoScheduler != null && (
@@ -387,8 +448,9 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
           </View>
         )}
       </View>
-      {menu === 'add' && (
+      {season.canManage && (
         <ChoiceSheet
+          visible={menu === 'add'}
           title="Add divisions"
           choices={[
             {
@@ -423,8 +485,9 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
           }}
         />
       )}
-      {menu === 'copy' && (
+      {season.canManage && (
         <ChoiceSheet
+          visible={menu === 'copy'}
           title={
             others == null
               ? 'Loading seasons…'
@@ -498,15 +561,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   section: { gap: theme.rem(theme.spaceMdRem) },
-  // In Sort mode: the grip at the left, then the row as it reads.
+  // The grip at the left (no width outside Sort), then the row as it reads.
   dragRow: { flexDirection: 'row' },
   cardSurface: { backgroundColor: theme.cardBackgroundColor },
-  grip: {
-    alignSelf: 'stretch',
-    justifyContent: 'center',
-    paddingLeft: 16,
-    paddingVertical: 10
-  },
   dragContent: { flex: 1, minWidth: 0 },
   // The League page's gap above it, where it was: the last thing on show.
   autoScheduler: { marginTop: theme.rem(theme.spaceMdRem) },

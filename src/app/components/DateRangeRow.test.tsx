@@ -353,4 +353,37 @@ describe('a Dates row', function () {
     ])
     expect(value.textAlign).equals('right')
   })
+
+  it('draws its notes as the row’s own wrapped subtitle, pressable or locked', async function () {
+    const notes = ['From the season.', 'Editing this does not move games.']
+    for (const locked of [false, true]) {
+      await open({ ...MARCH, notes, disabled: locked })
+      const lines = [...document.querySelectorAll<HTMLElement>('*')].find(
+        node =>
+          node.children.length === 0 && node.textContent === notes.join('\n')
+      )!
+      expect(lines, String(locked)).not.equals(undefined)
+      const style = getComputedStyle(lines)
+      const listRow = getListRowStyles(getTheme()).subtitle
+      expect(style.color).equals(rgb(String(listRow.color)))
+      // Wrapped, never cut to one line.
+      expect(style.webkitLineClamp ?? '').not.equals('1')
+      expect(style.whiteSpace).equals('pre-wrap')
+      await unmount()
+    }
+  })
+
+  it('cross-fades its value when the range changes, and draws the first one at once', async function () {
+    await open(MARCH)
+    await press(`Dates: ${marchText}`)
+    await press('2027-03-02')
+    await press('2027-03-05')
+    await press('Use this range')
+    expect(saved).deep.equals([
+      { startsOn: '2027-03-02', endsOn: '2027-03-05' }
+    ])
+    expect(row().getAttribute('aria-label')).equals(
+      `Dates: ${formatDateRange('2027-03-02', '2027-03-05')}`
+    )
+  })
 })

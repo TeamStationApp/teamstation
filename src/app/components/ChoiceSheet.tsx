@@ -1,9 +1,12 @@
-import React, { useId } from 'react'
+import React, { useEffect, useId, useRef } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CancelAction } from './CancelAction'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 import { RadioMark } from './RadioMark'
+import { Reveal, useLeaving } from './Reveal'
 import { Sheet } from './Sheet'
 
 export interface ChoiceSheetProps {
@@ -38,7 +41,14 @@ interface Choice {
   onPress: () => void
 }
 
-/** A short list of choices that slides up, e.g. what `Create` should make. */
+const choiceKey = (choice: Choice): string => choice.id ?? choice.label
+
+/**
+ * A short list of choices that slides up, e.g. what `Create` should make.
+ * Choices that arrive after it is drawn (read once it is up) grow in, those
+ * taken away collapse out, and a new title takes the old one's place through
+ * a fade.
+ */
 export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   const {
     title,
@@ -50,12 +60,27 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const rows = choices.map(choice => (
-    <ChoiceRow
-      key={choice.id ?? choice.label}
-      choice={choice}
-      onClose={onClose}
-    />
+  const gap = theme.rem(theme.spaceSmRem)
+  const entries = useLeaving(choices, choiceKey)
+  // The title drawn first stands; only a later one fades in.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const rows = entries.entries.map(({ key, item, shown, fresh }, index) => (
+    <Reveal
+      key={key}
+      shown={shown}
+      appear={fresh}
+      // In the sheet, the title comes before every choice; in the scroller,
+      // the first choice has nothing before it.
+      gapBefore={scrollable && index === 0 ? 0 : gap}
+      onGone={() => {
+        entries.gone(key)
+      }}
+    >
+      <ChoiceRow choice={item} onClose={onClose} />
+    </Reveal>
   ))
   return (
     <Sheet
@@ -65,7 +90,13 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
       bottom={theme.rem(2)}
       style={[styles.sheet, scrollable && styles.limited]}
     >
-      <Text style={styles.title}>{title}</Text>
+      <Animated.View
+        key={title}
+        entering={drawn.current ? FADE_IN : undefined}
+        exiting={FADE_OUT}
+      >
+        <Text style={styles.title}>{title}</Text>
+      </Animated.View>
       {scrollable ? (
         <ScrollView
           style={styles.scroll}

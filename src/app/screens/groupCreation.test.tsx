@@ -1052,12 +1052,19 @@ describe('creation and organization interface behavior', () => {
         onCancel={() => {}}
       />
     )
+    // Its name's examples are the divisions a league plays.
+    expect(
+      document
+        .querySelector('input[aria-label="Division name"]')!
+        .getAttribute('placeholder')
+    ).equals('Majors, Minors, AAA, AA, 10U, 11U')
     await fill('Division name', 'Demo Classic')
     await press('Continue')
     await press('Dates: Not set')
     await press('Cancel')
     await press(seasonTimeFrames()[0].label)
     await press('Continue')
+    // Made from Home, with no league to show, it asks for its picture.
     await press('Use initials')
     await press('Create Division')
     expect(document.body.textContent).includes('Save offline')

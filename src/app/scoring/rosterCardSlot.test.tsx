@@ -84,6 +84,51 @@ describe('roster card slot', function () {
     ).equals(0)
   })
 
+  it('opens one card and one gap on the division row under the pointer, as a lineup row, and none on the roster', function () {
+    const before = layout(lifted({ target: 'division-2', edge: 'before' }), {
+      target: 'division-2',
+      player: 3
+    })
+    expect(before).deep.equals({
+      animated: true,
+      height: 49,
+      marginTop: card.height + ROSTER_CARD_GAP,
+      marginBottom: 0,
+      opacity: 1,
+      duration: 160
+    })
+    const after = layout(lifted({ target: 'division-2', edge: 'after' }), {
+      target: 'division-2',
+      player: 3
+    })
+    expect(after).includes({
+      marginTop: 0,
+      marginBottom: card.height + ROSTER_CARD_GAP,
+      duration: 160
+    })
+    // Another division row, not under the pointer, stays closed.
+    expect(
+      layout(lifted({ target: 'division-2' }), {
+        target: 'division-0',
+        player: 1
+      })
+    ).includes({ marginTop: 0, marginBottom: 0 })
+    // The roster opens no gap.
+    expect(layout(lifted({ target: 'roster' }), { target: 'roster' })).includes(
+      { animated: false, marginTop: 0, marginBottom: 0 }
+    )
+    // The drop: no drag, so every division slot settles at once.
+    expect(layout(null, { target: 'division-2', player: 3 })).includes({
+      marginTop: 0,
+      marginBottom: 0,
+      duration: 0
+    })
+    expect(
+      layout(lifted({ target: 'division-2' }), { target: 'division-2' }, true)
+        .duration
+    ).equals(0)
+  })
+
   it('settles every slot at once at its measured height when there is no drag', function () {
     for (const slot of [
       { source: 'held', player: 7 },

@@ -1,4 +1,7 @@
-/** A division the Season screen's Add existing division sheet can offer. */
+/**
+ * One of a league's divisions, as Add existing division's "In <League>"
+ * section ranks and searches them.
+ */
 export interface ExistingDivision {
   id: string
   name: string

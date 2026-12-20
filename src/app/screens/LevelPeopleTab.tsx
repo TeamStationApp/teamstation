@@ -36,8 +36,10 @@ export interface LevelPeopleTabProps {
 /**
  * A division's or league's People tab: its people in the roster's sections,
  * with no Players (the server lists nobody for playing). A league shows only
- * its Admins and Staff. A division's Admins, Staff and Spectators show their header and count even when empty, and the level's
- * administrators get Add Staff and Add Spectator beside them. Your own row
+ * its Admins and Staff, and its administrators get Add Admin and Add Staff. A
+ * division's Admins, Staff and Spectators show their header and count even
+ * when empty, and its administrators get Add Staff and Add Spectator beside
+ * them. Your own row
  * opens your profile here, including when you also play on a team the level
  * reaches, because that player page has no section for this level. Anyone
  * else's player row opens their page. Every other row opens a profile for

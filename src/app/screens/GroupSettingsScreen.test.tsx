@@ -17,6 +17,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { CardDivider } from '../components/Card'
+import { ChoiceSheet } from '../components/ChoiceSheet'
+import { DateRangeRow } from '../components/DateRangeRow'
+import { PictureSheet } from '../components/PictureSheet'
+import { Reveal } from '../components/Reveal'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -427,10 +432,14 @@ describe('group settings identity and individual saves', () => {
       })
       return own.group
     }
+    const notices: string[] = []
     await mount(
       <GroupSettingsScreen
         client={f.client}
         groupRef={{ kind: 'team', id: 'canonical' }}
+        onNotice={message => {
+          notices.push(message)
+        }}
       />
     )
     await fill('Name', 'Wrens')
@@ -457,7 +466,7 @@ describe('group settings identity and individual saves', () => {
     await act(async () => {
       finish!()
     })
-    expect(text()).not.includes('Name saved')
+    expect(notices).deep.equals([])
   })
   it('loads a new visit instead of carrying its predecessor’s draft or pending save', async () => {
     const f = fixture()
@@ -485,8 +494,17 @@ describe('group settings identity and individual saves', () => {
         id: 'first'
       })
       visit = setRef
-      return <GroupSettingsScreen client={f.client} groupRef={ref} />
+      return (
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={ref}
+          onNotice={message => {
+            notices.push(message)
+          }}
+        />
+      )
     }
+    const notices: string[] = []
     await mount(<Visit />)
     await fill('Name', 'Unsaved Bluebirds')
     await press('Save name')
@@ -503,7 +521,7 @@ describe('group settings identity and individual saves', () => {
     await act(async () => {
       finish!()
     })
-    expect(text()).not.includes('Name saved')
+    expect(notices).deep.equals([])
   })
   it('keeps participation above parents and ends only the chosen participation, with retry', async () => {
     for (const kind of ['team', 'division'] as const) {
@@ -576,11 +594,15 @@ describe('group settings identity and individual saves', () => {
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)
       const opened: GroupRef[] = []
+      const notices: string[] = []
       let changed = 0
       await mount(
         <GroupSettingsScreen
           client={f.client}
           groupRef={{ kind, id: 'alias' }}
+          onNotice={message => {
+            notices.push(message)
+          }}
           onLocation={ref => {
             opened.push(ref)
           }}
@@ -605,7 +627,10 @@ describe('group settings identity and individual saves', () => {
         [{ kind, id: 'canonical' }, { name: 'Wrens' }]
       ])
       expect(changed).equals(1)
-      expect(text()).includes('Name saved').and.includes('Wrens')
+      // Said over the page by the shell, not in a line that pushes the rows.
+      expect(notices).deep.equals(['Name saved'])
+      expect(text()).not.includes('Name saved')
+      expect(text()).includes('Wrens')
       if (kind === 'division') {
         expect(text()).not.includes('Toronto')
         // The row reads the division, and nothing is open until it is tapped.
@@ -645,10 +670,14 @@ describe('group settings identity and individual saves', () => {
   })
   it('keeps failed name saves recoverable and refuses blank names', async () => {
     const f = fixture()
+    const notices: string[] = []
     await mount(
       <GroupSettingsScreen
         client={f.client}
         groupRef={{ kind: 'team', id: 'alias' }}
+        onNotice={message => {
+          notices.push(message)
+        }}
       />
     )
     await settle()
@@ -659,10 +688,11 @@ describe('group settings identity and individual saves', () => {
     await press('Save name')
     await settle()
     expect(text()).includes('Save unavailable')
+    expect(notices).deep.equals([])
     f.controls.fail = false
     await press('Save name')
     await settle()
-    expect(text()).includes('Name saved')
+    expect(notices).deep.equals(['Name saved'])
   })
   it('does not expose administrative controls to a viewer and retries loading errors', async () => {
     const f = fixture()
@@ -1032,5 +1062,316 @@ describe('U13 a league’s Sponsor features row', () => {
       />
     )
     expect(text()).not.includes('Sponsor features')
+  })
+})
+
+/** The parts of a React fiber these cases read. */
+interface Fiber {
+  elementType: unknown
+  memoizedProps: Record<string, unknown>
+  child: Fiber | null
+  sibling: Fiber | null
+  return: Fiber | null
+}
+
+/** Every fiber drawn of each mounted root, in page order. */
+function fibers(): Fiber[] {
+  const found: Fiber[] = []
+  for (const host of document.body.children) {
+    const key = Object.keys(host).find(name =>
+      name.startsWith('__reactContainer')
+    )
+    if (key == null) continue
+    const root = (host as unknown as Record<string, { stateNode: unknown }>)[
+      key
+    ]
+    const stack: Fiber[] = [
+      (root.stateNode as { current: Fiber } | null)?.current ??
+        (root as unknown as Fiber)
+    ]
+    while (stack.length > 0) {
+      const fiber = stack.pop()!
+      found.push(fiber)
+      if (fiber.sibling != null) stack.push(fiber.sibling)
+      if (fiber.child != null) stack.push(fiber.child)
+    }
+  }
+  return found
+}
+/** The props of each `component` drawn. */
+const drawnProps = (component: unknown): Array<Record<string, unknown>> =>
+  fibers()
+    .filter(fiber => fiber.elementType === component)
+    .map(fiber => fiber.memoizedProps)
+/** The DOM node a component draws first: its first host fiber's. */
+function hostNode(fiber: Fiber): Element | undefined {
+  let at: Fiber | null = fiber
+  while (at != null && typeof at.elementType !== 'string') at = at.child
+  return (at as unknown as { stateNode?: Element } | null)?.stateNode
+}
+/** Dividers in the page's cards that meet with nothing drawn between them. */
+function stackedDividers(): number {
+  const dividers = new Set(
+    fibers()
+      .filter(fiber => fiber.elementType === CardDivider)
+      .map(hostNode)
+  )
+  return [...dividers].filter(
+    node =>
+      node?.nextElementSibling != null && dividers.has(node.nextElementSibling)
+  ).length
+}
+
+describe('a division moved into and out of a season', () => {
+  afterEach(unmount)
+  const SPRING = {
+    id: 'szn_spring',
+    name: 'Spring 2027',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: 'America/Toronto',
+    leagueId: 'riverside',
+    divisions: []
+  }
+  /** A league division whose season, change rights and seasons read the case sets. */
+  function seasonFixture(
+    options: { canChangeSeason?: boolean; inSeason?: boolean } = {}
+  ): ReturnType<typeof fixture> & {
+    seasonReads: Array<{
+      resolve: (seasons: Array<typeof SPRING>) => void
+      reject: () => void
+    }>
+    refuse: { message: string | undefined }
+  } {
+    const f = fixture('division')
+    let season: { id: string; name: string } | null =
+      options.inSeason === true ? { id: SPRING.id, name: SPRING.name } : null
+    const read = f.client.group.bind(f.client)
+    f.client.group = async ref => {
+      const detail = await read(ref)
+      return {
+        ...detail,
+        canChangeSeason: options.canChangeSeason ?? true,
+        group: {
+          ...detail.group,
+          leagueId: 'riverside',
+          season,
+          datesOverridden: false
+        }
+      }
+    }
+    const refuse: { message: string | undefined } = { message: undefined }
+    f.client.updateGroup = async (ref, body) => {
+      f.calls.push([ref, body])
+      if (refuse.message != null) throw new Error(refuse.message)
+      if (body.seasonId === null) season = null
+      else if (body.seasonId != null)
+        season = { id: body.seasonId, name: SPRING.name }
+      return (await f.client.group(ref)).group
+    }
+    const seasonReads: Array<{
+      resolve: (seasons: Array<typeof SPRING>) => void
+      reject: () => void
+    }> = []
+    f.client.seasons = async () =>
+      await new Promise((resolve, reject) => {
+        seasonReads.push({
+          resolve: seasons => {
+            resolve({ seasons, more: false })
+          },
+          reject: () => {
+            reject(new Error('down'))
+          }
+        })
+      })
+    return { ...f, seasonReads, refuse }
+  }
+  async function open(f: ReturnType<typeof fixture>): Promise<void> {
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
+      />
+    )
+    await settle()
+  }
+  const sheet = (): Record<string, unknown> | undefined =>
+    drawnProps(ChoiceSheet)[0]
+  const alerts = (): string[] =>
+    [...document.querySelectorAll('[role="alert"]')].map(
+      node => node.textContent ?? ''
+    )
+  /** Whether the alert reading `message` comes after `row` and before the Time frame row. */
+  const underSeasonRow = (message: string, row: string): boolean => {
+    const alert = [...document.querySelectorAll('[role="alert"]')].find(
+      node => node.textContent === message
+    )!
+    const seasonRow = find(row)!
+    return (
+      (seasonRow.compareDocumentPosition(alert) &
+        Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0 &&
+      (alert.compareDocumentPosition(timeFrameRow()!) &
+        Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+    )
+  }
+
+  it('offers neither row to whoever may not change its season', async () => {
+    await open(seasonFixture({ canChangeSeason: false }))
+    expect(find('Add to season')).equals(undefined)
+    expect(find('Remove from season')).equals(undefined)
+    expect(sheet()).equals(undefined)
+    await unmount()
+    await open(seasonFixture({ canChangeSeason: false, inSeason: true }))
+    expect(find('Remove from season')).equals(undefined)
+  })
+
+  it('reads the league’s seasons into the sheet it keeps, and moves the division into the one chosen', async () => {
+    const f = seasonFixture()
+    await open(f)
+    expect(find('Add to season')!.getAttribute('aria-label')).equals(
+      'Add to season, Reports to its league with no season'
+    )
+    // Kept, lowered, before it is asked for.
+    expect(sheet()!.visible).equals(false)
+    await press('Add to season')
+    expect(sheet()!.visible).equals(true)
+    expect(sheet()!.title).equals('Loading seasons…')
+    expect(f.seasonReads).length(1)
+    await act(async () => {
+      f.seasonReads[0].resolve([SPRING])
+    })
+    expect(sheet()!.title).equals('Add to season')
+    await press('Spring 2027')
+    await settle()
+    expect(f.calls).deep.equals([
+      [{ kind: 'division', id: 'canonical' }, { seasonId: SPRING.id }]
+    ])
+    // Lowered, and still drawn, so it leaves down the way it came.
+    expect(sheet()!.visible).equals(false)
+    expect(find('Remove from season')!.getAttribute('aria-label')).equals(
+      'Remove from season, Spring 2027 • Season'
+    )
+    expect(text()).includes('From the season.')
+  })
+
+  it('says when the league has no seasons, and Cancel lowers the sheet it keeps', async () => {
+    const f = seasonFixture()
+    await open(f)
+    await press('Add to season')
+    await act(async () => {
+      f.seasonReads[0].resolve([])
+    })
+    expect(sheet()!.title).equals('No seasons in this league yet')
+    await press('Cancel')
+    expect(sheet()!.visible).equals(false)
+    expect(f.calls).deep.equals([])
+  })
+
+  it('takes the division out of its season', async () => {
+    const f = seasonFixture({ inSeason: true })
+    await open(f)
+    expect(text()).includes('From the season.')
+    await press('Remove from season')
+    await settle()
+    expect(f.calls).deep.equals([
+      [{ kind: 'division', id: 'canonical' }, { seasonId: null }]
+    ])
+    expect(find('Add to season')).not.equals(undefined)
+    await settle(400)
+    expect(text()).not.includes('From the season.')
+  })
+
+  it('says a refusal under the season row, not under the Time frame, and lets it go', async () => {
+    const f = seasonFixture()
+    await open(f)
+    const dividers = drawnProps(CardDivider).length
+    f.refuse.message = 'Owls already plays in 12U this season'
+    await press('Add to season')
+    await act(async () => {
+      f.seasonReads[0].resolve([SPRING])
+    })
+    await press('Spring 2027')
+    await settle()
+    expect(alerts()).deep.equals(['Owls already plays in 12U this season'])
+    expect(
+      underSeasonRow('Owls already plays in 12U this season', 'Add to season')
+    ).equals(true)
+    expect(drawnProps(CardDivider).length).equals(dividers + 1)
+    // The next change clears it; once its Reveal has gone it leaves the card.
+    f.refuse.message = undefined
+    await press('Add to season')
+    expect(alerts()).deep.equals([])
+    await settle(500)
+    expect(drawnProps(CardDivider).length).equals(dividers)
+    expect(stackedDividers()).equals(0)
+  })
+
+  it('lowers the sheet and says so under the season row when the seasons cannot load', async () => {
+    const f = seasonFixture()
+    await open(f)
+    await press('Add to season')
+    await act(async () => {
+      f.seasonReads[0].reject()
+    })
+    await settle()
+    expect(sheet()!.visible).equals(false)
+    expect(alerts()).deep.equals(['The seasons could not load. Retry.'])
+    expect(
+      underSeasonRow('The seasons could not load. Retry.', 'Add to season')
+    ).equals(true)
+  })
+
+  it('lets a time frame refusal go from the card once its Reveal has gone', async () => {
+    const f = seasonFixture()
+    await open(f)
+    const dividers = drawnProps(CardDivider).length
+    f.refuse.message = 'The division could not be saved'
+    await press('Time frame: Spring 2027')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .click()
+    })
+    await press('Use this range')
+    await settle()
+    expect(alerts()).deep.equals(['The division could not be saved'])
+    expect(drawnProps(CardDivider).length).equals(dividers + 1)
+    // The next good save clears it.
+    f.refuse.message = undefined
+    await press('Time frame: Spring 2027')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .click()
+    })
+    await press('Use this range')
+    await settle(500)
+    expect(alerts()).deep.equals([])
+    expect(drawnProps(CardDivider).length).equals(dividers)
+    expect(stackedDividers()).equals(0)
+  })
+
+  it('draws its Time frame row in a Reveal that eases its height', async () => {
+    await open(seasonFixture())
+    let at = fibers().find(fiber => fiber.elementType === DateRangeRow)!
+    while (at.elementType !== Reveal) at = at.return!
+    expect(at.memoizedProps.resizes).equals(true)
+    expect(at.memoizedProps.shown).equals(true)
+  })
+
+  it('keeps the photo sheet drawn, raised from the hero and lowered on close', async () => {
+    const f = seasonFixture()
+    await open(f)
+    expect(drawnProps(PictureSheet).map(props => props.visible)).deep.equals([
+      false
+    ])
+    await press('Add picture')
+    expect(drawnProps(PictureSheet)[0].visible).equals(true)
+    await press('Cancel')
+    expect(drawnProps(PictureSheet).map(props => props.visible)).deep.equals([
+      false
+    ])
   })
 })

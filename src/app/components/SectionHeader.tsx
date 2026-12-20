@@ -1,8 +1,10 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
   title: string
@@ -64,31 +66,43 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     uppercase = true
   } = props
   const styles = getStyles(useTheme())
+  // The pills on the header's first draw stand there at once, so a screen
+  // looks and measures as it loads; one that joins later fades in, and one
+  // that leaves fades out where it stood.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   const pill =
     (from: 'note' | 'end') =>
     (action: HeaderAction): React.ReactElement => (
-      <Pressable
+      <Animated.View
         key={`${from}:${action.label}`}
-        testID={action.testID}
-        accessibilityRole="button"
-        accessibilityLabel={action.accessibilityLabel ?? action.label}
-        onPress={() => {
-          action.onPress()
-        }}
-        hitSlop={8}
-        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
+        entering={drawn.current ? FADE_IN : undefined}
+        exiting={FADE_OUT}
       >
-        <View
-          testID={
-            from === 'note'
-              ? 'settings-pill-note-action'
-              : 'settings-pill-header-action'
-          }
-          style={styles.smallPill}
+        <Pressable
+          testID={action.testID}
+          accessibilityRole="button"
+          accessibilityLabel={action.accessibilityLabel ?? action.label}
+          onPress={() => {
+            action.onPress()
+          }}
+          hitSlop={8}
+          style={({ pressed }) => [styles.target, pressed && styles.pressed]}
         >
-          <Text style={styles.smallPillText}>{action.label}</Text>
-        </View>
-      </Pressable>
+          <View
+            testID={
+              from === 'note'
+                ? 'settings-pill-note-action'
+                : 'settings-pill-header-action'
+            }
+            style={styles.smallPill}
+          >
+            <Text style={styles.smallPillText}>{action.label}</Text>
+          </View>
+        </Pressable>
+      </Animated.View>
     )
 
   return (

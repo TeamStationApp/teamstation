@@ -293,8 +293,13 @@ async function addresses(ctx: HarnessContext): Promise<void> {
   await web.visit(`/groups/division/${ids.divisionA}`)
   await tap(web, open)
   await shell(web, hawks)
-  await web.visit(`/groups/league/${ids.leagueA}`)
-  await tap(web, 'Teams', 'tab')
+  // A league lists no teams: its Divisions tab opens the team's division.
+  await web.visit(`/groups/league/${ids.leagueA}?tab=divisions`)
+  await tap(web, `Open ${ids.divisionAName}`)
+  await web.page.waitForFunction(
+    () => location.pathname.includes('/groups/division/'),
+    { timeout: 15000 }
+  )
   await tap(web, open)
   await shell(web, hawks)
   await web.visit('/discover')

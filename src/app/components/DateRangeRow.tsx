@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -6,6 +6,7 @@ import {
   type TextStyle,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   formatDateRange,
@@ -16,6 +17,7 @@ import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
 import { ListRow } from './ListRow'
 import { PickerDialog } from './PickerDialog'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
 export interface StoredDateRange {
@@ -175,7 +177,7 @@ export interface DateRangeRowProps extends DateRangeChoice {
   busy?: boolean
   /** Opens the host's own dialog in place of the row's. */
   onOpen?: () => void
-  /** Lines under the title, wrapped, as a row's subtitle reads. */
+  /** Lines under the title, wrapped, drawn as the row's subtitle. */
   notes?: readonly string[]
 }
 
@@ -191,22 +193,28 @@ export function DateRangeRow({
   ...range
 }: DateRangeRowProps): React.ReactElement {
   const styles = getStyles(useTheme())
-  const detailContent =
-    notes.length === 0
-      ? undefined
-      : notes.map(note => (
-          <Text key={note} style={styles.note}>
-            {note}
-          </Text>
-        ))
+  // Each note a line of the row's own subtitle.
+  const subtitle = notes.length === 0 ? undefined : notes.join('\n')
   const [open, setOpen] = useState(false)
   const value = dateRangeText(range, emptyText, range.seasons)
   const name = accessibilityLabel ?? `${title}: ${value}`
+  // A new range cross-fades with the old; the first one drawn just stands.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   const end = (
-    <RangeValue
-      value={value}
-      style={[styles.value, disabled && styles.locked]}
-    />
+    <Animated.View
+      key={value}
+      entering={drawn.current ? FADE_IN : undefined}
+      exiting={FADE_OUT}
+      style={styles.fading}
+    >
+      <RangeValue
+        value={value}
+        style={[styles.value, disabled && styles.locked]}
+      />
+    </Animated.View>
   )
   if (disabled)
     // A row with nothing to press has no name or role of its own.
@@ -222,7 +230,8 @@ export function DateRangeRow({
           title={title}
           end={end}
           keepTitle
-          detailContent={detailContent}
+          subtitle={subtitle}
+          subtitleNumberOfLines={0}
         />
       </View>
     )
@@ -233,7 +242,8 @@ export function DateRangeRow({
         keepTitle
         accessibilityLabel={name}
         end={end}
-        detailContent={detailContent}
+        subtitle={subtitle}
+        subtitleNumberOfLines={0}
         disabled={busy}
         onPress={
           onOpen ??
@@ -255,7 +265,6 @@ export function DateRangeRow({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  note: { color: theme.secondaryTextColor, fontSize: theme.rem(0.875) },
   // The range's own width, so it reads on one line wherever the row has room
   // for it and the title; on a narrower row it wraps and the title stays whole
   // (up to half the row, past which the title gives way).
@@ -272,6 +281,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // At the row's right edge, beside the chevron, where the title column stops
   // at half the row.
   end: { marginLeft: 'auto' as const },
+  // The value's frame while one range gives way to another: at the right
+  // edge, giving way on a narrow row as the value does.
+  fading: {
+    marginLeft: 'auto' as const,
+    flexShrink: 1,
+    minWidth: 0,
+    alignItems: 'flex-end' as const
+  },
   // In the apps: the halves side by side where they fit, else one above the
   // other, each at the right.
   halves: {

@@ -1,11 +1,13 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Card } from './Card'
 import { EditBadge } from './EditBadge'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 import type { GroupTileSource } from './teamTile'
 
 export function HeroCard({
@@ -45,11 +47,25 @@ export function HeroCard({
 )): React.ReactElement {
   const styles = getStyles(useTheme())
   const { person, group } = identity
+  // The line drawn first stands; a changed one (new dates, say) takes its
+  // place through a fade.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  // A renamed group's tile draws new initials: the tile and the name take
+  // their new words through the same fade, never swapping in one frame.
   const emblem =
     person != null ? (
       <PersonEmblem key={uri} {...person} name={name} uri={uri} size={3.5} />
     ) : (
-      <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
+      <Animated.View
+        key={`${name}\n${uri ?? ''}`}
+        entering={drawn.current ? FADE_IN : undefined}
+        exiting={FADE_OUT}
+      >
+        <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
+      </Animated.View>
     )
   const label = `${uri == null || uri === '' ? 'Add' : 'Change'} ${person != null ? 'photo' : 'picture'}`
   return (
@@ -70,8 +86,22 @@ export function HeroCard({
         </Pressable>
       )}
       <View style={styles.identity}>
-        <Text style={styles.name}>{name}</Text>
-        {secondary != null && <Text style={styles.secondary}>{secondary}</Text>}
+        <Animated.View
+          key={name}
+          entering={drawn.current ? FADE_IN : undefined}
+          exiting={FADE_OUT}
+        >
+          <Text style={styles.name}>{name}</Text>
+        </Animated.View>
+        {secondary != null && (
+          <Animated.View
+            key={secondary}
+            entering={drawn.current ? FADE_IN : undefined}
+            exiting={FADE_OUT}
+          >
+            <Text style={styles.secondary}>{secondary}</Text>
+          </Animated.View>
+        )}
       </View>
       {end}
     </Card>

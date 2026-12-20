@@ -1,10 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
-} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -24,10 +19,10 @@ import {
 import { Badge } from '../components/Badge'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneReveals } from '../components/sceneShown'
-import { useMotionPreference } from '../components/useMotionPreference'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
-import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
+import { RosterDrag, RosterDragGroup } from '../scoring/RosterDrag'
+import { SortGrip } from '../scoring/SortGrip'
 import { useTheme } from '../theme/ThemeContext'
 import {
   UmpireError,
@@ -35,9 +30,6 @@ import {
   useUmpireStyles,
   useUmpireWork
 } from './shared'
-
-/** The grip column's width once it has slid in. */
-const GRIP_WIDTH = 36
 
 /**
  * `list` with the division at `from` put at insertion point `to`, counted in
@@ -50,45 +42,6 @@ export function moveDivision<T>(list: T[], from: number, to: number): T[] {
   const at = Math.max(0, Math.min(next.length, to > from ? to - 1 : to))
   next.splice(at, 0, division)
   return next
-}
-
-/**
- * A division's drag handle, left of its icon in reorder mode. It slides in
- * from no width and fades in, or is simply there under Reduce Motion.
- */
-function DivisionGrip({
-  label,
-  color,
-  reduced
-}: {
-  label: string
-  color: string
-  reduced: boolean
-}): React.ReactElement {
-  const shown = useSharedValue(reduced ? 1 : 0)
-  useEffect(() => {
-    shown.value = reduced ? 1 : withTiming(1, { duration: 200 })
-  }, [reduced, shown])
-  const style = useAnimatedStyle(() => ({
-    width: GRIP_WIDTH * shown.value,
-    opacity: shown.value
-  }))
-  return (
-    <Animated.View
-      style={[
-        {
-          alignSelf: 'stretch',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          paddingLeft: 16,
-          paddingVertical: 10
-        },
-        style
-      ]}
-    >
-      <RosterGrip label={label} color={color} />
-    </Animated.View>
-  )
 }
 
 export function UmpireRequirementsScreen({
@@ -106,7 +59,6 @@ export function UmpireRequirementsScreen({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const reduced = useMotionPreference()
   const { error, busy, run, live } = useUmpireWork(league)
   const [divisions, setDivisions] = useState<UmpireDivision[]>([])
   // Reorder mode's working copy of the division order, or none outside it.
@@ -259,13 +211,13 @@ export function UmpireRequirementsScreen({
             backgroundColor: theme.cardBackgroundColor
           }}
         >
-          <DivisionGrip
+          <SortGrip
+            shown
             label={sprintf(
               lstrings.umpire_division_priority_drag_named,
               division.name
             )}
             color={theme.secondaryTextColor}
-            reduced={reduced}
           />
           <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
         </View>

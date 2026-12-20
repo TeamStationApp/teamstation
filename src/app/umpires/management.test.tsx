@@ -950,6 +950,13 @@ describe('management.test.tsx', () => {
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+      // Each grip is the shared SortGrip, shown.
+      const grips = document.querySelectorAll<HTMLElement>(
+        '[data-testid="sort-grip"]'
+      )
+      expect(grips).length(3)
+      for (const grip of grips)
+        expect(grip.getAttribute('aria-hidden')).not.equals('true')
       for (const name of ['Spring', 'Summer', 'Fall']) {
         expect(target(`Drag ${name}`).textContent).equals('≡')
         expect(target(`Reorder ${name}`).getAttribute('role')).equals('group')
@@ -982,6 +989,7 @@ describe('management.test.tsx', () => {
       // Cancel leaves reorder mode with what was ticked still ticked.
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+      expect(document.querySelectorAll('[data-testid="sort-grip"]')).length(0)
       expect(target('Select Spring').getAttribute('aria-checked')).equals(
         'true'
       )

@@ -78,7 +78,9 @@ export function PlayerNamePrivacyRow(props: {
         accessibilityLabel={[TITLE, text.subtitle, text.detail]
           .filter(line => line != null)
           .join(', ')}
-        onPress={disabled ? undefined : opening}
+        // Disabled, it keeps its chevron: a row that loses it moves its words.
+        disabled={disabled}
+        onPress={opening}
       />
       {stop != null && (
         <PickerDialog

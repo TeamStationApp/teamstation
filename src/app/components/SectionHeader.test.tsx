@@ -1,8 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 
 import { mount, unmount } from '../../test/gameFormDom'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 import { SectionHeader } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
@@ -38,5 +41,83 @@ describe('a section’s header', function () {
       'color'
     ] as const)
       expect(written[key], key).equals(capitals[key])
+  })
+})
+
+interface FiberLike {
+  memoizedProps?: { entering?: unknown; exiting?: unknown }
+  return: FiberLike | null
+}
+
+describe('a section header’s pills', function () {
+  let root: Root | undefined
+  let host: HTMLDivElement
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+  })
+  async function render(labels: string[]): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SectionHeader
+            title="Divisions"
+            actions={labels.map(label => ({
+              label,
+              onPress: () => undefined
+            }))}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+  /** The wrapper a pill fades in and out in: its button's parent. */
+  const wrapper = (label: string): HTMLElement | undefined =>
+    [...host.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      node => node.getAttribute('aria-label') === label
+    )?.parentElement ?? undefined
+  /** The `entering` and `exiting` the pill's Animated.View was given. */
+  function motionOf(node: HTMLElement | undefined): {
+    entering?: unknown
+    exiting?: unknown
+  } {
+    const key = Object.keys(node!).find(name =>
+      name.startsWith('__reactFiber')
+    )!
+    let fiber: FiberLike | null = (
+      node as unknown as Record<string, FiberLike>
+    )[key]
+    while (fiber != null && fiber.memoizedProps?.exiting == null)
+      fiber = fiber.return
+    return fiber?.memoizedProps ?? {}
+  }
+  /** Reanimated on the web hides a view with `entering` and names its animation. */
+  const fading = (node: HTMLElement | undefined): boolean =>
+    node != null &&
+    (node.style.visibility === 'hidden' || node.style.animationName !== '')
+
+  it('draws the pills of its first draw at once, fades in a pill that joins, and fades out one that leaves', async function () {
+    await render(['Sort', 'Add Division'])
+    expect(fading(wrapper('Sort'))).equals(false)
+    expect(fading(wrapper('Add Division'))).equals(false)
+    expect(motionOf(wrapper('Sort')).entering).equals(undefined)
+    expect(motionOf(wrapper('Sort')).exiting).equals(FADE_OUT)
+    await render(['Cancel', 'Done'])
+    expect(fading(wrapper('Cancel'))).equals(true)
+    expect(fading(wrapper('Done'))).equals(true)
+    // Each pill's own view leaves with FADE_OUT, read off the component
+    // that draws it: jsdom runs no exit animation to see.
+    expect(motionOf(wrapper('Done')).exiting).equals(FADE_OUT)
+    expect(motionOf(wrapper('Done')).entering).equals(FADE_IN)
+    await render(['Cancel', 'Done', 'Sort'])
+    expect(motionOf(wrapper('Cancel')).entering).equals(FADE_IN)
   })
 })
