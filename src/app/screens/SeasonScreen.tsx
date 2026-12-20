@@ -3,7 +3,6 @@ import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
-import type { PublicGroup } from '../../common/publicGroups'
 import {
   readEverySeason,
   type SeasonDetail,
@@ -24,14 +23,19 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { KindPill } from '../components/KindPill'
+import { SearchField } from '../components/SearchField'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveDivision } from '../umpires/UmpireRequirementsScreen'
+import {
+  type ExistingDivision,
+  rankExistingDivisions,
+  searchExistingDivisions
+} from './existingDivisions'
 import type { GroupLinkChoice } from './GroupScreen'
-import { divisionInSeason } from './seasonNames'
 
 export interface SeasonScreenProps {
   client: TeamStationClient
@@ -73,8 +77,10 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const [menu, setMenu] = useState<Menu | undefined>()
   /** The league's other seasons, newest-ending first, once read. */
   const [others, setOthers] = useState<SeasonSummary[] | undefined>()
-  /** The league's divisions with no season, most recent first. */
-  const [loose, setLoose] = useState<PublicGroup[]>([])
+  /** The league's divisions not in this season, for Add existing division. */
+  const [existing, setExisting] = useState<ExistingDivision[]>([])
+  /** What Add existing division's search holds. */
+  const [existingQuery, setExistingQuery] = useState('')
   /**
    * A copy's retry key, by this season and the one it copies from, until the
    * copy answers: chosen again after a failure, a copy that was made but
@@ -140,16 +146,21 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       client.group({ kind: 'league', id: leagueId })
     ])
       .then(([seasons, league]) => {
-        setLoose(
-          league.children
-            .filter(child => child.kind === 'division' && child.season == null)
-            .sort((a, b) =>
-              (a.startsOn ?? '') === (b.startsOn ?? '')
-                ? a.name.localeCompare(b.name)
-                : (a.startsOn ?? '') < (b.startsOn ?? '')
-                  ? 1
-                  : -1
-            )
+        setExisting(
+          rankExistingDivisions(
+            league.children
+              .filter(
+                child =>
+                  child.kind === 'division' && child.season?.id !== seasonId
+              )
+              .map(child => ({
+                id: child.id,
+                name: child.name,
+                startsOn: child.startsOn ?? null,
+                endsOn: child.endsOn ?? null,
+                seasonName: child.season?.name ?? null
+              }))
+          )
         )
         setOthers(seasons.filter(other => other.id !== seasonId))
       })
@@ -290,9 +301,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   }
   const list = <ListCard>{shown.map(divisionRow)}</ListCard>
   const copyFrom = others ?? []
-  const elsewhere = copyFrom.flatMap(other =>
-    other.divisions.map(division => ({ division, other }))
-  )
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -427,6 +435,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
             {
               label: 'Add existing division',
               onPress: () => {
+                setExistingQuery('')
                 setMenu('existing')
               }
             }
@@ -472,28 +481,30 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       {menu === 'existing' && (
         <ChoiceSheet
           title={others == null ? 'Loading seasons…' : 'Add existing division'}
+          scrollable
+          header={
+            <SearchField
+              testID="existing-division-search"
+              placeholder="Search divisions"
+              value={existingQuery}
+              onChangeText={setExistingQuery}
+              autoCapitalize="words"
+            />
+          }
           choices={[
-            // The league's divisions with no season, most recent first.
-            ...(others == null ? [] : loose).map(division => ({
+            // Every division of the league not in this season: those with no
+            // date first, then newest to oldest; the search keeps every match.
+            ...(others == null
+              ? []
+              : searchExistingDivisions(existing, existingQuery)
+            ).map(division => ({
               label: division.name,
               id: division.id,
-              detail: `${seasonPeriodLabel(division.startsOn ?? null, division.endsOn ?? null)} · No season · Adds it to this season`,
-              onPress: () => {
-                run(async () => {
-                  await client.updateGroup(
-                    { kind: 'division', id: division.id },
-                    { seasonId }
-                  )
-                  return await client.season(seasonId)
-                })
-              }
-            })),
-            // Its season's dates tell apart divisions named alike, such as
-            // a 10U from each year in seasons of their own.
-            ...elsewhere.map(({ division, other }) => ({
-              label: divisionInSeason(division.name, other),
-              id: division.id,
-              detail: `${seasonPeriodLabel(other.startsOn, other.endsOn)} · Moves it into this season`,
+              detail: `${seasonPeriodLabel(division.startsOn, division.endsOn)} · ${
+                division.seasonName == null
+                  ? 'No season · Adds it to this season'
+                  : `${division.seasonName} · Moves it into this season`
+              }`,
               onPress: () => {
                 run(async () => {
                   await client.updateGroup(

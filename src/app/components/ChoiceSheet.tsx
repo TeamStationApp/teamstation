@@ -12,6 +12,8 @@ export interface ChoiceSheetProps {
   /** Cancel stays in the link colour, as it does under a destructive choice. */
   linkCancel?: boolean
   scrollable?: boolean
+  /** Under the title, above the choices, such as a search field. */
+  header?: React.ReactNode
   /**
    * Whether it is up; on by default. A host that keeps it drawn while
    * hidden lets it leave along the path it came by.
@@ -45,6 +47,7 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
     choices,
     linkCancel,
     scrollable = false,
+    header,
     visible,
     onClose
   } = props
@@ -66,6 +69,7 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
       style={[styles.sheet, scrollable && styles.limited]}
     >
       <Text style={styles.title}>{title}</Text>
+      {header}
       {scrollable ? (
         <ScrollView
           style={styles.scroll}
