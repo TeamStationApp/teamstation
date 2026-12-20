@@ -2900,6 +2900,17 @@ function Shell(props: AppProps): React.ReactElement {
                   push({ name: 'umpireSchedule', id: umpireLeagues[0].id })
                 }
           }
+          onOpenAssessment={(leagueId, recordId) => {
+            push({
+              name: 'leagueAssessments',
+              leagueId,
+              recordId,
+              page: 'entry'
+            })
+          }}
+          onOpenDraft={(leagueId, recordId) => {
+            push({ name: 'leagueDrafts', leagueId, recordId })
+          }}
         />
       ) : tab === 'search' ? (
         <SearchScreen
