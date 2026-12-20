@@ -41,7 +41,6 @@ import { GroupRelationshipRow } from './GroupRelationshipRow'
 import type { GroupLinkChoice } from './GroupScreen'
 import { divisionTabEntries } from './leagueDivisionRows'
 import { LevelPeopleTab } from './LevelPeopleTab'
-import { divisionInSeason } from './seasonNames'
 import { useBreakParent } from './useBreakParent'
 
 /** The seasons first read, and the seasons each See more adds. */
@@ -62,7 +61,6 @@ export interface LeaguePageProps {
   ) => void
   onSettings: (group: GroupRef) => void
   onLink: (choice: GroupLinkChoice) => void
-  onCreateExternal?: (custodian: GroupRef) => void
   /** One of the league's seasons, on its Season screen. */
   onOpenSeason?: (seasonId: string) => void
   /** Create Season, for the league's admins. */
@@ -82,7 +80,7 @@ export interface LeaguePageProps {
   onTab?: (tab: string, correcting?: TabCorrection) => void
 }
 
-type TabId = 'seasons' | 'divisions' | 'teams' | 'chats' | 'people'
+type TabId = 'seasons' | 'divisions' | 'chats' | 'people'
 
 /**
  * A league: its seasons, its divisions by season, its teams and its people,
@@ -101,7 +99,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   const tabs = [
     { id: 'seasons' as const, label: 'Seasons' },
     { id: 'divisions' as const, label: 'Divisions' },
-    { id: 'teams' as const, label: 'Teams' },
     { id: 'chats' as const, label: 'Chats' },
     // Its members and role holders read the league's people.
     ...(detail.canSeePeople === true
@@ -124,7 +121,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
   useChatsTabGate(tab, 'seasons', chooseTab)
-  const [creatingTeam, setCreatingTeam] = useState(false)
   const seasons = useLeagueSeasons(client, detail)
   /** The seasons the Divisions tab shows: two, then five more, then ten. */
   const [shownSeasons, setShownSeasons] = useState(DIVISION_SEASONS)
@@ -178,13 +174,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   )
 
   const divisions = detail.children.filter(child => child.kind === 'division')
-  // A team's chips name its divisions with their seasons.
-  const divisionNames = new Map(
-    divisions.map(division => [
-      division.id,
-      divisionInSeason(division.name, division.season)
-    ])
-  )
   // A division row of the Divisions tab, in a season or reporting straight
   // to the league.
   const divisionRow = (division: {
@@ -294,17 +283,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
     name: group.name,
     uri: group.imageUrl
   }
-  const childTeamIds = new Set(
-    detail.children.filter(child => child.kind === 'team').map(team => team.id)
-  )
-  const teams = [
-    ...new Map(
-      [
-        ...detail.children.filter(child => child.kind === 'team'),
-        ...detail.keptTeams
-      ].map(team => [team.id, team])
-    ).values()
-  ].sort((a, b) => a.name.localeCompare(b.name))
 
   return (
     <StickySectionLayout
@@ -498,85 +476,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                 )}
             </View>
           )}
-          {tab === 'teams' && (
-            <View style={styles.section}>
-              <SectionHeader
-                title="Teams"
-                note={String(teams.length)}
-                actions={
-                  detail.canManage
-                    ? [
-                        {
-                          label: 'Add',
-                          accessibilityLabel: 'Add team',
-                          onPress: () => {
-                            onLink({
-                              subject: league,
-                              targetKind: 'team',
-                              relationship: 'parent',
-                              direction: 'children'
-                            })
-                          }
-                        },
-                        {
-                          label: 'Create',
-                          accessibilityLabel: 'Create team',
-                          onPress: () => {
-                            if (props.onCreateExternal == null)
-                              onCreate('team', league, group.locality)
-                            else setCreatingTeam(true)
-                          }
-                        }
-                      ]
-                    : undefined
-                }
-              />
-              {teams.length === 0 && (
-                <Card>
-                  <Text style={styles.muted}>No teams in this league yet.</Text>
-                </Card>
-              )}
-              <ActionList
-                bounded={teams.length > 0}
-                testID={teams.length > 0 ? 'league-teams-card' : undefined}
-              >
-                {teams.map(team => (
-                  <GroupRelationshipRow
-                    key={team.id}
-                    group={team}
-                    // People in a league know where its teams are.
-                    detail={team.external ? 'Placeholder team' : undefined}
-                    onOpen={() => {
-                      onOpen({ kind: 'team', id: team.id })
-                    }}
-                    links={(
-                      detail.teamDivisions.find(row => row.teamId === team.id)
-                        ?.divisionIds ?? []
-                    )
-                      .filter(id => divisionNames.has(id))
-                      .map(id => ({
-                        label: divisionNames.get(id)!,
-                        onPress: () => {
-                          onOpen({ kind: 'division', id })
-                        }
-                      }))}
-                    label={`Leave ${team.name} from ${group.name}`}
-                    disabled={breaker.busy}
-                    onLeave={
-                      !detail.canManage || !childTeamIds.has(team.id)
-                        ? undefined
-                        : () => {
-                            breaker.review(
-                              { kind: 'team', id: team.id },
-                              league
-                            )
-                          }
-                    }
-                  />
-                ))}
-              </ActionList>
-            </View>
-          )}
           {tab === 'chats' && (
             <ChatLinks
               chats={props.chats ?? []}
@@ -630,30 +529,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
           onClose={() => {
             beginSheet()
             setChoosingSeason(undefined)
-          }}
-        />
-      )}
-      {creatingTeam && (
-        <ChoiceSheet
-          title="Create"
-          choices={[
-            {
-              label: 'Team',
-              detail: `A team managed by ${group.name}.`,
-              onPress: () => {
-                onCreate('team', league, group.locality)
-              }
-            },
-            {
-              label: 'Placeholder team',
-              detail: `A stand-in for a team without its own administrator, kept by ${group.name}.`,
-              onPress: () => {
-                props.onCreateExternal?.(league)
-              }
-            }
-          ]}
-          onClose={() => {
-            setCreatingTeam(false)
           }}
         />
       )}

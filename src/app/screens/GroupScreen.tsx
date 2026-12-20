@@ -370,7 +370,6 @@ function GroupContent({
       onCreate={onCreate}
       onSettings={onSettings}
       onLink={onLink}
-      onCreateExternal={onCreateExternal}
       onOpenSeason={onOpenSeason}
       onCreateSeason={onCreateSeason}
       onOpenPlayer={
