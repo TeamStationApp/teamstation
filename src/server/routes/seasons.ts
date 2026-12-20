@@ -22,6 +22,7 @@ import {
   createSeason,
   creationLock,
   deleteSeason,
+  leagueDivisionGroups,
   SEASON_PAGE,
   seasonDetail,
   seasonPage,
@@ -102,6 +103,19 @@ export function seasonRoutes(
           )
         })
       )
+    })
+  )
+
+  // Every division of a league, in a season or in none: Add existing
+  // division's list of the league's divisions. Anybody reads it, as anybody
+  // reads a league.
+  router.get(
+    '/league-divisions',
+    withAsync(async (req, res) => {
+      const league = req.query.league
+      if (typeof league !== 'string' || league === '' || league.length > 100)
+        throw badRequest('Choose a league')
+      res.json(await leagueDivisionGroups(db, media.space, league))
     })
   )
 

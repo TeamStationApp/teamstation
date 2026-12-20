@@ -180,6 +180,7 @@ describe('search engine queries', function () {
   let deps: SearchDeps
   let coach: Actor
   let nonce: string
+  let ids: Record<string, string>
 
   before(async function () {
     // The server warms its place catalog at startup. Measure database waits
@@ -198,6 +199,7 @@ describe('search engine queries', function () {
       mailbox: 'testmailbox@example.test',
       nonce
     })
+    ids = world.ids
     coach = {
       userId: world.accounts.coach.userId,
       isAdmin: false,
@@ -522,21 +524,71 @@ describe('search engine queries', function () {
 
   it('answers each division with its season and its end, read in the query that finds it', async function () {
     const typed = ask(`hawks spring ${nonce}`)
-    const divisions = (
-      await searchOnce(f.h.db, coach, typed, deps)
-    ).results.filter(
-      (result): result is SearchGroupResult =>
-        result.kind === 'division' && result.name.endsWith(nonce)
-    )
-    expect(divisions.map(division => division.endsOn)).include.members([
+    const hawks = [ids.division, ids.pastDivision]
+    const found = async (): Promise<SearchGroupResult[]> =>
+      (await searchOnce(f.h.db, coach, typed, deps)).results.filter(
+        (result): result is SearchGroupResult =>
+          result.kind === 'division' && hawks.includes(result.id)
+      )
+    const before = await found()
+    expect(before.map(division => division.endsOn)).members([
       '2024-12-31',
       '2026-12-31'
     ])
-    for (const division of divisions) {
-      // Each the season its league gave it, named as it is, so its line
-      // names its league alone.
-      expect(division.season?.name).equals(division.name)
+    for (const division of before) {
+      // In no season, as a league division is made: its league alone.
+      expect(division.season).equals(null)
       expect(division.associations).not.includes(' · ')
+    }
+    // Each put in a season of its league named as it is, on its dates.
+    const placed = [
+      { division: ids.division, season: `szn_now${nonce}`, year: 2026 },
+      { division: ids.pastDivision, season: `szn_past${nonce}`, year: 2024 }
+    ]
+    for (const { division, season, year } of placed) {
+      const { name } = await f.h.db
+        .selectFrom('divisions')
+        .select('name')
+        .where('id', '=', division)
+        .executeTakeFirstOrThrow()
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: season,
+          league_id: ids.league,
+          name,
+          starts_on: `${year}-01-01`,
+          ends_on: `${year}-12-31`,
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: season })
+        .where('id', '=', division)
+        .execute()
+    }
+    try {
+      const divisions = await found()
+      expect(divisions.map(division => division.endsOn)).members([
+        '2024-12-31',
+        '2026-12-31'
+      ])
+      for (const division of divisions) {
+        // Each the season its league gave it, named as it is, so its line
+        // names its league alone.
+        expect(division.season?.name).equals(division.name)
+        expect(division.associations).not.includes(' · ')
+      }
+    } finally {
+      for (const { division, season } of placed) {
+        await f.h.db
+          .updateTable('divisions')
+          .set({ season_id: null })
+          .where('id', '=', division)
+          .execute()
+        await f.h.db.deleteFrom('seasons').where('id', '=', season).execute()
+      }
     }
   })
 })

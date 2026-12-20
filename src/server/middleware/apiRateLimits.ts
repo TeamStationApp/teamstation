@@ -91,7 +91,7 @@ export function apiCost(method: string, path: string): ApiCost {
     return 'expensive'
 
   if (
-    /^\/(teams|leagues|divisions|seasons|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
+    /^\/(teams|leagues|divisions|seasons|league-divisions|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
       p
     ) ||
     /^\/(teams|leagues|divisions|seasons|games|players)\/[^/]+$/.test(p) ||

@@ -56,21 +56,32 @@ describe('a league page lists its divisions, its teams and where they play', fun
     ).equals(false)
   })
   it("carries each of its divisions' seasons, for the chips that name them", async () => {
-    const { season_id: season } = await f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', f.divisionA)
-      .executeTakeFirstOrThrow()
+    // Made in no season, a league division carries none.
+    const before = asGroupDetail(
+      await (
+        await f.h.request('GET', `/leagues/${f.leagueA}`, undefined, null)
+      ).json()
+    )
+    for (const child of before.children.filter(one => one.kind === 'division'))
+      expect(child.season, child.id).equals(null)
+    // League A's administrators put Demo Regular and Demo Playoffs in one
+    // season.
+    const season = 'szn_league_spring'
     await f.h.db
-      .updateTable('seasons')
-      .set({ name: 'Spring 2027' })
-      .where('id', '=', season!)
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: f.leagueA,
+        name: 'Spring 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
       .execute()
-    // Demo Playoffs joins Demo Regular's season.
     await f.h.db
       .updateTable('divisions')
       .set({ season_id: season })
-      .where('id', '=', f.playoffs)
+      .where('id', 'in', [f.divisionA, f.playoffs])
       .execute()
     const detail = asGroupDetail(
       await (

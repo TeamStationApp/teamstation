@@ -8,7 +8,9 @@ import {
 } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
+import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
+import type { PublicGroup } from '../../common/publicGroups'
 import type {
   CreateSeason,
   SeasonDetail,
@@ -20,6 +22,7 @@ import type {
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { leaguePictures } from '../groups/leaguePictures'
+import { servedLocality } from '../groups/publicSummary'
 import { canAdminister } from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -35,8 +38,10 @@ import { orderDivisions, reorderDivisions } from './order'
  * A write that changes what a division's screen shows notes that division
  * (`noteScopeChange`), which is how its open screens, and its league's
  * League page, hear of it: a date edit the divisions whose dates changed,
- * a copy the new divisions, a sort the sorted ones. A season of its own names
- * no division, so creating, renaming or deleting one notes nothing.
+ * a copy the new divisions, a sort the sorted ones. Creating a season, which
+ * holds no division yet, and deleting one, which holds none any more, note
+ * nothing. A league division need not be in any season: it reports straight
+ * to its league until one of the league's administrators adds it to one.
  */
 
 /** How many seasons a page holds when the reader does not say. */
@@ -121,6 +126,83 @@ async function seasonDivisions(
       teams: row.teams
     })
   return held
+}
+
+/** The most divisions `GET /league-divisions` answers, newest first. */
+export const LEAGUE_DIVISIONS_LIMIT = 500
+
+/** A league and every division it holds, as `GET /league-divisions` answers. */
+export interface LeagueDivisionGroups {
+  league: { id: string; name: string }
+  divisions: PublicGroup[]
+}
+
+/**
+ * Every division of the league, in a season or in none, each as a public
+ * group carries a league division (`publicGroup`): the league's name as its
+ * parent, the league's picture and locality, and its season. Newest start
+ * first, then by name and id, at most `LEAGUE_DIVISIONS_LIMIT`. One query,
+ * over the league's divisions only (index `divisions_league`): no games,
+ * teams or people. 404 for a league there is not.
+ */
+export async function leagueDivisionGroups(
+  db: Kysely<Database>,
+  space: SpaceSettings,
+  leagueId: string
+): Promise<LeagueDivisionGroups> {
+  const rows = await db
+    .selectFrom('leagues')
+    .leftJoin('divisions', 'divisions.league_id', 'leagues.id')
+    .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
+    .select([
+      'leagues.name as leagueName',
+      'leagues.logo_path as leagueLogoPath',
+      'leagues.locality as leagueLocality',
+      'divisions.id',
+      'divisions.name',
+      'divisions.starts_on',
+      'divisions.ends_on',
+      'divisions.timezone',
+      'divisions.logo_path',
+      'divisions.dates_overridden',
+      'seasons.id as seasonId',
+      'seasons.name as seasonName'
+    ])
+    .where('leagues.id', '=', leagueId)
+    .orderBy('divisions.starts_on', ob => ob.desc().nullsLast())
+    .orderBy('divisions.name')
+    .orderBy('divisions.id')
+    // A league adds divisions year after year: its newest, a bounded read.
+    .limit(LEAGUE_DIVISIONS_LIMIT)
+    .execute()
+  if (rows.length === 0) throw notFound()
+  const [first] = rows
+  const leaguePictureUrl = imageUrl(space, first.leagueLogoPath, PROFILE_SIZE)
+  const divisions: PublicGroup[] = []
+  for (const row of rows) {
+    if (row.id == null || row.name == null) continue
+    divisions.push({
+      id: row.id,
+      kind: 'division',
+      name: row.name,
+      parentNames: [first.leagueName],
+      imageUrl: imageUrl(space, row.logo_path, PROFILE_SIZE),
+      // Each is a row of its own, so each gets its own copy.
+      locality: servedLocality(first.leagueLocality),
+      startsOn: calendarDateText(row.starts_on),
+      endsOn: calendarDateText(row.ends_on),
+      timezone: row.timezone ?? 'UTC',
+      external: false,
+      leagueId,
+      leaguePictureUrl,
+      season:
+        row.seasonId == null || row.seasonName == null
+          ? null
+          : { id: row.seasonId, name: row.seasonName },
+      datesOverridden: row.dates_overridden === true
+    })
+  }
+  return { league: { id: leagueId, name: first.leagueName }, divisions }
 }
 
 /** A season as its row reads, without its divisions. */
@@ -284,38 +366,6 @@ export function creationLock(
   idempotencyKey: string
 ): string {
   return `creation:${userId}:${idempotencyKey}`
-}
-
-/**
- * A division renamed takes the season of its own along: one that holds it
- * alone and is still named as it was, as every season the migration and its
- * league's default make is. Then the season's name stays the division's, and
- * the labels that leave out a season named as its division still do. A season
- * named otherwise, or holding other divisions too, keeps its name.
- */
-export async function renameOwnSeason(
-  trx: Transaction<Database>,
-  division: { id: string; seasonId: string; was: string; now: string },
-  at: Date
-): Promise<void> {
-  if (division.was === division.now) return
-  await trx
-    .updateTable('seasons')
-    .set({ name: division.now, updated_at: at })
-    .where('id', '=', division.seasonId)
-    .where('name', '=', division.was)
-    .where(eb =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('divisions')
-            .select('divisions.id')
-            .where('divisions.season_id', '=', division.seasonId)
-            .where('divisions.id', '<>', division.id)
-        )
-      )
-    )
-    .execute()
 }
 
 /** Each of the season's divisions that takes its dates, with those dates. */

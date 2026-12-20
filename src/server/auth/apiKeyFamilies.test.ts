@@ -202,7 +202,10 @@ describe('what an API key may call', function () {
     for (const [method, path] of [
       ['GET', '/seasons'],
       ['HEAD', '/seasons'],
-      ['GET', '/seasons/szn_1']
+      ['GET', '/seasons/szn_1'],
+      // Every division of the league, which Add existing division lists.
+      ['GET', '/league-divisions'],
+      ['HEAD', '/league-divisions']
     ])
       expect(keyNeeds(method, path), `${method} ${path}`).equals('league:read')
     for (const [method, path] of [
@@ -223,6 +226,9 @@ describe('what an API key may call', function () {
         method === 'GET' ? 'league:read' : 'league:write'
       )
     }
+    expect(API_KEY_FAMILIES.league).includes('GET /league-divisions')
+    expect(routes).includes('GET /league-divisions')
+    expect(keyNeeds('POST', '/league-divisions')).equals(null)
     expect(keyNeeds('PATCH', '/seasons/szn_1')).equals(null)
     expect(keyNeeds('GET', '/seasons/szn_1/copy-divisions')).equals(null)
   })

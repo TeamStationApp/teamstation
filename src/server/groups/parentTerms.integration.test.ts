@@ -256,6 +256,33 @@ describe('immutable parent-division invitation time frames', function () {
     })
   })
   it("sets a league division's override with its own dates, and drops it for the season's", async () => {
+    // League A's administrator makes a season on Demo Regular's dates and
+    // moves it in: made in no season, it has no season's dates to override.
+    const created = await f.h.request(
+      'POST',
+      '/seasons',
+      {
+        leagueId: f.leagueA,
+        name: 'Spring 2027',
+        startsOn: '2027-03-01',
+        endsOn: '2027-05-31',
+        timezone: 'UTC',
+        idempotencyKey: 'parent-terms-spring-2027'
+      },
+      101
+    )
+    expect(created.status).equals(201)
+    const season = ((await created.json()) as { id: string }).id
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          `/groups/division/${f.divisionA}`,
+          { seasonId: season },
+          101
+        )
+      ).status
+    ).equals(200)
     const sent = await f.h.request(
       'POST',
       '/relationship-requests',

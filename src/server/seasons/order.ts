@@ -1,5 +1,6 @@
 import type { Transaction } from 'kysely'
 
+import { calendarDateText } from '../../common/groupCreation'
 import type { Database } from '../db/database'
 
 /**
@@ -20,15 +21,19 @@ export interface OrderedDivision {
   starts_on?: Date | string | null
 }
 
+/**
+ * A start date as `YYYY-MM-DD`, a `Date` and a string alike; empty for none,
+ * which sorts after every date when the newest comes first.
+ */
 function startKey(value: Date | string | null | undefined): string {
-  if (value == null) return ''
-  return typeof value === 'string' ? value : value.toISOString()
+  return calendarDateText(value) ?? ''
 }
 
 /**
- * The league's division order: by position, a manual sort's; then those with
- * none most recent first, by start date, newest at the top; then by name and
- * id. A new array; `rows` is left as it was.
+ * The league's division order: divisions with a position (a manual sort's)
+ * first, by position; then the rest by start date, newest first, one with no
+ * start date last; then by name, then id. A new array; `rows` is left as it
+ * was.
  */
 export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {

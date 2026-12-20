@@ -97,7 +97,6 @@ import {
   refuseSeasonConflict,
   withDivisionConflict
 } from '../seasons/divisionConflict'
-import { renameOwnSeason } from '../seasons/seasons'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -1170,31 +1169,13 @@ export function groupRoutes(
               : 'teams'
         if (req.body?.name != null) {
           const name = clean(asAccountName, req.body.name)
-          const division =
-            ref.kind === 'division'
-              ? await trx
-                  .selectFrom('divisions')
-                  .select(['name', 'season_id'])
-                  .where('id', '=', ref.id)
-                  .executeTakeFirst()
-              : undefined
+          // A division's season keeps its own name: its league's admins
+          // named it.
           await trx
             .updateTable(table)
             .set({ name, updated_at: clock.now() })
             .where('id', '=', ref.id)
             .execute()
-          // The season of its own keeps its name: still the division's.
-          if (division?.season_id != null)
-            await renameOwnSeason(
-              trx,
-              {
-                id: ref.id,
-                seasonId: division.season_id,
-                was: division.name,
-                now: name
-              },
-              clock.now()
-            )
         }
         const privacy = privacyChange
           ? req.body.playerNamePrivacy === null

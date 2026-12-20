@@ -34,6 +34,7 @@ function row(
     divisionId: 'sea_regular',
     divisionName: 'Demo Regular',
     divisionPriority: null,
+    divisionStartsOn: null,
     levelName: 'majors',
     ...fields
   }
@@ -342,6 +343,55 @@ describe('umpire row order', () => {
       'f1',
       'f2'
     ])
+  })
+
+  it('orders divisions with no priority by start date, newest first, oldest first the other way', () => {
+    const dated = (
+      id: string,
+      divisionName: string,
+      divisionStartsOn: string | null,
+      divisionPriority: number | null = null
+    ): UmpireSortRow =>
+      row(id, '2027-04-03T15:00:00.000Z', {
+        divisionId: `sea_${id}`,
+        divisionName,
+        divisionStartsOn,
+        divisionPriority
+      })
+    const league = [
+      dated('old', 'Alpha', '2025-03-01'),
+      dated('none', 'Aardvark', null),
+      dated('new', 'Zulu', '2027-03-01'),
+      dated('tie_b', 'Minors', '2026-03-01'),
+      dated('tie_a', 'Majors', '2026-03-01'),
+      dated('pinned', 'Pinned', '2020-01-01', 1)
+    ]
+    expect(sorted(['divisionPriority'], league)).deep.equals([
+      // A position first both ways.
+      'pinned',
+      'new',
+      // One start date: by name, then id.
+      'tie_a',
+      'tie_b',
+      'old',
+      // No start date after a dated one both ways.
+      'none'
+    ])
+    expect(sorted(['-divisionPriority'], league)).deep.equals([
+      'pinned',
+      'old',
+      'tie_a',
+      'tie_b',
+      'new',
+      'none'
+    ])
+    // Equal dates and names fall to the id.
+    const twins = [
+      dated('b', 'Twins', '2026-03-01'),
+      dated('a', 'Twins', '2026-03-01')
+    ]
+    expect(sorted(['divisionPriority'], twins)).deep.equals(['a', 'b'])
+    expect(sorted(['-divisionPriority'], twins)).deep.equals(['a', 'b'])
   })
 
   it('orders names naturally and without case', () => {

@@ -1,10 +1,15 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
+import { Client } from 'pg'
 
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
+import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { seasonRoutes } from '../routes/seasons'
 import { supersedeDatedRequests } from '../seasons/dates'
+import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
 
 /** A division's season and the dates that apply to it. */
 interface Placed {
@@ -17,12 +22,45 @@ interface Placed {
 }
 
 const FALL = 'szn_fall2028'
+const SPRING = 'szn_spring2027'
+const PLAYOFFS = 'szn_playoffs2027'
+const TOURNAMENT = 'szn_tournament2027'
 
+/**
+ * League A's divisions are made in no season, as every league division is;
+ * here its administrators have put Demo Regular in Spring 2027 and Demo
+ * Playoffs in a season holding it alone and named as it is, both on the
+ * divisions' own dates, and League B's Demo Tournament in a season of B's.
+ */
 describe("a division's season and its dates", function () {
   this.timeout(60000)
   let f: GroupFixture
   beforeEach(async () => {
-    f = await groupFixture()
+    f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+    })
+    for (const [id, leagueId, name, divisionId] of [
+      [SPRING, f.leagueA, 'Spring 2027', f.divisionA],
+      [PLAYOFFS, f.leagueA, 'Demo Playoffs', f.playoffs],
+      [TOURNAMENT, f.leagueB, 'Tournament 2027', f.divisionB]
+    ]) {
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id,
+          league_id: leagueId,
+          name,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: id })
+        .where('id', '=', divisionId)
+        .execute()
+    }
     // A second season of League A, later and elsewhere.
     await f.h.db
       .insertInto('seasons')
@@ -163,54 +201,25 @@ describe("a division's season and its dates", function () {
     expect((await placed(f.playoffs)).seasonId).equals(FALL)
   })
 
-  it('renames the season of its own with a division, and no season named otherwise or holding another', async () => {
-    const seasonOf = async (
-      divisionId: string
-    ): Promise<{ id: string; name: string }> =>
-      await f.h.db
-        .selectFrom('seasons')
-        .innerJoin('divisions', 'divisions.season_id', 'seasons.id')
-        .select(['seasons.id', 'seasons.name'])
-        .where('divisions.id', '=', divisionId)
-        .executeTakeFirstOrThrow()
-    // Its own: holding it alone, named as it was.
-    const own = await seasonOf(f.playoffs)
-    expect(own.name).equals('Demo Playoffs')
+  it('renames a division and never its season, even one that holds it alone and shares its name', async () => {
+    const seasonName = async (seasonId: string): Promise<string> =>
+      (
+        await f.h.db
+          .selectFrom('seasons')
+          .select('name')
+          .where('id', '=', seasonId)
+          .executeTakeFirstOrThrow()
+      ).name
+    expect(await seasonName(PLAYOFFS)).equals('Demo Playoffs')
     const renamed = await put(f.playoffs, { name: 'Demo Finals' })
     expect(renamed.status).equals(200)
     expect(await renamed.json()).deep.include({
       name: 'Demo Finals',
-      season: { id: own.id, name: 'Demo Finals' }
+      season: { id: PLAYOFFS, name: 'Demo Playoffs' }
     })
-    expect(await seasonOf(f.playoffs)).deep.equals({
-      id: own.id,
-      name: 'Demo Finals'
-    })
-    // In a season named otherwise, that season keeps its name.
-    expect((await put(f.playoffs, { seasonId: FALL })).status).equals(200)
-    expect((await put(f.playoffs, { name: 'Demo Semis' })).status).equals(200)
-    expect(await seasonOf(f.playoffs)).deep.equals({
-      id: FALL,
-      name: 'Fall 2028'
-    })
-    // Named as the division but holding another one too, it keeps it.
-    const regular = await seasonOf(f.divisionA)
-    expect(regular.name).equals('Demo Regular')
-    await f.h.db
-      .insertInto('divisions')
-      .values({
-        id: makeId('division'),
-        league_id: f.leagueA,
-        season_id: regular.id,
-        name: 'Demo Extra',
-        year: 2027,
-        starts_on: '2027-03-01',
-        ends_on: '2027-05-31',
-        timezone: 'UTC'
-      })
-      .execute()
+    expect(await seasonName(PLAYOFFS)).equals('Demo Playoffs')
     expect((await put(f.divisionA, { name: 'Demo Majors' })).status).equals(200)
-    expect(await seasonOf(f.divisionA)).deep.equals(regular)
+    expect(await seasonName(SPRING)).equals('Spring 2027')
   })
 
   it('moves an overridden division with its own dates, its override and its pending requests', async () => {
@@ -256,9 +265,10 @@ describe("a division's season and its dates", function () {
       name: 'Renamed'
     })
     expect(refused.status).equals(409)
+    // The team and the division it already plays in, by name.
     expect(await refused.json()).property(
       'message',
-      'This team already plays in Demo Regular this season'
+      'Demo Hawks already plays in Demo Regular this season'
     )
     expect(await placed(f.playoffs)).deep.equals(before)
     expect(
@@ -466,5 +476,172 @@ describe("a division's season and its dates", function () {
       timezone: 'America/New_York',
       year: 2027
     })
+  })
+
+  it('takes a division out of its season for its league’s administrator, keeping the season’s dates as its own', async () => {
+    // The season's dates differ from the division's first dates.
+    const edited = await f.h.request(
+      'PUT',
+      `/seasons/${SPRING}`,
+      {
+        startsOn: '2027-02-15',
+        endsOn: '2027-06-15',
+        timezone: 'America/Chicago'
+      },
+      101
+    )
+    expect(edited.status).equals(200)
+    const inSeason = {
+      startsOn: '2027-02-15',
+      endsOn: '2027-06-15',
+      timezone: 'America/Chicago',
+      year: 2027
+    }
+    expect(await placed(f.divisionA)).deep.equals({
+      seasonId: SPRING,
+      datesOverridden: false,
+      ...inSeason
+    })
+    const requests = await pendingRequests(f.divisionA)
+    const removed = await put(f.divisionA, { seasonId: null })
+    expect(removed.status).equals(200)
+    expect(await removed.json()).deep.include({
+      id: f.divisionA,
+      leagueId: f.leagueA,
+      season: null,
+      datesOverridden: false,
+      startsOn: '2027-02-15',
+      endsOn: '2027-06-15',
+      timezone: 'America/Chicago'
+    })
+    // Its dates, the season's until now, stay as its own, so nothing agreed
+    // on them changes.
+    expect(await placed(f.divisionA)).deep.equals({
+      seasonId: null,
+      datesOverridden: false,
+      ...inSeason
+    })
+    for (const id of requests) expect(await status(id)).equals('pending')
+    // A later edit of the season's dates leaves it.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          `/seasons/${SPRING}`,
+          { startsOn: '2027-01-10', endsOn: '2027-07-31', timezone: 'UTC' },
+          101
+        )
+      ).status
+    ).equals(200)
+    expect(await placed(f.divisionA)).deep.equals({
+      seasonId: null,
+      datesOverridden: false,
+      ...inSeason
+    })
+    // The season stays, holding nothing.
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select('id')
+        .where('season_id', '=', SPRING)
+        .execute()
+    ).deep.equals([])
+    // In no season, it answers 200 and nothing changes.
+    const again = await put(f.divisionA, { seasonId: null })
+    expect(again.status).equals(200)
+    expect(await again.json()).deep.include({ season: null })
+    expect(await placed(f.divisionA)).deep.equals({
+      seasonId: null,
+      datesOverridden: false,
+      ...inSeason
+    })
+    // And its dates edited now are simply its own, with no override.
+    expect((await put(f.divisionA, { endsOn: '2027-06-20' })).status).equals(
+      200
+    )
+    expect(await placed(f.divisionA)).deep.include({
+      seasonId: null,
+      datesOverridden: false,
+      endsOn: '2027-06-20'
+    })
+  })
+
+  it('takes an overridden division out with its own dates, the override gone', async () => {
+    expect(
+      (await put(f.playoffs, { startsOn: '2027-04-01', endsOn: '2027-06-30' }))
+        .status
+    ).equals(200)
+    expect(await placed(f.playoffs)).deep.include({
+      seasonId: PLAYOFFS,
+      datesOverridden: true
+    })
+    const removed = await put(f.playoffs, { seasonId: null })
+    expect(removed.status).equals(200)
+    expect(await placed(f.playoffs)).deep.equals({
+      seasonId: null,
+      datesOverridden: false,
+      startsOn: '2027-04-01',
+      endsOn: '2027-06-30',
+      timezone: 'UTC',
+      year: 2027
+    })
+  })
+
+  it('refuses taking a division out of its season to its own administrator, and a season on a team or a league', async () => {
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'division',
+        scope_id: f.divisionA,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    const before = await placed(f.divisionA)
+    expect((await put(f.divisionA, { seasonId: null }, 104)).status).equals(403)
+    expect(await placed(f.divisionA)).deep.equals(before)
+    for (const ref of [`team/${f.teamA}`, `league/${f.leagueA}`]) {
+      const refused = await f.h.request(
+        'PUT',
+        `/groups/${ref}`,
+        { seasonId: null },
+        101
+      )
+      expect(refused.status, ref).equals(400)
+      expect(await refused.json()).property(
+        'message',
+        'Only a division belongs to a season'
+      )
+    }
+  })
+
+  it('notes the division when it leaves its season, so its screens, its old Season screen and its League page hear of it', async () => {
+    const { rows } = await sql<{
+      name: string
+    }>`select current_database() as name`.execute(f.h.db)
+    const listener = new Client({
+      connectionString: testDatabaseUrlOf(rows[0].name)
+    })
+    const heard: Array<Record<string, unknown>> = []
+    await listener.connect()
+    try {
+      listener.on('notification', notice => {
+        if (notice.payload != null)
+          heard.push(JSON.parse(notice.payload) as Record<string, unknown>)
+      })
+      await listener.query(`listen ${SCREEN_SCOPES_CHANNEL}`)
+      expect((await put(f.divisionA, { seasonId: null })).status).equals(200)
+      const mark = makeId('game')
+      await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, ${JSON.stringify({ mark })})`.execute(
+        f.h.db
+      )
+      while (!heard.some(payload => payload.mark === mark))
+        await new Promise(resolve => setTimeout(resolve, 10))
+      expect(heard.map(payload => payload.divisionId)).includes(f.divisionA)
+    } finally {
+      await listener.end()
+    }
   })
 })
