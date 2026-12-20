@@ -1183,7 +1183,7 @@ describe('the league page', () => {
 })
 
 describe('a league’s People tab', () => {
-  it('lists its people and opens a player’s page and anybody else’s profile', async () => {
+  it('lists only its admins and staff, and opens a player’s page and anybody else’s profile', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail
     api.levelPeople = async (kind, id) => {
@@ -1198,8 +1198,8 @@ describe('a league’s People tab', () => {
             positions: [],
             isPlayer: true,
             role: 'member',
-            // Nobody is listed for playing: Alfonso is also a member.
-            section: 'spectator',
+            // Nobody is listed for playing: Alfonso also coaches.
+            section: 'staff',
             staffRoles: [],
             inheritedFrom: null
           }),
@@ -1211,10 +1211,25 @@ describe('a league’s People tab', () => {
             positions: [],
             isPlayer: false,
             role: 'member',
-            section: 'spectator',
+            section: 'admin',
             staffRoles: [],
             inheritedFrom: null
-          })
+          }),
+          // A league lists no family and no spectators.
+          ...(['family', 'spectator'] as const).map((section, i) =>
+            asRosterEntry({
+              userId: userIdOfGumbo(300 + i),
+              gumboId: 300 + i,
+              shortName: `Hidden ${section}`,
+              jersey: null,
+              positions: [],
+              isPlayer: false,
+              role: 'member',
+              section,
+              staffRoles: [],
+              inheritedFrom: null
+            })
+          )
         ],
         manages: true,
         admin: true
@@ -1258,11 +1273,18 @@ describe('a league’s People tab', () => {
     expect(persons).deep.equals([
       [{ kind: 'league', id: league.id }, userIdOfGumbo(271)]
     ])
-    // No Players; Add Staff and Add Spectator open the league's Add People.
-    expect(document.body.textContent).not.includes('PLAYERS')
+    // No Players, Family or Spectators; Add Admin and Add Staff open the
+    // league's Add People.
+    for (const gone of ['PLAYERS', 'FAMILY', 'SPECTATORS', 'Hidden'])
+      expect(document.body.textContent).not.includes(gone)
+    expect(
+      document.querySelector(
+        `[role="button"][aria-label="Add Spectator to ${league.name}"]`
+      )
+    ).equals(null)
     for (const label of [
-      `Add Staff to ${league.name}`,
-      `Add Spectator to ${league.name}`
+      `Add Admin to ${league.name}`,
+      `Add Staff to ${league.name}`
     ]) {
       const add = document.querySelector<HTMLElement>(
         `[role="button"][aria-label="${label}"]`

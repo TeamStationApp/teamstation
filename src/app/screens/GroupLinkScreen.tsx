@@ -10,6 +10,10 @@ import { CancelAction } from '../components/CancelAction'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import {
+  rankExistingDivisions,
+  searchExistingDivisions
+} from './existingDivisions'
 import type { GroupLinkChoice } from './GroupScreen'
 
 export function GroupLinkScreen({
@@ -39,6 +43,92 @@ export function GroupLinkScreen({
   const [childKind, setChildKind] = useState<'team' | 'division'>('team')
   const [parentKind, setParentKind] = useState<'league' | 'division'>('league')
   const [batchChild, setBatchChild] = useState<PublicGroup>()
+  /**
+   * From a season: the league's own divisions not in it yet, listed before
+   * any other group, undated first, then newest; choosing one moves it in.
+   */
+  const fromSeason =
+    choice.seasonId != null &&
+    choice.subject.kind === 'league' &&
+    choice.targetKind === 'division' &&
+    choice.relationship === 'parent'
+  const [leagueName, setLeagueName] = useState('')
+  const [leagueDivisions, setLeagueDivisions] = useState<PublicGroup[]>([])
+  useEffect(() => {
+    if (!fromSeason) return
+    let active = true
+    client.group({ kind: 'league', id: choice.subject.id }).then(
+      detail => {
+        if (!active) return
+        setLeagueName(detail.group.name)
+        const own = detail.children.filter(
+          child =>
+            child.kind === 'division' && child.season?.id !== choice.seasonId
+        )
+        const byId = new Map(own.map(child => [child.id, child]))
+        setLeagueDivisions(
+          rankExistingDivisions(
+            own.map(child => ({
+              id: child.id,
+              name: child.name,
+              startsOn: child.startsOn ?? null,
+              endsOn: child.endsOn ?? null,
+              seasonName: child.season?.name ?? null
+            }))
+          ).map(row => byId.get(row.id)!)
+        )
+      },
+      (error: unknown) => {
+        if (active)
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'The league could not load. Retry.'
+          )
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [client, fromSeason, choice.subject.id, choice.seasonId, retry])
+  const shownLeagueDivisions = fromSeason
+    ? searchExistingDivisions(
+        leagueDivisions.map(group => ({
+          id: group.id,
+          name: group.name,
+          startsOn: group.startsOn ?? null,
+          endsOn: group.endsOn ?? null,
+          seasonName: group.season?.name ?? null
+        })),
+        query
+      ).map(row => leagueDivisions.find(group => group.id === row.id)!)
+    : []
+  /** One of the league's own divisions, moved into the season. */
+  const moveIn = async (group: PublicGroup): Promise<void> => {
+    if (working.current || choice.seasonId == null) return
+    working.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await client.updateGroup(
+        { kind: 'division', id: group.id },
+        { seasonId: choice.seasonId }
+      )
+      onSent(choice.subject.id, {
+        status: 'accepted',
+        message: `${group.name} added to the season`
+      })
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'The division could not be added. Retry.'
+      )
+    } finally {
+      working.current = false
+      setBusy(false)
+    }
+  }
   const lookupKind =
     batchStep === 'child'
       ? childKind
@@ -440,6 +530,25 @@ export function GroupLinkScreen({
               value={query}
               onChangeText={setQuery}
             />
+            {shownLeagueDivisions.length > 0 && (
+              <>
+                <Text style={styles.name}>
+                  {leagueName === '' ? 'In this league' : `In ${leagueName}`}
+                </Text>
+                {shownLeagueDivisions.map(group => (
+                  <GroupSearchCard
+                    key={group.id}
+                    group={group}
+                    accessibilityLabel={`Add ${group.name}${group.season == null ? '' : `, ${group.season.name}`}`}
+                    disabled={busy}
+                    onPress={() => {
+                      moveIn(group).catch(() => undefined)
+                    }}
+                  />
+                ))}
+                <Text style={styles.name}>Other divisions</Text>
+              </>
+            )}
             <Text style={styles.hint}>
               {query === ''
                 ? 'Your groups are shown first. Search to invite a group managed by someone else.'

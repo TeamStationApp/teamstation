@@ -35,8 +35,8 @@ export interface LevelPeopleTabProps {
 
 /**
  * A division's or league's People tab: its people in the roster's sections,
- * with no Players (the server lists nobody for playing). Admins, Staff and
- * Spectators show their header and count even when empty, and the level's
+ * with no Players (the server lists nobody for playing). A league shows only
+ * its Admins and Staff. A division's Admins, Staff and Spectators show their header and count even when empty, and the level's
  * administrators get Add Staff and Add Spectator beside them. Your own row
  * opens your profile here, including when you also play on a team the level
  * reaches, because that player page has no section for this level. Anyone
@@ -80,11 +80,16 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
     )
   return (
     <PeopleList
-      people={answer.people}
-      kept={KEPT}
+      // A league lists its admins and staff only: no family or spectators.
+      people={
+        kind === 'league'
+          ? answer.people.filter(person => LEAGUE_KEPT.includes(person.section))
+          : answer.people
+      }
+      kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
       adds={
         answer.admin && onAddPeople != null
-          ? peopleAdds(props.name ?? '', onAddPeople)
+          ? leagueAdds(kind, peopleAdds(props.name ?? '', onAddPeople))
           : undefined
       }
       onOpen={person => {
@@ -111,6 +116,16 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
 }
 
 const KEPT: readonly RosterSection[] = ['admin', 'staff', 'spectator']
+const LEAGUE_KEPT: readonly RosterSection[] = ['admin', 'staff']
+
+/** A league adds admins and staff; a division spectators too. */
+function leagueAdds(
+  kind: 'league' | 'division',
+  adds: ReturnType<typeof peopleAdds>
+): ReturnType<typeof peopleAdds> {
+  if (kind !== 'league') return adds
+  return { admin: adds.admin, staff: adds.staff }
+}
 
 const getStyles = cacheStyles((theme: Theme) => ({
   muted: {

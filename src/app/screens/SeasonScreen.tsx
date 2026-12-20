@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -23,18 +23,13 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { KindPill } from '../components/KindPill'
-import { SearchField } from '../components/SearchField'
+import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveDivision } from '../umpires/UmpireRequirementsScreen'
-import {
-  type ExistingDivision,
-  rankExistingDivisions,
-  searchExistingDivisions
-} from './existingDivisions'
 import type { GroupLinkChoice } from './GroupScreen'
 
 export interface SeasonScreenProps {
@@ -53,7 +48,7 @@ export interface SeasonScreenProps {
 }
 
 /** What the "+" menu has open: itself, or one of its sheets. */
-type Menu = 'add' | 'copy' | 'existing'
+type Menu = 'add' | 'copy'
 
 /**
  * A league's season: its name, dates and league, then its divisions in the
@@ -77,10 +72,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const [menu, setMenu] = useState<Menu | undefined>()
   /** The league's other seasons, newest-ending first, once read. */
   const [others, setOthers] = useState<SeasonSummary[] | undefined>()
-  /** The league's divisions not in this season, for Add existing division. */
-  const [existing, setExisting] = useState<ExistingDivision[]>([])
-  /** What Add existing division's search holds. */
-  const [existingQuery, setExistingQuery] = useState('')
   /**
    * A copy's retry key, by this season and the one it copies from, until the
    * copy answers: chosen again after a failure, a copy that was made but
@@ -110,6 +101,11 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     [begin, client, seasonId]
   )
   useNoticedRead(load)
+  // Back from the league's search screen, which may have moved a division in.
+  const reveals = useSceneReveals()
+  useEffect(() => {
+    if (reveals > 0) load(true).catch(() => undefined)
+  }, [reveals, load])
 
   /**
    * Runs one change at a time; its answer, when it is the season, is shown,
@@ -141,27 +137,8 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
 
   /** The league's seasons but this one, for the copy and add sheets. */
   const readOthers = (leagueId: string): void => {
-    Promise.all([
-      readEverySeason(client, leagueId),
-      client.group({ kind: 'league', id: leagueId })
-    ])
-      .then(([seasons, league]) => {
-        setExisting(
-          rankExistingDivisions(
-            league.children
-              .filter(
-                child =>
-                  child.kind === 'division' && child.season?.id !== seasonId
-              )
-              .map(child => ({
-                id: child.id,
-                name: child.name,
-                startsOn: child.startsOn ?? null,
-                endsOn: child.endsOn ?? null,
-                seasonName: child.season?.name ?? null
-              }))
-          )
-        )
+    readEverySeason(client, leagueId)
+      .then(seasons => {
         setOthers(seasons.filter(other => other.id !== seasonId))
       })
       .catch((caught: unknown) => {
@@ -435,8 +412,15 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
             {
               label: 'Add existing division',
               onPress: () => {
-                setExistingQuery('')
-                setMenu('existing')
+                // The league's search, its own divisions first: one already
+                // in the league moves in, any other is invited.
+                props.onLink({
+                  subject: league,
+                  targetKind: 'division',
+                  relationship: 'parent',
+                  direction: 'children',
+                  seasonId
+                })
               }
             }
           ]}
@@ -473,62 +457,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               )
             }
           }))}
-          onClose={() => {
-            setMenu(undefined)
-          }}
-        />
-      )}
-      {menu === 'existing' && (
-        <ChoiceSheet
-          title={others == null ? 'Loading seasons…' : 'Add existing division'}
-          scrollable
-          header={
-            <SearchField
-              testID="existing-division-search"
-              placeholder="Search divisions"
-              value={existingQuery}
-              onChangeText={setExistingQuery}
-              autoCapitalize="words"
-            />
-          }
-          choices={[
-            // Every division of the league not in this season: those with no
-            // date first, then newest to oldest; the search keeps every match.
-            ...(others == null
-              ? []
-              : searchExistingDivisions(existing, existingQuery)
-            ).map(division => ({
-              label: division.name,
-              id: division.id,
-              detail: `${seasonPeriodLabel(division.startsOn, division.endsOn)} · ${
-                division.seasonName == null
-                  ? 'No season · Adds it to this season'
-                  : `${division.seasonName} · Moves it into this season`
-              }`,
-              onPress: () => {
-                run(async () => {
-                  await client.updateGroup(
-                    { kind: 'division', id: division.id },
-                    { seasonId }
-                  )
-                  return await client.season(seasonId)
-                })
-              }
-            })),
-            {
-              label: 'A division with no league',
-              detail: `Links it into ${season.league.name}, in this season`,
-              onPress: () => {
-                props.onLink({
-                  subject: league,
-                  targetKind: 'division',
-                  relationship: 'parent',
-                  direction: 'children',
-                  seasonId
-                })
-              }
-            }
-          ]}
           onClose={() => {
             setMenu(undefined)
           }}
