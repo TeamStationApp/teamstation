@@ -915,7 +915,11 @@ export function PoolSearch({
           initialNumToRender={12}
           windowSize={5}
           ItemSeparatorComponent={ROW_GAP}
-          keyboardDismissMode="on-drag"
+          // React Native Web dismisses on every scroll, the list's own
+          // scroll to the arrow-key choice included, which blurred the field
+          // and left the arrow keys with nowhere to go. A drag still
+          // dismisses there through onScrollBeginDrag.
+          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
           onScrollToIndexFailed={({ index, averageItemLength }) => {
