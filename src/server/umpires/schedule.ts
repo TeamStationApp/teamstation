@@ -609,6 +609,7 @@ async function sortedSchedule(
       divisionId: division.id,
       divisionName: division.name,
       divisionPriority: division.priority,
+      divisionStartsOn: calendarDateText(division.starts_on),
       levelName: division.level_name
     })
   }

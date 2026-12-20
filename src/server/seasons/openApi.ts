@@ -44,7 +44,7 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
         type: 'array',
         items: division,
         description:
-          'Its divisions in the league division order: by position, those with none after, by name, then id'
+          'Its divisions in the league division order: those with a position first, by position, then by start date, newest first, then by name, then id'
       }
     }
   }
@@ -91,7 +91,104 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
   }
   const dates =
     'A season holds the dates its divisions take: changing them changes every division of the season that does not override its own, and supersedes the pending requests of those whose dates changed.'
+  const leagueDivision = {
+    type: 'object',
+    required: [
+      'id',
+      'kind',
+      'name',
+      'parentNames',
+      'imageUrl',
+      'locality',
+      'startsOn',
+      'endsOn',
+      'timezone',
+      'leagueId',
+      'leaguePictureUrl',
+      'season',
+      'datesOverridden'
+    ],
+    properties: {
+      id: { type: 'string' },
+      kind: { type: 'string', enum: ['division'] },
+      name: { type: 'string' },
+      parentNames: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'The league’s name'
+      },
+      imageUrl: { type: ['string', 'null'] },
+      locality: {
+        type: ['object', 'null'],
+        description: 'The league’s locality'
+      },
+      startsOn: date,
+      endsOn: date,
+      timezone: { type: 'string' },
+      external: { type: 'boolean' },
+      leagueId: { type: 'string' },
+      leaguePictureUrl: {
+        type: ['string', 'null'],
+        description:
+          'Its league’s signed picture, which a division with no `imageUrl` is drawn with'
+      },
+      season: {
+        type: ['object', 'null'],
+        required: ['id', 'name'],
+        properties: {
+          id: { type: 'string', pattern: '^szn_' },
+          name: { type: 'string' }
+        },
+        description: 'Its season; null for a division in no season'
+      },
+      datesOverridden: {
+        type: 'boolean',
+        description: 'True when its dates are its own rather than its season’s'
+      }
+    }
+  }
   return {
+    '/league-divisions': {
+      get: {
+        summary: 'Every division of a league, in a season or in none',
+        description:
+          'Anybody may read them, as anybody may read a league. Each division is the public group a league division is everywhere else, with its season; newest start date first, then name and id. Only the divisions and their seasons: no teams, games or people. 400 without a league, 404 for a league there is not.',
+        parameters: [
+          {
+            name: 'league',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' }
+          }
+        ],
+        responses: {
+          200: {
+            description: 'The league and its divisions',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['league', 'divisions'],
+                  properties: {
+                    league: {
+                      type: 'object',
+                      required: ['id', 'name'],
+                      properties: {
+                        id: { type: 'string' },
+                        name: { type: 'string' }
+                      }
+                    },
+                    divisions: { type: 'array', items: leagueDivision }
+                  }
+                }
+              }
+            }
+          },
+          400: errorResponse,
+          404: errorResponse
+        }
+      }
+    },
     '/seasons': {
       get: {
         summary: 'A league’s seasons, newest-ending first, a page at a time',

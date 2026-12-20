@@ -238,6 +238,7 @@ The following table groups the published API contract by path and method. A cell
 | `/join/{code}` | GET | — | — |
 | `/join/{code}/email-code` | POST | — | — |
 | `/join/{code}/redeem` | POST | — | — |
+| `/league-divisions` | — | GET | — |
 | `/leagues` | — | GET, POST | — |
 | `/leagues/{id}` | — | GET | — |
 | `/leagues/{id}/people` | — | GET | — |

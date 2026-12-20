@@ -2,19 +2,22 @@ import type { Migration } from '../runner'
 
 /**
  * A season (`szn_`) belongs to a league and groups some of the league's
- * divisions: a league division is in at most one, or reports straight to its
- * league; a league-less one is in none. The season holds the dates. A division's own `starts_on`, `ends_on`, `timezone` and
- * `year` stay the dates that apply to it: its season's, copied by the triggers
- * here, while `dates_overridden` is false; its own while true, which writing
- * other dates on it sets. So every reader of a division's dates reads the
- * right ones unchanged.
+ * divisions: a league division is in at most one, or in none and reports
+ * straight to its league; a league-less one is in none. The season holds the
+ * dates. A division's own `starts_on`, `ends_on`, `timezone` and `year` stay
+ * the dates that apply to it: its season's, copied by the triggers here,
+ * while `dates_overridden` is false; its own while true, which writing other
+ * dates on it sets, and always its own in no season. So every reader of a
+ * division's dates reads the right ones unchanged.
  *
- * `up` makes no seasons: every division keeps reporting to its league until a
- * league administrator makes a season and adds divisions to it. A team is active in at most one division per
- * season, which the constraint triggers check after every statement that could
- * break it: `TS001`, with the other division's name as its detail. A season
- * that is not its division's league's is `TS002`. Both are `not deferrable`,
- * so a route catches them inside its transaction.
+ * `up` makes no seasons: every division keeps reporting to its league until
+ * one of the league's administrators makes a season and adds divisions to it.
+ * A division that leaves its league leaves its season too. A team is active
+ * in at most one division per season, which the constraint triggers check
+ * after every statement that could break it: `TS001`, with the other
+ * division's name as its detail. A season that is not its division's
+ * league's is `TS002`. Both are `not deferrable`, so a route catches them
+ * inside its transaction.
  *
  * `down` takes the season ids out of stored parent requests before 143's
  * `down` can rename `divisionId` back over them, and keeps every division's
