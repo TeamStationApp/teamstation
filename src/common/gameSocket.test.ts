@@ -1374,6 +1374,24 @@ describe('GameSocket (U16)', function () {
       socket.close()
     })
 
+    it('passes on that a division notice is of its games alone', function () {
+      const { socket } = makeSocket()
+      const heard: ScreenScopeEvent[] = []
+      socket.subscribeScope(
+        { scope: 'group', kind: 'division', id: 'd1' },
+        event => heard.push(event)
+      )
+      last().open()
+      const frame = { type: 'changed', scope: 'group', groupId: 'd1' }
+      last().receive({ ...frame, ofGames: true })
+      last().receive(frame)
+      expect(heard).deep.equals([
+        { type: 'changed', ofGames: true },
+        { type: 'changed' }
+      ])
+      socket.close()
+    })
+
     it('keeps a socket with games open on a 401, and lets the scope go on close', function () {
       const { socket } = makeSocket()
       const heard: ScreenScopeEvent[] = []

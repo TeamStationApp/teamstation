@@ -3343,6 +3343,9 @@ function Shell(props: AppProps): React.ReactElement {
         onCreateSeason={league => {
           push({ name: 'createSeason', leagueId: league.id })
         }}
+        onAutoScheduler={league => {
+          push({ name: 'autoScheduler', leagueId: league.id })
+        }}
         onCreateGame={group => {
           if (group.kind !== 'league')
             push({ name: 'createGame', kind: group.kind, id: group.id })
@@ -3464,6 +3467,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={`${top.kind}:${top.id}:${sceneVisit}`}
         client={client}
         groupRef={{ kind: top.kind, id: top.id }}
+        onNotice={notify}
         onUmpires={name => {
           push(
             name === 'umpireSchedule'
@@ -4094,6 +4098,9 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onOpenSeason={seasonId => {
           push({ name: 'season', seasonId })
+        }}
+        onOpenLeague={leagueId => {
+          openGroup({ kind: 'league', id: leagueId })
         }}
         onAddPeople={role => {
           push({

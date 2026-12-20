@@ -354,8 +354,10 @@ export type ScreenScopeEvent =
    * alone (a play, its score): a list that shows no games can let it pass.
    * On an event it names the event's game. `byPost` says a post of plays
    * made the change, whose play frames already read the game's own screen.
+   * On a group, `ofGames` says only games of the division changed, not the
+   * division: its league, season and people are as they were.
    */
-  | { type: 'changed'; gameId?: string; byPost?: boolean }
+  | { type: 'changed'; gameId?: string; byPost?: boolean; ofGames?: boolean }
   /** The scope was refused (`notFound` for an event it cannot see). */
   | { type: 'error'; code: GameSocketErrorCode; message: string }
   /** The acknowledgement no longer holds. It is asked for again. */
@@ -468,6 +470,7 @@ export type ScreenScopeReply =
       /** A group scope's group. */
       groupId?: string
       byPost?: boolean
+      ofGames?: boolean
     }
   /** The worker lost its `LISTEN`: subscribe the scope again and read. */
   | { type: 'resync' }
@@ -696,7 +699,8 @@ const asScopeChanged = asObject({
   gameId: asOptional(asString),
   teamId: asOptional(asString),
   groupId: asOptional(asString),
-  byPost: asOptional(asBoolean)
+  byPost: asOptional(asBoolean),
+  ofGames: asOptional(asBoolean)
 })
 
 const asUserTopic = asLiteral(
@@ -1546,7 +1550,8 @@ export class GameSocket {
     this.screen?.listener({
       type: 'changed',
       ...(changed.gameId != null ? { gameId: changed.gameId } : {}),
-      ...(changed.byPost === true ? { byPost: true } : {})
+      ...(changed.byPost === true ? { byPost: true } : {}),
+      ...(changed.ofGames === true ? { ofGames: true } : {})
     })
   }
 

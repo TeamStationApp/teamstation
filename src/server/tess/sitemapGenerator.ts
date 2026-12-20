@@ -103,6 +103,13 @@ const SETTINGS_TABS: Record<string, string[]> = {
   player: ['PlayerSettingsTab', 'WalkUpTab']
 }
 
+/**
+ * A route whose screen draws another by kind, and the one drawn at the
+ * address the map gives: a group's is the league's, so its tabs are the
+ * League page's. The division and team pages have routes of their own.
+ */
+const TABS_SCREEN: Record<string, string> = { group: 'LeaguePage' }
+
 /** The directories a settings page's text is gathered from. */
 const SETTINGS_DIRECTORIES = [
   'src/app/screens/',
@@ -159,8 +166,13 @@ export function generateSitemap(options: SitemapOptions = {}): Sitemap {
 
       const screen = shell.screens.get(member.name)
       const tabs: SitemapTab[] = []
-      if (screen != null)
-        for (const list of candidateLists(sources, screen)) {
+      const drawn = TABS_SCREEN[member.name]
+      const tabScreen =
+        screen == null || drawn == null
+          ? screen
+          : importedFile(sources, screen, drawn)[0]
+      if (tabScreen != null)
+        for (const list of candidateLists(sources, tabScreen)) {
           const param = homeOf(list, member.properties)
           if (param == null) continue
           for (const { id, label } of list) {

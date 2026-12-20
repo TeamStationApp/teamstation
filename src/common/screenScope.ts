@@ -30,6 +30,7 @@ export const COALESCE_MS = 3000
 export interface ScreenScopeNotice {
   gameId?: string
   byPost?: boolean
+  ofGames?: boolean
 }
 
 /** The part of the client a screen's load reads through. */
@@ -62,6 +63,13 @@ export interface ScreenScopeGateOptions extends ScreenScopeTimers {
    * read it already.
    */
   passes?: (notice: ScreenScopeNotice) => boolean
+  /**
+   * The first read goes as the screen enters, without waiting for the
+   * acknowledgement. That one reads again only when it comes `giveUpMs` or
+   * more after the read began, or after an outage: a write between a read and
+   * an acknowledgement close behind it is seen at the next read.
+   */
+  readAtOnce?: boolean
   /** A load that threw. The gate goes on; the screen shows its own error. */
   onError?: (error: unknown) => void
 }
@@ -100,6 +108,7 @@ export class ScreenScopeGate {
   private readonly coalesceMs: number
   private readonly onError: (error: unknown) => void
   private readonly passes: (notice: ScreenScopeNotice) => boolean
+  private readonly readAtOnce: boolean
   private readonly setTimer: (run: () => void, ms: number) => unknown
   private readonly clearTimer: (timer: unknown) => void
   private readonly now: () => number
@@ -107,6 +116,8 @@ export class ScreenScopeGate {
   private generation = 0
   private release: (() => void) | undefined
   private acked = false
+  /** Entered with `readAtOnce`, and nothing heard from the socket yet. */
+  private opening = false
   /** Nothing will be acknowledged: a read runs at once. */
   private direct = true
   /** The socket is down and retrying: reads run at once until it is back. */
@@ -136,6 +147,7 @@ export class ScreenScopeGate {
     this.coalesceMs = options.coalesceMs ?? COALESCE_MS
     this.onError = options.onError ?? (() => undefined)
     this.passes = options.passes ?? (() => false)
+    this.readAtOnce = options.readAtOnce === true
     this.setTimer =
       options.setTimer ?? ((run, ms) => globalThis.setTimeout(run, ms))
     this.clearTimer =
@@ -159,6 +171,7 @@ export class ScreenScopeGate {
     this.leave()
     const generation = this.generation
     this.direct = scope == null || this.socket == null
+    this.opening = this.readAtOnce && !this.direct
     if (scope != null && this.socket != null) {
       this.release = this.socket.subscribeScope(scope, event => {
         if (generation === this.generation) this.heard(event)
@@ -175,6 +188,7 @@ export class ScreenScopeGate {
     if (
       this.direct ||
       this.acked ||
+      this.opening ||
       this.unreachable ||
       this.client?.offline === true
     ) {
@@ -221,6 +235,7 @@ export class ScreenScopeGate {
     this.stopWaiting()
     this.stopOwing()
     this.acked = false
+    this.opening = false
     this.direct = true
     this.unreachable = false
     this.readOutage = undefined
@@ -232,11 +247,20 @@ export class ScreenScopeGate {
   }
 
   private heard(event: ScreenScopeEvent): void {
+    const opening = this.opening
+    this.opening = false
     switch (event.type) {
       case 'subscribed':
         this.acked = true
         this.unreachable = false
         this.stopWaiting()
+        // The first acknowledgement, close behind the read made on entering.
+        if (
+          opening &&
+          this.startedAt != null &&
+          this.now() - this.startedAt < this.giveUpMs
+        )
+          return
         this.requestLoad()
         return
       case 'unreachable':

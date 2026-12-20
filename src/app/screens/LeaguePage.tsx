@@ -30,8 +30,11 @@ import {
 import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
-import { KindPill } from '../components/KindPill'
+import { KindOverFollow, KindPill } from '../components/KindPill'
 import { PillButton } from '../components/PillTabs'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
+import { columnSpace } from '../components/Screen'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -39,14 +42,17 @@ import { plural } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
 import type { GroupLinkChoice } from './GroupScreen'
-import { divisionTabEntries } from './leagueDivisionRows'
+import { divisionTabEntries, type DivisionTabEntry } from './leagueDivisionRows'
 import { LevelPeopleTab } from './LevelPeopleTab'
 import { useBreakParent } from './useBreakParent'
 
 /** The seasons first read, and the seasons each See more adds. */
 const SEASON_PAGE = 20
-/** The seasons the Divisions tab shows at first. */
-const DIVISION_SEASONS = 2
+/**
+ * The entries the Divisions tab shows at first, and each See more adds: a
+ * season with its divisions is one, and so is each division with no season.
+ */
+const DIVISION_PAGE = 20
 
 export interface LeaguePageProps {
   client: TeamStationClient
@@ -65,6 +71,8 @@ export interface LeaguePageProps {
   onOpenSeason?: (seasonId: string) => void
   /** Create Season, for the league's admins. */
   onCreateSeason?: (league: GroupRef) => void
+  /** The league's Auto-Scheduler, for its admins, below its divisions. */
+  onAutoScheduler?: (league: GroupRef) => void
   /** A player on the People tab, opened on their page. */
   onOpenPlayer?: (userId: string, name: string) => void
   /** Anybody else on the People tab, as their profile. */
@@ -82,13 +90,19 @@ export interface LeaguePageProps {
 
 type TabId = 'seasons' | 'divisions' | 'chats' | 'people'
 
+const entryKey = (entry: DivisionTabEntry): string =>
+  entry.kind === 'season' ? `season:${entry.season.id}` : entry.division.id
+
 /**
- * A league: its seasons, its divisions by season, its teams and its people,
- * one tab each; the people for its members and role holders.
+ * A league: its seasons, its divisions (in their seasons, and those reporting
+ * to it with none), its chats and its people, one tab each; the people for its
+ * members and role holders. It lists no teams: a team is reached through its
+ * divisions or Search. A placeholder the league keeps in no division is in
+ * neither, so nothing here opens it.
  *
  * No schedule: a league outlives many divisions, and their games belong on the
- * division pages. Every division and team here is a child of the league, shown as
- * a card that opens it, with a ⋮ that breaks the link.
+ * division pages. Every division here is a child of the league, shown as a
+ * card that opens it, with a ⋮ that breaks the link.
  */
 export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   const { client, detail, onOpen, onCreate, onLink, initialTab, onTab } = props
@@ -121,13 +135,16 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
   useChatsTabGate(tab, 'seasons', chooseTab)
-  const seasons = useLeagueSeasons(client, detail)
-  /** The seasons the Divisions tab shows: two, then five more, then ten. */
-  const [shownSeasons, setShownSeasons] = useState(DIVISION_SEASONS)
-  /** Create or Add Division, asking for its season first. */
-  const [choosingSeason, setChoosingSeason] = useState<
-    'create' | 'add' | undefined
-  >()
+  const seasons = useLeagueSeasons(client, detail, tab === 'divisions')
+  /** How many entries the Divisions tab shows: a page, one more per See more. */
+  const [shownEntries, setShownEntries] = useState(DIVISION_PAGE)
+  /**
+   * Create or Add Division, asking for its season first: whether that sheet
+   * is up, and what it goes on to. The sheet stays drawn while down, so it
+   * leaves the way it came.
+   */
+  const [choosingSeason, setChoosingSeason] = useState(false)
+  const [sheetAction, setSheetAction] = useState<'create' | 'add'>('add')
   /** Every season of the league, for that sheet; undefined while read. */
   const [sheetSeasons, setSheetSeasons] = useState<SeasonSummary[]>()
   /** Why the sheet did not open, until the seasons are known again. */
@@ -173,7 +190,10 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
     )
   )
 
-  const divisions = detail.children.filter(child => child.kind === 'division')
+  const divisions = useMemo(
+    () => detail.children.filter(child => child.kind === 'division'),
+    [detail.children]
+  )
   // A division row of the Divisions tab, in a season or reporting straight
   // to the league.
   const divisionRow = (division: {
@@ -208,12 +228,46 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       }
     />
   )
-  // Seasons and the divisions with none, most recent first.
-  const divisionTabRows = divisionTabEntries(
-    seasons.list,
-    divisions,
-    detail.teamDivisions
+  // Seasons and the divisions with none, most recent first, once every season
+  // is read: the server pages them by their end, so a page not yet read could
+  // hold one that starts later than those on show. Where they could not be
+  // read, the divisions with none, which the page holds already, show alone,
+  // or with the seasons read before, each division where the page says it is.
+  const everySeason = seasons.more ? undefined : seasons.list
+  const unread = seasons.error !== ''
+  const divisionTabRows = useMemo(
+    () =>
+      divisionTabEntries(
+        everySeason ?? (unread ? [] : undefined),
+        divisions,
+        detail.divisionTeams,
+        unread && everySeason != null
+      ),
+    [everySeason, unread, divisions, detail.divisionTeams]
   )
+  // The entries on show; See more grows the next ones in, and one that leaves
+  // (Leave, then the page read again) collapses out.
+  const entries = useLeaving(
+    useMemo(
+      () => divisionTabRows.slice(0, shownEntries),
+      [divisionTabRows, shownEntries]
+    ),
+    entryKey
+  )
+  const moved = useMovedTransition(
+    entries.entries
+      .filter(entry => entry.shown)
+      .map(entry => entry.key)
+      .join(' ')
+  )
+  // Entries that come with the tab, or with its first answer, stand there;
+  // only those joining a list already drawn grow in.
+  const listed = tab === 'divisions' && entries.entries.length > 0
+  const listedBefore = useRef(listed)
+  useEffect(() => {
+    listedBefore.current = listed
+  })
+  const sectionGap = theme.rem(theme.spaceMdRem)
   const createDivision = (seasonId?: string): void => {
     onCreate('division', league, group.locality, seasonId)
   }
@@ -229,9 +283,10 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   const proceed = (action: 'create' | 'add', seasonId?: string): void => {
     action === 'create' ? createDivision(seasonId) : addDivision(seasonId)
   }
-  // The sheet offers every season of the league. In a league the server says
-  // has none, as every new league starts, the division makes its own: no
-  // season to ask for. Until that is known, nothing is made.
+  // The sheet offers every season of the league, and No season. A league the
+  // server says has no seasons, as every league starts, has none to ask for:
+  // the division reports to the league directly. Until that is known, nothing
+  // is made.
   const seasonFirst = (action: 'create' | 'add'): void => {
     const current = beginSheet()
     setSheetError('')
@@ -242,7 +297,8 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       return
     }
     setSheetSeasons(known)
-    setChoosingSeason(action)
+    setSheetAction(action)
+    setChoosingSeason(true)
     if (known != null) return
     readEverySeason(client, group.id).then(
       every => {
@@ -251,32 +307,31 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
           setSheetSeasons(every)
           return
         }
-        setChoosingSeason(undefined)
+        setChoosingSeason(false)
         proceed(action)
       },
       () => {
         if (!current()) return
-        setChoosingSeason(undefined)
+        setChoosingSeason(false)
         setSheetError('The seasons could not load. Retry.')
       }
     )
   }
-  const seasonsTrouble =
-    seasons.error === '' ? null : (
-      <View style={styles.trouble}>
-        <Text accessibilityRole="alert" style={styles.error}>
-          {seasons.error}
-        </Text>
-        <Button
-          label="Retry"
-          accessibilityLabel="Retry seasons"
-          kind="secondary"
-          onPress={() => {
-            seasons.retry()
-          }}
-        />
-      </View>
-    )
+  const seasonsTrouble = (
+    <View style={styles.trouble}>
+      <Text accessibilityRole="alert" style={styles.error}>
+        {seasons.error}
+      </Text>
+      <Button
+        label="Retry"
+        accessibilityLabel="Retry seasons"
+        kind="secondary"
+        onPress={() => {
+          seasons.retry()
+        }}
+      />
+    </View>
+  )
   const leagueEmblem = {
     kind: 'league' as const,
     id: group.id,
@@ -284,6 +339,14 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
     uri: group.imageUrl
   }
 
+  const noSeason = {
+    label: 'No season',
+    id: 'no-season',
+    detail: `Reports to ${group.name} directly.`,
+    onPress: () => {
+      proceed(sheetAction)
+    }
+  }
   return (
     <StickySectionLayout
       onScroll={handoff.handleScroll}
@@ -309,11 +372,11 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
         />
       }
     >
-      {breaker.error !== '' && (
+      <Reveal shown={breaker.error !== ''} gapBefore={columnSpace(theme)}>
         <Text accessibilityRole="alert" style={styles.error}>
           {breaker.error}
         </Text>
-      )}
+      </Reveal>
       <TabPages page={tab} index={tabs.findIndex(item => item.id === tab)}>
         <View key={tab} style={styles.page}>
           {tab === 'seasons' && (
@@ -334,41 +397,42 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     : undefined
                 }
               />
-              {seasonsTrouble ??
-                (seasons.list?.length === 0 ? (
-                  <Card>
-                    <Text style={styles.muted}>
-                      No seasons in this league yet.
-                    </Text>
-                  </Card>
-                ) : (
-                  seasons.list != null && (
-                    <ListCard>
-                      {seasons.list.map(season => (
-                        <ListRow
-                          key={season.id}
-                          title={season.name}
-                          subtitle={seasonPeriodLabel(
-                            season.startsOn,
-                            season.endsOn
-                          )}
-                          group={leagueEmblem}
-                          onPress={() => {
-                            props.onOpenSeason?.(season.id)
-                          }}
-                        />
-                      ))}
-                    </ListCard>
-                  )
-                ))}
-              {seasons.error === '' && seasons.more && (
+              {unread ? (
+                seasonsTrouble
+              ) : seasons.page?.length === 0 ? (
+                <Card>
+                  <Text style={styles.muted}>
+                    No seasons in this league yet.
+                  </Text>
+                </Card>
+              ) : (
+                seasons.page != null && (
+                  <ListCard>
+                    {seasons.page.map(season => (
+                      <ListRow
+                        key={season.id}
+                        title={season.name}
+                        subtitle={seasonPeriodLabel(
+                          season.startsOn,
+                          season.endsOn
+                        )}
+                        group={leagueEmblem}
+                        onPress={() => {
+                          props.onOpenSeason?.(season.id)
+                        }}
+                      />
+                    ))}
+                  </ListCard>
+                )
+              )}
+              {seasons.error === '' && seasons.pageMore && (
                 <Button
                   label="See more"
                   accessibilityLabel="See more seasons"
                   kind="text"
                   busy={seasons.busy}
                   onPress={() => {
-                    seasons.more && seasons.loadMore().catch(() => undefined)
+                    seasons.loadMore().catch(() => undefined)
                   }}
                 />
               )}
@@ -401,26 +465,50 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                 }
               />
               {/* The tab's own alert, when it shows, already says so. */}
-              {sheetError !== '' && seasons.error === '' && (
+              <Reveal
+                shown={sheetError !== '' && seasons.error === ''}
+                gapBefore={sectionGap}
+              >
                 <Text accessibilityRole="alert" style={styles.error}>
                   {sheetError}
                 </Text>
-              )}
-              {seasonsTrouble ??
-                (divisionTabRows.length === 0 ? (
-                  <Card>
-                    <Text style={styles.muted}>
-                      No divisions in this league yet.
-                    </Text>
-                  </Card>
-                ) : (
-                  divisionTabRows.slice(0, shownSeasons).map(entry =>
-                    entry.kind === 'division' ? (
-                      <ActionList key={entry.division.id} bounded>
+              </Reveal>
+              <Reveal shown={unread} gapBefore={sectionGap}>
+                {seasonsTrouble}
+              </Reveal>
+              <Reveal
+                shown={everySeason == null && !unread}
+                gapBefore={sectionGap}
+              >
+                <Text style={styles.muted}>Loading…</Text>
+              </Reveal>
+              {everySeason != null &&
+              !unread &&
+              divisionTabRows.length === 0 &&
+              entries.entries.length === 0 ? (
+                <Card>
+                  <Text style={styles.muted}>
+                    No divisions in this league yet.
+                  </Text>
+                </Card>
+              ) : (
+                entries.entries.map(({ key, item: entry, shown, fresh }) => (
+                  <Reveal
+                    key={key}
+                    shown={shown}
+                    appear={fresh && listedBefore.current}
+                    gapBefore={sectionGap}
+                    layout={moved}
+                    onGone={() => {
+                      entries.gone(key)
+                    }}
+                  >
+                    {entry.kind === 'division' ? (
+                      <ActionList bounded>
                         {divisionRow(entry.division)}
                       </ActionList>
                     ) : (
-                      <View key={entry.season.id} style={styles.season}>
+                      <View style={styles.season}>
                         <View style={styles.seasonPill}>
                           <PillButton
                             label={entry.season.name}
@@ -446,34 +534,40 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                           </ActionList>
                         )}
                       </View>
-                    )
-                  )
-                ))}
-              {seasons.error === '' &&
-                seasons.list != null &&
-                (shownSeasons < divisionTabRows.length || seasons.more) && (
-                  <Button
-                    label="See more"
-                    kind="text"
-                    busy={seasons.busy}
-                    onPress={() => {
-                      const next =
-                        shownSeasons +
-                        (shownSeasons <= DIVISION_SEASONS ? 5 : 10)
-                      // Past the loaded seasons, the next page first, and
-                      // only once it is read.
-                      const loading =
-                        next > divisionTabRows.length && seasons.more
-                          ? seasons.loadMore()
-                          : Promise.resolve(true)
-                      loading
-                        .then(read => {
-                          if (read) setShownSeasons(next)
-                        })
-                        .catch(() => undefined)
-                    }}
-                  />
-                )}
+                    )}
+                  </Reveal>
+                ))
+              )}
+              {/* See more collapses out once the last entries are on show,
+                  rather than leaving the Auto-Scheduler to jump up. */}
+              <Reveal
+                shown={shownEntries < divisionTabRows.length}
+                gapBefore={sectionGap}
+              >
+                <Button
+                  label="See more"
+                  kind="text"
+                  onPress={() => {
+                    setShownEntries(shownEntries + DIVISION_PAGE)
+                  }}
+                />
+              </Reveal>
+              {detail.canManage && props.onAutoScheduler != null && (
+                <View style={styles.autoScheduler}>
+                  <CardThemeScope>
+                    <ListCard>
+                      <ListRow
+                        title="Auto-Scheduler"
+                        subtitle="Fields, division settings and schedules"
+                        emblemIcon="event"
+                        onPress={() => {
+                          props.onAutoScheduler?.(league)
+                        }}
+                      />
+                    </ListCard>
+                  </CardThemeScope>
+                </View>
+              )}
             </View>
           )}
           {tab === 'chats' && (
@@ -497,8 +591,10 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
         </View>
       </TabPages>
       {breaker.sheet}
-      {choosingSeason != null && (
+      {detail.canManage && (
         <ChoiceSheet
+          visible={choosingSeason}
+          scrollable
           title={sheetSeasons == null ? 'Loading seasons…' : 'Choose a season'}
           choices={[
             ...(sheetSeasons ?? []).map(season => ({
@@ -506,29 +602,14 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
               id: season.id,
               detail: seasonPeriodLabel(season.startsOn, season.endsOn),
               onPress: () => {
-                choosingSeason === 'create'
-                  ? createDivision(season.id)
-                  : addDivision(season.id)
+                proceed(sheetAction, season.id)
               }
             })),
-            ...(sheetSeasons == null
-              ? []
-              : [
-                  {
-                    label: 'No season',
-                    id: 'no-season',
-                    detail: `Reports to ${group.name} directly.`,
-                    onPress: () => {
-                      choosingSeason === 'create'
-                        ? createDivision()
-                        : addDivision()
-                    }
-                  }
-                ])
+            ...(sheetSeasons == null ? [] : [noSeason])
           ]}
           onClose={() => {
             beginSheet()
-            setChoosingSeason(undefined)
+            setChoosingSeason(false)
           }}
         />
       )}
@@ -541,9 +622,15 @@ interface LeagueSeasons {
   /** Undefined until the first read answers. */
   list: SeasonSummary[] | undefined
   more: boolean
+  /** Those the Seasons tab shows: `list`, as far as See more has gone. */
+  page: SeasonSummary[] | undefined
+  pageMore: boolean
   busy: boolean
   error: string
-  /** True once a page more is shown; false when it failed or was overtaken. */
+  /**
+   * Shows a page more, reading it unless it is loaded. False when the read
+   * failed or was overtaken.
+   */
   loadMore: () => Promise<boolean>
   retry: () => void
 }
@@ -555,17 +642,24 @@ interface LeagueSeasons {
  * See more is one more such read, a page longer, from the first: the latest
  * read always answers with the league as it is, so a refresh and See more
  * never drop each other, and no page lands on a list that has since changed.
+ * With `every`, all of them are read, and stay wanted; the Seasons tab still
+ * shows its own pages of them.
  */
 function useLeagueSeasons(
   client: TeamStationClient,
-  detail: GroupDetail
+  detail: GroupDetail,
+  every: boolean
 ): LeagueSeasons {
   const leagueId = detail.group.id
   const [list, setList] = useState<SeasonSummary[] | undefined>()
   const [more, setMore] = useState(false)
+  /** How many the Seasons tab shows: a page, and one more per See more. */
+  const [paged, setPaged] = useState(SEASON_PAGE)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const loaded = useRef(0)
+  /** The last read answered with every season there is. */
+  const allRead = useRef(false)
   /** The seasons each read asks for: a page, and one more per See more. */
   const wanted = useRef(SEASON_PAGE)
   const begin = useLatestRequest()
@@ -585,6 +679,7 @@ function useLeagueSeasons(
         }
         if (!current()) return false
         loaded.current = seasons.length
+        allRead.current = !remaining
         setList(seasons)
         setMore(remaining)
         setError('')
@@ -600,16 +695,30 @@ function useLeagueSeasons(
     },
     [begin, client, leagueId]
   )
+  /** The page read last, so the Divisions tab adds only what is missing. */
+  const readFor = useRef<GroupDetail | undefined>(undefined)
   useEffect(() => {
+    const whole = wanted.current === Infinity
+    if (every) wanted.current = Infinity
+    // Asked for them all with none left to read, there is nothing to do.
+    if (readFor.current === detail && (!every || whole || allRead.current))
+      return
+    readFor.current = detail
     read(wanted.current).catch(() => undefined)
-  }, [detail, read])
+  }, [detail, read, every])
+  const page = useMemo(() => list?.slice(0, paged), [list, paged])
   return {
     list,
     more,
+    page,
+    pageMore: more || (list != null && paged < list.length),
     busy,
     error,
     loadMore: async () => {
-      wanted.current = loaded.current + SEASON_PAGE
+      const next = Math.min(paged, loaded.current) + SEASON_PAGE
+      setPaged(next)
+      if (allRead.current || next <= loaded.current) return true
+      wanted.current = next
       setBusy(true)
       return await read(wanted.current)
     },
@@ -643,20 +752,22 @@ function LeagueHeroContent({
           size={2.25}
         />
         <Text style={styles.name}>{group.name}</Text>
-        <KindPill label="League" />
-        {detail.canManage ? (
+        {!detail.canManage && detail.canSeePeople !== true ? (
+          // A visitor who neither runs this league nor belongs to it
+          // follows it where an administrator has the gear.
+          <KindOverFollow label="League">
+            <FollowButton client={client} group={league} name={group.name} />
+          </KindOverFollow>
+        ) : (
+          <KindPill label="League" />
+        )}
+        {detail.canManage && (
           <SettingsGear
             label="League settings"
             onPress={() => {
               onSettings()
             }}
           />
-        ) : (
-          detail.canSeePeople !== true && (
-            // A visitor who neither runs this league nor belongs to it
-            // follows it where an administrator has the gear.
-            <FollowButton client={client} group={league} name={group.name} />
-          )
         )}
       </View>
       <Text style={styles.meta}>
@@ -712,6 +823,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   pressed: { opacity: 0.6 },
   section: { gap: theme.rem(theme.spaceMdRem) },
+  // Below the divisions, apart from them: the league's own tool.
+  autoScheduler: { marginTop: theme.rem(theme.spaceLgRem) },
   // One season on the Divisions tab: its pill, then its divisions.
   season: { gap: theme.rem(theme.spaceSmRem) },
   seasonPill: { alignItems: 'flex-start' },

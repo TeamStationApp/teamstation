@@ -1,4 +1,4 @@
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { isDivisionRow, ROSTER_CARD_GAP } from './rosterLayout'
 
 export interface RosterPoint {
   x: number
@@ -152,9 +152,23 @@ export class RosterGesture {
     }
   }
 
+  /** The lowest division row but the one lifted, from where they all stood. */
+  private lastDivisionRow(): string | undefined {
+    const lifted = this.active?.rect
+    if (lifted == null || this.geometry == null) return undefined
+    let last: { key: string; y: number } | undefined
+    for (const [key, { rect }] of this.geometry) {
+      if (!isDivisionRow(key)) continue
+      if (rect.x === lifted.x && rect.y === lifted.y) continue
+      if (last == null || rect.y > last.y) last = { key, y: rect.y }
+    }
+    return last?.key
+  }
+
   private async targetAt(
     point: RosterPoint
   ): Promise<{ key: string; edge?: 'before' | 'after' } | undefined> {
+    const last = this.lastDivisionRow()
     const candidates = await Promise.all(
       [...this.targets].map(async ([key, target]) => {
         const frozen = this.geometry?.get(key)
@@ -177,7 +191,8 @@ export class RosterGesture {
           source?.clip === target.clip &&
           frozen.rect.y > drag.rect.y
         )
-          rect.y -= drag.rect.height + ROSTER_CARD_GAP
+          rect.y -=
+            drag.rect.height + (isDivisionRow(key) ? 0 : ROSTER_CARD_GAP)
         if (
           frozen != null &&
           drag?.rect != null &&
@@ -193,14 +208,17 @@ export class RosterGesture {
         // its list, is the end of the list: hovering it opens a gap above it,
         // so an auto-scroll at the bottom edge can carry it up past a finger
         // resting below its label. Without a list to bound it, the end target
-        // is just itself.
+        // is just itself. A division list has no end target: the row lifted
+        // leaves its own height open below the last of the others, and that
+        // room is the end of the list too.
+        const below = key === last ? (drag?.rect?.height ?? 0) : 0
         const zone = {
           ...rect,
           y: rect.y - ROSTER_CARD_GAP / 2,
           height:
             target.insertion === 'end' && target.clip != null
               ? Number.POSITIVE_INFINITY
-              : rect.height + ROSTER_CARD_GAP
+              : rect.height + ROSTER_CARD_GAP + below
         }
         const clip = target.clip == null ? zone : await target.clip()
         return containsRosterPoint(zone, point) &&
