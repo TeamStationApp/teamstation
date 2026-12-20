@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AppState, ScrollView, Text, View } from 'react-native'
+import {
+  Animated,
+  AppState,
+  Platform,
+  ScrollView,
+  Text,
+  View
+} from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
@@ -760,17 +767,19 @@ export function LeagueDraftScreen({
                 </Text>
               )}
               {board.canAdmin ? (
-                <PickOrderChoice
-                  fit="content"
-                  selected={board.pickOrder}
-                  disabled={busy}
-                  onSelect={pickOrder => {
-                    if (pickOrder === board.pickOrder) return
-                    run(async () => {
-                      await setup('pickOrder', { pickOrder })
-                    })
-                  }}
-                />
+                <View style={{ alignSelf: 'flex-start' }}>
+                  <PickOrderChoice
+                    fit="content"
+                    selected={board.pickOrder}
+                    disabled={busy}
+                    onSelect={pickOrder => {
+                      if (pickOrder === board.pickOrder) return
+                      run(async () => {
+                        await setup('pickOrder', { pickOrder })
+                      })
+                    }}
+                  />
+                </View>
               ) : (
                 <Text style={s.hint}>{pickOrderLabels[board.pickOrder]}</Text>
               )}
@@ -877,6 +886,13 @@ export function LeagueDraftScreen({
               )}
             </>
           )}
+          {board.state === 'live' &&
+            currentTeam != null &&
+            (currentTeam.managerId === userId ||
+              (board.canAdmin &&
+                (currentTeam.allowProxy || currentTeam.managerId == null))) && (
+              <YourTurnCard />
+            )}
           <Text style={[s.text, s.tableHeading]}>
             Draft pool · {board.players.length}
           </Text>
@@ -1031,13 +1047,6 @@ export function LeagueDraftScreen({
                 value={shownCreate.name}
                 onChangeText={name => {
                   if (create != null) setCreate({ ...create, name })
-                }}
-              />
-              <PickOrderChoice
-                selected={shownCreate.pickOrder}
-                disabled={busy}
-                onSelect={pickOrder => {
-                  if (create != null) setCreate({ ...create, pickOrder })
                 }}
               />
               <Button
@@ -1256,6 +1265,100 @@ export function LeagueDraftScreen({
   )
 }
 
+/**
+ * The call to pick, for whoever may pick on this turn: an orange card whose
+ * light sweeps left to right, over and over, until the turn moves on.
+ */
+function YourTurnCard(): React.ReactElement {
+  const theme = useTheme()
+  const [width, setWidth] = useState(0)
+  const sweep = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sweep, {
+          toValue: 1,
+          duration: 1600,
+          // Eased in and out, quadratic.
+          easing: t => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2),
+          useNativeDriver: Platform.OS !== 'web'
+        }),
+        Animated.delay(500)
+      ]),
+      { resetBeforeIteration: true }
+    )
+    loop.start()
+    return () => {
+      loop.stop()
+    }
+  }, [sweep])
+  const band = Math.max(80, width * 0.35)
+  return (
+    <View
+      testID="draft-your-turn"
+      accessibilityRole="alert"
+      onLayout={event => {
+        setWidth(event.nativeEvent.layout.width)
+      }}
+      style={{
+        backgroundColor: '#E8701A',
+        borderRadius: theme.rem(0.75),
+        paddingVertical: theme.rem(0.9),
+        paddingHorizontal: theme.rem(1),
+        overflow: 'hidden'
+      }}
+    >
+      {width > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: 0,
+            width: band,
+            flexDirection: 'row',
+            transform: [
+              {
+                translateX: sweep.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [-band, width]
+                })
+              }
+            ]
+          }}
+        >
+          {[0.06, 0.14, 0.24, 0.14, 0.06].map((alpha, at) => (
+            <View
+              key={at}
+              style={{ flex: 1, backgroundColor: `rgba(255,255,255,${alpha})` }}
+            />
+          ))}
+        </Animated.View>
+      )}
+      <Text
+        style={{
+          color: '#ffffff',
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: theme.rem(1.125),
+          fontWeight: '600'
+        }}
+      >
+        Your turn to pick.
+      </Text>
+      <Text
+        style={{
+          color: '#ffffff',
+          fontFamily: theme.regularTextFont,
+          fontSize: theme.rem(1)
+        }}
+      >
+        Pick player below.
+      </Text>
+    </View>
+  )
+}
+
 const pickOrderLabels: Record<DraftPickOrder, string> = {
   snake: 'Snake order',
   round_robin: 'Round robin'
@@ -1285,6 +1388,7 @@ function PickOrderChoice({
       disabled={disabled}
       onSelect={onSelect}
       fit={fit}
+      size={fit === 'content' ? 'button' : 'small'}
     />
   )
 }
