@@ -3,6 +3,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   useWindowDimensions,
   View
@@ -19,6 +20,7 @@ import {
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { SearchField } from '../components/SearchField'
+import { SegmentedPill } from '../components/SegmentedPill'
 import { Sheet } from '../components/Sheet'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -205,20 +207,20 @@ export function AssessmentResultsView({
       <View style={s.row}>
         {assessment.assigned ? (
           <>
-            <Button
-              kind={query.mine == null ? 'primary' : 'secondary'}
-              compact
-              label="Combined ratings"
-              onPress={() => {
-                setQuery(q => ({ ...q, mine: undefined }))
-              }}
-            />
-            <Button
-              kind={query.mine === userId ? 'primary' : 'secondary'}
-              compact
-              label="My ratings"
-              onPress={() => {
-                setQuery(q => ({ ...q, mine: userId }))
+            {/* One or the other: a slide between the two views. */}
+            <SegmentedPill
+              accessibilityLabel="Ratings shown"
+              fit="content"
+              options={[
+                { id: 'combined', label: 'Combined ratings' },
+                { id: 'mine', label: 'My ratings' }
+              ]}
+              selected={query.mine == null ? 'combined' : 'mine'}
+              onSelect={id => {
+                setQuery(q => ({
+                  ...q,
+                  mine: id === 'mine' ? userId : undefined
+                }))
               }}
             />
           </>
@@ -360,23 +362,28 @@ export function AssessmentResultsView({
         <UmpireHeading>Visible columns</UmpireHeading>
         <ScrollView style={{ flexShrink: 1 }}>
           {columns.map(c => (
-            <Pressable
+            <View
               key={c.id}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: !hidden.includes(c.id) }}
-              style={s.check}
-              onPress={() => {
-                setHidden(old =>
-                  old.includes(c.id)
-                    ? old.filter(v => v !== c.id)
-                    : [...old, c.id]
-                )
-              }}
+              style={[
+                s.check,
+                {
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: theme.rem(0.5)
+                }
+              ]}
             >
-              <Text style={s.text}>
-                {hidden.includes(c.id) ? '□' : '☑'} {c.label}
-              </Text>
-            </Pressable>
+              <Text style={[s.text, { flex: 1 }]}>{c.label}</Text>
+              <Switch
+                accessibilityLabel={'Show ' + c.label}
+                value={!hidden.includes(c.id)}
+                onValueChange={on => {
+                  setHidden(old =>
+                    on ? old.filter(v => v !== c.id) : [...old, c.id]
+                  )
+                }}
+              />
+            </View>
           ))}
         </ScrollView>
         <Button
