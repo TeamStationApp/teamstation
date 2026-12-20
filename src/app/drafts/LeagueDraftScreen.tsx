@@ -17,6 +17,7 @@ import {
   type DraftPickOrder,
   type DraftSummary,
   type DraftTeam,
+  mayPickOnTurn,
   teamOnTurn
 } from '../../common/leagueDrafts'
 import type { PublicGroup } from '../../common/publicGroups'
@@ -348,10 +349,8 @@ export function LeagueDraftScreen({
     })
   }
   const currentTeam = board?.teams.find(t => t.teamId === board.nextTeamId)
-  const canPick =
-    board?.state === 'live' &&
-    currentTeam != null &&
-    (currentTeam.managerId === userId || board.canAdmin)
+  // One answer for the your-turn card and Select player, so they agree.
+  const turn = board == null ? null : mayPickOnTurn(board, userId)
   const accepted = board?.picks.filter(p => p.undoneAt == null) ?? []
   const remaining =
     (board?.players.length ?? 0) -
@@ -944,13 +943,7 @@ export function LeagueDraftScreen({
               )}
             </>
           )}
-          {board.state === 'live' &&
-            currentTeam != null &&
-            (currentTeam.managerId === userId ||
-              (board.canAdmin &&
-                (currentTeam.allowProxy || currentTeam.managerId == null))) && (
-              <YourTurnCard />
-            )}
+          {turn?.mayPick === true && <YourTurnCard />}
           <Text style={[s.text, s.tableHeading]}>
             Draft pool · {board.players.length}
           </Text>
@@ -987,7 +980,7 @@ export function LeagueDraftScreen({
                 : undefined
             }
             onSelect={
-              canPick && currentTeam != null
+              turn?.mayPick === true && currentTeam != null
                 ? p => {
                     setPick({
                       pickId: randomUuid(),
@@ -995,7 +988,7 @@ export function LeagueDraftScreen({
                       teamId: currentTeam.teamId,
                       playerId: p.userId,
                       name: p.name,
-                      proxy: currentTeam.managerId !== userId
+                      proxy: turn.proxy
                     })
                   }
                 : undefined

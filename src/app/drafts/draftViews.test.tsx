@@ -1526,6 +1526,8 @@ describe('draft administration from the league', () => {
 describe('live draft administration', () => {
   it('pauses, resumes, records an explicit proxy, undoes that pick and reviews publication and announcements separately', async () => {
     const b = board()
+    // Both teams have their manager and allow an admin proxy.
+    for (const team of b.teams) team.allowProxy = true
     const actions: string[] = []
     const preview: DraftPlacementPreview = {
       version: 3,
@@ -2875,6 +2877,7 @@ describe('the Draft3 setup and started board', () => {
 
   it('asks to confirm a Select or a Remove only once every modal has closed', async () => {
     const b = live()
+    b.teams[0].allowProxy = true
     const presence = createModalPresence(0)
     close = await mountAssessment(
       <ModalPresenceProvider presence={presence}>
@@ -3080,4 +3083,105 @@ describe('the Draft3 setup and started board', () => {
       'Draft settings'
     )
   })
+})
+
+describe('who may pick on the turn', () => {
+  /** One row of `mayPickOnTurn`'s table, on the Comets' turn. */
+  interface Row {
+    who: string
+    userId: string
+    canAdmin: boolean
+    state?: DraftBoard['state']
+    comets?: Partial<DraftBoard['teams'][number]>
+    /** The confirm button Select leads to; none when Select is not offered. */
+    confirm: 'Confirm pick' | 'Confirm proxy pick' | null
+  }
+  const rows: Row[] = [
+    {
+      who: 'the manager',
+      userId: 'randy',
+      canAdmin: false,
+      confirm: 'Confirm pick'
+    },
+    {
+      who: 'an admin on a team that allows proxy',
+      userId: 'admin',
+      canAdmin: true,
+      comets: { allowProxy: true },
+      confirm: 'Confirm proxy pick'
+    },
+    {
+      who: 'an admin on a team left without a manager',
+      userId: 'admin',
+      canAdmin: true,
+      comets: { managerId: null, managerName: null },
+      confirm: 'Confirm proxy pick'
+    },
+    {
+      who: 'an admin on a team with its manager and no proxy',
+      userId: 'admin',
+      canAdmin: true,
+      confirm: null
+    },
+    {
+      who: 'another team’s manager',
+      userId: 'greg',
+      canAdmin: false,
+      comets: { allowProxy: true },
+      confirm: null
+    },
+    {
+      who: 'the manager on a paused board',
+      userId: 'randy',
+      canAdmin: true,
+      state: 'paused',
+      confirm: null
+    },
+    {
+      who: 'an admin on a setup board',
+      userId: 'admin',
+      canAdmin: true,
+      state: 'setup',
+      comets: { allowProxy: true },
+      confirm: null
+    }
+  ]
+  for (const row of rows)
+    it(
+      'shows the your-turn card and Select player together for ' + row.who,
+      async () => {
+        const b = board()
+        b.canAdmin = row.canAdmin
+        b.state = row.state ?? 'live'
+        Object.assign(b.teams[0], row.comets)
+        const client = {
+          group: async () => ({ children: [] }),
+          drafts: { board: async () => b, choices: noChoices }
+        } as unknown as TeamStationClient
+        close = await mountAssessment(
+          <LeagueDraftScreen
+            client={client}
+            leagueId="league"
+            recordId="draft"
+            userId={row.userId}
+            onOpen={() => {}}
+            onAssessment={() => {}}
+            onBack={() => {}}
+          />
+        )
+        const card = document.querySelector('[data-testid="draft-your-turn"]')
+        expect(card != null, 'card').eq(row.confirm != null)
+        await click('Player details for Ted Williams, League age unavailable')
+        expect(text().includes('Select player'), 'Select player').eq(
+          row.confirm != null
+        )
+        if (row.confirm == null) return
+        await fromDetails('Select player')
+        expect(text()).contains(row.confirm)
+        const other =
+          row.confirm === 'Confirm pick' ? 'Confirm proxy pick' : 'Confirm pick'
+        expect(button(row.confirm)).not.eq(undefined)
+        expect(() => button(other)).to.throw()
+      }
+    )
 })

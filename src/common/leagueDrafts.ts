@@ -66,6 +66,35 @@ export function teamOnTurn<T>(
   return teams[reversed ? n - 1 - slot : slot]
 }
 
+/** Whether the signed-in user may pick on a draft's current turn. */
+export interface TurnPicker {
+  mayPick: boolean
+  /** The pick would be an admin's, recorded for the team as a proxy. */
+  proxy: boolean
+}
+const noPick: TurnPicker = { mayPick: false, proxy: false }
+const managerPick: TurnPicker = { mayPick: true, proxy: false }
+const proxyPick: TurnPicker = { mayPick: true, proxy: true }
+
+/**
+ * Who may pick on a live board's turn, in the UI: the manager of the team on
+ * the turn, or an admin when that team allows a proxy or has no manager (a
+ * head coach removed mid-draft). The your-turn card and Select player both
+ * follow it. The server's rule is wider: an admin may proxy for any team.
+ */
+export function mayPickOnTurn(
+  board: Pick<DraftBoard, 'state' | 'canAdmin' | 'teams' | 'nextTeamId'>,
+  userId: string | null
+): TurnPicker {
+  if (board.state !== 'live' || userId == null) return noPick
+  const team = board.teams.find(t => t.teamId === board.nextTeamId)
+  if (team == null) return noPick
+  if (team.managerId === userId) return managerPick
+  if (board.canAdmin && (team.allowProxy || team.managerId == null))
+    return proxyPick
+  return noPick
+}
+
 /**
  * A team draft setup's Add teams lists: one of the season's eligible teams,
  * with what the Search screen draws a team with.

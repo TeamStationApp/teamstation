@@ -15001,6 +15001,43 @@
       "file": "e2e/tests/league/draft/native-team-setup.e2e.ts"
     },
     {
+      "id": "league/draft/proxy-select#card-and-select",
+      "title": "The your-turn card and Select player show together for the manager on the turn or an admin who may pick for that team, and for no one else",
+      "kind": "e2e",
+      "covers": [
+        "src/common/leagueDrafts.ts",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/proxy-select",
+      "file": "e2e/tests/league/draft/proxy-select.e2e.ts"
+    },
+    {
       "id": "league/draft/publish#live-source-and-close",
       "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
       "kind": "e2e",
