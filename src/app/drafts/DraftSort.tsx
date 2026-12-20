@@ -130,13 +130,16 @@ export function DraftSort({
   sort,
   onSort,
   showAge,
-  onToggleAge
+  onToggleAge,
+  trailing
 }: {
   metrics: DraftMetric[]
   sort: DraftSortField[]
   onSort: (fields: DraftSortField[]) => void
   showAge: boolean
   onToggleAge: () => void
+  /** Drawn at the right of the Sort button, on its row. */
+  trailing?: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -150,15 +153,26 @@ export function DraftSort({
   const positions = ['Primary', 'Secondary', 'Tertiary']
   return (
     <>
-      <Button
-        testID="draft-sort-options"
-        compact
-        kind="secondary"
-        label="Sort and columns"
-        onPress={() => {
-          setOpen(true)
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: theme.rem(0.5)
         }}
-      />
+      >
+        <Button
+          testID="draft-sort-options"
+          compact
+          kind="secondary"
+          label="Sort"
+          accessibilityLabel="Sort and columns"
+          onPress={() => {
+            setOpen(true)
+          }}
+        />
+        {trailing}
+      </View>
       <PickerDialog
         visible={open && picking == null}
         onClose={() => {

@@ -67,6 +67,8 @@ export interface ListRowProps {
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
   onPress?: () => void
+  /** False for a row that opens on a tap but draws no chevron. */
+  chevron?: boolean
 }
 
 /**
@@ -146,7 +148,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
       {end}
-      {onPress != null && (
+      {onPress != null && props.chevron !== false && (
         <ButtonIcon
           name="chevron_right"
           color={
