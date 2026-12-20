@@ -104,6 +104,8 @@ export interface LeagueDraftProps {
   onOpen: (id: string) => void
   onAssessment: (id: string) => void
   onBack: () => void
+  /** Opens a team's own page. */
+  onOpenTeam?: (teamId: string, name: string) => void
 }
 export function LeagueDraftScreen({
   client,
@@ -112,7 +114,8 @@ export function LeagueDraftScreen({
   userId,
   onOpen,
   onAssessment,
-  onBack
+  onBack,
+  onOpenTeam
 }: LeagueDraftProps): React.ReactElement {
   const api = client.drafts
   const s = useUmpireStyles()
@@ -680,6 +683,7 @@ export function LeagueDraftScreen({
                 editable={board.canAdmin}
                 busy={busy}
                 pageScroll={page}
+                onOpenTeam={onOpenTeam}
                 onChange={changeTeams}
                 onRemove={t => {
                   removal.open({
@@ -737,39 +741,39 @@ export function LeagueDraftScreen({
                 <Text style={s.hint}>{pickOrderLabels[board.pickOrder]}</Text>
               )}
               {board.canAdmin && (
-                <View style={s.row}>
-                  <Button
-                    kind="secondary"
-                    label="Add teams"
-                    onPress={() => {
-                      setSection('teams')
-                    }}
-                  />
-                  <Button
-                    kind="secondary"
-                    label="Add from assessments"
-                    onPress={() => {
-                      setSection('import')
-                    }}
-                  />
-                  <Button
-                    kind="secondary"
-                    label="Add player manually"
-                    onPress={() => {
-                      setSection('players')
-                    }}
-                  />
-                  {board.metrics.length > 0 && (
-                    <Button
-                      kind="text"
-                      label="Map rating columns"
+                <>
+                  <ListCard>
+                    <ListRow
+                      title="Add teams"
                       onPress={() => {
-                        setSection('metrics')
+                        setSection('teams')
                       }}
                     />
-                  )}
-                  {command('Start draft', 'start')}
-                </View>
+                    <ListRow
+                      title="Add players from assessments"
+                      onPress={() => {
+                        setSection('import')
+                      }}
+                    />
+                    <ListRow
+                      title="Add player manually"
+                      onPress={() => {
+                        setSection('players')
+                      }}
+                    />
+                    {board.metrics.length > 0 && (
+                      <ListRow
+                        title="Map rating columns"
+                        onPress={() => {
+                          setSection('metrics')
+                        }}
+                      />
+                    )}
+                  </ListCard>
+                  <View style={{ alignItems: 'center' }}>
+                    {command('Start draft', 'start')}
+                  </View>
+                </>
               )}
             </>
           ) : (
