@@ -491,32 +491,11 @@ describe('the Season screen', () => {
     expect(button('Create division')).equals(undefined)
   })
 
-  it('moves an existing division in, or links one with no league into this season', async () => {
-    const f = fake(spring([division('sea_c', 'C')]), [
-      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
-      // Named as its division, as a league's own default season is.
-      summary('szn_y', 'Y', '2026-08-31', [division('sea_y', 'Y')])
-    ])
+  it("opens the league's search for an existing division, in this season", async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
     const moves = await mount(f)
     await press('Add divisions')
     await press('Add existing division')
-    expect(
-      [...document.querySelectorAll('[role="button"]')]
-        .map(node => node.getAttribute('aria-label'))
-        .filter(label =>
-          ['X', 'Y', 'A division with no league'].includes(label!)
-        )
-    ).deep.equals(['X', 'Y', 'A division with no league'])
-    await press('X')
-    expect(f.calls.find(call => call[0] === 'move')).deep.equals([
-      'move',
-      { kind: 'division', id: 'sea_x' },
-      { seasonId: 'szn_spring' }
-    ])
-    expect(labelled('Open ')).deep.equals(['Open C', 'Open X'])
-    await press('Add divisions')
-    await press('Add existing division')
-    await press('A division with no league')
     expect(moves.links).deep.equals([
       {
         subject: { kind: 'league', id: league.id },
@@ -528,44 +507,7 @@ describe('the Season screen', () => {
     ])
   })
 
-  it('lists undated divisions, then newest to oldest, and its search keeps every match', async () => {
-    const f = fake(
-      spring([]),
-      [
-        summary('szn_fall', 'Fall 2025', '2025-11-30', [
-          division('sea_x', '10U')
-        ])
-      ],
-      50,
-      [
-        { id: 'sea_old', name: '11U', startsOn: '2024-03-01' },
-        { id: 'sea_majors', name: 'Majors', startsOn: null },
-        { id: 'sea_new', name: '10U', startsOn: '2026-03-01' }
-      ]
-    )
-    await mount(f)
-    await press('Add divisions')
-    await press('Add existing division')
-    const rows = (): string[] =>
-      [...document.querySelectorAll('[role="button"]')]
-        .map(node => node.getAttribute('aria-label')!)
-        .filter(label => ['Majors', '10U', '11U'].includes(label))
-    expect(rows()).deep.equals(['Majors', '10U', '10U', '11U'])
-    const search = document.querySelector<HTMLInputElement>(
-      'input[aria-label="Search divisions"]'
-    )
-    expect(search).not.equals(null)
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        'value'
-      )!.set!.call(search, '10u')
-      search!.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    expect(rows()).deep.equals(['10U', '10U'])
-  })
-
-  it('tells same-named divisions and seasons apart by their dates, each its own row', async () => {
+  it('tells same-named seasons apart, each its own row', async () => {
     // A 10U from each year, each in a season of its own named as it is.
     const f = fake(spring([]), [
       summary('szn_10u_2026', '10U', '2026-05-31', [division('sea_a', '10U')]),
@@ -576,24 +518,6 @@ describe('the Season screen', () => {
     console.error = (...args: unknown[]) => errors.push(args)
     try {
       await mount(f)
-      await press('Add divisions')
-      await press('Add existing division')
-      const rows = [
-        ...document.querySelectorAll<HTMLElement>('[role="button"]')
-      ].filter(node => node.getAttribute('aria-label') === '10U')
-      expect(rows.map(node => node.textContent)).deep.equals([
-        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · 10U · Moves it into this season`,
-        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · 10U · Moves it into this season`
-      ])
-      await act(async () => {
-        rows[1].click()
-      })
-      await settle()
-      expect(f.calls.find(call => call[0] === 'move')).deep.equals([
-        'move',
-        { kind: 'division', id: 'sea_b' },
-        { seasonId: 'szn_spring' }
-      ])
       await press('Add divisions')
       await press('Copy divisions from a previous season')
       expect(
