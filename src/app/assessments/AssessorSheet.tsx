@@ -46,6 +46,7 @@ export function AssessorSheet({
   const theme = useTheme()
   const s = useUmpireStyles()
   const { width, height } = useWindowDimensions()
+  const web = Platform.OS === 'web'
   const editable = assessment.canAdmin && assessment.state === 'open'
   const [pending, setPending] = useState<{
     id: string
@@ -188,7 +189,7 @@ export function AssessorSheet({
               {assessment.name}
             </Text>
           </View>
-          <Button compact kind="text" label="Done" onPress={onClose} />
+          {web && <Button compact label="Done" onPress={onClose} />}
         </View>
         {failed != null && (
           <View style={s.row}>
@@ -324,6 +325,20 @@ export function AssessorSheet({
             </View>
           </View>
         </ScrollView>
+        {/* On a phone, Done sits under the combined ratings, both held at
+            the sheet's foot; the sheet keeps them clear of the home
+            indicator. */}
+        {!web && (
+          <View
+            style={{
+              alignItems: 'center',
+              paddingTop: theme.rem(0.75),
+              paddingBottom: theme.rem(0.25)
+            }}
+          >
+            <Button label="Done" onPress={onClose} />
+          </View>
+        )}
       </View>
     </Sheet>
   )
