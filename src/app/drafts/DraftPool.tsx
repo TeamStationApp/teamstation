@@ -84,7 +84,7 @@ export function DraftPool({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const [available, setAvailable] = useState(true)
+  const [showAvailable, setAvailable] = useState(true)
   const [savedSort, setSort] = useState([sortField(ageField)])
   const [showAge, setShowAge] = useState(true)
   // Live source edits can remove ratings while this room is open.
@@ -105,6 +105,15 @@ export function DraftPool({
       ])
   )
   const unavailable = new Set(board.unavailablePlayerIds)
+  // The slide shows only once a player is picked or out; without it, as
+  // after the only pick is undone, the pool lists who is available.
+  const sliding =
+    picked.size > 0 || (unavailable.size > 0 && board.state !== 'setup')
+  const available = showAvailable || !sliding
+  // And it starts at Show available again when it comes back.
+  useEffect(() => {
+    if (!sliding) setAvailable(true)
+  }, [sliding])
   // Available, by default, or the players already picked.
   const rows = board.players.filter(
     p =>
@@ -165,8 +174,7 @@ export function DraftPool({
           setShowAge(v => !v)
         }}
         trailing={
-          picked.size > 0 ||
-          (unavailable.size > 0 && board.state !== 'setup') ? (
+          sliding ? (
             <SegmentedPill
               accessibilityLabel="Players shown"
               fit="content"
