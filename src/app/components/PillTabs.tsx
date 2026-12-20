@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
+  type LayoutChangeEvent,
   Pressable,
   ScrollView,
   type StyleProp,
@@ -7,10 +8,31 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useContentInset } from './contentInset'
+import { EASE_OUT } from './presenceMotion'
+import { useLeaving } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
+
+/** The selected fill's cross-fade between the old pill and the new. */
+export const PILL_FILL_MS = 160
+/** A pill joining the strip grows its width in over this long. */
+export const PILL_JOIN_MS = 220
+/** A pill leaving the strip shrinks its width away, quicker. */
+export const PILL_LEAVE_MS = 160
+/** Under Reduce Motion a leaving pill fades where it stands. */
+const PILL_FADE_OUT_MS = 120
 
 export interface PillTab<Id extends string = string> {
   id: Id
@@ -108,6 +130,12 @@ export function PillTabs<Id extends string = string>(
         }
       : undefined
 
+  const reduced = useMotionPreference(true)
+  // The pills drawn: those given, and each one dropped kept in its place
+  // while it leaves. Callers build `tabs` afresh each render, so the list is
+  // kept while its pills read the same.
+  const { entries, gone } = useLeaving(useSameTabs(tabs), tabKey)
+
   const row = (
     <View
       style={[
@@ -116,18 +144,32 @@ export function PillTabs<Id extends string = string>(
         size === 'small' && styles.rowSmall
       ]}
     >
-      {tabs.map(tab => (
-        <PillButton
-          key={tab.id}
-          label={tab.label}
-          badge={tab.badge}
-          role="tab"
-          selected={tab.id === selected}
-          size={size}
-          dense={dense}
-          onPress={() => {
-            onSelect(tab.id)
+      {entries.map(({ key, item: tab, shown, fresh }) => (
+        <PillSlot
+          key={key}
+          shown={shown}
+          fresh={fresh}
+          reduced={reduced}
+          onGone={() => {
+            gone(key)
           }}
+          selected={shown && tab.id === selected}
+          render={progress => (
+            <PillButton
+              label={tab.label}
+              badge={tab.badge}
+              // A pill on its way out is no longer one of the tabs.
+              role={shown ? 'tab' : 'none'}
+              selected={tab.id === selected}
+              selectedProgress={progress}
+              size={size}
+              dense={dense}
+              onPress={() => {
+                // A pill on its way out cannot be chosen.
+                if (shown) onSelect(tab.id)
+              }}
+            />
+          )}
         />
       ))}
     </View>
@@ -151,6 +193,160 @@ export function PillTabs<Id extends string = string>(
   )
 }
 
+const tabKey = (tab: PillTab): string => tab.id
+
+/** `tabs`, or the last list given while it named the same pills the same way. */
+function useSameTabs<Id extends string>(
+  tabs: Array<PillTab<Id>>
+): Array<PillTab<Id>> {
+  const last = useRef(tabs)
+  const same =
+    last.current.length === tabs.length &&
+    last.current.every(
+      (tab, index) =>
+        tab.id === tabs[index].id &&
+        tab.label === tabs[index].label &&
+        tab.badge === tabs[index].badge
+    )
+  const kept = same ? last.current : tabs
+  useEffect(() => {
+    last.current = kept
+  })
+  return kept
+}
+
+/**
+ * One pill's place in the strip. Its fill and label cross-fade as it is
+ * chosen or left (`selectedProgress`). A pill that joins a strip already
+ * drawn grows its width from 0 as it fades in, the pills after it going
+ * along through the layout; one that leaves stays where it was while its
+ * width eases back to 0 as it fades, then is gone (`onGone`). Under Reduce
+ * Motion each fades where it stands. While it grows or shrinks its pill is
+ * laid out at its own width, out of flow, and clipped by the easing width.
+ */
+function PillSlot({
+  shown,
+  fresh,
+  reduced,
+  selected,
+  onGone,
+  render
+}: {
+  shown: boolean
+  fresh: boolean
+  reduced: boolean
+  selected: boolean
+  onGone: () => void
+  render: (selectedProgress: SharedValue<number>) => React.ReactElement
+}): React.ReactElement {
+  const fill = useSharedValue(selected ? 1 : 0)
+  useEffect(() => {
+    fill.value = withTiming(selected ? 1 : 0, {
+      duration: PILL_FILL_MS,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [fill, selected])
+
+  const [mode, setMode] = useState<'settled' | 'joining' | 'leaving'>(
+    fresh && shown ? 'joining' : 'settled'
+  )
+  if (!shown && mode !== 'leaving') setMode('leaving')
+  if (shown && mode === 'leaving') setMode('joining')
+  /** Its pill's own size, as last laid out. */
+  const size = useRef<{ width: number; height: number } | undefined>(undefined)
+  const [measured, setMeasured] = useState(false)
+  const progress = useSharedValue(mode === 'joining' ? 0 : 1)
+  const width = useSharedValue(0)
+  const height = useSharedValue(0)
+  const latestGone = useRef(onGone)
+  latestGone.current = onGone
+  const settle = (): void => {
+    setMode('settled')
+  }
+  const leave = (): void => {
+    latestGone.current()
+  }
+  useEffect(() => {
+    if (mode === 'settled') return
+    const known = size.current
+    // Growing needs the pill's width first: its layout starts it.
+    if (mode === 'joining' && !reduced && known == null) return
+    if (known != null) {
+      width.value = known.width
+      height.value = known.height
+    }
+    const joining = mode === 'joining'
+    progress.value = withTiming(
+      joining ? 1 : 0,
+      {
+        duration: joining
+          ? reduced
+            ? PILL_FILL_MS
+            : PILL_JOIN_MS
+          : reduced
+            ? PILL_FADE_OUT_MS
+            : PILL_LEAVE_MS,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.Never
+      },
+      finished => {
+        if (finished !== true) return
+        scheduleOnRN(joining ? settle : leave)
+      }
+    )
+    // `settle` and `leave` read only state setters and refs.
+  }, [mode, reduced, measured, progress, width, height])
+
+  const sized = !reduced && mode !== 'settled'
+  const style = useAnimatedStyle(
+    () =>
+      sized
+        ? {
+            width: width.value * progress.value,
+            height: height.value,
+            opacity: progress.value
+          }
+        : { opacity: progress.value },
+    [sized]
+  )
+  const onLayout = (event: LayoutChangeEvent): void => {
+    const { width: w, height: h } = event.nativeEvent.layout
+    size.current = { width: w, height: h }
+    if (!measured && mode === 'joining') setMeasured(true)
+  }
+  return (
+    // A view that starts or stops easing is a new view: a phone keeps the
+    // last size Reanimated wrote on a view for as long as it lives, and a
+    // settled pill sizes to its own label again.
+    <Animated.View
+      key={mode}
+      testID="pill-slot"
+      pointerEvents={shown ? 'auto' : 'none'}
+      accessibilityElementsHidden={!shown}
+      aria-hidden={!shown}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[mode !== 'settled' && style, sized && { overflow: 'hidden' }]}
+    >
+      <View
+        onLayout={onLayout}
+        style={
+          sized
+            ? {
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: size.current?.width
+              }
+            : undefined
+        }
+      >
+        {render(fill)}
+      </View>
+    </Animated.View>
+  )
+}
+
 export interface PillFaceProps {
   /**
    * Shrink the label, down to 0.8, to fit a fixed width. The padding stays
@@ -170,6 +366,12 @@ export interface PillFaceProps {
    * size's height, padding, radius, shadow and label are kept.
    */
   tone?: 'live' | 'replay'
+  /**
+   * 0 idle, 1 selected: the fill and label colours follow it, so a strip
+   * cross-fades between the pill left and the pill chosen (`PillTabs`).
+   * Without it the pill draws `selected`'s colours as they are.
+   */
+  selectedProgress?: SharedValue<number>
 }
 
 /**
@@ -184,9 +386,11 @@ export function PillFace({
   dense = false,
   fitLabel = false,
   icon,
-  tone
+  tone,
+  selectedProgress
 }: PillFaceProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const toned =
     tone === 'live'
       ? styles.pillLive
@@ -195,9 +399,13 @@ export function PillFace({
         : undefined
   const compact = size === 'compact'
   const small = size === 'small'
+  const fading = selectedProgress != null && toned == null
+  const Face = fading ? FadingPill : View
+  const Label = fading ? FadingLabel : Text
   return (
-    <View
+    <Face
       testID="settings-pill-tab"
+      progress={selectedProgress}
       style={[
         styles.pill,
         compact && styles.pillCompact,
@@ -207,7 +415,8 @@ export function PillFace({
       ]}
     >
       {icon}
-      <Text
+      <Label
+        progress={selectedProgress}
         selectable={false}
         numberOfLines={1}
         adjustsFontSizeToFit={fitLabel}
@@ -225,7 +434,7 @@ export function PillFace({
         ]}
       >
         {label}
-      </Text>
+      </Label>
       {badge != null && (
         <Text
           style={[
@@ -236,8 +445,52 @@ export function PillFace({
           {badge}
         </Text>
       )}
-    </View>
+    </Face>
   )
+}
+
+/** A pill's face whose fill follows `progress`, from idle to selected. */
+function FadingPill({
+  progress,
+  style,
+  ...rest
+}: React.ComponentProps<typeof View> & {
+  progress?: SharedValue<number>
+}): React.ReactElement {
+  const theme = useTheme()
+  const idle = theme.pillBackground
+  const active = theme.pillActiveBackground
+  const fill = useAnimatedStyle(
+    () => ({
+      backgroundColor: interpolateColor(
+        progress?.value ?? 1,
+        [0, 1],
+        [idle, active]
+      )
+    }),
+    [idle, active, progress]
+  )
+  return <Animated.View {...rest} style={[style, fill]} />
+}
+
+/** A pill's label whose colour follows `progress`, from idle to selected. */
+function FadingLabel({
+  progress,
+  style,
+  ...rest
+}: React.ComponentProps<typeof Text> & {
+  progress?: SharedValue<number>
+}): React.ReactElement {
+  const theme = useTheme()
+  const idle = theme.pillTextColor
+  const active = theme.pillActiveTextColor
+  const color = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(progress?.value ?? 1, [0, 1], [idle, active])
+    }),
+    [idle, active, progress]
+  )
+  return <Animated.Text {...rest} style={[style, color]} />
 }
 
 /** The colour a pill's label takes, for an icon drawn beside it. */
@@ -261,9 +514,11 @@ export function PillButton({
   testID,
   icon,
   hitSlop,
-  tone
+  tone,
+  selectedProgress
 }: PillFaceProps & {
-  role?: 'tab' | 'button'
+  /** `none`: drawn, but read as nothing (a tab leaving its strip). */
+  role?: 'tab' | 'button' | 'none'
   onPress?: () => void
   disabled?: boolean
   accessibilityLabel?: string
@@ -307,6 +562,7 @@ export function PillButton({
         icon={icon}
         fitLabel={fitLabel}
         tone={tone}
+        selectedProgress={selectedProgress}
       />
     </Pressable>
   )

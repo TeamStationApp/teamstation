@@ -1,0 +1,134 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo, Text } from 'react-native'
+
+import { SlideSlot } from './SlideSlot'
+
+const query = AccessibilityInfo.isReduceMotionEnabled
+const subscribe = AccessibilityInfo.addEventListener
+let root: Root | undefined
+let host: HTMLDivElement
+
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
+async function render(view: React.ReactElement): Promise<void> {
+  if (root == null) {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  }
+  await act(async () => {
+    root!.render(view)
+  })
+}
+
+/** Answers Reduce Motion as asked; a slot drawn after this starts from it. */
+async function prefer(reduced: boolean): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  await render(
+    <SlideSlot key="settling" shown={false} width={48}>
+      {null}
+    </SlideSlot>
+  )
+  await wait(0)
+  await act(async () => {
+    root!.unmount()
+  })
+  root = undefined
+}
+
+const slot = (shown: boolean): React.ReactElement => (
+  <SlideSlot shown={shown} width={48} gapBefore={14}>
+    <Text>box</Text>
+  </SlideSlot>
+)
+const outer = (): HTMLElement =>
+  host.querySelector<HTMLElement>('[data-testid="slide-slot"]')!
+const width = (): number => parseFloat(outer().style.width)
+const margin = (): number => parseFloat(outer().style.marginLeft)
+const child = (): boolean => (host.textContent ?? '').includes('box')
+
+afterEach(async () => {
+  AccessibilityInfo.isReduceMotionEnabled = query
+  AccessibilityInfo.addEventListener = subscribe
+  await act(async () => {
+    root?.unmount()
+  })
+  root = undefined
+  host?.remove()
+})
+
+describe('SlideSlot', function () {
+  it('stands where it is first drawn, with no timing', async function () {
+    await prefer(false)
+    await render(slot(true))
+    expect(width()).equals(48)
+    expect(margin()).equals(0)
+    expect(child()).equals(true)
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    await render(slot(false))
+    expect(width()).equals(0)
+    expect(margin()).equals(-14)
+    expect(child()).equals(false)
+    expect(outer().getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(outer()).pointerEvents).equals('none')
+  })
+
+  it('slides its width and margin open, and closed, hidden at once and its child dropped once closed', async function () {
+    await prefer(false)
+    await render(slot(true))
+    await render(slot(false))
+    // Hidden from touch and screen readers from the moment it turns off.
+    expect(outer().getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(outer()).pointerEvents).equals('none')
+    await wait(60)
+    expect(width()).greaterThan(0)
+    expect(width()).lessThan(48)
+    expect(margin()).lessThan(0)
+    expect(margin()).greaterThan(-14)
+    // Still drawn while it closes, at its own width inside.
+    expect(child()).equals(true)
+    expect(
+      getComputedStyle(outer().firstElementChild as HTMLElement).width
+    ).equals('48px')
+    await wait(300)
+    expect(width()).equals(0)
+    expect(margin()).equals(-14)
+    expect(child()).equals(false)
+    await render(slot(true))
+    expect(child()).equals(true)
+    await wait(60)
+    expect(width()).greaterThan(0)
+    expect(width()).lessThan(48)
+    await wait(300)
+    expect(width()).equals(48)
+    expect(margin()).equals(0)
+    expect(outer().style.opacity).equals('1')
+  })
+
+  it('under Reduce Motion sets width and margin at once and only fades', async function () {
+    await prefer(true)
+    await render(slot(true))
+    await render(slot(false))
+    await wait(20)
+    expect(width()).equals(0)
+    expect(margin()).equals(-14)
+    const fading = parseFloat(outer().style.opacity)
+    expect(fading).greaterThan(0)
+    expect(fading).lessThan(1)
+    await wait(300)
+    expect(outer().style.opacity).equals('0')
+    expect(child()).equals(false)
+  })
+})

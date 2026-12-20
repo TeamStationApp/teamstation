@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { View } from 'react-native'
+import { AccessibilityInfo, View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -323,5 +323,182 @@ describe('Screen', function () {
     )
     expect(seen.left).greaterThan(0)
     expect(seen.right).greaterThan(0)
+  })
+})
+
+describe('PillTabs motion', function () {
+  const query = AccessibilityInfo.isReduceMotionEnabled.bind(AccessibilityInfo)
+  const subscribe = AccessibilityInfo.addEventListener.bind(AccessibilityInfo)
+  afterEach(() => {
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+  })
+
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+
+  /** Answers Reduce Motion as asked; a strip drawn after this starts from it. */
+  async function prefer(reduced: boolean): Promise<void> {
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+    await render(<PillTabs tabs={[]} selected="" onSelect={() => undefined} />)
+    await wait(0)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+  }
+
+  /** Draws the strip again in the same root, as a parent's re-render would. */
+  async function redraw(element: React.ReactElement): Promise<void> {
+    await act(async () => {
+      root?.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+
+  const slots = (): HTMLElement[] => [
+    ...host!.querySelectorAll<HTMLElement>('[data-testid="pill-slot"]')
+  ]
+  const slotOf = (label: string): HTMLElement =>
+    slots().find(slot => slot.textContent === label)!
+  const labels = (): string[] => slots().map(slot => slot.textContent ?? '')
+  const faceOf = (label: string): HTMLElement =>
+    slotOf(label).querySelector<HTMLElement>(
+      '[data-testid="settings-pill-tab"]'
+    )!
+  /** jsdom lays nothing out: tells a slot's pill it is `width` wide. */
+  async function layOut(label: string, width = 80): Promise<void> {
+    const inner = slotOf(label).firstElementChild as HTMLElement & {
+      __reactLayoutHandler?: (event: unknown) => void
+    }
+    await act(async () => {
+      inner.__reactLayoutHandler?.({
+        nativeEvent: { layout: { x: 0, y: 0, width, height: 48 } }
+      })
+    })
+  }
+  const strip3 = (
+    tabs: Array<{ id: string; label: string }>,
+    selected: string,
+    onSelect: (id: string) => void = () => undefined
+  ): React.ReactElement => (
+    <PillTabs tabs={tabs} selected={selected} onSelect={onSelect} />
+  )
+  const A = { id: 'a', label: 'Games' }
+  const B = { id: 'b', label: 'People' }
+  const C = { id: 'c', label: 'Orgs' }
+
+  it('cross-fades the fill and label from the pill left to the pill chosen', async function () {
+    await prefer(false)
+    await render(strip3([A, B, C], 'a'))
+    const active = hexToRgb(tsBallpark.pillActiveBackground)
+    const idle = hexToRgb(tsBallpark.pillBackground)
+    expect(getComputedStyle(faceOf('Games')).backgroundColor).equals(active)
+    expect(getComputedStyle(faceOf('Orgs')).backgroundColor).equals(idle)
+    await redraw(strip3([A, B, C], 'c'))
+    await wait(40)
+    // On its way: neither colour yet, for both pills.
+    const midOld = getComputedStyle(faceOf('Games')).backgroundColor
+    const midNew = getComputedStyle(faceOf('Orgs')).backgroundColor
+    expect(midOld).not.equals(active)
+    expect(midOld).not.equals(idle)
+    expect(midNew).not.equals(active)
+    expect(midNew).not.equals(idle)
+    await wait(300)
+    expect(getComputedStyle(faceOf('Games')).backgroundColor).equals(idle)
+    expect(getComputedStyle(faceOf('Orgs')).backgroundColor).equals(active)
+    const label = faceOf('Orgs').querySelector<HTMLElement>('[dir="auto"]')!
+    expect(getComputedStyle(label).color).equals(
+      hexToRgb(tsBallpark.pillActiveTextColor)
+    )
+  })
+
+  it('draws today’s colours on a face given no selectedProgress', async function () {
+    await render(
+      <View>
+        <PillFace label="On" selected />
+        <PillFace label="Off" selected={false} />
+      </View>
+    )
+    const [on, off] = [
+      ...host!.querySelectorAll<HTMLElement>(
+        '[data-testid="settings-pill-tab"]'
+      )
+    ]
+    expect(getComputedStyle(on).backgroundColor).equals(
+      hexToRgb(tsBallpark.pillActiveBackground)
+    )
+    expect(getComputedStyle(off).backgroundColor).equals(
+      hexToRgb(tsBallpark.pillBackground)
+    )
+  })
+
+  it('grows a pill that joins from no width, the pills after it following, and settles it', async function () {
+    await prefer(false)
+    await render(strip3([A, C], 'a'))
+    // Pills of the first draw stand as they are.
+    expect(slotOf('Games').style.width).equals('')
+    await redraw(strip3([A, B, C], 'a'))
+    expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
+    expect(parseFloat(slotOf('People').style.width)).equals(0)
+    await layOut('People', 80)
+    await wait(60)
+    const midway = parseFloat(slotOf('People').style.width)
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(80)
+    expect(Number(slotOf('People').style.opacity)).lessThan(1)
+    await wait(300)
+    // Settled: it sizes to its own label again.
+    expect(slotOf('People').style.width).equals('')
+    expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
+  })
+
+  it('keeps a pill that leaves in its place while it shrinks and fades, unchoosable, then removes it', async function () {
+    await prefer(false)
+    const chosen: string[] = []
+    const choose = (id: string): void => {
+      chosen.push(id)
+    }
+    await render(strip3([A, B, C], 'a', choose))
+    for (const label of ['Games', 'People', 'Orgs']) await layOut(label, 80)
+    await redraw(strip3([A, C], 'a', choose))
+    expect(labels()).deep.equals(['Games', 'People', 'Orgs'])
+    const leaving = slotOf('People')
+    expect(getComputedStyle(leaving).pointerEvents).equals('none')
+    // Read as nothing now: no longer one of the strip's tabs.
+    expect(leaving.querySelector('[role="tab"]')).equals(null)
+    expect(leaving.getAttribute('aria-hidden')).equals('true')
+    await act(async () => {
+      leaving.querySelector<HTMLElement>('[aria-label="People"]')!.click()
+    })
+    expect(chosen).deep.equals([])
+    await wait(60)
+    const midway = parseFloat(slotOf('People').style.width)
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(80)
+    await wait(300)
+    expect(labels()).deep.equals(['Games', 'Orgs'])
+  })
+
+  it('fades a joining and a leaving pill where they stand under Reduce Motion', async function () {
+    await prefer(true)
+    await render(strip3([A, C], 'a'))
+    await redraw(strip3([A, B, C], 'a'))
+    // No width easing: it takes its room at once and fades in.
+    expect(slotOf('People').style.width).equals('')
+    await wait(40)
+    expect(Number(slotOf('People').style.opacity)).lessThan(1)
+    await wait(300)
+    expect(slotOf('People').style.opacity).not.equals('0')
+    await redraw(strip3([A, C], 'a'))
+    expect(slotOf('People').style.width).equals('')
+    await wait(40)
+    expect(Number(slotOf('People').style.opacity)).lessThan(1)
+    await wait(300)
+    expect(labels()).deep.equals(['Games', 'Orgs'])
   })
 })

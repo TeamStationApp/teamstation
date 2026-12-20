@@ -181,6 +181,34 @@ describe('the division page', () => {
     await press('Placeholder team')
     expect(created.at(-1)).equals('placeholder')
   })
+  it('keeps its Add a team and Create sheets drawn while they leave, after a choice and after Cancel', async () => {
+    const links: GroupLinkChoice[] = []
+    const created: string[] = []
+    await mount(render(client(), links, created))
+    const shows = (words: string): boolean =>
+      (document.body.textContent ?? '').includes(words)
+    const animationsEnd = async (): Promise<void> => {
+      await act(async () => {
+        for (const node of document.body.querySelectorAll('div'))
+          for (const name of ['animationend', 'webkitAnimationEnd'])
+            node.dispatchEvent(new window.Event(name, { bubbles: true }))
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+    }
+    // Neither is drawn before it opens.
+    expect(shows('Team that competes')).equals(false)
+    expect(shows('Placeholder team')).equals(false)
+    await press('Add team')
+    await press('Team that competes')
+    expect(shows('Team that competes')).equals(true)
+    await animationsEnd()
+    expect(shows('Team that competes')).equals(false)
+    await press('Create team')
+    await press('Cancel')
+    expect(shows('Placeholder team')).equals(true)
+    await animationsEnd()
+    expect(shows('Placeholder team')).equals(false)
+  })
   it('opens a team from anywhere on its card and breaks only a child team link', async () => {
     const api = client()
     const asked: ParentAction[][] = []

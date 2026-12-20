@@ -15,6 +15,8 @@ import {
 } from '../../common/api'
 import { asEventInfo } from '../../common/eventInfo'
 import { asGameScheduling } from '../../common/gameApprovals'
+import type { GroupRef } from '../../common/groupCreation'
+import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
@@ -311,6 +313,103 @@ describe('a non-member’s team page', function () {
       row!.click()
     })
     expect(opened).deep.equals([{ gameId: 'g1', options: { autoPlay: false } }])
+  })
+})
+
+describe('a team’s Orgs tab', function () {
+  const orgsDetail = asGroupDetail({
+    group: asPublicGroup({
+      id: 'tem_hawks',
+      kind: 'team',
+      name: 'Demo Hawks',
+      imageUrl: null,
+      locality: null
+    }),
+    parents: [
+      asPublicGroup({
+        id: 'lea_river',
+        kind: 'league',
+        name: 'Riverside LL',
+        imageUrl: null,
+        locality: null
+      })
+    ],
+    children: [],
+    participatingDivisions: [
+      asPublicGroup({
+        id: 'div_12u',
+        kind: 'division',
+        name: '12U',
+        imageUrl: null,
+        locality: null,
+        leagueId: 'lea_river',
+        parentNames: ['Riverside LL'],
+        season: { id: 'szn_spring', name: 'Spring 2027' },
+        startsOn: '2027-03-08'
+      })
+    ],
+    competingTeams: [],
+    staff: [],
+    games: [],
+    nonMemberView: true,
+    canManage: false,
+    canViewPrivate: false
+  })
+  async function team(
+    detail: typeof orgsDetail | undefined,
+    opened: GroupRef[] = []
+  ): Promise<void> {
+    const { client } = nonMemberClient()
+    await render(
+      <TeamScreen
+        client={client}
+        signedIn
+        team={{
+          id: 'tem_hawks',
+          name: 'Demo Hawks',
+          shortName: null,
+          logoPath: null,
+          logoUrl: null,
+          record: null,
+          divisionCategory: 'unscheduled',
+          canViewPrivate: false,
+          kind: 'full'
+        }}
+        nonMemberView
+        orgsDetail={detail}
+        onOpenGroup={ref => opened.push(ref)}
+        initialTab="orgs"
+        onOpenGame={() => undefined}
+      />
+    )
+  }
+  const tabs = (): string[] =>
+    [...document.querySelectorAll('[role="tab"]')].map(
+      node => node.textContent ?? ''
+    )
+
+  it('shows a non-member its league and divisions, last, and opens each', async function () {
+    const opened: GroupRef[] = []
+    await team(orgsDetail, opened)
+    expect(tabs().at(-1)).equals('Orgs')
+    expect(text()).includes('PARENT LEAGUE')
+    await press('Riverside LL')
+    await press('12U, Spring 2027 • Season · Riverside LL')
+    expect(opened).deep.equals([
+      { kind: 'league', id: 'lea_river' },
+      { kind: 'division', id: 'div_12u' }
+    ])
+  })
+
+  it('has no Orgs tab for a team with neither a league nor a division', async function () {
+    await team({ ...orgsDetail, parents: [], participatingDivisions: [] })
+    expect(tabs()).not.includes('Orgs')
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.replaceChildren()
+    await team(undefined)
+    expect(tabs()).not.includes('Orgs')
   })
 })
 

@@ -561,7 +561,8 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   useChatsTabGate(tab, 'videos', chooseTab)
 
   // Which way a pill change slides the content.
-  const orgs = teamOrgs(props.orgsDetail)
+  // Built once per read, so the Orgs rows keep their identity between renders.
+  const orgs = useMemo(() => teamOrgs(props.orgsDetail), [props.orgsDetail])
   const tabs =
     orgs.league == null && orgs.divisions.length === 0
       ? TABS.filter(item => item.id !== 'orgs')
@@ -885,8 +886,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
         </TabPages>
       )}
       <PinnedSpacer part={pinned.spacer} />
-      {choosingPlayer && onAddPlayer != null && (
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      {onAddPlayer != null && (
         <ChoiceSheet
+          visible={choosingPlayer}
           title={lstrings.people_add_player_title}
           choices={[
             {

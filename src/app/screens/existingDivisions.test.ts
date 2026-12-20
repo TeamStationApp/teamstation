@@ -52,4 +52,17 @@ describe('existing divisions', () => {
     ).deep.equals(['10U', 'Majors'])
     expect(searchExistingDivisions(ranked, 'AAA')).deep.equals([])
   })
+
+  it('breaks a tie of start dates by name, and ranks nothing as nothing', () => {
+    expect(
+      rankExistingDivisions([
+        division('Minors', '2026-03-01'),
+        division('Majors', '2026-03-01'),
+        division('AA', '2026-03-01')
+      ]).map(d => d.id)
+    ).deep.equals(['AA', 'Majors', 'Minors'])
+    expect(rankExistingDivisions([])).deep.equals([])
+    expect(searchExistingDivisions([], 'majors')).deep.equals([])
+    expect(searchExistingDivisions([], '   ')).deep.equals([])
+  })
 })

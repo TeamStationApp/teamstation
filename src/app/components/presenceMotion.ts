@@ -6,6 +6,7 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
+  LinearTransition,
   ReduceMotion
 } from 'react-native-reanimated'
 
@@ -24,6 +25,33 @@ export const EASE_OUT = (progress: number): number => {
   // the curve would carry that negative progress back past the start value,
   // steeply at its start (as `capsuleMotion` clamps its own).
   return easeOut(Math.min(1, Math.max(0, progress)))
+}
+
+/** `progress` from 0 to 1, for a curve that would run backwards before 0. */
+const within = (progress: number): number => {
+  'worklet'
+  return Math.min(1, Math.max(0, progress))
+}
+
+/**
+ * A fade's curve, for `withTiming`: it eases out gently, so a slow frame
+ * (many rows drawn at once) still shows what fades part of the way.
+ */
+export const FADE_EASE = (progress: number): number => {
+  'worklet'
+  const left = 1 - within(progress)
+  return 1 - left * left
+}
+
+/**
+ * The curve what grows, shrinks or moves what is below it takes: a cubic ease
+ * out, gentler at its start than `EASE_OUT`, so a slow frame does not take a
+ * whole row away.
+ */
+export const SIZE_EASE = (progress: number): number => {
+  'worklet'
+  const left = 1 - within(progress)
+  return 1 - left * left * left
 }
 
 // Each builder here is the motion the viewer's Reduce Motion setting already
@@ -60,4 +88,31 @@ export function useMovedTransition(
   }, [arrangement])
   if (!reduced) return undefined
   return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+}
+
+// The same curve as a factory, which the web plays as a CSS cubic-bezier
+// (it plays a function it cannot read at a constant rate).
+const SLIDE = LinearTransition.duration(200)
+  .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
+  .reduceMotion(ReduceMotion.Never)
+
+/**
+ * The `layout` of a row of a list whose order `order` names, in the render
+ * in which that order changed other than by the reader's own drop (`moved`
+ * false): a Cancel putting the rows back slides each to its place, or with
+ * Reduce Motion fades it out where it was and in where it goes. A drop
+ * lands in its own gap, so it is given none.
+ */
+export function useReorderedTransition(
+  order: string,
+  dropped: boolean
+): BaseAnimationBuilder | undefined {
+  const reduced = useMotionPreference(true)
+  const last = useRef(order)
+  const changed = last.current !== order
+  useEffect(() => {
+    last.current = order
+  }, [order])
+  if (!changed || dropped) return undefined
+  return reduced ? CROSS_FADE : SLIDE
 }

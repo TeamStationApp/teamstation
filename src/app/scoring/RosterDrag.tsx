@@ -57,6 +57,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const node = useRef<HTMLDivElement>(null)
+  // A division row's gap opens outside the row itself, in a box around both:
+  // the row a reader is told of and focuses is never as tall as the gap too.
+  const division = props.targetId?.startsWith('division-') === true
+  const around = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
   const releasing = useRef(false)
   const cancelledGrabEscape = useRef(false)
@@ -171,13 +175,17 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     if (token == null || props.onDropPlayer == null) return
     engine.targets.set(token, {
       measure: async () => {
-        const rect = node.current!.getBoundingClientRect()
+        // The gap it has opened is part of what a drop aims at.
+        const rect = (around.current ?? node.current)!.getBoundingClientRect()
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       },
       clip,
       insertion: props.insertion,
       fixed: props.fixed,
       drop: (id, edge) => {
+        // The line goes in the render that puts the rows in their new order,
+        // rather than moving with this one until the next look below.
+        setHover(false)
         latest.current.onDropPlayer?.(id, edge)
       }
     })
@@ -211,7 +219,22 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     if (host.hasPointerCapture(event.pointerId))
       host.releasePointerCapture(event.pointerId)
   }
-  return (
+  const line = (hover === 'before' || hover === 'after') && (
+    <div
+      aria-label={props.insertionLabel ?? 'Lineup insertion point'}
+      style={{
+        position: 'absolute',
+        pointerEvents: 'none',
+        left: 0,
+        right: 0,
+        height: 3,
+        top: hover === 'before' ? -2 : undefined,
+        bottom: hover === 'after' ? -2 : undefined,
+        background: theme.scoringMenuActiveBackground
+      }}
+    />
+  )
+  const row = (
     <div
       ref={node}
       data-roster-player={props.playerId}
@@ -396,21 +419,17 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           {props.children}
         </RosterCardSlot>
       )}
-      {(hover === 'before' || hover === 'after') && (
-        <div
-          aria-label={props.insertionLabel ?? 'Lineup insertion point'}
-          style={{
-            position: 'absolute',
-            pointerEvents: 'none',
-            left: 0,
-            right: 0,
-            height: 3,
-            top: hover === 'before' ? -2 : undefined,
-            bottom: hover === 'after' ? -2 : undefined,
-            background: theme.scoringMenuActiveBackground
-          }}
-        />
-      )}
+      {!division && line}
     </div>
+  )
+  // The slot's margins, which open the gap, fall outside the row: a block's
+  // first and last margins are its parent's own.
+  return division ? (
+    <div ref={around} style={{ position: 'relative' }}>
+      {row}
+      {line}
+    </div>
+  ) : (
+    row
   )
 }

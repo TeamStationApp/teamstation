@@ -266,19 +266,29 @@ export default defineHarness({
       await ctx.checkpoint('league-divisions', {
         expect: [{ text: `.*${literal(opened.playoffs)}.*` }]
       })
+      // A league's page lists no teams: the team leaves its league from its
+      // own Parent Organizations card, and is reached through its division.
       await go(
         opened,
         web,
-        `/groups/league/${ids.leagueA}?tab=teams`,
-        opened.team
+        `/groups/team/${ids.teamA}/settings`,
+        'PARENT ORGANIZATIONS'
       )
-      await tap(web, `Leave ${opened.team} from ${opened.league}`)
-      await contains(web, 'Review relationship changes')
+      await tap(web, `Leave ${opened.league}`)
+      await contains(web, `will no longer manage ${opened.team}`)
       await ctx.checkpoint('league-parent-confirm', {
-        expect: [{ text: '.*Review relationship changes.*' }]
+        expect: [
+          { text: `.*${literal(`will no longer manage ${opened.team}`)}.*` }
+        ]
       })
       await tap(web, 'Cancel')
       expect(await parents(opened, ids.teamA)).lengthOf(2)
+      await go(
+        opened,
+        web,
+        `/groups/division/${ids.playoffs}?tab=teams`,
+        opened.team
+      )
       await tap(web, `Open ${opened.team}`)
       await contains(web, opened.team)
       await web.page.waitForFunction(

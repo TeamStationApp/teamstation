@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -6,16 +6,20 @@ import {
   type TextStyle,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   formatDateRange,
   seasonPeriodLabel
 } from '../../common/seasonTimeFrames'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
-import { ListRow } from './ListRow'
+import { getListRowStyles, ListRow } from './ListRow'
 import { PickerDialog } from './PickerDialog'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
+import { Reveal, useLeaving } from './Reveal'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
 export interface StoredDateRange {
@@ -175,7 +179,11 @@ export interface DateRangeRowProps extends DateRangeChoice {
   busy?: boolean
   /** Opens the host's own dialog in place of the row's. */
   onOpen?: () => void
-  /** Lines under the title, wrapped, as a row's subtitle reads. */
+  /**
+   * Lines under the title, wrapped, in the row's subtitle text. One that
+   * joins grows in and one taken away collapses out, the row easing to its
+   * new height.
+   */
   notes?: readonly string[]
 }
 
@@ -190,23 +198,65 @@ export function DateRangeRow({
   notes = [],
   ...range
 }: DateRangeRowProps): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const detailContent =
-    notes.length === 0
-      ? undefined
-      : notes.map(note => (
-          <Text key={note} style={styles.note}>
-            {note}
-          </Text>
-        ))
-  const [open, setOpen] = useState(false)
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const subtitleStyle = getListRowStyles(theme).subtitle
+  // The same list while its lines are the same, so a render of the row
+  // alone is not a change of its notes.
+  const joined = notes.join('\n')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lines = useMemo(() => notes, [joined])
+  const noted = useLeaving(lines, line => line)
+  // The lines the last range drew: only one that joins grows in, not each
+  // one again as the range changes.
+  const before = useRef<readonly string[]>(lines)
+  useEffect(() => {
+    before.current = lines
+  }, [lines])
   const value = dateRangeText(range, emptyText, range.seasons)
+  const subtitle =
+    noted.entries.length === 0 ? undefined : (
+      // Wrapped to the title's column, never widening it: the range at the
+      // row's end keeps the room it needs for each date on its own line.
+      // A new range changes the column's width, and the lines wrap anew: the
+      // old wrapping and the new take each other's place through a fade, the
+      // row easing to the new one's height.
+      <Reveal style={styles.notes}>
+        <CrossFade id={value} anchor="start">
+          {noted.entries.map(({ key, shown, fresh }) => (
+            <Reveal
+              key={key}
+              shown={shown}
+              appear={fresh && !before.current.includes(key)}
+              onGone={() => {
+                noted.gone(key)
+              }}
+            >
+              <Text style={subtitleStyle}>{key}</Text>
+            </Reveal>
+          ))}
+        </CrossFade>
+      </Reveal>
+    )
+  const [open, setOpen] = useState(false)
   const name = accessibilityLabel ?? `${title}: ${value}`
+  // A new range cross-fades with the old; the first one drawn just stands.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   const end = (
-    <RangeValue
-      value={value}
-      style={[styles.value, disabled && styles.locked]}
-    />
+    <Animated.View
+      key={value}
+      entering={drawn.current ? FADE_IN : undefined}
+      exiting={FADE_OUT}
+      style={styles.fading}
+    >
+      <RangeValue
+        value={value}
+        style={[styles.value, disabled && styles.locked]}
+      />
+    </Animated.View>
   )
   if (disabled)
     // A row with nothing to press has no name or role of its own.
@@ -218,12 +268,7 @@ export function DateRangeRow({
         accessibilityState={{ disabled: true }}
         aria-disabled
       >
-        <ListRow
-          title={title}
-          end={end}
-          keepTitle
-          detailContent={detailContent}
-        />
+        <ListRow title={title} end={end} keepTitle detailContent={subtitle} />
       </View>
     )
   return (
@@ -233,7 +278,7 @@ export function DateRangeRow({
         keepTitle
         accessibilityLabel={name}
         end={end}
-        detailContent={detailContent}
+        detailContent={subtitle}
         disabled={busy}
         onPress={
           onOpen ??
@@ -255,7 +300,6 @@ export function DateRangeRow({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  note: { color: theme.secondaryTextColor, fontSize: theme.rem(0.875) },
   // The range's own width, so it reads on one line wherever the row has room
   // for it and the title; on a narrower row it wraps and the title stays whole
   // (up to half the row, past which the title gives way).
@@ -267,11 +311,21 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
+  // As wide as the title's column, and adding no width of its own to it.
+  notes: { width: 0, minWidth: '100%' as const },
   // A link's colour marks a row that can be pressed.
   locked: { color: theme.primaryTextColor },
   // At the row's right edge, beside the chevron, where the title column stops
   // at half the row.
   end: { marginLeft: 'auto' as const },
+  // The value's frame while one range gives way to another: at the right
+  // edge, giving way on a narrow row as the value does.
+  fading: {
+    marginLeft: 'auto' as const,
+    flexShrink: 1,
+    minWidth: 0,
+    alignItems: 'flex-end' as const
+  },
   // In the apps: the halves side by side where they fit, else one above the
   // other, each at the right.
   halves: {
