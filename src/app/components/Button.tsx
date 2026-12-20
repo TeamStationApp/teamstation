@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -11,6 +11,7 @@ import {
 
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ArrivingText } from './ArrivingText'
 import { ButtonIcon } from './ButtonIcon'
 import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
@@ -110,6 +111,11 @@ export function Button(props: ButtonProps): React.ReactElement {
     labelStyle
   ]
   const size = StyleSheet.flatten(labelStyles)?.fontSize
+  // The label fades back in where the spinner stood once it is no longer busy.
+  const wasBusy = useRef(false)
+  if (busy) wasBusy.current = true
+  const Label: React.ComponentType<React.ComponentProps<typeof Text>> =
+    wasBusy.current && !busy ? ArrivingText : Text
 
   return (
     <Pressable
@@ -147,7 +153,7 @@ export function Button(props: ButtonProps): React.ReactElement {
           {icon != null && (
             <ButtonIcon name={icon} size={1.125} color={markColor} />
           )}
-          <Text
+          <Label
             ref={fitted.text}
             numberOfLines={1}
             {...fitted.textProps}
@@ -158,7 +164,7 @@ export function Button(props: ButtonProps): React.ReactElement {
             ]}
           >
             {busy ? busyLabel : label}
-          </Text>
+          </Label>
         </>
       )}
       {busy && <ActivityIndicator color={markColor} />}

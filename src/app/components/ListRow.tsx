@@ -115,7 +115,11 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         ))}
       <View style={props.keepTitle === true ? styles.keptText : styles.text}>
         <Text
-          style={[styles.title, props.muted === true && styles.muted]}
+          style={[
+            styles.title,
+            props.keepTitle === true && styles.keptTitle,
+            props.muted === true && styles.muted
+          ]}
           numberOfLines={props.titleNumberOfLines ?? 1}
         >
           {title}
@@ -225,6 +229,9 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     maxWidth: '50%',
     gap: theme.rem(0.125)
   },
+  // As wide as its words, not its column, which the value beside it narrows
+  // and widens: the title itself never changes size.
+  keptTitle: { alignSelf: 'flex-start', maxWidth: '100%' },
   title: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

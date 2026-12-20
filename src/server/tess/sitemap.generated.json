@@ -360,6 +360,12 @@
           "path": "/divisions/:divisionId?tab=people"
         },
         {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/divisions/:divisionId?tab=orgs"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -587,6 +593,12 @@
           "path": "/groups/league/:id?tab=people"
         },
         {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/groups/league/:id?tab=orgs"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -640,6 +652,7 @@
         "Enter one address, or several separated by commas. Everybody you add gets the roles below. Somebody with an account is added at once; anybody else receives an invitation lasting seven days.",
         "Invalid addresses:",
         "View all team members, see stats, and watch videos.",
+        "View all members, see stats, and watch videos. The league’s People tab lists admins and staff only, so somebody with no other role is not listed there.",
         "View all members, see stats, and watch videos.",
         "Add people",
         "Invite Spectators",
@@ -677,6 +690,7 @@
         "Enter one address, or several separated by commas. Everybody you add gets the roles below. Somebody with an account is added at once; anybody else receives an invitation lasting seven days.",
         "Invalid addresses:",
         "View all team members, see stats, and watch videos.",
+        "View all members, see stats, and watch videos. The league’s People tab lists admins and staff only, so somebody with no other role is not listed there.",
         "View all members, see stats, and watch videos.",
         "Add people",
         "Invite Spectators",
@@ -735,12 +749,17 @@
         "… Details",
         "Name",
         "Save name",
+        "Remove from season",
+        "Add to season",
+        "Reports to its league with no season",
+        "… • Season",
         "Time frame",
         "Use the season’s dates",
-        "From the season. Dates chosen here are this division’s own.",
-        "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
         "Retry settings",
+        "Remove … from …?",
+        "Loading seasons…",
+        "No seasons in this league yet",
         "Division rules",
         "Overridden for this team",
         "Team rules",
@@ -1348,6 +1367,12 @@
           "id": "chats",
           "label": "Chats",
           "path": "/teams/:teamId?tab=chats"
+        },
+        {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/teams/:teamId?tab=orgs"
         }
       ],
       "settings": []
@@ -1461,10 +1486,10 @@
         "No requirements",
         "…: … required, … optional",
         "Select …",
+        "Drag %s",
         "Reorder %s",
         "draggable division row",
         "Division insertion point",
-        "Drag %s",
         "Select divisions to apply umpire needs.",
         "Cancel",
         "Sort",
@@ -1488,10 +1513,10 @@
         "No requirements",
         "…: … required, … optional",
         "Select …",
+        "Drag %s",
         "Reorder %s",
         "draggable division row",
         "Division insertion point",
-        "Drag %s",
         "Select divisions to apply umpire needs.",
         "Cancel",
         "Sort",

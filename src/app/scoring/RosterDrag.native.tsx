@@ -55,7 +55,8 @@ export function rosterResponder(
     hold.cancel()
     owned = false
     contact = false
-    if (engine.active?.id === current().playerId) engine.cancel()
+    const { active } = engine
+    if (active != null && active.id === current().playerId) engine.cancel()
   }
   const move = (e: GestureResponderEvent): void => {
     hold.move(point(e))
@@ -196,6 +197,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   useEffect(() => adapter.dispose, [adapter, props.disabled, props.playerId])
   const { dispose, grip, ...handlers } = adapter
   const [hover, setHover] = useState<false | 'before' | 'after' | 'row'>(false)
+  // A row that has had a name keeps the last one on Android, which clears a
+  // description only for an empty name: out of Sort, it would still be read
+  // as one to reorder.
+  const labelled = useRef(false)
+  if (props.label != null) labelled.current = true
   useEffect(() => {
     if (props.playerId == null) return
     engine.sources.set(source, {
@@ -216,6 +222,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       insertion: props.insertion,
       fixed: props.fixed,
       drop: (id, edge) => {
+        // Gone with the drop, not drawn on for a moment where the row moves to.
+        setHover(false)
         latest.current.onDropPlayer?.(id, edge)
       }
     })
@@ -245,7 +253,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             }
       }
       accessibilityRole={props.onTap != null ? 'button' : undefined}
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.label ?? (labelled.current ? '' : undefined)}
       accessibilityValue={
         props.value == null ? undefined : { text: props.value }
       }

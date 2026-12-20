@@ -20,17 +20,16 @@ export type DivisionTabEntry =
  * The league's seasons and its divisions that report to it with no season, in
  * one list, most recent first: by start date, newest at the top, oldest at the
  * bottom (a season by its own dates). Seasonless divisions come from the
- * league's children; their team counts from its team-division pairs.
+ * league's children; their team counts from the league's read, which counts
+ * the teams of other leagues that play in them too.
  */
 export function divisionTabEntries(
   seasons: SeasonSummary[] | undefined,
   children: PublicGroup[],
-  teamDivisions: Array<{ teamId: string; divisionIds: string[] }>
+  divisionTeams: Array<{ divisionId: string; teams: number }> = []
 ): DivisionTabEntry[] {
   if (seasons == null) return []
-  const teams = new Map<string, number>()
-  for (const pair of teamDivisions)
-    for (const id of pair.divisionIds) teams.set(id, (teams.get(id) ?? 0) + 1)
+  const teams = new Map(divisionTeams.map(row => [row.divisionId, row.teams]))
   const entries: DivisionTabEntry[] = [
     ...seasons.map(season => ({
       kind: 'season' as const,

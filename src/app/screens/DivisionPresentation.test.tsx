@@ -545,4 +545,218 @@ describe("a division's season row", function () {
     await show({ ...division, season: null }, client, () => undefined)
     expect(seasonRow()).equals(null)
   })
+  it("reads the season row as the season's, and grows it in when a re-read gives one", async function () {
+    const summary = {
+      ...division,
+      name: 'C',
+      leagueId: 'lea_demo',
+      season: null
+    }
+    let now: { id: string; name: string } | null = null
+    const read = reading(() => now as { id: string; name: string })
+    await show(summary, read, () => undefined)
+    expect(seasonRow()).equals(null)
+    await act(async () => {
+      root!.render(presentation(summary, read, () => undefined, false))
+    })
+    now = { id: 'szn_spring', name: 'Spring 2027' }
+    await act(async () => {
+      root!.render(presentation(summary, read, () => undefined, true))
+      await delay(20)
+    })
+    expect(seasonRow()?.textContent).includes('Spring 2027 • Season')
+    expect(
+      document.querySelector('[data-testid="hero-kind-pill"]')?.textContent
+    ).equals('Division')
+  })
+})
+
+describe("a division's Orgs tab", function () {
+  const orgsSummary = {
+    ...division,
+    name: 'C',
+    leagueId: 'lea_demo',
+    season: { id: 'szn_spring', name: 'Spring 2027' }
+  }
+  /** The division's own read: its league and season, or a refusal. */
+  const reads = (answer: 'league' | 'refused' | 'held'): TeamStationClient =>
+    new Proxy(
+      {},
+      {
+        get: (_, name) =>
+          name === 'group'
+            ? async () => {
+                if (answer === 'refused') throw new Error('offline')
+                if (answer === 'held') return await new Promise(() => {})
+                return asGroupDetail({
+                  group: asPublicGroup({
+                    id: 'sea_spring',
+                    kind: 'division',
+                    name: 'C',
+                    imageUrl: null,
+                    locality: null,
+                    leagueId: 'lea_demo',
+                    season: { id: 'szn_spring', name: 'Spring 2027' }
+                  }),
+                  parents: [
+                    asPublicGroup({
+                      id: 'lea_demo',
+                      kind: 'league',
+                      name: 'Demo League',
+                      imageUrl: null,
+                      locality: null
+                    })
+                  ],
+                  children: [],
+                  participatingDivisions: [],
+                  competingTeams: [],
+                  staff: [],
+                  games: [],
+                  nonMemberView: false,
+                  canManage: false,
+                  canViewPrivate: true
+                })
+              }
+            : async () => []
+      }
+    ) as TeamStationClient
+  async function open(
+    shown: typeof division,
+    read: TeamStationClient,
+    initialTab?: string,
+    opened: string[] = []
+  ): Promise<void> {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SceneShownProvider value>
+            <DivisionPresentation
+              client={read}
+              division={shown}
+              initialTab={initialTab}
+              onOpenGame={() => undefined}
+              onOpenTeam={() => undefined}
+              onOpenSeason={id => opened.push(`season ${id}`)}
+              onOpenLeague={id => opened.push(`league ${id}`)}
+            />
+          </SceneShownProvider>
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+  }
+  const click = async (label: string): Promise<void> => {
+    const node = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+    expect(node, label).not.equals(null)
+    await act(async () => {
+      node!.click()
+      await delay(10)
+    })
+  }
+
+  it('comes last for a division with a league, and opens on its address', async function () {
+    const opened: string[] = []
+    await open(orgsSummary, reads('league'), 'orgs', opened)
+    const tabs = pillTabs()
+    expect(tabs.labels.at(-1)).equals('Orgs')
+    expect(tabs.selected).equals('Orgs')
+    const words = document.body.textContent ?? ''
+    expect(words.indexOf('PARENT LEAGUE')).lessThan(
+      words.indexOf('PARENT SEASON')
+    )
+    await click('Demo League')
+    await click('Spring 2027, Season')
+    expect(opened).deep.equals(['league lea_demo', 'season szn_spring'])
+  })
+
+  it('forgets the last division’s league when given another', async function () {
+    await open(orgsSummary, reads('league'), 'orgs')
+    expect(document.body.textContent).includes('PARENT LEAGUE')
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SceneShownProvider value>
+            <DivisionPresentation
+              client={reads('held')}
+              division={{ ...orgsSummary, id: 'sea_other' }}
+              initialTab="orgs"
+              onOpenGame={() => undefined}
+              onOpenTeam={() => undefined}
+            />
+          </SceneShownProvider>
+        </ThemeProvider>
+      )
+      await delay(400)
+    })
+    expect(document.body.textContent).not.includes('PARENT LEAGUE')
+  })
+
+  it('goes to its first tab when a read takes the division out of its league while Orgs is open', async function () {
+    const corrected: Array<[string, unknown]> = []
+    const detail = await reads('league').group({
+      kind: 'division',
+      id: 'sea_spring'
+    })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const read = reads('league')
+    const show = async (league: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SceneShownProvider value>
+              <DivisionPresentation
+                client={read}
+                division={
+                  league ? orgsSummary : { ...orgsSummary, leagueId: null }
+                }
+                publicDetail={
+                  league
+                    ? detail
+                    : {
+                        ...detail,
+                        group: { ...detail.group, leagueId: null },
+                        parents: []
+                      }
+                }
+                initialTab="orgs"
+                onTab={(tab, correcting) => corrected.push([tab, correcting])}
+                onOpenGame={() => undefined}
+                onOpenTeam={() => undefined}
+              />
+            </SceneShownProvider>
+          </ThemeProvider>
+        )
+        await delay(20)
+      })
+    }
+    await show(true)
+    expect(pillTabs().selected).equals('Orgs')
+    expect(corrected).deep.equals([])
+    await show(false)
+    expect(pillTabs().labels).not.includes('Orgs')
+    expect(pillTabs().selected).equals('Standings')
+    expect(corrected).deep.equals([['standings', true]])
+  })
+
+  it('has none for a division with no league', async function () {
+    await open({ ...division, season: null }, client, 'orgs')
+    expect(pillTabs().labels).not.includes('Orgs')
+  })
+
+  it('draws no league row while its read is out, or once it failed', async function () {
+    await open(orgsSummary, reads('held'), 'orgs')
+    expect(document.body.textContent).not.includes('PARENT LEAGUE')
+    expect(document.body.textContent).includes('PARENT SEASON')
+    await act(async () => {
+      root?.unmount()
+    })
+    await open({ ...orgsSummary, season: null }, reads('refused'), 'orgs')
+    expect(document.body.textContent).not.includes('PARENT LEAGUE')
+    expect(document.body.textContent).includes('No organizations you can see')
+  })
 })

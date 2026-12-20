@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { Modal } from './Modal'
 import { PickerDialog } from './PickerDialog'
 
 let root: Root | undefined
@@ -140,5 +141,47 @@ describe('the picker dialog', function () {
     const fibers = drawn()
     expect(widest(fibers)).equals(getTheme().rem(28))
     await close(fibers)
+  })
+
+  it('passes visible to its modal, on when left out', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (visible?: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <PickerDialog
+              {...(visible == null ? {} : { visible })}
+              onClose={() => undefined}
+            >
+              <Text testID="picked">A calendar</Text>
+            </PickerDialog>
+          </ThemeProvider>
+        )
+      })
+    }
+    /** What the dialog told its modal, read from the root down. */
+    const modalVisible = (): unknown => {
+      const container = (
+        host as unknown as Record<string, { stateNode: { current: Fiber } }>
+      )[Object.keys(host).find(one => one.startsWith('__reactContainer'))!]
+      const all: Fiber[] = []
+      const visit = (one: Fiber | null): void => {
+        for (let child = one; child != null; child = child.sibling) {
+          all.push(child)
+          visit(child.child)
+        }
+      }
+      visit(container.stateNode.current)
+      return all.find(one => one.type === Modal)?.memoizedProps?.visible
+    }
+    await draw()
+    expect(modalVisible()).equals(true)
+    await draw(true)
+    expect(modalVisible()).equals(true)
+    // Kept drawn while hidden, its modal is told so and fades out.
+    await draw(false)
+    expect(modalVisible()).equals(false)
   })
 })

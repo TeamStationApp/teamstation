@@ -1218,6 +1218,8 @@ export const enUs = {
   role_spectator_detail_team:
     'View all team members, see stats, and watch videos.',
   role_spectator_detail: 'View all members, see stats, and watch videos.',
+  role_spectator_detail_league:
+    'View all members, see stats, and watch videos. The league’s People tab lists admins and staff only, so somebody with no other role is not listed there.',
   role_scorekeeper_all: 'Scorekeepers can do this',
   role_save: 'Save',
   role_cancel: 'Cancel',

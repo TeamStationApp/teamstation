@@ -106,15 +106,31 @@ export function RosterDragGroup({
     }
   }, [reduced, scale])
   const [origin, setOrigin] = useState({ x: 0, y: 0 })
+  const place = (position: RosterRect): void => {
+    setOrigin(previous =>
+      previous.x === position.x && previous.y === position.y
+        ? previous
+        : { x: position.x, y: position.y }
+    )
+  }
   useEffect(() => {
-    const timer = setInterval(() => {
-      engine.tick().catch(() => {
-        engine.cancel()
-      })
-    }, 80)
-    return () => {
+    // Only while a card is held: a list at rest wakes for nothing.
+    let timer: ReturnType<typeof setInterval> | undefined
+    const hold = (held: boolean): void => {
       clearInterval(timer)
+      timer = held
+        ? setInterval(() => {
+            engine.tick().catch(() => {
+              engine.cancel()
+            })
+          }, 80)
+        : undefined
+    }
+    engine.heldListeners.add(hold)
+    return () => {
       engine.cancel()
+      engine.heldListeners.delete(hold)
+      clearInterval(timer)
     }
   }, [engine])
   useEffect(() => {
@@ -122,12 +138,7 @@ export function RosterDragGroup({
     let current = true
     measureRosterView(root.current)
       .then(position => {
-        if (current)
-          setOrigin(previous =>
-            previous.x === position.x && previous.y === position.y
-              ? previous
-              : position
-          )
+        if (current) place(position)
       })
       .catch(() => undefined)
     return () => {
@@ -142,7 +153,7 @@ export function RosterDragGroup({
         style={{ flex: 1, minHeight: 0 }}
         onLayout={() => {
           measureRosterView(root.current)
-            .then(setOrigin)
+            .then(place)
             .catch(() => undefined)
         }}
       >
