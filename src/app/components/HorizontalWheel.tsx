@@ -86,12 +86,35 @@ const GLIDE = {
 const WHEEL_IDLE_MS = 80
 /** Gesture handler's press for Enter and Space, read on the UI thread. */
 const KEY_PRESS = PointerType.KEY
+/**
+ * The on-screen step between numbers, half the wheel's logical pitch. The
+ * offset, snapping and decay all stay in `WHEEL_PITCH` units (`wheelTouch`
+ * works in those); only the drawing and the finger's points are scaled by
+ * `SCALE` between the two.
+ */
+const STEP = WHEEL_PITCH / 2
+const SCALE = WHEEL_PITCH / STEP
+/** Half the width of the centre's tap target, in points. */
+const CENTRE_HIT = STEP * 0.75
+/** Each number out from the centre is 15% smaller again, compounding. */
+const STEP_SHRINK = 0.85
+
+/**
+ * A number's scale at `distance` numbers from the centre: a fall-off that
+ * halves it by two numbers out, times a further 15% a number, compounding.
+ * 1 at the centre; continuous, so it eases with the offset and never bounces.
+ */
+function numberScale(distance: number): number {
+  'worklet'
+  const d = Math.abs(distance)
+  return (1 / (1 + 0.5 * d)) * Math.pow(STEP_SHRINK, d)
+}
 
 /** The wheel's fixed width on this screen: seven numbers, or five. */
 export function useHorizontalWheelWidth(): number {
   const theme = useTheme()
   const screen = useWindowDimensions()
-  return wheelCells(screen.width, theme.rem(1)) * WHEEL_PITCH
+  return wheelCells(screen.width, theme.rem(1)) * STEP
 }
 
 /** A browser's scroll wheel or trackpad event, as the wheel reads it. */
@@ -280,7 +303,7 @@ function wheelMotion(
         y,
         time: Date.now(),
         index: at / WHEEL_PITCH,
-        centered: Math.abs(x - latest.current.width / 2) <= WHEEL_PITCH / 2,
+        centered: Math.abs(x - latest.current.width / 2) <= CENTRE_HIT,
         axis: null,
         moving: at !== target * WHEEL_PITCH
       }
@@ -299,7 +322,13 @@ function wheelMotion(
       if (canceled) glide(latest.current.index, 0, false)
       else
         glide(
-          dragIndex(touch, x, latest.current.limit, velocityX),
+          // The finger's points, in the offset's units.
+          dragIndex(
+            { ...touch, x: touch.x * SCALE },
+            x * SCALE,
+            latest.current.limit,
+            velocityX * SCALE
+          ),
           velocityX,
           true
         )
@@ -325,7 +354,7 @@ function wheelMotion(
         glide(
           clamp(
             Math.round(
-              start.index + (x - latest.current.width / 2) / WHEEL_PITCH
+              start.index + (x - latest.current.width / 2) / STEP
             )
           ),
           0,
@@ -337,12 +366,12 @@ function wheelMotion(
       swipe ??= { offset: grab().at }
       const active = swipe
       clearTimeout(active.timer)
-      active.offset += dx
+      active.offset += dx * SCALE
       whenDrawn(() => {
         offset.value = rubberBand(
           active.offset,
           latest.current.limit,
-          latest.current.width
+          latest.current.width * SCALE
         )
       })
       // The trackpad's own momentum arrives as more scroll events; once they
@@ -397,7 +426,7 @@ export function HorizontalWheel({
   const styles = getStyles(useTheme())
   const width = useHorizontalWheelWidth()
   /** How many numbers out from the centre the wheel's edge is. */
-  const edge = (width / WHEEL_PITCH - 1) / 2
+  const edge = (width / STEP - 1) / 2
   const view = useRef<React.ComponentRef<typeof View>>(null)
   const offset = useSharedValue(index * WHEEL_PITCH)
   const [centre, setCentre] = useState(index)
@@ -498,9 +527,9 @@ export function HorizontalWheel({
       if (grip.value === 1) scheduleOnRN(drag)
       grip.value = 2
       offset.value = rubberBand(
-        gripAt.value + gripX.value - x,
+        gripAt.value + (gripX.value - x) * SCALE,
         bounds.value.limit,
-        bounds.value.width
+        bounds.value.width * SCALE
       )
     }
     return {
@@ -599,7 +628,7 @@ export function HorizontalWheel({
       >
         <View
           pointerEvents="none"
-          style={[styles.selected, { left: (width - WHEEL_PITCH) / 2 }]}
+          style={[styles.selected, { left: (width - SELECTED) / 2 }]}
         />
         <WheelStrip key={anchor.key} base={anchor.base} offset={offset}>
           {still == null
@@ -664,7 +693,7 @@ function WheelStrip(props: {
   /** Whether this strip has left `base`; it lives only until the next rest. */
   const moved = useSharedValue(false)
   const slide = useAnimatedStyle(() => {
-    const shift = base * WHEEL_PITCH - offset.value
+    const shift = (base * WHEEL_PITCH - offset.value) / SCALE
     if (shift === 0 && !moved.value) return {}
     // Once moved it keeps its transform, even passing back through 0, so it
     // never leaves a stale one behind on the view.
@@ -698,12 +727,11 @@ function WheelNumber(props: {
   const { index, base, offset, edge } = props
   const styles = getStyles(useTheme())
   /** Where the strip carries it: never read from the offset. */
-  const place = (index - base) * WHEEL_PITCH
+  const place = (index - base) * STEP
   const look = useAnimatedStyle(() => {
-    const { scale, opacity } = numberLook(
-      (index * WHEEL_PITCH - offset.value) / WHEEL_PITCH,
-      edge
-    )
+    const distance = (index * WHEEL_PITCH - offset.value) / WHEEL_PITCH
+    const { opacity } = numberLook(distance, edge)
+    const scale = numberScale(distance)
     // The place is in the same transform as the scale, which would
     // otherwise replace it.
     return { opacity, transform: [{ translateX: place }, { scale }] }
@@ -738,8 +766,9 @@ function RestingNumber(props: {
 }): React.ReactElement {
   const { index, base, edge } = props
   const styles = getStyles(useTheme())
-  const x = (index - base) * WHEEL_PITCH
-  const { scale, opacity } = numberLook(x / WHEEL_PITCH, edge)
+  const x = (index - base) * STEP
+  const { opacity } = numberLook(index - base, edge)
+  const scale = numberScale(index - base)
   return (
     <View
       pointerEvents="none"
@@ -774,6 +803,9 @@ function NumberText(props: {
 }
 
 /** Which way a number is drawn, for the page's tests. */
+/** The centre's highlight: room for its full-size number, not a whole pitch. */
+const SELECTED = STEP * 1.5
+
 const MOVING = { wheelNumber: 'animated' }
 const RESTING = { wheelNumber: 'resting' }
 
@@ -786,7 +818,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   selected: {
     position: 'absolute',
     top: 6,
-    width: WHEEL_PITCH,
+    width: SELECTED,
     height: 36,
     backgroundColor: theme.containerBackgroundColor,
     borderBottomWidth: 1,

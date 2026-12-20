@@ -25,6 +25,7 @@ import {
 import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
 import { MotionListCard } from '../components/MotionListCard'
+import { PersonRow } from '../components/PeopleList'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { useHeld, usePresence, useStateMotion } from '../components/stateMotion'
@@ -275,6 +276,42 @@ export function LeagueAssessmentsScreen({
       seq.current++
     }
   }, [fail, load, shown, recordId, page, readPeople])
+  // The Players and Assessors lists draw each person's picture and
+  // affiliation line beside their name, read again as the people change.
+  const [listPeople, setListPeople] = useState<ReadonlyMap<
+    string,
+    PoolDetail
+  > | null>(null)
+  const listRole =
+    page === 'players' || page === 'playersAdd'
+      ? 'player'
+      : page === 'assessors' || page === 'assessorsAdd'
+        ? 'assessor'
+        : null
+  const listVersion = detail?.version
+  useEffect(() => {
+    if (!shown || recordId == null || listRole == null) return
+    let current = true
+    api
+      .people(leagueId, recordId, listRole)
+      .then(({ people }) => {
+        if (current)
+          setListPeople(
+            new Map(
+              people.map(p => [
+                p.userId,
+                { avatarUrl: p.avatarUrl, associations: p.associations }
+              ])
+            )
+          )
+      })
+      .catch(() => {
+        // The rows draw names alone without it.
+      })
+    return () => {
+      current = false
+    }
+  }, [api, leagueId, recordId, listRole, listVersion, shown])
   const liveResults =
     shown && page === 'results' && info != null && info.state !== 'closed'
   useEffect(() => {
@@ -749,11 +786,20 @@ export function LeagueAssessmentsScreen({
               />
             )}
             {info.players.map(p => (
-              <ListRow
+              <PersonRow
                 key={p.userId}
-                title={p.name}
-                trailing={p.number == null ? '—' : '#' + p.number}
-                disabled={busy}
+                person={{
+                  userId: p.userId,
+                  shortName:
+                    p.number == null ? p.name : p.name + ' #' + p.number,
+                  section: 'player',
+                  staffRoles: [],
+                  positions: [],
+                  avatarUrl: listPeople?.get(p.userId)?.avatarUrl ?? null,
+                  inheritedFrom: null,
+                  jersey: null,
+                  affiliations: listPeople?.get(p.userId)?.associations
+                }}
                 onPress={
                   editable
                     ? () => {
@@ -814,13 +860,25 @@ export function LeagueAssessmentsScreen({
         {info.assessors.length > 0 ? (
           <ListCard>
             {info.assessors.map(p => (
-              <ListRow
+              <PersonRow
                 key={p.userId}
-                title={p.name}
-                disabled={busy}
+                person={{
+                  userId: p.userId,
+                  shortName: p.name,
+                  section: 'staff',
+                  staffRoles: [],
+                  positions: [],
+                  avatarUrl: listPeople?.get(p.userId)?.avatarUrl ?? null,
+                  inheritedFrom: null,
+                  jersey: null,
+                  affiliations: listPeople?.get(p.userId)?.associations
+                }}
                 onPress={
                   editable
                     ? () => {
+                        // PersonRow has no disabled state: a press while a
+                        // write runs does nothing, as before.
+                        if (saving.current) return
                         setRemove({
                           kind: 'assessors',
                           id: p.userId,
