@@ -578,9 +578,8 @@ describe('creation and organization interface behavior', () => {
     )
     await fill('Division name', 'Demo New Division')
     await press('Continue')
+    // Made in its league, it asks for no photo: the dates are the last step.
     await press(seasonTimeFrames()[1].label)
-    await press('Continue')
-    await press('Use initials')
     await press('Create Division')
     expect(zone).equals('America/New_York')
   })
@@ -716,12 +715,13 @@ describe('creation and organization interface behavior', () => {
       />
     )
     await fill('Division name', 'C')
-    await press('Continue')
-    // The photo is the last step: the season holds the dates.
+    // The name is the only step: the season holds the dates, and the
+    // league's picture stands for it until one is chosen.
     expect(document.body.textContent).not.includes('Custom time frame')
-    await press('Use initials')
+    expect(document.body.textContent).not.includes('Use initials')
     await press('Create Division')
     expect(sent).length(1)
+    expect(sent[0].picture).equals(undefined)
     expect(sent[0]).deep.include({
       kind: 'division',
       name: 'C',

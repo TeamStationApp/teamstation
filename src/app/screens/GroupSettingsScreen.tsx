@@ -330,6 +330,15 @@ export function GroupSettingsScreen({
                       endsOn={detail.group.endsOn}
                       emptyText="Not set"
                       busy={busy}
+                      notes={[
+                        ...(detail.group.season != null &&
+                        detail.group.datesOverridden !== true
+                          ? [
+                              'From the season. Dates chosen here are this division’s own.'
+                            ]
+                          : []),
+                        'Editing this reference time frame does not move scheduled games.'
+                      ]}
                       // A division of a season takes its season's dates until
                       // dates chosen here set its own (the server marks them
                       // overridden).
@@ -346,7 +355,7 @@ export function GroupSettingsScreen({
                       </CardContent>
                     )}
                     {detail.group.season != null &&
-                      (detail.group.datesOverridden === true ? (
+                      detail.group.datesOverridden === true && (
                         <ListRow
                           title="Use the season’s dates"
                           subtitle={detail.group.season.name}
@@ -361,16 +370,7 @@ export function GroupSettingsScreen({
                                 }
                           }
                         />
-                      ) : (
-                        <Text style={styles.hint}>
-                          From the season. Dates chosen here are this division’s
-                          own.
-                        </Text>
-                      ))}
-                    <Text style={styles.hint}>
-                      Editing this reference time frame does not move scheduled
-                      games.
-                    </Text>
+                      )}
                   </>
                 )}
                 <PlayerNamePrivacyRow

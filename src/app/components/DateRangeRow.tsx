@@ -175,6 +175,8 @@ export interface DateRangeRowProps extends DateRangeChoice {
   busy?: boolean
   /** Opens the host's own dialog in place of the row's. */
   onOpen?: () => void
+  /** Lines under the title, wrapped, as a row's subtitle reads. */
+  notes?: readonly string[]
 }
 
 /** One date range as a row of its caller's card, which opens its calendar. */
@@ -185,9 +187,18 @@ export function DateRangeRow({
   disabled = false,
   busy = false,
   onOpen,
+  notes = [],
   ...range
 }: DateRangeRowProps): React.ReactElement {
   const styles = getStyles(useTheme())
+  const detailContent =
+    notes.length === 0
+      ? undefined
+      : notes.map(note => (
+          <Text key={note} style={styles.note}>
+            {note}
+          </Text>
+        ))
   const [open, setOpen] = useState(false)
   const value = dateRangeText(range, emptyText, range.seasons)
   const name = accessibilityLabel ?? `${title}: ${value}`
@@ -207,7 +218,12 @@ export function DateRangeRow({
         accessibilityState={{ disabled: true }}
         aria-disabled
       >
-        <ListRow title={title} end={end} keepTitle />
+        <ListRow
+          title={title}
+          end={end}
+          keepTitle
+          detailContent={detailContent}
+        />
       </View>
     )
   return (
@@ -217,6 +233,7 @@ export function DateRangeRow({
         keepTitle
         accessibilityLabel={name}
         end={end}
+        detailContent={detailContent}
         disabled={busy}
         onPress={
           onOpen ??
@@ -238,6 +255,7 @@ export function DateRangeRow({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  note: { color: theme.secondaryTextColor, fontSize: theme.rem(0.875) },
   // The range's own width, so it reads on one line wherever the row has room
   // for it and the title; on a narrower row it wraps and the title stays whole
   // (up to half the row, past which the title gives way).

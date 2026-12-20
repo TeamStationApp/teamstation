@@ -220,8 +220,9 @@ describe('a division’s time frame', () => {
       timeFrameRow()!.compareDocumentPosition(alerts[0]) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
+    // The row's own note stays, above the alert.
     expect(text()).includes(
-      'The division could not be savedEditing this reference time frame'
+      'Editing this reference time frame does not move scheduled games.'
     )
     // Inset as the card's content, not against its edge.
     expect(getComputedStyle(alerts[0].parentElement!).paddingLeft).equals(
