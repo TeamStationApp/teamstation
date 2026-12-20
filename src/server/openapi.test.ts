@@ -741,7 +741,12 @@ describe('the API document', function () {
     // A division's edit moves it to another season, or drops its override.
     const edit = paths['/groups/{kind}/{id}'].put
     const fields = schemaOf(edit).properties
-    expect(fields.seasonId).deep.include({ type: 'string', pattern: '^szn_' })
+    // Null takes it out of its season, back to its league.
+    expect(fields.seasonId).deep.include({
+      type: ['string', 'null'],
+      pattern: '^szn_'
+    })
+    expect(fields.seasonId.description).includes('null')
     expect(fields.datesOverridden.type).equals('boolean')
     expect(fields.datesOverridden.description).includes('`false`')
     expect(edit.description).includes('override')

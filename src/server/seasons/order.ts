@@ -9,16 +9,26 @@ import type { Database } from '../db/database'
  * it, and the Season screen's Sort writes it as the umpire screen's save does.
  */
 
-/** A division as the order reads it: its position, or null for none. */
+/**
+ * A division as the order reads it: its position, or null for none, and its
+ * start date, which orders those with none.
+ */
 export interface OrderedDivision {
   id: string
   name: string
   position: number | null
+  starts_on?: Date | string | null
+}
+
+function startKey(value: Date | string | null | undefined): string {
+  if (value == null) return ''
+  return typeof value === 'string' ? value : value.toISOString()
 }
 
 /**
- * The league's division order: by position, then those with none by name,
- * then by id. A new array; `rows` is left as it was.
+ * The league's division order: by position, a manual sort's; then those with
+ * none most recent first, by start date, newest at the top; then by name and
+ * id. A new array; `rows` is left as it was.
  */
 export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {
@@ -26,6 +36,9 @@ export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
       return a.position - b.position
     if (a.position == null && b.position != null) return 1
     if (a.position != null && b.position == null) return -1
+    const aStart = startKey(a.starts_on)
+    const bStart = startKey(b.starts_on)
+    if (aStart !== bStart) return aStart < bStart ? 1 : -1
     const name = a.name.localeCompare(b.name)
     if (name !== 0) return name
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0

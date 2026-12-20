@@ -128,7 +128,7 @@ export async function createGroup(
           id,
           name: body.name,
           league_id: leagueId,
-          // Without one, a league division gets a season of its own.
+          // Without one, a league division reports to its league, seasonless.
           season_id: season?.id ?? null,
           year: Number(startsOn.slice(0, 4)),
           starts_on: startsOn,

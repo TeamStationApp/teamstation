@@ -165,6 +165,7 @@ export async function requirements(
       'divisions.name',
       'divisions.logo_path',
       'leagues.logo_path as league_logo_path',
+      'divisions.starts_on',
       'divisions.ends_on',
       'divisions.timezone',
       'r.level_id',

@@ -55,6 +55,7 @@ import {
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
@@ -93,6 +94,7 @@ import {
 import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
 import { LevelPeopleTab } from './LevelPeopleTab'
+import { DivisionOrgs } from './OrgsTab'
 import { battingColumns, pitchingColumns } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { useBreakParent } from './useBreakParent'
@@ -131,8 +133,10 @@ export interface DivisionPresentationProps {
   /** The group's Add People screen, from Add Staff and Add Spectator. */
   onAddPeople?: (role?: 'admin') => void
   onSettings?: () => void
-  /** The division's season, from the hero's season row. */
+  /** The division's season, from the hero's season row and the Orgs tab. */
   onOpenSeason?: (seasonId: string) => void
+  /** The division's league, from the Orgs tab. */
+  onOpenLeague?: (leagueId: string) => void
   initialTab?: string
   onTab?: (tab: string, correcting?: TabCorrection) => void
   initialWhen?: When
@@ -145,7 +149,14 @@ export interface DivisionPresentationProps {
 }
 
 type TabId =
-  'standings' | 'schedule' | 'stats' | 'videos' | 'teams' | 'chats' | 'people'
+  | 'standings'
+  | 'schedule'
+  | 'stats'
+  | 'videos'
+  | 'teams'
+  | 'chats'
+  | 'people'
+  | 'orgs'
 const TABS = [
   { id: 'standings' as const, label: 'Standings' },
   { id: 'schedule' as const, label: 'Schedule' },
@@ -154,6 +165,7 @@ const TABS = [
   { id: 'teams' as const, label: 'Teams' }
 ]
 const PEOPLE_TAB = { id: 'people' as const, label: 'People' }
+const ORGS_TAB = { id: 'orgs' as const, label: 'Orgs' }
 const WHEN_TABS = [
   { id: 'past' as const, label: 'Past' },
   { id: 'upcoming' as const, label: 'Upcoming' },
@@ -317,12 +329,15 @@ export function DivisionPresentation(
       : loadedPeople === true
   const waitingForPeople =
     initialTab === 'people' && publicDetail == null && loadedPeople == null
+  const hasLeague = (publicDetail?.group.leagueId ?? division.leagueId) != null
   const tabs = [
     ...(mayView
       ? TABS
       : TABS.filter(item => item.id === 'schedule' || item.id === 'teams')),
     { id: 'chats' as const, label: 'Chats' },
-    ...(seesPeople ? [PEOPLE_TAB] : [])
+    ...(seesPeople ? [PEOPLE_TAB] : []),
+    // The league and season it belongs to; a division with no league has none.
+    ...(hasLeague ? [ORGS_TAB] : [])
   ]
   const defaultTab = mayView ? 'standings' : 'schedule'
   const allowedTab = (id?: string): TabId =>
@@ -762,6 +777,7 @@ export function DivisionPresentation(
               size={2.25}
             />
             <Text style={styles.divisionName}>{division.name}</Text>
+            <KindPill label="Division" />
             {props.onSettings != null && publicDetail == null ? (
               <ManageGear
                 client={client}
@@ -1114,6 +1130,18 @@ export function DivisionPresentation(
               onLoadPreview={props.onLoadChatPreview}
             />
           )}
+          {tab === 'orgs' && hasLeague && (
+            <DivisionOrgs
+              league={{
+                id: leagueId!,
+                name: league?.name ?? '',
+                imageUrl: league?.imageUrl ?? leagueMark ?? null
+              }}
+              season={season ?? null}
+              onOpenLeague={props.onOpenLeague}
+              onOpenSeason={props.onOpenSeason}
+            />
+          )}
           {tab === 'people' && seesPeople && (
             <LevelPeopleTab
               client={client}
@@ -1203,7 +1231,7 @@ function SeasonRow({
         size={1.25}
       />
       <Text style={styles.seasonName} numberOfLines={1}>
-        {season.name}
+        {`${season.name} • Season`}
       </Text>
     </>
   )
@@ -1213,6 +1241,8 @@ function SeasonRow({
       accessibilityRole="button"
       accessibilityLabel={`Open season ${season.name}`}
       onPress={onOpen}
+      // The card's line spacing, with a full-size target to tap.
+      hitSlop={{ top: 12, bottom: 12, left: 0, right: 12 }}
       style={({ pressed }) => [styles.seasonRow, pressed && styles.pressed]}
     >
       {content}
@@ -1467,8 +1497,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    gap: theme.rem(theme.spaceXsRem),
-    minHeight: 44
+    gap: theme.rem(theme.spaceXsRem)
   },
   seasonName: {
     flexShrink: 1,

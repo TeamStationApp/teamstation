@@ -39,6 +39,7 @@ import { useSceneShown } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
+import { plural } from '../locales/strings'
 import { loggedFetch, playbackOutcome } from '../player/playbackFetchLog'
 import { HOME_GUARDED, HOME_LISTS, HOME_RECENT } from '../sync/documentKeys'
 import { OFFLINE_UNPLAYABLE, usePhoneOffline } from '../sync/useOffline'
@@ -57,6 +58,7 @@ import {
   readHomeListExpanded,
   writeHomeListExpanded
 } from './homeListExpanded'
+import { homeSeasons } from './homeSeasons'
 import { recentGameIsCurrent } from './recentGameWindow'
 
 export interface HomeScreenProps {
@@ -70,6 +72,8 @@ export interface HomeScreenProps {
   ) => void
   onCreateGroup?: (kind: GroupKind) => void
   onOpenGroup?: (ref: GroupRef) => void
+  /** A season on Home's Seasons list. */
+  onOpenSeason?: (seasonId: string) => void
   /**
    * A player the person is a guardian of, opened with no team: their whole
    * career rather than one team's part of it.
@@ -394,6 +398,9 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   const teamWindow = windowHomeList(teams, expanded.teams)
   const divisionWindow = windowHomeList(divisions, expanded.divisions)
   const leagueWindow = windowHomeList(leagues, expanded.leagues)
+  // The seasons that hold the user's divisions, each once, in the divisions'
+  // order. Seasons are made in their league, never from Home.
+  const seasons = homeSeasons(divisions)
   const counts = {
     league: leagues.length,
     division: divisions.length,
@@ -720,6 +727,29 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       </View>
     ),
 
+    seasons.length > 0 && (
+      <View key="seasons" style={styles.section}>
+        <SectionHeader title="Seasons" />
+        <ListCard>
+          {seasons.map(season => (
+            <ListRow
+              key={season.id}
+              title={season.name}
+              subtitle={plural(season.divisions, '%s division', '%s divisions')}
+              group={{
+                kind: 'league',
+                id: season.leagueId,
+                name: season.name,
+                uri: season.leaguePictureUrl
+              }}
+              onPress={() => {
+                props.onOpenSeason?.(season.id)
+              }}
+            />
+          ))}
+        </ListCard>
+      </View>
+    ),
     counts.division > 0 && (
       <View key="divisions" style={styles.section}>
         <SectionHeader title="Divisions" actions={sectionActions('division')} />

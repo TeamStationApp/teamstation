@@ -96,6 +96,7 @@ async function seasonDivisions(
       'divisions.season_id',
       'divisions.league_id',
       'divisions.logo_path',
+      'divisions.starts_on',
       'p.position'
     ])
     .select(
@@ -459,7 +460,7 @@ export async function copyDivisions(
         'p.division_id',
         'divisions.id'
       )
-      .select(['divisions.id', 'p.position'])
+      .select(['divisions.id', 'divisions.starts_on', 'p.position'])
       .select(COPIED_COLUMNS.map(column => `divisions.${column}` as const))
       .where('divisions.season_id', '=', fromSeasonId)
       .execute()

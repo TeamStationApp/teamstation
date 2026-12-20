@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail } from '../../common/publicGroups'
+import { readEverySeason, type SeasonSummary } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import {
   Button,
@@ -16,6 +17,7 @@ import {
   SectionHeader,
   TextField
 } from '../components'
+import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { LocationRow } from '../components/LocationRow'
 import { useSceneReveals } from '../components/sceneShown'
@@ -77,6 +79,9 @@ export function GroupSettingsScreen({
   const [error, setError] = useState('')
   // A refused time frame, said under its row rather than at the foot.
   const [frameError, setFrameError] = useState('')
+  /** The league's seasons for Add to season; undefined while read. */
+  const [seasonChoices, setSeasonChoices] = useState<SeasonSummary[]>()
+  const [choosingSeason, setChoosingSeason] = useState(false)
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const lastName = useRef<string | undefined>(undefined)
@@ -279,6 +284,43 @@ export function GroupSettingsScreen({
                     }
                   />
                 )}
+                {kind === 'division' && detail.group.leagueId != null && (
+                  <ListRow
+                    title={
+                      detail.group.season == null
+                        ? 'Add to season'
+                        : 'Remove from season'
+                    }
+                    subtitle={
+                      detail.group.season == null
+                        ? 'Reports to its league with no season'
+                        : `${detail.group.season.name} • Season`
+                    }
+                    onPress={
+                      busy
+                        ? undefined
+                        : () => {
+                            if (detail.group.season != null) {
+                              update({ seasonId: null }, setFrameError).catch(
+                                () => undefined
+                              )
+                              return
+                            }
+                            setSeasonChoices(undefined)
+                            setChoosingSeason(true)
+                            readEverySeason(
+                              client,
+                              detail.group.leagueId!
+                            ).then(setSeasonChoices, () => {
+                              setChoosingSeason(false)
+                              setFrameError(
+                                'The seasons could not load. Retry.'
+                              )
+                            })
+                          }
+                    }
+                  />
+                )}
                 {kind === 'division' && (
                   <>
                     <DateRangeRow
@@ -453,6 +495,31 @@ export function GroupSettingsScreen({
           </>
         )}
       </View>
+      {choosingSeason && (
+        <ChoiceSheet
+          title={
+            seasonChoices == null
+              ? 'Loading seasons…'
+              : seasonChoices.length === 0
+                ? 'No seasons in this league yet'
+                : 'Add to season'
+          }
+          choices={(seasonChoices ?? []).map(season => ({
+            label: season.name,
+            id: season.id,
+            detail: seasonPeriodLabel(season.startsOn, season.endsOn),
+            onPress: () => {
+              setChoosingSeason(false)
+              update({ seasonId: season.id }, setFrameError).catch(
+                () => undefined
+              )
+            }
+          }))}
+          onClose={() => {
+            setChoosingSeason(false)
+          }}
+        />
+      )}
     </Screen>
   )
 }

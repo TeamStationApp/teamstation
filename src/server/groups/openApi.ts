@@ -42,7 +42,7 @@ const action = {
       type: 'string',
       pattern: '^szn_',
       description:
-        'Only on an `attach` of a division to a league: the league season it joins, whose dates it takes. Without it the division gets a season of its own. A season of another league answers 409, as does one where a team of the division already plays in another of its divisions; one there is not answers 404.'
+        'Only on an `attach` of a division to a league: the league season it joins, whose dates it takes. Without it the division reports to the league with no season. A season of another league answers 409, as does one where a team of the division already plays in another of its divisions; one there is not answers 404.'
     }
   }
 }
@@ -442,10 +442,10 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             endsOn: { type: 'string', format: 'date' },
             timezone: { type: 'string' },
             seasonId: {
-              type: 'string',
+              type: ['string', 'null'],
               pattern: '^szn_',
               description:
-                'A division only: moves it into another season of its league, for the league\u2019s administrators. 409 when a team of the division already plays in another division of that season, or when the season is another league\u2019s. Without an override the division takes the season\u2019s dates; with one it keeps its own.'
+                'A division only: null takes it out of its season, back to its league, keeping its current dates as its own. A season id moves it into another season of its league, for the league\u2019s administrators. 409 when a team of the division already plays in another division of that season, or when the season is another league\u2019s. Without an override the division takes the season\u2019s dates; with one it keeps its own.'
             },
             datesOverridden: {
               type: 'boolean',
@@ -600,7 +600,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
       summary:
         'Create a reference date range division; optional parent league requires its admin',
       description:
-        'Without a `seasonId`, `startsOn`, `endsOn` and `timezone` are required, and a division with a league `parent` gets a season of its own. A `seasonId` needs a league `parent` whose season it is; the division takes the season\u2019s dates, so `startsOn` or `endsOn` sent with it are refused (400), and a `timezone` sent with it is ignored.',
+        'Without a `seasonId`, `startsOn`, `endsOn` and `timezone` are required, and a division with a league `parent` reports to it with no season. A `seasonId` needs a league `parent` whose season it is; the division takes the season\u2019s dates, so `startsOn` or `endsOn` sent with it are refused (400), and a `timezone` sent with it is ignored.',
       security: [{ bearer: [] }],
       requestBody: body({
         type: 'object',

@@ -97,6 +97,7 @@ export function GroupScreen(props: GroupScreenProps): React.ReactElement {
         initialTab={props.initialTab}
         onTab={props.onTab}
         onOpenGame={props.onOpenGame ?? (() => undefined)}
+        onOpenGroup={props.onOpen}
         onOpenPlayer={props.onOpenPlayer}
         onCreateGame={
           props.onCreateGame == null
@@ -272,6 +273,9 @@ function GroupContent({
         }}
         publicDetail={detail}
         onOpenSeason={onOpenSeason}
+        onOpenLeague={leagueId => {
+          onOpen({ kind: 'league', id: leagueId })
+        }}
         onOpenPlayer={
           onOpenPlayer == null
             ? undefined

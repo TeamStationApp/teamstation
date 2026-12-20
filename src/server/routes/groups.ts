@@ -1253,15 +1253,20 @@ export function groupRoutes(
           Object.hasOwn(req.body ?? {}, 'endsOn') ||
           req.body?.timezone != null
         const seasonId: unknown = req.body?.seasonId
+        // Null takes a division out of its season, back to its league.
+        const leavesSeason =
+          req.body != null &&
+          Object.hasOwn(req.body, 'seasonId') &&
+          req.body.seasonId === null
         const override: unknown = req.body?.datesOverridden
-        if (ref.kind !== 'division' && seasonId != null)
+        if (ref.kind !== 'division' && (seasonId != null || leavesSeason))
           throw badRequest('Only a division belongs to a season')
         // The dates that applied before this edit.
         let dates:
           { starts_on: string; ends_on: string; timezone: string } | undefined
         if (
           ref.kind === 'division' &&
-          (datesSent || seasonId != null || override != null)
+          (datesSent || seasonId != null || leavesSeason || override != null)
         ) {
           const row = await trx
             .selectFrom('divisions')
@@ -1319,6 +1324,20 @@ export function groupRoutes(
               )
               season = seasonId
             }
+          }
+          if (leavesSeason && row.season_id != null) {
+            if (row.league_id != null)
+              await requireGroupAdmin(trx, actor, {
+                kind: 'league',
+                id: row.league_id
+              })
+            // Its dates, the season's until now, stay as its own.
+            await trx
+              .updateTable('divisions')
+              .set({ season_id: null, dates_overridden: false })
+              .where('id', '=', ref.id)
+              .execute()
+            season = null
           }
           if (override === false && season != null)
             await trx
