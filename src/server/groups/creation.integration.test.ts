@@ -243,13 +243,24 @@ describe('minimal group creation HTTP service', function () {
       endsOn: '2028-11-30'
     })
     let refusals = 0
-    const otherSeason = (
-      await h.db
-        .selectFrom('divisions')
-        .select('season_id')
-        .where('id', '=', divisionB)
-        .executeTakeFirstOrThrow()
-    ).season_id!
+    // A season of League B, whose Demo Tournament is in it.
+    const otherSeason = 'szn_creation_other'
+    await h.db
+      .insertInto('seasons')
+      .values({
+        id: otherSeason,
+        league_id: f.leagueB,
+        name: 'Tournament 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await h.db
+      .updateTable('divisions')
+      .set({ season_id: otherSeason })
+      .where('id', '=', divisionB)
+      .execute()
     for (const [body, message] of [
       [{ parent: undefined }, 'Choose a season of this league'],
       [{ seasonId: otherSeason }, 'Choose a season of this league'],
@@ -271,8 +282,12 @@ describe('minimal group creation HTTP service', function () {
         .where('name', '=', 'Demo Fall Majors')
         .execute()
     ).length(1)
-    // With a league and no season, the division is its own season; with no
-    // league, it has none.
+    // With a league and no season, the division reports to its league in
+    // none, on its own dates, and no season is made; with no league, it has
+    // none either.
+    const seasons = async (): Promise<number> =>
+      (await h.db.selectFrom('seasons').select('id').execute()).length
+    const held = await seasons()
     const own = await h.request(
       'POST',
       '/divisions',
@@ -289,22 +304,24 @@ describe('minimal group creation HTTP service', function () {
     )
     expect(own.status).equals(201)
     const ownId = ((await own.json()) as { id: string }).id
-    const ownSeason = await h.db
-      .selectFrom('divisions')
-      .innerJoin('seasons', 'seasons.id', 'divisions.season_id')
-      .select(['seasons.name', 'seasons.league_id'])
-      .select(eb =>
-        eb
-          .fn<string>('to_char', ['seasons.starts_on', eb.val('YYYY-MM-DD')])
-          .as('startsOn')
-      )
-      .where('divisions.id', '=', ownId)
-      .executeTakeFirstOrThrow()
-    expect(ownSeason).deep.equals({
-      name: 'Demo Own Season',
+    expect(
+      await h.db
+        .selectFrom('divisions')
+        .select(['league_id', 'season_id', 'dates_overridden'])
+        .select(eb =>
+          eb
+            .fn<string>('to_char', ['starts_on', eb.val('YYYY-MM-DD')])
+            .as('startsOn')
+        )
+        .where('id', '=', ownId)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
       league_id: leagueA,
+      season_id: null,
+      dates_overridden: false,
       startsOn: '2027-06-01'
     })
+    expect(await seasons()).equals(held)
     expect(
       (
         await h.db

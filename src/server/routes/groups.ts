@@ -97,7 +97,7 @@ import {
   refuseSeasonConflict,
   withDivisionConflict
 } from '../seasons/divisionConflict'
-import { renameOwnSeason } from '../seasons/seasons'
+import { leagueDivisionGroups } from '../seasons/seasons'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -756,6 +756,9 @@ export function groupRoutes(
           kind === 'team' ? relatedAnchorAsked(req.query) : undefined
         if (anchor != null && req.query.view !== 'public')
           throw badRequest('relatedTeam and relatedDivision need view=public')
+        const league = kind === 'division' ? req.query.league : undefined
+        if (league != null && req.query.view !== 'public')
+          throw badRequest('league needs view=public')
         if (req.query.view !== 'public' && kind !== 'league') {
           next()
           return
@@ -774,6 +777,20 @@ export function groupRoutes(
               await relatedTeams(db, anchor, media.space, clock.now())
             )
           )
+          return
+        }
+        // Every division of a league, in a season or in none: Add existing
+        // division's list. Anybody reads it, as anybody reads a league.
+        if (league != null) {
+          if (
+            typeof league !== 'string' ||
+            league === '' ||
+            league.length > 100
+          )
+            throw badRequest('Choose a league')
+          if (query !== '')
+            throw badRequest('league does not combine with query')
+          res.json(await leagueDivisionGroups(db, media.space, league))
           return
         }
         let allowedIds: string[] | undefined
@@ -1170,31 +1187,13 @@ export function groupRoutes(
               : 'teams'
         if (req.body?.name != null) {
           const name = clean(asAccountName, req.body.name)
-          const division =
-            ref.kind === 'division'
-              ? await trx
-                  .selectFrom('divisions')
-                  .select(['name', 'season_id'])
-                  .where('id', '=', ref.id)
-                  .executeTakeFirst()
-              : undefined
+          // A division's season keeps its own name: its league's admins
+          // named it.
           await trx
             .updateTable(table)
             .set({ name, updated_at: clock.now() })
             .where('id', '=', ref.id)
             .execute()
-          // The season of its own keeps its name: still the division's.
-          if (division?.season_id != null)
-            await renameOwnSeason(
-              trx,
-              {
-                id: ref.id,
-                seasonId: division.season_id,
-                was: division.name,
-                now: name
-              },
-              clock.now()
-            )
         }
         const privacy = privacyChange
           ? req.body.playerNamePrivacy === null

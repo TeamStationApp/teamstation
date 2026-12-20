@@ -224,10 +224,25 @@ describe('the API key ceiling', function () {
         key
       )
       expect(answer.status).equals(200)
+      // Its divisions report to it with no season.
       expect(
-        ((await answer.json()) as { seasons: Array<{ leagueId: string }> })
-          .seasons[0].leagueId
-      ).equals(f.leagueA)
+        ((await answer.json()) as { seasons: unknown[] }).seasons
+      ).deep.equals([])
+    })
+
+    it('gives a division:read key the league’s divisions, and a league:read key none', async function () {
+      // Every division it holds, Add existing division's list: a filter on
+      // the divisions, in their family.
+      const path = `/divisions?view=public&league=${f.leagueA}`
+      const key = await keyFor(101, ['division:read'])
+      const divisions = await f.h.request('GET', path, undefined, key)
+      expect(divisions.status).equals(200)
+      expect(
+        ((await divisions.json()) as Array<{ leagueId: string }>).every(
+          division => division.leagueId === f.leagueA
+        )
+      ).equals(true)
+      await refusal('GET', path, await keyFor(101, ['league:read']))
     })
 
     it('refuses a division:read key the 2.0 season list and create as a key, not as an update', async function () {

@@ -44,7 +44,7 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
         type: 'array',
         items: division,
         description:
-          'Its divisions in the league division order: by position, those with none after, by name, then id'
+          'Its divisions in the league division order: those with a position first, by position, then by start date, newest first, then by name, then id'
       }
     }
   }
