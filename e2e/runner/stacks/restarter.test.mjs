@@ -344,6 +344,80 @@ describe("the restarter's command line and server", () => {
     )
   })
 
+  it("answers a throw past the route's own catch as JSON with an Error's message or 'unexpected failure'", async () => {
+    // The route answers a failed restart itself; only its log throwing on that answer reaches the server's catch-all.
+    for (const [thrown, error] of [
+      [{ secret: 'a thrown object' }, 'unexpected failure'],
+      ['a thrown string', 'unexpected failure'],
+      [new Error('boom'), 'boom']
+    ]) {
+      const said = []
+      const server = await start({
+        host: '127.0.0.1',
+        port: 0,
+        token: TOKEN,
+        health: 'h',
+        restart: async () => {
+          throw new Error('down')
+        },
+        healthy: async () => {},
+        log: line => {
+          said.push(line)
+          if (line.startsWith('restart failed')) throw thrown
+        }
+      })
+      try {
+        const reply = await fetch(
+          `http://127.0.0.1:${server.address().port}${ROUTE}`,
+          {
+            method: 'POST',
+            headers: { authorization: `Bearer ${TOKEN}` },
+            body: '{}'
+          }
+        )
+        assert.equal(reply.status, 500)
+        assert.equal(reply.headers.get('content-type'), 'application/json')
+        assert.deepEqual(await reply.json(), { error })
+        assert.deepEqual(said, [
+          'restarting teamstation',
+          'restart failed: down'
+        ])
+      } finally {
+        server.closeAllConnections()
+        await new Promise(resolve => server.close(resolve))
+      }
+    }
+  })
+
+  it('only ends an answer whose headers are already sent, and keeps answering', async () => {
+    // A BigInt ms makes the 200's JSON.stringify throw after its headers; the 500 that follows cannot be sent.
+    const server = await start({
+      host: '127.0.0.1',
+      port: 0,
+      token: TOKEN,
+      health: 'h',
+      restart: async () => {},
+      healthy: async () => {},
+      now: () => 0n
+    })
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`
+      const reply = await fetch(`${base}${ROUTE}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}` },
+        body: '{}'
+      })
+      assert.equal(reply.status, 200)
+      assert.equal(await reply.text(), '')
+      const health = await fetch(`${base}/health`)
+      assert.equal(health.status, 200)
+      assert.deepEqual(await health.json(), { ok: true })
+    } finally {
+      server.closeAllConnections()
+      await new Promise(resolve => server.close(resolve))
+    }
+  })
+
   it("runs alone, with node's own modules, as the droplet runs it", () => {
     const dir = mkdtempSync(join(tmpdir(), 'e2e-restarter-'))
     try {
