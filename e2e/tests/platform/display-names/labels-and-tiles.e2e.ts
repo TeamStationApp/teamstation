@@ -98,7 +98,8 @@ export default defineHarness({
     'src/common/names.ts',
     'src/app/components/teamTile.ts',
     'src/app/components/initials.ts',
-    'src/app/components/FittedInitials.tsx'
+    'src/app/components/FittedInitials.tsx',
+    'src/app/screens/OrgsTab.tsx'
   ],
   stack: 'isolated',
   fixtures: ['display-names'],
@@ -235,12 +236,30 @@ export default defineHarness({
         }
       })
       // Demo League B has no picture, nor has its team, Demo Eagles, nor
-      // the reader: one screen with all three.
+      // the reader. A league lists no teams, so its division Demo Tournament
+      // shows them: its Teams tab Demo Eagles, its Orgs tab Demo League B.
       await openSettled(
         ctx,
         web,
-        screens(world).leagueBTeams,
+        screens(world).tournamentTeams,
         named(world, 'Demo Eagles')
+      )
+      await ctx.checkpoint('eagles-tile', {
+        readBack: async () => {
+          holds(
+            tileTint(
+              await tilesOf(web, 'DE'),
+              teamTint(ids.teamB),
+              'Demo Eagles on Demo Tournament’s teams'
+            )
+          )
+        }
+      })
+      await openSettled(
+        ctx,
+        web,
+        screens(world).tournamentOrgs,
+        named(world, 'Demo League B')
       )
       await ctx.checkpoint('tiles', {
         readBack: async () => {
@@ -248,14 +267,7 @@ export default defineHarness({
             tileTint(
               await tilesOf(web, 'DL'),
               leagueTint(ids.leagueB),
-              'Demo League B'
-            )
-          )
-          holds(
-            tileTint(
-              await tilesOf(web, 'DE'),
-              teamTint(ids.teamB),
-              'Demo Eagles on Demo League B’s teams'
+              'Demo League B, Demo Tournament’s Parent League'
             )
           )
           holds(

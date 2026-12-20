@@ -193,7 +193,8 @@ describe('Tess sitemap', function () {
       ['Schedule', '/teams/:teamId?tab=schedule'],
       ['Team', '/teams/:teamId?tab=team'],
       ['Stats', '/teams/:teamId?tab=stats'],
-      ['Chats', '/teams/:teamId?tab=chats']
+      ['Chats', '/teams/:teamId?tab=chats'],
+      ['Orgs', '/teams/:teamId?tab=orgs']
     ])
   })
 
@@ -216,6 +217,7 @@ describe('Tess sitemap', function () {
       'videos',
       'teams',
       'people',
+      'orgs',
       'chats'
     ])
     expect(tabs.find(tab => tab.id === 'people')).deep.equals({
@@ -231,6 +233,18 @@ describe('Tess sitemap', function () {
       ['upcoming', '/divisions/:divisionId?when=upcoming'],
       ['all', '/divisions/:divisionId?when=all']
     ])
+  })
+
+  it("gives a league's address the League page's own tabs", function () {
+    expect(
+      routeOf(sitemap, 'group').tabs.map(tab => [tab.param, tab.id, tab.path])
+    ).deep.equals(
+      ['seasons', 'divisions', 'chats', 'people'].map(id => [
+        'tab',
+        id,
+        `/groups/league/:id?tab=${id}`
+      ])
+    )
   })
 
   it("reads the division's people tab from PEOPLE_TAB", function () {

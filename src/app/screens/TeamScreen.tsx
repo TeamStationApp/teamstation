@@ -323,7 +323,15 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     )
   )
 
-  const [tab, setTab] = useState<TabId>(tabOf(initialTab))
+  // Built once per read, so the Orgs rows keep their identity between renders.
+  const orgs = useMemo(() => teamOrgs(props.orgsDetail), [props.orgsDetail])
+  const hasOrgs = orgs.league != null || orgs.divisions.length > 0
+  /** The section an address names; Orgs only with something to list. */
+  const allowedTab = (id: string | undefined): TabId => {
+    const next = tabOf(id)
+    return next === 'orgs' && !hasOrgs ? 'videos' : next
+  }
+  const [tab, setTab] = useState<TabId>(allowedTab(initialTab))
   const schedule = usePagedList<GameSummary>({
     listKey: `${team.id}:schedule`,
     auto: false,
@@ -392,7 +400,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
   // Browser/native Back can change the address while this team stays mounted.
   useEffect(() => {
-    const next = tabOf(initialTab)
+    const next = allowedTab(initialTab)
     setTab(next)
     if (initialTab != null && initialTab !== next) onTab?.(next, true)
     // React to the address, not the shell's freshly created callback.
@@ -559,13 +567,16 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
   useChatsTabGate(tab, 'videos', chooseTab)
+  // A read that takes the team's last league or division takes Orgs with it.
+  const orgsGone = tab === 'orgs' && !hasOrgs
+  useEffect(() => {
+    if (orgsGone) chooseTab('videos', true)
+    // chooseTab is made afresh each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgsGone])
 
   // Which way a pill change slides the content.
-  const orgs = teamOrgs(props.orgsDetail)
-  const tabs =
-    orgs.league == null && orgs.divisions.length === 0
-      ? TABS.filter(item => item.id !== 'orgs')
-      : TABS
+  const tabs = hasOrgs ? TABS : TABS.filter(item => item.id !== 'orgs')
   const tabIndex = tabs.findIndex(item => item.id === tab)
   const orgsTab = (
     <TeamOrgs
@@ -885,8 +896,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
         </TabPages>
       )}
       <PinnedSpacer part={pinned.spacer} />
-      {choosingPlayer && onAddPlayer != null && (
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      {onAddPlayer != null && (
         <ChoiceSheet
+          visible={choosingPlayer}
           title={lstrings.people_add_player_title}
           choices={[
             {

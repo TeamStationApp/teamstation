@@ -780,11 +780,24 @@ describe('umpire schedule pages', () => {
       expect(getComputedStyle(pill.parentElement!).marginLeft).equals('4px')
       expect(getComputedStyle(strip.parentElement!).flexWrap).equals('wrap')
       expect(getComputedStyle(strip).flexGrow).equals('0')
-      // The same pill as the tabs: the same shell inside.
-      const shell = (n: HTMLElement): string =>
-        n.querySelector<HTMLElement>('[data-testid="settings-pill-tab"]')!
-          .className
-      expect(shell(pill)).equals(shell(tab('Leaderboard')))
+      // The same pill as the tabs: the same shell inside (a tab's fill
+      // eases, so it is drawn inline rather than by class).
+      const shell = (n: HTMLElement): string[] => {
+        const face = getComputedStyle(
+          n.querySelector<HTMLElement>('[data-testid="settings-pill-tab"]')!
+        )
+        return [
+          face.height,
+          face.minHeight,
+          face.borderRadius,
+          face.paddingLeft,
+          face.paddingRight,
+          face.boxShadow,
+          face.flexDirection,
+          face.gap
+        ]
+      }
+      expect(shell(pill)).deep.equals(shell(tab('Leaderboard')))
       await act(async () => {
         pill.click()
       })

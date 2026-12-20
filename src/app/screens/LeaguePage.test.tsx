@@ -321,7 +321,7 @@ describe('the league page', () => {
     // Its letters are white, readable on every tile colour.
     expect(rowTextColor('DS')).equals('rgb(255, 255, 255)')
   })
-  it('keeps its dark league card readable, with no Auto-Scheduler on any tab', async () => {
+  it('keeps its dark league card readable, with no Auto-Scheduler where none is offered', async () => {
     const api = leagueClient()
     await mount(
       <ScopedThemeProvider theme={tsDark}>{render(api)}</ScopedThemeProvider>
@@ -342,7 +342,13 @@ describe('the league page', () => {
     expect(getComputedStyle(glyph.parentElement!).backgroundColor).equals(
       'rgb(31, 36, 24)'
     )
-    // The Auto-Scheduler is on each Season screen now.
+    // Its hero names what it is, left of the gear.
+    const pill = document.querySelector('[data-testid="hero-kind-pill"]')
+    expect(pill?.textContent).equals('League')
+    expect(
+      pill!.compareDocumentPosition(gear) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    // Nobody handed it the Auto-Scheduler: no tab draws its row.
     for (const tab of ['Seasons', 'Divisions', 'People']) {
       await press(tab)
       expect(text(), tab).not.includes('Auto-Scheduler')
@@ -533,46 +539,85 @@ describe('the league page', () => {
     expect(pills()).length(7)
     await press('See more')
     expect(pills()).length(17)
-    // Past the twenty loaded: the next page first, then the rest shown.
     await press('See more')
     await settle()
     expect(pills()).length(25)
     expect(button('See more')).equals(undefined)
-    expect(asked).deep.equals([
-      { limit: 20, offset: 0 },
-      { limit: 40, offset: 0 }
-    ])
+    // Every season is read before the tab lists any.
+    expect(asked).deep.equals([{ limit: 50, offset: 0 }])
     await press('Open season Season 3')
     expect(into.seasons).deep.equals(['szn_3'])
     await press('Open Division 3')
     expect(into.groups).deep.equals([{ kind: 'division', id: 'division_3' }])
   })
-  it('shows no more seasons on the Divisions tab when their page fails', async () => {
-    let fail = false
-    const serve = paged(numbered(1, 25))
+  it('lists the Divisions tab only once every season is read, the latest start first', async () => {
+    // The last page holds the season that starts latest: pages run by end.
+    const all = [
+      ...numbered(1, 24),
+      season('szn_late', 'Season late', '2026-04-15', '2026-05-01')
+    ]
+    const serve = paged(all)
+    let letGo: () => void = () => {}
+    const asked: Paging[] = []
     const api = leagueClient(async page => {
-      if (fail) throw new Error('offline')
+      if (page.limit === 50)
+        await new Promise<void>(resolve => {
+          letGo = resolve
+        })
       return await serve(page)
-    })
-    await mount(render(api, opened(), 'divisions'))
+    }, asked)
+    // From Seasons, whose first page is read and has more after it.
+    await mount(page(api, detail))
+    await settle()
+    await press('Divisions')
     await settle()
     const pills = (): string[] =>
       labels(label => label.startsWith('Open season '))
-    await press('See more')
-    await press('See more')
-    expect(pills()).length(17)
-    fail = true
-    await press('See more')
+    // Still reading: no list yet, and no word that there is none.
+    expect(pills()).deep.equals([])
+    expect(text()).not.includes('No divisions in this league yet.')
+    letGo()
     await settle()
-    expect(text()).includes('The seasons could not load.')
-    fail = false
-    await press('Retry seasons')
+    expect(pills()[0]).equals('Open season Season late')
+    expect(asked).deep.equals([
+      { limit: 20, offset: 0 },
+      { limit: 50, offset: 0 }
+    ])
+    // Read once: going back and forth asks for nothing more.
+    await press('Seasons')
+    await press('Divisions')
     await settle()
-    // The tab is as it was; the next See more shows the rest.
-    expect(pills()).length(17)
-    await press('See more')
-    expect(pills()).length(25)
-    expect(button('See more')).equals(undefined)
+    expect(asked).length(2)
+  })
+  it('keeps the Seasons tab its own pages once Divisions has read every season', async () => {
+    const asked: Paging[] = []
+    const api = leagueClient(paged(numbered(1, 45)), asked)
+    await mount(page(api, detail))
+    await settle()
+    const shown = (): number =>
+      labels(label => label.startsWith('Season ')).length
+    expect(shown()).equals(20)
+    await press('Divisions')
+    await settle(400)
+    await press('Seasons')
+    await settle(400)
+    expect(shown()).equals(20)
+    const read = asked.length
+    // A page more comes from those loaded, with nothing read.
+    await press('See more seasons')
+    await settle()
+    expect(shown()).equals(40)
+    expect(asked).length(read)
+    // Read again, the tab keeps its length.
+    await act(async () => {
+      root!.render(<ThemeProvider>{page(api, { ...detail })}</ThemeProvider>)
+    })
+    await settle()
+    expect(shown()).equals(40)
+    await press('See more seasons')
+    await settle()
+    expect(shown()).equals(45)
+    expect(button('See more seasons')).equals(undefined)
   })
   it('says when a season has no divisions', async () => {
     const api = leagueClient(async () => ({
@@ -611,7 +656,159 @@ describe('the league page', () => {
       }
     ])
   })
-  it('makes a division its own season in a league with none', async () => {
+  it("draws the league's Auto-Scheduler below its divisions, for its admins only", async () => {
+    const api = leagueClient()
+    const schedulers: GroupRef[] = []
+    await mount(
+      page(api, detail, {
+        initialTab: 'divisions',
+        onAutoScheduler: group => schedulers.push(group)
+      })
+    )
+    await settle()
+    const row = (): HTMLElement | undefined =>
+      button('Auto-Scheduler, Fields, division settings and schedules')
+    expect(row()).not.equals(undefined)
+    // Below the last division on the tab.
+    const last = button('Open Demo Spring')!
+    expect(
+      last.compareDocumentPosition(row()!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    await act(async () => {
+      row()!.click()
+    })
+    expect(schedulers).deep.equals([{ kind: 'league', id: league.id }])
+    // Not on its other tabs.
+    await press('Seasons')
+    expect(row()).equals(undefined)
+    // A visitor has none.
+    await act(async () => {
+      root!.render(
+        page(
+          api,
+          { ...detail, canManage: false },
+          {
+            initialTab: 'divisions',
+            onAutoScheduler: group => schedulers.push(group)
+          }
+        )
+      )
+    })
+    await settle()
+    expect(button('Open Demo Spring')).not.equals(undefined)
+    expect(row()).equals(undefined)
+  })
+  it('lists seasons and divisions with no season together, newest start first, with team counts', async () => {
+    const withSeasonless = asGroupDetail({
+      ...detail,
+      children: [
+        division('division_majors', 'Majors', '2027-03-01', '2027-06-30'),
+        division('division_minors', 'Minors', '2026-09-01', '2026-11-30'),
+        division('division_12u', '12U', '2027-03-08', '2027-06-30', {
+          id: 'szn_2027',
+          name: 'Spring 2027'
+        }),
+        team('team_tigers', 'Tigers'),
+        team('team_owls', 'Owls')
+      ],
+      divisionTeams: [
+        { divisionId: 'division_minors', teams: 2 },
+        { divisionId: 'division_12u', teams: 1 }
+      ]
+    })
+    const api = leagueClient(async () => ({
+      seasons: [
+        season('szn_2027', 'Spring 2027', '2027-03-08', '2027-06-30', [
+          seasonDivision('division_12u', '12U', 1)
+        ]),
+        season('szn_2025', 'Fall 2025', '2025-09-01', '2025-11-30')
+      ],
+      more: false
+    }))
+    const into = opened()
+    await mount(
+      page(api, withSeasonless, {
+        initialTab: 'divisions',
+        onOpen: group => into.groups.push(group),
+        onOpenSeason: id => into.seasons.push(id)
+      })
+    )
+    await settle()
+    const order = (): string[] =>
+      labels(
+        label =>
+          label.startsWith('Open season ') ||
+          ['Open Majors', 'Open Minors', 'Open 12U'].includes(label)
+      )
+    // Two entries at first, a season holding its divisions.
+    expect(order()).deep.equals([
+      'Open season Spring 2027',
+      'Open 12U',
+      'Open Majors'
+    ])
+    await press('See more')
+    await settle(300)
+    expect(order()).deep.equals([
+      'Open season Spring 2027',
+      'Open 12U',
+      'Open Majors',
+      'Open Minors',
+      'Open season Fall 2025'
+    ])
+    // A seasonless division counts its teams, as a season's divisions do.
+    expect(rowLeaf('2 teams')).not.equals(undefined)
+    expect(rowLeaf('0 teams')).not.equals(undefined)
+    expect(button('Leave Minors from Demo League')).not.equals(undefined)
+    await press('Open Minors')
+    expect(into.groups).deep.equals([
+      { kind: 'division', id: 'division_minors' }
+    ])
+    // A division that leaves (the page read again without it) goes.
+    await act(async () => {
+      root!.render(
+        page(
+          api,
+          {
+            ...withSeasonless,
+            children: withSeasonless.children.filter(
+              child => child.id !== 'division_majors'
+            )
+          },
+          { initialTab: 'divisions' }
+        )
+      )
+    })
+    await settle(600)
+    expect(button('Open Majors')).equals(undefined)
+    expect(button('Open Minors')).not.equals(undefined)
+  })
+  it('offers No season in the sheet, which reports the division to the league', async () => {
+    const api = leagueClient()
+    const into = opened()
+    await mount(render(api, into, 'divisions'))
+    await settle()
+    await press('Create division')
+    const none = button('No season')
+    expect(none?.textContent).includes('Reports to Demo League directly.')
+    await press('No season')
+    expect(into.created).deep.equals([['division', undefined]])
+    await press('Add division')
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+        .filter(node => node.getAttribute('aria-label') === 'No season')
+        .at(-1)!
+        .click()
+    })
+    expect(into.links).deep.equals([
+      {
+        subject: { kind: 'league', id: league.id },
+        targetKind: 'division',
+        relationship: 'parent',
+        direction: 'children'
+      }
+    ])
+  })
+  it('makes a division with no season in a league with none', async () => {
     const api = leagueClient(async () => ({ seasons: [], more: false }))
     const into = opened()
     await mount(render(api, into, 'divisions'))
@@ -640,7 +837,8 @@ describe('the league page', () => {
     await settle()
     expect(text()).includes('Choose a season')
     expect(labels(label => /^Season \d+$/.test(label))).length(45)
-    expect(asked).deep.equals([{ limit: 50, offset: 0 }])
+    // The tab has read them all.
+    expect(asked).deep.equals([])
     await press('Season 45')
     expect(into.created).deep.equals([['division', 'szn_45']])
   })
@@ -695,21 +893,21 @@ describe('the league page', () => {
     expect(button('Open season Spring 2026')).not.equals(undefined)
   })
   it("says why the sheet did not open, until the tab's next good read", async () => {
+    // The tab's own read is still out, so the sheet makes one, which fails.
     let fail = false
     const all = numbered(1, 45)
     const api = leagueClient(async paging => {
       if (fail) throw new Error('offline')
-      return await paged(all)(paging)
+      fail = true
+      return await new Promise<SeasonPage>(() => {})
     })
     await mount(page(api, detail, { initialTab: 'divisions' }))
     await settle()
-    // The tab holds a page of them, so the sheet reads every one.
-    fail = true
     await press('Create division')
     await settle()
     expect(alerts()).deep.equals(['The seasons could not load. Retry.'])
     // A new detail reads the seasons again.
-    fail = false
+    api.seasons = async (_, asked = {}) => await paged(all)(asked)
     await act(async () => {
       root!.render(
         <ThemeProvider>
@@ -822,6 +1020,7 @@ describe('the league page', () => {
     expect(shown).length(60)
     expect(shown[0]).equals('Summer 2027, Summer 2027')
     await press('Divisions')
+    await settle()
     expect(
       labels(label => label.startsWith('Open season ')).slice(0, 2)
     ).deep.equals(['Open season Summer 2027', 'Open season Season 1'])

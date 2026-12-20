@@ -1,0 +1,192 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act, useLayoutEffect } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Text } from 'react-native'
+
+import { copyOf } from '../../test/fadingCopy'
+import { CrossFade } from './CrossFade'
+
+describe('a cross-fade', function () {
+  let root: Root | undefined
+  let host: HTMLDivElement
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+  })
+  async function render(
+    id: string,
+    words: string,
+    {
+      hold = false,
+      anchor,
+      appear
+    }: Partial<React.ComponentProps<typeof CrossFade>> = {}
+  ): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <CrossFade id={id} hold={hold} anchor={anchor} appear={appear}>
+          <Text>{words}</Text>
+        </CrossFade>
+      )
+    })
+  }
+  const wait = async (milliseconds: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    })
+  }
+  /** The element reading exactly `words`, if it is drawn. */
+  const node = (words: string): HTMLElement | undefined =>
+    [...host.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+      at => at.textContent === words
+    )
+
+  /** Tells the copy drawing `words` how wide it was laid out. */
+  const layOut = async (words: string, width: number): Promise<void> => {
+    const view = copyOf(node(words)!).view as HTMLElement & {
+      __reactLayoutHandler?: (event: unknown) => void
+    }
+    await act(async () => {
+      view.__reactLayoutHandler?.({ nativeEvent: { layout: { width } } })
+    })
+  }
+
+  it('stands its first copy, and fades it in when it is to appear', async function () {
+    await render('a', 'Alpha')
+    expect(copyOf(node('Alpha')!).opacity).equals(1)
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    await render('a', 'Alpha', { appear: true })
+    expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
+    await wait(300)
+    expect(copyOf(node('Alpha')!).opacity).equals(1)
+  })
+
+  it('fades a new copy in and the old one out over it, out of the flow, until it has gone', async function () {
+    await render('a', 'Alpha')
+    const alpha = node('Alpha')
+    await render('b', 'Beta')
+    // The old copy leaves with the very contents it drew, not drawn anew.
+    expect(node('Alpha')).equals(alpha)
+    const old = copyOf(node('Alpha')!)
+    expect(old.leaving).equals(true)
+    expect(old.view.style.top).equals('0px')
+    const next = copyOf(node('Beta')!)
+    expect(next.leaving).equals(false)
+    expect(next.opacity).lessThan(0.5)
+    await wait(300)
+    expect(node('Alpha')).equals(undefined)
+    expect(copyOf(node('Beta')!).opacity).equals(1)
+  })
+
+  it('brings a copy called back while it leaves back from where it had faded to', async function () {
+    await render('a', 'Alpha')
+    const alpha = node('Alpha')
+    await render('b', 'Beta')
+    await wait(20)
+    await render('a', 'Alpha')
+    expect(node('Alpha')).equals(alpha)
+    expect(copyOf(node('Alpha')!).leaving).equals(false)
+    expect(copyOf(node('Beta')!).leaving).equals(true)
+    await wait(300)
+    expect(copyOf(node('Alpha')!).opacity).equals(1)
+    expect(node('Beta')).equals(undefined)
+  })
+
+  it('fades the first copy in too when it comes back after another', async function () {
+    await render('a', 'Alpha')
+    await render('b', 'Beta')
+    await wait(300)
+    await render('a', 'Alpha')
+    expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
+  })
+
+  it('with hold, holds a new copy through its fade, then draws what its host gave meanwhile', async function () {
+    await render('a', 'Alpha', { hold: true })
+    await render('b', 'Beta', { hold: true })
+    const beta = copyOf(node('Beta')!).view
+    // Drawn again mid-fade: the copy fading in is not drawn again.
+    await render('b', 'Beta 2', { hold: true })
+    expect(node('Beta')).not.equals(undefined)
+    expect(node('Beta 2')).equals(undefined)
+    await wait(300)
+    // Still the same copy, so it does not fade in again.
+    expect(copyOf(node('Beta 2')!).view).equals(beta)
+    expect(copyOf(node('Beta 2')!).opacity).equals(1)
+  })
+
+  it('without hold, draws a copy’s new children at once, in the same view, as it stands and as it fades', async function () {
+    await render('a', 'Alpha')
+    const alpha = copyOf(node('Alpha')!).view
+    await render('a', 'Alpha 2')
+    expect(copyOf(node('Alpha 2')!).view).equals(alpha)
+    expect(copyOf(node('Alpha 2')!).opacity).equals(1)
+    await render('b', 'Beta')
+    const beta = copyOf(node('Beta')!).view
+    await render('b', 'Beta 2')
+    expect(copyOf(node('Beta 2')!).view).equals(beta)
+    // The old copy keeps what it last drew.
+    expect(node('Alpha 2')).not.equals(undefined)
+  })
+
+  it('draws new children in their host’s own commit, its view not drawn again', async function () {
+    const commits: string[] = []
+    function Words({ words }: { words: string }): React.ReactElement {
+      useLayoutEffect(() => {
+        commits.push(`words ${words}`)
+      })
+      return <Text>{words}</Text>
+    }
+    function Host({ words }: { words: string }): React.ReactElement {
+      useLayoutEffect(() => {
+        commits.push(`host ${words}`)
+      })
+      return (
+        <CrossFade id="outer">
+          <CrossFade id="inner">
+            <Words words={words} />
+          </CrossFade>
+        </CrossFade>
+      )
+    }
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<Host words="m" />)
+    })
+    const view = copyOf(node('m')!).view
+    commits.length = 0
+    await act(async () => {
+      root!.render(<Host words="ma" />)
+    })
+    // One commit: a field in here never shows the text before the last key.
+    expect(commits).deep.equals(['words ma', 'host ma'])
+    expect(copyOf(node('ma')!).view).equals(view)
+  })
+
+  for (const [anchor, edge, other] of [
+    ['end', 'right', 'left'],
+    ['start', 'left', 'right']
+  ] as const)
+    it(`anchored at its ${anchor}, keeps the old copy’s own width out of the flow, at that edge`, async function () {
+      await render('a', 'Cancel and Done', { anchor })
+      await layOut('Cancel and Done', 120)
+      await render('b', 'Sort', { anchor })
+      const { view } = copyOf(node('Cancel and Done')!)
+      expect(view.style.width).equals('120px')
+      expect(view.style[edge]).equals('0px')
+      expect(view.style[other]).equals('')
+    })
+})

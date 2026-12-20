@@ -11,12 +11,15 @@ import { ListRow } from './ListRow'
 /** Home's group row, in its own card for an unbounded search result list. */
 export function GroupSearchCard({
   group,
+  note,
   accessibilityLabel,
   disabled,
   onPress,
   action
 }: {
   group: PublicGroup
+  /** A last line of its own, for what choosing it does. */
+  note?: string
   accessibilityLabel: string
   disabled?: boolean
   onPress: () => void
@@ -31,7 +34,8 @@ export function GroupSearchCard({
     ...(group.kind === 'division'
       ? [seasonPeriodLabel(group.startsOn, group.endsOn)]
       : []),
-    ...(group.external ? ['Placeholder team'] : [])
+    ...(group.external ? ['Placeholder team'] : []),
+    note ?? ''
   ].filter(Boolean)
   return (
     <Card flush style={styles.card} testID="group-search-card">

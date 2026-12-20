@@ -12,9 +12,9 @@ import {
 } from '../../account/settings/settingsScreens'
 
 /**
- * The league of the `settings-league` world and its Teams card, for the
- * `schedule/league/*` Teams card specs in the desktop browser and in Safari
- * on the iPhone (`leagueTeamsSharedCard.e2e.ts`).
+ * The league of the `settings-league` world and its team's Parent
+ * Organizations card, for the `schedule/league/*` card specs in the desktop
+ * browser and in Safari on the iPhone (`leagueTeamsSharedCard.e2e.ts`).
  */
 
 export const SIZE = { width: 390, height: 844 }
@@ -61,6 +61,8 @@ export interface Left {
   m: any
   /** The team the walk took out of the league. */
   team: string
+  /** The Leave label of the league's row, gone once the team has left. */
+  leave: string
   /** The league it left. */
   leagueId: string
   /** The team's parents, read back through the API as the admin. */
@@ -68,53 +70,38 @@ export interface Left {
 }
 
 /**
- * Add and Create open their screens, a team and its division open their
- * pages, and Leave asks first: its Cancel writes nothing. Then Leave again
- * and Break relationship; the spec checks the team has left the league. In
- * the desktop browser on `web-chromium`, in Safari on the leased iPhone on
+ * The team's Parent Organizations card, on its settings: the league's row
+ * asks before the team leaves it, and its Cancel writes nothing. Then Leave
+ * again and the sheet's own Leave; the spec checks the team has left the
+ * league. A league's page lists no teams (its teams are reached through its
+ * divisions), so this card is where a team leaves its league. In the
+ * desktop browser on `web-chromium`, in Safari on the leased iPhone on
  * `web-safari-ios`.
  */
 export async function navigationAndLeave(ctx: HarnessContext): Promise<Left> {
   const opened = await league(ctx)
   const { ids, origin, world } = opened
-  const teamsTab = `${origin}/groups/league/${ids.leagueA}?tab=teams`
+  const settings = `${origin}/groups/team/${ids.teamA}/settings`
   const phone = ctx.surface === 'web-safari-ios'
   const m = phone
     ? await ctx.mobileBrowser('phone', `${origin}/sign-in`)
     : opened.web.m
   if (phone) await ctx.signIn('admin', m)
-  const open = async (): Promise<void> => {
-    await m.openLink({
-      link: teamsTab,
-      ...(phone ? { browser: true } : {})
-    })
-    await m.assertVisible({
-      text: literal(`Open ${opened.team}`),
-      timeout: 20000
-    })
-  }
+  const leave = literal(`Leave ${opened.league}`)
   const visible = async (text: string): Promise<void> => {
     await m.assertVisible({ text, timeout: 15000 })
   }
-  await open()
-  await m.tapOn({ text: 'Add team' })
-  await visible('.*Search by name or city.*')
-  await open()
-  await m.tapOn({ text: 'Create team' })
-  await visible('.*Placeholder team.*')
-  await open()
-  await m.tapOn({ text: literal(`Open ${opened.team}`) })
-  await visible(`.*${literal(opened.team)}.*`)
-  await m.assertNotVisible({ text: literal(`Open ${opened.team}`) })
-  await open()
-  await m.tapOn({ text: literal(`Open ${opened.division}`) })
-  await visible(`.*${literal(opened.division)}.*`)
-  await open()
-  const leave = literal(`Leave ${opened.team} from ${opened.league}`)
+  await m.openLink({
+    link: settings,
+    ...(phone ? { browser: true } : {})
+  })
+  await m.scrollUntilVisible({ element: { text: leave }, timeout: 20000 })
   await m.tapOn({ text: leave })
-  await visible('.*Review relationship changes.*')
+  await visible(`.*${literal(`will no longer manage ${opened.team}`)}.*`)
   await m.tapOn({ text: 'Cancel' })
-  await visible(literal(`Open ${opened.team}`))
+  await m.assertNotVisible({
+    text: `.*${literal(`will no longer manage ${opened.team}`)}.*`
+  })
   const { signInTestAccount } =
     await import('../../../../src/test/passwordFixtures')
   const token = await signInTestAccount(
@@ -129,6 +116,11 @@ export async function navigationAndLeave(ctx: HarnessContext): Promise<Left> {
     ).parents.map(row => row.id)
   expect(await parents()).includes(ids.leagueA)
   await m.tapOn({ text: leave })
-  await m.tapOn({ text: 'Break relationship' })
-  return { m, team: opened.team, leagueId: ids.leagueA, parents }
+  await visible(`.*${literal(`will no longer manage ${opened.team}`)}.*`)
+  // The sheet's confirm button, its first: it bears the row's label, which
+  // a match on its words would find on the row under the sheet first.
+  await m.tapOn({
+    css: '[aria-label="Review relationship changes"] [role="button"]'
+  })
+  return { m, team: opened.team, leave, leagueId: ids.leagueA, parents }
 }
