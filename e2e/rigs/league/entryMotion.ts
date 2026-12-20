@@ -136,7 +136,8 @@ export interface Motion {
   lists: number[]
   /**
    * Each state the row's save status showed, and when: `saving` (its
-   * spinner, once per value committed), `Saved`, or `` (nothing).
+   * spinner, once per value committed), `Saved` (its check), or `` (the
+   * number alone).
    */
   status: Array<{ t: number; text: string }>
   /** The sheet's top while it was on the page, and when it left. */
@@ -183,7 +184,10 @@ export async function recordMotion(
       if (list === null) return false
       let row: Element = wheel
       while (row.parentElement !== list) row = row.parentElement!
-      // The status is drawn afresh for each phase, so it is looked up each time.
+      // The status is drawn afresh for each phase, so it is looked up each
+      // time. It sits in the number column: the player's number shows
+      // there at rest, under a spinner while saving and a green check
+      // labelled "Saved" after, so only the marks are read.
       const statusText = (): string => {
         const status = row.querySelector(
           '[data-testid="assessment-save-status"]'
@@ -191,7 +195,9 @@ export async function recordMotion(
         if (status === null) return ''
         if (status.querySelector('[role="progressbar"]') !== null)
           return 'saving'
-        return String(status.textContent).trim()
+        if (status.querySelector('[aria-label="Saved"]') !== null)
+          return 'Saved'
+        return ''
       }
       const m: Record<string, unknown[]> = {
         moves: [],

@@ -47,6 +47,11 @@ export interface EdgeList {
 
 export type Phone = Awaited<ReturnType<HarnessContext['attach']>>
 
+/** The space between two neighbouring rows, as laid out at rest. */
+function rowGap(rows: Array<{ y: number; height: number }>): number {
+  return Math.max(0, rows[1].y - (rows[0].y + rows[0].height))
+}
+
 interface Box {
   x: number
   y: number
@@ -260,8 +265,9 @@ export async function webEdgeSteps(
   await lifted()
   const held = await state(web, list, n)
   // In the engine's frozen geometry the rows below the lifted one have
-  // closed its place: its height and the card gap.
-  const shift = at.rows[2].height + 16
+  // closed its place: its height and the gap between rows (a card gap, or
+  // none for rows in one card), as the list draws them.
+  const shift = at.rows[2].height + rowGap(at.rows)
   const fifth = at.rows[4]
   const target = { x: third.x, y: fifth.y - shift + fifth.height * 0.75 }
   await move({ x: third.x, y: third.y + 20 }, 2)
@@ -305,7 +311,7 @@ export async function webEdgeSteps(
   await move(
     {
       x: from.x,
-      y: second.y - (at.rows[0].height + 16) + second.height * 0.75
+      y: second.y - (at.rows[0].height + rowGap(at.rows)) + second.height * 0.75
     },
     4
   )

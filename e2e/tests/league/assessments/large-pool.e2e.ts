@@ -197,17 +197,17 @@ async function sample(
       await sleep(250)
     }
   }
-  // The list under the field, where the results give way to the added list.
+  // The list above the field, where the results give way to the added
+  // list: the field stands at the foot of the page, over the keyboard.
   const field = (await shown(m)).find(
     node => node.id?.endsWith('search-field-input') === true
   )
   expect(field, 'the search field').not.eq(undefined)
-  const fieldBottom = field!.bounds!.y + field!.bounds!.height
   const list = {
     x: screen.x,
-    y: fieldBottom,
+    y: screen.y,
     width: screen.width,
-    height: screen.y + screen.height - fieldBottom
+    height: field!.bounds!.y - screen.y
   }
   // Timed from the tap that empties the field (the result on a Save build,
   // Clear search on a Done build) to the first frame of the added list, in

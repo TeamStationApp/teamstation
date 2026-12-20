@@ -18,8 +18,8 @@ import {
 } from '../../../rigs/league/assessmentPeople'
 import {
   badgeColour,
-  beside,
   dragAbove,
+  inColumn,
   rowOf,
   savedOrder,
   seedTeamSetup,
@@ -28,20 +28,48 @@ import {
 import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { fitsWidth, until } from '../../../rigs/umpires/web'
 
-/** The controls Team order no longer has. */
+/** The controls Team order no longer has. ("Remove" now heads a column.) */
 const GONE = [
   { text: '^Move up$', absent: true },
   { text: '^Move down$', absent: true },
-  { text: '^Remove$', absent: true },
   { text: '^Allow admin proxy$', absent: true },
   { text: '^Remove proxy$', absent: true }
 ]
 
 /**
+ * A manager-less team's "Allow proxy" switch and every team's remove badge
+ * sit in their columns, centred under the "Allow proxy" and "Remove"
+ * headings, which head the list on Team order's line.
+ */
+async function inColumns(
+  web: WebSession,
+  proxyTeam: string,
+  removeTeam: string
+): Promise<void> {
+  const proxy = await inColumn(
+    web,
+    'Allow proxy',
+    `input[aria-label="Allow proxy for ${proxyTeam}"]`
+  )
+  expect(Math.abs(proxy.offset), '"Allow proxy" switch under its heading').lte(
+    3
+  )
+  expect(proxy.below, '"Allow proxy" switch below its heading').gte(0)
+  const badge = await inColumn(
+    web,
+    'Remove',
+    `[aria-label="Remove ${removeTeam}"]`
+  )
+  expect(Math.abs(badge.offset), 'remove badge centred under "Remove"').lte(3)
+  expect(badge.below, 'remove badge below its heading').gte(0)
+}
+
+/**
  * Draft setup's Team order and Add teams: a drag by the grip that a reload
- * keeps, the "Allow proxy" switch beside a manager-less team, the red remove
- * badge and its confirmation, and Add teams' one-line team rows, staged adds
- * and red X removals with Cancel and Save, at desktop and phone width.
+ * keeps, the "Allow proxy" switch in its column for a manager-less team, the
+ * red remove badge in its column and its confirmation, and Add teams'
+ * one-line team rows, staged adds and switch-off removals with Cancel and
+ * Save, at desktop and phone width.
  */
 async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -63,6 +91,8 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
         { text: '^2\\. Comets$' },
         { text: '^3\\. Foxes$' },
         { text: '^Lou G.*' },
+        { text: '^Team order$' },
+        { text: '^Remove$' },
         ...GONE
       ],
       readBack: async () => {
@@ -74,14 +104,7 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
             ),
             'a grip on every row'
           ).eq(true)
-        const proxy = await beside(
-          admin,
-          rowOf(comets),
-          'Missing Manager/Head Coach',
-          'Allow proxy'
-        )
-        expect(proxy.level, '"Allow proxy" level with the team').eq(true)
-        expect(proxy.gap, '"Allow proxy" right beside the team').within(0, 32)
+        await inColumns(admin, 'Comets', 'Foxes')
         expect(
           await admin.web.evaluate(
             () =>
@@ -203,7 +226,8 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
   )
 
   // Add teams: the teams in the draft, each a one-line Search team row with
-  // its emblem, its associations and a red X; Save grey until a change.
+  // its emblem, its associations and its switch on beside it; Save grey
+  // until a change.
   await tap(admin, '^Add teams$')
   await addedIs(admin, 'Demo Hawks', true)
   await addedIs(admin, 'Comets', true)
@@ -222,7 +246,7 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
         const added = rows.filter(row => row.remove)
         expect(
           added.map(row => row.label.split(',')[0]).sort(),
-          'the teams in the draft, each with a red X'
+          'the teams in the draft, each with its switch on'
         ).deep.eq(['Comets', 'Demo Hawks'])
         for (const row of added)
           expect(
@@ -305,18 +329,8 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
       expect: [{ text: '^2\\. Owls$' }, ...GONE],
       readBack: async () => {
         expect(await fitsWidth(phone)).eq(true)
-        const proxy = await beside(
-          phone,
-          rowOf(owls),
-          'Missing Manager/Head Coach',
-          'Allow proxy'
-        )
-        // Too narrow for both on one line: the switch wraps under the words.
-        expect(proxy.below, '"Allow proxy" right under the team').within(0, 24)
-        expect(
-          Math.abs(proxy.indent),
-          '"Allow proxy" lined up with the team'
-        ).lte(2)
+        // The columns hold at phone width: the name ellipsizes before them.
+        await inColumns(phone, 'Owls', 'Owls')
       }
     },
     phone.m
@@ -327,7 +341,7 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/team-setup',
   title:
-    'A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and red X',
+    'A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and switch',
   kind: 'e2e',
   covers: [
     'src/app/drafts/DraftTeamOrder.tsx',

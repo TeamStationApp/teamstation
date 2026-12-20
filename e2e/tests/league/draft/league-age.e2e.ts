@@ -5,6 +5,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { turnIs } from '../../../rigs/league/draftTurn'
 import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
 import {
   registerPlayer,
@@ -204,16 +205,13 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
       await manager.m.tapOn({ text: '^Select player$' })
       await tapId(manager, 'draft-confirm-pick')
       await order(manager, [2, 1, 0, 5, 4])
-      await manager.m.assertVisible({
-        text: '^Draft Eagles · Pick 2$',
-        timeout: 20000
-      })
+      await turnIs(manager, 2, 'Draft Eagles')
       // The draft takes the default snake order, so Draft Eagles also open
       // round 2 before Demo Hawks pick again.
       const boardPath = '/leagues/' + world.ids.league + '/drafts/' + draft
-      for (const [index, pickId, next] of [
-        [2, 'eagles-first', '^Draft Eagles · Pick 3$'],
-        [1, 'eagles-second', '^Demo Hawks · Pick 4$']
+      for (const [index, pickId, pick, next] of [
+        [2, 'eagles-first', 3, 'Draft Eagles'],
+        [1, 'eagles-second', 4, 'Demo Hawks']
       ] as const) {
         const current = await api(admin, 'GET', boardPath)
         expect(current.body.pickOrder).eq('snake')
@@ -225,7 +223,7 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
           proxy: true
         })
         expect(proxied.status).eq(200)
-        await manager.m.assertVisible({ text: next, timeout: 20000 })
+        await turnIs(manager, pick, next)
       }
       await order(manager, [0, 5, 4])
     }

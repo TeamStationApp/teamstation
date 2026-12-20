@@ -132,9 +132,17 @@ export function rowTarget(name: string): string {
   )
 }
 
-/** The red X a pool row draws for `name` once it is added. */
+/**
+ * The switch a pool row draws, on, for `name` once it is added or staged:
+ * labelled "Remove <name>", where an unadded row's reads "Add <name>".
+ */
 export function removeOf(name: string): string {
-  return `[data-scene-role="top"] [role="button"][aria-label=${literal('Remove ' + name)}]`
+  return `[data-scene-role="top"] input[role="switch"][aria-label=${literal('Remove ' + name)}]`
+}
+
+/** The switch a pool row draws, off, for `name` while it is not added. */
+export function addOf(name: string): string {
+  return `[data-scene-role="top"] input[role="switch"][aria-label=${literal('Add ' + name)}]`
 }
 
 /**
@@ -166,8 +174,9 @@ export async function still(web: Web, ms = 5000): Promise<void> {
 }
 
 /**
- * Waits until `name`'s pool row is listed and added, its red X drawn, or
- * listed and not added, as `on` says.
+ * Waits until `name`'s pool row is listed and added, its switch on and
+ * labelled "Remove <name>", or listed and not added, its switch off and
+ * labelled "Add <name>", as `on` says.
  */
 export async function addedIs(
   web: Web,
@@ -177,11 +186,18 @@ export async function addedIs(
   const listed = async (): Promise<void> => {
     await until(
       web,
-      (target: string, remove: string, wanted: boolean) =>
-        document.querySelector(target) !== null &&
-        (document.querySelector(remove) !== null) === wanted,
+      (target: string, toggle: string, other: string, wanted: boolean) => {
+        const node = document.querySelector<HTMLInputElement>(toggle)
+        return (
+          document.querySelector(target) !== null &&
+          node !== null &&
+          node.checked === wanted &&
+          document.querySelector(other) === null
+        )
+      },
       rowTarget(name),
-      removeOf(name),
+      on ? removeOf(name) : addOf(name),
+      on ? addOf(name) : removeOf(name),
       on
     )
   }
@@ -213,8 +229,8 @@ export async function add(web: Web, name: string): Promise<void> {
 }
 
 /**
- * Taps `name`'s red X: with the field empty its row leaves the list, and
- * with a search it stays, no longer added.
+ * Turns `name`'s switch off: with the field empty its row leaves the list,
+ * and with a search it stays, no longer added, its switch off.
  */
 export async function remove(web: Web, name: string): Promise<void> {
   await still(web)
@@ -255,8 +271,12 @@ export interface PoolRow {
   /** The avatar's or emblem's box. */
   emblem: { width: number; height: number }
   kindPill: boolean
+  /** A switch inside the row itself, as a kind toggle. */
   toggle: boolean
+  /** The switch beside the row is on, labelled "Remove <name>": added. */
   remove: boolean
+  /** The switch beside the row is off, labelled "Add <name>": not added. */
+  addSwitch: boolean
   /** The lines under the name: each one line tall. */
   lines: number[]
   /** The associations ticker: its clip's height, and its text's width. */
@@ -293,6 +313,20 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
       const pills = card.querySelector('[data-testid="search-result-pills"]')
       const label =
         target === null ? '' : String(target.getAttribute('aria-label'))
+      // The add/remove switch sits beside the row, in the frame that holds
+      // both, not inside it.
+      const frame = card.parentElement
+      const found =
+        frame === null
+          ? []
+          : [
+              ...frame.querySelectorAll<HTMLInputElement>(
+                'input[role="switch"]'
+              )
+            ].filter(node => !card.contains(node))
+      const beside = found.length === 0 ? null : found[0]
+      const switchLabel =
+        beside === null ? '' : String(beside.getAttribute('aria-label'))
       return {
         label,
         height: card.getBoundingClientRect().height,
@@ -305,7 +339,11 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
           /^(Person|Team|Season|League)/.test(String(pills.textContent)),
         toggle: card.querySelector('input[role="switch"]') !== null,
         remove:
-          card.querySelector('[role="button"][aria-label^="Remove "]') !== null,
+          beside !== null &&
+          beside.checked &&
+          switchLabel.startsWith('Remove '),
+        addSwitch:
+          beside !== null && !beside.checked && switchLabel.startsWith('Add '),
         lines:
           lines === null
             ? []
@@ -327,8 +365,8 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
 
 /**
  * Checks every pool row draws as Search's, one kind only: an avatar or
- * emblem, its associations on one ticker line, no kind pill and no switch,
- * and those with as many lines (a city line, the associations) all of one
+ * emblem, its associations on one ticker line, no kind pill and no switch
+ * inside the row (its add or remove switch sits beside it), and those with as many lines (a city line, the associations) all of one
  * height. Returns the rows.
  */
 export async function oneLineRows(web: Web): Promise<PoolRow[]> {

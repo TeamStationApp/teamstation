@@ -37,8 +37,12 @@ import {
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { until } from '../../../rigs/umpires/web'
 
-/** The wheel's pitch and visible width, the same on every screen. */
-const PITCH = 40
+/**
+ * The wheel's on-screen step between numbers (half its logical 40-point
+ * pitch, which its offset and snapping keep) and its visible width, the
+ * same on every screen.
+ */
+const PITCH = 20
 const WHEEL_WIDTH = 7 * PITCH
 /** The direct entry dialog's hint for a 0 to 10 station. */
 const ENTRY_HINT = '^0 – 10 · Whole numbers$'

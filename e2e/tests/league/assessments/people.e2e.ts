@@ -120,7 +120,8 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
 
   // A player's dialog: tryout number, birth date, the gap above Save and a
   // red Remove player. The birth date saves to the league registration.
-  await tap(ada, '^Billy Lee$')
+  // Each member row reads the name with its tryout number.
+  await tap(ada, '^Billy Lee #10$')
   await ada.m.assertVisible({ id: 'registration-save', timeout: 15000 })
   await ada.m.assertVisible({ text: 'Tryout number' })
   await ada.m.assertVisible({ text: '^Remove player$' })
@@ -179,7 +180,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
     ada.m
   )
 
-  // Add players: Search person rows, a red X on those added, adds staged
+  // Add players: Search person rows, a switch on beside those added, adds staged
   // until Save, and the round Create player button beside the field.
   await tap(ada, '^Add players$')
   await at(ada, '/assessments/' + id + '/players/add')
@@ -229,7 +230,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
         const rows = await oneLineRows(ada)
         expect(
           rows.every(row => row.remove),
-          'a red X on every added row'
+          'a switch, on, beside every added row'
         ).eq(true)
         await createBeside(ada)
       }
@@ -274,13 +275,13 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
         { text: '.*Willie Randolph.*', absent: true }
       ],
       readBack: async () => {
-        // Each is the Search screen's person row, with no kind pill, no
-        // switch and no X before it is added.
+        // Each is the Search screen's person row, with no kind pill and no
+        // switch inside it, and its switch beside it off before it is added.
         const rows = await oneLineRows(ada)
         const labels = rows.map(row => row.label)
         expect(
-          rows.every(row => !row.remove),
-          'no X on a row not added'
+          rows.every(row => !row.remove && row.addSwitch),
+          'a switch, off, beside every row not added'
         ).eq(true)
         expect(labels.some(label => label.startsWith('Willie Mays'))).eq(true)
         expect(labels.some(label => label.startsWith('Willie McCovey'))).eq(
@@ -329,7 +330,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'staged-saved',
     {
-      expect: [{ text: '^Willie McCovey$', timeout: 15000 }],
+      expect: [{ text: '^Willie McCovey( #\\d+)?$', timeout: 15000 }],
       readBack: async () => {
         expect(await playerNumbers(ctx, id)).deep.eq({
           [ids.billy]: 10,
@@ -369,7 +370,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'cancel-writes-nothing',
     {
-      expect: [{ text: '^Willie McCovey$', timeout: 15000 }],
+      expect: [{ text: '^Willie McCovey( #\\d+)?$', timeout: 15000 }],
       readBack: async () => {
         expect(await playerNumbers(ctx, id)).deep.eq({
           [ids.billy]: 10,
@@ -412,7 +413,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'rated-player-removed',
     {
-      expect: [{ text: '^Billy Lee$', absent: true, timeout: 15000 }],
+      expect: [{ text: '^Billy Lee( #\\d+)?$', absent: true, timeout: 15000 }],
       readBack: async () => {
         expect(await playerNumbers(ctx, id)).deep.eq({
           [ids.mays]: 1,
@@ -584,7 +585,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
           const box = node.getBoundingClientRect()
           return box.width > 0 && box.right <= innerWidth
         }, removeOf('Willie Mays'))
-        expect(inside, 'the X is inside the phone-width page').eq(true)
+        expect(inside, 'the switch is inside the phone-width page').eq(true)
         await createBeside(phone)
       }
     },
@@ -714,7 +715,7 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
         )
         expect(
           rows.every(row => row.remove),
-          'a red X on every added row'
+          'a switch, on, beside every added row'
         ).eq(true)
         expect(
           [firstName, secondName].sort(),
@@ -732,7 +733,7 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint(
     'keyboard-saved',
     {
-      expect: [{ text: '^Willie McCovey$', timeout: 15000 }],
+      expect: [{ text: '^Willie McCovey( #\\d+)?$', timeout: 15000 }],
       readBack: async () => {
         expect(await playerNumbers(ctx, id)).deep.eq({
           [ids.billy]: 10,

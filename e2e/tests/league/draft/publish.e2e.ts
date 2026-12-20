@@ -12,7 +12,7 @@ import { insert, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { until } from '../../../rigs/umpires/web'
 
-/** Switches on an assessment in Add from assessments, and waits for it. */
+/** Switches on an assessment in Add players from assessments, and waits for it. */
 async function switchOnSource(web: WebSession, name: string): Promise<void> {
   const css = 'input[role="switch"][aria-label="Use ' + name + '"]'
   await web.m.tapOn({ css, timeout: 15000 })
@@ -56,7 +56,7 @@ async function publish(ctx: HarnessContext): Promise<void> {
   }
   const tap = async (text: string): Promise<void> =>
     await admin.m.tapOn({ text, timeout: 12000 })
-  await tap('Add from assessments')
+  await tap('^Add players from assessments$')
   await switchOnSource(admin, 'Saturday tryouts')
   await switchOnSource(admin, 'Sunday tryouts')
   await tap('Preview players')
@@ -125,7 +125,7 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
   const admin = await signedIn(ctx, world, 'ada', WIDE, { clock: false, path })
   const tap = async (text: string): Promise<void> =>
     await admin.m.tapOn({ text, timeout: 15000 })
-  await tap('Add from assessments')
+  await tap('^Add players from assessments$')
   await switchOnSource(admin, 'Fresh readings')
   await tap('Preview players')
   await tap('Import 1 player')

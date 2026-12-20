@@ -14846,6 +14846,116 @@
       "file": "e2e/tests/league/draft/native-publication.e2e.ts"
     },
     {
+      "id": "league/draft/native-setup-summary#numbered-setup",
+      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/StepHeader.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "league/draft/native-setup-summary",
+      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
+    },
+    {
+      "id": "league/draft/native-setup-summary#started-summary",
+      "title": "A league administrator sets a draft up in numbered steps on a phone, starts it, and the manager on the turn picks with the screen still taking taps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/components/StepHeader.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "league/draft/native-setup-summary",
+      "file": "e2e/tests/league/draft/native-setup-summary.e2e.ts"
+    },
+    {
       "id": "league/draft/native-team-setup#add-teams-native",
       "title": "A league administrator searches and adds a draft team from Add teams on the Android app",
       "kind": "e2e",
@@ -15022,7 +15132,7 @@
     },
     {
       "id": "league/draft/team-setup#order-and-add-teams",
-      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and red X",
+      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and switch",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftTeamOrder.tsx",

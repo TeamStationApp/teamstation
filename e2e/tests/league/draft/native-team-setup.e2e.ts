@@ -14,8 +14,8 @@ const REFUSAL = 'Pool search cannot be combined with other collection filters'
 
 /**
  * Add teams on the Android app: two letters of a team in the league's
- * season list it with no error line, and adding it saves it into the
- * draft's team order.
+ * season list it with no error line, a tap stages it with its row's switch
+ * on, and Save saves it into the draft's team order.
  */
 async function addTeamsNative(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -28,10 +28,13 @@ async function addTeamsNative(ctx: HarnessContext): Promise<void> {
   await ctx.signIn('ada', m)
   await openInApp(m, appId, appLink(setup.path))
 
-  // Step 1: draft setup, then Add teams.
+  // Step 1: draft setup's Step 3, Select teams and order, then Add teams.
+  // Centred: at the screen's foot the row lies under Step 2's docked player
+  // search, which would take the tap.
   await m.scrollUntilVisible({
     element: { text: '^Add teams$' },
     direction: 'DOWN',
+    centerElement: true,
     timeout: 20000
   })
   await m.tapOn({ text: '^Add teams$' })
@@ -52,6 +55,12 @@ async function addTeamsNative(ctx: HarnessContext): Promise<void> {
     m
   )
   await m.tapOn({ text: '^Owls$' })
+  // Staged: its row's switch turns on, and now offers to remove it.
+  await ctx.checkpoint(
+    'team-staged',
+    { expect: [{ text: '^Remove Owls$', timeout: 15000 }] },
+    m
+  )
   // The header action is Done until Add teams' Save replaces it.
   await m.tapOn({ text: '^(Save|Done)$' })
   // The order's last row can land under the tab bar and the docked search

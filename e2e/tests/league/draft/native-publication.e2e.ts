@@ -9,60 +9,10 @@ import {
 } from '../../../rigs/app/pointAtStack'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
 import { seedRoom } from '../../../rigs/league/draftRoom'
+import { tapRow, turnOnPhone } from '../../../rigs/league/draftTurn'
 import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
 import { checkNativeAgeOrder } from '../../../rigs/league/nativeAgeOrder'
-import { flatten, label } from '../../../rigs/people/pinnedHeadLogic'
 import { stackSql } from '../../../rigs/umpires/seed'
-
-/** Scroll from inside the content, then tap only when the full row clears the search dock and tabs. */
-async function tapRow(
-  m: Awaited<ReturnType<HarnessContext['attach']>>,
-  pattern: string
-): Promise<void> {
-  const target = new RegExp(pattern)
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const tree = await m.hierarchy()
-    const nodes = flatten(tree)
-    const height = Math.max(
-      ...nodes.map(n => (n.bounds?.y ?? 0) + (n.bounds?.height ?? 0))
-    )
-    const dock = nodes.find(
-      n => n.id?.endsWith('search-field-input') === true
-    )?.bounds
-    const tabs = nodes.find(
-      n => n.id?.endsWith('tab-bar-capsule') === true
-    )?.bounds
-    const bottom = Math.min(dock?.y ?? height, tabs?.y ?? height, height * 0.94)
-    const matches = nodes.filter(
-      n =>
-        target.test(label(n)) &&
-        n.bounds != null &&
-        n.bounds.height > 0 &&
-        n.bounds.width > 0
-    )
-    const visible = matches.find(
-      n =>
-        n.bounds!.y > height * 0.08 && n.bounds!.y + n.bounds!.height < bottom
-    )
-    if (visible?.bounds != null) {
-      const b = visible.bounds
-      await m.tapOn({
-        point:
-          Math.round(b.x + b.width / 2) + ',' + Math.round(b.y + b.height / 2)
-      })
-      return
-    }
-    const above = matches.some(n => n.bounds!.y < height * 0.08)
-    await m.swipe({
-      start: above ? '45%, 35%' : '45%, 61%',
-      end: above ? '45%, 59%' : '45%, 35%',
-      duration: 360
-    })
-  }
-  throw new Error(
-    'Could not scroll the full draft control into view: ' + pattern
-  )
-}
 
 async function managerToFamily(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -104,12 +54,9 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   await m.tapOn({ id: 'league-age-cutoff-save' })
   await tapRow(m, '^Start draft$')
   await tap('^Confirm start$')
-  await m.scrollUntilVisible({
-    element: { text: '^Demo Hawks · Pick 1$' },
-    direction: 'UP'
-  })
+  await turnOnPhone(m, 1, 'Demo Hawks')
   await openDraft()
-  await tapRow(m, '^Add from assessments$')
+  await tapRow(m, '^Add players from assessments')
   await tap('Saturday tryouts')
   await tap('Sunday tryouts')
   await tap('Preview players')
@@ -128,10 +75,7 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
     'Confirming reserves this player and advances the turn to Draft Eagles.'
   )
   await m.tapOn({ id: 'draft-confirm-pick' })
-  await m.scrollUntilVisible({
-    element: { text: '^Draft Eagles · Pick 2$' },
-    direction: 'UP'
-  })
+  await turnOnPhone(m, 2, 'Draft Eagles')
   expect(
     (
       await sql(

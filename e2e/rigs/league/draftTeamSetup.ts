@@ -139,34 +139,31 @@ export async function dragAbove(
 }
 
 /**
- * The horizontal gap, in CSS pixels, between the end of `before`'s text and
- * the start of `after`'s, both leaf text inside `container`; whether the
- * second sits beside the first, within its height; and, for a second that
- * wraps under the first, how far below it starts and how far its left edge
- * is from the first's.
+ * Where the control `css` sits under Team order's column heading `heading`
+ * (its words, line breaks read as spaces), in the scene on top: how far the
+ * control's centre is from the heading's, across, and how far below the
+ * heading's bottom its top is.
  */
-export async function beside(
+export async function inColumn(
   web: Web,
-  container: string,
-  before: string,
-  after: string
-): Promise<{ gap: number; level: boolean; below: number; indent: number }> {
+  heading: string,
+  css: string
+): Promise<{ offset: number; below: number }> {
   const found = await script(
     web,
-    `const root = document.querySelector(${literal(container)})
-    if (root === null) return 'missing'
-    const leaf = text => [...root.querySelectorAll('div, span')].find(n =>
-      n.children.length === 0 && String(n.textContent).trim() === text)
-    const a = leaf(${literal(before)})
-    const b = leaf(${literal(after)})
-    if (a === undefined || b === undefined) return 'missing'
-    const ra = a.getBoundingClientRect()
-    const rb = b.getBoundingClientRect()
-    const middle = rb.top + rb.height / 2
-    return JSON.stringify({ gap: rb.left - ra.right, level: middle >= ra.top - 24 && middle <= ra.bottom + 24, below: rb.top - ra.bottom, indent: rb.left - ra.left })`
+    `const scene = document.querySelector('[data-scene-role="top"]')
+    if (scene === null) return 'missing'
+    const head = [...scene.querySelectorAll('div, span')].find(n =>
+      n.children.length === 0 &&
+      String(n.textContent).replace(/\\s+/g, ' ').trim() === ${literal(heading)} &&
+      n.getBoundingClientRect().width > 0)
+    const control = scene.querySelector(${literal(css)})
+    if (head === undefined || control === null) return 'missing'
+    const rh = head.getBoundingClientRect()
+    const rc = control.getBoundingClientRect()
+    return JSON.stringify({ offset: rc.left + rc.width / 2 - (rh.left + rh.width / 2), below: rc.top - rh.bottom })`
   )
-  if (found === 'missing')
-    throw new Error(`No "${before}" and "${after}" in ${container}`)
+  if (found === 'missing') throw new Error(`No "${heading}" over ${css}`)
   return JSON.parse(found)
 }
 
