@@ -1328,7 +1328,12 @@ function YourTurnCard(): React.ReactElement {
             ]
           }}
         >
-          {[0.06, 0.14, 0.24, 0.14, 0.06].map((alpha, at) => (
+          {Array.from({ length: 24 }, (_, at) =>
+            // A soft bell of light, brightest at its middle.
+            Number(
+              (0.26 * Math.sin((Math.PI * (at + 0.5)) / 24) ** 2).toFixed(3)
+            )
+          ).map((alpha, at) => (
             <View
               key={at}
               style={{ flex: 1, backgroundColor: `rgba(255,255,255,${alpha})` }}
