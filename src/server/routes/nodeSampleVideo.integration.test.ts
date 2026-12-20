@@ -41,7 +41,21 @@ describe('U41 the node sponsor sample upload', function () {
         })
       )
       app.use('/api/v1', sponsorRoutes(db, media, { uploadsDir: uploads }))
+      // The same route with a cap of two, so its limit is reached quickly.
+      app.use(
+        '/limited/api/v1',
+        nodeSampleVideoRoutes(db, media, {
+          uploadsDir: uploads,
+          uploadLimit: { windowMs: 60_000, limit: 2 }
+        })
+      )
     })
+    // A second node administrator, whose uploads are counted apart.
+    await f.h.db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', userIdOfGumbo(106))
+      .execute()
     await f.h.db
       .insertInto('leagues')
       .values({ id: bare, name: 'Bare League' })
@@ -159,6 +173,41 @@ describe('U41 the node sponsor sample upload', function () {
       }
       write()
     })
+
+  it('rate limits one administrator past the cap, with no rate headers below it, and not another', async function () {
+    const limited = async (user: number): Promise<Response> =>
+      await fetch(`${f.h.origin}/limited/api/v1/node/sponsor-sample`, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${f.h.tokens.get(user)!}`,
+          'content-type': 'video/mp4'
+        },
+        body: new Uint8Array()
+      })
+    for (let i = 0; i < 2; i++) {
+      const allowed = await limited(105)
+      expect(await refusal(allowed)).equals('Choose a file to upload.')
+      const rateHeaders = [...allowed.headers.keys()].filter(name =>
+        /^(x-)?ratelimit/i.test(name)
+      )
+      expect(rateHeaders).deep.equals([])
+    }
+    const third = await limited(105)
+    expect(third.status, await third.clone().text()).equals(429)
+    const body = (await third.json()) as {
+      code: string
+      message: string
+      details: { retryAfterSec: number }
+    }
+    expect(body.code).equals('rateLimited')
+    expect(body.message).equals(
+      'Too many sample video uploads. Try again shortly.'
+    )
+    expect(body.details.retryAfterSec).within(1, 60)
+    const other = await limited(106)
+    expect(other.status, await other.clone().text()).not.equals(429)
+    expect(await refusal(other)).equals('Choose a file to upload.')
+  })
 
   it('refuses anybody but a node administrator before reading the body', async function () {
     const clip = await syntheticVideo({
