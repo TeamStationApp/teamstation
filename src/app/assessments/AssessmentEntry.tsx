@@ -578,15 +578,12 @@ const EntryRow = memo(function EntryRow(
             alignItems: 'center'
           }}
         >
-          <Text
-            numberOfLines={1}
-            style={[s.text, { width: NUMBER_WIDTH_REM * theme.rem(1) }]}
-          >
-            {props.number ?? '—'}
-          </Text>
+          <NumberStatus number={props.number} phase={props.saveState} />
           <Text
             numberOfLines={1}
             ellipsizeMode="tail"
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
             style={[s.text, { flex: 1, minWidth: 0 }]}
           >
             {props.name}
@@ -610,7 +607,6 @@ const EntryRow = memo(function EntryRow(
               <ButtonIcon name="edit" size={1} color={theme.primaryTextColor} />
             </Pressable>
           )}
-          <SaveStatus phase={props.saveState} />
         </View>
         <View style={{ alignItems: 'center' }}>
           <AssessmentWheel
@@ -691,17 +687,21 @@ const SAVED_MS = 2000
 const FADE = { duration: 300, easing: Easing.out(Easing.cubic) }
 
 /**
- * A row's save status in a slot of its own fixed size, so the row never
- * changes height: a spinner while saving, then a check and "Saved" that
- * fades after two seconds. The fading mark is drawn only while it shows,
- * keyed by the phase, so each save starts afresh.
+ * The number column, which also shows the row's save: a spinner while
+ * saving, then a green check that fades, and the player's number fading
+ * back in its place. The column keeps its size, so the row never moves.
+ * The fading mark is drawn only while it shows, keyed by the phase, so each
+ * save starts afresh.
  */
-function SaveStatus({
+function NumberStatus({
+  number,
   phase
 }: {
+  number: number | null | undefined
   phase: 'saving' | 'saved' | undefined
 }): React.ReactElement {
   const theme = useTheme()
+  const s = useUmpireStyles()
   const [faded, setFaded] = useState(false)
   // Each change of phase shows its mark again.
   const [shownPhase, setShownPhase] = useState(phase)
@@ -709,17 +709,37 @@ function SaveStatus({
     setShownPhase(phase)
     setFaded(false)
   }
+  const marked = phase != null && !faded
+  const numberShown = useSharedValue(marked ? 0 : 1)
+  useEffect(() => {
+    numberShown.value = withTiming(marked ? 0 : 1, FADE)
+  }, [marked, numberShown])
+  const numberFade = useAnimatedStyle(() => ({ opacity: numberShown.value }))
   return (
     <View
       accessibilityLiveRegion="polite"
       testID="assessment-save-status"
       style={{
-        width: theme.rem(3.75),
-        height: theme.rem(1.5)
+        width: NUMBER_WIDTH_REM * theme.rem(1),
+        minHeight: theme.rem(1.5),
+        justifyContent: 'center'
       }}
     >
-      {phase != null && !faded && (
-        <SaveMark key={phase} phase={phase} onFaded={setFaded} />
+      <Animated.Text numberOfLines={1} style={[s.text, numberFade]}>
+        {number ?? '—'}
+      </Animated.Text>
+      {marked && phase != null && (
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: 0,
+            right: 0
+          }}
+        >
+          <SaveMark key={phase} phase={phase} onFaded={setFaded} />
+        </View>
       )}
     </View>
   )
@@ -734,7 +754,6 @@ function SaveMark({
   onFaded: (faded: boolean) => void
 }): React.ReactElement {
   const theme = useTheme()
-  const s = useUmpireStyles()
   const opacity = useSharedValue(1)
   useEffect(() => {
     if (phase !== 'saved') return
@@ -756,8 +775,7 @@ function SaveMark({
           flex: 1,
           flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'flex-end',
-          gap: theme.rem(0.25)
+          justifyContent: 'flex-start'
         },
         fading
       ]}
@@ -770,10 +788,9 @@ function SaveMark({
         />
       )}
       {phase === 'saved' && (
-        <>
-          <ButtonIcon name="check" size={0.8} color={theme.successColor} />
-          <Text style={s.tableHint}>Saved</Text>
-        </>
+        <View accessible accessibilityLabel="Saved">
+          <ButtonIcon name="check" size={1} color={theme.successColor} />
+        </View>
       )}
     </Animated.View>
   )
