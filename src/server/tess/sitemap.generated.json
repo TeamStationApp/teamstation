@@ -360,6 +360,12 @@
           "path": "/divisions/:divisionId?tab=people"
         },
         {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/divisions/:divisionId?tab=orgs"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -587,6 +593,12 @@
           "path": "/groups/league/:id?tab=people"
         },
         {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/groups/league/:id?tab=orgs"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -735,12 +747,16 @@
         "… Details",
         "Name",
         "Save name",
+        "Remove from season",
+        "Add to season",
+        "Reports to its league with no season",
+        "… • Season",
         "Time frame",
         "Use the season’s dates",
-        "From the season. Dates chosen here are this division’s own.",
-        "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
         "Retry settings",
+        "Loading seasons…",
+        "No seasons in this league yet",
         "Division rules",
         "Overridden for this team",
         "Team rules",
@@ -1348,6 +1364,12 @@
           "id": "chats",
           "label": "Chats",
           "path": "/teams/:teamId?tab=chats"
+        },
+        {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/teams/:teamId?tab=orgs"
         }
       ],
       "settings": []

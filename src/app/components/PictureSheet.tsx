@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -18,6 +18,7 @@ export function PictureSheet({
   fitInitials = false,
   allowCatalog = false,
   pickPhoto,
+  visible = true,
   onSave,
   onClose
 }: {
@@ -26,6 +27,11 @@ export function PictureSheet({
   fitInitials?: boolean
   allowCatalog?: boolean
   pickPhoto?: typeof pickAccountPhoto
+  /**
+   * Whether it is up; on by default. A host that keeps it drawn while hidden
+   * lets it slide back down the way it came.
+   */
+  visible?: boolean
   onSave: (choice: GroupPicture) => Promise<void>
   onClose: () => void
 } & PictureOwner): React.ReactElement {
@@ -34,6 +40,12 @@ export function PictureSheet({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const working = useRef(false)
+  // Raised again, it starts with nothing chosen.
+  useEffect(() => {
+    if (!visible) return
+    setChoice(undefined)
+    setError('')
+  }, [visible])
   const close = (): void => {
     if (!working.current) onClose()
   }
@@ -57,7 +69,12 @@ export function PictureSheet({
     }
   }
   return (
-    <Modal transparent visible animationType="slide" onRequestClose={close}>
+    <Modal
+      transparent
+      visible={visible}
+      animationType="slide"
+      onRequestClose={close}
+    >
       <View style={styles.scrim}>
         <Pressable
           accessibilityLabel="Dismiss photo chooser"

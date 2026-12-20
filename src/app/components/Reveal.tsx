@@ -124,8 +124,9 @@ export interface RevealProps {
   /** The gap its parent leaves after it: for its parent's first child. */
   gapAfter?: number
   /**
-   * Its own move when what is above it comes or goes (`useMovedTransition`),
-   * while it only fades.
+   * Its own move: when what is above it comes or goes while it only fades
+   * (`useMovedTransition`), or as its list is put back in order
+   * (`useReorderedTransition`), which slides it while it moves.
    */
   layout?: BaseAnimationBuilder
   /**
@@ -426,11 +427,13 @@ export function Reveal({
   return (
     <Animated.View
       testID={testID}
-      // Each way of moving alone: Reanimated's own fades and moves would
-      // otherwise fight the opacity it eases.
+      // Each way of moving alone: Reanimated's own fades would otherwise
+      // fight the opacity it eases. A `layout` given while it moves only
+      // slides it (it is given in the render that reorders, when its height
+      // stands).
       entering={!moving && coming ? FADE_IN : undefined}
       exiting={moving ? undefined : FADE_OUT}
-      layout={moving ? undefined : layout}
+      layout={layout}
       aria-hidden={!shown}
       style={[
         {

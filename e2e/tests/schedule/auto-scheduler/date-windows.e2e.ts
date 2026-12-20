@@ -621,17 +621,18 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Review clearing')
   await pageHolds(web, 'Apr 1')
 
-  // A new season's dates. A league page opens on its seasons, and a division
-  // made in a season takes that season's dates, so only a season asks for them.
+  // A new division's dates.
+  // On the league's Divisions tab: a league with no seasons makes it there.
   await visit(paths.league)
-  await tapText(web, 'Create season')
+  await tapText(web, 'Divisions')
+  await tapLabel(web, 'Create division')
   await web.m.tapOn({
-    css: 'input[aria-label="Season name"]',
+    css: 'input[aria-label="Division name"]',
     timeout: 15000
   })
   await web.m.inputText({
     text: 'Demo Summer',
-    css: 'input[aria-label="Season name"]'
+    css: 'input[aria-label="Division name"]'
   })
   await tapText(web, 'Continue')
   await labelled(web, 'Dates: Not set')

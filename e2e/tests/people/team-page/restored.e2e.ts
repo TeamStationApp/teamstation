@@ -25,7 +25,7 @@ import {
 
 const WORLD = 'team-restoration'
 const WIDE = { width: 1440, height: 1000 }
-const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats']
+const TABS = ['Videos', 'Schedule', 'Team', 'Stats', 'Chats', 'Orgs']
 const MEMBERS_ONLY =
   'You need to be a member of this team to see individual player stats.'
 
@@ -293,8 +293,13 @@ async function addresses(ctx: HarnessContext): Promise<void> {
   await web.visit(`/groups/division/${ids.divisionA}`)
   await tap(web, open)
   await shell(web, hawks)
-  await web.visit(`/groups/league/${ids.leagueA}`)
-  await tap(web, 'Teams', 'tab')
+  // A league lists no teams: its Divisions tab opens the team's division.
+  await web.visit(`/groups/league/${ids.leagueA}?tab=divisions`)
+  await tap(web, `Open ${ids.divisionAName}`)
+  await web.page.waitForFunction(
+    () => location.pathname.includes('/groups/division/'),
+    { timeout: 15000 }
+  )
   await tap(web, open)
   await shell(web, hawks)
   await web.visit('/discover')

@@ -6,6 +6,7 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
+  LinearTransition,
   ReduceMotion
 } from 'react-native-reanimated'
 
@@ -60,4 +61,31 @@ export function useMovedTransition(
   }, [arrangement])
   if (!reduced) return undefined
   return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+}
+
+// The same curve as a factory, which the web plays as a CSS cubic-bezier
+// (it plays a function it cannot read at a constant rate).
+const SLIDE = LinearTransition.duration(200)
+  .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
+  .reduceMotion(ReduceMotion.Never)
+
+/**
+ * The `layout` of a row of a list whose order `order` names, in the render
+ * in which that order changed other than by the reader's own drop (`moved`
+ * false): a Cancel putting the rows back slides each to its place, or with
+ * Reduce Motion fades it out where it was and in where it goes. A drop
+ * lands in its own gap, so it is given none.
+ */
+export function useReorderedTransition(
+  order: string,
+  dropped: boolean
+): BaseAnimationBuilder | undefined {
+  const reduced = useMotionPreference(true)
+  const last = useRef(order)
+  const changed = last.current !== order
+  useEffect(() => {
+    last.current = order
+  }, [order])
+  if (!changed || dropped) return undefined
+  return reduced ? CROSS_FADE : SLIDE
 }

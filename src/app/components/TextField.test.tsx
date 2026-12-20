@@ -3,7 +3,9 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
+import { motionAbove } from '../../test/fiberProps'
 import { fill, find, mount, unmount } from '../../test/gameFormDom'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 import { TextField } from './TextField'
 
 const input = (): HTMLInputElement => document.querySelector('input')!
@@ -71,6 +73,19 @@ describe('the text field while it is typed into', function () {
     expect(input()).equals(typing)
     expect(typing.value).equals('')
     expect(geometry()).deep.equals(empty)
+  })
+
+  it('stands a Clear drawn with the field, and fades one in with the first key and out when cleared', async function () {
+    await mount(<Typed initial="ada@example.test" />)
+    const standing = motionAbove(find('Clear E-mail address')!).props
+    expect(standing.entering).equals(undefined)
+    expect(standing.exiting).equals(FADE_OUT)
+    await unmount()
+    await mount(<Typed />)
+    await fill('E-mail address', 'a')
+    const typed = motionAbove(find('Clear E-mail address')!).props
+    expect(typed.entering).equals(FADE_IN)
+    expect(typed.exiting).equals(FADE_OUT)
   })
 
   it('has no Clear in the page while empty, hidden or otherwise', async function () {

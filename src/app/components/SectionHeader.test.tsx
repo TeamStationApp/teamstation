@@ -1,8 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 
+import { motionAbove } from '../../test/fiberProps'
 import { mount, unmount } from '../../test/gameFormDom'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 import { SectionHeader } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
@@ -38,5 +42,87 @@ describe('a section’s header', function () {
       'color'
     ] as const)
       expect(written[key], key).equals(capitals[key])
+  })
+})
+
+describe('a section header’s pills', function () {
+  let root: Root | undefined
+  let host: HTMLDivElement
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+  })
+  async function render(
+    labels: string[],
+    probe?: React.ReactNode
+  ): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SectionHeader
+            title="Divisions"
+            actions={labels.map(label => ({
+              label,
+              onPress: () => undefined
+            }))}
+          />
+          {probe}
+        </ThemeProvider>
+      )
+    })
+  }
+  /**
+   * The wrapper a pill fades in and out in: the view around its set of pills
+   * (its button's grandparent), which crosses as one when the set changes.
+   */
+  const wrapper = (label: string): HTMLElement | undefined =>
+    [...host.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      node => node.getAttribute('aria-label') === label
+    )?.parentElement?.parentElement ?? undefined
+  /** The `entering` and `exiting` the pills' Animated.View was given. */
+  const motionOf = (
+    node: HTMLElement | undefined
+  ): { entering?: unknown; exiting?: unknown } => motionAbove(node!).props
+  /** Reanimated on the web hides a view with `entering` and names its animation. */
+  const fading = (node: HTMLElement | undefined): boolean =>
+    node != null &&
+    (node.style.visibility === 'hidden' || node.style.animationName !== '')
+
+  it('draws the pills of its first draw at once, fades in a pill that joins, and fades out one that leaves', async function () {
+    await render(['Sort', 'Add Division'])
+    expect(fading(wrapper('Sort'))).equals(false)
+    expect(fading(wrapper('Add Division'))).equals(false)
+    expect(motionOf(wrapper('Sort')).entering).equals(undefined)
+    // Pills fade out only as the old group, never with the header.
+    expect(motionOf(wrapper('Sort')).exiting).equals(undefined)
+    await render(['Cancel', 'Done'])
+    expect(fading(wrapper('Cancel'))).equals(true)
+    expect(fading(wrapper('Done'))).equals(true)
+    expect(motionOf(wrapper('Done')).entering).equals(FADE_IN)
+    await render(['Cancel', 'Done', 'Sort'])
+    expect(motionOf(wrapper('Cancel')).entering).equals(FADE_IN)
+  })
+
+  it('fades the old set out over the new one in the commit where both are drawn', async function () {
+    const seen: unknown[] = []
+    function Probe(): null {
+      React.useLayoutEffect(() => {
+        const old = wrapper('Sort')
+        if (old != null && wrapper('Cancel') != null)
+          seen.push(motionOf(old).exiting, motionOf(wrapper('Cancel')).exiting)
+      })
+      return null
+    }
+    await render(['Sort', 'Add Division'], <Probe />)
+    await render(['Cancel', 'Done'], <Probe />)
+    expect(seen.slice(0, 2)).deep.equals([FADE_OUT, undefined])
   })
 })
