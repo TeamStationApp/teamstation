@@ -459,7 +459,6 @@ export function RubricEditor({
               }}
             />
           )}
-          <Button kind="text" label="Back" onPress={onBack} />
         </View>
       </>
       {/* Kept drawn while it slides back down after it closes. */}

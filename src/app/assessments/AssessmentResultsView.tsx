@@ -1,5 +1,12 @@
 import React, { useRef, useState } from 'react'
-import { Platform, Pressable, Text, View } from 'react-native'
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
 
 import {
   type AssessmentResult,
@@ -11,14 +18,16 @@ import {
 } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { PickerDialog } from '../components/PickerDialog'
 import { SearchField } from '../components/SearchField'
+import { Sheet } from '../components/Sheet'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { AssessmentTable } from './AssessmentTable'
 import { AssessorSheet, type AssessorSheetProps } from './AssessorSheet'
 import { useLeagueSearchField } from './useLeagueSearchField'
 
+/** The player-number column: "#" and its sort arrow on one line. */
+const numberWidth = 38
 const filters: CoverageFilter[] = ['all', 'complete', 'partial', 'unrated']
 interface Column {
   id: string
@@ -38,11 +47,11 @@ export function AssessmentResultsView({
   data,
   userId,
   onInclude,
-  onExport,
-  onBack
+  onExport
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
+  const screen = useWindowDimensions()
   const { assessment } = data
   const authors = new Map(assessment.assessors.map(a => [a.userId, a.name]))
   const [query, setQuery] = useState<ResultQuery>({ sort: 'number' })
@@ -136,11 +145,16 @@ export function AssessmentResultsView({
     id: string,
     label: string,
     width: number,
-    sortable: boolean
+    sortable: boolean,
+    spoken: string = label
   ): React.ReactElement => {
     const active = query.sort === id
+    // The number column is narrow: its arrow stays on the heading's line.
     const text = (
-      <Text style={[s.tableText, s.tableHeading]}>
+      <Text
+        style={[s.tableText, s.tableHeading]}
+        numberOfLines={id === 'number' ? 1 : undefined}
+      >
         {label}
         {active ? (query.descending === true ? ' ↓' : ' ↑') : ''}
       </Text>
@@ -151,7 +165,7 @@ export function AssessmentResultsView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              label +
+              spoken +
               (active
                 ? query.descending === true
                   ? ' descending'
@@ -185,7 +199,6 @@ export function AssessmentResultsView({
   return (
     <View style={{ flex: 1, gap: theme.rem(0.45) }}>
       <View style={s.row}>
-        <Button compact kind="text" label="Back" onPress={onBack} />
         <UmpireHeading>{assessment.name}</UmpireHeading>
         <Text style={s.hint}>{assessment.state}</Text>
       </View>
@@ -260,7 +273,7 @@ export function AssessmentResultsView({
         onScrollBeginDrag={search.handleScrollBeginDrag}
         fixedHeading={
           <View style={[s.tableRow, { height }]}>
-            {header('number', 'Player #', 70, true)}
+            {header('number', '#', numberWidth, true, 'Player number')}
           </View>
         }
         fixedRows={rows.map(row => (
@@ -277,7 +290,7 @@ export function AssessmentResultsView({
             }}
             style={[s.tableRow, { height }]}
           >
-            <UmpireCell compact divided width={70}>
+            <UmpireCell compact divided width={numberWidth}>
               {String(row.number ?? '—')}
             </UmpireCell>
           </Pressable>
@@ -326,13 +339,25 @@ export function AssessmentResultsView({
           }}
         />
       )}
-      {menu === 'columns' && (
-        <PickerDialog
-          onClose={() => {
-            setMenu(null)
-          }}
-        >
-          <UmpireHeading>Visible columns</UmpireHeading>
+      {/* Kept drawn while it slides back down after it closes. */}
+      <Sheet
+        visible={menu === 'columns'}
+        onClose={() => {
+          setMenu(null)
+        }}
+        closeLabel="Close visible columns"
+        testID="assessment-columns-sheet"
+        style={{
+          maxWidth: '100%',
+          maxHeight: screen.height * 0.75,
+          backgroundColor: theme.backgroundColor,
+          paddingTop: theme.rem(1),
+          paddingHorizontal: theme.rem(1),
+          gap: theme.rem(0.5)
+        }}
+      >
+        <UmpireHeading>Visible columns</UmpireHeading>
+        <ScrollView style={{ flexShrink: 1 }}>
           {columns.map(c => (
             <Pressable
               key={c.id}
@@ -352,14 +377,14 @@ export function AssessmentResultsView({
               </Text>
             </Pressable>
           ))}
-          <Button
-            label="Done"
-            onPress={() => {
-              setMenu(null)
-            }}
-          />
-        </PickerDialog>
-      )}
+        </ScrollView>
+        <Button
+          label="Done"
+          onPress={() => {
+            setMenu(null)
+          }}
+        />
+      </Sheet>
       {selectedPlayer != null && (
         <AssessorSheet
           assessment={assessment}

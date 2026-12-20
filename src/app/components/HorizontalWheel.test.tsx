@@ -268,6 +268,76 @@ describe('horizontal wheel', () => {
     await until(() => writes.length > 1)
     expect(writes).deep.eq([7, 4])
   })
+  it('leaves the number as it is on a quick tap inside the highlighted box, either side', async () => {
+    const tap = async (x: number): Promise<void> => {
+      await pan('onBegin', { x })
+      await pan('onFinalize', { x, canceled: true })
+    }
+    // The middle of the scale, its first number and its last.
+    for (const start of [5, 0, 20]) {
+      const { writes, opened } = await mount(start)
+      for (const out of [0, 9, 11, 14, 15]) {
+        for (const x of [CENTRE + out, CENTRE - out]) {
+          await tap(x)
+          // Not even a glide: the numbers stay plain, where they were.
+          expect(
+            drawn().every(kind => kind === 'resting'),
+            `${start} at ${x}`
+          ).eq(true)
+        }
+      }
+      await wait(300)
+      expect(writes, String(start)).deep.eq([])
+      expect(opened()).eq(0)
+      expect(placeOf(start)).eq(0)
+      await close!()
+      close = undefined
+    }
+  })
+  it('glides to the neighbour on a quick tap just outside the box, and stays at an end', async () => {
+    for (const out of [16, STEP]) {
+      for (const [start, side, wanted] of [
+        [5, 1, 6],
+        [5, -1, 4],
+        [0, 1, 1],
+        [0, -1, 0],
+        [20, -1, 19],
+        [20, 1, 20]
+      ]) {
+        const { writes } = await mount(start)
+        const x = CENTRE + side * out
+        await pan('onBegin', { x })
+        await pan('onFinalize', { x, canceled: true })
+        await wait(400)
+        expect(writes, `${start} at ${x}`).deep.eq(
+          wanted === start ? [] : [wanted]
+        )
+        expect(placeOf(wanted)).eq(0)
+        await close!()
+        close = undefined
+      }
+    }
+  })
+  it('rests a moving wheel on its nearest number on a quick tap, in the box or outside it', async () => {
+    for (const out of [0, 9, 11, 14, 16, 20]) {
+      const { writes, opened } = await mount(5)
+      await flick(CENTRE, CENTRE - 20, -1500)
+      await wait(60)
+      await pan('onBegin', { x: CENTRE + out })
+      await wait(30)
+      // Where the touch stopped it, whatever the tap's own place.
+      const nearest = [...Array(21).keys()].find(
+        i => number(i) != null && Math.abs(placeOf(i)) <= STEP / 2
+      )
+      await pan('onFinalize', { x: CENTRE + out, canceled: true })
+      await until(() => writes.length > 0)
+      await wait(300)
+      expect(writes, String(out)).deep.eq([nearest])
+      expect(opened()).eq(0)
+      await close!()
+      close = undefined
+    }
+  })
   it('stops a coasting wheel on a touch and rests it on the nearest number', async () => {
     const { writes, opened } = await mount(5)
     await flick(140, 100, -3000)
