@@ -84,6 +84,20 @@ export interface HomeScreenProps {
    * and Home then offers it as Help Umpire.
    */
   onOpenUmpireSchedule?: () => void
+  /** Opens an assessment the person rates players in, at its entry page. */
+  onOpenAssessment?: (leagueId: string, id: string) => void
+  /** Opens a started draft the person picks in. */
+  onOpenDraft?: (leagueId: string, id: string) => void
+}
+
+/** A started assessment or draft the person takes part in. */
+interface HomeRun {
+  kind: 'assessment' | 'draft'
+  id: string
+  leagueId: string
+  name: string
+  leagueName: string
+  leagueUri: string | null
 }
 
 /** A live-list answer this slow is logged even when nothing changed. */
@@ -124,6 +138,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     seasons: false,
     leagues: false
   })
+  const [runs, setRuns] = useState<HomeRun[]>([])
   const [recent, setRecent] = useState<SeasonGame | undefined>(undefined)
   const [live, setLive] = useState<LiveNow[]>([])
   const [liveUrl, setLiveUrl] = useState<string | undefined>(undefined)
@@ -373,6 +388,88 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   useEffect(() => {
     refreshLists().catch(() => undefined)
   }, [refreshLists])
+
+  /**
+   * The leagues Home knows of, from its leagues and its seasons' leagues:
+   * each is asked for its open assessments and started drafts.
+   */
+  const runLeagues = new Map<string, { name: string; uri: string | null }>()
+  for (const league of leagues)
+    runLeagues.set(league.id, { name: league.name, uri: league.imageUrl })
+  for (const season of seasons) {
+    if (season.leagueId == null || runLeagues.has(season.leagueId)) continue
+    runLeagues.set(season.leagueId, {
+      name: season.name,
+      uri: season.leaguePictureUrl ?? null
+    })
+  }
+  const runKey = JSON.stringify([...runLeagues.keys()].sort())
+  const leagueFacts = useRef(runLeagues)
+  leagueFacts.current = runLeagues
+  const wantsRuns = props.onOpenAssessment != null || props.onOpenDraft != null
+  useEffect(() => {
+    if (!wantsRuns || offline) return
+    let live = true
+    const ids: string[] = JSON.parse(runKey)
+    const one = async (leagueId: string): Promise<HomeRun[]> => {
+      const facts = leagueFacts.current.get(leagueId)
+      const base = {
+        leagueId,
+        leagueName: facts?.name ?? '',
+        leagueUri: facts?.uri ?? null
+      }
+      const [assessments, drafts] = await Promise.all([
+        client.assessments
+          .list(leagueId)
+          .then(async list => {
+            const open = list.assessments.filter(a => a.state === 'open')
+            const details = await Promise.all(
+              open.map(
+                async a =>
+                  await client.assessments
+                    .detail(leagueId, a.id)
+                    .catch(() => null)
+              )
+            )
+            return details.flatMap(d =>
+              d?.assigned === true
+                ? [
+                    {
+                      ...base,
+                      kind: 'assessment' as const,
+                      id: d.id,
+                      name: d.name
+                    }
+                  ]
+                : []
+            )
+          })
+          .catch(() => []),
+        client.drafts
+          .list(leagueId)
+          .then(list =>
+            list.drafts
+              .filter(d => d.state === 'live' || d.state === 'paused')
+              .map(d => ({
+                ...base,
+                kind: 'draft' as const,
+                id: d.id,
+                name: d.name
+              }))
+          )
+          .catch(() => [])
+      ])
+      return [...assessments, ...drafts]
+    }
+    Promise.all(ids.map(one))
+      .then(found => {
+        if (live) setRuns(found.flat())
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [client, runKey, wantsRuns, offline])
 
   if (loading) {
     return (
@@ -663,6 +760,32 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               />
             )
           })}
+        </ListCard>
+      </View>
+    ),
+
+    runs.length > 0 && (
+      <View key="runs" style={styles.section}>
+        <SectionHeader title="Assessments and Drafts" />
+        <ListCard>
+          {runs.map(run => (
+            <ListRow
+              key={run.kind + ':' + run.id}
+              title={run.kind === 'assessment' ? 'Run Assessment' : 'Run Draft'}
+              subtitle={run.name}
+              group={{
+                kind: 'league',
+                id: run.leagueId,
+                name: run.leagueName,
+                uri: run.leagueUri
+              }}
+              onPress={() => {
+                if (run.kind === 'assessment')
+                  props.onOpenAssessment?.(run.leagueId, run.id)
+                else props.onOpenDraft?.(run.leagueId, run.id)
+              }}
+            />
+          ))}
         </ListCard>
       </View>
     ),
