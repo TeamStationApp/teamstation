@@ -216,6 +216,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       insertion: props.insertion,
       fixed: props.fixed,
       drop: (id, edge) => {
+        // Gone with the drop, not drawn on for a moment where the row moves to.
+        setHover(false)
         latest.current.onDropPlayer?.(id, edge)
       }
     })

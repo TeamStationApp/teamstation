@@ -226,6 +226,43 @@ describe('the adds on people lists', function () {
       expect(opened).deep.equals(['admin', undefined, undefined])
     })
 
+    it('lists only a league’s Admins and Staff, with only their adds, and keeps a division’s Spectators', async function () {
+      const opened: Array<string | undefined> = []
+      const client = {
+        levelPeople: async () => ({
+          people: [admin, coach, spectator],
+          admin: true,
+          manages: true
+        })
+      } as unknown as TeamStationClient
+      await mount(
+        <LevelPeopleTab
+          client={client}
+          kind="league"
+          id="lea_demo"
+          name="Demo League A"
+          onAddPeople={role => {
+            opened.push(role)
+          }}
+        />
+      )
+      expect(headerParts('ADMINS')).deep.equals(['Add Admin', '1'])
+      expect(headerParts('STAFF')).deep.equals(['Add Staff', '1'])
+      expect(text()).not.includes('SPECTATORS')
+      expect(button('Add Spectator to Demo League A')).equals(undefined)
+      await press('Add Admin to Demo League A')
+      await press('Add Staff to Demo League A')
+      expect(opened).deep.equals(['admin', undefined])
+      await act(async () => {
+        root?.unmount()
+      })
+      await tab(
+        { people: [admin, coach, spectator], admin: true },
+        () => undefined
+      )
+      expect(headerParts('SPECTATORS')).deep.equals(['Add Spectator', '1'])
+    })
+
     it('offers no add to anybody else, or with nowhere to add', async function () {
       await tab({ people: [admin], admin: false }, () => undefined)
       expect(text()).includes('Babe RSTAFF0SPECTATORS0')
@@ -299,6 +336,13 @@ describe('the adds on people lists', function () {
       expect(text()).includes('Add existing player')
       expect(text()).includes('Search players already on TeamStation')
       await press('Cancel')
+      // Kept drawn while it slides back down, then gone.
+      await act(async () => {
+        for (const node of document.body.querySelectorAll('div'))
+          for (const name of ['animationend', 'webkitAnimationEnd'])
+            node.dispatchEvent(new window.Event(name, { bubbles: true }))
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
       expect(text()).not.includes('Add existing player')
       expect(chosen).deep.equals([])
       await press('Add Player to Demo Hawks')

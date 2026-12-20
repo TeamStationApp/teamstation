@@ -1,0 +1,111 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
+import { asSeasonSummary, type SeasonSummary } from '../../common/seasons'
+import { divisionTabEntries } from './leagueDivisionRows'
+
+const season = (id: string, startsOn: string): SeasonSummary =>
+  asSeasonSummary({
+    id,
+    name: id,
+    startsOn,
+    endsOn: startsOn,
+    timezone: 'UTC',
+    leagueId: 'league_a',
+    divisions: []
+  })
+const division = (
+  id: string,
+  startsOn: string | null,
+  inSeason = false
+): PublicGroup =>
+  asPublicGroup({
+    id,
+    kind: 'division',
+    name: id,
+    imageUrl: null,
+    locality: null,
+    ...(startsOn == null ? {} : { startsOn, endsOn: startsOn }),
+    season: inSeason ? { id: 'szn_a', name: 'Spring' } : null
+  })
+const team = asPublicGroup({
+  id: 'team_a',
+  kind: 'team',
+  name: 'Tigers',
+  imageUrl: null,
+  locality: null
+})
+const ids = (entries: ReturnType<typeof divisionTabEntries>): string[] =>
+  entries.map(entry =>
+    entry.kind === 'season' ? entry.season.id : entry.division.id
+  )
+
+describe('divisionTabEntries', () => {
+  it('lists nothing until the seasons are read', () => {
+    expect(
+      divisionTabEntries(undefined, [division('d', '2027-01-01')], [])
+    ).deep.equals([])
+  })
+  it('lists the seasons alone when no division reports to the league directly', () => {
+    expect(
+      ids(divisionTabEntries([season('s1', '2026-01-01')], [team], []))
+    ).deep.equals(['s1'])
+  })
+  it('leaves out a division in a season: its season lists it', () => {
+    expect(
+      ids(
+        divisionTabEntries(
+          [season('s1', '2026-01-01')],
+          [division('in', '2026-02-01', true), division('out', '2025-01-01')],
+          []
+        )
+      )
+    ).deep.equals(['s1', 'out'])
+  })
+  it('puts seasons and seasonless divisions newest start first, equal dates in the order given', () => {
+    expect(
+      ids(
+        divisionTabEntries(
+          [season('s2027', '2027-03-08'), season('s2025', '2025-09-01')],
+          [
+            division('majors', '2027-03-01'),
+            division('minors', '2026-09-01'),
+            division('tie', '2025-09-01')
+          ],
+          []
+        )
+      )
+    ).deep.equals(['s2027', 'majors', 'minors', 's2025', 'tie'])
+  })
+  it('puts a division with no start date last', () => {
+    const [first, last] = divisionTabEntries(
+      [season('s1', '2026-01-01')],
+      [division('undated', null)],
+      []
+    )
+    expect(first.kind).equals('season')
+    expect(last).deep.include({ kind: 'division', startsOn: '' })
+    expect(last.kind === 'division' && last.division.startsOn).equals('')
+  })
+  it("counts a division's teams from the league's team-division pairs", () => {
+    const entries = divisionTabEntries(
+      [],
+      [division('minors', '2026-09-01'), division('majors', '2027-03-01')],
+      [
+        { teamId: 'tigers', divisionIds: ['minors'] },
+        { teamId: 'owls', divisionIds: ['minors', 'other'] }
+      ]
+    )
+    expect(
+      entries.map(entry =>
+        entry.kind === 'division'
+          ? [entry.division.id, entry.division.teams]
+          : []
+      )
+    ).deep.equals([
+      ['majors', 0],
+      ['minors', 2]
+    ])
+  })
+})

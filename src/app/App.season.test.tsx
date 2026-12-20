@@ -237,9 +237,9 @@ describe('a league’s seasons in the app', () => {
     expect(address()).equals('/seasons/szn_a')
     expect(text()).includes('PARENT LEAGUE')
     expect(text()).includes('Demo Regular')
-    // Nothing to change: no gear, Sort or "+".
+    // Nothing to change: no gear, Sort or Add Division.
     expect(find('Season settings')).equals(undefined)
-    expect(find('Add divisions')).equals(undefined)
+    expect(find('Add Division')).equals(undefined)
     await act(async () => {
       root?.unmount()
     })
@@ -371,10 +371,10 @@ describe('a league’s seasons in the app', () => {
     expect(window.history.state?.tsRouteIndex).equals(opening - 2)
   })
 
-  it('creates and links divisions into a season from its + menu', async () => {
+  it('creates and links divisions into a season from its Add Division menu', async () => {
     signedIn()
     await open('/seasons/szn_a')
-    await press('Add divisions')
+    await press('Add Division')
     await press('Create division')
     await settle()
     expect(address()).equals(
@@ -383,7 +383,7 @@ describe('a league’s seasons in the app', () => {
     expect(text()).includes('Create Division')
     window.history.back()
     await settle(300)
-    await press('Add divisions')
+    await press('Add Division')
     // The league's search, its own divisions first.
     await press('Add existing division')
     await settle()
