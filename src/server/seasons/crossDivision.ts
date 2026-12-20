@@ -22,8 +22,8 @@ import type { Database } from '../db/database'
 /**
  * The division a line for `team` counts in, for a game filed in
  * `gameDivision`: the team's active division in the season of the game's
- * division, or the game's division itself when that division has no season
- * (no league), when the team has no division in that season (an external or
+ * division, or the game's division itself when that division is in no season
+ * (with a league or without), when the team has no division in that season (an external or
  * unplaced team), or when there is no team (a credit naming none). A game
  * with no division counts in none.
  *

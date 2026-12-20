@@ -227,8 +227,9 @@ describe('sending schedule changes', () => {
       recipients: ['staff-a'],
       metadata: { teamId: 'a' }
     })
+    // The team's divisions by name, in whatever order they are read.
     expect(messages[0][0].description).equals(
-      'Spring: 3 games (1 awaiting approval), 2 practices (shared with Hawks, Terns), Mar 7 – May 14\nPlayoffs: 1 game, 1 practice, May 15'
+      'Playoffs: 1 game, 1 practice, May 15\nSpring: 3 games (1 awaiting approval), 2 practices (shared with Hawks, Terns), Mar 7 – May 14'
     )
     expect(messages[0][1]).deep.includes({
       description: 'Spring: 0 games, 0 practices',

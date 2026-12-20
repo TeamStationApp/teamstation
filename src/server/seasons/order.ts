@@ -1,5 +1,7 @@
 import type { Transaction } from 'kysely'
 
+import { calendarDateText } from '../../common/groupCreation'
+import { compareNames } from '../../common/nameOrder'
 import type { Database } from '../db/database'
 
 /**
@@ -10,25 +12,31 @@ import type { Database } from '../db/database'
  */
 
 /**
- * A division as the order reads it: its position, or null for none, and its
- * start date, which orders those with none.
+ * A division as the order reads it: its position, null for none or left out
+ * by a list positions do not order, and its start date, which orders those
+ * with none.
  */
 export interface OrderedDivision {
   id: string
   name: string
-  position: number | null
+  position?: number | null
   starts_on?: Date | string | null
 }
 
+/**
+ * A start date as `YYYY-MM-DD`, a `Date` and a string alike; empty for none,
+ * which sorts after every date when the newest comes first.
+ */
 function startKey(value: Date | string | null | undefined): string {
-  if (value == null) return ''
-  return typeof value === 'string' ? value : value.toISOString()
+  return calendarDateText(value) ?? ''
 }
 
 /**
- * The league's division order: by position, a manual sort's; then those with
- * none most recent first, by start date, newest at the top; then by name and
- * id. A new array; `rows` is left as it was.
+ * The league's division order: divisions with a position (a manual sort's)
+ * first, by position; then the rest by start date, newest first, one with no
+ * start date last; then by name (`compareNames`, as the umpire schedule's
+ * Division priority sort breaks the same tie), then id. A new array; `rows`
+ * is left as it was.
  */
 export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {
@@ -39,7 +47,7 @@ export function orderDivisions<T extends OrderedDivision>(rows: T[]): T[] {
     const aStart = startKey(a.starts_on)
     const bStart = startKey(b.starts_on)
     if (aStart !== bStart) return aStart < bStart ? 1 : -1
-    const name = a.name.localeCompare(b.name)
+    const name = compareNames(a.name, b.name)
     if (name !== 0) return name
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })

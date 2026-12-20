@@ -7817,6 +7817,18 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'Public discovery by name or parent league locality; used with view=public'
             },
             {
+              name: 'league',
+              in: 'query',
+              schema: { type: 'string', maxLength: 100 },
+              description:
+                'Every division of this league, in a season or in none; used ' +
+                'with view=public, and not with query (400). Each is the ' +
+                'public group `GET /divisions/{id}` gives, with its season: ' +
+                'newest start date first, then name and id, the newest 500 of ' +
+                'a league with more. 404 for a league there is not. Left out, ' +
+                'no league narrows the list.'
+            },
+            {
               name: 'team',
               in: 'query',
               schema: { type: 'array', items: { type: 'string' } },
