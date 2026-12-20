@@ -9,7 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
+import { useMovedTransition, useReorderedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -716,5 +716,52 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+})
+
+describe('useReorderedTransition', () => {
+  function Reordered({
+    order,
+    dropped,
+    seen
+  }: {
+    order: string
+    dropped: boolean
+    seen: (moved: BaseAnimationBuilder | undefined) => void
+  }): React.ReactElement {
+    seen(useReorderedTransition(order, dropped))
+    return <Text>{order}</Text>
+  }
+
+  it('slides rows put back in order, in that render only, and gives a drop none', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const record = (moved: BaseAnimationBuilder | undefined): void => {
+      seen.push(moved)
+    }
+    /** What the renders of one order gave, the first given if any was. */
+    const given = async (
+      order: string,
+      dropped = false
+    ): Promise<BaseAnimationBuilder | undefined> => {
+      seen.length = 0
+      await render(<Reordered order={order} dropped={dropped} seen={record} />)
+      return seen.find(moved => moved != null)
+    }
+    await prefer(false)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    // The reader's own drop lands in its gap.
+    expect(await given('b a', true)).equals(undefined)
+    // Cancel puts the rows back: they slide, in that render only.
+    const slide = await given('a b')
+    expect(slide).not.equals(undefined)
+    expect(await given('a b')).equals(undefined)
+    // With Reduce Motion they cross-fade instead.
+    await prefer(true)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    const fade = await given('b a')
+    expect(fade).not.equals(undefined)
+    expect(fade).not.equals(slide)
   })
 })

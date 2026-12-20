@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -7,14 +7,45 @@ import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { CrossFade } from '../components/CrossFade'
 import { GroupSearchCard } from '../components/GroupSearchCard'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
+  type ExistingDivision,
   rankExistingDivisions,
   searchExistingDivisions
 } from './existingDivisions'
 import type { GroupLinkChoice } from './GroupScreen'
+
+const NO_GROUPS: readonly PublicGroup[] = []
+const NO_LINES: readonly string[] = []
+/**
+ * A change in the review card's batch, by the change itself: the same pair
+ * can be listed twice, and a change removed from the middle keeps the others'
+ * rows.
+ */
+const actionIds = new WeakMap<ParentAction, string>()
+let actionsSeen = 0
+const actionKey = (action: ParentAction): string => {
+  let id = actionIds.get(action)
+  if (id == null) {
+    id = String(++actionsSeen)
+    actionIds.set(action, id)
+  }
+  return id
+}
+const groupKey = (group: PublicGroup): string => group.id
+/** A league division as the "In <League>" section ranks and searches it. */
+const existing = (group: PublicGroup): ExistingDivision => ({
+  id: group.id,
+  name: group.name,
+  startsOn: group.startsOn ?? null,
+  endsOn: group.endsOn ?? null,
+  seasonName: group.season?.name ?? null
+})
 
 export function GroupLinkScreen({
   client,
@@ -27,7 +58,9 @@ export function GroupLinkScreen({
   onSent: (id: string, result?: { status: string; message: string }) => void
   onCancel: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const [query, setQuery] = useState('')
   const [candidates, setCandidates] = useState<PublicGroup[]>([])
   const [selected, setSelected] = useState<PublicGroup | undefined>()
@@ -52,35 +85,29 @@ export function GroupLinkScreen({
     choice.subject.kind === 'league' &&
     choice.targetKind === 'division' &&
     choice.relationship === 'parent'
-  const [leagueName, setLeagueName] = useState('')
-  const [leagueDivisions, setLeagueDivisions] = useState<PublicGroup[]>([])
+  /** The league's divisions not in this season, once read: one lean read. */
+  const [leagueRead, setLeagueRead] = useState<
+    { name: string; divisions: readonly PublicGroup[] } | undefined
+  >()
+  /** Why that read failed, until the next one answers. */
+  const [leagueError, setLeagueError] = useState('')
   useEffect(() => {
     if (!fromSeason) return
     let active = true
-    client.group({ kind: 'league', id: choice.subject.id }).then(
-      detail => {
+    client.leagueDivisions(choice.subject.id).then(
+      read => {
         if (!active) return
-        setLeagueName(detail.group.name)
-        const own = detail.children.filter(
-          child =>
-            child.kind === 'division' && child.season?.id !== choice.seasonId
-        )
-        const byId = new Map(own.map(child => [child.id, child]))
-        setLeagueDivisions(
-          rankExistingDivisions(
-            own.map(child => ({
-              id: child.id,
-              name: child.name,
-              startsOn: child.startsOn ?? null,
-              endsOn: child.endsOn ?? null,
-              seasonName: child.season?.name ?? null
-            }))
-          ).map(row => byId.get(row.id)!)
-        )
+        setLeagueRead({
+          name: read.league.name,
+          divisions: read.divisions.filter(
+            division => division.season?.id !== choice.seasonId
+          )
+        })
+        setLeagueError('')
       },
       (error: unknown) => {
         if (active)
-          setError(
+          setLeagueError(
             error instanceof Error
               ? error.message
               : 'The league could not load. Retry.'
@@ -91,18 +118,26 @@ export function GroupLinkScreen({
       active = false
     }
   }, [client, fromSeason, choice.subject.id, choice.seasonId, retry])
-  const shownLeagueDivisions = fromSeason
-    ? searchExistingDivisions(
-        leagueDivisions.map(group => ({
-          id: group.id,
-          name: group.name,
-          startsOn: group.startsOn ?? null,
-          endsOn: group.endsOn ?? null,
-          seasonName: group.season?.name ?? null
-        })),
-        query
-      ).map(row => leagueDivisions.find(group => group.id === row.id)!)
-    : []
+  const leagueDivisions = leagueRead?.divisions ?? NO_GROUPS
+  // Ranked once per read, and each row found again by its id, not searched
+  // for, as the query changes.
+  const ranked = useMemo(
+    () => rankExistingDivisions(leagueDivisions.map(existing)),
+    [leagueDivisions]
+  )
+  const byId = useMemo(
+    () => new Map(leagueDivisions.map(group => [group.id, group])),
+    [leagueDivisions]
+  )
+  const shownLeagueDivisions = useMemo(
+    () =>
+      fromSeason
+        ? searchExistingDivisions(ranked, query).flatMap(
+            row => byId.get(row.id) ?? []
+          )
+        : NO_GROUPS,
+    [fromSeason, ranked, byId, query]
+  )
   /** One of the league's own divisions, moved into the season. */
   const moveIn = async (group: PublicGroup): Promise<void> => {
     if (working.current || choice.seasonId == null) return
@@ -393,6 +428,35 @@ export function GroupLinkScreen({
       if (current()) setBusy(false)
     }
   }
+  // Cards come and go as the query changes, those that stay moving to their
+  // new places.
+  const leagueCards = useLeaving(shownLeagueDivisions, groupKey)
+  const explanation = preview?.explanation ?? NO_LINES
+  const explained = useLeaving(explanation, line => line)
+  const changes = useLeaving(actions, actionKey)
+  const resultCards = useLeaving(candidates, groupKey)
+  const shownError = error !== '' ? error : leagueError
+  const moved = useMovedTransition(
+    [leagueCards.entries, resultCards.entries]
+      .map(list =>
+        list
+          .filter(entry => entry.shown)
+          .map(entry => entry.key)
+          .join(' ')
+      )
+      .join('|')
+  )
+  // Cards that come with the section come as part of it; only those joining
+  // a section already drawn grow in on their own.
+  const leagueListed = shownLeagueDivisions.length > 0
+  const sectionWas = useRef(leagueListed)
+  useEffect(() => {
+    sectionWas.current = leagueListed
+  })
+  const hint =
+    query === ''
+      ? 'Your groups are shown first. Search to invite a group managed by someone else.'
+      : 'Choose the group to invite.'
   return (
     <Screen>
       <View style={styles.page}>
@@ -406,281 +470,345 @@ export function GroupLinkScreen({
             ? 'Parent relationships share roles and permissions. Competition memberships and games stay unchanged.'
             : 'Division participation lets the division administrators schedule games between its active participants. It does not grant general team-management permissions or change its parents.'}
         </Text>
-        {batchStep != null ? (
-          <View style={styles.card}>
-            <Text style={styles.name}>Add an explicit parent change</Text>
-            <Button
-              label={
-                operation === 'attach'
-                  ? 'Attach parent selected'
-                  : 'Attach parent'
-              }
-              kind="secondary"
-              onPress={() => {
-                setOperation('attach')
-              }}
-            />
-            <Button
-              label={
-                operation === 'detach'
-                  ? 'Remove parent selected'
-                  : 'Remove parent'
-              }
-              kind="secondary"
-              onPress={() => {
-                setOperation('detach')
-              }}
-            />
-            {batchStep === 'child' ? (
-              <>
-                <Text style={styles.hint}>Choose the child group.</Text>
+        {/* The search, the review card and an added change take each
+            other's place through a fade, the page easing to the new one's
+            height below them. */}
+        <Reveal>
+          <CrossFade
+            id={
+              batchStep != null
+                ? 'batch'
+                : selected == null
+                  ? 'search'
+                  : 'review'
+            }
+          >
+            {batchStep != null ? (
+              <View style={styles.card}>
+                <Text style={styles.name}>Add an explicit parent change</Text>
                 <Button
-                  label="Find a team"
-                  kind="secondary"
-                  onPress={() => {
-                    setChildKind('team')
-                    setQuery('')
-                  }}
-                />
-                <Button
-                  label="Find a division"
-                  kind="secondary"
-                  onPress={() => {
-                    setChildKind('division')
-                    setQuery('')
-                  }}
-                />
-              </>
-            ) : (
-              <>
-                <Text style={styles.hint}>
-                  Choose the parent for {batchChild?.name}.
-                </Text>
-                <Button
-                  label="Find a league parent"
-                  kind="secondary"
-                  onPress={() => {
-                    setParentKind('league')
-                    setQuery('')
-                  }}
-                />
-                {batchChild?.kind === 'team' && (
-                  <Button
-                    label="Find a division parent"
-                    kind="secondary"
-                    onPress={() => {
-                      setParentKind('division')
-                      setQuery('')
-                    }}
-                  />
-                )}
-              </>
-            )}
-            <TextField
-              label="Search additional group"
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Name or city"
-            />
-            {candidates.map(group => (
-              <GroupSearchCard
-                key={group.id}
-                group={group}
-                accessibilityLabel={`Choose change ${group.name}`}
-                onPress={() => {
-                  setLabels(previous => ({
-                    ...previous,
-                    [`${group.kind}:${group.id}`]: group.name
-                  }))
-                  if (batchStep === 'child') {
-                    setBatchChild(group)
-                    setParentKind('league')
-                    setBatchStep('parent')
-                    setQuery('')
-                  } else if (batchChild != null) {
-                    setActions(previous => [
-                      ...previous,
-                      inSeason({
-                        operation,
-                        child: { kind: batchChild.kind, id: batchChild.id },
-                        parent: { kind: group.kind, id: group.id }
-                      })
-                    ])
-                    setPreview(undefined)
-                    setMayBoth(false)
-                    setBatchStep(undefined)
-                    setQuery('')
+                  label={
+                    operation === 'attach'
+                      ? 'Attach parent selected'
+                      : 'Attach parent'
                   }
-                }}
-              />
-            ))}
-            <Button
-              label="Cancel additional change"
-              kind="secondary"
-              onPress={() => {
-                setBatchStep(undefined)
-                setQuery('')
-              }}
-            />
-          </View>
-        ) : selected == null ? (
-          <>
-            <TextField
-              label="Search by name or city"
-              value={query}
-              onChangeText={setQuery}
-            />
-            {shownLeagueDivisions.length > 0 && (
-              <>
-                <Text style={styles.name}>
-                  {leagueName === '' ? 'In this league' : `In ${leagueName}`}
-                </Text>
-                {shownLeagueDivisions.map(group => (
+                  kind="secondary"
+                  onPress={() => {
+                    setOperation('attach')
+                  }}
+                />
+                <Button
+                  label={
+                    operation === 'detach'
+                      ? 'Remove parent selected'
+                      : 'Remove parent'
+                  }
+                  kind="secondary"
+                  onPress={() => {
+                    setOperation('detach')
+                  }}
+                />
+                {batchStep === 'child' ? (
+                  <>
+                    <Text style={styles.hint}>Choose the child group.</Text>
+                    <Button
+                      label="Find a team"
+                      kind="secondary"
+                      onPress={() => {
+                        setChildKind('team')
+                        setQuery('')
+                      }}
+                    />
+                    <Button
+                      label="Find a division"
+                      kind="secondary"
+                      onPress={() => {
+                        setChildKind('division')
+                        setQuery('')
+                      }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.hint}>
+                      Choose the parent for {batchChild?.name}.
+                    </Text>
+                    <Button
+                      label="Find a league parent"
+                      kind="secondary"
+                      onPress={() => {
+                        setParentKind('league')
+                        setQuery('')
+                      }}
+                    />
+                    {batchChild?.kind === 'team' && (
+                      <Button
+                        label="Find a division parent"
+                        kind="secondary"
+                        onPress={() => {
+                          setParentKind('division')
+                          setQuery('')
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+                <TextField
+                  label="Search additional group"
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Name or city"
+                />
+                {candidates.map(group => (
                   <GroupSearchCard
                     key={group.id}
                     group={group}
-                    accessibilityLabel={`Add ${group.name}${group.season == null ? '' : `, ${group.season.name}`}`}
-                    disabled={busy}
+                    accessibilityLabel={`Choose change ${group.name}`}
                     onPress={() => {
-                      moveIn(group).catch(() => undefined)
+                      setLabels(previous => ({
+                        ...previous,
+                        [`${group.kind}:${group.id}`]: group.name
+                      }))
+                      if (batchStep === 'child') {
+                        setBatchChild(group)
+                        setParentKind('league')
+                        setBatchStep('parent')
+                        setQuery('')
+                      } else if (batchChild != null) {
+                        setActions(previous => [
+                          ...previous,
+                          inSeason({
+                            operation,
+                            child: { kind: batchChild.kind, id: batchChild.id },
+                            parent: { kind: group.kind, id: group.id }
+                          })
+                        ])
+                        setPreview(undefined)
+                        setMayBoth(false)
+                        setBatchStep(undefined)
+                        setQuery('')
+                      }
                     }}
                   />
                 ))}
-                <Text style={styles.name}>Other divisions</Text>
-              </>
-            )}
-            <Text style={styles.hint}>
-              {query === ''
-                ? 'Your groups are shown first. Search to invite a group managed by someone else.'
-                : 'Choose the group to invite.'}
-            </Text>
-            {candidates.map(group => (
-              <GroupSearchCard
-                key={group.id}
-                group={group}
-                accessibilityLabel={`Choose ${group.name}${candidates.filter(candidate => candidate.name === group.name).length < 2 || group.locality == null ? '' : ', ' + localityLabel(group.locality)}`}
-                disabled={busy}
-                onPress={() => {
-                  select(group).catch(() => undefined)
-                }}
-              />
-            ))}
-            <Button
-              label="Retry candidates"
-              kind="secondary"
-              onPress={() => {
-                setRetry(retry + 1)
-              }}
-            />
-          </>
-        ) : (
-          <Card style={styles.card}>
-            <Text style={styles.name}>{selected.name}</Text>
-            {selected.parentNames.length > 0 && (
-              <Text style={styles.hint}>
-                Current parents: {selected.parentNames.join(', ')}
-              </Text>
-            )}
-            {preview?.explanation.map((line, index) => (
-              <Text key={index} style={styles.hint}>
-                {line}
-              </Text>
-            ))}
-            {choice.relationship === 'parent' && (
-              <>
-                <Text style={styles.hint}>
-                  Review every change together. Removals are applied before
-                  additions. Each added parent and child must approve this exact
-                  batch. Either endpoint may approve a parent removal.
-                </Text>
-                {actions.map((action, index) => (
-                  <View key={index}>
-                    <Text style={styles.hint}>
-                      {action.operation === 'attach' ? 'Add' : 'Remove'}{' '}
-                      {labels[`${action.parent.kind}:${action.parent.id}`] ??
-                        action.parent.kind}{' '}
-                      as parent of{' '}
-                      {labels[`${action.child.kind}:${action.child.id}`] ??
-                        action.child.kind}
-                    </Text>
-                    <Button
-                      label={`Remove change ${index + 1}`}
-                      kind="secondary"
-                      disabled={busy}
-                      onPress={() => {
-                        setActions(previous =>
-                          previous.filter((_, row) => row !== index)
-                        )
-                        setPreview(undefined)
-                        setMayBoth(false)
-                      }}
-                    />
-                  </View>
-                ))}
                 <Button
-                  label="Add another parent change"
+                  label="Cancel additional change"
                   kind="secondary"
-                  disabled={busy}
                   onPress={() => {
-                    setBatchStep('child')
-                    setBatchChild(undefined)
+                    setBatchStep(undefined)
                     setQuery('')
                   }}
                 />
+              </View>
+            ) : selected == null ? (
+              <View style={styles.page}>
+                <TextField
+                  label="Search by name or city"
+                  value={query}
+                  onChangeText={setQuery}
+                />
+                <Reveal
+                  shown={leagueListed}
+                  gapBefore={gap}
+                  style={styles.page}
+                >
+                  <Text
+                    style={styles.name}
+                  >{`In ${leagueRead?.name ?? ''}`}</Text>
+                  {leagueCards.entries.map(
+                    ({ key, item: group, shown, fresh }) => (
+                      <Reveal
+                        key={key}
+                        shown={shown}
+                        appear={fresh && sectionWas.current}
+                        gapBefore={gap}
+                        layout={moved}
+                        onGone={() => {
+                          leagueCards.gone(key)
+                        }}
+                      >
+                        <GroupSearchCard
+                          group={group}
+                          accessibilityLabel={`Add ${group.name}${group.season == null ? '' : `, ${group.season.name}`}`}
+                          disabled={busy}
+                          onPress={() => {
+                            moveIn(group).catch(() => undefined)
+                          }}
+                        />
+                      </Reveal>
+                    )
+                  )}
+                  <Text style={styles.name}>Other divisions</Text>
+                </Reveal>
+                {/* A new sentence fades in in the old one's place, the
+                    page easing to its height. */}
+                <Reveal layout={moved}>
+                  <CrossFade id={hint}>
+                    <Text style={styles.hint}>{hint}</Text>
+                  </CrossFade>
+                </Reveal>
+                {resultCards.entries.map(
+                  ({ key, item: group, shown, fresh }) => (
+                    <Reveal
+                      key={key}
+                      shown={shown}
+                      appear={fresh}
+                      gapBefore={gap}
+                      layout={moved}
+                      onGone={() => {
+                        resultCards.gone(key)
+                      }}
+                    >
+                      <GroupSearchCard
+                        group={group}
+                        accessibilityLabel={`Choose ${group.name}${candidates.filter(candidate => candidate.name === group.name).length < 2 || group.locality == null ? '' : ', ' + localityLabel(group.locality)}`}
+                        disabled={busy || !shown}
+                        onPress={() => {
+                          select(group).catch(() => undefined)
+                        }}
+                      />
+                    </Reveal>
+                  )
+                )}
                 <Button
-                  label="Review all parent changes"
+                  label="Retry candidates"
                   kind="secondary"
-                  disabled={busy || actions.length === 0}
                   onPress={() => {
-                    const current = begin()
-                    setBusy(true)
-                    review(actions, current)
-                      .catch((error: unknown) => {
-                        if (!current()) return
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'These changes are incompatible. Adjust the batch and review again.'
-                        )
-                      })
-                      .finally(() => {
-                        if (current()) setBusy(false)
-                      })
+                    setRetry(retry + 1)
                   }}
                 />
-              </>
+              </View>
+            ) : (
+              <Card style={styles.card}>
+                <Text style={styles.name}>{selected.name}</Text>
+                {selected.parentNames.length > 0 && (
+                  <Text style={styles.hint}>
+                    Current parents: {selected.parentNames.join(', ')}
+                  </Text>
+                )}
+                {/* The preview's lines grow in as it answers. */}
+                {explained.entries.map(({ key, shown, fresh }) => (
+                  <Reveal
+                    key={key}
+                    shown={shown}
+                    appear={fresh}
+                    onGone={() => {
+                      explained.gone(key)
+                    }}
+                  >
+                    <Text style={styles.hint}>{key}</Text>
+                  </Reveal>
+                ))}
+                {choice.relationship === 'parent' && (
+                  <>
+                    <Text style={styles.hint}>
+                      Review every change together. Removals are applied before
+                      additions. Each added parent and child must approve this
+                      exact batch. Either endpoint may approve a parent removal.
+                    </Text>
+                    {changes.entries.map(
+                      ({ key, item: action, shown, fresh }, index) => (
+                        <Reveal
+                          key={key}
+                          shown={shown}
+                          appear={fresh}
+                          onGone={() => {
+                            changes.gone(key)
+                          }}
+                        >
+                          <View>
+                            <Text style={styles.hint}>
+                              {action.operation === 'attach' ? 'Add' : 'Remove'}{' '}
+                              {labels[
+                                `${action.parent.kind}:${action.parent.id}`
+                              ] ?? action.parent.kind}{' '}
+                              as parent of{' '}
+                              {labels[
+                                `${action.child.kind}:${action.child.id}`
+                              ] ?? action.child.kind}
+                            </Text>
+                            <Button
+                              label={`Remove change ${index + 1}`}
+                              kind="secondary"
+                              disabled={busy}
+                              onPress={() => {
+                                setActions(previous =>
+                                  previous.filter(other => other !== action)
+                                )
+                                setPreview(undefined)
+                                setMayBoth(false)
+                              }}
+                            />
+                          </View>
+                        </Reveal>
+                      )
+                    )}
+                    <Button
+                      label="Add another parent change"
+                      kind="secondary"
+                      disabled={busy}
+                      onPress={() => {
+                        setBatchStep('child')
+                        setBatchChild(undefined)
+                        setQuery('')
+                      }}
+                    />
+                    <Button
+                      label="Review all parent changes"
+                      kind="secondary"
+                      disabled={busy || actions.length === 0}
+                      onPress={() => {
+                        const current = begin()
+                        setBusy(true)
+                        review(actions, current)
+                          .catch((error: unknown) => {
+                            if (!current()) return
+                            setError(
+                              error instanceof Error
+                                ? error.message
+                                : 'These changes are incompatible. Adjust the batch and review again.'
+                            )
+                          })
+                          .finally(() => {
+                            if (current()) setBusy(false)
+                          })
+                      }}
+                    />
+                  </>
+                )}
+                <Text style={styles.hint}>
+                  {mayBoth
+                    ? 'You can approve every affected group. Save applies these connections immediately.'
+                    : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
+                </Text>
+                <Button
+                  label={mayBoth ? 'Save' : 'Send invitation'}
+                  busy={busy}
+                  disabled={choice.relationship === 'parent' && preview == null}
+                  onPress={() => {
+                    send().catch(() => undefined)
+                  }}
+                />
+                <Button
+                  label="Choose another group"
+                  kind="secondary"
+                  disabled={busy}
+                  onPress={() => {
+                    begin()
+                    setSelected(undefined)
+                    setPreview(undefined)
+                    setMayBoth(false)
+                  }}
+                />
+              </Card>
             )}
-            <Text style={styles.hint}>
-              {mayBoth
-                ? 'You can approve every affected group. Save applies these connections immediately.'
-                : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
-            </Text>
-            <Button
-              label={mayBoth ? 'Save' : 'Send invitation'}
-              busy={busy}
-              disabled={choice.relationship === 'parent' && preview == null}
-              onPress={() => {
-                send().catch(() => undefined)
-              }}
-            />
-            <Button
-              label="Choose another group"
-              kind="secondary"
-              disabled={busy}
-              onPress={() => {
-                begin()
-                setSelected(undefined)
-                setPreview(undefined)
-                setMayBoth(false)
-              }}
-            />
-          </Card>
-        )}
-        {error !== '' && (
+          </CrossFade>
+        </Reveal>
+        <Reveal shown={shownError !== ''} gapBefore={gap}>
           <Text accessibilityRole="alert" style={styles.error}>
-            {error}
+            {shownError}
           </Text>
-        )}
+        </Reveal>
         <CancelAction label="Cancel" disabled={busy} onPress={onCancel} />
       </View>
     </Screen>

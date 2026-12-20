@@ -7,10 +7,12 @@ import {
   TextInput,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import type { IconName } from './Icon'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface TextFieldProps {
   label: string
@@ -82,6 +84,12 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [focused, setFocused] = useState(false)
+  // A Clear disc there when the field is first drawn stands; one that comes
+  // with the first key fades in, and fades out as the field is cleared.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
   const { inputRef } = props
   // The input, kept here and given to the caller's ref. A callback ref's own
@@ -269,28 +277,34 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           ]}
         />
         {value !== '' && props.locked !== true && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Clear ${label}`}
-            disabled={props.disabled}
-            // A mouse on Clear leaves focus in the field.
-            {...(Platform.OS === 'web' ? KEEP_FOCUS : {})}
-            ref={clearNode}
-            onFocus={() => {
-              enter('clear')
-            }}
-            onBlur={event => {
-              leave('clear', event)
-            }}
-            onPress={pressClear}
-            style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
+          <Animated.View
+            entering={drawn.current ? FADE_IN : undefined}
+            exiting={FADE_OUT}
+            style={styles.clearSlot}
           >
-            <ButtonIcon
-              name="close"
-              size={0.875}
-              color={theme.clearIconColor}
-            />
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${label}`}
+              disabled={props.disabled}
+              // A mouse on Clear leaves focus in the field.
+              {...(Platform.OS === 'web' ? KEEP_FOCUS : {})}
+              ref={clearNode}
+              onFocus={() => {
+                enter('clear')
+              }}
+              onBlur={event => {
+                leave('clear', event)
+              }}
+              onPress={pressClear}
+              style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
+            >
+              <ButtonIcon
+                name="close"
+                size={0.875}
+                color={theme.clearIconColor}
+              />
+            </Pressable>
+          </Animated.View>
         )}
       </View>
       {error != null && <Text style={styles.error}>{error}</Text>}
@@ -374,9 +388,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center'
   },
   leading: { position: 'absolute', left: theme.rem(1), zIndex: 1 },
-  clear: {
+  // Where the Clear disc sits, over the field's right end.
+  clearSlot: {
     position: 'absolute',
-    right: theme.rem(theme.spaceSmRem),
+    right: theme.rem(theme.spaceSmRem)
+  },
+  clear: {
     width: theme.rem(1.375),
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.6875),

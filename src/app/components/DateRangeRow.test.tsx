@@ -1,10 +1,18 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { useState } from 'react'
-import { Platform } from 'react-native'
+import { Platform, Pressable } from 'react-native'
 
 import { formatDateRange } from '../../common/seasonTimeFrames'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import { propsOf } from '../../test/fiberProps'
+import {
+  find,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import { getTheme } from '../theme/ThemeContext'
 import {
   DateRangeRow,
@@ -14,6 +22,7 @@ import {
 } from './DateRangeRow'
 import { ListCard } from './ListCard'
 import { getListRowStyles } from './ListRow'
+import { Reveal, type RevealProps } from './Reveal'
 
 /** Each range the row was given, as the host stores it. */
 let saved: StoredDateRange[]
@@ -352,5 +361,91 @@ describe('a Dates row', function () {
       'auto'
     ])
     expect(value.textAlign).equals('right')
+  })
+
+  it('draws each note as a wrapped line of the row’s subtitle, pressable or locked', async function () {
+    const notes = ['From the season.', 'Editing this does not move games.']
+    for (const locked of [false, true]) {
+      await open({ ...MARCH, notes, disabled: locked })
+      for (const note of notes) {
+        const line = [...document.querySelectorAll<HTMLElement>('*')].find(
+          node => node.children.length === 0 && node.textContent === note
+        )!
+        expect(line, `${note} ${String(locked)}`).not.equals(undefined)
+        const style = getComputedStyle(line)
+        const listRow = getListRowStyles(getTheme()).subtitle
+        expect(style.color).equals(rgb(String(listRow.color)))
+        expect(style.fontSize).equals(`${String(listRow.fontSize)}px`)
+        // Wrapped, never cut to one line.
+        expect(style.webkitLineClamp ?? '').not.equals('1')
+      }
+      // The notes come in the order given.
+      expect(text().indexOf(notes[0])).lessThan(text().indexOf(notes[1]))
+      await unmount()
+    }
+  })
+
+  it('grows a note that joins and collapses one taken away, each in a Reveal of its own', async function () {
+    const season = 'From the season.'
+    const games = 'Editing this does not move games.'
+    function Toggle(): React.ReactElement {
+      const [inSeason, setInSeason] = useState(false)
+      return (
+        <>
+          <Host {...MARCH} notes={inSeason ? [season, games] : [games]} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Toggle season"
+            onPress={() => {
+              setInSeason(was => !was)
+            }}
+          />
+        </>
+      )
+    }
+    const reveals = (): Array<{
+      key: string
+      shown?: boolean
+      appear?: boolean
+    }> =>
+      propsOf<RevealProps>(Reveal).map(props => ({
+        key: String(
+          (props.children as React.ReactElement<{ children: string }>).props
+            .children
+        ),
+        shown: props.shown,
+        appear: props.appear
+      }))
+    saved = []
+    await mount(<Toggle />)
+    // The first notes stand.
+    expect(reveals()).deep.equals([{ key: games, shown: true, appear: false }])
+    await press('Toggle season')
+    // A note that joins grows in, ahead of the one that stays.
+    expect(reveals()).deep.equals([
+      { key: season, shown: true, appear: true },
+      { key: games, shown: true, appear: false }
+    ])
+    await press('Toggle season')
+    const going = reveals().find(entry => entry.key === season)
+    // Taken away, it collapses where it was, then leaves the row.
+    if (going != null) expect(going.shown).equals(false)
+    await settle(500)
+    expect(reveals().map(entry => entry.key)).deep.equals([games])
+    expect(text()).not.includes(season)
+  })
+
+  it('cross-fades its value when the range changes, and draws the first one at once', async function () {
+    await open(MARCH)
+    await press(`Dates: ${marchText}`)
+    await press('2027-03-02')
+    await press('2027-03-05')
+    await press('Use this range')
+    expect(saved).deep.equals([
+      { startsOn: '2027-03-02', endsOn: '2027-03-05' }
+    ])
+    expect(row().getAttribute('aria-label')).equals(
+      `Dates: ${formatDateRange('2027-03-02', '2027-03-05')}`
+    )
   })
 })

@@ -5,11 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupPicture } from '../../common/groupCreation'
+import { motionAbove } from '../../test/fiberProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { DangerText } from './DangerText'
 import { HeroCard } from './HeroCard'
 import { PictureSheet } from './PictureSheet'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 let root: Root | undefined
 async function render(element: React.ReactElement): Promise<void> {
@@ -232,5 +234,122 @@ describe('photo sheet saves and recovery', () => {
       await new Promise(resolve => setTimeout(resolve, 15))
     })
     expect(closes).equals(1)
+  })
+})
+
+describe('a hero’s name, line and tile when they change', () => {
+  afterEach(cleanup)
+  async function rerender(element: React.ReactElement): Promise<void> {
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+  /** Every element whose own text is `text`, drawn now. */
+  const texts = (text: string): HTMLElement[] =>
+    [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].filter(
+      node => node.textContent === text
+    )
+  /** The props of the Animated.View a copy fades in and out in. */
+  const copyOf = (
+    node: HTMLElement
+  ): { entering?: unknown; exiting?: unknown; style?: unknown } =>
+    motionAbove(node).props
+  /** Whether a view between `node` and its card is drawn out of the flow. */
+  const outOfFlow = (node: HTMLElement): boolean => {
+    for (
+      let at: HTMLElement | null = node;
+      at != null && at !== document.body;
+      at = at.parentElement
+    )
+      if (getComputedStyle(at).position === 'absolute') return true
+    return false
+  }
+  const over = (props: { style?: unknown }): boolean =>
+    [props.style]
+      .flat(3)
+      .some(
+        style =>
+          (style as { position?: string } | undefined)?.position === 'absolute'
+      )
+  const hero = (
+    name: string,
+    secondary: string,
+    uri?: string
+  ): React.ReactElement => (
+    <HeroCard
+      name={name}
+      secondary={secondary}
+      uri={uri}
+      group={{ kind: 'division', id: 'div_majors' }}
+      onEdit={() => undefined}
+    />
+  )
+  /** The innermost view of the tile drawn in the picture button. */
+  function tile(label: string): HTMLElement {
+    let node: Element = button(label)
+    while (node.firstElementChild != null) node = node.firstElementChild
+    return node as HTMLElement
+  }
+
+  it('draws its first name, line and tile at once', async () => {
+    await render(hero('Majors', 'Mar 1 – Jun 30, 2027'))
+    expect(copyOf(texts('Majors')[0]).entering).equals(undefined)
+    expect(copyOf(texts('Mar 1 – Jun 30, 2027')[0]).entering).equals(undefined)
+    expect(copyOf(tile('Add picture')).entering).equals(undefined)
+    // A copy fades out only as the old one: with no exit of its own, it
+    // goes with the card rather than fading in again where it stood.
+    expect(copyOf(tile('Add picture')).exiting).equals(undefined)
+  })
+
+  it('fades a new name, line and tile in where the old ones stand, the old drawn over them out of the flow', async () => {
+    await render(hero('Majors', 'Mar 1 – Jun 30, 2027'))
+    await rerender(
+      hero(
+        'Majors 2',
+        'Mar 8 – Jun 30, 2027',
+        'https://images.example.test/m.png'
+      )
+    )
+    // The new copies come in the flow through FADE_IN.
+    expect(copyOf(texts('Majors 2')[0]).entering).equals(FADE_IN)
+    expect(over(copyOf(texts('Majors 2')[0]))).equals(false)
+    expect(copyOf(texts('Mar 8 – Jun 30, 2027')[0]).entering).equals(FADE_IN)
+    // A new picture is a new tile, fading in where the old stood.
+    expect(copyOf(tile('Change picture')).entering).equals(FADE_IN)
+  })
+
+  it('keeps the card at one copy’s height while they cross: the old copy is out of the flow', async () => {
+    const seen: boolean[] = []
+    function Probe(): null {
+      React.useLayoutEffect(() => {
+        const old = texts('Majors')[0]
+        const next = texts('Majors 2')[0]
+        if (old != null && next != null)
+          seen.push(
+            outOfFlow(old) &&
+              !outOfFlow(next) &&
+              copyOf(old).exiting === FADE_OUT &&
+              copyOf(next).exiting === undefined
+          )
+      })
+      return null
+    }
+    await render(
+      <>
+        {hero('Majors', 'Mar 1 – Jun 30, 2027')}
+        <Probe />
+      </>
+    )
+    await rerender(
+      <>
+        {hero('Majors 2', 'Mar 1 – Jun 30, 2027')}
+        <Probe />
+      </>
+    )
+    // In the commit where both copies are drawn, the old one is absolute
+    // and fades out; the new one has no exit of its own.
+    expect(seen[0]).equals(true)
+    // The line that did not change stands.
+    expect(copyOf(texts('Mar 1 – Jun 30, 2027')[0]).entering).equals(undefined)
   })
 })

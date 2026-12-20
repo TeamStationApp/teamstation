@@ -3,7 +3,6 @@ import { expect } from 'chai'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  api,
   cellSelected,
   cellTyped,
   flatten,
@@ -23,7 +22,7 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 /**
  * The Auto-Scheduler's Divisions row and its division grid (legacy F1 and I3a,
  * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). The row is the last card of a
- * season's screen; the grid's four number columns are spreadsheet
+ * league's Divisions tab; the grid's four number columns are spreadsheet
  * cells: a tap selects the whole number, typing replaces it, Tab and Enter
  * save, a number off the 5-minute step is refused and Escape restores the
  * saved one. On the iPhone the cell opens in place with a keyboard whose
@@ -39,17 +38,12 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const regular = names.regular
   const cell = (column: string): string => `${regular} ${column}`
-  // The row is on the Season screen of the Regular division's own season,
-  // read through the API.
-  const { group } = await api<{ group: { season: { id: string } } }>(
-    web,
-    'GET',
-    `/divisions/${encodeURIComponent(ids.division)}`
-  )
-  await visit(`/seasons/${encodeURIComponent(group.season.id)}`)
-  await pageHolds(web, names.regular)
+  // The row is on the league's League page, under its Divisions tab, where
+  // the Regular and Playoffs divisions report to the league with no season.
+  await visit(`${paths.league}?tab=divisions`)
+  await pageHolds(web, names.playoffs)
   await labelled(web, AUTO_SCHEDULER)
-  await web.m.takeScreenshot(ctx.artifact('season-screen-after.png'))
+  await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
   // Scrolled to the end, the row is the last card, under the divisions with a
   // gap above it, and the hero card above holds none.
   await web.m.scrollUntilVisible({
@@ -58,7 +52,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   })
   await web.m.waitForAnimationToEnd()
   await ctx.checkpoint('row-ends-divisions', {
-    expect: [{ text: literal(names.regular) }],
+    expect: [{ text: literal(names.playoffs) }],
     readBack: async () => {
       const placement = await web.page.evaluate(
         (label: string, divisions: string[]) => {
@@ -68,8 +62,8 @@ async function webCells(ctx: HarnessContext): Promise<void> {
           ) as HTMLElement[]
           const last = cards[cards.length - 1]
           // The hero card: the gear's largest ancestor that holds no
-          // division row. It shows the season's name, the division's too.
-          let hero = document.querySelector('[aria-label="Season settings"]')!
+          // division row.
+          let hero = document.querySelector('[aria-label="League settings"]')!
           while (
             hero.parentElement !== null &&
             !hero.parentElement.contains(last)
@@ -102,7 +96,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
           }
         },
         AUTO_SCHEDULER,
-        [`Open ${names.regular}`]
+        [`Open ${names.regular}`, `Open ${names.playoffs}`]
       )
       expect(placement).deep.include({
         after: true,

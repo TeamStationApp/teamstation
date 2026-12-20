@@ -46,7 +46,10 @@ export const rosterSlotCardStyle = (animated: boolean): ViewStyle =>
   animated ? { position: 'absolute', top: 0, left: 0, right: 0 } : {}
 
 export interface RosterSlotLayout {
-  /** Whether the slot animates at all: a player's card, or a lineup target. */
+  /**
+   * Whether the slot animates at all: a player's card, or a target that
+   * opens a gap (a lineup row or a division row).
+   */
   animated: boolean
   height: number
   marginTop: number
@@ -58,7 +61,9 @@ export interface RosterSlotLayout {
 
 /**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
- * under the pointer opens one card and one gap before or after itself. While
+ * under the pointer opens one card and one gap before or after itself, and
+ * the division row (`division-*`, the Season screen's and Umpire
+ * requirements' Sort) one row. While
  * a drag is live the slots move over 160 ms. With no drag, at rest, after a
  * drop or a cancel, every slot settles at once: the dropped card lands in the
  * space the drag held open for it, so nothing around it moves.
@@ -78,17 +83,21 @@ export function rosterSlotLayout({
   height: number
   reduced: boolean
 }): RosterSlotLayout {
-  const lineup = target?.startsWith('lineup') === true
+  const division = target?.startsWith('division-') === true
+  const opens = target?.startsWith('lineup') === true || division
   const collapsed = preview?.source === source && preview.cardRect != null
+  // Lineup cards stand apart by the card gap; division rows abut in their
+  // card, so a division row opens its own height alone, the room it takes
+  // back at the drop.
   const extent =
     preview?.target === target &&
     preview?.cardRect != null &&
-    lineup &&
+    opens &&
     !collapsed
-      ? preview.cardRect.height + ROSTER_CARD_GAP
+      ? preview.cardRect.height + (division ? 0 : ROSTER_CARD_GAP)
       : 0
   return {
-    animated: player != null || lineup,
+    animated: player != null || opens,
     height: collapsed ? 0 : height,
     marginTop: preview?.edge !== 'after' ? extent : 0,
     marginBottom: preview?.edge === 'after' ? extent : 0,

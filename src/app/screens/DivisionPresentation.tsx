@@ -54,11 +54,13 @@ import {
 } from '../components'
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import { FollowButton } from '../components/FollowButton'
 import { KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { StatisticsTable } from '../components/StatisticsTable'
@@ -766,61 +768,70 @@ export function DivisionPresentation(
       wide={tab === 'videos'}
       hero={
         <Card style={styles.identity} ref={handoff.ref}>
-          <View style={styles.identityTop}>
-            <GroupEmblem
-              kind="division"
-              id={division.id}
-              leagueId={leagueId}
-              name={division.name}
-              uri={mark}
-              leagueUri={leagueMark}
-              size={2.25}
-            />
-            <Text style={styles.divisionName}>{division.name}</Text>
-            <KindPill label="Division" />
-            {props.onSettings != null && publicDetail == null ? (
-              <ManageGear
-                client={client}
-                scopeType="division"
-                scopeId={division.id}
-                onPress={props.onSettings}
-                accessibilityLabel="Division settings"
+          <View>
+            <View style={styles.identityTop}>
+              <GroupEmblem
+                kind="division"
+                id={division.id}
+                leagueId={leagueId}
+                name={division.name}
+                uri={mark}
+                leagueUri={leagueMark}
+                size={2.25}
               />
-            ) : props.onSettings != null ? (
-              <SettingsGear
-                label="Division settings"
-                onPress={props.onSettings}
-              />
-            ) : (
-              // A visitor who neither runs this division nor belongs to it can
-              // follow it where an administrator has the gear.
-              publicDetail != null &&
-              !publicDetail.canViewPrivate && (
-                <FollowButton
+              <Text style={styles.divisionName}>{division.name}</Text>
+              <KindPill label="Division" />
+              {props.onSettings != null && publicDetail == null ? (
+                <ManageGear
                   client={client}
-                  group={{ kind: 'division', id: division.id }}
-                  name={division.name}
+                  scopeType="division"
+                  scopeId={division.id}
+                  onPress={props.onSettings}
+                  accessibilityLabel="Division settings"
                 />
-              )
-            )}
+              ) : props.onSettings != null ? (
+                <SettingsGear
+                  label="Division settings"
+                  onPress={props.onSettings}
+                />
+              ) : (
+                // A visitor who neither runs this division nor belongs to it can
+                // follow it where an administrator has the gear.
+                publicDetail != null &&
+                !publicDetail.canViewPrivate && (
+                  <FollowButton
+                    client={client}
+                    group={{ kind: 'division', id: division.id }}
+                    name={division.name}
+                  />
+                )
+              )}
+            </View>
+            {/* A re-read that gives or takes the season grows it in or
+              collapses it, the card's lines below moving with it. */}
+            <Reveal
+              shown={season != null}
+              gapBefore={theme.rem(theme.spaceMdRem)}
+            >
+              {season != null && (
+                <SeasonRow
+                  season={season}
+                  league={{
+                    id: leagueId ?? league?.id ?? null,
+                    name: league?.name ?? '',
+                    uri: league?.imageUrl ?? leagueMark
+                  }}
+                  onOpen={
+                    props.onOpenSeason == null
+                      ? undefined
+                      : () => {
+                          props.onOpenSeason?.(season.id)
+                        }
+                  }
+                />
+              )}
+            </Reveal>
           </View>
-          {season != null && (
-            <SeasonRow
-              season={season}
-              league={{
-                id: leagueId ?? league?.id ?? null,
-                name: league?.name ?? '',
-                uri: league?.imageUrl ?? leagueMark
-              }}
-              onOpen={
-                props.onOpenSeason == null
-                  ? undefined
-                  : () => {
-                      props.onOpenSeason?.(season.id)
-                    }
-              }
-            />
-          )}
           <Text style={styles.divisionMeta}>
             {publicDetail == null
               ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
@@ -1132,11 +1143,17 @@ export function DivisionPresentation(
           )}
           {tab === 'orgs' && hasLeague && (
             <DivisionOrgs
-              league={{
-                id: leagueId!,
-                name: league?.name ?? '',
-                imageUrl: league?.imageUrl ?? leagueMark ?? null
-              }}
+              // Drawn once the read that names it holds it: a member's own
+              // read still out, or failed, draws no row rather than a blank one.
+              league={
+                league == null
+                  ? null
+                  : {
+                      id: league.id,
+                      name: league.name,
+                      imageUrl: league.imageUrl ?? leagueMark ?? null
+                    }
+              }
               season={season ?? null}
               onOpenLeague={props.onOpenLeague}
               onOpenSeason={props.onOpenSeason}
@@ -1156,8 +1173,10 @@ export function DivisionPresentation(
         </View>
       </TabPages>
       {breaker.sheet}
-      {choosing === 'add' && management != null && (
+      {/* Kept while hidden, so each leaves along the path it came by. */}
+      {management != null && (
         <ChoiceSheet
+          visible={choosing === 'add'}
           title="Add a team"
           choices={[
             {
@@ -1181,8 +1200,9 @@ export function DivisionPresentation(
           }}
         />
       )}
-      {choosing === 'create' && management != null && (
+      {management != null && (
         <ChoiceSheet
+          visible={choosing === 'create'}
           title="Create"
           choices={[
             {
@@ -1223,13 +1243,17 @@ function SeasonRow({
   const styles = getStyles(useTheme())
   const content = (
     <>
-      <GroupEmblem
-        kind="league"
-        id={league.id}
-        name={league.name}
-        uri={league.uri}
-        size={1.25}
-      />
+      {/* The league read after the row is drawn gives its emblem its name:
+          the tile cross-fades to the league's own. */}
+      <CrossFade id={`${league.name}\n${league.uri ?? ''}`} hold>
+        <GroupEmblem
+          kind="league"
+          id={league.id}
+          name={league.name}
+          uri={league.uri}
+          size={1.25}
+        />
+      </CrossFade>
       <Text style={styles.seasonName} numberOfLines={1}>
         {`${season.name} • Season`}
       </Text>

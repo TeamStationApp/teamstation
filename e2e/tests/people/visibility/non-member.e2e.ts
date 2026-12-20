@@ -180,7 +180,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
     grant.m
   )
   expect(await cardColumn(grant, PHONE, ids.teamAName)).deep.equals({
-    parts: ['1st Place', 'Following'],
+    parts: ['Team', '1st Place', 'Following'],
     overlaps: [],
     brokenWords: []
   })
@@ -459,7 +459,7 @@ async function narrowFollower(ctx: HarnessContext): Promise<void> {
   const grant = await signedIn(ctx, 'follower', NARROW)
   await nonMemberRoster(ctx, grant, ids.teamA)
   expect(await cardColumn(grant, NARROW, ids.teamAName)).deep.equals({
-    parts: ['1st Place', 'Following'],
+    parts: ['Team', '1st Place', 'Following'],
     overlaps: [],
     brokenWords: []
   })

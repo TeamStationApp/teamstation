@@ -622,8 +622,10 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Apr 1')
 
   // A new division's dates.
+  // On the league's Divisions tab: a league with no seasons makes it there.
   await visit(paths.league)
-  await tapText(web, 'Create division')
+  await tapText(web, 'Divisions')
+  await tapLabel(web, 'Create division')
   await web.m.tapOn({
     css: 'input[aria-label="Division name"]',
     timeout: 15000

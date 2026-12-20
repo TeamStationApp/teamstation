@@ -11,6 +11,9 @@ import {
   asPublicGroup,
   type PublicGroup
 } from '../../common/publicGroups'
+import { propsOf } from '../../test/fiberProps'
+import { CrossFade } from '../components/CrossFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import type { GroupLinkChoice } from './GroupScreen'
@@ -69,6 +72,12 @@ function linkClient(sent: Sent[]): TeamStationClient {
     baseUrl: 'https://teamstation.example/api/v1',
     fetch: async (input, init) => {
       const url = new URL(input as string)
+      // The season's league read, which the tests below count themselves.
+      if (url.pathname.endsWith('/league-divisions'))
+        return answer({
+          league: { id: league.id, name: league.name },
+          divisions: []
+        })
       const body = JSON.parse(
         (init?.body as string | undefined) ?? '{}'
       ) as Record<string, unknown>
@@ -250,5 +259,238 @@ describe('linking a division into a league season', () => {
         }
       ]
     })
+  })
+})
+
+/** A division of the demo league, in a season or in none. */
+const leagueDivision = (
+  id: string,
+  name: string,
+  startsOn: string | null,
+  season?: { id: string; name: string }
+): PublicGroup =>
+  asPublicGroup({
+    kind: 'division',
+    id,
+    name,
+    imageUrl: null,
+    locality: null,
+    leagueId: league.id,
+    parentNames: [league.name],
+    startsOn,
+    endsOn: null,
+    season: season ?? null
+  })
+const spring = { id: 'szn_spring', name: 'Spring 2027' }
+const fall = { id: 'szn_fall', name: 'Fall 2026' }
+const majors = leagueDivision('sea_majors', 'Majors', null)
+const minors = leagueDivision('sea_minors', 'Minors', '2026-09-01', fall)
+const tenU = leagueDivision('sea_10u', '10U', '2027-03-15')
+const inSpring = leagueDivision('sea_12u', '12U', '2027-03-08', spring)
+
+/** Labels on show (not inside a going `Reveal`) that start with `prefix`. */
+const shownLabels = (prefix: string): string[] =>
+  [...document.querySelectorAll<HTMLElement>('[aria-label]')]
+    .filter(node => node.closest('[aria-hidden="true"]') == null)
+    .map(node => node.getAttribute('aria-label')!)
+    .filter(label => label.startsWith(prefix))
+const shownText = (): string =>
+  [...document.querySelectorAll<HTMLElement>('div, span')]
+    .filter(
+      node =>
+        node.childElementCount === 0 &&
+        node.closest('[aria-hidden="true"]') == null
+    )
+    .map(node => node.textContent ?? '')
+    .join('\n')
+async function type(value: string): Promise<void> {
+  const field = document.querySelector<HTMLInputElement>('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(field, value)
+    field.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  await settle(300)
+}
+
+/**
+ * The link client whose league divisions read answers `divisions` (or
+ * fails), counting the reads and every `client.group` call.
+ */
+function seasonClient(
+  sent: Sent[],
+  options: {
+    divisions?: PublicGroup[]
+    readFails?: boolean
+    moveRefused?: string
+  } = {}
+): { api: TeamStationClient; groupReads: () => number } {
+  const api = linkClient(sent)
+  let groupReads = 0
+  const group = api.group.bind(api)
+  api.group = async ref => {
+    groupReads++
+    return await group(ref)
+  }
+  api.leagueDivisions = async leagueId => {
+    sent.push({
+      method: 'GET',
+      path: `/league-divisions?league=${leagueId}`,
+      body: {}
+    })
+    if (options.readFails === true)
+      throw new Error('The league could not load.')
+    return {
+      league: { id: league.id, name: league.name },
+      divisions: options.divisions ?? [majors, minors, tenU, inSpring]
+    }
+  }
+  api.updateGroup = (async (
+    ref: GroupRef,
+    changes: Record<string, unknown>
+  ) => {
+    sent.push({
+      method: 'PUT',
+      path: `/groups/${ref.kind}/${ref.id}`,
+      body: changes
+    })
+    if (options.moveRefused != null) throw new Error(options.moveRefused)
+    return undefined
+  }) as unknown as TeamStationClient['updateGroup']
+  return { api, groupReads: () => groupReads }
+}
+
+describe('Add existing division, from a season', () => {
+  it('reads the league once, never a group, and lists its divisions not in the season, undated first, then newest', async () => {
+    const sent: Sent[] = []
+    const { api, groupReads } = seasonClient(sent)
+    await mount(api, linking('szn_spring'))
+    expect(
+      sent.filter(one => one.path.startsWith('/league-divisions'))
+    ).deep.equals([
+      { method: 'GET', path: `/league-divisions?league=${league.id}`, body: {} }
+    ])
+    expect(groupReads()).equals(0)
+    expect(shownLabels('Add ')).deep.equals([
+      'Add Majors',
+      'Add 10U',
+      'Add Minors, Fall 2026'
+    ])
+    const text = shownText()
+    expect(text).includes('In Demo League')
+    expect(text).includes('Other divisions')
+    // Each is the search result card the results below use.
+    expect(
+      document.querySelectorAll('[data-testid="group-search-card"]').length
+    ).greaterThanOrEqual(3)
+  })
+
+  it('filters by every word, name or season, keeps every match, and hides both headings when none matches', async () => {
+    const { api } = seasonClient([])
+    await mount(api, linking('szn_spring'))
+    await type('fall')
+    expect(shownLabels('Add ')).deep.equals(['Add Minors, Fall 2026'])
+    await type('10u')
+    expect(shownLabels('Add ')).deep.equals(['Add 10U'])
+    await type('nothing like it')
+    expect(shownLabels('Add ')).deep.equals([])
+    expect(shownText()).not.includes('In Demo League')
+    expect(shownText()).not.includes('Other divisions')
+    await settle(400)
+    await type('')
+    expect(shownLabels('Add ')).deep.equals([
+      'Add Majors',
+      'Add 10U',
+      'Add Minors, Fall 2026'
+    ])
+  })
+
+  it('moves a division into the season and goes back to it', async () => {
+    const sent: Sent[] = []
+    const ids: string[] = []
+    const { api } = seasonClient(sent)
+    await mount(api, linking('szn_spring'), ids)
+    await press('Add 10U')
+    expect(sent.at(-1)).deep.equals({
+      method: 'PUT',
+      path: '/groups/division/sea_10u',
+      body: { seasonId: 'szn_spring' }
+    })
+    expect(ids).deep.equals([league.id])
+  })
+
+  it('shows a refused move on the error line', async () => {
+    const ids: string[] = []
+    const { api } = seasonClient([], {
+      moveRefused: 'Tigers already plays in 12U this season'
+    })
+    await mount(api, linking('szn_spring'), ids)
+    await press('Add Majors')
+    const alert = document.querySelector('[role="alert"]')
+    expect(alert?.textContent).equals('Tigers already plays in 12U this season')
+    expect(ids).deep.equals([])
+  })
+
+  it('shows a failed league read on the error line, and Retry reads again', async () => {
+    const sent: Sent[] = []
+    const { api } = seasonClient(sent, { readFails: true })
+    await mount(api, linking('szn_spring'))
+    expect(document.querySelector('[role="alert"]')?.textContent).equals(
+      'The league could not load.'
+    )
+    expect(shownText()).not.includes('In Demo League')
+    await press('Retry candidates')
+    expect(
+      sent.filter(one => one.path.startsWith('/league-divisions'))
+    ).has.length(2)
+  })
+
+  it('reads no league divisions without a season', async () => {
+    const sent: Sent[] = []
+    const { api } = seasonClient(sent)
+    await mount(api, linking())
+    expect(sent.some(one => one.path.startsWith('/league-divisions'))).equals(
+      false
+    )
+    expect(shownLabels('Add ')).deep.equals([])
+  })
+
+  it('swaps the hint when a query is typed, and the search for the review card and back', async () => {
+    const { api } = seasonClient([])
+    await mount(api, linking('szn_spring'))
+    expect(shownText()).includes('Your groups are shown first.')
+    await type('demo')
+    expect(shownText()).includes('Choose the group to invite.')
+    await type('')
+    await press('Choose Demo Standalone')
+    expect(shownText()).includes('Review every change together.')
+    await press('Choose another group')
+    expect(shownLabels('Choose Demo')).includes('Choose Demo Standalone')
+  })
+
+  it('crosses the search and the review card in one keyed fade, the preview’s line and the change growing in', async () => {
+    const { api } = seasonClient([])
+    await mount(api, linking('szn_spring'))
+    // The page's cross-fade, around the hint's own.
+    const crossing = (): string => propsOf<{ id: string }>(CrossFade)[0].id
+    expect(crossing()).equals('search')
+    await press('Choose Demo Standalone')
+    expect(crossing()).equals('review')
+    const words = (props: RevealProps): string => {
+      const child = props.children
+      return React.isValidElement<{ children?: unknown }>(child)
+        ? String(child.props.children)
+        : ''
+    }
+    // The preview's line, read once the card is up, grows in.
+    const line = propsOf<RevealProps>(Reveal).find(
+      props => words(props) === 'Add Demo League as parent of Demo Standalone'
+    )
+    expect(line?.appear).equals(true)
+    expect(line?.shown).equals(true)
+    await press('Choose another group')
+    expect(crossing()).equals('search')
   })
 })
