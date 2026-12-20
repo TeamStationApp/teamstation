@@ -20,9 +20,15 @@ const unrated = (player: DraftPlayerRatings): boolean =>
   Object.values(player.combined).every(cell => cell.value == null)
 
 export function DraftSourceSummary({
-  board
+  board,
+  actions,
+  leading
 }: {
   board: DraftBoard
+  /** Rows that add players, drawn first in the sources' card. */
+  actions?: React.ReactNode
+  /** Rows drawn above everything, such as a started draft's settings. */
+  leading?: React.ReactNode
 }): React.ReactElement {
   const s = useUmpireStyles()
   const days = new Map<
@@ -48,8 +54,9 @@ export function DraftSourceSummary({
   const manual = board.players.filter(p => p.sources.length === 0).length
   return (
     <View style={{ gap: 6 }}>
-      <Text style={[s.text, s.tableHeading]}>Player sources</Text>
       <ListCard>
+        {leading}
+        {actions}
         {[...days].map(([id, day]) => (
           <ListRow
             key={id}

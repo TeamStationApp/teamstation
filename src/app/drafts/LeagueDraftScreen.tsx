@@ -26,8 +26,17 @@ import {
 } from '../assessments/PlayerRegistrationDialog'
 import { PoolSearch } from '../assessments/PoolSearch'
 import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
-import { Button, ButtonIcon, ListCard, ListRow, Screen } from '../components'
+import {
+  Button,
+  ButtonIcon,
+  ListCard,
+  ListRow,
+  Screen,
+  StepHeader,
+  stepNumbers
+} from '../components'
 import { CancelAction } from '../components/CancelAction'
+import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
@@ -387,11 +396,22 @@ export function LeagueDraftScreen({
           board.editableSources,
           accepted.length > 0 || board.state !== 'setup'
         )
+  const commandIcons: Record<string, IconName> = {
+    undo: 'undo',
+    pause: 'pause',
+    resume: 'play_arrow',
+    finish: 'sports_score'
+  }
   const command = (label: string, action: string): React.ReactElement => (
     <Button
       compact
       label={label}
-      kind={action === 'start' ? 'primary' : 'secondary'}
+      icon={commandIcons[action]}
+      kind={action === 'start' || action === 'finish' ? 'primary' : 'secondary'}
+      // Finish is the blue pill, white text.
+      {...(action === 'finish'
+        ? { color: theme.scoreActionColor, textColor: '#FFFFFF' }
+        : {})}
       disabled={busy}
       onPress={() => {
         if (board != null)
@@ -647,6 +667,53 @@ export function LeagueDraftScreen({
     )
   } else {
     searchPane = !searchFieldOnTop()
+    // The league's age cutoff, as league settings draws it.
+    const cutoffRow =
+      board.canAdmin && board.seasonYear != null ? (
+        <LeagueAgeCutoffRow
+          value={board.leagueAgeCutoff ?? null}
+          suggestedYear={board.seasonYear}
+          onSave={async leagueAgeCutoff => {
+            await client.updateGroup(
+              { kind: 'league', id: leagueId },
+              { leagueAgeCutoff }
+            )
+            await load()
+          }}
+        />
+      ) : null
+    const steps = stepNumbers([
+      ...(cutoffRow != null ? (['cutoff'] as const) : []),
+      'players',
+      'teams',
+      'order'
+    ] as const)
+    // Pick order as a settings row: the choice at its right while the draft
+    // is set up, and the order alone once it has started.
+    const pickOrderCard = (
+      <ListCard>
+        <ListRow
+          title="Pick order"
+          {...(board.state === 'setup' && board.canAdmin
+            ? {
+                end: (
+                  <PickOrderChoice
+                    fit="content"
+                    selected={board.pickOrder}
+                    disabled={busy}
+                    onSelect={pickOrder => {
+                      if (pickOrder === board.pickOrder) return
+                      run(async () => {
+                        await setup('pickOrder', { pickOrder })
+                      })
+                    }}
+                  />
+                )
+              }
+            : { detail: pickOrderLabels[board.pickOrder] })}
+        />
+      </ListCard>
+    )
     content = (
       <View style={{ flex: 1 }}>
         <RosterPageScrollView
@@ -660,23 +727,6 @@ export function LeagueDraftScreen({
           <Text style={s.hint}>
             {board.seasonName} · {board.state}
           </Text>
-          {board.canAdmin && board.seasonYear != null && (
-            // In a card, as league settings draws it and as every other row
-            // on this page is.
-            <ListCard>
-              <LeagueAgeCutoffRow
-                value={board.leagueAgeCutoff ?? null}
-                suggestedYear={board.seasonYear}
-                onSave={async leagueAgeCutoff => {
-                  await client.updateGroup(
-                    { kind: 'league', id: leagueId },
-                    { leagueAgeCutoff }
-                  )
-                  await load()
-                }}
-              />
-            </ListCard>
-          )}
           {(board.mappingWarnings ?? []).length > 0 && (
             <Text style={s.error}>
               Review rating mappings. Source fields changed and are shown in
@@ -716,45 +766,96 @@ export function LeagueDraftScreen({
           )}
           {board.state === 'setup' ? (
             <>
-              <DraftSourceSummary board={board} />
-              <Text style={[s.text, s.tableHeading]}>Team order</Text>
-              <DraftTeamOrder
-                teams={ordering ?? board.teams}
-                editable={board.canAdmin}
-                busy={busy}
-                pageScroll={page}
-                onOpenTeam={onOpenTeam}
-                onChange={changeTeams}
-                onRemove={t => {
-                  removal.open({
-                    title: 'Remove ' + t.name + ' from ' + board.name + '?',
-                    detail:
-                      'The team will lose its place in the order and its manager will lose access through this team.',
-                    label: 'Remove team',
-                    run: async current => {
-                      const remaining = board.teams.filter(
-                        v => v.teamId !== t.teamId
-                      )
-                      await api.setup(
-                        leagueId,
-                        board.id,
-                        board.version,
-                        'teams',
-                        {
-                          teamIds: remaining.map(v => v.teamId),
-                          proxyTeamIds: remaining
-                            .filter(v => v.allowProxy)
-                            .map(v => v.teamId)
-                        }
-                      )
-                      if (current()) await load()
-                    }
-                  })
-                }}
+              {cutoffRow != null && (
+                <>
+                  <StepHeader
+                    step={steps.cutoff}
+                    title="Choose league age cutoff (optional)"
+                  />
+                  <ListCard>{cutoffRow}</ListCard>
+                </>
+              )}
+              <StepHeader step={steps.players} title="Choose players" />
+              <DraftSourceSummary
+                board={board}
+                actions={
+                  board.canAdmin && (
+                    <>
+                      <ListRow
+                        title="Add players from assessments"
+                        onPress={() => {
+                          setSection('import')
+                        }}
+                      />
+                      <ListRow
+                        title="Add player manually"
+                        onPress={() => {
+                          setSection('players')
+                        }}
+                      />
+                      {board.metrics.length > 0 && (
+                        <ListRow
+                          title="Map rating columns"
+                          onPress={() => {
+                            setSection('metrics')
+                          }}
+                        />
+                      )}
+                    </>
+                  )
+                }
               />
+              <StepHeader step={steps.teams} title="Select teams and order" />
+              {board.canAdmin && (
+                <ListCard>
+                  <ListRow
+                    title="Add teams"
+                    onPress={() => {
+                      setSection('teams')
+                    }}
+                  />
+                </ListCard>
+              )}
+              {board.teams.length > 0 && (
+                <DraftTeamOrder
+                  teams={ordering ?? board.teams}
+                  editable={board.canAdmin}
+                  busy={busy}
+                  pageScroll={page}
+                  onOpenTeam={onOpenTeam}
+                  onChange={changeTeams}
+                  onRemove={t => {
+                    removal.open({
+                      title: 'Remove ' + t.name + ' from ' + board.name + '?',
+                      detail:
+                        'The team will lose its place in the order and its manager will lose access through this team.',
+                      label: 'Remove team',
+                      run: async current => {
+                        const remaining = board.teams.filter(
+                          v => v.teamId !== t.teamId
+                        )
+                        await api.setup(
+                          leagueId,
+                          board.id,
+                          board.version,
+                          'teams',
+                          {
+                            teamIds: remaining.map(v => v.teamId),
+                            proxyTeamIds: remaining
+                              .filter(v => v.allowProxy)
+                              .map(v => v.teamId)
+                          }
+                        )
+                        if (current()) await load()
+                      }
+                    })
+                  }}
+                />
+              )}
+              <StepHeader step={steps.order} title="Select pick order" />
+              {pickOrderCard}
               {board.teams.length > 0 && (
                 <Text style={s.hint}>
-                  Pick order ·{' '}
                   {Array.from(
                     {
                       length: Math.min(
@@ -766,65 +867,18 @@ export function LeagueDraftScreen({
                   ).join(' → ')}
                 </Text>
               )}
-              {board.canAdmin ? (
-                <View style={{ alignSelf: 'flex-start' }}>
-                  <PickOrderChoice
-                    fit="content"
-                    selected={board.pickOrder}
-                    disabled={busy}
-                    onSelect={pickOrder => {
-                      if (pickOrder === board.pickOrder) return
-                      run(async () => {
-                        await setup('pickOrder', { pickOrder })
-                      })
-                    }}
-                  />
-                </View>
-              ) : (
-                <Text style={s.hint}>{pickOrderLabels[board.pickOrder]}</Text>
-              )}
               {board.canAdmin && (
-                <>
-                  <ListCard>
-                    <ListRow
-                      title="Add teams"
-                      onPress={() => {
-                        setSection('teams')
-                      }}
-                    />
-                    <ListRow
-                      title="Add players from assessments"
-                      onPress={() => {
-                        setSection('import')
-                      }}
-                    />
-                    <ListRow
-                      title="Add player manually"
-                      onPress={() => {
-                        setSection('players')
-                      }}
-                    />
-                    {board.metrics.length > 0 && (
-                      <ListRow
-                        title="Map rating columns"
-                        onPress={() => {
-                          setSection('metrics')
-                        }}
-                      />
-                    )}
-                  </ListCard>
-                  <Button
-                    label="Start draft"
-                    disabled={busy}
-                    onPress={() => {
-                      setControl({
-                        label: 'Start draft',
-                        action: 'start',
-                        version: board.version
-                      })
-                    }}
-                  />
-                </>
+                <Button
+                  label="Start draft"
+                  disabled={busy}
+                  onPress={() => {
+                    setControl({
+                      label: 'Start draft',
+                      action: 'start',
+                      version: board.version
+                    })
+                  }}
+                />
               )}
             </>
           ) : (
@@ -856,14 +910,14 @@ export function LeagueDraftScreen({
               )}
               {board.canAdmin && (
                 <View style={s.row}>
+                  {accepted.length > 0 &&
+                    board.state !== 'published' &&
+                    command('Undo latest pick', 'undo')}
                   {board.state === 'live' && command('Pause draft', 'pause')}
                   {board.state === 'paused' &&
                     command('Resume draft', 'resume')}
                   {(board.state === 'live' || board.state === 'paused') &&
                     command('Finish draft', 'finish')}
-                  {accepted.length > 0 &&
-                    board.state !== 'published' &&
-                    command('Undo latest pick', 'undo')}
                   {board.state === 'finished' && (
                     <Button
                       testID="draft-review-publication"
@@ -969,6 +1023,23 @@ export function LeagueDraftScreen({
                   />
                 ))}
               </ListCard>
+            </>
+          )}
+          {board.state !== 'setup' && (
+            <>
+              <Text style={[s.text, s.tableHeading]}>Draft settings</Text>
+              <DraftSourceSummary board={board} leading={cutoffRow} />
+              <ListCard>
+                <DraftTeamOrder
+                  teams={board.teams}
+                  editable={false}
+                  busy={busy}
+                  onOpenTeam={onOpenTeam}
+                  onChange={() => undefined}
+                  onRemove={() => undefined}
+                />
+              </ListCard>
+              {pickOrderCard}
             </>
           )}
           {search.clearance}
