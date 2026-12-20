@@ -87,10 +87,14 @@ export function CreateGroupScreen({
         ? // Its dates, with the league's timezone: no timezone to ask.
           ['name', 'range']
         : kind === 'division'
-          ? // In a season, it takes the season's dates.
-            seasonId == null
-            ? ['name', 'range', 'photo']
-            : ['name', 'photo']
+          ? [
+              'name',
+              // In a season, it takes the season's dates.
+              ...(seasonId == null ? ['range'] : []),
+              // Made in a league, it shows the league's picture until one
+              // is chosen in its settings.
+              ...(parent?.kind === 'league' ? [] : ['photo'])
+            ]
           : ['name', 'location', 'photo']),
     ...(asksParents && adminLeagues.length + adminDivisions.length > 0
       ? ['parents']
