@@ -620,7 +620,8 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
               testID="team-card-end"
               style={[
                 styles.identityEnd,
-                place == null && onManage == null && styles.identityEndLevel
+                place == null && onManage == null && styles.identityEndLevel,
+                onManage != null && styles.identityEndRow
               ]}
             >
               <KindPill label="Team" />
@@ -1397,6 +1398,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   identityEndLevel: {
     alignSelf: 'center'
+  },
+  // The kind pill to the left of the gear.
+  identityEndRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
   },
   // The bottom corner, with or without a place above it.
   gear: {

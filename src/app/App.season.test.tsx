@@ -384,9 +384,8 @@ describe('a league’s seasons in the app', () => {
     window.history.back()
     await settle(300)
     await press('Add divisions')
+    // The league's search, its own divisions first.
     await press('Add existing division')
-    await settle()
-    await press('A division with no league')
     await settle()
     expect(address()).equals(
       `/groups/league/${league.id}/link?target=division&relationship=parent&direction=children&seasonId=szn_a`

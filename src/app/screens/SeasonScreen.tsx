@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -23,7 +23,6 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { KindPill } from '../components/KindPill'
-import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -101,11 +100,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     [begin, client, seasonId]
   )
   useNoticedRead(load)
-  // Back from the league's search screen, which may have moved a division in.
-  const reveals = useSceneReveals()
-  useEffect(() => {
-    if (reveals > 0) load(true).catch(() => undefined)
-  }, [reveals, load])
 
   /**
    * Runs one change at a time; its answer, when it is the season, is shown,

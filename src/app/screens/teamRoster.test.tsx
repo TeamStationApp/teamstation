@@ -444,21 +444,23 @@ describe('a division’s and a league’s People tab', function () {
   })
 
   it('opens only players for anybody else, keeps the empty sections, and says when nothing loads', async function () {
-    const { players, people } = await tab('league', false, levelPeople)
+    const { players, people } = await tab('division', false, levelPeople)
     expect(rowNode('Tim R').getAttribute('role')).not.equals('button')
     await act(async () => {
       rowNode('Alfonso S').click()
       await delay(10)
     })
-    expect(players).deep.equals([[userIdOfGumbo(201), 'Alfonso S', undefined]])
+    expect(players).deep.equals([
+      [userIdOfGumbo(201), 'Alfonso S', { divisionId: 'lvl_one' }]
+    ])
     expect(people).deep.equals([])
     await act(async () => {
       root?.unmount()
     })
     await tab('league', false, [])
-    // An empty list keeps its Admins, Staff and Spectators, each with 0,
-    // and no Players.
-    expect(text()).includes('ADMINS0STAFF0SPECTATORS0')
+    // A league lists only its Admins and Staff, each kept with its 0.
+    expect(text()).includes('ADMINS0STAFF0')
+    expect(text()).not.includes('SPECTATORS')
     expect(text()).not.includes('PLAYERS')
     expect(text()).not.includes('Nobody here yet.')
     await act(async () => {

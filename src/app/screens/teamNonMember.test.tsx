@@ -368,9 +368,9 @@ describe('the team card’s right-hand column', function () {
     return { end: end!, parts }
   }
 
-  it('keeps the administrator gear in its top-right column beside the place', async function () {
+  it('keeps the administrator gear in its top-right column, the Team pill to its left', async function () {
     const { end, parts } = await card('admin')
-    expect(parts).deep.equals(['gear'])
+    expect(parts).deep.equals(['Team', 'gear'])
     const style = getComputedStyle(end)
     expect(style.alignSelf).equals('stretch')
     expect(style.justifyContent).equals('space-between')
@@ -389,6 +389,7 @@ describe('the team card’s right-hand column', function () {
 
   it('stacks the place over Follow for a non-member, and the place alone for a member', async function () {
     expect((await card('non-member')).parts).deep.equals([
+      'Team',
       '1st Place',
       'Following'
     ])
@@ -396,7 +397,7 @@ describe('the team card’s right-hand column', function () {
       root?.unmount()
     })
     document.body.replaceChildren()
-    expect((await card('member')).parts).deep.equals(['1st Place'])
+    expect((await card('member')).parts).deep.equals(['Team', '1st Place'])
   })
 })
 
