@@ -91,13 +91,27 @@ function actorOf(req: Request): Actor {
   return req.actor
 }
 
+/**
+ * The upload's purpose. Only a single string counts: a repeated or
+ * bracketed `purpose` (an array or object) is refused like an unknown one.
+ */
 function purposeOf(raw: unknown): SponsorMediaPurpose {
-  const purpose = SPONSOR_MEDIA_PURPOSES.find(each => each === raw)
+  const purpose =
+    typeof raw === 'string'
+      ? SPONSOR_MEDIA_PURPOSES.find(each => each === raw)
+      : undefined
   if (purpose == null)
     throw badRequest(
       `purpose must be one of ${SPONSOR_MEDIA_PURPOSES.join(', ')}`
     )
   return purpose
+}
+
+/** The uploaded file's bytes: a non-empty Buffer, never anything else. */
+function uploadedBytes(body: unknown): Buffer {
+  if (Array.isArray(body) || !Buffer.isBuffer(body) || body.length === 0)
+    throw badRequest('Choose a file to upload.')
+  return body
 }
 
 /** One query parameter, or `undefined` when it is not given. */
@@ -263,9 +277,7 @@ export function sponsorRoutes(
     mediaBody,
     withAsync(async (req, res) => {
       const leagueId = pathParam(req.params.leagueId)
-      const bytes: unknown = req.body
-      if (!Buffer.isBuffer(bytes) || bytes.length === 0)
-        throw badRequest('Choose a file to upload.')
+      const bytes = uploadedBytes(req.body)
       const stored = await storeSponsorMedia(
         {
           db,

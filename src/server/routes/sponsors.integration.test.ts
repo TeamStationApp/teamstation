@@ -301,6 +301,59 @@ describe('U5 the sponsor routes', function () {
         /\.jpg$/
       )
     })
+
+    it('refuses a repeated or bracketed purpose and a body that is not file bytes', async function () {
+      const rows = async (): Promise<string> =>
+        (
+          await f.h.db
+            .selectFrom('sponsor_media')
+            .select(eb => eb.fn.countAll<string>().as('n'))
+            .where('league_id', '=', f.leagueA)
+            .executeTakeFirstOrThrow()
+        ).n
+      const before = await rows()
+      const post = async (
+        query: string,
+        contentType: string,
+        body: BodyInit
+      ): Promise<Response> =>
+        await fetch(
+          `${f.h.origin}/api/v1/leagues/${f.leagueA}/sponsors/media?${query}`,
+          {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${f.h.tokens.get(101)!}`,
+              'content-type': contentType
+            },
+            body
+          }
+        )
+      for (const query of [
+        'purpose=logo&purpose=logo',
+        'purpose[]=logo',
+        'purpose[a]=logo'
+      ]) {
+        const response = await post(
+          query,
+          'application/octet-stream',
+          new Uint8Array(pngBytes(480, 270))
+        )
+        expect(response.status, query).equals(400)
+        expect(await error(response), query).equals(
+          'purpose must be one of logo, reel, rowLogo, rowBackground'
+        )
+      }
+      // The route reads any content type as bytes: a JSON array is file
+      // bytes that are not a PNG, never an array.
+      const json = await post(
+        'purpose=logo',
+        'application/json',
+        JSON.stringify(['logo', 'logo'])
+      )
+      expect(json.status).equals(400)
+      expect(await error(json)).equals('Logos must be PNG files.')
+      expect(await rows()).equals(before)
+    })
   })
 
   describe('allocations', function () {
