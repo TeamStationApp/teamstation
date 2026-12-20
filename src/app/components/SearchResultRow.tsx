@@ -155,7 +155,8 @@ export const SearchResultRow = memo(function SearchResultRow({
   onAdd,
   remove,
   selected = false,
-  disabled = false
+  disabled = false,
+  endSpace = 0
 }: {
   result: SearchResult
   accessibilityLabel: string
@@ -179,6 +180,9 @@ export const SearchResultRow = memo(function SearchResultRow({
   selected?: boolean
   /** The row's own target takes no press. */
   disabled?: boolean
+  /** Room kept clear at the row's right, in points, for a control drawn
+   * over it, so the text stops short of it. */
+  endSpace?: number
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -233,7 +237,15 @@ export const SearchResultRow = memo(function SearchResultRow({
         style={styles.target}
         lit={theme.highlightRowActiveBackground}
       />
-      <View style={[styles.row, styles.through]}>
+      <View
+        style={[
+          styles.row,
+          styles.through,
+          endSpace > 0 && {
+            paddingRight: theme.rem(theme.cardContentInsetRem) + endSpace
+          }
+        ]}
+      >
         <View {...drawn} style={styles.inert}>
           {result.kind === 'person' ? (
             <PersonEmblem

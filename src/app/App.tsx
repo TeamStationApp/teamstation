@@ -3071,6 +3071,11 @@ function Shell(props: AppProps): React.ReactElement {
         onAssessment={recordId => {
           push({ name: 'leagueAssessments', leagueId: top.leagueId, recordId })
         }}
+        onOpenTeam={(teamId, name) => {
+          openTeam(
+            asTeamSummary({ id: teamId, name, shortName: null, logoPath: null })
+          )
+        }}
       />
     ) : top.name === 'autoScheduler' ? (
       <AutoSchedulerScreen

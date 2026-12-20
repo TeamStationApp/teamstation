@@ -149,7 +149,7 @@ export function DraftImports({
   return (
     <ScrollView contentContainerStyle={{ gap: 10 }}>
       <UmpireHeading>
-        {review == null ? 'Add from assessments' : 'Review imported players'}
+        {review == null ? 'Add players from assessments' : 'Review imported players'}
       </UmpireHeading>
       {error !== '' && <Text style={s.error}>{error}</Text>}
       {review == null ? (

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Switch, Text, View } from 'react-native'
+import { Pressable, Switch, Text, View } from 'react-native'
 
 import type { DraftTeam } from '../../common/leagueDrafts'
 import { MotionListCard } from '../components/MotionListCard'
@@ -27,9 +27,10 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
  * scrolls the page; and a drop, or a screen reader's or keyboard's move,
  * hands `onChange` the new order to save. While a row is held the page stands
  * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
- * has an "Allow proxy" switch beside its name, and each row a red remove
- * badge at its top right. Anyone else sees the order alone. A team taken
- * out fades and collapses, and the rows below move up into its place.
+ * has an "Allow proxy" switch at the row's right, past a thin divider and
+ * just left of its red remove badge. Anyone else sees the order alone. A
+ * team's name opens its page. A team taken out fades and collapses, and the
+ * rows below move up into its place.
  */
 export function DraftTeamOrder({
   teams,
@@ -37,6 +38,7 @@ export function DraftTeamOrder({
   busy,
   onChange,
   onRemove,
+  onOpenTeam,
   pageScroll
 }: {
   teams: DraftTeam[]
@@ -47,6 +49,8 @@ export function DraftTeamOrder({
   onChange: (teams: DraftTeam[]) => void
   /** Asks to take this team out of the draft. */
   onRemove: (team: DraftTeam) => void
+  /** Opens this team's own page. */
+  onOpenTeam?: (teamId: string, name: string) => void
   /** The setup page the order scrolls with. */
   pageScroll?: RosterPageScroll
 }): React.ReactElement {
@@ -67,17 +71,33 @@ export function DraftTeamOrder({
           </View>
         )}
         <View style={styles.content}>
-          <View style={styles.main}>
-            <View style={styles.text}>
-              <Text style={styles.title}>{index + 1 + '. ' + team.name}</Text>
-              <Text style={styles.subtitle}>
-                {team.managerName ??
-                  (!editable && team.allowProxy
-                    ? 'League admin proxy'
-                    : 'Missing Manager/Head Coach')}
+          <View style={styles.text}>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={'Open ' + team.name}
+              disabled={onOpenTeam == null}
+              hitSlop={6}
+              // A held name lifts the row; its release must not open the team.
+              onLongPress={() => undefined}
+              onPress={() => {
+                onOpenTeam?.(team.teamId, team.name)
+              }}
+              style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+            >
+              <Text style={styles.title} numberOfLines={1}>
+                {index + 1 + '. ' + team.name}
               </Text>
-            </View>
-            {editable && team.managerId == null && (
+            </Pressable>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {team.managerName ??
+                (!editable && team.allowProxy
+                  ? 'League admin proxy'
+                  : 'Missing Manager/Head Coach')}
+            </Text>
+          </View>
+          {editable && team.managerId == null && (
+            <>
+              <View style={styles.divider} />
               <View style={styles.proxy}>
                 <Text style={styles.subtitle}>Allow proxy</Text>
                 <Switch
@@ -93,8 +113,8 @@ export function DraftTeamOrder({
                   }}
                 />
               </View>
-            )}
-          </View>
+            </>
+          )}
           {editable && (
             <View style={styles.badge}>
               <RemoveBadge
@@ -176,22 +196,22 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(theme.spaceMdRem),
     padding: theme.rem(theme.cardContentInsetRem)
   },
-  // The words and the proxy switch beside them; on a screen too narrow for
-  // both on one line, the switch moves under the words.
-  main: {
+  // The name and manager, taking the room the proxy group and badge leave,
+  // and ellipsizing before they reach the divider.
+  text: {
     flex: 1,
     minWidth: 0,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: theme.rem(theme.spaceMdRem),
-    rowGap: theme.rem(0.25)
-  },
-  // Only as wide as its words, and never so narrow they break mid-word.
-  text: {
-    flexShrink: 1,
-    minWidth: theme.rem(9),
+    alignItems: 'flex-start',
     gap: theme.rem(0.125)
+  },
+  pressed: {
+    opacity: 0.6
+  },
+  // A thin rule between the name and the proxy group, as other dividers.
+  divider: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: theme.glassBorderColor
   },
   title: {
     fontFamily: theme.semiBoldTextFont,
@@ -205,6 +225,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   proxy: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.rem(0.5)
@@ -213,6 +234,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // larger target reaching past the padding without heightening the row.
   badge: {
     marginLeft: 'auto',
+    flexShrink: 0,
     alignSelf: 'flex-start',
     marginTop: -10,
     marginRight: -10,

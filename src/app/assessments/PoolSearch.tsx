@@ -11,6 +11,7 @@ import {
   type FlatList,
   type ListRenderItemInfo,
   Platform,
+  Switch,
   Text,
   type TextInput,
   type TextInputKeyPressEvent,
@@ -171,7 +172,9 @@ interface PoolListRowProps {
   going: boolean
   selected: boolean
   disabled: boolean
-  /** Whether it has its red X. */
+  /** Added or staged: its switch is on. */
+  on: boolean
+  /** Whether its switch, once on, may be turned off. */
   removable: boolean
   onChoose: (row: Row) => void
   onRemove: (row: Row) => void
@@ -188,6 +191,7 @@ function sameRow(a: PoolListRowProps, b: PoolListRowProps): boolean {
     a.going === b.going &&
     a.selected === b.selected &&
     a.disabled === b.disabled &&
+    a.on === b.on &&
     a.removable === b.removable &&
     a.onChoose === b.onChoose &&
     a.onRemove === b.onRemove
@@ -204,33 +208,53 @@ function sameRow(a: PoolListRowProps, b: PoolListRowProps): boolean {
 const PoolListRow = memo(function PoolListRow(
   props: PoolListRowProps
 ): React.ReactElement {
-  const { row, disabled, onChoose, onRemove } = props
+  const { row, disabled, on, onChoose, onRemove } = props
+  const theme = useTheme()
+  const locked = disabled || (on && !props.removable)
+  // Pinned to the row's top-right corner, inset as the row's content is,
+  // and drawn at three quarters size from that corner, so the row grows no
+  // taller; the hit slop keeps the shrunk switch a usable target.
+  const inset = theme.rem(theme.cardContentInsetRem)
   return (
     <PoolRow motion={props.motion} fresh={props.fresh} leaving={props.going}>
-      <SearchResultRow
-        result={row.result}
-        accessibilityLabel={row.label}
-        kindPill={false}
-        selected={props.selected}
-        disabled={disabled}
-        onAdd={() => {
-          onChoose(row)
-        }}
-        remove={
-          props.removable
-            ? {
-                accessibilityLabel: 'Remove ' + row.choice.name,
-                disabled,
-                onPress: () => {
-                  onRemove(row)
-                }
-              }
-            : undefined
-        }
-      />
+      <View style={poolRowStyles.frame}>
+        <SearchResultRow
+          result={row.result}
+          accessibilityLabel={row.label}
+          kindPill={false}
+          selected={props.selected}
+          disabled={disabled}
+          endSpace={theme.rem(2.5)}
+          onAdd={() => {
+            onChoose(row)
+          }}
+        />
+        <Switch
+          testID="pool-row-switch"
+          accessibilityLabel={(on ? 'Remove ' : 'Add ') + row.choice.name}
+          accessibilityState={{ checked: on, disabled: locked }}
+          value={on}
+          disabled={locked}
+          hitSlop={10}
+          onValueChange={value => {
+            if (value) onChoose(row)
+            else onRemove(row)
+          }}
+          style={[poolRowStyles.switch, { top: inset, right: inset }]}
+        />
+      </View>
     </PoolRow>
   )
 }, sameRow)
+
+const poolRowStyles = {
+  frame: { position: 'relative' as const },
+  switch: {
+    position: 'absolute' as const,
+    transform: [{ scale: 0.75 }],
+    transformOrigin: 'top right'
+  }
+}
 
 /**
  * Save, whose fill moves between the idle grey (disabled, at half) and the
@@ -747,7 +771,8 @@ export function PoolSearch({
           going={going}
           selected={info.index === pick}
           disabled={busy || going}
-          removable={on && (removable || !added.has(id))}
+          on={on}
+          removable={removable || !added.has(id)}
           onChoose={onChoose}
           onRemove={onRemove}
         />
