@@ -18,6 +18,7 @@ import type { Database } from '../db/database'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { jevKey } from '../nodeSettings'
+import { orderDivisions } from '../seasons/order'
 import {
   listedNames,
   personAffiliations,
@@ -185,10 +186,12 @@ async function associationsOf(
       ? []
       : sql<{
           team_id: string
+          id: string
           name: string
+          starts_on: Date | string | null
           league: string | null
         }>`
-          select x.team_id, s.name, l.name as league
+          select x.team_id, s.id, s.name, s.starts_on, l.name as league
             from (
               select division_id, team_id from division_team_parents
                 where team_id = any(${teams.map(team => team.id)}::text[])
@@ -198,7 +201,6 @@ async function associationsOf(
             ) x
             join divisions s on s.id = x.division_id
             left join leagues l on l.id = s.league_id
-            order by s.starts_on desc, s.ends_on desc, s.name, s.id
         `
           .execute(db)
           .then(result => result.rows)
@@ -208,7 +210,7 @@ async function associationsOf(
     string,
     Array<{ name: string; league: string | null }>
   >()
-  for (const row of divisionRows) {
+  for (const row of orderDivisions(divisionRows)) {
     const held = divisionsOf.get(row.team_id) ?? []
     held.push({ name: row.name, league: row.league })
     divisionsOf.set(row.team_id, held)
@@ -222,8 +224,8 @@ async function associationsOf(
     const league =
       group.leagueId == null ? undefined : leagues.get(group.leagueId)
     if (group.kind === 'division') {
-      // Its season beside its league, unless it is named as the division,
-      // as each division's own season is: then it adds nothing.
+      // Its season beside its league, unless it is named as the division:
+      // then it adds nothing.
       const season = seasonBeside(group.name, group.season)
       out.set(
         key,

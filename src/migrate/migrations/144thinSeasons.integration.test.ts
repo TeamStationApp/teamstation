@@ -186,44 +186,29 @@ describe('144: seasons group a league’s divisions', function () {
     }
   })
 
-  it('wraps every league division in a season of its own, and a league-less one in none', async function () {
-    const spring = await division(SPRING)
-    const fall = await division(FALL)
-    expect(spring.seasonId).match(/^szn_[A-Za-z0-9_-]{16}$/)
-    expect(fall.seasonId).match(/^szn_/)
-    expect(spring.seasonId).not.equals(fall.seasonId)
-    expect(await season(spring.seasonId)).deep.equals({
-      id: spring.seasonId,
-      leagueId: LEAGUE_A,
-      name: 'Demo Spring',
+  it('makes no season: every division, in a league or not, is in none', async function () {
+    expect(await rows('select count(*)::int as n from seasons')).deep.equals([
+      { n: 0 }
+    ])
+    for (const id of [SPRING, FALL, LONE, LONE_TOO])
+      expect(await division(id), id).deep.include({
+        seasonId: null,
+        overridden: false
+      })
+    // Their dates are their own, as they were.
+    expect(await division(SPRING)).deep.include({
       startsOn: '2027-03-01',
       endsOn: '2027-05-31',
-      timezone: 'America/Chicago'
+      timezone: 'America/Chicago',
+      year: 2027
     })
-    expect(await season(fall.seasonId)).deep.include({
-      leagueId: LEAGUE_A,
-      name: 'Demo Fall',
-      startsOn: '2027-09-01',
-      endsOn: '2027-11-30',
-      timezone: 'UTC'
-    })
-    // Each season was made when its division was.
     expect(
-      await rows(
-        `select d.id from divisions d join seasons s on s.id = d.season_id
-        where s.created_at <> d.created_at`
-      )
+      await rows('select id from divisions where season_id is not null')
     ).deep.equals([])
-    expect(spring.overridden).equals(false)
-    expect((await division(LONE)).seasonId).equals(null)
-    expect((await division(LONE_TOO)).seasonId).equals(null)
-    expect(await rows('select count(*)::int as n from seasons')).deep.equals([
-      { n: 2 }
-    ])
   })
 
-  it('gives a league division written with no season one of its own, and clears it with the league', async function () {
-    // Inserted into a league with no season: its own, named and dated as it is.
+  it('leaves a league division written with no season in none, and clears a season and override with its league', async function () {
+    // Inserted into a league with no season: in none, its dates its own.
     await addDivision(
       'sea_thin_new',
       LEAGUE_A,
@@ -231,38 +216,31 @@ describe('144: seasons group a league’s divisions', function () {
       '2028-03-01',
       '2028-05-31'
     )
-    const made = await division('sea_thin_new')
-    expect(await season(made.seasonId)).deep.include({
-      leagueId: LEAGUE_A,
-      name: 'Demo New',
+    expect(await division('sea_thin_new')).deep.include({
+      seasonId: null,
+      overridden: false,
       startsOn: '2028-03-01',
       endsOn: '2028-05-31'
     })
-    // The year follows the start, whatever the insert said.
-    expect(made.year).equals(2028)
-    // With no league, none.
+    // With no league, none; given a league, still none.
     await addDivision('sea_thin_free', null, 'Demo Free')
     expect((await division('sea_thin_free')).seasonId).equals(null)
-    // Given a league, a season there.
     await run(
       `update divisions set league_id = $1 where id = 'sea_thin_free'`,
       [LEAGUE_A]
     )
-    const joined = await division('sea_thin_free')
-    expect(await season(joined.seasonId)).deep.include({
-      leagueId: LEAGUE_A,
-      name: 'Demo Free'
-    })
-    // Moved to another league, a season there; the old one stays.
+    expect((await division('sea_thin_free')).seasonId).equals(null)
+    // Moved to another league, none there either.
     await run(
       `update divisions set league_id = $1 where id = 'sea_thin_free'`,
       [LEAGUE_B]
     )
-    const moved = await division('sea_thin_free')
-    expect(moved.seasonId).not.equals(joined.seasonId)
-    expect(await season(moved.seasonId)).deep.include({ leagueId: LEAGUE_B })
-    expect(await season(joined.seasonId)).deep.include({ leagueId: LEAGUE_A })
-    // Moved to a league with one of its seasons named alongside, that one.
+    expect((await division('sea_thin_free')).seasonId).equals(null)
+    expect(await rows('select count(*)::int as n from seasons')).deep.equals([
+      { n: 0 }
+    ])
+    // Moved to a league with one of its seasons named alongside, that one,
+    // and its dates.
     await addSeason(
       'szn_thin_a_named',
       LEAGUE_A,
@@ -287,6 +265,10 @@ describe('144: seasons group a league’s divisions', function () {
       `update divisions set dates_overridden = true, starts_on = '2029-01-05'
       where id = 'sea_thin_free'`
     )
+    expect(await division('sea_thin_free')).deep.include({
+      seasonId: 'szn_thin_a_named',
+      overridden: true
+    })
     await run(
       `update divisions set league_id = null where id = 'sea_thin_free'`
     )
@@ -296,74 +278,97 @@ describe('144: seasons group a league’s divisions', function () {
       startsOn: '2029-01-05',
       endsOn: '2029-02-01'
     })
-    // An edit that leaves the league alone is left alone.
+    // An edit that leaves the league alone leaves the season alone.
+    await run(
+      `update divisions set season_id = 'szn_thin_a_named' where id = 'sea_thin_new'`
+    )
     await run(`update divisions set name = 'Demo Renamed' where id = $1`, [
       'sea_thin_new'
     ])
-    expect((await division('sea_thin_new')).seasonId).equals(made.seasonId)
+    expect((await division('sea_thin_new')).seasonId).equals('szn_thin_a_named')
+    // And taking it out of its season leaves it in its league, with the
+    // season's dates as its own.
+    await run(`update divisions set season_id = null where id = 'sea_thin_new'`)
+    expect(await division('sea_thin_new')).deep.include({
+      seasonId: null,
+      overridden: false,
+      startsOn: '2029-01-01',
+      endsOn: '2029-02-01'
+    })
   })
 
-  it('makes no season for an insert of a division that is already there, as a seed run again is', async function () {
-    await addDivision('sea_thin_seeded', LEAGUE_A, 'Demo Seeded')
-    const seeded = await division('sea_thin_seeded')
-    const count = async (): Promise<number> =>
-      Number(
-        (
-          await rows<{ n: string }>(
-            'select count(*) as n from seasons where league_id = $1',
-            [LEAGUE_A]
-          )
-        )[0].n
-      )
-    const before = await count()
-    // The before trigger runs ahead of on conflict: it must see the row.
-    await run(
-      `insert into divisions (id, league_id, name, year, starts_on, ends_on, timezone)
-      values ('sea_thin_seeded', $1, 'Demo Seeded', 2027, '2027-03-01', '2027-05-31', 'UTC')
-      on conflict (id) do nothing`,
-      [LEAGUE_A]
+  it('refuses a season of another league and one on a league-less division (TS002), and allows none on a league division', async function () {
+    await addSeason(
+      'szn_thin_spring',
+      LEAGUE_A,
+      'Demo Spring Season',
+      '2027-03-01',
+      '2027-05-31',
+      'America/Chicago'
     )
-    expect(await count()).equals(before)
-    expect(await division('sea_thin_seeded')).deep.equals(seeded)
-    // A plain insert of it is refused, and leaves no season either.
-    expect(
-      (
-        await refusal(
-          `insert into divisions (id, league_id, name, year, starts_on, ends_on, timezone)
-          values ('sea_thin_seeded', $1, 'Demo Seeded', 2027, '2027-03-01', '2027-05-31', 'UTC')`,
-          [LEAGUE_A]
-        )
-      ).code
-    ).equals('23505')
-    expect(await count()).equals(before)
-  })
-
-  it('refuses a season of another league, none on a league division, and one on a league-less division (TS002)', async function () {
+    await addSeason(
+      'szn_thin_other',
+      LEAGUE_B,
+      'Demo Other',
+      '2027-03-01',
+      '2027-05-31'
+    )
     await addDivision('sea_thin_b', LEAGUE_B, 'Demo B')
-    const other = await seasonOf('sea_thin_b')
-    const spring = await seasonOf(SPRING)
+    await run(
+      `update divisions set season_id = 'szn_thin_other' where id = 'sea_thin_b'`
+    )
+    await run(
+      `update divisions set season_id = 'szn_thin_spring' where id = $1`,
+      [SPRING]
+    )
     for (const [text, values] of [
-      ['update divisions set season_id = $1 where id = $2', [other, SPRING]],
-      ['update divisions set season_id = null where id = $1', [SPRING]],
-      ['update divisions set season_id = $1 where id = $2', [spring, LONE]],
+      [
+        'update divisions set season_id = $1 where id = $2',
+        ['szn_thin_other', SPRING]
+      ],
+      [
+        'update divisions set season_id = $1 where id = $2',
+        ['szn_thin_spring', LONE]
+      ],
       [
         `insert into divisions (id, league_id, season_id, name, year, starts_on, ends_on)
         values ('sea_thin_crossed', $1, $2, 'Demo Crossed', 2027, '2027-03-01', '2027-05-31')`,
-        [LEAGUE_A, other]
-      ]
+        [LEAGUE_A, 'szn_thin_other']
+      ],
+      [
+        `insert into divisions (id, league_id, season_id, name, year, starts_on, ends_on)
+        values ('sea_thin_loose', null, $1, 'Demo Loose', 2027, '2027-03-01', '2027-05-31')`,
+        ['szn_thin_spring']
+      ],
+      // Moved straight to another league, it cannot keep the old one's.
+      ['update divisions set league_id = $1 where id = $2', [LEAGUE_B, SPRING]]
     ] as const) {
       const error = await refusal(text, [...values])
       expect(error.code, text).equals('TS002')
       expect(error.message).equals('That season belongs to another league')
     }
-    expect(await seasonOf(SPRING)).equals(spring)
+    expect(await seasonOf(SPRING)).equals('szn_thin_spring')
     expect((await division(LONE)).seasonId).equals(null)
+    // None is always allowed on a league division.
+    await run('update divisions set season_id = null where id = $1', [
+      'sea_thin_b'
+    ])
+    expect((await division('sea_thin_b')).seasonId).equals(null)
     // Deleting a league takes its divisions and its seasons in one statement.
     await run(
       `insert into leagues (id, name) values ('lea_thin_gone', 'Demo Gone')`
     )
+    await addSeason(
+      'szn_thin_gone',
+      'lea_thin_gone',
+      'Demo Gone Season',
+      '2027-03-01',
+      '2027-05-31'
+    )
     await addDivision('sea_thin_gone', 'lea_thin_gone', 'Demo Gone Division')
-    const gone = await seasonOf('sea_thin_gone')
+    await run(
+      `update divisions set season_id = 'szn_thin_gone' where id = 'sea_thin_gone'`
+    )
     await addSeason(
       'szn_thin_gone_empty',
       'lea_thin_gone',
@@ -373,7 +378,7 @@ describe('144: seasons group a league’s divisions', function () {
     )
     await run(`delete from leagues where id = 'lea_thin_gone'`)
     expect(await division('sea_thin_gone')).equals(undefined)
-    expect(await season(gone)).equals(undefined)
+    expect(await season('szn_thin_gone')).equals(undefined)
     expect(await season('szn_thin_gone_empty')).equals(undefined)
   })
 
@@ -565,6 +570,18 @@ describe('144: seasons group a league’s divisions', function () {
 
   it('lets a team play in one division of a season (TS001), whatever else it plays in', async function () {
     const spring = await seasonOf(SPRING)
+    // Demo Fall in another season of the league.
+    await addSeason(
+      'szn_thin_fall',
+      LEAGUE_A,
+      'Demo Fall Season',
+      '2027-09-01',
+      '2027-11-30'
+    )
+    await run(
+      `update divisions set season_id = 'szn_thin_fall' where id = $1`,
+      [FALL]
+    )
     await run(
       `insert into divisions (id, league_id, season_id, name, year, starts_on, ends_on)
       values ('sea_thin_spring_b', $1, $2, 'Demo Spring B', 2027, '2027-03-01', '2027-05-31')`,
@@ -582,9 +599,14 @@ describe('144: seasons group a league’s divisions', function () {
     expect(error.detail).equals('Demo Spring')
     // In another season's division, they may.
     await join(FALL, HAWKS)
-    // Two league-less divisions never conflict.
+    // Two league-less divisions never conflict, nor two league divisions in
+    // no season.
     await join(LONE, HAWKS)
     await join(LONE_TOO, HAWKS)
+    await addDivision('sea_thin_open_a', LEAGUE_A, 'Demo Open A')
+    await addDivision('sea_thin_open_b', LEAGUE_A, 'Demo Open B')
+    await join('sea_thin_open_a', HAWKS)
+    await join('sea_thin_open_b', HAWKS)
     // An inactive row never conflicts; made active, it does.
     await join('sea_thin_spring_b', HAWKS, false)
     const activated = await refusal(
@@ -614,6 +636,8 @@ describe('144: seasons group a league’s divisions', function () {
       { division_id: FALL },
       { division_id: LONE },
       { division_id: LONE_TOO },
+      { division_id: 'sea_thin_open_a' },
+      { division_id: 'sea_thin_open_b' },
       { division_id: 'sea_thin_spring_b' }
     ])
   })
@@ -682,8 +706,7 @@ describe('144: seasons group a league’s divisions', function () {
   })
 
   it('refuses moving a division into a season where one of its teams already plays (TS001)', async function () {
-    // Owls play in Demo Spring; Demo Owls Fall, in a season of its own, has
-    // them too.
+    // Owls play in Demo Spring; Demo Owls Fall, in no season, has them too.
     await addDivision('sea_thin_owls_fall', LEAGUE_A, 'Demo Owls Fall')
     await join('sea_thin_owls_fall', OWLS)
     const before = await division('sea_thin_owls_fall')
@@ -793,35 +816,25 @@ describe('144: seasons group a league’s divisions', function () {
       ])
     ).deep.equals(other)
 
-    // Up again, every league division is wrapped again, in its own dates.
+    // Up again, it makes no season, and every division is in none.
     expect((await migrateUp(live(), through144)).applied).deep.equals([
       migration.name
     ])
-    const wrapped = await rows<Record<string, unknown>>(
-      `select d.id, d.league_id = s.league_id as "sameLeague",
-        d.name = s.name as "sameName",
-        d.starts_on = s.starts_on and d.ends_on = s.ends_on
-          and d.timezone = s.timezone as "sameDates",
-        d.dates_overridden as overridden
-      from divisions d left join seasons s on s.id = d.season_id
-      where d.league_id is not null order by d.id`
-    )
-    expect(wrapped.length).greaterThan(5)
-    for (const row of wrapped)
-      expect(row, String(row.id)).deep.equals({
-        id: row.id,
-        sameLeague: true,
-        sameName: true,
-        sameDates: true,
-        overridden: false
-      })
     expect(await rows('select count(*)::int as n from seasons')).deep.equals([
-      { n: wrapped.length }
+      { n: 0 }
     ])
     expect(
       await rows(
-        'select id from divisions where league_id is null and season_id is not null'
+        'select id from divisions where season_id is not null or dates_overridden'
       )
     ).deep.equals([])
+    // Its dates are still the ones that applied before down.
+    expect(
+      await rows(
+        `select id, to_char(starts_on, 'YYYY-MM-DD') as "startsOn",
+          to_char(ends_on, 'YYYY-MM-DD') as "endsOn", timezone, year
+        from divisions order by id`
+      )
+    ).deep.equals(effective)
   })
 })

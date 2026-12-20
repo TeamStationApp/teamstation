@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 
 import type { FollowableTeam, ScheduleEntry } from '../../common/api'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
+import { compareNames } from '../../common/nameOrder'
 import { canReadFollowedTeam, canSeeTeam, visibleScopes } from '../access'
 import { divisionTitle } from '../chat/titles'
 import type { Database } from '../db/database'
@@ -232,12 +233,15 @@ async function followable(
       'division_teams.team_id as teamId',
       'divisions.id as id',
       'divisions.name as name',
+      'divisions.year as year',
       'leagues.name as leagueName'
     ])
     .where('division_teams.team_id', 'in', ids)
-    .orderBy('divisions.year', 'desc')
-    .orderBy('divisions.name')
     .execute()
+  // The newest year first, then by name.
+  divisions.sort((a, b) =>
+    a.year === b.year ? compareNames(a.name, b.name) : b.year - a.year
+  )
   const follows = await db
     .selectFrom('team_follows')
     .select(['team_id as teamId'])

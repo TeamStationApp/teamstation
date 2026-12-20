@@ -29,8 +29,11 @@ import {
  * A league's seasons group its divisions (`two-divisions`, E2), on the
  * `division-refinements` world, in a browser at 1280×800, as its `admin`:
  *
- * - Demo League A opens on its Seasons tab, which lists the world's two
- *   seasons (each named as its division) with Create Season and no Add.
+ * - Its admin makes two seasons through the API (`POST /seasons`), each
+ *   named and dated as Demo Regular or Demo Playoffs, and moves that
+ *   division into it (`PUT /groups/division/:id`), as counts-in does: a
+ *   league division is made in no season. Demo League A opens on its Seasons
+ *   tab, which lists those two seasons with Create Season and no Add.
  * - Create Season asks a name and dates and makes Spring 2027. Its Season
  *   screen's "+" menu creates divisions C and B with no date step; they list
  *   by name, B then C, until Sort, a drag and Done put C first.
@@ -604,6 +607,38 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   const playoffs = `Demo Playoffs ${s.world.nonce}`
   const standalone = `Demo Standalone ${s.world.nonce}`
   const leaguePath = `/groups/league/${ids.league}`
+  // The world's two seasons: each named and dated as its division, which
+  // the admin moves into it.
+  for (const [division, seasonName] of [
+    [ids.division, names.regular],
+    [ids.playoffs, playoffs]
+  ]) {
+    const [dates] = await rows(
+      ctx,
+      `select to_char(starts_on, 'YYYY-MM-DD') as "startsOn",
+              to_char(ends_on, 'YYYY-MM-DD') as "endsOn", timezone
+         from divisions where id = $1`,
+      [division]
+    )
+    const made = await apiAs(ctx, s.world, 'admin', 'POST', '/seasons', {
+      leagueId: ids.league,
+      name: seasonName,
+      startsOn: dates.startsOn,
+      endsOn: dates.endsOn,
+      timezone: dates.timezone,
+      idempotencyKey: `${s.world.nonce}-world-${division}`
+    })
+    expect(made.status, JSON.stringify(made.body)).equals(201)
+    const joined = await apiAs(
+      ctx,
+      s.world,
+      'admin',
+      'PUT',
+      `/groups/division/${division}`,
+      { seasonId: made.body.id }
+    )
+    expect(joined.status, `${seasonName} joins its season`).equals(200)
+  }
   const web = await signedIn(ctx, 'admin', SIZE)
   // Home is up, so what follows looks at a drawn screen.
   await labelShown(web, names.leagueA)

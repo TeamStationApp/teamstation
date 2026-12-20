@@ -1075,37 +1075,56 @@ describe('search engine', function () {
     })
 
     it("carries a division's season and end, named beside its league unless it is named as the division", async () => {
-      const { season_id: season } = await db
-        .selectFrom('divisions')
-        .select('season_id')
-        .where('id', '=', 'sea_srchFilter')
-        .executeTakeFirstOrThrow()
       const found = async (): Promise<SearchResult | undefined> =>
         (await searchOnce(db, null, ask('filter'), deps)).results.find(
           result => result.kind === 'division'
         )
-      // Its own season, named as it is, adds nothing to its line.
+      // In no season, as a league division is made: its league alone.
       expect(await found()).deep.include({
         associations: 'Filter League',
-        season: { id: season, name: 'Filter Division' },
+        season: null,
         endsOn: '2026-12-31'
       })
+      // Put in a season named as it is, which adds nothing to its line.
+      const season = 'szn_srchFilter'
       await db
-        .updateTable('seasons')
-        .set({ name: 'Fall 2026' })
-        .where('id', '=', season!)
+        .insertInto('seasons')
+        .values({
+          id: season,
+          league_id: 'lea_srchFilter',
+          name: 'Filter Division',
+          starts_on: '2026-01-01',
+          ends_on: '2026-12-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      await db
+        .updateTable('divisions')
+        .set({ season_id: season })
+        .where('id', '=', 'sea_srchFilter')
         .execute()
       try {
+        expect(await found()).deep.include({
+          associations: 'Filter League',
+          season: { id: season, name: 'Filter Division' },
+          endsOn: '2026-12-31'
+        })
+        await db
+          .updateTable('seasons')
+          .set({ name: 'Fall 2026' })
+          .where('id', '=', season)
+          .execute()
         expect(await found()).deep.include({
           associations: 'Filter League · Fall 2026',
           season: { id: season, name: 'Fall 2026' }
         })
       } finally {
         await db
-          .updateTable('seasons')
-          .set({ name: 'Filter Division' })
-          .where('id', '=', season!)
+          .updateTable('divisions')
+          .set({ season_id: null })
+          .where('id', '=', 'sea_srchFilter')
           .execute()
+        await db.deleteFrom('seasons').where('id', '=', season).execute()
       }
       // A division with no league has no season; a team or league carries
       // neither.
