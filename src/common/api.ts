@@ -2148,19 +2148,25 @@ const cleanDivisionSummary = asObject({
    * none of its own; null without a league. Absent on older servers.
    */
   leaguePictureUrl: asOptional(asNullable(asString), null),
+  /**
+   * The league's name, which only `GET /me/home` sends: null from any other
+   * read, without a league, and from an older server.
+   */
+  leagueName: asOptional(asNullable(asString), null),
   /** Its season; null for a division in no season, and absent on older servers. */
   season: asOptional(asNullable(asSeasonRef), null),
   /** The end date that applies to it; null from an older server. */
   endsOn: asOptional(asNullable(asString), null)
 })
 /**
- * The cleaner always fills `season` and `endsOn`; a summary built by hand may
- * leave them out.
+ * The cleaner always fills `leagueName`, `season` and `endsOn`; a summary
+ * built by hand may leave them out.
  */
 export type DivisionSummary = Omit<
   ReturnType<typeof cleanDivisionSummary>,
-  'season' | 'endsOn'
+  'leagueName' | 'season' | 'endsOn'
 > & {
+  leagueName?: string | null
   season?: SeasonRef | null
   endsOn?: string | null
 }

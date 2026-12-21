@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useEffect, useState } from 'react'
 
 import { mount, settle, unmount } from '../../test/gameFormDom'
 import { useScreenful } from './useScreenful'
@@ -11,11 +11,16 @@ const itself = (row: string): string => row
 
 let give: (items: string[]) => void
 let gone: (key: string) => void
+/** How many times the list's host has drawn. */
+let draws = 0
 
 function List({ first }: { first: string[] }): React.ReactElement {
   const [items, setItems] = useState(first)
   give = setItems
   const list = useScreenful(items, itself)
+  useEffect(() => {
+    draws += 1
+  })
   gone = list.gone
   return (
     <>
@@ -78,5 +83,30 @@ describe('a list that changes a screenful at a time', () => {
     expect(drawn()).deep.equals(rows(0, 30))
     await settle(400)
     expect(drawn()).length(31)
+  })
+
+  it('draws once for a list read again with no row held back, and again only for rows still to come', async () => {
+    /** The draws `items` cost at once, and those the timer adds. */
+    const costs = async (items: string[]): Promise<number[]> => {
+      draws = 0
+      await act(async () => {
+        give(items)
+      })
+      const first = draws
+      await settle(400)
+      return [first, draws - first]
+    }
+    await mount(<List first={rows(0, 30)} />)
+    await settle(400)
+    // The same rows in a new array, every one drawn already.
+    expect(await costs(rows(0, 30))).deep.equals([1, 0])
+    // Row 30 is held back, then stands.
+    expect((await costs(rows(0, 31)))[1]).equals(1)
+    expect(drawn()).length(31)
+    // A list no longer than a screenful.
+    await unmount()
+    await mount(<List first={rows(0, 5)} />)
+    await settle(400)
+    expect(await costs(rows(0, 6))).deep.equals([1, 0])
   })
 })
