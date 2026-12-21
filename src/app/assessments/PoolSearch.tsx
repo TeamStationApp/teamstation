@@ -217,38 +217,37 @@ const PoolListRow = memo(function PoolListRow(
   const inset = theme.rem(theme.cardContentInsetRem)
   return (
     <PoolRow motion={props.motion} fresh={props.fresh} leaving={props.going}>
-      <View style={poolRowStyles.frame}>
-        <SearchResultRow
-          result={row.result}
-          accessibilityLabel={row.label}
-          kindPill={false}
-          selected={props.selected}
-          disabled={disabled}
-          endSpace={theme.rem(2.5)}
-          onAdd={() => {
-            onChoose(row)
-          }}
-        />
-        <Switch
-          testID="pool-row-switch"
-          accessibilityLabel={(on ? 'Remove ' : 'Add ') + row.choice.name}
-          accessibilityState={{ checked: on, disabled: locked }}
-          value={on}
-          disabled={locked}
-          hitSlop={10}
-          onValueChange={value => {
-            if (value) onChoose(row)
-            else onRemove(row)
-          }}
-          style={[poolRowStyles.switch, { top: inset, right: inset }]}
-        />
-      </View>
+      <SearchResultRow
+        result={row.result}
+        accessibilityLabel={row.label}
+        kindPill={false}
+        selected={props.selected}
+        disabled={disabled}
+        endSpace={theme.rem(2.5)}
+        onAdd={() => {
+          onChoose(row)
+        }}
+        corner={
+          <Switch
+            testID="pool-row-switch"
+            accessibilityLabel={(on ? 'Remove ' : 'Add ') + row.choice.name}
+            accessibilityState={{ checked: on, disabled: locked }}
+            value={on}
+            disabled={locked}
+            hitSlop={10}
+            onValueChange={value => {
+              if (value) onChoose(row)
+              else onRemove(row)
+            }}
+            style={[poolRowStyles.switch, { top: inset, right: inset }]}
+          />
+        }
+      />
     </PoolRow>
   )
 }, sameRow)
 
 const poolRowStyles = {
-  frame: { position: 'relative' as const },
   switch: {
     position: 'absolute' as const,
     transform: [{ scale: 0.75 }],
@@ -920,7 +919,11 @@ export function PoolSearch({
           Search needs a connection.
         </Text>
       </Expanding>
-      <Expanding gap={theme.rem(0.45)} open={error !== ''}>
+      <Expanding
+        testID="pool-search-error"
+        gap={theme.rem(0.45)}
+        open={error !== ''}
+      >
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
@@ -1009,39 +1012,35 @@ export function PoolSearch({
           <DialogStack>
             <UmpireHeading>{shownWarning.warning.title}</UmpireHeading>
             <Text style={s.text}>{shownWarning.warning.message}</Text>
-            {error !== '' && (
-              <Animated.Text
-                entering={motion.entering}
-                layout={motion.layout}
-                style={s.error}
-              >
+            <Expanding
+              testID="assessment-dialog-error"
+              open={error !== ''}
+              gap={theme.rem(1)}
+            >
+              <Text accessibilityRole="alert" style={s.error}>
                 {error}
-              </Animated.Text>
-            )}
-            <Animated.View layout={motion.layout}>
-              <Button
-                label="Remove"
-                color={theme.dangerColor}
-                busy={busy}
-                onPress={() => {
-                  act(async () => {
-                    await apply({
-                      ...shownWarning.changes,
-                      confirmed: shownWarning.warning.choices
-                    })
+              </Text>
+            </Expanding>
+            <Button
+              label="Remove"
+              color={theme.dangerColor}
+              busy={busy}
+              onPress={() => {
+                act(async () => {
+                  await apply({
+                    ...shownWarning.changes,
+                    confirmed: shownWarning.warning.choices
                   })
-                }}
-              />
-            </Animated.View>
-            <Animated.View layout={motion.layout}>
-              <CancelAction
-                destructivePrimary
-                disabled={busy}
-                onPress={() => {
-                  setWarning(null)
-                }}
-              />
-            </Animated.View>
+                })
+              }}
+            />
+            <CancelAction
+              destructivePrimary
+              disabled={busy}
+              onPress={() => {
+                setWarning(null)
+              }}
+            />
           </DialogStack>
         </PickerDialog>
       )}

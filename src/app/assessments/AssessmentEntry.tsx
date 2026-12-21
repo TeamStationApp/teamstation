@@ -21,7 +21,8 @@ import {
   View
 } from 'react-native'
 import Animated, {
-  Easing,
+  cancelAnimation,
+  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -36,13 +37,24 @@ import type { AssessmentResults } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { DragSheet } from '../components/DragSheet'
+import { Expanding } from '../components/Expanding'
+import { useFittedText } from '../components/fittedText'
 import { useHorizontalWheelWidth } from '../components/HorizontalWheel'
 import { PickerDialog } from '../components/PickerDialog'
 import { RadioMark } from '../components/RadioMark'
 import { SearchField } from '../components/SearchField'
-import { useHeld } from '../components/stateMotion'
-import { useTheme } from '../theme/ThemeContext'
+import { StateCrossFade } from '../components/StateCrossFade'
+import {
+  easeOutCubic,
+  ENTER_MS,
+  EXIT_MS,
+  REDUCED_MS,
+  useHeld,
+  useStateMotion
+} from '../components/stateMotion'
+import { type Theme, useTheme } from '../theme/ThemeContext'
 import { useUmpireStyles } from '../umpires/shared'
+import { fourDigitsWidth } from './AssessmentTable'
 import { AssessmentWheel } from './AssessmentWheel'
 import {
   type EntryCell,
@@ -55,8 +67,17 @@ import { useLeagueSearchField } from './useLeagueSearchField'
 type Player = AssessmentResults['players'][number]
 const playerKey = (player: Player): string => player.userId
 
-/** The number column: room for two large digits, such as 88, and its sort arrow. */
-const NUMBER_WIDTH_REM = 2
+/** The number column: four digits, or "#" and its sort arrow, on one line. */
+const numberWidth = (theme: Theme): number => fourDigitsWidth(theme.rem(1))
+
+/** What the list shows: it trails the controls by one fade. */
+interface Listed {
+  order: { column: string; descending: boolean }
+  stationId: string | undefined
+  query: string
+}
+const sameListed = (a: Listed, b: Listed): boolean =>
+  a.order === b.order && a.stationId === b.stationId && a.query === b.query
 
 export function AssessmentEntry({
   data,
@@ -68,17 +89,18 @@ export function AssessmentEntry({
   userId: string
   queueOwner?: object
   onWrite: (cell: EntryCell) => Promise<{ version: number }>
-  onBack: () => void
 }): React.ReactElement {
   const { assessment, players } = data
   const s = useUmpireStyles()
   const theme = useTheme()
   const stations = assessment.rubric.filter(numericRating)
   const note = assessment.rubric.find(r => r.type === 'text')
+  const motion = useStateMotion()
   const [stationId, setStation] = useState(
     assessment.lastRatingId ?? stations[0]?.id
   )
-  const station = stations.find(r => r.id === stationId) ?? stations[0]
+  /** The station the controls have chosen; the list may still show another. */
+  const chosenStation = stations.find(r => r.id === stationId) ?? stations[0]
   const [query, setQuery] = useState('')
   const search = useLeagueSearchField(
     <SearchField
@@ -89,15 +111,91 @@ export function AssessmentEntry({
     />
   )
   const [order, setOrder] = useState({ column: 'number', descending: false })
-  const [choosing, setChoosing] = useState(false)
-  /** The rating tapped in the sheet, switched to once the sheet has left. */
-  const chosen = useRef<string | null>(null)
-  const wheelWidth = useHorizontalWheelWidth()
   /**
-   * The wheel always sits at the row's right, beside the player: the name
-   * takes what is left and ends in an ellipsis when it does not fit.
+   * A sort, a station or a search fades the mounted list out, swaps what it
+   * lists while it is unseen, in place, and fades it back in: one view
+   * animates, whatever the number of players, and the list keeps its place.
+   * A change that lands mid-fade is taken up when that fade ends.
    */
-  const inline = true
+  const live = useMemo<Listed>(
+    () => ({ order, stationId, query }),
+    [order, stationId, query]
+  )
+  const [listed, setListed] = useState(live)
+  const latest = useRef(live)
+  latest.current = live
+  /**
+   * Whether the list is fading out or back in. A change made meanwhile
+   * waits for that fade to end, so one fade never cuts into another.
+   */
+  const fading = useRef(false)
+  /** Bumped when a fade ends, to take up a change made during it. */
+  const [settled, settle] = useReducer((n: number) => n + 1, 0)
+  const listOpacity = useSharedValue(1)
+  const fadeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const fadeFrame = useRef(0)
+  useEffect(
+    () => () => {
+      clearTimeout(fadeTimer.current)
+      cancelAnimationFrame(fadeFrame.current)
+    },
+    []
+  )
+  /** Set when the rows swapped under the faded list, to fade it back in. */
+  const swapped = useRef(false)
+  const stale = !sameListed(live, listed)
+  useEffect(() => {
+    if (!stale || fading.current) return
+    fading.current = true
+    const exitMs = motion.reducedMotion ? REDUCED_MS : EXIT_MS
+    const fade = (to: number, duration: number): number =>
+      withTiming(to, {
+        duration,
+        easing: easeOutCubic,
+        // Reduce Motion is this fade's own short time, never a snap.
+        reduceMotion: ReduceMotion.Never
+      })
+    // The opacity eases on the UI thread from the next frame; the rows swap
+    // once it is out, and never while any of them still shows.
+    fadeFrame.current = requestAnimationFrame(() => {
+      listOpacity.value = fade(0, exitMs)
+      fadeTimer.current = setTimeout(() => {
+        cancelAnimation(listOpacity)
+        listOpacity.value = 0
+        swapped.current = true
+        setListed({ ...latest.current })
+      }, exitMs + 20)
+    })
+  }, [stale, settled, listOpacity, motion.reducedMotion])
+  useEffect(() => {
+    if (!swapped.current) return
+    swapped.current = false
+    const enterMs = motion.reducedMotion ? REDUCED_MS : ENTER_MS
+    // On the frame after the new rows commit: a slow render of them does
+    // not use up the fade before they are drawn.
+    let begun = false
+    const frame = requestAnimationFrame(() => {
+      begun = true
+      listOpacity.value = withTiming(1, {
+        duration: enterMs,
+        easing: easeOutCubic,
+        reduceMotion: ReduceMotion.Never
+      })
+      fadeTimer.current = setTimeout(() => {
+        fading.current = false
+        settle()
+      }, enterMs)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      // Not begun: the next run of this effect fades it in instead.
+      if (!begun) swapped.current = true
+    }
+  }, [listed, listOpacity, motion.reducedMotion])
+  const listFade = useAnimatedStyle(() => ({ opacity: listOpacity.value }))
+  const station = stations.find(r => r.id === listed.stationId) ?? stations[0]
+  const [choosing, setChoosing] = useState(false)
+  const wheelWidth = useHorizontalWheelWidth()
   const [noteDraft, setNote] = useState<{
     playerId: string
     initialValue: string
@@ -128,6 +226,7 @@ export function AssessmentEntry({
   const resume = useRef(assessment.lastPlayerId)
   const missed = useRef(false)
   const shown = useMemo(() => {
+    const { order, query } = listed
     const lookup = query.toLowerCase().trim()
     const rows = players.filter(p =>
       [String(p.number ?? ''), p.name, p.firstName, p.lastName].some(v =>
@@ -151,7 +250,7 @@ export function AssessmentEntry({
           ? -cmp
           : cmp
     })
-  }, [order, players, query])
+  }, [listed, players])
   const sort = (column: string): void => {
     setOrder(o => ({
       column,
@@ -171,8 +270,8 @@ export function AssessmentEntry({
       }}
       accessibilityLabel={
         (label === '#' ? 'Player number' : label) +
-        (order.column === column
-          ? order.descending
+        (listed.order.column === column
+          ? listed.order.descending
             ? ' descending'
             : ' ascending'
           : '')
@@ -180,7 +279,11 @@ export function AssessmentEntry({
     >
       <Text numberOfLines={1} style={[s.tableText, s.tableHeading]}>
         {label}
-        {order.column === column ? (order.descending ? ' ↓' : ' ↑') : ''}
+        {listed.order.column === column
+          ? listed.order.descending
+            ? ' ↓'
+            : ' ↑'
+          : ''}
       </Text>
     </Pressable>
   )
@@ -223,11 +326,10 @@ export function AssessmentEntry({
       station == null ? null : (
         <EntryRow
           {...entryRowProps(item, station, note, userId, queue)}
-          inline={inline}
           actions={actions}
         />
       ),
-    [station, note, userId, queue, inline, actions]
+    [station, note, userId, queue, actions]
   )
   const resumeList = (): void => {
     const id = resume.current
@@ -245,12 +347,13 @@ export function AssessmentEntry({
       <View style={s.row}>
         <Text style={[s.text, s.tableHeading]}>{assessment.name}</Text>
       </View>
-      {station == null ? (
+      {station == null || chosenStation == null ? (
         <Text style={s.hint}>No numeric ratings are defined.</Text>
       ) : (
         <>
           <Pressable
             accessibilityRole="button"
+            testID="assessment-station-card"
             accessibilityLabel={'Rating station, ' + station.name}
             accessibilityState={{ expanded: choosing }}
             aria-expanded={choosing}
@@ -272,7 +375,7 @@ export function AssessmentEntry({
                           stations.length - 1,
                           Math.max(
                             0,
-                            stations.indexOf(station) +
+                            stations.indexOf(chosenStation) +
                               (e.key === 'ArrowDown' ? 1 : -1)
                           )
                         )
@@ -287,8 +390,13 @@ export function AssessmentEntry({
               borderRadius: theme.rem(theme.radiusRem)
             }}
           >
-            <Text style={[s.text, s.tableHeading]}>{station.name} ▾</Text>
-            <Text style={s.hint}>{station.description}</Text>
+            {/* The station the rows show, cross-fading as they change. */}
+            <Expanding open resize>
+              <StateCrossFade id={station.id}>
+                <Text style={[s.text, s.tableHeading]}>{station.name} ▾</Text>
+                <Text style={s.hint}>{station.description}</Text>
+              </StateCrossFade>
+            </Expanding>
           </Pressable>
           {choosing && (
             <DragSheet
@@ -296,10 +404,7 @@ export function AssessmentEntry({
               closeLabel="Close ratings"
               testID="assessment-station-sheet"
               onDismissed={() => {
-                const next = chosen.current
-                chosen.current = null
                 setChoosing(false)
-                if (next != null) setStation(next)
               }}
             >
               {dismiss =>
@@ -308,10 +413,14 @@ export function AssessmentEntry({
                     key={r.id}
                     accessibilityRole="button"
                     accessibilityLabel={r.name}
-                    accessibilityState={{ selected: r.id === station.id }}
-                    aria-selected={r.id === station.id}
+                    accessibilityState={{
+                      selected: r.id === chosenStation.id
+                    }}
+                    aria-selected={r.id === chosenStation.id}
                     onPress={() => {
-                      chosen.current = r.id
+                      // The list starts fading out under the leaving sheet;
+                      // its rows swap once they are unseen.
+                      setStation(r.id)
                       dismiss()
                     }}
                     style={{
@@ -330,17 +439,23 @@ export function AssessmentEntry({
                         <Text style={s.hint}>{r.description}</Text>
                       )}
                     </View>
-                    <RadioMark on={r.id === station.id} />
+                    <RadioMark on={r.id === chosenStation.id} />
                   </Pressable>
                 ))
               }
             </DragSheet>
           )}
           {search.inline}
-          <View style={[s.tableRow, { paddingVertical: 8 }]}>
-            {heading('number', '#', { width: NUMBER_WIDTH_REM * theme.rem(1) })}
-            {heading('name', 'Player name', { flex: 1 })}
-            {inline && (
+          {/* The heading and the list fade as one view, never per row. */}
+          <Animated.View
+            testID="assessment-entry-list-fade"
+            style={[{ flex: 1 }, listFade]}
+          >
+            <View style={[s.tableRow, { paddingVertical: 8 }]}>
+              {heading('number', '#', {
+                width: numberWidth(theme)
+              })}
+              {heading('name', 'Player name', { flex: 1 })}
               <Text
                 style={[
                   s.tableText,
@@ -350,38 +465,39 @@ export function AssessmentEntry({
               >
                 Rating
               </Text>
-            )}
-          </View>
-          <FlatList
-            ref={list}
-            data={shown}
-            keyExtractor={playerKey}
-            renderItem={renderItem}
-            extraData={changes}
-            // Each row holds a wheel: mount about a screen of them, and keep
-            // two screens either side, as the pool search list does. A resume
-            // to a row past them jumps by the rows' average height and tries
-            // again once the rows there have laid out (`resumeList`).
-            initialNumToRender={8}
-            maxToRenderPerBatch={5}
-            windowSize={5}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            onScrollBeginDrag={search.handleScrollBeginDrag}
-            onContentSizeChange={resumeList}
-            onScrollToIndexFailed={info => {
-              missed.current = true
-              list.current?.scrollToOffset({
-                offset: info.averageItemLength * info.index,
-                animated: false
-              })
-            }}
-            ListEmptyComponent={
-              <Text style={s.hint}>No matching players.</Text>
-            }
-            ListFooterComponent={search.clearance ?? undefined}
-            style={{ flex: 1 }}
-          />
+            </View>
+            <FlatList
+              ref={list}
+              data={shown}
+              keyExtractor={playerKey}
+              renderItem={renderItem}
+              extraData={changes}
+              // Each row holds a wheel: mount about a screen of them, and keep
+              // two screens either side, as the pool search list does. A resume
+              // to a row past them jumps by the rows' average height and tries
+              // again once the rows there have laid out (`resumeList`).
+              initialNumToRender={8}
+              maxToRenderPerBatch={5}
+              windowSize={5}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              onScrollBeginDrag={search.handleScrollBeginDrag}
+              onContentSizeChange={resumeList}
+              onScrollToIndexFailed={info => {
+                missed.current = true
+                list.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: false
+                })
+              }}
+              ListEmptyComponent={
+                <Text style={s.hint}>No matching players.</Text>
+              }
+              ListFooterComponent={search.clearance ?? undefined}
+              style={{ flex: 1 }}
+              testID="assessment-entry-list"
+            />
+          </Animated.View>
           {search.dock}
         </>
       )}
@@ -481,7 +597,6 @@ const failureOf = (cell: EntryCell | undefined): Failure =>
     : { error: null, serverValue: undefined }
 
 type EntryRowProps = ReturnType<typeof entryRowProps> & {
-  inline: boolean
   actions: EntryActions
 }
 
@@ -544,13 +659,20 @@ function entryRowProps(
   }
 }
 
-/** One player: their number and name, note, save status and rating wheel. */
+/**
+ * One player: their number and name, note, save status and rating wheel. The
+ * wheel sits at the row's right: the name takes what is left and ends in an
+ * ellipsis when it does not fit.
+ */
 const EntryRow = memo(function EntryRow(
   props: EntryRowProps
 ): React.ReactElement {
-  const { playerId, rating, noteId, inline, actions } = props
+  const { playerId, rating, noteId, actions } = props
   const s = useUmpireStyles()
   const theme = useTheme()
+  // A long name shrinks to 80% first, on the web as on a phone, then ends
+  // in an ellipsis.
+  const fitted = useFittedText(0.8, props.name)
   return (
     <View
       style={{
@@ -561,33 +683,44 @@ const EntryRow = memo(function EntryRow(
       <View
         style={[
           s.tableRow,
-          {
-            minHeight: 55,
-            borderBottomWidth: 0,
-            flexDirection: inline ? 'row' : 'column',
-            alignItems: inline ? 'center' : 'stretch'
-          }
+          { minHeight: 55, borderBottomWidth: 0, alignItems: 'center' }
         ]}
       >
         <View
           style={{
-            flex: inline ? 1 : undefined,
+            flex: 1,
             minWidth: 0,
             minHeight: 44,
             flexDirection: 'row',
             alignItems: 'center'
           }}
         >
-          <NumberStatus number={props.number} phase={props.saveState} />
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={[s.text, { flex: 1, minWidth: 0 }]}
+          <NumberStatus
+            key={rating.id}
+            number={props.number}
+            phase={props.saveState}
+          />
+          <View
+            ref={fitted.box}
+            onLayout={fitted.handleLayout}
+            // The name no wider than its words, which the web's fit measures.
+            style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}
           >
-            {props.name}
-          </Text>
+            <Text
+              ref={fitted.text}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              {...fitted.textProps}
+              style={[
+                s.text,
+                fitted.scale < 1 && {
+                  fontSize: s.text.fontSize * fitted.scale
+                }
+              ]}
+            >
+              {props.name}
+            </Text>
+          </View>
           {noteId != null && (
             <Pressable
               accessibilityRole="button"
@@ -653,9 +786,20 @@ function SaveFailure({
   actions: EntryActions
 }): React.ReactElement | null {
   const s = useUmpireStyles()
-  if (error == null) return null
+  // Mounted from a row's first failure on, so a row that never fails holds
+  // no animation.
+  const failed = useRef(false)
+  if (error != null) failed.current = true
+  if (!failed.current) return null
+  // Grows under its row, and the rows below move with it; a retry or the
+  // saved value collapses it the same way.
   return (
-    <View>
+    <Expanding
+      open={error != null}
+      appear
+      gentle
+      testID="assessment-save-failure"
+    >
       <Text style={s.error}>{error}</Text>
       {serverValue !== undefined && (
         <Text style={s.hint}>Current saved value · {serverValue ?? 'N/A'}</Text>
@@ -678,20 +822,28 @@ function SaveFailure({
           }}
         />
       )}
-    </View>
+    </Expanding>
   )
 }
 
 /** How long "Saved" shows before it fades. */
 const SAVED_MS = 2000
-const FADE = { duration: 300, easing: Easing.out(Easing.cubic) }
+/** Only opacity moves, so it runs under Reduce Motion too, never a jump. */
+const FADE = {
+  duration: 300,
+  easing: easeOutCubic,
+  reduceMotion: ReduceMotion.Never
+}
 
 /**
  * The number column, which also shows the row's save: a spinner while
  * saving, then a green check that fades, and the player's number fading
  * back in its place. The column keeps its size, so the row never moves.
  * The fading mark is drawn only while it shows, keyed by the phase, so each
- * save starts afresh.
+ * save starts afresh. A save that had ended before the row was drawn (it
+ * scrolled away and came back, or its station did: key it by the station)
+ * is not news: the number shows. At rest the number is a plain text, so no
+ * settled row stays in Reanimated's registry and slows every later commit.
  */
 function NumberStatus({
   number,
@@ -702,7 +854,7 @@ function NumberStatus({
 }): React.ReactElement {
   const theme = useTheme()
   const s = useUmpireStyles()
-  const [faded, setFaded] = useState(false)
+  const [faded, setFaded] = useState(phase === 'saved')
   // Each change of phase shows its mark again.
   const [shownPhase, setShownPhase] = useState(phase)
   if (shownPhase !== phase) {
@@ -711,25 +863,59 @@ function NumberStatus({
   }
   const marked = phase != null && !faded
   const numberShown = useSharedValue(marked ? 0 : 1)
+  /** Whether the number shows and holds still, its fade back over. */
+  const [resting, setResting] = useState(!marked)
+  if (resting && marked) setResting(false)
   useEffect(() => {
-    numberShown.value = withTiming(marked ? 0 : 1, FADE)
-  }, [marked, numberShown])
+    if (resting) return
+    numberShown.value = withTiming(marked ? 0 : 1, FADE, finished => {
+      'worklet'
+      if (finished === true && !marked) scheduleOnRN(setResting, true)
+    })
+  }, [marked, resting, numberShown])
   const numberFade = useAnimatedStyle(() => ({ opacity: numberShown.value }))
+  // A mark taken away before it faded (a save that ended or failed) stays
+  // drawn while it fades out, under the next mark or the number fading in,
+  // rather than going in one frame.
+  const mark = marked ? phase : undefined
+  const [lastMark, setLastMark] = useState(mark)
+  const [leavingMark, setLeavingMark] = useState<typeof mark>(undefined)
+  if (lastMark !== mark) {
+    setLastMark(mark)
+    setLeavingMark(faded ? undefined : lastMark)
+  }
+  useEffect(() => {
+    if (leavingMark == null) return
+    const timer = setTimeout(() => {
+      setLeavingMark(undefined)
+    }, EXIT_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [leavingMark])
+  const drawnMarks = [leavingMark, mark].filter(drawn => drawn != null)
   return (
     <View
       accessibilityLiveRegion="polite"
       testID="assessment-save-status"
       style={{
-        width: NUMBER_WIDTH_REM * theme.rem(1),
+        width: numberWidth(theme),
         minHeight: theme.rem(1.5),
         justifyContent: 'center'
       }}
     >
-      <Animated.Text numberOfLines={1} style={[s.text, numberFade]}>
-        {number ?? '—'}
-      </Animated.Text>
-      {marked && phase != null && (
+      {resting ? (
+        <Text numberOfLines={1} style={s.text}>
+          {number ?? '—'}
+        </Text>
+      ) : (
+        <Animated.Text numberOfLines={1} style={[s.text, numberFade]}>
+          {number ?? '—'}
+        </Animated.Text>
+      )}
+      {drawnMarks.map(drawn => (
         <View
+          key={drawn}
           style={{
             position: 'absolute',
             top: 0,
@@ -738,25 +924,39 @@ function NumberStatus({
             right: 0
           }}
         >
-          <SaveMark key={phase} phase={phase} onFaded={setFaded} />
+          <SaveMark phase={drawn} leaving={drawn !== mark} onFaded={setFaded} />
         </View>
-      )}
+      ))}
     </View>
   )
 }
 
 function SaveMark({
   phase,
+  leaving,
   onFaded
 }: {
   phase: 'saving' | 'saved'
+  /** Taken away before it faded: it fades out now. */
+  leaving: boolean
   /** Called with true once "Saved" has faded out. */
   onFaded: (faded: boolean) => void
 }): React.ReactElement {
   const theme = useTheme()
-  const opacity = useSharedValue(1)
+  const motion = useStateMotion()
+  // Each mark fades in where the number faded out, never in one frame.
+  const opacity = useSharedValue(0)
+  // One that comes back while it leaves fades in again from where it is.
   useEffect(() => {
-    if (phase !== 'saved') return
+    const ms = leaving ? EXIT_MS : ENTER_MS
+    opacity.value = withTiming(leaving ? 0 : 1, {
+      duration: motion.reducedMotion ? REDUCED_MS : ms,
+      easing: easeOutCubic,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [leaving, opacity, motion.reducedMotion])
+  useEffect(() => {
+    if (phase !== 'saved' || leaving) return
     const timer = setTimeout(() => {
       opacity.value = withTiming(0, FADE, finished => {
         'worklet'
@@ -766,7 +966,7 @@ function SaveMark({
     return () => {
       clearTimeout(timer)
     }
-  }, [phase, opacity, onFaded])
+  }, [phase, leaving, opacity, onFaded])
   const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View

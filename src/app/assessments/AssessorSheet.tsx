@@ -20,6 +20,7 @@ import {
   combinedReadingText
 } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
+import { Expanding } from '../components/Expanding'
 import { Sheet } from '../components/Sheet'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, useUmpireStyles } from '../umpires/shared'
@@ -191,37 +192,39 @@ export function AssessorSheet({
           </View>
           {web && <Button compact label="Done" onPress={onClose} />}
         </View>
-        {failed != null && (
-          <View style={s.row}>
-            <Text accessibilityRole="alert" style={s.error}>
-              {editable && failed.conflict && retry != null
-                ? `Currently ${retry.included ? 'included' : 'excluded'}. You chose to ${failed.included ? 'include' : 'exclude'} this rating.`
-                : failed.message}
-            </Text>
-            {editable &&
-              retry != null &&
-              (!failed.conflict || retry.included !== failed.included) && (
+        <Expanding testID="assessor-sheet-error" open={failed != null}>
+          {failed != null && (
+            <View style={s.row}>
+              <Text accessibilityRole="alert" style={s.error}>
+                {editable && failed.conflict && retry != null
+                  ? `Currently ${retry.included ? 'included' : 'excluded'}. You chose to ${failed.included ? 'include' : 'exclude'} this rating.`
+                  : failed.message}
+              </Text>
+              {editable &&
+                retry != null &&
+                (!failed.conflict || retry.included !== failed.included) && (
+                  <Button
+                    compact
+                    kind="text"
+                    label={failed.conflict ? 'Apply my change' : 'Retry'}
+                    onPress={() => {
+                      save(retry, failed.included).catch(() => undefined)
+                    }}
+                  />
+                )}
+              {failed.conflict && (
                 <Button
                   compact
                   kind="text"
-                  label={failed.conflict ? 'Apply my change' : 'Retry'}
+                  label="Keep saved setting"
                   onPress={() => {
-                    save(retry, failed.included).catch(() => undefined)
+                    setFailed(null)
                   }}
                 />
               )}
-            {failed.conflict && (
-              <Button
-                compact
-                kind="text"
-                label="Keep saved setting"
-                onPress={() => {
-                  setFailed(null)
-                }}
-              />
-            )}
-          </View>
-        )}
+            </View>
+          )}
+        </Expanding>
         <ScrollView
           ref={horizontal}
           horizontal

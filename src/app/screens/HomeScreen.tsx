@@ -1,5 +1,11 @@
 import { asArray } from 'cleaners'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState
+} from 'react'
 import { Text, View } from 'react-native'
 
 import {
@@ -35,7 +41,10 @@ import {
   VideoPoster
 } from '../components'
 import { CreationCard } from '../components/CreationCard'
-import { useSceneShown } from '../components/sceneShown'
+import { Expanding } from '../components/Expanding'
+import { MotionListCard } from '../components/MotionListCard'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { columnSpace } from '../components/Screen'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -58,6 +67,7 @@ import {
   writeHomeListExpanded
 } from './homeListExpanded'
 import { recentGameIsCurrent } from './recentGameWindow'
+import { runPagesOpened } from './runPages'
 
 export interface HomeScreenProps {
   client: TeamStationClient
@@ -102,6 +112,12 @@ interface HomeRun {
 
 /** The most leagues whose assessments and drafts Home reads at once. */
 export const RUN_LEAGUES_AT_ONCE = 4
+
+/**
+ * How long Home's assessments and drafts hold for a return to it from a page
+ * that could not have changed them.
+ */
+export const RUNS_FRESH_MS = 60_000
 
 /** A live-list answer this slow is logged even when nothing changed. */
 const SLOW_LIVE_LIST_MS = 2000
@@ -410,9 +426,37 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   const leagueFacts = useRef(runLeagues)
   leagueFacts.current = runLeagues
   const wantsRuns = props.onOpenAssessment != null || props.onOpenDraft != null
+  // Read again on a return to Home from under a draft's or an assessment's
+  // page, where one may have started or finished, and on any other once the
+  // last read is `RUNS_FRESH_MS` old. Any other Back asks for nothing, and
+  // leaves a read still running to end.
+  const reveals = useSceneReveals()
+  const homeShown = useRef(shown)
+  homeShown.current = shown
+  const clock = useRef(now)
+  clock.current = now
+  /** The last read: when it began, and the pages opened by then. */
+  const runsRead = useRef<{ at: number; pages: number } | null>(null)
+  const [runsAsked, askRuns] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => {
+    if (reveals === 0) return
+    const read = runsRead.current
+    const age = read == null ? RUNS_FRESH_MS : clock.current() - read.at
+    if (read?.pages !== runPagesOpened() || age < 0 || age >= RUNS_FRESH_MS)
+      askRuns()
+  }, [reveals])
   useEffect(() => {
     if (!wantsRuns || offline) return
     let live = true
+    // One begun under another page may miss what is still to change there.
+    runsRead.current = homeShown.current
+      ? { at: clock.current(), pages: runPagesOpened() }
+      : null
+    /** A league that cannot be read shows none, and is asked at the next. */
+    const unread = (): never[] => {
+      if (live) runsRead.current = null
+      return []
+    }
     const ids: string[] = JSON.parse(runKey)
     const one = async (leagueId: string): Promise<HomeRun[]> => {
       const facts = leagueFacts.current.get(leagueId)
@@ -434,7 +478,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 name: a.name
               }))
           )
-          .catch(() => []),
+          .catch(unread),
         client.drafts
           .list(leagueId, { state: ['live', 'paused'] })
           .then(list =>
@@ -447,7 +491,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 name: d.name
               }))
           )
-          .catch(() => [])
+          .catch(unread)
       ])
       return [...assessments, ...drafts]
     }
@@ -465,13 +509,16 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       Array.from({ length: Math.min(RUN_LEAGUES_AT_ONCE, ids.length) }, worker)
     )
       .then(() => {
-        if (live) setRuns(found.flat())
+        if (!live) return
+        const runs = found.flat()
+        // Nothing before and nothing now, as for most people: Home stands.
+        setRuns(was => (was.length === 0 && runs.length === 0 ? was : runs))
       })
       .catch(() => undefined)
     return () => {
       live = false
     }
-  }, [client, runKey, wantsRuns, offline])
+  }, [client, runKey, wantsRuns, offline, runsAsked])
 
   if (loading) {
     return (
@@ -766,10 +813,20 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       </View>
     ),
 
-    runs.length > 0 && (
-      <View key="runs" style={styles.section}>
+    // Grows open once its rows arrive and collapses with none, so the
+    // sections below slide rather than jump; gently, so its last line fades
+    // with it rather than being cut off whole.
+    <Expanding
+      key="runs"
+      testID="home-runs"
+      open={runs.length > 0}
+      appear
+      gentle
+      gap={columnSpace(theme)}
+    >
+      <View style={styles.section}>
         <SectionHeader title="Assessments and Drafts" />
-        <ListCard>
+        <MotionListCard testID="home-runs-rows">
           {runs.map(run => (
             <ListRow
               key={run.kind + ':' + run.id}
@@ -788,9 +845,9 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               }}
             />
           ))}
-        </ListCard>
+        </MotionListCard>
       </View>
-    ),
+    </Expanding>,
 
     props.onOpenUmpireSchedule != null && (
       <View key="umpire" style={styles.section}>
@@ -926,7 +983,12 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     <Screen>
       {error != null && <Text style={styles.error}>{error}</Text>}
       {recentError != null && <Text style={styles.error}>{recentError}</Text>}
-      {showEmptyHero && creationCards(missingKinds, sections.length > 0)}
+      {showEmptyHero &&
+        creationCards(
+          missingKinds,
+          // The runs section, while shut, is nothing after the hero.
+          sections.length - (runs.length > 0 ? 0 : 1) > 0
+        )}
       {sections}
     </Screen>
   )

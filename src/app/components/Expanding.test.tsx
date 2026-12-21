@@ -5,8 +5,20 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
-import { Expanding, useKept, useKeptChildren } from './Expanding'
-import { REDUCED_MS } from './stateMotion'
+import {
+  Expanding,
+  MOST_EASED,
+  useBulkChanges,
+  useKept,
+  useKeptChildren
+} from './Expanding'
+import {
+  easeInOutCubic,
+  easeOutCubic,
+  REDUCED_MS,
+  STALL_MS,
+  steadyTiming
+} from './stateMotion'
 
 let root: Root | undefined
 
@@ -107,6 +119,264 @@ describe('a view that grows open and collapses shut', function () {
   })
 })
 
+describe('a view with its own clock, or that eases its own height', function () {
+  /** Waits `ms` inside `act`. */
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** Tells the view with `id` its content is now `height` high. */
+  function layOut(id: string, height: number): void {
+    const inner = drawn(id)!.firstElementChild!
+    const onLayout = propsWith(inner, 'onLayout').onLayout as (event: {
+      nativeEvent: { layout: { height: number } }
+    }) => void
+    act(() => {
+      onLayout({ nativeEvent: { layout: { height } } })
+    })
+  }
+  const height = (id: string): string => drawn(id)!.style.height
+
+  it('opens and closes in `ms`, whatever Reduce Motion asks', async function () {
+    const view = (open: boolean): React.ReactElement => (
+      <Expanding testID="timed" open={open} ms={REDUCED_MS * 4}>
+        <Text>Timed</Text>
+      </Expanding>
+    )
+    await draw(view(true))
+    layOut('timed', 30)
+    await draw(view(false))
+    // Past the usual cross-fade it is still collapsing.
+    await settle()
+    expect(drawn('timed')).not.eq(null)
+    // A slow frame counts for no more than its share of the ease, so on a
+    // busy machine it runs past `ms`: it is over when the view goes.
+    while (drawn('timed') != null) await wait(REDUCED_MS)
+    // Opening takes as long: clipped past the usual time, then settled.
+    await draw(view(true))
+    await settle()
+    expect(clip('timed')).eq('hidden')
+    while (clip('timed') === 'hidden') await wait(REDUCED_MS)
+  })
+
+  it("with `resize`, eases an open view to its content's new height", async function () {
+    const view = (label: string): React.ReactElement => (
+      <Expanding testID="sized" open resize>
+        <Text>{label}</Text>
+      </Expanding>
+    )
+    await draw(view('One line'))
+    layOut('sized', 40)
+    await wait(40)
+    // Settled, it holds the content's height and does not clip.
+    expect(height('sized')).eq('40px')
+    expect(clip('sized')).not.eq('hidden')
+    await draw(view('Two\nlines'))
+    layOut('sized', 80)
+    // It clips while it eases, from the height it had.
+    expect(clip('sized')).eq('hidden')
+    await wait(40)
+    expect(parseFloat(height('sized'))).within(40.01, 79.99)
+    // A layout event for a move alone does not end the ease.
+    layOut('sized', 80)
+    expect(parseFloat(height('sized'))).within(40.01, 79.99)
+    await settle()
+    expect(height('sized')).eq('80px')
+    expect(clip('sized')).not.eq('hidden')
+    // Shorter again: eased back down the same way.
+    layOut('sized', 20)
+    expect(clip('sized')).eq('hidden')
+    await settle()
+    expect(height('sized')).eq('20px')
+  })
+
+  it('with a `gentle` resize, eases to the new height in and out', async function () {
+    await draw(
+      <>
+        <Expanding testID="soft" open resize="gentle" ms={REDUCED_MS * 6}>
+          <Text>Soft</Text>
+        </Expanding>
+        <Expanding testID="plain" open resize ms={REDUCED_MS * 6}>
+          <Text>Plain</Text>
+        </Expanding>
+      </>
+    )
+    for (const id of ['soft', 'plain']) layOut(id, 80)
+    await wait(40)
+    for (const id of ['soft', 'plain']) layOut(id, 180)
+    await wait(REDUCED_MS * 1.5)
+    // A quarter of the way: slow first, where the plain one is fast first.
+    expect(parseFloat(height('soft'))).within(80.01, 125)
+    expect(parseFloat(height('plain'))).within(125, 179.99)
+    await wait(REDUCED_MS * 6)
+    for (const id of ['soft', 'plain']) {
+      expect(height(id)).eq('180px')
+      expect(clip(id)).not.eq('hidden')
+    }
+  })
+
+  it('with `resize`, follows a content that changes on every frame', async function () {
+    const view = (label: string): React.ReactElement => (
+      <Expanding testID="follows" open resize>
+        <Text>{label}</Text>
+      </Expanding>
+    )
+    await draw(view('Rows'))
+    layOut('follows', 256)
+    await settle()
+    let last = 256
+    for (const h of [268, 289, 297, 313, 320]) {
+      layOut('follows', h)
+      await wait(20)
+      // It moves on each time, never past the content.
+      const now = parseFloat(height('follows'))
+      expect(now).within(last + 0.01, h)
+      last = now
+    }
+    await settle()
+    expect(height('follows')).eq('320px')
+  })
+
+  it('with `resize`, eases down to an empty content and up again, but not to a page that hides it', async function () {
+    const event = { nativeEvent: { layout: { width: 0, height: 0 } } }
+    await draw(
+      <Expanding testID="emptied" open resize>
+        <Text>Rows</Text>
+      </Expanding>
+    )
+    layOut('emptied', 90)
+    await wait(40)
+    // Hidden, it has no width either: it keeps its height.
+    const inner = drawn('emptied')!.firstElementChild!
+    act(() => {
+      ;(propsWith(inner, 'onLayout').onLayout as (e: typeof event) => void)(
+        event
+      )
+    })
+    await settle()
+    expect(height('emptied')).eq('90px')
+    layOut('emptied', 0)
+    await settle()
+    expect(height('emptied')).eq('0px')
+    layOut('emptied', 90)
+    await wait(30)
+    expect(parseFloat(height('emptied'))).within(0.01, 89.99)
+    await settle()
+    expect(height('emptied')).eq('90px')
+  })
+
+  it('without `resize`, keeps its own height free once open', async function () {
+    await draw(
+      <Expanding testID="free" open>
+        <Text>Free</Text>
+      </Expanding>
+    )
+    layOut('free', 40)
+    await wait(40)
+    layOut('free', 80)
+    expect(clip('free')).not.eq('hidden')
+    expect(height('free')).not.eq('40px')
+  })
+})
+
+describe('the clock it moves on', function () {
+  interface Frames {
+    current: number
+    finished?: boolean
+    onStart: (own: Frames, from: number, now: number, was: unknown) => void
+    onFrame: (own: Frames, now: number) => boolean
+  }
+  /** A timing from `from` to `to` begun at `now`, over `was` if given. */
+  function begin(from: number, to: number, now: number, was?: Frames): Frames {
+    const made = steadyTiming(to, {
+      duration: 120,
+      easing: (t: number) => t
+    }) as unknown as Frames
+    made.onStart(made, from, now, was ?? null)
+    // Reanimated steps an animation once as it starts it.
+    expect(made.onFrame(made, now)).eq(false)
+    expect(made.current).eq(from)
+    return made
+  }
+
+  it('counts a frame that keeps up whole, and a slow one as a 34 ms one', function () {
+    const run = begin(0, 120, 1000)
+    // The first frame counts as one, however late the page draws it.
+    expect(run.onFrame(run, 1500)).eq(false)
+    expect(run.current).closeTo(16.7, 0.1)
+    expect(run.onFrame(run, 1520)).eq(false)
+    expect(run.current).closeTo(36.7, 0.1)
+    expect(run.onFrame(run, 2520)).eq(false)
+    expect(run.current).closeTo(70.7, 0.1)
+    // A time before the last frame's moves it nowhere.
+    expect(run.onFrame(run, 2400)).eq(false)
+    expect(run.current).closeTo(70.7, 0.1)
+    expect(run.onFrame(run, 2434)).eq(false)
+    expect(run.onFrame(run, 2468)).eq(true)
+    expect(run.current).eq(120)
+  })
+
+  it('goes on from the last frame of the one it takes over, and starts afresh after one that ended', function () {
+    const was = begin(0, 100, 1000)
+    was.onFrame(was, 1016)
+    const next = begin(was.current, 200, 1016, was)
+    const from = next.current
+    next.onFrame(next, 1026)
+    expect(next.current).closeTo(from + ((200 - from) * 10) / 120, 0.1)
+    was.finished = true
+    const after = begin(0, 120, 5000, was)
+    after.onFrame(after, 5001)
+    expect(after.current).closeTo(16.7, 0.1)
+  })
+})
+
+describe('the eases it moves on', function () {
+  it('hold at their ends, so a timing sampled before it started never runs backwards', function () {
+    for (const ease of [easeOutCubic, easeInOutCubic]) {
+      expect(ease(-0.5)).eq(0)
+      expect(ease(0)).eq(0)
+      expect(ease(1)).eq(1)
+      expect(ease(1.5)).eq(1)
+      // Between, they only rise.
+      let last = 0
+      for (let t = 0.05; t <= 1; t += 0.05) {
+        expect(ease(t)).gte(last)
+        last = ease(t)
+      }
+    }
+    // Out: fast first. In and out: slow first, half way at the middle.
+    expect(easeOutCubic(0.2)).closeTo(0.488, 0.001)
+    expect(easeInOutCubic(0.2)).closeTo(0.032, 0.001)
+    expect(easeInOutCubic(0.5)).closeTo(0.5, 0.001)
+  })
+
+  it('with `gentleClose`, fades out from the first frame while its height eases in and out', async function () {
+    const view = (open: boolean): React.ReactElement => (
+      <Expanding testID="gentle" open={open} gentleClose ms={REDUCED_MS * 6}>
+        <Text>Gentle</Text>
+      </Expanding>
+    )
+    await draw(view(true))
+    const inner = drawn('gentle')!.firstElementChild!
+    const onLayout = propsWith(inner, 'onLayout').onLayout as (event: {
+      nativeEvent: { layout: { height: number } }
+    }) => void
+    act(() => {
+      onLayout({ nativeEvent: { layout: { height: 100 } } })
+    })
+    await draw(view(false))
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, REDUCED_MS * 1.5))
+    })
+    // A quarter of the way: mostly faded, still most of its height, where
+    // an ease out would have shut it by more than half.
+    const node = drawn('gentle')!
+    expect(Number(node.style.opacity)).lessThan(0.6)
+    expect(parseFloat(node.style.height)).greaterThan(75)
+  })
+})
+
 describe('a list that keeps what it lost while it collapses', function () {
   let seen: Array<{ key: string; open: boolean; appear: boolean }> = []
   function Listed({ items }: { items: string[] }): null {
@@ -117,6 +387,12 @@ describe('a list that keeps what it lost while it collapses', function () {
     }))
     return null
   }
+  /** Lets what left go from the list, long after it has collapsed. */
+  async function gone(): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, STALL_MS + 200))
+    })
+  }
   const keys = (): string[] =>
     seen.map(one => one.key + (one.open ? '' : ' (leaving)'))
 
@@ -126,7 +402,7 @@ describe('a list that keeps what it lost while it collapses', function () {
     expect(seen.every(one => !one.appear)).eq(true)
     await draw(<Listed items={['a', 'c']} />)
     expect(keys()).deep.eq(['a', 'b (leaving)', 'c'])
-    await settle()
+    await gone()
     expect(keys()).deep.eq(['a', 'c'])
     // One added later grows in; the first taken away leaves from the top.
     await draw(<Listed items={['c', 'd']} />)
@@ -137,6 +413,42 @@ describe('a list that keeps what it lost while it collapses', function () {
     expect(keys()).deep.eq(['a', 'c', 'd'])
     await settle()
     expect(keys()).deep.eq(['a', 'c', 'd'])
+    // One there from the first draw that left and comes back grows in.
+    await draw(<Listed items={['a', 'b', 'c', 'd']} />)
+    expect(seen.find(one => one.key === 'b')?.appear).eq(true)
+    expect(seen.find(one => one.key === 'c')?.appear).eq(false)
+  })
+
+  it('eases a bounded number of a change’s items, however many come or go, and counts such a change', async function () {
+    let seen: Array<{ key: string; open: boolean; appear: boolean }> = []
+    let bulk = -1
+    function List({ items }: { items: string[] }): React.ReactElement {
+      seen = useKept(items, item => item)
+      bulk = useBulkChanges(items)
+      return <></>
+    }
+    const many = Array.from({ length: 300 }, (_, at) => 'p' + at)
+    await draw(<List items={['a', 'b']} />)
+    // A few: each eases, and it is no bulk change.
+    await draw(<List items={['a', 'b', 'c']} />)
+    expect(seen.filter(one => one.appear).map(one => one.key)).deep.eq(['c'])
+    expect(bulk).eq(0)
+    // Many: the first of them ease, the rest come drawn.
+    await draw(<List items={['a', 'b', 'c', ...many]} />)
+    expect(seen).length(303)
+    expect(
+      seen.filter(one => one.appear && one.key !== 'c').map(one => one.key)
+    ).deep.eq(many.slice(0, MOST_EASED))
+    expect(bulk).eq(1)
+    // And the same as they go; those that go at once are not kept.
+    await draw(<List items={['a', 'b', 'c']} />)
+    expect(seen.filter(one => !one.open).map(one => one.key)).deep.eq(
+      many.slice(0, MOST_EASED)
+    )
+    expect(bulk).eq(2)
+    // The same items again is no change.
+    await draw(<List items={['c', 'b', 'a']} />)
+    expect(bulk).eq(2)
   })
 
   it('keys children by their own keys, or by place', async function () {

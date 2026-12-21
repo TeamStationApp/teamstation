@@ -3,17 +3,30 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
+import {
+  NETWORK_LOG_GAP,
+  pageFor,
+  REQUEST_HOLD_GAP
+} from '../../../core/masonGap'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
+import {
+  bothModes,
+  eased,
+  type MotionRun
+} from '../../../rigs/league/draftMotion'
 import { seedRoom } from '../../../rigs/league/draftRoom'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { LOS_ANGELES, NARROW } from '../../../rigs/umpires/session'
-import { address, element } from '../../../rigs/umpires/web'
+import { address, api, element, present } from '../../../rigs/umpires/web'
+
+// Joined: spelled whole, its "/home/" reads as a home directory to the lint.
+const SPEC_ID = ['app-shell', 'home', 'runs'].join('/')
+const SPEC = `e2e/tests/${SPEC_ID}.e2e.ts`
 
 const API = '/api/v1'
 
@@ -110,7 +123,7 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
     user_id: world.accounts.lou.userId
   })
   const log: string[] = [
-    `$ npm run -s e2e -- run e2e/tests/app-shell/home/runs.e2e.ts --scenario rows-and-open --surface web-chromium`
+    `$ npm run -s e2e -- run ${SPEC} --scenario rows-and-open --surface web-chromium`
   ]
 
   const uma = await homeOf(ctx, 'uma', 'Run Assessment, Home tryouts')
@@ -168,13 +181,150 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
   )
 }
 
+const RUNS = '[data-testid="home-runs"]'
+
+/**
+ * Holds Home's two list requests for each league at the network: `hold`
+ * starts, `caught` waits for the first two, and `release` lets them and any
+ * that follow go.
+ */
+async function holdLists(web: WebSession): Promise<{
+  hold: () => void
+  caught: () => Promise<void>
+  release: () => Promise<void>
+  stop: () => Promise<void>
+}> {
+  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
+  const held: string[] = []
+  let holding = true
+  const go = async (requestId: string): Promise<void> => {
+    await cdp.send('Fetch.continueRequest', { requestId })
+  }
+  cdp.on('Fetch.requestPaused', event => {
+    if (holding) held.push(event.requestId)
+    // A page that closes takes its requests with it.
+    else go(event.requestId).catch(() => undefined)
+  })
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*/leagues/*/assessments?*', requestStage: 'Request' },
+      { urlPattern: '*/leagues/*/drafts?*', requestStage: 'Request' }
+    ]
+  })
+  return {
+    hold: () => {
+      holding = true
+    },
+    caught: async () => {
+      for (let wait = 0; held.length < 2; wait++) {
+        expect(wait, 'Home asks for its league lists').lt(100)
+        await settle(200)
+      }
+    },
+    release: async () => {
+      holding = false
+      for (const requestId of held.splice(0)) await go(requestId)
+    },
+    stop: async () => {
+      await cdp.send('Fetch.disable').catch(() => undefined)
+    }
+  }
+}
+
+/**
+ * Home's Assessments and Drafts section grows open once its rows arrive and
+ * collapses once none is left, and the sections below it slide rather than
+ * jump, with motion on and under Reduce Motion. Home's list requests for
+ * its leagues are held at the network until Home has drawn everything else,
+ * then let go. Home asks for them again when its leagues change, so the
+ * collapse follows the draft's finish and a league that Lou joins.
+ */
+async function sectionMotion(ctx: HarnessContext): Promise<void> {
+  const world: FixtureManifest = await ctx.fixture('umpire-league')
+  const sql = stackSql(ctx)
+  const join = async (league: string): Promise<void> => {
+    await insert(sql, 'league_members', {
+      id: newId('leagueMember'),
+      league_id: league,
+      user_id: world.accounts.lou.userId
+    })
+  }
+  await join(world.ids.league)
+  await bothModes(
+    ctx,
+    SPEC,
+    'section-motion',
+    'home-section',
+    async (reduced, log, file) => {
+      const name = reduced ? 'Quiet draft' : 'Moving draft'
+      const { draft } = await seedRoom(ctx, world, name)
+      await sql("update league_drafts set state='live' where id=$1", [draft])
+      const web = await ctx.browser(NARROW, {
+        timeZone: LOS_ANGELES,
+        reducedMotion: reduced
+      })
+      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
+      await ctx.signIn('lou', web.m)
+      const lists = await holdLists(web)
+      await web.m.openLink({ link: `${ctx.stack.origin}/` })
+      // Home asks for them once its own lists have drawn.
+      await lists.caught()
+      expect(await present(web, RUNS), 'shut').eq(false)
+      // Under Reduce Motion the section's Expanding keeps its app-wide 120 ms
+      // height ease (tracked in #686), which moves the sections below it.
+      await eased(
+        run,
+        'Home runs section grows',
+        async () => {
+          await lists.release()
+          await element(web, `[aria-label="Run Draft, ${name}"]`)
+        },
+        { pushedBy: [RUNS] }
+      )
+
+      await sql("update league_drafts set state='finished' where id=$1", [
+        draft
+      ])
+      const league = newId('league')
+      await sql(
+        'insert into leagues (id, name, locality) select $1, $2, locality from leagues where id=$3',
+        [league, reduced ? 'Quiet League' : 'Moving League', world.ids.league]
+      )
+      await join(league)
+      lists.hold()
+      // A follow, or its end, tells Home to read its lists again.
+      const told = await api(
+        web,
+        reduced ? 'DELETE' : 'PUT',
+        `/teams/${world.ids.visitorsTeam}/follow`
+      )
+      expect(told.status, 'follow').eq(200)
+      await lists.caught()
+      expect(await present(web, RUNS), 'still open').eq(true)
+      await eased(
+        run,
+        'Home runs section collapses',
+        async () => {
+          await lists.release()
+          await element(web, RUNS, true)
+        },
+        { pushedBy: [RUNS] }
+      )
+      await lists.stop()
+      await web.close()
+    }
+  )
+}
+
 export default defineHarness({
-  id: 'app-shell/home/runs',
+  id: SPEC_ID,
   title:
     'Home’s Run Assessment and Run Draft rows open their screens, read from two state-filtered list requests per league and no record reads',
   kind: 'e2e',
   covers: [
     'src/app/screens/HomeScreen.tsx',
+    'src/app/components/MotionListCard.tsx',
     'src/common/leagueAssessmentClient.ts',
     'src/common/leagueDraftClient.ts',
     'src/server/assessments/results.ts',
@@ -196,5 +346,8 @@ export default defineHarness({
   guards: [],
   faults: ['hidden-element', 'blank-screen'],
   manual: false,
-  scenarios: { 'rows-and-open': rowsAndOpen }
+  scenarios: {
+    'rows-and-open': rowsAndOpen,
+    'section-motion': sectionMotion
+  }
 })

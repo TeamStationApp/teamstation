@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { ScrollView, Text } from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 
 import type {
   DraftMetricMapping,
@@ -8,7 +8,10 @@ import type {
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
 import { ChoiceScene } from '../components/ChoiceScene'
+import { Expanding } from '../components/Expanding'
 import { DialogStack } from '../components/PickerDialog'
+import { useLastDefined } from '../components/stateMotion'
+import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 
 const matches = (
@@ -26,6 +29,8 @@ export function DraftMetrics({
   onCancel: () => void
 }): React.ReactElement {
   const s = useUmpireStyles()
+  // `DialogStack`'s gap, which each line that comes takes up as it opens.
+  const gap = useTheme().rem(1)
   const [reviewed, setReviewed] = useState(board)
   const revisions = (value: DraftBoard): string =>
     JSON.stringify(
@@ -47,10 +52,12 @@ export function DraftMetrics({
   const [error, setError] = useState('')
   const label = (r: DraftMetricSource): string =>
     r.assessmentName + ' · ' + r.rating.name
+  // The list goes on showing what it showed while it slides away.
+  const shownField = useLastDefined(field)
   const current =
-    field == null
+    shownField == null
       ? undefined
-      : mappings.find(m => matches(field, m.assessmentId, m.ratingId))
+      : mappings.find(m => matches(shownField, m.assessmentId, m.ratingId))
   const select = (target: DraftMetricSource | null): void => {
     if (field == null) return
     const remaining = mappings.filter(
@@ -111,8 +118,13 @@ export function DraftMetrics({
             )
           })}
         </ListCard>
-        {changed && (
-          <>
+        <Expanding
+          testID="draft-metrics-changed"
+          open={changed}
+          gentle
+          gap={gap}
+        >
+          <View style={{ gap }}>
             <Text style={s.hint}>
               The draft changed. Reload the latest mappings and review your
               edits before saving.
@@ -128,9 +140,13 @@ export function DraftMetrics({
                 setError('')
               }}
             />
-          </>
-        )}
-        {error !== '' && <Text style={s.error}>{error}</Text>}
+          </View>
+        </Expanding>
+        <Expanding testID="draft-metrics-error" open={error !== ''} gap={gap}>
+          <Text accessibilityRole="alert" style={s.error}>
+            {error}
+          </Text>
+        </Expanding>
         <Button
           label="Save mapping"
           busy={busy}
@@ -168,9 +184,10 @@ export function DraftMetrics({
         />
         <Button label="Cancel" kind="text" disabled={busy} onPress={onCancel} />
       </DialogStack>
-      {field != null && (
+      {shownField != null && (
         <ChoiceScene
-          title={'Equivalent to ' + label(field)}
+          visible={field != null}
+          title={'Equivalent to ' + label(shownField)}
           onClose={() => {
             setField(null)
           }}
@@ -184,7 +201,7 @@ export function DraftMetrics({
               }
             },
             ...fields
-              .filter(f => f.assessmentId !== field.assessmentId)
+              .filter(f => f.assessmentId !== shownField.assessmentId)
               .map(f => ({
                 id: JSON.stringify([f.assessmentId, f.rating.id]),
                 label: label(f),

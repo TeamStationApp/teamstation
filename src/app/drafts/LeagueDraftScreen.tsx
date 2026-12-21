@@ -1,12 +1,28 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
-  Animated,
   AppState,
+  Dimensions,
+  Keyboard,
   Platform,
   ScrollView,
   Text,
   View
 } from 'react-native'
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
@@ -29,7 +45,6 @@ import { PoolSearch } from '../assessments/PoolSearch'
 import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
 import {
   Button,
-  ButtonIcon,
   ListCard,
   ListRow,
   Screen,
@@ -37,19 +52,35 @@ import {
   stepNumbers
 } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
 import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
+import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
+import { RadioMark } from '../components/RadioMark'
 import { useSceneShown } from '../components/sceneShown'
+import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
-import { SegmentedPill } from '../components/SegmentedPill'
-import { useHeld } from '../components/stateMotion'
+import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
+import { StateCrossFade } from '../components/StateCrossFade'
+import {
+  EXIT_MS,
+  MOVE_MS,
+  REDUCED_MS,
+  useHeld,
+  useLagged,
+  useLastDefined,
+  useStateMotion
+} from '../components/stateMotion'
 import { TextField } from '../components/TextField'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import {
+  type RosterPageScroll,
   RosterPageScrollView,
   useRosterPageScroll
 } from '../scoring/RosterDragContext'
+import { inWindow } from '../scoring/UndoTicker'
+import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
@@ -133,8 +164,15 @@ export function LeagueDraftScreen({
   onOpenTeam
 }: LeagueDraftProps): React.ReactElement {
   const api = client.drafts
+  useRunPage()
   const s = useUmpireStyles()
   const theme = useTheme()
+  const motion = useStateMotion()
+  // One clock for both sides of a swap, so the pair moves together.
+  const swapMs = motion.reducedMotion ? REDUCED_MS : MOVE_MS
+  // The draft page's column gap, which every block that comes and goes in
+  // it takes up as it opens.
+  const columnGap = theme.rem(0.7)
   const shown = useSceneShown()
   const [query, setQuery] = useState('')
   // The draft page, which scrolls the team order with it.
@@ -195,6 +233,9 @@ export function LeagueDraftScreen({
   const shownManual = useHeld(manualOpen ? manual : null)
   const shownPick = useHeld(board != null ? pick : null)
   const shownControl = useHeld(board != null ? control : null)
+  // The board the pick and command dialogs name: a read that is refused
+  // takes the board away, and closes them, while they still show it.
+  const dialogBoard = useLastDefined(board)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The team order being saved, shown until the board is read again.
@@ -388,13 +429,41 @@ export function LeagueDraftScreen({
     board != null && remaining > 1
       ? teamOnTurn(board.teams, accepted.length + 1, board.pickOrder)
       : undefined
-  const advisory =
+  // What the Confirm pick dialog says a confirm does.
+  const pickWords =
+    board?.version !== shownPick?.version
+      ? 'The draft changed. Review the current turn before choosing again.'
+      : followingTeam == null
+        ? 'Confirming reserves this player and finishes the draft.'
+        : 'Confirming reserves this player and advances the turn to ' +
+          followingTeam.name +
+          '.'
+  const advice =
     board == null
       ? null
       : editableRatingsMessage(
           board.editableSources,
           accepted.length > 0 || board.state !== 'setup'
         )
+  // The pool, which stays where it is on a scrolled page while the setup
+  // swaps for the started board above it and the counts line grows in over
+  // it: for twice the swap's time with motion on, under Reduce Motion too, as
+  // a busy page draws a swap's last frames late.
+  const poolAnchor = useRef<React.ComponentRef<typeof View>>(null)
+  const swapHoldMs = MOVE_MS * 2
+  useSwapAnchor(
+    page,
+    poolAnchor,
+    board == null ? undefined : board.state !== 'setup',
+    swapHoldMs
+  )
+  // New words for it wait until the pool has been let go: the line's height
+  // eases to them (`Expanding resize`), and while the pool is held each step
+  // of it would show before the page's offset follows it. Once let go,
+  // a shorter line moves what is below it up, the way the swap moved it.
+  // It comes and goes at once.
+  const lastAdvice = useLagged(advice, swapHoldMs + EXIT_MS)
+  const advisory = advice == null || lastAdvice == null ? advice : lastAdvice
   const commandIcons: Record<string, IconName> = {
     undo: 'undo',
     pause: 'pause',
@@ -403,14 +472,13 @@ export function LeagueDraftScreen({
   }
   const command = (label: string, action: string): React.ReactElement => (
     <Button
+      testID={'draft-command-' + action}
       compact
       label={label}
       icon={commandIcons[action]}
       kind={action === 'start' || action === 'finish' ? 'primary' : 'secondary'}
-      // Finish is the blue pill, white text.
-      {...(action === 'finish'
-        ? { color: theme.scoreActionColor, textColor: '#FFFFFF' }
-        : {})}
+      // Finish is the app's blue pill, its label in the button text colour.
+      {...(action === 'finish' ? { color: theme.scoreActionColor } : {})}
       disabled={busy}
       onPress={() => {
         if (board != null)
@@ -425,11 +493,28 @@ export function LeagueDraftScreen({
   )
   // A team on the turn: its picture and its season and division, as a team
   // row draws them; a tap opens the team, with no chevron.
-  const turnRow = (team: DraftTeam): React.ReactElement => {
+  const turnRow = (team: DraftTeam, turnNumber: number): React.ReactElement => {
     const detail = teamDetails?.get(team.teamId)
+    // A new turn, or the team's picture and associations replacing its
+    // manager line, cross-fades the row in place: one row high either way.
+    return (
+      <StateCrossFade
+        id={[
+          turnNumber,
+          team.teamId,
+          detail == null ? 'manager' : 'choices'
+        ].join(':')}
+      >
+        {turnRowBody(team, detail)}
+      </StateCrossFade>
+    )
+  }
+  const turnRowBody = (
+    team: DraftTeam,
+    detail: { imageUrl: string | null; associations: string } | undefined
+  ): React.ReactElement => {
     return (
       <ListRow
-        key={team.teamId}
         title={team.name}
         subtitle={detail?.associations ?? team.managerName ?? undefined}
         group={{
@@ -451,7 +536,11 @@ export function LeagueDraftScreen({
   }
   let searchPane = false
   let content: React.ReactNode
+  // What the screen's body shows: the board or one of its pages. A change
+  // cross-fades the body as one view.
+  let body: string
   if (recordId == null) {
+    body = 'list'
     content = (
       <ScrollView contentContainerStyle={{ gap: 12 }}>
         <UmpireHeading>Draft</UmpireHeading>
@@ -487,6 +576,7 @@ export function LeagueDraftScreen({
       </ScrollView>
     )
   } else if (board == null) {
+    body = 'loading'
     content = <Text style={s.hint}>{error === '' ? 'Loading draft…' : ''}</Text>
   } else if (
     (section === 'teams' || section === 'players') &&
@@ -494,6 +584,7 @@ export function LeagueDraftScreen({
     board.state === 'setup'
   ) {
     const team = section === 'teams'
+    body = section
     searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
@@ -615,6 +706,7 @@ export function LeagueDraftScreen({
     board.canAdmin &&
     board.state === 'setup'
   ) {
+    body = section
     content = (
       <DraftImports
         client={client}
@@ -630,6 +722,7 @@ export function LeagueDraftScreen({
     board.canAdmin &&
     board.state === 'setup'
   ) {
+    body = section
     content = (
       <DraftMetrics
         board={board}
@@ -653,6 +746,7 @@ export function LeagueDraftScreen({
     (section === 'publish' || section === 'announce') &&
     board.canAdmin
   ) {
+    body = section
     content = (
       <DraftPublication
         client={client}
@@ -665,58 +759,89 @@ export function LeagueDraftScreen({
       />
     )
   } else {
+    body = 'board'
     searchPane = !searchFieldOnTop()
-    // The league's age cutoff, as league settings draws it.
-    const cutoffRow =
-      board.canAdmin && board.seasonYear != null ? (
-        <LeagueAgeCutoffRow
-          value={board.leagueAgeCutoff ?? null}
-          suggestedYear={board.seasonYear}
-          onSave={async leagueAgeCutoff => {
-            await client.updateGroup(
-              { kind: 'league', id: leagueId },
-              { leagueAgeCutoff }
-            )
-            await load()
-          }}
-        />
-      ) : null
+    const hasCutoff = board.canAdmin && board.seasonYear != null
     const steps = stepNumbers([
-      ...(cutoffRow != null ? (['cutoff'] as const) : []),
+      ...(hasCutoff ? (['cutoff'] as const) : []),
       'players',
       'teams',
       'order'
     ] as const)
+    // A step whose number changes, as the cutoff comes or goes, cross-fades.
+    const stepHeader = (
+      step: number | undefined,
+      title: string
+    ): React.ReactElement => (
+      <StateCrossFade id={title + ':' + step}>
+        <StepHeader step={step} title={title} />
+      </StateCrossFade>
+    )
     // Pick order as a settings row: the choice at its right while the draft
-    // is set up, and the order alone once it has started.
+    // is set up, and the order alone, as a label and its value, otherwise.
     const pickOrderCard = (
       <ListCard>
-        <ListRow
-          title="Pick order"
-          {...(board.state === 'setup' && board.canAdmin
-            ? {
-                end: (
-                  <PickOrderChoice
-                    fit="content"
-                    selected={board.pickOrder}
-                    disabled={busy}
-                    onSelect={pickOrder => {
-                      if (pickOrder === board.pickOrder) return
-                      run(async () => {
-                        await setup('pickOrder', { pickOrder })
-                      })
-                    }}
-                  />
-                )
-              }
-            : {
-                end: (
-                  <Text style={s.text}>{pickOrderLabels[board.pickOrder]}</Text>
-                )
-              })}
-        />
+        {board.state === 'setup' && board.canAdmin ? (
+          <SettingSegmentRow
+            label="Pick order"
+            options={[
+              { id: 'snake', label: pickOrderLabels.snake },
+              { id: 'round_robin', label: pickOrderLabels.round_robin }
+            ]}
+            selected={board.pickOrder}
+            disabled={busy}
+            onSelect={pickOrder => {
+              if (pickOrder === board.pickOrder) return
+              run(async () => {
+                await setup('pickOrder', { pickOrder })
+              })
+            }}
+          />
+        ) : (
+          <PickOrderRow pickOrder={board.pickOrder} />
+        )}
       </ListCard>
     )
+    const started = board.state !== 'setup'
+    // The order preview's turns, which change with the pick order and the
+    // teams; its text cross-fades when they do.
+    const preview = Array.from(
+      { length: Math.min(board.players.length, board.teams.length * 2) },
+      (_, i) => teamOnTurn(board.teams, i, board.pickOrder)!
+    )
+    const commandsShown = board.canAdmin && started
+    const undoShown = accepted.length > 0 && board.state !== 'published'
+    const pauseOrResume =
+      board.state === 'live'
+        ? command('Pause draft', 'pause')
+        : board.state === 'paused'
+          ? command('Resume draft', 'resume')
+          : null
+    const lastCommand =
+      board.state === 'live' || board.state === 'paused' ? (
+        command('Finish draft', 'finish')
+      ) : board.state === 'finished' ? (
+        <Button
+          testID="draft-review-publication"
+          label="Review publication"
+          onPress={() => {
+            setSection('publish')
+          }}
+        />
+      ) : board.state === 'published' ? (
+        <Button
+          testID="draft-family-announcements"
+          label="Family announcements"
+          onPress={() => {
+            setSection('announce')
+          }}
+        />
+      ) : null
+    // With motion on, a command that comes or goes fades and the others slide
+    // beside it; under Reduce Motion none slides: the row cross-fades whole.
+    const eases = motion.reducedMotion ? undefined : motion
+    const yourTurn = board.state === 'live' && currentTeam?.managerId === userId
+    const counts = `${remaining} available · ${accepted.length} picked`
     content = (
       <View style={{ flex: 1 }}>
         <RosterPageScrollView
@@ -727,22 +852,42 @@ export function LeagueDraftScreen({
           contentContainerStyle={{ gap: theme.rem(0.7) }}
         >
           <UmpireHeading>{board.name}</UmpireHeading>
-          <Text style={s.hint}>
-            {board.seasonName} · {board.state}
-          </Text>
-          {(board.mappingWarnings ?? []).length > 0 && (
+          <StateCrossFade id={board.state}>
+            <Text style={s.hint}>
+              {board.seasonName} · {board.state}
+            </Text>
+          </StateCrossFade>
+          {/* Each line fades with its height, so its last words, or the
+              advisory's Review buttons, are never cut off whole. */}
+          <Expanding
+            testID="draft-mapping-warning"
+            gentle
+            open={(board.mappingWarnings ?? []).length > 0}
+            gap={columnGap}
+          >
             <Text style={s.error}>
               Review rating mappings. Source fields changed and are shown in
               their original columns. {board.mappingWarnings?.join(', ')}
             </Text>
-          )}
-          {board.teams.some(t => t.affiliated === false) && (
+          </Expanding>
+          <Expanding
+            testID="draft-missing-team"
+            gentle
+            open={board.teams.some(t => t.affiliated === false)}
+            gap={columnGap}
+          >
             <Text style={s.error}>
               A participating team has left this league or season. Review the
               team order and its picks.
             </Text>
-          )}
-          {advisory != null && (
+          </Expanding>
+          <Expanding
+            testID="draft-advisory"
+            gentle
+            open={advisory != null}
+            resize
+            gap={columnGap}
+          >
             <View
               style={{
                 backgroundColor: theme.cardBackgroundColor,
@@ -752,7 +897,12 @@ export function LeagueDraftScreen({
                 borderRadius: theme.rem(theme.radiusRem)
               }}
             >
-              <Text style={s.text}>{advisory}</Text>
+              {/* New words of another length ease the Review buttons below. */}
+              <Expanding open resize>
+                <StateCrossFade id={advisory ?? ''}>
+                  <Text style={s.text}>{advisory}</Text>
+                </StateCrossFade>
+              </Expanding>
               {board.canAdmin &&
                 board.editableSources.map(a => (
                   <Button
@@ -766,49 +916,71 @@ export function LeagueDraftScreen({
                   />
                 ))}
             </View>
-          )}
-          {board.state === 'setup' ? (
-            <>
-              {cutoffRow != null && (
-                <>
+          </Expanding>
+          {/* Start draft swaps the setup for the turn, the commands and the
+              card, both on one clock; the pool below moves in flow. */}
+          <Expanding
+            testID="draft-setup-block"
+            open={!started}
+            ms={swapMs}
+            gentle
+            gap={columnGap}
+          >
+            <View style={{ gap: columnGap }}>
+              <Expanding
+                testID="draft-cutoff-step"
+                open={hasCutoff}
+                gentle
+                gap={columnGap}
+              >
+                <View style={{ gap: columnGap }}>
                   <StepHeader
                     step={steps.cutoff}
                     title="Choose league age cutoff (optional)"
                   />
-                  <ListCard>{cutoffRow}</ListCard>
-                </>
-              )}
-              <StepHeader step={steps.players} title="Choose players" />
+                  <ListCard>
+                    <CutoffRow
+                      client={client}
+                      leagueId={leagueId}
+                      board={board}
+                      onChanged={load}
+                    />
+                  </ListCard>
+                </View>
+              </Expanding>
+              {stepHeader(steps.players, 'Choose players')}
               <DraftSourceSummary
                 board={board}
                 actions={
-                  board.canAdmin && (
-                    <>
+                  // A list, not a fragment: the card divides its rows.
+                  board.canAdmin && [
+                    <ListRow
+                      key="import"
+                      title="Add players from assessments"
+                      onPress={() => {
+                        setSection('import')
+                      }}
+                    />,
+                    <ListRow
+                      key="players"
+                      title="Add player manually"
+                      onPress={() => {
+                        setSection('players')
+                      }}
+                    />,
+                    board.metrics.length > 0 && (
                       <ListRow
-                        title="Add players from assessments"
+                        key="metrics"
+                        title="Map rating columns"
                         onPress={() => {
-                          setSection('import')
+                          setSection('metrics')
                         }}
                       />
-                      <ListRow
-                        title="Add player manually"
-                        onPress={() => {
-                          setSection('players')
-                        }}
-                      />
-                      {board.metrics.length > 0 && (
-                        <ListRow
-                          title="Map rating columns"
-                          onPress={() => {
-                            setSection('metrics')
-                          }}
-                        />
-                      )}
-                    </>
-                  )
+                    )
+                  ]
                 }
               />
-              <StepHeader step={steps.teams} title="Select teams and order" />
+              {stepHeader(steps.teams, 'Select teams and order')}
               {board.canAdmin && (
                 <ListCard>
                   <ListRow
@@ -819,7 +991,14 @@ export function LeagueDraftScreen({
                   />
                 </ListCard>
               )}
-              {board.teams.length > 0 && (
+              {/* The last team taken out collapses the order, its headings
+                  and its card with it. */}
+              <Expanding
+                testID="draft-team-order-block"
+                open={board.teams.length > 0}
+                gentleClose
+                gap={columnGap}
+              >
                 <DraftTeamOrder
                   teams={ordering ?? board.teams}
                   editable={board.canAdmin}
@@ -854,22 +1033,27 @@ export function LeagueDraftScreen({
                     })
                   }}
                 />
-              )}
-              <StepHeader step={steps.order} title="Select pick order" />
+              </Expanding>
+              {stepHeader(steps.order, 'Select pick order')}
               {pickOrderCard}
-              {board.teams.length > 0 && (
-                <Text style={s.hint}>
-                  {Array.from(
-                    {
-                      length: Math.min(
-                        board.players.length,
-                        board.teams.length * 2
-                      )
-                    },
-                    (_, i) => teamOnTurn(board.teams, i, board.pickOrder)!.name
-                  ).join(' → ')}
-                </Text>
-              )}
+              <Expanding
+                testID="draft-order-preview"
+                open={board.teams.length > 0}
+                resize
+                gap={columnGap}
+              >
+                <StateCrossFade
+                  id={[
+                    board.pickOrder,
+                    preview.length,
+                    ...board.teams.map(t => t.teamId)
+                  ].join(':')}
+                >
+                  <Text style={s.hint}>
+                    {preview.map(t => t.name).join(' → ')}
+                  </Text>
+                </StateCrossFade>
+              </Expanding>
               {board.canAdmin && (
                 <Button
                   label="Start draft"
@@ -883,166 +1067,230 @@ export function LeagueDraftScreen({
                   }}
                 />
               )}
-            </>
-          ) : (
-            <>
-              {currentTeam != null && (
-                <>
-                  <Text style={[s.text, s.tableHeading]}>
-                    Current pick · #{accepted.length + 1}
-                    {board.state === 'live' && currentTeam.managerId === userId
-                      ? ' · Your turn'
-                      : ''}
-                  </Text>
-                  <ListCard>{turnRow(currentTeam)}</ListCard>
-                  {followingTeam == null ? (
-                    <Text style={s.hint}>Final pick</Text>
-                  ) : (
-                    <>
-                      <Text style={[s.text, s.tableHeading]}>
-                        Next team: Round{' '}
-                        {Math.floor(
-                          (accepted.length + 1) / board.teams.length
-                        ) + 1}{' '}
-                        Pick #{accepted.length + 2}
-                      </Text>
-                      <ListCard>{turnRow(followingTeam)}</ListCard>
-                    </>
-                  )}
-                </>
-              )}
-              {board.canAdmin && (
-                <View style={s.row}>
-                  {accepted.length > 0 &&
-                    board.state !== 'published' &&
-                    command('Undo latest pick', 'undo')}
-                  {board.state === 'live' && command('Pause draft', 'pause')}
-                  {board.state === 'paused' &&
-                    command('Resume draft', 'resume')}
-                  {(board.state === 'live' || board.state === 'paused') &&
-                    command('Finish draft', 'finish')}
-                  {board.state === 'finished' && (
-                    <Button
-                      testID="draft-review-publication"
-                      label="Review publication"
-                      onPress={() => {
-                        setSection('publish')
-                      }}
-                    />
-                  )}
-                  {board.state === 'published' && (
-                    <Button
-                      testID="draft-family-announcements"
-                      label="Family announcements"
-                      onPress={() => {
-                        setSection('announce')
-                      }}
-                    />
-                  )}
-                </View>
-              )}
-            </>
-          )}
-          {turn?.mayPick === true && <YourTurnCard />}
-          <Text style={[s.text, s.tableHeading]}>
-            Draft pool · {board.players.length}
-          </Text>
-          {board.state !== 'setup' && (
-            <Text style={s.hint}>
-              {remaining} available · {accepted.length} picked
-            </Text>
-          )}
-          {search.inline}
-          <DraftPool
-            key={JSON.stringify([board.id, userId])}
-            board={board}
-            query={query}
-            onRemove={
-              board.canAdmin && board.state === 'setup'
-                ? p => {
-                    removal.open({
-                      title: 'Remove ' + p.name + ' from ' + board.name + '?',
-                      detail:
-                        'Removing this player also removes their assessment links from this draft.',
-                      label: 'Remove player',
-                      run: async current => {
-                        await api.setup(
-                          leagueId,
-                          board.id,
-                          board.version,
-                          'removePlayer',
-                          { userId: p.userId }
-                        )
-                        if (current()) await load()
+            </View>
+          </Expanding>
+          <Expanding
+            testID="draft-started-block"
+            open={started}
+            ms={swapMs}
+            gentle
+            gap={columnGap}
+          >
+            <View style={{ gap: columnGap }}>
+              {/* The turn: it collapses when the draft finishes, fading
+                  from the first frame while its height eases in and out,
+                  so the next team's row at its bottom is faint before the
+                  closing height clips it. */}
+              <Expanding
+                testID="draft-turn-block"
+                open={currentTeam != null}
+                gentleClose
+                gap={columnGap}
+              >
+                {currentTeam != null && (
+                  <View style={{ gap: columnGap }}>
+                    <StateCrossFade
+                      id={
+                        'current:' +
+                        accepted.length +
+                        (yourTurn ? ':yours' : '')
                       }
-                    })
+                    >
+                      <Text style={[s.text, s.tableHeading]}>
+                        Current pick · #{accepted.length + 1}
+                        {yourTurn ? ' · Your turn' : ''}
+                      </Text>
+                    </StateCrossFade>
+                    <ListCard>{turnRow(currentTeam, accepted.length)}</ListCard>
+                    {/* Final pick and the next team swap on one clock. */}
+                    <Expanding
+                      testID="draft-final-pick"
+                      open={followingTeam == null}
+                      ms={swapMs}
+                      gap={columnGap}
+                    >
+                      <Text style={s.hint}>Final pick</Text>
+                    </Expanding>
+                    <Expanding
+                      testID="draft-next-team"
+                      open={followingTeam != null}
+                      ms={swapMs}
+                      gap={columnGap}
+                    >
+                      {followingTeam != null && (
+                        <View style={{ gap: columnGap }}>
+                          <StateCrossFade id={'next:' + accepted.length}>
+                            <Text style={[s.text, s.tableHeading]}>
+                              Next team: Round{' '}
+                              {Math.floor(
+                                (accepted.length + 1) / board.teams.length
+                              ) + 1}{' '}
+                              Pick #{accepted.length + 2}
+                            </Text>
+                          </StateCrossFade>
+                          <ListCard>
+                            {turnRow(followingTeam, accepted.length + 1)}
+                          </ListCard>
+                        </View>
+                      )}
+                    </Expanding>
+                  </View>
+                )}
+              </Expanding>
+              {/* The commands wrap: a change of their line count eases what
+                  lies below. As the turn above them collapses, they grow as
+                  gently as it does, so their bottom only moves up. */}
+              <Expanding
+                testID="draft-commands"
+                open={commandsShown}
+                resize={currentTeam == null ? 'gentle' : true}
+                gap={columnGap}
+              >
+                <StateCrossFade
+                  id={
+                    eases != null ? 'commands' : board.state + ':' + undoShown
                   }
-                : undefined
-            }
-            onSelect={
-              turn?.mayPick === true && currentTeam != null
-                ? p => {
-                    setPick({
-                      pickId: randomUuid(),
-                      version: board.version,
-                      teamId: currentTeam.teamId,
-                      playerId: p.userId,
-                      name: p.name,
-                      proxy: turn.proxy
-                    })
-                  }
-                : undefined
-            }
-          />
-          {accepted.length > 0 && (
-            <>
-              <Text style={[s.text, s.tableHeading]}>Pick history</Text>
-              <ListCard>
-                {[...accepted].reverse().map(p => (
-                  <ListRow
-                    key={p.id}
-                    title={
-                      p.turn +
-                      '. ' +
-                      (board.players.find(r => r.userId === p.playerId)?.name ??
-                        'Player')
+                >
+                  <View style={s.row}>
+                    {undoShown && (
+                      <Animated.View
+                        key="undo"
+                        entering={eases?.entering}
+                        exiting={eases?.exiting}
+                      >
+                        {command('Undo latest pick', 'undo')}
+                      </Animated.View>
+                    )}
+                    {pauseOrResume != null && (
+                      <Animated.View
+                        key={'pause:' + board.state}
+                        entering={eases?.entering}
+                        exiting={eases?.exiting}
+                        layout={eases?.layout}
+                      >
+                        {pauseOrResume}
+                      </Animated.View>
+                    )}
+                    {lastCommand != null && (
+                      <Animated.View
+                        key={
+                          'end:' +
+                          (board.state === 'paused' ? 'live' : board.state)
+                        }
+                        entering={eases?.entering}
+                        exiting={eases?.exiting}
+                        layout={eases?.layout}
+                      >
+                        {lastCommand}
+                      </Animated.View>
+                    )}
+                  </View>
+                </StateCrossFade>
+              </Expanding>
+            </View>
+          </Expanding>
+          <Expanding
+            open={turn?.mayPick === true}
+            gap={columnGap}
+            testID="draft-your-turn-motion"
+          >
+            <YourTurnCard />
+          </Expanding>
+          <StateCrossFade id={String(board.players.length)}>
+            <Text style={[s.text, s.tableHeading]}>
+              Draft pool · {board.players.length}
+            </Text>
+          </StateCrossFade>
+          <Expanding
+            testID="draft-counts"
+            open={started}
+            ms={swapMs}
+            gap={columnGap}
+          >
+            <StateCrossFade id={counts}>
+              <Text style={s.hint}>{counts}</Text>
+            </StateCrossFade>
+          </Expanding>
+          {search.inline}
+          {/* The pool stays where it is while the swap above it eases. */}
+          <View ref={poolAnchor}>
+            <DraftPool
+              key={JSON.stringify([board.id, userId])}
+              board={board}
+              query={query}
+              onRemove={
+                board.canAdmin && board.state === 'setup'
+                  ? p => {
+                      removal.open({
+                        title: 'Remove ' + p.name + ' from ' + board.name + '?',
+                        detail:
+                          'Removing this player also removes their assessment links from this draft.',
+                        label: 'Remove player',
+                        run: async current => {
+                          await api.setup(
+                            leagueId,
+                            board.id,
+                            board.version,
+                            'removePlayer',
+                            { userId: p.userId }
+                          )
+                          if (current()) await load()
+                        }
+                      })
                     }
-                    subtitle={
-                      board.teams.find(t => t.teamId === p.teamId)?.name
+                  : undefined
+              }
+              onSelect={
+                turn?.mayPick === true && currentTeam != null
+                  ? p => {
+                      setPick({
+                        pickId: randomUuid(),
+                        version: board.version,
+                        teamId: currentTeam.teamId,
+                        playerId: p.userId,
+                        name: p.name,
+                        proxy: turn.proxy
+                      })
                     }
-                    detail={
-                      p.undoneAt != null
-                        ? 'Undone'
-                        : p.proxy
-                          ? 'Confirmed by admin proxy'
-                          : 'Confirmed by Manager/Head Coach'
-                    }
-                  />
-                ))}
-              </ListCard>
-            </>
-          )}
-          {board.state !== 'setup' && (
-            <>
-              <Text style={[s.text, s.tableHeading]}>Draft settings</Text>
-              <DraftSourceSummary board={board} leading={cutoffRow} />
-              <DraftTeamOrder
-                teams={board.teams}
-                editable={false}
-                busy={busy}
-                onOpenTeam={onOpenTeam}
-                onChange={() => undefined}
-                onRemove={() => undefined}
-              />
-              {pickOrderCard}
-            </>
-          )}
+                  : undefined
+              }
+            />
+          </View>
+          <Expanding
+            testID="draft-pick-history"
+            open={accepted.length > 0}
+            gap={columnGap}
+          >
+            <PickHistory board={board} />
+          </Expanding>
+          <Expanding
+            testID="draft-settings"
+            open={started}
+            ms={swapMs}
+            gap={columnGap}
+          >
+            <DraftSettings
+              client={client}
+              leagueId={leagueId}
+              board={board}
+              onChanged={load}
+              onOpenTeam={onOpenTeam}
+            />
+          </Expanding>
           {search.clearance}
         </RosterPageScrollView>
         {search.dock}
       </View>
     )
   }
+  // A page's search keeps the keyboard up while the page fades out; once
+  // the faded page goes, Android would hand its focus, and the keyboard, to
+  // the board's search. Coming back to the board or the list puts the
+  // keyboard away first (a page that focuses its own field is left alone).
+  const backHome = body === 'board' || body === 'list'
+  useEffect(() => {
+    if (backHome) Keyboard.dismiss()
+  }, [body, backHome])
   return (
     <Screen
       scroll={false}
@@ -1052,7 +1300,14 @@ export function LeagueDraftScreen({
         ...(searchPane && { paddingBottom: 0 })
       }}
     >
-      {error !== '' && (
+      {/* Collapses gently, so Refresh at its foot fades with the error
+          rather than being clipped off at full opacity. */}
+      <Expanding
+        testID="draft-error"
+        open={error !== ''}
+        gap={theme.rem(0.6)}
+        gentleClose
+      >
         <View>
           <Text style={s.error}>{error}</Text>
           <Button
@@ -1064,8 +1319,10 @@ export function LeagueDraftScreen({
             }}
           />
         </View>
-      )}
-      {content}
+      </Expanding>
+      <StateCrossFade id={body} fill layerTestID={id => 'draft-body-' + id}>
+        {content}
+      </StateCrossFade>
       {removal.sheet}
       {recordId == null && (
         <PickerDialog
@@ -1076,83 +1333,104 @@ export function LeagueDraftScreen({
             else setCreate(null)
           }}
         >
-          {shownCreate != null && chooseSeason && (
-            <DialogStack>
-              <UmpireHeading>Choose season</UmpireHeading>
-              <ListCard>
-                {seasons.map(g => (
-                  <ListRow
-                    key={g.id}
-                    title={g.name}
-                    chevron={false}
-                    end={
-                      g.id === season?.id ? (
-                        <ButtonIcon name="check" color={theme.successColor} />
-                      ) : undefined
-                    }
+          {/* The form and its season page cross-fade, and the dialog's
+              height eases from one to the other. It always clips, so the
+              taller page never spills into the dialog's scroller and
+              flashes its scroll bar while the height eases. */}
+          <Expanding open resize ms={swapMs} style={{ overflow: 'hidden' }}>
+            <StateCrossFade
+              id={chooseSeason ? 'seasons' : 'form'}
+              layerTestID={id => 'draft-create-' + id}
+            >
+              {chooseSeason ? (
+                <DialogStack>
+                  <UmpireHeading>Choose season</UmpireHeading>
+                  <ListCard>
+                    {seasons.map(g => (
+                      <ListRow
+                        key={g.id}
+                        title={g.name}
+                        selected={g.id === season?.id}
+                        end={<RadioMark on={g.id === season?.id} />}
+                        onPress={() => {
+                          setSeason(g)
+                          setChooseSeason(false)
+                        }}
+                      />
+                    ))}
+                  </ListCard>
+                  <CancelAction
+                    label="Back"
+                    testID="draft-create-season-back"
                     onPress={() => {
-                      setSeason(g)
                       setChooseSeason(false)
                     }}
                   />
-                ))}
-              </ListCard>
-              <CancelAction
-                label="Back"
-                onPress={() => {
-                  setChooseSeason(false)
-                }}
-              />
-            </DialogStack>
-          )}
-          {shownCreate != null && !chooseSeason && (
-            <DialogStack>
-              <UmpireHeading>Create draft</UmpireHeading>
-              <TextField
-                label="Draft name"
-                value={shownCreate.name}
-                onChangeText={name => {
-                  if (create != null) setCreate({ ...create, name })
-                }}
-              />
-              <Button
-                label={season?.name ?? 'Choose season'}
-                kind="secondary"
-                disabled={seasons.length === 0}
-                onPress={() => {
-                  setChooseSeason(true)
-                }}
-              />
-              {seasons.length === 0 && (
-                <Text style={s.hint}>Add a season to this league first.</Text>
+                </DialogStack>
+              ) : (
+                shownCreate != null && (
+                  <DialogStack>
+                    <UmpireHeading>Create draft</UmpireHeading>
+                    <TextField
+                      label="Draft name"
+                      value={shownCreate.name}
+                      onChangeText={name => {
+                        if (create != null) setCreate({ ...create, name })
+                      }}
+                    />
+                    <Button
+                      label={season?.name ?? 'Choose season'}
+                      kind="secondary"
+                      disabled={seasons.length === 0}
+                      onPress={() => {
+                        setChooseSeason(true)
+                      }}
+                    />
+                    {seasons.length === 0 && (
+                      <Text style={s.hint}>
+                        Add a season to this league first.
+                      </Text>
+                    )}
+                    <Expanding
+                      testID="draft-dialog-error"
+                      open={error !== ''}
+                      gap={theme.rem(1)}
+                    >
+                      <Text accessibilityRole="alert" style={s.error}>
+                        {error}
+                      </Text>
+                    </Expanding>
+                    <Button
+                      label="Create"
+                      disabled={
+                        season == null || shownCreate.name.trim() === ''
+                      }
+                      busy={busy}
+                      onPress={() => {
+                        run(async () => {
+                          const r = await api.create(
+                            leagueId,
+                            shownCreate.id,
+                            shownCreate.name,
+                            season!.id,
+                            shownCreate.pickOrder
+                          )
+                          setCreate(null)
+                          onOpen(r.id)
+                        })
+                      }}
+                    />
+                    <CancelAction
+                      disabled={busy}
+                      onPress={() => {
+                        setCreate(null)
+                      }}
+                    />
+                  </DialogStack>
+                )
               )}
-              {error !== '' && <Text style={s.error}>{error}</Text>}
-              <Button
-                label="Create"
-                disabled={season == null || shownCreate.name.trim() === ''}
-                busy={busy}
-                onPress={() => {
-                  run(async () => {
-                    const r = await api.create(
-                      leagueId,
-                      shownCreate.id,
-                      shownCreate.name,
-                      season!.id,
-                      shownCreate.pickOrder
-                    )
-                    setCreate(null)
-                    onOpen(r.id)
-                  })
-                }}
-              />
-              <CancelAction
-                disabled={busy}
-                onPress={() => {
-                  setCreate(null)
-                }}
-              />
-            </DialogStack>
-          )}
+            </StateCrossFade>
+          </Expanding>
         </PickerDialog>
       )}
       {recordId != null && (
@@ -1201,11 +1479,15 @@ export function LeagueDraftScreen({
                   chooseManualPlayer({ createDistinct: true })
                 }}
               />
-              {error !== '' && (
+              <Expanding
+                testID="draft-dialog-error"
+                open={error !== ''}
+                gap={theme.rem(1)}
+              >
                 <Text accessibilityRole="alert" style={s.error}>
                   {error}
                 </Text>
-              )}
+              </Expanding>
               <CancelAction
                 disabled={busy}
                 onPress={() => {
@@ -1216,37 +1498,45 @@ export function LeagueDraftScreen({
           )}
         </PickerDialog>
       )}
-      {board != null && (
+      {recordId != null && (
         <PickerDialog
           visible={pick != null}
           onClose={() => {
             if (!saving.current) setPick(null)
           }}
         >
-          {shownPick != null && (
+          {shownPick != null && dialogBoard != null && (
             <DialogStack>
               <View style={{ gap: theme.rem(0.35) }}>
                 <UmpireHeading>Confirm pick</UmpireHeading>
                 <Text style={s.text}>
-                  {board.teams.find(t => t.teamId === shownPick.teamId)?.name}{' '}
+                  {
+                    dialogBoard.teams.find(t => t.teamId === shownPick.teamId)
+                      ?.name
+                  }{' '}
                   selects {shownPick.name}.
                 </Text>
-                <Text style={s.text}>
-                  {board.version !== shownPick.version
-                    ? 'The draft changed. Review the current turn before choosing again.'
-                    : followingTeam == null
-                      ? 'Confirming reserves this player and finishes the draft.'
-                      : 'Confirming reserves this player and advances the turn to ' +
-                        followingTeam.name +
-                        '.'}
-                </Text>
+                {/* Another administrator's change rewords it in place. */}
+                <Expanding open resize>
+                  <StateCrossFade id={pickWords}>
+                    <Text style={s.text}>{pickWords}</Text>
+                  </StateCrossFade>
+                </Expanding>
               </View>
               {shownPick.proxy && (
                 <Text style={s.hint}>
                   Confirm as the league administrator on this team’s behalf.
                 </Text>
               )}
-              {error !== '' && <Text style={s.error}>{error}</Text>}
+              <Expanding
+                testID="draft-dialog-error"
+                open={error !== ''}
+                gap={theme.rem(1)}
+              >
+                <Text accessibilityRole="alert" style={s.error}>
+                  {error}
+                </Text>
+              </Expanding>
               <View style={{ gap: theme.rem(0.25) }}>
                 <Button
                   testID="draft-confirm-pick"
@@ -1256,7 +1546,7 @@ export function LeagueDraftScreen({
                   busy={busy}
                   onPress={() => {
                     run(async () => {
-                      await api.pick(leagueId, board.id, shownPick)
+                      await api.pick(leagueId, dialogBoard.id, shownPick)
                       setPick(null)
                       await load()
                     })
@@ -1273,14 +1563,14 @@ export function LeagueDraftScreen({
           )}
         </PickerDialog>
       )}
-      {board != null && (
+      {recordId != null && (
         <PickerDialog
           visible={control != null}
           onClose={() => {
             if (!saving.current) setControl(null)
           }}
         >
-          {shownControl != null && (
+          {shownControl != null && dialogBoard != null && (
             <DialogStack>
               <UmpireHeading>{shownControl.label}?</UmpireHeading>
               {shownControl.action === 'pause' && (
@@ -1291,13 +1581,21 @@ export function LeagueDraftScreen({
               )}
               {shownControl.action === 'finish' && (
                 <Text style={s.text}>
-                  {board.players.length -
+                  {dialogBoard.players.length -
                     new Set(accepted.map(p => p.playerId)).size -
-                    (board?.unavailablePlayerIds?.length ?? 0)}{' '}
+                    (dialogBoard.unavailablePlayerIds?.length ?? 0)}{' '}
                   players remain available.
                 </Text>
               )}
-              {error !== '' && <Text style={s.error}>{error}</Text>}
+              <Expanding
+                testID="draft-dialog-error"
+                open={error !== ''}
+                gap={theme.rem(1)}
+              >
+                <Text accessibilityRole="alert" style={s.error}>
+                  {error}
+                </Text>
+              </Expanding>
               <View style={{ gap: theme.rem(0.25) }}>
                 <Button
                   label={'Confirm ' + shownControl.action}
@@ -1306,7 +1604,7 @@ export function LeagueDraftScreen({
                     run(async () => {
                       await api.state(
                         leagueId,
-                        board.id,
+                        dialogBoard.id,
                         shownControl.version,
                         shownControl.action,
                         shownControl.pickId
@@ -1332,67 +1630,186 @@ export function LeagueDraftScreen({
 }
 
 /**
- * The call to pick, for whoever may pick on this turn: an orange card whose
- * light sweeps left to right, over and over, until the turn moves on.
+ * On the web, when the draft starts (here or from another admin), keeps
+ * `anchor` where it is in the page's viewport for `ms` (`holdScrollAnchor`):
+ * the setup that collapses above it is taller than the started board that
+ * grows in its place, and a page scrolled down to Start draft would
+ * otherwise have the browser clamp its scroll offset frame by frame, moving
+ * everything shown the wrong way while the two ease. With the anchor held,
+ * the setup closes down onto the started board, which opens up from the
+ * pool, and the pool stays put; a page scrolled less far than the swap
+ * takes from above splits it, the pool rising as the setup comes down, on
+ * the swap's curve. A phone's scroll view keeps its offset as it did:
+ * nothing changes there.
  */
-function YourTurnCard(): React.ReactElement {
-  const theme = useTheme()
-  const [width, setWidth] = useState(0)
-  const sweep = useRef(new Animated.Value(0)).current
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(sweep, {
-          toValue: 1,
-          duration: 1600,
-          // Eased in and out, quadratic.
-          easing: t => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2),
-          useNativeDriver: Platform.OS !== 'web'
-        }),
-        Animated.delay(500)
-      ]),
-      { iterations: -1, resetBeforeIteration: true }
+function useSwapAnchor(
+  page: RosterPageScroll,
+  anchor: React.RefObject<React.ComponentRef<typeof View> | null>,
+  started: boolean | undefined,
+  ms: number
+): void {
+  const was = useRef(started)
+  const release = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => {
+    const before = was.current
+    was.current = started
+    if (
+      Platform.OS !== 'web' ||
+      before === undefined ||
+      started === undefined ||
+      before === started ||
+      typeof ResizeObserver === 'undefined'
     )
-    loop.start()
-    return () => {
-      loop.stop()
+      return
+    const view = page.scrollProps.ref.current as unknown as {
+      getScrollableNode?: () => HTMLElement | null
+    } | null
+    const scroller = view?.getScrollableNode?.() ?? null
+    const node = anchor.current as unknown as HTMLElement | null
+    if (scroller == null || node == null) return
+    // What the swap will take from above the pool: the setup as it is drawn,
+    // less what grows in for it, each laid out at its own height already.
+    const height = (id: string, inner: boolean): number => {
+      const block = scroller.querySelector(`[data-testid="${id}"]`)
+      const box = inner ? block?.firstElementChild : block
+      return box?.getBoundingClientRect().height ?? 0
     }
-  }, [sweep])
+    const loss = started
+      ? height('draft-setup-block', false) -
+        height('draft-started-block', true) -
+        height('draft-your-turn-motion', true) -
+        height('draft-counts', true)
+      : 0
+    release.current?.()
+    release.current = holdScrollAnchor(
+      scroller,
+      node,
+      { ms, share: anchorShare(scroller.scrollTop, loss) },
+      onResize => {
+        const observer = new ResizeObserver(onResize)
+        return {
+          observe: target => {
+            observer.observe(target as Element)
+          },
+          disconnect: () => {
+            observer.disconnect()
+          }
+        }
+      },
+      (run, after) => {
+        const timer = setTimeout(run, after)
+        return () => {
+          clearTimeout(timer)
+        }
+      }
+    )
+    // Only the draft starting (or going back to its setup) holds the anchor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started])
+  useEffect(
+    () => () => {
+      release.current?.()
+    },
+    []
+  )
+}
+
+/** One sweep of the card's light, and the pause before the next. */
+const SWEEP_MS = 1600
+const SWEEP_PAUSE_MS = 500
+
+/**
+ * The call to pick, for whoever may pick on this turn: an orange card whose
+ * light sweeps left to right, over and over, until the turn moves on. The
+ * sweep runs on the UI thread, one pass at a time and only while the card is
+ * on screen, as `UndoTicker`'s does: before each pass the card looks where
+ * it is, so none runs with the page scrolled past it or another screen over
+ * it. It stops when the card goes, and stays still under Reduce Motion.
+ */
+export function YourTurnCard(): React.ReactElement {
+  const theme = useTheme()
+  const { reducedMotion } = useStateMotion()
+  const [width, setWidth] = useState(0)
+  const sweep = useSharedValue(0)
+  const card = useRef<React.ComponentRef<typeof View>>(null)
+  const shown = useSceneShown()
+  useEffect(() => {
+    if (reducedMotion || !shown) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const swept = (): void => {
+      if (!stopped) timer = setTimeout(look, SWEEP_PAUSE_MS)
+    }
+    const look = (): void => {
+      card.current?.measureInWindow((x, y, boxWidth, boxHeight) => {
+        if (stopped) return
+        const box = { x, y, width: boxWidth, height: boxHeight }
+        if (!inWindow(box, Dimensions.get('window'))) {
+          swept()
+          return
+        }
+        sweep.value = 0
+        sweep.value = withTiming(
+          1,
+          {
+            duration: SWEEP_MS,
+            easing: Easing.inOut(Easing.quad),
+            // Reduce Motion is read above; the sweep never asks the system.
+            reduceMotion: ReduceMotion.Never
+          },
+          finished => {
+            'worklet'
+            if (finished === true) scheduleOnRN(swept)
+          }
+        )
+      })
+    }
+    look()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      cancelAnimation(sweep)
+      sweep.value = 0
+    }
+  }, [reducedMotion, shown, sweep])
   const band = Math.max(80, width * 0.35)
+  const sweeping = useAnimatedStyle(
+    () => ({
+      transform: [{ translateX: -band + sweep.value * (width + band) }]
+    }),
+    [band, width]
+  )
   return (
     <View
+      ref={card}
       testID="draft-your-turn"
       accessibilityRole="alert"
       onLayout={event => {
         setWidth(event.nativeEvent.layout.width)
       }}
       style={{
-        backgroundColor: '#E8701A',
-        borderRadius: theme.rem(0.75),
+        backgroundColor: theme.turnCallColor,
+        borderRadius: theme.rem(theme.radiusRem),
         paddingVertical: theme.rem(0.9),
         paddingHorizontal: theme.rem(1),
         overflow: 'hidden'
       }}
     >
-      {width > 0 && (
+      {width > 0 && !reducedMotion && (
         <Animated.View
+          testID="draft-your-turn-sweep"
           pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: 0,
-            bottom: 0,
-            left: 0,
-            width: band,
-            flexDirection: 'row',
-            transform: [
-              {
-                translateX: sweep.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-band, width]
-                })
-              }
-            ]
-          }}
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: band,
+              flexDirection: 'row'
+            },
+            sweeping
+          ]}
         >
           {Array.from({ length: 24 }, (_, at) =>
             // A soft bell of light, brightest at its middle.
@@ -1402,14 +1819,18 @@ function YourTurnCard(): React.ReactElement {
           ).map((alpha, at) => (
             <View
               key={at}
-              style={{ flex: 1, backgroundColor: `rgba(255,255,255,${alpha})` }}
+              style={{
+                flex: 1,
+                backgroundColor: theme.turnCallTextColor,
+                opacity: alpha
+              }}
             />
           ))}
         </Animated.View>
       )}
       <Text
         style={{
-          color: '#ffffff',
+          color: theme.turnCallTextColor,
           fontFamily: theme.semiBoldTextFont,
           fontSize: theme.rem(1.125),
           fontWeight: '600'
@@ -1419,7 +1840,7 @@ function YourTurnCard(): React.ReactElement {
       </Text>
       <Text
         style={{
-          color: '#ffffff',
+          color: theme.turnCallTextColor,
           fontFamily: theme.regularTextFont,
           fontSize: theme.rem(1)
         }}
@@ -1435,31 +1856,135 @@ const pickOrderLabels: Record<DraftPickOrder, string> = {
   round_robin: 'Round robin'
 }
 
-/** Snake reverses the team order every other round; round robin repeats it. */
-function PickOrderChoice({
-  selected,
-  disabled,
-  onSelect,
-  fit = 'fill'
+/** The league's age cutoff, as league settings draws it. */
+function CutoffRow({
+  client,
+  leagueId,
+  board,
+  onChanged
 }: {
-  selected: DraftPickOrder
-  disabled: boolean
-  onSelect: (order: DraftPickOrder) => void
-  /** `content`: only as wide as its labels, a compact pill's size. */
-  fit?: 'fill' | 'content'
-}): React.ReactElement {
+  client: TeamStationClient
+  leagueId: string
+  board: DraftBoard
+  /** Reads the board again, once the cutoff is saved. */
+  onChanged: () => Promise<void>
+}): React.ReactElement | null {
+  if (!board.canAdmin || board.seasonYear == null) return null
   return (
-    <SegmentedPill
-      accessibilityLabel="Pick order"
-      options={[
-        { id: 'snake', label: pickOrderLabels.snake },
-        { id: 'round_robin', label: pickOrderLabels.round_robin }
-      ]}
-      selected={selected}
-      disabled={disabled}
-      onSelect={onSelect}
-      fit={fit}
-      size={fit === 'content' ? 'button' : 'small'}
+    <LeagueAgeCutoffRow
+      value={board.leagueAgeCutoff ?? null}
+      suggestedYear={board.seasonYear}
+      onSave={async leagueAgeCutoff => {
+        await client.updateGroup(
+          { kind: 'league', id: leagueId },
+          { leagueAgeCutoff }
+        )
+        await onChanged()
+      }}
     />
   )
 }
+
+/** The pick order alone, as a label and its value. */
+function PickOrderRow({
+  pickOrder
+}: {
+  pickOrder: DraftPickOrder
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  return (
+    <ListRow
+      title="Pick order"
+      keepTitle
+      end={
+        <Text style={[s.text, { marginLeft: 'auto' }]}>
+          {pickOrderLabels[pickOrder]}
+        </Text>
+      }
+    />
+  )
+}
+
+/**
+ * The picks that stand, latest first. Drawn again only for a new board, not
+ * for each letter of a search or a dialog: it grows to the whole pool.
+ */
+const PickHistory = React.memo(function PickHistory({
+  board
+}: {
+  board: DraftBoard
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const theme = useTheme()
+  const players = new Map(board.players.map(p => [p.userId, p.name]))
+  const teams = new Map(board.teams.map(t => [t.teamId, t.name]))
+  return (
+    <View style={{ gap: theme.rem(0.7) }}>
+      <Text style={[s.text, s.tableHeading]}>Pick history</Text>
+      <MotionListCard testID="draft-pick-history-rows" rests>
+        {board.picks
+          .filter(p => p.undoneAt == null)
+          .reverse()
+          .map(p => (
+            <ListRow
+              key={p.id}
+              title={p.turn + '. ' + (players.get(p.playerId) ?? 'Player')}
+              subtitle={teams.get(p.teamId)}
+              detail={
+                p.proxy
+                  ? 'Confirmed by admin proxy'
+                  : 'Confirmed by Manager/Head Coach'
+              }
+            />
+          ))}
+      </MotionListCard>
+    </View>
+  )
+})
+
+/** What a started draft was set up with; drawn again as `PickHistory` is. */
+const DraftSettings = React.memo(function DraftSettings({
+  client,
+  leagueId,
+  board,
+  onChanged,
+  onOpenTeam
+}: {
+  client: TeamStationClient
+  leagueId: string
+  board: DraftBoard
+  onChanged: () => Promise<void>
+  onOpenTeam?: (teamId: string, name: string) => void
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const theme = useTheme()
+  return (
+    <View style={{ gap: theme.rem(0.7) }}>
+      <Text style={[s.text, s.tableHeading]}>Draft settings</Text>
+      <DraftSourceSummary
+        board={board}
+        leading={
+          board.canAdmin && board.seasonYear != null ? (
+            <CutoffRow
+              client={client}
+              leagueId={leagueId}
+              board={board}
+              onChanged={onChanged}
+            />
+          ) : null
+        }
+      />
+      <DraftTeamOrder
+        teams={board.teams}
+        editable={false}
+        busy={false}
+        onOpenTeam={onOpenTeam}
+        onChange={() => undefined}
+        onRemove={() => undefined}
+      />
+      <ListCard>
+        <PickOrderRow pickOrder={board.pickOrder} />
+      </ListCard>
+    </View>
+  )
+})

@@ -156,7 +156,8 @@ export const SearchResultRow = memo(function SearchResultRow({
   remove,
   selected = false,
   disabled = false,
-  endSpace = 0
+  endSpace = 0,
+  corner
 }: {
   result: SearchResult
   accessibilityLabel: string
@@ -183,6 +184,13 @@ export const SearchResultRow = memo(function SearchResultRow({
   /** Room kept clear at the row's right, in points, for a control drawn
    * over it, so the text stops short of it. */
   endSpace?: number
+  /**
+   * A control drawn over the row, which it positions itself. It is inside
+   * the card: Android hands a native control's touch to the sibling with the
+   * greatest elevation first, so beside the card, which has one, a `Switch`
+   * is drawn on top and never gets its tap.
+   */
+  corner?: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -376,6 +384,7 @@ export const SearchResultRow = memo(function SearchResultRow({
           )
         )}
       </View>
+      {corner}
     </Card>
   )
 })

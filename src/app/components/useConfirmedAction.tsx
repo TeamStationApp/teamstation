@@ -8,8 +8,10 @@ import Animated, {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
+import { Expanding } from './Expanding'
 import { Modal } from './Modal'
-import { useLastDefined, usePresence, useStateMotion } from './stateMotion'
+import { RisingSheet, useSheetPresence } from './RisingSheet'
+import { useLastDefined, useStateMotion } from './stateMotion'
 
 export interface ConfirmedAction {
   title: string
@@ -104,8 +106,11 @@ export function useConfirmedAction(
   }
   const open = action?.visit === visit.current
   const shown = useLastDefined(open ? action : undefined)
+  // Kept drawn, the sheet leaves with the error or the spinner it showed.
+  const last = useRef({ error, busy })
+  if (open) last.current = { error, busy }
   const motion = useStateMotion()
-  const present = usePresence(open)
+  const present = useSheetPresence(open)
   const dim = useSharedValue(0)
   useEffect(() => {
     dim.value = motion.timing(open ? 1 : 0)
@@ -142,47 +147,40 @@ export function useConfirmedAction(
                   onPress={close}
                 />
               </Animated.View>
-              {open && (
-                <Animated.View
-                  entering={motion.slideUp}
-                  exiting={motion.slideDown}
-                  style={styles.sheet}
-                  accessibilityLabel={shown.sheetLabel ?? 'Confirm change'}
+              <RisingSheet
+                up={open}
+                testID="confirmed-action-sheet"
+                style={styles.sheet}
+                accessibilityLabel={shown.sheetLabel ?? 'Confirm change'}
+              >
+                <Text style={styles.title}>{shown.title}</Text>
+                <Text style={styles.detail}>{shown.detail}</Text>
+                <Expanding
+                  testID="confirmed-action-error"
+                  open={last.current.error !== ''}
+                  gap={theme.rem(SHEET_GAP_REM)}
                 >
-                  <Text style={styles.title}>{shown.title}</Text>
-                  <Text style={styles.detail}>{shown.detail}</Text>
-                  {error !== '' && (
-                    <Animated.Text
-                      entering={motion.entering}
-                      layout={motion.layout}
-                      accessibilityRole="alert"
-                      style={styles.error}
-                    >
-                      {error}
-                    </Animated.Text>
-                  )}
-                  <Animated.View layout={motion.layout}>
-                    <Button
-                      testID={shown.testID}
-                      label={shown.label}
-                      accessibilityLabel={shown.accessibilityLabel}
-                      color={theme.dangerColor}
-                      busy={busy}
-                      onPress={() => {
-                        confirm().catch(() => undefined)
-                      }}
-                    />
-                  </Animated.View>
-                  <Animated.View layout={motion.layout}>
-                    <CancelAction
-                      destructivePrimary
-                      label="Cancel"
-                      disabled={busy}
-                      onPress={close}
-                    />
-                  </Animated.View>
-                </Animated.View>
-              )}
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {last.current.error}
+                  </Text>
+                </Expanding>
+                <Button
+                  testID={shown.testID}
+                  label={shown.label}
+                  accessibilityLabel={shown.accessibilityLabel}
+                  color={theme.dangerColor}
+                  busy={last.current.busy}
+                  onPress={() => {
+                    confirm().catch(() => undefined)
+                  }}
+                />
+                <CancelAction
+                  destructivePrimary
+                  label="Cancel"
+                  disabled={last.current.busy}
+                  onPress={close}
+                />
+              </RisingSheet>
             </View>
           </Modal>
         )
@@ -229,6 +227,9 @@ export function useConfirmedAction(
       )
   }
 }
+/** The space between the sheet's lines and buttons, in rem. */
+const SHEET_GAP_REM = 0.75
+
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
   behind: {
@@ -247,7 +248,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.cardBackgroundColor,
     padding: theme.rem(1.25),
     paddingBottom: theme.rem(2),
-    gap: theme.rem(0.75),
+    gap: theme.rem(SHEET_GAP_REM),
     borderTopLeftRadius: theme.rem(1),
     borderTopRightRadius: theme.rem(1)
   },

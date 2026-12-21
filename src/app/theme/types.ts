@@ -150,6 +150,13 @@ export interface Theme {
   liveActionColor: string
   /** The Replay button on a game's hero: white on it, at least 4.5:1. */
   replayActionColor: string
+  /**
+   * The draft's your-turn card, which calls the person to pick: white on it,
+   * at least 4.5:1.
+   */
+  turnCallColor: string
+  /** The your-turn card's text, on `turnCallColor`. */
+  turnCallTextColor: string
   scheduledColor: string
 
   /**

@@ -69,6 +69,10 @@ describe('the league age cutoff row', function () {
     await pressRow('league-age-cutoff-suggest')
     expect(page()).contains('2027-08-31')
     await pressRow('league-age-cutoff-clear')
+    // The cleared date fades out over Not set.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 500))
+    })
     expect(page()).not.contains('2027-08-31')
     await pressRow('league-age-cutoff-suggest')
     await click('Save')

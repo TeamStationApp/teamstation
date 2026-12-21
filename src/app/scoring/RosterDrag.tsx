@@ -10,14 +10,17 @@ import React, {
 import { Text } from 'react-native'
 import Animated, {
   Easing,
-  ReduceMotion,
   useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  useSharedValue
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { MOVE_MS, REDUCED_MS, useStateMotion } from '../components/stateMotion'
+import {
+  MOVE_MS,
+  REDUCED_MS,
+  steadyTiming,
+  useStateMotion
+} from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import {
@@ -27,6 +30,7 @@ import {
   useRosterHover
 } from './RosterDragContext'
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
+import type { RosterPoint, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
@@ -47,6 +51,12 @@ export function slideEasing(t: number): number {
  * caller may first save it.
  */
 const KEYBOARD_SLIDE_WAIT_MS = 2000
+/** How far a mouse pressed on a card's link moves before it is a drag. */
+const LINK_DRAG_DISTANCE = 4
+/** Whether a contact is on a link in a card: a tap or a click opens it. */
+const onLink = (target: EventTarget): boolean =>
+  (target as Element).closest('[role="link"]') != null
+
 /** A reorderable card, as its keyboard drop sees it. */
 interface KeyboardRow {
   /** The card's own box, once drawn. */
@@ -168,6 +178,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const latest = useRef(props)
   latest.current = props
   const contact = useRef<{ pointer: number; kind: string } | null>(null)
+  /** Where a mouse went down on a link: a click there, unless it moves. */
+  const pressed = useRef<RosterPoint | null>(null)
   const [hold] = useState(
     () =>
       new RosterHold(
@@ -185,6 +197,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const cancel = useCallback((): void => {
     hold.cancel()
     contact.current = null
+    pressed.current = null
     if (engine.active?.id === latest.current.playerId) engine.cancel()
   }, [engine, hold])
   useEffect(() => {
@@ -224,6 +237,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       const tap = hold.finish()
       const touch = event.changedTouches[0]
       contact.current = null
+      // A tap on a link is the link's: the browser's click opens it.
+      if (tap && !active && onLink(event.target!)) return
       // Prevent the synthetic click; short taps are handled exactly once here.
       if (event.cancelable) event.preventDefault()
       moved.current = true
@@ -326,12 +341,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       place.style.zIndex = '1'
     }
     slide.value = shift
-    slide.value = withTiming(
+    // On a steady clock: a slow frame ends the slide later, rather than the
+    // cards jumping to their places.
+    slide.value = steadyTiming(
       0,
       {
         duration: motion.reducedMotion ? REDUCED_MS : MOVE_MS,
-        easing: slideEasing,
-        reduceMotion: ReduceMotion.Never
+        easing: slideEasing
       },
       () => {
         // Ended or replaced: a later slide of this card has its own number.
@@ -345,7 +361,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const drops = props.onDropPlayer != null
   useEffect(() => {
     if (token == null || !drops) return
-    engine.targets.set(token, {
+    const target: RosterTarget = {
       measure: async () => {
         const rect = node.current!.getBoundingClientRect()
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
@@ -356,9 +372,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       drop: (id, edge) => {
         latest.current.onDropPlayer?.(id, edge)
       }
-    })
+    }
+    engine.targets.set(token, target)
     return () => {
-      engine.targets.delete(token)
+      // A row that moved into this one's place may hold the token by now.
+      if (engine.targets.get(token) === target) engine.targets.delete(token)
     }
   }, [engine, clip, token, drops, props.insertion, props.fixed])
   useRosterHover(engine, token != null && drops ? token : undefined, setHover)
@@ -370,6 +388,16 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const onGrip = (target: EventTarget): boolean => {
     const grip = (target as Element).closest('[data-roster-grip]')
     return grip != null && node.current?.contains(grip) === true
+  }
+  /** Lifts the card at `point` and keeps the mouse until it is let go. */
+  const lift = (
+    event: React.PointerEvent<HTMLDivElement>,
+    point: RosterPoint
+  ): void => {
+    if (props.playerId == null) return
+    pressed.current = null
+    engine.begin(props.playerId, props.label ?? '', point, source)
+    event.currentTarget.setPointerCapture(event.pointerId)
   }
   const release = async (
     event: React.PointerEvent<HTMLDivElement>,
@@ -454,6 +482,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         event.stopPropagation()
         moved.current = false
         releasing.current = false
+        pressed.current = null
         // A drag makes its own room as it goes.
         forgetKeyboardDrop(engine)
         contact.current = { pointer: event.pointerId, kind: event.pointerType }
@@ -462,8 +491,9 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           props.immediateMouseDrag === true &&
           event.pointerType === 'mouse'
         ) {
-          engine.begin(props.playerId, props.label ?? '', point, source)
-          event.currentTarget.setPointerCapture(event.pointerId)
+          // Captured, the mouse's click would go to the card, not the link.
+          if (onLink(event.target)) pressed.current = point
+          else lift(event, point)
         } else hold.start(point, onGrip(event.target))
       }}
       onPointerMove={event => {
@@ -478,6 +508,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           return
         }
         hold.move({ x: event.clientX, y: event.clientY })
+        const from = pressed.current
+        if (
+          from != null &&
+          Math.hypot(event.clientX - from.x, event.clientY - from.y) >=
+            LINK_DRAG_DISTANCE
+        )
+          lift(event, from)
         if (props.playerId != null && engine.active?.id === props.playerId) {
           engine.move({ x: event.clientX, y: event.clientY }).catch(() => {
             engine.cancel()
@@ -487,6 +524,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       }}
       onPointerUp={event => {
         if (event.pointerType === 'touch') return
+        pressed.current = null
         const tap = contact.current != null && hold.finish()
         if (contact.current != null && !tap) moved.current = true
         contact.current = null
@@ -504,7 +542,12 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           engine.cancel()
         })
       }}
-      onPointerLeave={() => {
+      onPointerLeave={event => {
+        // A quick drag off the link leaves the card before it moves on it.
+        if (pressed.current != null) {
+          lift(event, pressed.current)
+          return
+        }
         if (
           !hold.active &&
           engine.active?.id !== props.playerId &&

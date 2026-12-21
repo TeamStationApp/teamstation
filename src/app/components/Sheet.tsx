@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   useAnimatedStyle,
@@ -8,7 +8,8 @@ import Animated, {
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
-import { usePresence, useStateMotion } from './stateMotion'
+import { RisingSheet, useSheetPresence } from './RisingSheet'
+import { useStateMotion } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface SheetProps {
@@ -133,7 +134,10 @@ function KeptSheet(
   const insets = useInsets()
   const close = closable ? onClose : undefined
   const motion = useStateMotion()
-  const present = usePresence(visible)
+  const present = useSheetPresence(visible)
+  // What it showed goes on showing while it leaves.
+  const shown = useRef(children)
+  if (visible) shown.current = children
   const dim = useSharedValue(0)
   useEffect(() => {
     dim.value = motion.timing(visible ? 1 : 0)
@@ -158,23 +162,18 @@ function KeptSheet(
             onPress={close}
           />
         </Animated.View>
-        {visible && (
-          <Animated.View
-            entering={motion.slideUp}
-            exiting={motion.slideDown}
-            style={[
-              styles.sheet,
-              style,
-              {
-                paddingBottom: Math.max(insets.bottom, bottom ?? theme.rem(1.5))
-              }
-            ]}
-            testID={testID}
-            accessibilityViewIsModal
-          >
-            {children}
-          </Animated.View>
-        )}
+        <RisingSheet
+          up={visible}
+          style={[
+            styles.sheet,
+            style,
+            { paddingBottom: Math.max(insets.bottom, bottom ?? theme.rem(1.5)) }
+          ]}
+          testID={testID}
+          accessibilityViewIsModal
+        >
+          {shown.current}
+        </RisingSheet>
       </View>
     </Modal>
   )

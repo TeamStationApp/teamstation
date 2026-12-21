@@ -6,6 +6,7 @@ import {
   validReading
 } from '../../common/assessmentRubric'
 import { Button } from '../components/Button'
+import { Expanding } from '../components/Expanding'
 import { PickerDialog } from '../components/PickerDialog'
 import { Wheel } from '../components/Wheel'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -89,11 +90,11 @@ export function AssessmentWheel({
             onSubmitEditing={finish}
             style={styles.input}
           />
-          {invalid && (
+          <Expanding testID="assessment-rating-invalid" open={invalid}>
             <Text accessibilityRole="alert" style={styles.hint}>
               Enter a value within the displayed range and increment.
             </Text>
-          )}
+          </Expanding>
           <View style={styles.actions}>
             <Button
               label="Cancel"

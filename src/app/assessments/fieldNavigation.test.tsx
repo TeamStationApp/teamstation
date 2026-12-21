@@ -8,6 +8,7 @@ import type { TeamStationClient } from '../../common/api'
 import { fieldExample } from '../../test/assessmentExamples'
 import { button, click, mountAssessment } from '../../test/assessmentUiHarness'
 import { responderDrag } from '../../test/responderDrag'
+import { EXIT_MS } from '../components/stateMotion'
 import { LeagueDraftScreen } from '../drafts/LeagueDraftScreen'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentTable } from './AssessmentTable'
@@ -106,7 +107,6 @@ describe('league field navigation', () => {
         <AssessmentEntry
           data={fieldExample()}
           userId="cal"
-          onBack={() => {}}
           onWrite={async () => ({ version: 2 })}
         />
       )
@@ -146,7 +146,6 @@ describe('league field navigation', () => {
       <AssessmentEntry
         data={fieldExample()}
         userId="cal"
-        onBack={() => {}}
         onWrite={async () => ({ version: 2 })}
       />
     )
@@ -183,7 +182,6 @@ describe('league field navigation', () => {
           <AssessmentEntry
             data={fieldExample()}
             userId="cal"
-            onBack={() => {}}
             onWrite={async () => ({ version: 2 })}
           />
         )
@@ -214,7 +212,6 @@ describe('league field navigation', () => {
       <AssessmentEntry
         data={fieldExample()}
         userId="cal"
-        onBack={() => {}}
         onWrite={async () =>
           await new Promise((resolve, reject) => {
             answers.push(fail => {
@@ -266,12 +263,14 @@ describe('league field navigation', () => {
     await act(async () => {
       answers.shift()!(false)
     })
+    // The spinner fades out as the check fades in over it.
     expect(mark('Saved')).not.eq(null)
-    expect(mark('Saving')).eq(null)
+    expect(mark('Saving')).not.eq(null)
     expect(shape()).deep.eq(idle)
     await wait(1700)
+    expect(mark('Saving')).eq(null)
     expect(mark('Saved')).not.eq(null)
-    await wait(600)
+    await wait(900)
     expect(mark('Saved')).eq(null)
     expect(slot().childElementCount).eq(1)
     expect(slot().textContent).eq('10')
@@ -284,6 +283,9 @@ describe('league field navigation', () => {
     expect(row.textContent).contains('Connection interrupted')
     expect(button('Retry save')).not.eq(null)
     expect(row.childElementCount).eq(2)
+    // The spinner fades out where it was, rather than going in one frame.
+    expect(mark('Saving')).not.eq(null)
+    await wait(EXIT_MS + 80)
     expect(mark('Saving')).eq(null)
     expect(mark('Saved')).eq(null)
   })

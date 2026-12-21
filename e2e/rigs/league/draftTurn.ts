@@ -41,7 +41,12 @@ export async function turnIs(
           n.getBoundingClientRect().height > 0
       )
       if (leaves.length !== 1) return false
-      const row = leaves[0].nextElementSibling
+      // The heading cross-fades in a view of its own: the row follows the
+      // nearest of its holders that has a next sibling.
+      let holder: Element | null = leaves[0]
+      while (holder !== null && holder.nextElementSibling === null)
+        holder = holder.parentElement
+      const row = holder === null ? null : holder.nextElementSibling
       if (row === null) return false
       return [...row.querySelectorAll('div, span')].some(
         n => n.children.length === 0 && String(n.textContent).trim() === name
@@ -53,9 +58,33 @@ export async function turnIs(
 }
 
 /** Every node the phone draws, with a size. */
-async function shownNodes(m: Phone): Promise<HierarchyNode[]> {
+export async function shownNodes(m: Phone): Promise<HierarchyNode[]> {
   return flatten((await m.hierarchy()) as HierarchyNode).filter(
     n => n.bounds != null && n.bounds.height > 0 && n.bounds.width > 0
+  )
+}
+
+/**
+ * The screen's height: the tallest node that starts at its corner. A page's
+ * content starts inside that, and can run far past the screen's foot.
+ */
+export function screenHeight(nodes: HierarchyNode[]): number {
+  return Math.max(
+    ...nodes
+      .filter(n => n.bounds?.x === 0 && n.bounds.y === 0)
+      .map(n => n.bounds!.height)
+  )
+}
+
+/** The screen's width: the narrowest node that starts at its corner and is as tall. */
+function screenWidth(nodes: HierarchyNode[]): number {
+  const height = screenHeight(nodes)
+  return Math.min(
+    ...nodes
+      .filter(
+        n => n.bounds?.x === 0 && n.bounds.y === 0 && n.bounds.height === height
+      )
+      .map(n => n.bounds!.width)
   )
 }
 
@@ -63,10 +92,8 @@ async function shownNodes(m: Phone): Promise<HierarchyNode[]> {
  * The band of the screen a tap or a read may trust: below the header and
  * above the docked search field and the tab bar.
  */
-function band(nodes: HierarchyNode[]): { top: number; bottom: number } {
-  const height = Math.max(
-    ...nodes.map(n => (n.bounds?.y ?? 0) + (n.bounds?.height ?? 0))
-  )
+export function band(nodes: HierarchyNode[]): { top: number; bottom: number } {
+  const height = screenHeight(nodes)
   const dock = nodes.find(
     n => n.id?.endsWith('search-field-input') === true
   )?.bounds
@@ -80,12 +107,28 @@ function band(nodes: HierarchyNode[]): { top: number; bottom: number } {
 }
 
 /**
+ * What `band` shows and where, as one string: the same again after a swipe
+ * means the page is at that end.
+ */
+export function placesIn(nodes: HierarchyNode[]): string {
+  const { top, bottom } = band(nodes)
+  return nodes
+    .filter(n => n.bounds!.y > top && n.bounds!.y < bottom)
+    .map(n => label(n) + '@' + Math.round(n.bounds!.y))
+    .join('\n')
+}
+
+/**
  * Scrolls from inside the content, then taps only when the full row clears
- * the search dock and tabs.
+ * the search dock and tabs. A row out of the page is not in the tree, so
+ * the scroll goes down until the page stops moving, then turns: a page still
+ * loading can have been scrolled past the row before it was drawn.
  */
 export async function tapRow(m: Phone, pattern: string): Promise<void> {
   const target = new RegExp(pattern)
-  for (let attempt = 0; attempt < 24; attempt++) {
+  let up = false
+  let last = ''
+  for (let attempt = 0; attempt < 36; attempt++) {
     const nodes = await shownNodes(m)
     const { top, bottom } = band(nodes)
     const matches = nodes.filter(n => target.test(label(n)))
@@ -94,16 +137,23 @@ export async function tapRow(m: Phone, pattern: string): Promise<void> {
     )
     if (visible?.bounds != null) {
       const b = visible.bounds
+      // A pool row is as wide as its columns, which run past the screen: its
+      // middle is that of what shows.
+      const left = Math.max(b.x, 0)
+      const right = Math.min(b.x + b.width, screenWidth(nodes))
       await m.tapOn({
         point:
-          Math.round(b.x + b.width / 2) + ',' + Math.round(b.y + b.height / 2)
+          Math.round((left + right) / 2) + ',' + Math.round(b.y + b.height / 2)
       })
       return
     }
-    const above = matches.some(n => n.bounds!.y < top)
+    const places = placesIn(nodes)
+    if (matches.length > 0) up = matches.some(n => n.bounds!.y <= top)
+    else if (places === last) up = !up
+    last = places
     await m.swipe({
-      start: above ? '45%, 35%' : '45%, 61%',
-      end: above ? '45%, 59%' : '45%, 35%',
+      start: up ? '45%, 35%' : '45%, 61%',
+      end: up ? '45%, 59%' : '45%, 35%',
       duration: 360
     })
   }

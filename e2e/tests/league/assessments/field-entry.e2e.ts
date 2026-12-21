@@ -8,6 +8,7 @@ import {
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
+import { proof } from '../../../rigs/league/assessmentPeople'
 import {
   flatten,
   type HierarchyNode
@@ -167,6 +168,7 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     },
     m
   )
+  if (web != null && !narrow) await proof(ctx, web, 'assessment-entry-1440.png')
   // Reopen the overview through its own navigation and inspect the authored sheet.
   if (web != null) await m.openLink({ link: ctx.stack.origin + path })
   else await openInApp(m, appId!, appLink(path))
@@ -180,6 +182,8 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
   await m.assertVisible({ text: 'Assessor ratings for player .*' })
   await m.assertVisible({ text: 'Uma Lee' })
   await m.tapOn({ text: '^Done$' })
+  if (web != null && !narrow)
+    await proof(ctx, web, 'assessment-results-1440.png')
 }
 
 export default defineHarness({

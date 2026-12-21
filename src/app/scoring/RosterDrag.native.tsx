@@ -17,7 +17,7 @@ import {
   useRosterHover
 } from './RosterDragContext'
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
-import type { RosterGesture } from './rosterGesture'
+import type { RosterGesture, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
@@ -215,7 +215,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const drops = props.onDropPlayer != null
   useEffect(() => {
     if (token == null || !drops) return
-    engine.targets.set(token, {
+    const target: RosterTarget = {
       measure: async () => await measureRosterView(ref.current),
       clip,
       insertion: props.insertion,
@@ -223,9 +223,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       drop: (id, edge) => {
         latest.current.onDropPlayer?.(id, edge)
       }
-    })
+    }
+    engine.targets.set(token, target)
     return () => {
-      engine.targets.delete(token)
+      // A row that moved into this one's place may hold the token by now.
+      if (engine.targets.get(token) === target) engine.targets.delete(token)
     }
   }, [engine, clip, token, drops, props.insertion, props.fixed])
   useRosterHover(engine, token != null && drops ? token : undefined, setHover)

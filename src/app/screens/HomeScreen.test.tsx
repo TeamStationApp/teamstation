@@ -25,14 +25,19 @@ import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
+import { Expanding } from '../components/Expanding'
+import { MotionListCard } from '../components/MotionListCard'
 import { SceneShownProvider } from '../components/sceneShown'
+import { columnSpace } from '../components/Screen'
+import { EXIT_MS } from '../components/stateMotion'
 import { parseRoute, routePath } from '../navigation/routes'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
 import { LIVE_DELAY_SEC } from '../player/liveDelay'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
-import { ThemeProvider } from '../theme/ThemeContext'
-import { HomeScreen } from './HomeScreen'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { HomeScreen, RUNS_FRESH_MS } from './HomeScreen'
+import { useRunPage } from './runPages'
 
 /** An hour after the recent game's start: inside its three days. */
 const JUST_AFTER = (): number => Date.parse('2026-05-20T18:00:00.000Z')
@@ -433,13 +438,14 @@ async function mount(setup: Setup = {}): Promise<Calls> {
   document.body.appendChild(host)
   root = createRoot(host)
   homeShown = true
+  later = 0
   const tree = (): React.ReactElement => (
     <SceneShownProvider value={homeShown}>
       <NoticesProvider notices={notices}>
         <ThemeProvider>
           <HomeScreen
             client={client}
-            now={JUST_AFTER}
+            now={() => JUST_AFTER() + later}
             onCreateGroup={() => undefined}
             onOpenTeam={opened => calls.teams.push(opened)}
             onOpenSeason={opened => calls.seasons.push(opened)}
@@ -498,6 +504,24 @@ async function mount(setup: Setup = {}): Promise<Calls> {
 /** Whether the stack has Home on show, and Home drawn again for it. */
 let homeShown = true
 let redraw: () => Promise<void> = async () => undefined
+/** How long after `JUST_AFTER` it is on Home's clock. */
+let later = 0
+
+/** Opens and leaves a draft's or an assessment's page, as Home sees it. */
+async function visitRunPage(): Promise<void> {
+  function Page(): null {
+    useRunPage()
+    return null
+  }
+  const host = document.createElement('div')
+  const page = createRoot(host)
+  await act(async () => {
+    page.render(<Page />)
+  })
+  await act(async () => {
+    page.unmount()
+  })
+}
 
 function text(): string {
   return document.body.textContent ?? ''
@@ -1521,6 +1545,79 @@ describe('the home screen’s assessments and drafts', function () {
     expect(runRows()).deep.equals([])
   })
 
+  it('reads them again on the return from a draft, dropping one that finished and showing one that started', async function () {
+    let drafts = [draftRow('lea_alta', 'd_live', 'Spring draft', 'live')]
+    const calls = await mount({
+      groups: async () => [pictured('lea_alta', 'Alta League')],
+      assessments: async () => [],
+      drafts: async () => drafts,
+      runs: true
+    })
+    await act(async () => {
+      await delay(20)
+    })
+    expect(runRows()).deep.equals(['Run Draft, Spring draft'])
+    const asked = calls.asked.length
+    // The draft opens over Home, finishes there, and another one starts.
+    homeShown = false
+    await redraw()
+    drafts = [
+      draftRow('lea_alta', 'd_live', 'Spring draft', 'finished'),
+      draftRow('lea_alta', 'd_next', 'Autumn draft', 'live')
+    ]
+    await visitRunPage()
+    expect(calls.asked, 'covered, Home asks nothing').length(asked)
+    homeShown = true
+    await redraw()
+    await act(async () => {
+      await delay(EXIT_MS + 100)
+    })
+    expect(runRows()).deep.equals(['Run Draft, Autumn draft'])
+    // Once a return: the league's two lists.
+    expect(calls.asked).length(asked + 2)
+  })
+
+  it('asks for nothing on Back from any other page, until the last read is a minute old, and again after one that failed', async function () {
+    let down = false
+    const calls = await mount({
+      groups: async () => [pictured('lea_alta', 'Alta League')],
+      assessments: async () => [],
+      drafts: async () => {
+        if (down) throw new Error('No signal')
+        return [draftRow('lea_alta', 'd_live', 'Spring draft', 'live')]
+      },
+      runs: true
+    })
+    const back = async (): Promise<number> => {
+      const asked = calls.listed.length
+      homeShown = false
+      await redraw()
+      homeShown = true
+      await redraw()
+      await act(async () => {
+        await delay(20)
+      })
+      return calls.listed.length - asked
+    }
+    await act(async () => {
+      await delay(20)
+    })
+    expect(calls.listed).length(2)
+    expect([await back(), await back()]).deep.equals([0, 0])
+    expect(runRows()).deep.equals(['Run Draft, Spring draft'])
+    later = RUNS_FRESH_MS - 1
+    expect(await back()).equals(0)
+    later = RUNS_FRESH_MS
+    expect(await back(), 'the league’s two lists').equals(2)
+    expect(await back()).equals(0)
+    await visitRunPage()
+    down = true
+    expect(await back()).equals(2)
+    down = false
+    expect(await back(), 'the last read failed').equals(2)
+    expect(await back()).equals(0)
+  })
+
   it('reads at most four leagues at a time, two list requests each', async function () {
     const leagues = Array.from({ length: 12 }, (_, i) =>
       pictured(`lea_${String(i).padStart(2, '0')}`, `League ${i}`)
@@ -1630,6 +1727,102 @@ describe('the home screen’s assessments and drafts', function () {
     } finally {
       await phone.done()
     }
+  })
+})
+
+/** Every mounted instance of `type`, with its props and key. */
+function mountedOf(
+  type: unknown
+): Array<{ key: string | null; props: Record<string, any> }> {
+  let fiber: any
+  for (const host of document.body.querySelectorAll('*')) {
+    const at = Object.keys(host).find(k => k.startsWith('__reactContainer'))
+    if (at == null) continue
+    fiber = (host as unknown as Record<string, any>)[at].stateNode.current
+    break
+  }
+  if (fiber == null) return []
+  const found: Array<{ key: string | null; props: Record<string, any> }> = []
+  const walk = (node: any): void => {
+    for (let child = node; child != null; child = child.sibling) {
+      if (child.type === type)
+        found.push({ key: child.key, props: child.memoizedProps })
+      if (child.child != null) walk(child.child)
+    }
+  }
+  walk(fiber.child)
+  return found
+}
+
+/** The bottom margin of the row of create cards. */
+function cardsMargin(): string {
+  let node: HTMLElement | null = largeCard('Create League')
+  while (node != null && getComputedStyle(node).flexWrap !== 'wrap')
+    node = node.parentElement
+  return getComputedStyle(node!).marginBottom
+}
+
+describe('the home screen’s assessments and drafts, as they come and go (M5)', function () {
+  confirmedChatAgeHooks()
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  })
+
+  it('grows the section open in the column’s gap and keys its rows by run', async function () {
+    await mount({
+      runs: true,
+      groups: async () => [pictured('lea_alta', 'Alta League')],
+      assessments: async leagueId => [
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open', true)
+      ],
+      drafts: async leagueId => [
+        draftRow(leagueId, 'd_live', 'Spring draft', 'live')
+      ]
+    })
+    await act(async () => {
+      await delay(20)
+    })
+    const section = mountedOf(Expanding).find(
+      one => one.props.testID === 'home-runs'
+    )!
+    expect(section.props.appear).equals(true)
+    expect(section.props.open).equals(true)
+    expect(section.props.gap).equals(columnSpace(getTheme()))
+    const card = mountedOf(MotionListCard).find(
+      one => one.props.testID === 'home-runs-rows'
+    )!
+    expect(
+      (card.props.children as React.ReactElement[]).map(row => row.key)
+    ).deep.equals(['assessment:sat', 'draft:d_live'])
+  })
+
+  it('counts the shut section as nothing after the hero', async function () {
+    const setup = {
+      groups: async () => [],
+      recent: async () => null
+    }
+    await mount(setup)
+    const without = cardsMargin()
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    await mount({ ...setup, runs: true })
+    await act(async () => {
+      await delay(20)
+    })
+    const section = mountedOf(Expanding).find(
+      one => one.props.testID === 'home-runs'
+    )!
+    expect(section.props.open).equals(false)
+    expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
+    expect(cardsMargin()).equals(without)
+    expect(without).equals('0px')
   })
 })
 

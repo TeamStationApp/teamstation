@@ -76,10 +76,19 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
     /Space Grotesk|Quicksand/
   )
   await tapId(admin, 'league-age-cutoff-suggest')
+  // The row shows the chosen date once Not set has faded out under it.
+  const row = '[data-testid="league-age-cutoff-date"]'
+  await until(
+    admin,
+    (css: string) =>
+      [...document.querySelectorAll(css)].every(n =>
+        /\d{4}-08-31/.test(String(n.textContent))
+      ),
+    row
+  )
   const selected = await admin.web.evaluate(
-    () =>
-      document.querySelector('[data-testid="league-age-cutoff-date"]')!
-        .textContent!
+    (css: string) => document.querySelector(css)!.textContent!,
+    row
   )
   const suggested = /\d{4}-08-31/.exec(selected)![0]
   const earlier = suggested.slice(0, 8) + '30'

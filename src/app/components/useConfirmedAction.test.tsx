@@ -4,7 +4,7 @@ import React, { act } from 'react'
 import { Text } from 'react-native'
 
 import { click, mountAssessment } from '../../test/assessmentUiHarness'
-import { REDUCED_MS } from './stateMotion'
+import { EXIT_MS } from './stateMotion'
 import { type ConfirmedAction, useConfirmedAction } from './useConfirmedAction'
 
 let close: (() => Promise<void>) | undefined
@@ -65,7 +65,7 @@ function Confirming({
 
 async function settle(): Promise<void> {
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, REDUCED_MS + 80))
+    await new Promise(resolve => setTimeout(resolve, EXIT_MS + 120))
   })
 }
 
@@ -90,6 +90,10 @@ describe('a confirmed action', function () {
       await click('Remove')
       await settle()
       expect(page()).contains('The draft changed.')
+      // Kept drawn, its error line grows in and collapses (`Expanding`).
+      expect(
+        document.querySelector('[data-testid="confirmed-action-error"]') != null
+      ).eq(keepDrawn === true)
       await click('Remove')
       await settle()
       if (keepDrawn === true) await settle()

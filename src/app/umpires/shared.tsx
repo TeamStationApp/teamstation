@@ -176,7 +176,11 @@ const getStyles = cacheStyles((t: Theme) => ({
     paddingVertical: 0,
     minHeight: 42
   },
-  error: { color: t.dangerColor, fontSize: t.rem(1) },
+  error: {
+    fontFamily: t.regularTextFont,
+    fontSize: t.rem(1),
+    color: t.dangerColor
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

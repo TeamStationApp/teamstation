@@ -16,10 +16,12 @@ import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
+import { Expanding } from './Expanding'
 import { browserNavigator, isIosWebKit } from './iosWebKit'
 import { Modal } from './Modal'
 import { PickerDialog } from './PickerDialog'
 import { RadioMark } from './RadioMark'
+import { StateCrossFade } from './StateCrossFade'
 import { TextField } from './TextField'
 import { Wheel } from './Wheel'
 
@@ -263,15 +265,18 @@ export function CalendarPicker({
             step(-1)
           }}
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Choose month: ${months[month]}`}
-          onPress={() => {
-            setChoosingMonth(held => !held)
-          }}
-        >
-          <Text style={styles.value}>{months[month]}</Text>
-        </Pressable>
+        <StateCrossFade id={String(month)} style={styles.month}>
+          <Pressable
+            style={styles.monthName}
+            accessibilityRole="button"
+            accessibilityLabel={`Choose month: ${months[month]}`}
+            onPress={() => {
+              setChoosingMonth(held => !held)
+            }}
+          >
+            <Text style={styles.value}>{months[month]}</Text>
+          </Pressable>
+        </StateCrossFade>
         <Button
           label="Next"
           accessibilityLabel="Next month"
@@ -309,78 +314,84 @@ export function CalendarPicker({
           )
         }}
       />
-      {choosingMonth ? (
-        // Twelve choices in rows: a grid of plain cells, never pills.
-        <View style={styles.months}>
-          {months.map((name, index) => (
-            <Pressable
-              key={name}
-              accessibilityRole="button"
-              accessibilityLabel={name}
-              aria-selected={index === month}
-              onPress={() => {
-                setMonth(index)
-                setChoosingMonth(false)
-              }}
-              style={({ pressed }) => [
-                styles.monthCell,
-                index === month && styles.selected,
-                pressed && index !== month && styles.cellPressed
-              ]}
-            >
-              <Text
-                style={[
-                  styles.monthText,
-                  index === month && styles.selectedText
-                ]}
-              >
-                {name.slice(0, 3)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : (
-        <View style={styles.grid}>
-          {WEEKDAY_LETTERS.map(name => (
-            <Text key={name} style={styles.weekday}>
-              {name}
-            </Text>
-          ))}
-          {Array.from({ length: blanks }, (_, index) => (
-            <View key={`blank-${index}`} style={styles.day} />
-          ))}
-          {Array.from({ length: days }, (_, index) => {
-            const date = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
-            return (
-              <Pressable
-                key={date}
-                accessibilityRole="button"
-                accessibilityLabel={`Choose ${date}`}
-                accessibilityState={{ selected: date === selected }}
-                disabled={!validYear}
-                onPress={() => {
-                  setSelected(date)
-                }}
-                style={[styles.day, date === selected && styles.selected]}
-              >
-                <Text
-                  style={[
-                    styles.value,
-                    date === selected && styles.selectedText
+      {/* The twelve months and a month's days cross-fade, one month into the
+          next too, and what sits below follows their height. */}
+      <Expanding open resize>
+        <StateCrossFade id={choosingMonth ? 'months' : `${year}-${month}`}>
+          {choosingMonth ? (
+            // Twelve choices in rows: a grid of plain cells, never pills.
+            <View style={styles.months}>
+              {months.map((name, index) => (
+                <Pressable
+                  key={name}
+                  accessibilityRole="button"
+                  accessibilityLabel={name}
+                  aria-selected={index === month}
+                  onPress={() => {
+                    setMonth(index)
+                    setChoosingMonth(false)
+                  }}
+                  style={({ pressed }) => [
+                    styles.monthCell,
+                    index === month && styles.selected,
+                    pressed && index !== month && styles.cellPressed
                   ]}
                 >
-                  {index + 1}
+                  <Text
+                    style={[
+                      styles.monthText,
+                      index === month && styles.selectedText
+                    ]}
+                  >
+                    {name.slice(0, 3)}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <View style={styles.grid}>
+              {WEEKDAY_LETTERS.map(name => (
+                <Text key={name} style={styles.weekday}>
+                  {name}
                 </Text>
-              </Pressable>
-            )
-          })}
-        </View>
-      )}
-      {!validYear && (
+              ))}
+              {Array.from({ length: blanks }, (_, index) => (
+                <View key={`blank-${index}`} style={styles.day} />
+              ))}
+              {Array.from({ length: days }, (_, index) => {
+                const date = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
+                return (
+                  <Pressable
+                    key={date}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Choose ${date}`}
+                    accessibilityState={{ selected: date === selected }}
+                    disabled={!validYear}
+                    onPress={() => {
+                      setSelected(date)
+                    }}
+                    style={[styles.day, date === selected && styles.selected]}
+                  >
+                    <Text
+                      style={[
+                        styles.value,
+                        date === selected && styles.selectedText
+                      ]}
+                    >
+                      {index + 1}
+                    </Text>
+                  </Pressable>
+                )
+              })}
+            </View>
+          )}
+        </StateCrossFade>
+      </Expanding>
+      <Expanding open={!validYear} gap={theme.rem(FIELD_GAP_REM)}>
         <Text accessibilityRole="alert" style={styles.error}>
           Enter a year from {String(minYear).padStart(4, '0')} to 9999.
         </Text>
-      )}
+      </Expanding>
       <Button
         label="Use date"
         disabled={!validYear}
@@ -900,8 +911,11 @@ export function TimezonePicker({
   )
 }
 
+/** The space between a picker's fields, in rem. */
+const FIELD_GAP_REM = 0.75
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  fields: { gap: theme.rem(0.75) },
+  fields: { gap: theme.rem(FIELD_GAP_REM) },
   field: { gap: theme.rem(0.375) },
   label: {
     fontFamily: theme.semiBoldTextFont,
@@ -946,6 +960,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'space-between',
     gap: theme.rem(0.25)
   },
+  // As wide as the row leaves it, so one name fades into the next in place.
+  month: { flex: 1 },
+  monthName: { alignSelf: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   weekday: {
     width: '14.285714%',

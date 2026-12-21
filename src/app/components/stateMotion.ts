@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  type AnimationCallback,
+  type AnimationObject,
+  defineAnimation,
   Easing,
   FadeIn,
   FadeOut,
@@ -26,6 +29,114 @@ export const MOVE_MS = 220
 export const REDUCED_MS = 120
 
 const easeOut = Easing.out(Easing.cubic)
+
+/**
+ * Cubic ease out for `withTiming`, held at its ends. On the web a timing
+ * started late in a busy frame takes its start from the clock, and the next
+ * frame's time can come before it: Reanimated then eases at a negative
+ * time, and an ease out of a negative time runs backwards, so a view moved
+ * the wrong way for a frame before easing where it was going.
+ */
+export function easeOutCubic(t: number): number {
+  'worklet'
+  const x = t < 0 ? 0 : t > 1 ? 1 : t
+  return 1 - (1 - x) * (1 - x) * (1 - x)
+}
+
+/** Cubic ease in and out for `withTiming`, held at its ends likewise. */
+export function easeInOutCubic(t: number): number {
+  'worklet'
+  const x = t < 0 ? 0 : t > 1 ? 1 : t
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(2 - 2 * x, 3) / 2
+}
+
+/** One frame of a page or screen that keeps up, in milliseconds. */
+const FRAME_MS = 1000 / 60
+/** The most of an animation one frame may use up: 30 frames a second. */
+const FRAME_CAP_MS = 34
+
+/** What `steadyTiming` keeps between frames. */
+interface SteadyAnimation extends AnimationObject {
+  steady: true
+  /** The time its frames have used up so far. */
+  clock: number
+  /** When its last frame was drawn, once one has been. */
+  seen?: number
+  /** Set until the call that starts it, which draws nothing new, is past. */
+  fresh: boolean
+}
+
+/**
+ * `withTiming` on a clock that counts at most `FRAME_CAP_MS` for each frame
+ * drawn, for a short change on a page that may be busy drawing it: a slow
+ * frame, such as the first draw of a long table, makes the change end later
+ * rather than jump over its middle. Its first frame counts as one frame
+ * however long the page took to reach it, so two started together stay
+ * together. One started over another that is still running, as a height that
+ * follows a content growing on every frame is, goes on from that one's last
+ * frame rather than standing still for a frame each time. As it can take
+ * longer than `duration`, what follows it waits for `onEnd`, not a timer.
+ */
+export function steadyTiming(
+  to: number,
+  { duration, easing }: { duration: number; easing: (t: number) => number },
+  onEnd?: AnimationCallback
+): number {
+  'worklet'
+  const timed = withTiming(
+    to,
+    { duration, easing, reduceMotion: ReduceMotion.Never },
+    onEnd
+  ) as unknown as AnimationObject | (() => AnimationObject)
+  return defineAnimation<AnimationObject>(timed, () => {
+    'worklet'
+    const inner: AnimationObject = typeof timed === 'function' ? timed() : timed
+    return {
+      isHigherOrder: true,
+      steady: true,
+      clock: 0,
+      fresh: true,
+      current: inner.current,
+      reduceMotion: false,
+      callback: (finished?: boolean): void => {
+        inner.callback?.(finished)
+      },
+      onStart: (
+        animation: SteadyAnimation,
+        value: number,
+        _now: number,
+        previous: Partial<SteadyAnimation> | null
+      ): void => {
+        const running = previous?.steady === true && previous.finished !== true
+        animation.seen = running ? previous?.seen : undefined
+        animation.clock = 0
+        animation.fresh = true
+        animation.current = value
+        inner.onStart(inner, value, 0, null)
+      },
+      onFrame: (animation: SteadyAnimation, now: number): boolean => {
+        if (animation.fresh) {
+          animation.fresh = false
+          return false
+        }
+        const since =
+          animation.seen === undefined ? FRAME_MS : now - animation.seen
+        animation.seen = now
+        animation.clock += Math.min(Math.max(since, 0), FRAME_CAP_MS)
+        const finished: boolean = inner.onFrame(inner, animation.clock)
+        animation.current = inner.current
+        return finished
+      }
+    }
+  }) as unknown as number
+}
+
+/**
+ * How much longer than its time a `steadyTiming` may take before what waits
+ * for its end goes on without it: past what a slow page's frames stretch it
+ * to. Only for an end that never comes.
+ */
+export const STALL_MS = 1000
 
 /**
  * The motion a surface uses when its state changes on screen
@@ -88,7 +199,7 @@ export function stateMotion(reducedMotion: boolean): StateMotion {
       'worklet'
       return withTiming(target, {
         duration: reducedMotion ? REDUCED_MS : ENTER_MS,
-        easing: easeOut,
+        easing: easeOutCubic,
         reduceMotion: never
       })
     }

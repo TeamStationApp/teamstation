@@ -20,11 +20,13 @@ import {
   button,
   changeField,
   click,
+  fiberPath,
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import type { ListGap } from '../components/listGap'
 import { SceneShownProvider } from '../components/sceneShown'
 import { SEARCH_FIELD_HEIGHT } from '../components/SearchField'
@@ -32,6 +34,7 @@ import { EXIT_MS } from '../components/stateMotion'
 import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { getTheme } from '../theme/ThemeContext'
+import { rowsNear } from './AssessmentPeople'
 import {
   type AssessmentPage,
   LeagueAssessmentsScreen,
@@ -45,6 +48,19 @@ import {
 } from './PoolSearch'
 
 let close: (() => Promise<void>) | undefined
+/** Waits, up to two seconds, for a button a cross-fade draws. */
+async function shownButton(label: string): Promise<void> {
+  for (let tries = 0; tries < 40; tries++) {
+    try {
+      button(label)
+      return
+    } catch {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+    }
+  }
+}
 afterEach(async () => {
   await close?.()
   close = undefined
@@ -418,14 +434,6 @@ async function key(name: string): Promise<KeyboardEvent> {
   })
   return event
 }
-interface Fiber {
-  memoizedProps: Record<string, unknown> | null
-  child: Fiber | null
-  sibling: Fiber | null
-  return: Fiber | null
-  alternate: Fiber | null
-  stateNode: unknown
-}
 /** A prop of the nearest component above a node that was given it. */
 function fiberProp<T>(node: Element, name: string): T {
   const path = fiberPath(node)
@@ -446,50 +454,6 @@ function outerProp<T>(node: Element, name: string): T {
   if (props == null) throw Error('Missing prop ' + name)
   return props[name] as T
 }
-/** The fibers from the root down to a node, in the current tree. */
-function fiberPath(node: Element): Fiber[] {
-  // The root's current tree, read down from the top: a fiber's `return` may
-  // still name the copy of an older render where a memoized parent skipped
-  // its children, so walking up from the node could read stale props. A
-  // portal's node sits outside its root's container, so every root is tried.
-  const isRoot = (k: string): boolean => k.startsWith('__reactContainer')
-  const roots = [document.body, ...document.body.querySelectorAll('*')]
-    .map(element => {
-      const key = Object.keys(element).find(isRoot)
-      return key == null
-        ? null
-        : (element as unknown as Record<string, Fiber>)[key]
-    })
-    .filter((fiber): fiber is Fiber => fiber != null)
-  const path: Fiber[] = []
-  const find = (fiber: Fiber | null): boolean => {
-    for (let at = fiber; at != null; at = at.sibling) {
-      path.push(at)
-      if (at.stateNode === node || find(at.child)) return true
-      path.pop()
-    }
-    return false
-  }
-  if (
-    !roots.some(start => find((start.stateNode as { current: Fiber }).current))
-  ) {
-    // No root reaches it (a node already taken out): walk up from its own
-    // fiber, the current copy where the root says which that is.
-    const own = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
-    let fiber = (node as unknown as Record<string, Fiber>)[own] as Fiber | null
-    if (fiber != null) {
-      let top = fiber
-      while (top.return != null) top = top.return
-      if (
-        (top.stateNode as { current?: Fiber } | null)?.current !== top &&
-        fiber.alternate != null
-      )
-        fiber = fiber.alternate
-    }
-    for (; fiber != null; fiber = fiber.return) path.unshift(fiber)
-  }
-  return path
-}
 /** The column holding both, whose gap separates a field from its button. */
 function stackGap(field: string, action: string): string {
   const input = document.querySelector('[aria-label="' + field + '"]')!
@@ -503,6 +467,8 @@ describe('league assessment management', () => {
     const f = setup()
     await f.mount('results')
     await click('Throwing')
+    // The sorted body is drawn once the old one has faded out.
+    await shownButton('Throwing ascending')
     await click('Throwing ascending')
     // Combined / My ratings is one SegmentedPill.
     await act(async () => {
@@ -868,6 +834,7 @@ describe('league assessment management', () => {
     f.example.assessment.canAdmin = false
     for (const page of ['players', 'assessors', 'playersAdd'] as const) {
       await f.mount(page)
+      await pause()
       expect(text()).contains(page === 'assessors' ? 'Ozzie Smith' : 'Frank')
       for (const gone of [
         'Number unnumbered players',
@@ -1148,16 +1115,33 @@ describe('league assessment management', () => {
       }
       await click(FINALIZE)
       await click(FINALIZE)
-      // The dialog's own line, after the page's.
-      const line = [...document.querySelectorAll('*')]
-        .filter(
-          n =>
-            n.childElementCount === 0 &&
-            n.textContent === 'This has changed. Refresh and try again.'
+      // The dialog's own line grows in, and collapses at the next press; it
+      // moves nothing by a layout transition.
+      const line = document.querySelector(
+        '[data-testid="assessment-dialog-error"] [role="alert"]'
+      )!
+      expect(line.textContent).eq('This has changed. Refresh and try again.')
+      expect(fiberProp<boolean>(line, 'open')).eq(true)
+      expect(() => fiberProp(line, 'layout')).throws('Missing prop layout')
+      let refuse!: (error: Error) => void
+      f.api.update = async () => {
+        await new Promise((_resolve, reject) => {
+          refuse = reject
+        })
+      }
+      await click(FINALIZE)
+      expect(fiberProp<boolean>(line, 'open')).eq(false)
+      await act(async () => {
+        refuse(conflict('This has changed. Refresh and try again.'))
+      })
+      expect(
+        fiberProp<boolean>(
+          document.querySelector(
+            '[data-testid="assessment-dialog-error"] [role="alert"]'
+          )!,
+          'open'
         )
-        .at(-1)!
-      expect(motionName(fiberProp(line, 'entering'))).eq('FadeIn')
-      expect(motionName(fiberProp(line, 'layout'))).eq('LinearTransition')
+      ).eq(true)
       f.api.update = update
       // Cancel takes the body away at once; the modal follows after its exit.
       await click('Cancel')
@@ -1348,12 +1332,9 @@ describe('adding league players and assessors', () => {
     await flip('Remove Hank Aaron')
     expect(saveEnabled()).eq(false)
     expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
-    // The row's fade sits above the frame that holds it and its switch.
+    // The row's fade is the view that holds its card, switch and all.
     const shown = (): number =>
-      Number(
-        getComputedStyle(rowOf('Hank Aaron').parentElement!.parentElement!)
-          .opacity
-      )
+      Number(getComputedStyle(rowOf('Hank Aaron').parentElement!).opacity)
     await pause(40)
     expect(shown()).lessThan(1).greaterThan(0)
     // Locked while it goes.
@@ -2519,6 +2500,389 @@ describe('league assessment actions and recovery', () => {
     await click('Save ratings')
     expect(f.calls.at(-1)?.[0]).eq('rubric')
   })
+  /** The node drawn with `testID`, or null. */
+  const drawn = (testID: string): HTMLElement | null =>
+    document.querySelector(`[data-testid="${testID}"]`)
+  it('collapses a removed person’s row, and the last one’s card for the line saying there is none', async () => {
+    const f = setup()
+    const detail = f.example.assessment
+    f.api.detail = async () => structuredClone(detail)
+    detail.assessors = detail.assessors.slice(0, 1)
+    const [{ name }] = detail.assessors
+    f.api.participant = async () => {
+      detail.assessors = []
+      return { version: ++detail.version }
+    }
+    await f.mount('assessors')
+    expect(drawn('assessment-people-rows')?.textContent).contains(name)
+    expect(drawn('assessment-people-none')).eq(null)
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+        .find(n => n.getAttribute('aria-label')?.startsWith(name) === true)!
+        .click()
+    })
+    await click('Remove')
+    // The card is still drawn with its row as it collapses; then it is gone.
+    expect(drawn('assessment-people-rows')?.textContent).contains(name)
+    expect(text()).contains('No assessors yet.')
+    await pause(EXIT_MS + 150)
+    expect(drawn('assessment-people')).eq(null)
+  })
+  it('cross-fades the players’ card once to their pictures and lines, and to their numbers with the row’s message', async () => {
+    const f = setup()
+    await f.mount('players')
+    await pause(400)
+    expect(drawn('assessment-people')?.textContent).contains(
+      'Red Sox · Guardian of Sam'
+    )
+    const layers = (): number =>
+      drawn('assessment-people')!.querySelectorAll(
+        '[data-testid="assessment-people-rows"]'
+      ).length
+    expect(layers()).eq(1)
+    await click('Number unnumbered players')
+    // Two layers while the old rows fade out over the new.
+    expect(layers()).eq(2)
+    await pause(400)
+    expect(layers()).eq(1)
+    expect(text()).contains(numberedMessage(3))
+  })
+  it('reads the pictures and lines once beside the assessment, and again only for somebody new, whose row is drawn with them', async () => {
+    const f = setup()
+    const detail = f.example.assessment
+    f.api.detail = async () => structuredClone(detail)
+    f.api.people = async (league: string, id: string, role: string) => {
+      f.calls.push(['people', [league, id, role]])
+      return {
+        people: detail.players.map(p => ({
+          userId: p.userId,
+          avatarUrl: AVATAR,
+          associations: 'Line of ' + p.name
+        }))
+      }
+    }
+    await f.mount('players')
+    await pause()
+    expect(text()).contains('Line of Frank Thomas')
+    expect(f.writes('people')).length(1)
+    // Numbering, and a removal, move the version and bring nobody.
+    const number = async (): Promise<void> => {
+      await act(async () => {
+        ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+          .find(n => n.textContent?.startsWith('Number unnumbered') === true)!
+          .click()
+      })
+      await pause(400)
+    }
+    await number()
+    detail.players = detail.players.filter(p => p.userId !== 'frank')
+    detail.version++
+    await number()
+    expect(text()).not.contains('Frank Thomas')
+    expect(f.writes('people')).length(1)
+    detail.players = [
+      ...detail.players,
+      { ...detail.players[0], userId: 'babe', name: 'Babe Ruth', number: 3 }
+    ]
+    detail.version++
+    await number()
+    expect(text()).contains('Babe Ruth #3')
+    expect(text()).contains('Line of Babe Ruth')
+    expect(f.writes('people')).length(2)
+  })
+  it('draws the names alone when the pictures cannot be read, or are slow, and cross-fades to them once they come', async () => {
+    const f = setup()
+    f.api.people = async () => {
+      throw Error('No pictures')
+    }
+    await f.mount('players')
+    await pause()
+    expect(text()).contains('Frank Thomas #2')
+    await close!()
+    close = undefined
+    const slow = setup()
+    let answer: (() => void) | undefined
+    const read = slow.api.people
+    slow.api.people = async (...asked) => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await read(...asked)
+    }
+    await slow.mount('players')
+    await pause()
+    // Meanwhile the page and its first row are up.
+    expect(text()).contains('Number unnumbered players')
+    expect(text()).not.contains('Frank Thomas')
+    await pause(1100)
+    expect(text()).contains('Frank Thomas #2')
+    expect(text()).not.contains('Red Sox')
+    await act(async () => {
+      answer!()
+    })
+    await pause(400)
+    expect(text()).contains('Red Sox · Guardian of Sam')
+  })
+  it('draws only the rows near the screen of a long list, the rest as blanks as high as they are, and follows the page as it scrolls', async () => {
+    const f = setup()
+    const detail = f.example.assessment
+    detail.players = Array.from({ length: 300 }, (_, at) => ({
+      ...detail.players[0],
+      userId: 'p' + at,
+      name: 'Player ' + at,
+      number: at
+    }))
+    await f.mount('players')
+    await pause(400)
+    const rows = (): string[] =>
+      [
+        ...drawn('assessment-people-rows')!.querySelectorAll<HTMLElement>(
+          '[role="button"]'
+        )
+      ]
+        .map(n => (n.getAttribute('aria-label') ?? '').split(',')[0])
+        .filter(label => label.startsWith('Player '))
+    const first = rows()
+    expect(first[0]).eq('Player 0 #0')
+    expect(first.length).within(10, 60)
+    expect(drawn('assessment-people-rows')!.children.length).gte(300)
+    let scroller = drawn('assessment-people')!.parentElement!
+    while (nativeProp(scroller, 'onScroll') == null)
+      scroller = scroller.parentElement!
+    const scroll = async (y: number): Promise<void> => {
+      await act(async () => {
+        nativeProp<(event: unknown) => void>(
+          scroller,
+          'onScroll'
+        )({
+          nativeEvent: { contentOffset: { x: 0, y } }
+        })
+      })
+    }
+    await scroll(6000)
+    const middle = rows()
+    expect(middle).not.include('Player 0 #0')
+    expect(middle.length).within(10, 70)
+    const at = Number(middle[0].split('#')[1])
+    // About 100 rows of 60 points down, less a screen to spare.
+    expect(at).within(60, 100)
+    await scroll(0)
+    expect(rows()).deep.eq(first)
+  })
+  /** The Players or Assessors page, covered and shown again as `show` says. */
+  const covered = async (
+    f: ReturnType<typeof setup>,
+    page: AssessmentPage
+  ): Promise<(shown: boolean) => Promise<void>> => {
+    let show: (value: boolean) => void = () => {}
+    function Scene(): React.ReactElement {
+      const [visible, setVisible] = React.useState(true)
+      show = setVisible
+      return (
+        <SceneShownProvider value={visible}>
+          <LeagueAssessmentsScreen
+            client={f.client}
+            leagueId="league"
+            recordId="sat"
+            userId="cal"
+            page={page}
+            onOpen={() => {}}
+            onBack={() => {}}
+          />
+        </SceneShownProvider>
+      )
+    }
+    close = await mountAssessment(<Scene />)
+    return async shown => {
+      await act(async () => {
+        show(shown)
+      })
+    }
+  }
+  /** `count` players, `Player 0 #0` on. */
+  const playersOf = (
+    f: ReturnType<typeof setup>,
+    count: number
+  ): AssessmentDetail['players'] => {
+    const [like] = fieldExample().assessment.players
+    const players = Array.from({ length: count }, (_, at) => ({
+      ...like,
+      userId: 'p' + at,
+      name: 'Player ' + at,
+      number: at
+    }))
+    f.example.assessment.players = players
+    return players
+  }
+  /** The players' rows drawn, not left blank, in the topmost card. */
+  const playerRows = (): string[] =>
+    [
+      ...(document
+        .querySelectorAll('[data-testid="assessment-people-rows"]')
+        [
+          document.querySelectorAll('[data-testid="assessment-people-rows"]')
+            .length - 1
+        ]?.querySelectorAll<HTMLElement>('[role="button"]') ?? [])
+    ]
+      .map(n => (n.getAttribute('aria-label') ?? '').split(',')[0])
+      .filter(label => label.startsWith('Player '))
+  const scrollPeople = async (y: number): Promise<void> => {
+    let scroller = drawn('assessment-people')!.parentElement!
+    while (nativeProp(scroller, 'onScroll') == null)
+      scroller = scroller.parentElement!
+    await act(async () => {
+      nativeProp<(event: unknown) => void>(
+        scroller,
+        'onScroll'
+      )({
+        nativeEvent: { contentOffset: { x: 0, y } }
+      })
+    })
+  }
+  it('draws the people added to an empty list, and to a short one, with no scroll', async () => {
+    const f = setup()
+    f.api.detail = async () => structuredClone(f.example.assessment)
+    playersOf(f, 0)
+    const show = await covered(f, 'players')
+    await pause(400)
+    expect(text()).contains('No players yet.')
+    for (const count of [3, 60]) {
+      // Add players opens over the page, saves, and goes.
+      await show(false)
+      playersOf(f, count)
+      await show(true)
+      await pause(400)
+      const rows = playerRows()
+      expect(rows.slice(0, 3)).deep.eq([
+        'Player 0 #0',
+        'Player 1 #1',
+        'Player 2 #2'
+      ])
+      // The whole list, or past the end of the screen.
+      expect(rows.length, count + ' players').gte(Math.min(count, 20))
+    }
+  })
+  it('draws the first assessor added to an empty list', async () => {
+    const f = setup()
+    const detail = f.example.assessment
+    f.api.detail = async () => structuredClone(detail)
+    const { assessors } = detail
+    detail.assessors = []
+    const show = await covered(f, 'assessors')
+    await pause()
+    await show(false)
+    detail.assessors = assessors.slice(0, 1)
+    await show(true)
+    await pause(400)
+    expect(
+      drawn('assessment-people-rows')!.querySelector('[role="button"]')
+        ?.textContent
+    ).contains(assessors[0].name)
+  })
+  it('draws more rows as the window grows taller, and those in view when people go while it is scrolled down', async () => {
+    let restore = fakeWindowSize({ width: 390, height: 600 })
+    try {
+      const f = setup()
+      f.api.detail = async () => structuredClone(f.example.assessment)
+      playersOf(f, 300)
+      const show = await covered(f, 'players')
+      await pause(400)
+      const short = playerRows().length
+      restore()
+      restore = fakeWindowSize({ width: 390, height: 2400 })
+      await act(async () => {
+        window.dispatchEvent(new window.Event('resize'))
+      })
+      await pause()
+      expect(playerRows().length).gt(short)
+      // 2400 points hold 40 rows of 60.
+      expect(playerRows().length).gte(40)
+      await scrollPeople(15000)
+      expect(playerRows()).not.include('Player 0 #0')
+      await show(false)
+      playersOf(f, 20)
+      await show(true)
+      await pause(400)
+      // The page is now shorter than where it was scrolled to.
+      expect(playerRows()).length(20)
+    } finally {
+      restore()
+    }
+  })
+  it('shows the names somebody saved within the first load’s limit when their pictures are slow, and cross-fades to them', async () => {
+    const f = setup()
+    const detail = f.example.assessment
+    f.api.detail = async () => structuredClone(detail)
+    let held: (() => void) | undefined
+    let holding = false
+    f.api.people = async (league: string, id: string, role: string) => {
+      f.calls.push(['people', [league, id, role]])
+      if (holding)
+        await new Promise<void>(resolve => {
+          held = resolve
+        })
+      return {
+        people: detail.players.map(p => ({
+          userId: p.userId,
+          avatarUrl: AVATAR,
+          associations: 'Line of ' + p.name
+        }))
+      }
+    }
+    const show = await covered(f, 'players')
+    await pause(400)
+    await show(false)
+    detail.players = [
+      ...detail.players,
+      { ...detail.players[0], userId: 'babe', name: 'Babe Ruth', number: 3 }
+    ]
+    holding = true
+    await show(true)
+    await pause(1100)
+    expect(text()).contains('Babe Ruth #3')
+    expect(text()).contains('Line of Frank Thomas')
+    expect(text()).not.contains('Line of Babe Ruth')
+    await pause(400)
+    const layers = (): number =>
+      document.querySelectorAll('[data-testid="assessment-people-rows"]').length
+    expect(layers()).eq(1)
+    await act(async () => {
+      held!()
+    })
+    await pause(20)
+    expect(layers(), 'the old rows fade out over the new').eq(2)
+    await pause(400)
+    expect(text()).contains('Line of Babe Ruth')
+    expect(f.writes('people')).length(2)
+  })
+  it('says which rows are near: those on the screen and one more each way, by tens', () => {
+    const heights = Array.from({ length: 100 }, () => 50)
+    expect(rowsNear(heights, 0, 500)).deep.eq({ from: 0, to: 20 })
+    expect(rowsNear(heights, 2000, 500)).deep.eq({ from: 30, to: 60 })
+    // Past the end: the last of them.
+    expect(rowsNear(heights, 4900, 500)).deep.eq({ from: 80, to: 100 })
+    // Scrolled past an end that has come up, as when people go.
+    expect(rowsNear(heights, 20000, 500)).deep.eq({ from: 80, to: 100 })
+    expect(rowsNear(heights.slice(0, 5), 4900, 500)).deep.eq({
+      from: 0,
+      to: 10
+    })
+    expect(rowsNear([], 0, 500)).deep.eq({ from: 0, to: 0 })
+  })
+  it('collapses the page’s error on Refresh', async () => {
+    const f = setup()
+    await f.mount('players')
+    f.api.number = async () => {
+      throw Error('The players were not numbered')
+    }
+    await click('Number unnumbered players')
+    expect(drawn('assessment-error')?.textContent).contains(
+      'The players were not numbered'
+    )
+    await click('Refresh')
+    await pause(EXIT_MS + 100)
+    expect(drawn('assessment-error')).eq(null)
+  })
   it('retries a temporary inclusion failure with the same reviewed switch and version', async () => {
     const f = setup()
     const attempts: unknown[][] = []
@@ -2542,6 +2906,8 @@ describe('league assessment actions and recovery', () => {
       ['league', 'sat', 'ted', 'cal', false, 0],
       ['league', 'sat', 'ted', 'cal', false, 0]
     ])
+    // The error collapses, still drawn until it has gone.
+    await pause(EXIT_MS + 100)
     expect(text()).not.contains('Inclusion temporarily unavailable')
   })
   it('refreshes a stale inclusion and lets the admin keep the saved value or reapply with the current version', async () => {
@@ -2581,6 +2947,7 @@ describe('league assessment actions and recovery', () => {
     )
     expect(requests).deep.eq([0])
     await click('Keep saved setting')
+    await pause(EXIT_MS + 100)
     expect(text()).not.contains('You chose to')
     version = 4
     await toggle()
@@ -2717,6 +3084,9 @@ describe('the Draft3 Players, Assessors and Add pages', () => {
     for (const view of drawn) {
       expect(view.style.transform).eq('scale(0.75)')
       expect(view.style.position).eq('absolute')
+      // Inside the card: beside it, Android gives the tap to the card, which
+      // has an elevation.
+      expect(view.closest('[data-testid="search-result-row"]')).not.eq(null)
     }
     expect(redXs()).eq(0)
     expect(poolSwitch('Remove Ted Williams')!.checked).eq(true)

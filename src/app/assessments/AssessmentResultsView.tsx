@@ -1,13 +1,6 @@
 import React, { useRef, useState } from 'react'
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  Switch,
-  Text,
-  useWindowDimensions,
-  View
-} from 'react-native'
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   type AssessmentResult,
@@ -19,18 +12,68 @@ import {
 } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { Expanding } from '../components/Expanding'
+import { ListCard } from '../components/ListCard'
 import { SearchField } from '../components/SearchField'
 import { SegmentedPill } from '../components/SegmentedPill'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { Sheet } from '../components/Sheet'
+import { StateCrossFade } from '../components/StateCrossFade'
+import {
+  EXIT_MS,
+  REDUCED_MS,
+  useLagged,
+  useStateMotion
+} from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
-import { AssessmentTable } from './AssessmentTable'
+import { AssessmentTable, fourDigitsWidth } from './AssessmentTable'
 import { AssessorSheet, type AssessorSheetProps } from './AssessorSheet'
 import { useLeagueSearchField } from './useLeagueSearchField'
 
-/** The player-number column: "#" and its sort arrow on one line. */
-const numberWidth = 38
 const filters: CoverageFilter[] = ['all', 'complete', 'partial', 'unrated']
+/**
+ * How much later than the table's fade-out "No ratings yet" opens or shuts:
+ * past the table's swap to its new body and that body's first draw.
+ */
+export const SWAPPED_MS = 250
+
+/**
+ * A line beside the table that opens or shuts only once the table has faded
+ * its old body out and drawn the new: the old body never moves while it
+ * fades, and a slow first draw of the new one never eats the line's own
+ * ease. The wait is this line's own state, so its end draws no table.
+ */
+function LateLine({
+  open,
+  shutsAtOnce = false,
+  gap,
+  testID,
+  children
+}: {
+  open: boolean
+  shutsAtOnce?: boolean
+  gap?: number
+  testID: string
+  children: string
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const { reducedMotion } = useStateMotion()
+  const late = useLagged(
+    open,
+    (reducedMotion ? REDUCED_MS : EXIT_MS) + SWAPPED_MS
+  )
+  return (
+    <Expanding
+      testID={testID}
+      open={shutsAtOnce ? open && late : late}
+      gap={gap}
+    >
+      <Text style={s.hint}>{children}</Text>
+    </Expanding>
+  )
+}
+
 interface Column {
   id: string
   label: string
@@ -52,7 +95,7 @@ export function AssessmentResultsView({
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const screen = useWindowDimensions()
+  const motion = useStateMotion()
   const { assessment } = data
   const authors = new Map(assessment.assessors.map(a => [a.userId, a.name]))
   const [query, setQuery] = useState<ResultQuery>({ sort: 'number' })
@@ -197,8 +240,28 @@ export function AssessmentResultsView({
     }
   }
   const height = 54
+  // Four digits, or "#" and its sort arrow, on one line in a compact cell
+  // and its rule.
+  const numberWidth =
+    fourDigitsWidth(theme.rem(0.75)) + 2 * theme.rem(0.375) + 1
+  /** The screen column's gap, which each growing line takes up as it opens. */
+  const gap = theme.rem(0.45)
+  const countsText =
+    String(data.players.length) +
+    (data.players.length === 1 ? ' player' : ' players') +
+    ` · ${counts.complete} complete · ${counts.partial} partial · ${counts.unrated} unrated`
+  /** Everything the table shows: a change of any cross-fades its body. */
+  const bodyKey = JSON.stringify([
+    visible.map(c => c.id),
+    query.sort,
+    query.descending === true,
+    query.mine ?? null,
+    query.coverage ?? 'all',
+    // As the filter reads it, so a space or a capital alone fades nothing.
+    (query.search ?? '').trim().toLowerCase()
+  ])
   return (
-    <View style={{ flex: 1, gap: theme.rem(0.45) }}>
+    <View style={{ flex: 1, gap }}>
       <View style={s.row}>
         <UmpireHeading>{assessment.name}</UmpireHeading>
         <Text style={s.hint}>{assessment.state}</Text>
@@ -227,51 +290,66 @@ export function AssessmentResultsView({
           <Text style={[s.text, s.tableHeading]}>Combined ratings</Text>
         )}
       </View>
-      <Text style={s.hint}>
-        {data.players.length} {data.players.length === 1 ? 'player' : 'players'}{' '}
-        · {counts.complete} complete · {counts.partial} partial ·{' '}
-        {counts.unrated} unrated
-      </Text>
+      {/* Cross-fades in place when a count changes. */}
+      <StateCrossFade id={countsText}>
+        <Text style={s.hint}>{countsText}</Text>
+      </StateCrossFade>
       {search.inline}
-      <View style={s.row}>
-        <Button
-          compact
-          kind="secondary"
-          label={'Coverage · ' + (query.coverage ?? 'all')}
-          onPress={() => {
-            setMenu('coverage')
-          }}
-        />
-        <Button
-          compact
-          kind="secondary"
-          label="Columns"
-          onPress={() => {
-            setMenu('columns')
-          }}
-        />
-        {assessment.canAdmin && (
+      {/* A wider Coverage label may wrap the row: its height eases. */}
+      <Expanding open resize gap={gap} testID="assessment-results-actions">
+        <View style={s.row}>
           <Button
             compact
             kind="secondary"
-            icon="share_windows"
-            label="Export CSV"
-            busy={exporting}
+            label={'Coverage · ' + (query.coverage ?? 'all')}
             onPress={() => {
-              save().catch(() => undefined)
+              setMenu('coverage')
             }}
           />
-        )}
-      </View>
-      {exportError !== '' && (
+          <Animated.View layout={motion.layout}>
+            <Button
+              compact
+              kind="secondary"
+              label="Columns"
+              onPress={() => {
+                setMenu('columns')
+              }}
+            />
+          </Animated.View>
+          {assessment.canAdmin && (
+            <Animated.View layout={motion.layout}>
+              <Button
+                compact
+                kind="secondary"
+                icon="share_windows"
+                label="Export CSV"
+                busy={exporting}
+                onPress={() => {
+                  save().catch(() => undefined)
+                }}
+              />
+            </Animated.View>
+          )}
+        </View>
+      </Expanding>
+      <Expanding
+        testID="assessment-export-error"
+        open={exportError !== ''}
+        gap={gap}
+      >
         <Text accessibilityRole="alert" style={s.error}>
           {exportError}
         </Text>
-      )}
-      {counts.complete === 0 && counts.partial === 0 && (
-        <Text style={s.hint}>No ratings yet</Text>
-      )}
+      </Expanding>
+      <LateLine
+        testID="assessment-no-ratings"
+        open={counts.complete === 0 && counts.partial === 0}
+        gap={gap}
+      >
+        No ratings yet
+      </LateLine>
       <AssessmentTable
+        bodyKey={bodyKey}
         onScrollBeginDrag={search.handleScrollBeginDrag}
         fixedHeading={
           <View style={[s.tableRow, { height }]}>
@@ -322,7 +400,14 @@ export function AssessmentResultsView({
           </Pressable>
         ))}
       >
-        {rows.length === 0 && <Text style={s.hint}>No matching players.</Text>}
+        {/* It shuts at once, with the empty body, before the rows return. */}
+        <LateLine
+          testID="assessment-no-matches"
+          open={rows.length === 0}
+          shutsAtOnce
+        >
+          No matching players.
+        </LateLine>
         {search.clearance}
       </AssessmentTable>
       {search.dock}
@@ -351,7 +436,7 @@ export function AssessmentResultsView({
         testID="assessment-columns-sheet"
         style={{
           maxWidth: '100%',
-          maxHeight: screen.height * 0.75,
+          maxHeight: '75%',
           backgroundColor: theme.backgroundColor,
           paddingTop: theme.rem(1),
           paddingHorizontal: theme.rem(1),
@@ -360,30 +445,21 @@ export function AssessmentResultsView({
       >
         <UmpireHeading>Visible columns</UmpireHeading>
         <ScrollView style={{ flexShrink: 1 }}>
-          {columns.map(c => (
-            <View
-              key={c.id}
-              style={[
-                s.check,
-                {
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: theme.rem(0.5)
-                }
-              ]}
-            >
-              <Text style={[s.text, { flex: 1 }]}>{c.label}</Text>
-              <Switch
+          <ListCard>
+            {columns.map(c => (
+              <SettingToggleRow
+                key={c.id}
+                label={c.label}
                 accessibilityLabel={'Show ' + c.label}
                 value={!hidden.includes(c.id)}
-                onValueChange={on => {
+                onChange={on => {
                   setHidden(old =>
                     on ? old.filter(v => v !== c.id) : [...old, c.id]
                   )
                 }}
               />
-            </View>
-          ))}
+            ))}
+          </ListCard>
         </ScrollView>
         <Button
           label="Done"

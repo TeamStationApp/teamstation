@@ -338,6 +338,9 @@ export function analyzeMotion(
         const b = series[i]
         if (a === undefined || b === undefined || !(seen(a, v) || seen(b, v)))
           continue
+        // Drawn at no opacity in either frame, no jump shows: a body that
+        // moves once it has faded out (its pop-in or pop-out is checked apart).
+        if (a[4] <= GONE || b[4] <= GONE) continue
         const d = edgeOf(b, edge) - edgeOf(a, edge)
         if (Math.abs(d) <= jump) continue
         const step = (k: number): number | undefined => {

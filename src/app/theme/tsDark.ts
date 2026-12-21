@@ -35,6 +35,8 @@ const palette = {
   emeraldGreen: '#22c55e',
   coralRed: '#ef4444',
   crimson: '#BA1A1A',
+  /** The draft's your-turn card: white on it reads at 5.2:1. */
+  turnOrange: '#C2410C',
   deepGreen: '#24713D',
   /** A scoring play's side that scored: a green that reads apart from the ink. */
   scoredGreen: '#15803D',
@@ -149,6 +151,8 @@ export const tsDark: Theme = {
   // Coral is too light for a white label (3.8:1); crimson reads at 6.5:1.
   liveActionColor: palette.crimson,
   replayActionColor: palette.deepGreen,
+  turnCallColor: palette.turnOrange,
+  turnCallTextColor: palette.white,
   scheduledColor: palette.tsMediumOlive,
 
   winBadgeBackground: palette.tsDarkOlive,

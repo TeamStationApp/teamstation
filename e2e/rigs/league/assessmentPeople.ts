@@ -29,8 +29,8 @@ export interface PeopleWorld {
   ids: { billy: string; banks: string; mays: string; mccovey: string }
 }
 
-/** A person with no account: no e-mail, no sign-in. */
-async function player(
+/** A player of `team` with no account: no e-mail, no sign-in. */
+export async function player(
   sql: Sql,
   first: string,
   last: string,
@@ -174,6 +174,27 @@ export async function still(web: Web, ms = 5000): Promise<void> {
 }
 
 /**
+ * Waits until the Players or Assessors card has drawn its people's pictures
+ * and lines: they arrive after the names, and the card cross-fades to rows
+ * drawn afresh, so a row found before then is not the one that stays. The
+ * same rows for 800 ms are the last.
+ */
+export async function peopleDrawn(web: Web): Promise<void> {
+  await until(web, () => {
+    const w = window as unknown as { __rows?: Element; __rowsAt?: number }
+    const all = document.querySelectorAll(
+      '[data-testid="assessment-people-rows"]'
+    )
+    if (all.length !== 1 || w.__rows !== all[0]) {
+      w.__rows = all.length === 1 ? all[0] : undefined
+      w.__rowsAt = Date.now()
+      return false
+    }
+    return Date.now() - Number(w.__rowsAt) >= 800
+  })
+}
+
+/**
  * Waits until `name`'s pool row is listed and added, its switch on and
  * labelled "Remove <name>", or listed and not added, its switch off and
  * labelled "Add <name>", as `on` says.
@@ -271,11 +292,11 @@ export interface PoolRow {
   /** The avatar's or emblem's box. */
   emblem: { width: number; height: number }
   kindPill: boolean
-  /** A switch inside the row itself, as a kind toggle. */
+  /** A switch besides the row's own, as a kind toggle. */
   toggle: boolean
-  /** The switch beside the row is on, labelled "Remove <name>": added. */
+  /** The row's switch is on, labelled "Remove <name>": added. */
   remove: boolean
-  /** The switch beside the row is off, labelled "Add <name>": not added. */
+  /** The row's switch is off, labelled "Add <name>": not added. */
   addSwitch: boolean
   /** The lines under the name: each one line tall. */
   lines: number[]
@@ -313,20 +334,13 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
       const pills = card.querySelector('[data-testid="search-result-pills"]')
       const label =
         target === null ? '' : String(target.getAttribute('aria-label'))
-      // The add/remove switch sits beside the row, in the frame that holds
-      // both, not inside it.
-      const frame = card.parentElement
-      const found =
-        frame === null
-          ? []
-          : [
-              ...frame.querySelectorAll<HTMLInputElement>(
-                'input[role="switch"]'
-              )
-            ].filter(node => !card.contains(node))
-      const beside = found.length === 0 ? null : found[0]
+      // The add/remove switch, in the card's corner.
+      const found = card.querySelectorAll<HTMLInputElement>(
+        'input[role="switch"]'
+      )
+      const own = found.length === 0 ? null : found[0]
       const switchLabel =
-        beside === null ? '' : String(beside.getAttribute('aria-label'))
+        own === null ? '' : String(own.getAttribute('aria-label'))
       return {
         label,
         height: card.getBoundingClientRect().height,
@@ -337,13 +351,11 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
         kindPill:
           pills !== null &&
           /^(Person|Team|Season|League)/.test(String(pills.textContent)),
-        toggle: card.querySelector('input[role="switch"]') !== null,
+        toggle: found.length > 1,
         remove:
-          beside !== null &&
-          beside.checked &&
-          switchLabel.startsWith('Remove '),
+          own !== null && own.checked && switchLabel.startsWith('Remove '),
         addSwitch:
-          beside !== null && !beside.checked && switchLabel.startsWith('Add '),
+          own !== null && !own.checked && switchLabel.startsWith('Add '),
         lines:
           lines === null
             ? []
@@ -366,7 +378,7 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
 /**
  * Checks every pool row draws as Search's, one kind only: an avatar or
  * emblem, its associations on one ticker line, no kind pill and no switch
- * inside the row (its add or remove switch sits beside it), and those with as many lines (a city line, the associations) all of one
+ * but its own add or remove switch, and those with as many lines (a city line, the associations) all of one
  * height. Returns the rows.
  */
 export async function oneLineRows(web: Web): Promise<PoolRow[]> {
@@ -376,7 +388,7 @@ export async function oneLineRows(web: Web): Promise<PoolRow[]> {
     expect(row.emblem.width, `${row.label}: its avatar or emblem`).gt(20)
     expect(row.emblem.height, `${row.label}: its avatar or emblem`).gt(20)
     expect(row.kindPill, `${row.label}: no kind pill`).eq(false)
-    expect(row.toggle, `${row.label}: no switch`).eq(false)
+    expect(row.toggle, `${row.label}: no switch but its own`).eq(false)
     for (const height of row.lines)
       expect(height, `${row.label}: each line one line tall`).lt(26)
     if (row.ticker !== null)

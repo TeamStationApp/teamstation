@@ -5,6 +5,7 @@ import React, {
   useState,
   useSyncExternalStore
 } from 'react'
+import { Platform } from 'react-native'
 
 /**
  * The app's modals on show, as one signal: every `Modal` of the app's
@@ -138,4 +139,15 @@ export function useScreenClaimed(): boolean {
 export function useModalsOpen(): number {
   const presence = useContext(PresenceContext)
   return useSyncExternalStore(presence.subscribe, presence.open)
+}
+
+/**
+ * Whether a modal closed a moment ago leaves room for the next. iOS drops a
+ * modal presented while another is still being dismissed, so there it waits
+ * for the count; Android presents it at once, and says nothing of a
+ * dismissal's end, so waiting there would only be `dismissMs` of nothing.
+ */
+export function useModalMayOpen(): boolean {
+  const open = useModalsOpen()
+  return Platform.OS === 'android' || open === 0
 }

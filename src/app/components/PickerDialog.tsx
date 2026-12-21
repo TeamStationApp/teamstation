@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
 import Animated, {
   useAnimatedStyle,
@@ -7,7 +7,8 @@ import Animated, {
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
-import { usePresence, useStateMotion } from './stateMotion'
+import { RisingSheet, useSheetPresence } from './RisingSheet'
+import { useLastDefined, usePresence, useStateMotion } from './stateMotion'
 
 export interface PickerDialogProps {
   /**
@@ -22,6 +23,14 @@ export interface PickerDialogProps {
   maxWidthRem?: number
   /** Compact wheel dialogs scroll only their wheel, not the whole dialog. */
   scrollable?: boolean
+  /**
+   * With `visible`, a full-screen page over the dialog, such as a
+   * `ChoicePage`: it slides up as it is given and back down as it is taken
+   * away, in the dialog's own modal, since iOS drops a modal presented while
+   * another is up or going, and leaves the screen under it dead. Its own
+   * `onClose` closes it; the dialog stays under it as it was.
+   */
+  cover?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -88,6 +97,7 @@ function ScalingPickerDialog(
     onClose,
     maxWidthRem = 28,
     scrollable = true,
+    cover,
     children
   } = props
   const theme = useTheme()
@@ -99,6 +109,15 @@ function ScalingPickerDialog(
     dim.value = motion.timing(visible ? 1 : 0)
   }, [visible, dim, motion])
   const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
+  const covered = cover != null
+  const coverDrawn = useSheetPresence(covered)
+  const lastCover = useLastDefined(cover)
+  // Under the page, the dialog takes no focus in a browser either.
+  const body = useRef<React.ComponentRef<typeof View>>(null)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || body.current == null) return
+    ;(body.current as unknown as HTMLElement).inert = covered
+  }, [covered, visible])
   return (
     <Modal
       transparent
@@ -113,7 +132,11 @@ function ScalingPickerDialog(
       >
         {visible && (
           <Animated.View
-            accessibilityViewIsModal
+            ref={body}
+            accessibilityViewIsModal={!covered}
+            aria-hidden={covered}
+            accessibilityElementsHidden={covered}
+            importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
             entering={motion.zoomIn}
             exiting={motion.zoomOut}
             style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
@@ -131,6 +154,17 @@ function ScalingPickerDialog(
           </Animated.View>
         )}
       </KeyboardAvoidingView>
+      {coverDrawn && (
+        <View style={styles.cover}>
+          <RisingSheet
+            up={covered}
+            style={styles.coverPage}
+            accessibilityViewIsModal
+          >
+            {lastCover}
+          </RisingSheet>
+        </View>
+      )}
     </Modal>
   )
 }
@@ -154,15 +188,34 @@ function avoidingBehavior(): 'padding' | 'height' | undefined {
  * them: a field never sits against the button under it.
  */
 export function DialogStack({
+  shrink = false,
   children
 }: {
+  /**
+   * For a dialog that is not `scrollable`: the column gives way to the
+   * dialog's height, so a scroller in it shrinks and its buttons stay shown.
+   */
+  shrink?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  return <View style={getStyles(useTheme()).stack}>{children}</View>
+  const styles = getStyles(useTheme())
+  return <View style={[styles.stack, shrink && styles.shrink]}>{children}</View>
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  cover: {
+    position: 'absolute' as const,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    // Sliding, the page is never seen, or scrolled to, below the window.
+    overflow: 'hidden' as const,
+    pointerEvents: 'box-none' as const
+  },
+  coverPage: { flex: 1 },
   stack: { gap: theme.rem(1) },
+  shrink: { flexShrink: 1 },
   scrim: {
     position: 'absolute' as const,
     top: 0,

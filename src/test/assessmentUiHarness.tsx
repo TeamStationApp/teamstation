@@ -44,28 +44,49 @@ export async function click(label: string): Promise<void> {
   })
 }
 
+/** A React fiber, as React DOM keeps one on each node it draws. */
+export interface Fiber {
+  type: unknown
+  key: string | null
+  memoizedProps: Record<string, any> | null
+  return: Fiber | null
+  child: Fiber | null
+  sibling: Fiber | null
+  alternate: Fiber | null
+  stateNode: unknown
+}
+/**
+ * The fibers from the root down to a node, in the tree React last committed.
+ * Read down from the root: each fiber has two copies, and neither the one a
+ * node keeps nor a `return` need be the committed one. Where a commit skips
+ * a subtree that has not changed, the copies above it swap and those in it
+ * do not, so nothing on the way up tells which copy is which.
+ */
+export function fiberPath(node: Element): Fiber[] {
+  const key = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+  const own = (node as unknown as Record<string, Fiber>)[key]
+  const up: Fiber[] = []
+  for (let at: Fiber | null = own; at != null; at = at.return) up.unshift(at)
+  const root = (up.at(0)?.stateNode as { current?: Fiber } | null)?.current
+  const path: Fiber[] = []
+  const find = (fiber: Fiber | null): boolean => {
+    for (let at = fiber; at != null; at = at.sibling) {
+      path.push(at)
+      if (at.stateNode === node || find(at.child)) return true
+      path.pop()
+    }
+    return false
+  }
+  // A node already taken out is in no tree: its own fibers are all there is.
+  return root != null && find(root) ? path : up
+}
+
 /** React Native responders and accessibility actions are absent from JSDOM's
  * event model. Invoke the public props supplied to the RN host component. */
 export function nativeProp<T>(node: Element, name: string): T {
-  const key = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
-  interface Fiber {
-    memoizedProps: Record<string, unknown>
-    return: Fiber | null
-    alternate: Fiber | null
-    stateNode: { current?: Fiber } | null
-  }
-  let parent = (node as unknown as Record<string, Fiber>)[key] as Fiber | null
-  if (parent != null) {
-    let top = parent
-    while (top.return != null) top = top.return
-    if (top.stateNode?.current !== top && parent.alternate != null)
-      parent = parent.alternate
-  }
-  let prop: unknown
-  while (parent != null) {
-    if (parent.memoizedProps?.[name] != null) prop = parent.memoizedProps[name]
-    parent = parent.return
-  }
+  const prop = fiberPath(node).find(
+    fiber => fiber.memoizedProps?.[name] != null
+  )?.memoizedProps?.[name]
   if (prop == null) throw Error('Missing native prop ' + name)
   return prop as T
 }

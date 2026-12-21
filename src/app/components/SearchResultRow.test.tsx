@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Switch } from 'react-native'
 
 import type {
   SearchGroupResult,
@@ -378,6 +378,39 @@ describe('a search result row', function () {
       />
     )
     expect(insets()).deep.equals([[inset, inset + 40]])
+  })
+
+  it('draws its corner control last inside the card, whose press is the control’s alone', async function () {
+    const heard: string[] = []
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Mike Trout, Demo Hawks"
+        onAdd={() => {
+          heard.push('row')
+        }}
+        corner={
+          <Switch
+            testID="corner"
+            value={false}
+            onValueChange={on => {
+              heard.push('switch ' + on)
+            }}
+          />
+        }
+      />
+    )
+    const corner = document.querySelector('[data-testid="corner"]')!
+    const card = document.querySelector('[data-testid="search-result-row"]')!
+    expect(card.lastElementChild!.contains(corner)).equals(true)
+    await act(async () => {
+      corner.querySelector('input')!.click()
+    })
+    expect(heard).deep.equals(['switch true'])
+    await act(async () => {
+      control('Mike Trout, Demo Hawks')!.click()
+    })
+    expect(heard).deep.equals(['switch true', 'row'])
   })
 
   it('SR2: draws long associations as one panning line, and a group’s city on one line', async function () {

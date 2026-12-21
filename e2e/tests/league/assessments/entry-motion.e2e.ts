@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 
 import { launchAppFresh } from '../../../core/cloudPhone'
+import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
@@ -13,7 +15,21 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import {
+  boxOf,
+  holdRequests,
+  type MotionRoster,
+  motionRoster,
+  offsetsOf,
+  scrollOf,
+  scrollStill
+} from '../../../rigs/league/assessmentMotion'
 import { proof } from '../../../rigs/league/assessmentPeople'
+import {
+  bothModes,
+  eased,
+  type MotionRun
+} from '../../../rigs/league/draftMotion'
 import {
   atRest,
   centreOf,
@@ -34,8 +50,9 @@ import {
   type HierarchyNode,
   label
 } from '../../../rigs/people/pinnedHeadLogic'
+import { insert, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
-import { until } from '../../../rigs/umpires/web'
+import { contains, element, until } from '../../../rigs/umpires/web'
 
 /**
  * The wheel's on-screen step between numbers (half its logical 40-point
@@ -219,8 +236,11 @@ async function atWidth(
         )
         expect(switched, 'the station switched').not.eq(undefined)
         expect(chosen.sheetGone.length, 'the sheet left').eq(1)
-        expect(switched!.t, 'once the sheet had gone').to.be.at.least(
-          chosen.sheetGone[0]
+        // The list fades out under the leaving sheet and the station's name
+        // cross-fades once its rows are unseen, so the name may switch
+        // before the sheet has quite gone, never before it starts to go.
+        expect(switched!.t, 'once the sheet had started to go').to.be.at.least(
+          chosen.sheet[0].t
         )
         await until(
           web,
@@ -460,6 +480,453 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
   })
 }
 
+/**
+ * The shared search field's Clear button pops in and narrows the input as
+ * the first letter is typed: older than this branch, tracked in #686.
+ */
+const SEARCH_FIELD = ['Clear search', 'close', 'search-field-input']
+/**
+ * The station sheet (the shared `DragSheet`) leaves its last frame at full
+ * opacity on the web: older than this branch, tracked in #686. Its rows
+ * repeat each station's description, which the station card then shows, so
+ * the sampler follows one label from the sliding sheet to the card.
+ */
+const STATION_SHEET = [
+  '[dialog]',
+  'assessment-station-sheet',
+  'Close ratings',
+  / at the tryout$/
+]
+/**
+ * Under Reduce Motion that sheet closes in one frame on the web (tracked in
+ * #686): its handle, body, title and station rows leave with it.
+ */
+const STATION_SHEET_REDUCED = [
+  ...STATION_SHEET,
+  /^assessment-station-sheet/,
+  'Ratings',
+  'Hitting',
+  'Throwing',
+  'Running',
+  'Fielding'
+]
+
+/**
+ * The wheel glides to the saved value, then re-centres its strip around it
+ * in one frame: its numbers stay where they are and only the strip's own box
+ * moves, so the strip box is skipped where the wheel moves. On a slow first
+ * frame the glide's first step also moves its numbers by most of a number's
+ * width at once, and a number grows as it nears the centre. Older than this
+ * branch, tracked in #686.
+ */
+const WHEEL_STRIP = ['wheel-strip', /^wheel-number-\d+$/, /^\d+$/]
+
+const SPEC = 'e2e/tests/league/assessments/entry-motion.e2e.ts'
+const LIST = 'assessment-entry-list'
+const CARD = '[data-testid="assessment-station-card"]'
+const SEARCH =
+  '[data-testid="assessment-field-search"] [data-testid="search-field-input"]'
+
+/** The new motion scenarios run in a browser only. */
+function webOnly(ctx: HarnessContext): void {
+  if (ctx.surface !== 'web-chromium')
+    throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
+}
+
+/** A fresh roster's entry page, opened by Uma, one of its assessors. */
+async function entryOf(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  reduced: boolean,
+  log: string[],
+  file: string,
+  name: string,
+  rated = true
+): Promise<{ run: MotionRun; roster: MotionRoster }> {
+  const roster = await motionRoster(ctx, world, name, 30, rated)
+  const web = await signedIn(ctx, world, 'uma', NARROW, {
+    clock: false,
+    path: roster.path + '/entry',
+    reducedMotion: reduced
+  })
+  await web.m.assertVisible({ text: 'Rating station, Hitting', timeout: 20000 })
+  await element(web, `[data-testid="${LIST}"]`)
+  return { run: { ctx, web, reduced, log, file, sweep: null }, roster }
+}
+
+/**
+ * The player whose `station` wheel is the first in the list's window: the
+ * row at the list's top.
+ */
+async function topPlayer(web: WebSession, station: string): Promise<string> {
+  const name = await web.web.evaluate(
+    (list: string, prefix: string) => {
+      const top = document.querySelector(list)!.getBoundingClientRect().top
+      let best: { name: string; top: number } | null = null
+      for (const wheel of document.querySelectorAll(
+        `[aria-label^="${prefix}"]`
+      )) {
+        const box = wheel.getBoundingClientRect()
+        if (box.bottom <= top) continue
+        if (best === null || box.top < best.top)
+          best = {
+            name: String(wheel.getAttribute('aria-label')).slice(prefix.length),
+            top: box.top
+          }
+      }
+      return best === null ? null : best.name
+    },
+    `[data-testid="${LIST}"]`,
+    station + ' for '
+  )
+  expect(name, 'a row at the list top').not.eq(null)
+  return name!
+}
+
+/** Scrolls the entry list ten rows down, and answers its offset. */
+async function tenRowsDown(web: WebSession): Promise<number> {
+  const step = await web.web.evaluate(() => {
+    const wheels = [
+      ...document.querySelectorAll('[aria-label^="Hitting for "]')
+    ].map(n => n.getBoundingClientRect().top)
+    return wheels[1] - wheels[0]
+  })
+  expect(step, 'a row height').gt(0)
+  await scrollOf(web, LIST, { top: 10 * step })
+  await scrollStill(web, LIST)
+  const { top } = await offsetsOf(web, LIST)
+  expect(top, 'the list scrolled down').gt(0)
+  return top
+}
+
+/** The list's offset is still `top`. */
+async function offsetKept(
+  web: WebSession,
+  top: number,
+  what: string
+): Promise<void> {
+  await scrollStill(web, LIST)
+  expect((await offsetsOf(web, LIST)).top, what + ': the list offset').eq(top)
+}
+
+/**
+ * A # sort, a name sort, and a search keystroke and its erase, each fading
+ * the list as one view, with the list scrolled ten rows down and kept there.
+ */
+async function entrySort(ctx: HarnessContext): Promise<void> {
+  webOnly(ctx)
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'sort',
+    'entry-sort',
+    async (reduced, log, file) => {
+      const { run } = await entryOf(
+        ctx,
+        world,
+        reduced,
+        log,
+        file,
+        reduced ? 'Quiet sort' : 'Moving sort'
+      )
+      const web = run.web
+      const top = await tenRowsDown(web)
+      await eased(run, 'entry sort by number', async () => {
+        await web.m.tapOn({ css: '[aria-label^="Player number"]' })
+        await element(web, '[aria-label="Player number descending"]')
+      })
+      await offsetKept(web, top, 'after the # sort')
+      await eased(run, 'entry sort by name', async () => {
+        await web.m.tapOn({ css: '[aria-label^="Player name"]' })
+        await element(web, '[aria-label="Player name ascending"]')
+      })
+      await offsetKept(web, top, 'after the name sort')
+      // Every name holds an "a": the search keeps every row, so the offset
+      // has nothing to clamp to.
+      await eased(
+        run,
+        'entry search typed',
+        async () => {
+          await web.page.type(SEARCH, 'a')
+        },
+        { ignore: SEARCH_FIELD }
+      )
+      await offsetKept(web, top, 'after the search')
+      await eased(
+        run,
+        'entry search cleared',
+        async () => {
+          await web.page.focus(SEARCH)
+          await web.page.keyboard.press('Backspace')
+        },
+        { ignore: SEARCH_FIELD }
+      )
+      await ctx.checkpoint(
+        'entry-sort-keeps-place' + (reduced ? '-reduced' : ''),
+        {
+          readBack: async () => {
+            await offsetKept(web, top, 'after the search cleared')
+          }
+        },
+        web.m
+      )
+      await web.close()
+    }
+  )
+}
+
+/**
+ * A save refused because another device saved first grows its failure
+ * under the row, moving the rows below down; "Use saved value" collapses
+ * it and they move back.
+ */
+async function entrySaveFailure(ctx: HarnessContext): Promise<void> {
+  webOnly(ctx)
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'save-failure',
+    'entry-save-failure',
+    async (reduced, log, file) => {
+      const name = reduced ? 'Quiet save' : 'Moving save'
+      const sql = stackSql(ctx)
+      const roster = await motionRoster(ctx, world, name, 30, false)
+      const [first, second] = roster.players
+      await insert(sql, 'assessment_entries', {
+        assessment_id: roster.id,
+        player_id: first.id,
+        assessor_id: world.accounts.uma.userId,
+        rating_id: 'hit',
+        reading: 4,
+        version: 1
+      })
+      const web = await signedIn(ctx, world, 'uma', NARROW, {
+        clock: false,
+        path: roster.path + '/entry',
+        reducedMotion: reduced
+      })
+      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      await web.m.assertVisible({
+        text: 'Rating station, Hitting',
+        timeout: 20000
+      })
+      await atRest(web, 'Hitting', first.name)
+      // Another device saves 9 first: this page still holds version 1, and
+      // its drag lands on 6 or 7, so the save is refused.
+      await sql(
+        "update assessment_entries set reading=9, version=2 where assessment_id=$1 and player_id=$2 and rating_id='hit'",
+        [roster.id, first.id]
+      )
+      const saves = await holdRequests(web, '*/entries/*')
+      try {
+        const wheel = await wheelNow(web, 'Hitting', first.name)
+        await web.m.dragPath({
+          points: [
+            `${Math.round(wheel.x)}, ${Math.round(wheel.y)}`,
+            `${Math.round(wheel.x - 2.5 * PITCH)}, ${Math.round(wheel.y)}`
+          ],
+          duration: 220
+        })
+        await atRest(web, 'Hitting', first.name)
+        await saves.caught()
+        const below = (await boxOf(web, wheelOf('Hitting', second.name)))!
+        await eased(
+          run,
+          'entry save fails',
+          async () => {
+            await saves.release()
+            await element(web, '[data-testid="assessment-save-failure"]')
+            await contains(web, 'Use saved value')
+          },
+          { pushedBy: ['[data-testid="assessment-save-failure"]'] }
+        )
+        await ctx.checkpoint(
+          'save-failure-grows' + (reduced ? '-reduced' : ''),
+          {
+            expect: [{ text: '^Current saved value · 9$' }],
+            readBack: async () => {
+              const moved = (await boxOf(web, wheelOf('Hitting', second.name)))!
+              expect(moved.top, 'the row below moved down').gt(below.top)
+            }
+          },
+          web.m
+        )
+        await eased(
+          run,
+          'entry use saved value',
+          async () => {
+            await web.m.tapOn({ text: '^Use saved value$' })
+            await element(web, '[data-testid="assessment-save-failure"]', true)
+          },
+          {
+            ignore: WHEEL_STRIP,
+            pushedBy: ['[data-testid="assessment-save-failure"]']
+          }
+        )
+        await ctx.checkpoint(
+          'save-failure-collapses' + (reduced ? '-reduced' : ''),
+          {
+            readBack: async () => {
+              const back = (await boxOf(web, wheelOf('Hitting', second.name)))!
+              expect(back.top, 'the row below moved back').eq(below.top)
+              expect((await wheelNow(web, 'Hitting', first.name)).text).eq('9')
+            }
+          },
+          web.m
+        )
+      } finally {
+        await saves.stop()
+      }
+      await web.close()
+    }
+  )
+}
+
+/**
+ * A row's number fades to a spinner while its rating saves, the spinner to
+ * a green check, and the check back to the number. The checked save is a
+ * retry of one that failed, so no wheel moves under a finger in its check.
+ */
+async function entrySaveMark(ctx: HarnessContext): Promise<void> {
+  webOnly(ctx)
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'save-mark',
+    'entry-save-mark',
+    async (reduced, log, file) => {
+      const { run, roster } = await entryOf(
+        ctx,
+        world,
+        reduced,
+        log,
+        file,
+        reduced ? 'Quiet mark' : 'Moving mark',
+        false
+      )
+      const web = run.web
+      const { name } = roster.players[0]
+      await atRest(web, 'Hitting', name)
+      const saves = await holdRequests(web, '*/entries/*')
+      const mark = (label: string): string =>
+        `[data-testid="assessment-save-status"] [aria-label="${label}"]`
+      try {
+        const wheel = await wheelNow(web, 'Hitting', name)
+        await web.m.dragPath({
+          points: [
+            `${Math.round(wheel.x)}, ${Math.round(wheel.y)}`,
+            `${Math.round(wheel.x - 2.5 * PITCH)}, ${Math.round(wheel.y)}`
+          ],
+          duration: 220
+        })
+        await atRest(web, 'Hitting', name)
+        await saves.caught()
+        await saves.fail('Connection interrupted')
+        await contains(web, 'Retry save')
+        await eased(
+          run,
+          'entry save starts',
+          async () => {
+            await web.m.tapOn({ text: '^Retry save$' })
+            await saves.caught()
+            await element(web, mark('Saving'))
+            await element(web, '[data-testid="assessment-save-failure"]', true)
+          },
+          { pushedBy: ['[data-testid="assessment-save-failure"]'] }
+        )
+        // The check goes by itself, two seconds after it came.
+        await eased(run, 'entry save shows its check, then not', async () => {
+          await saves.release()
+          await element(web, mark('Saved'))
+          await element(web, mark('Saving'), true)
+          await element(web, mark('Saved'), true)
+        })
+      } finally {
+        await saves.stop()
+      }
+      await web.close()
+    }
+  )
+}
+
+/**
+ * Another station, chosen in the sheet and then with the arrow key, fades
+ * the list as one view and cross-fades the station card, the list kept ten
+ * rows down with the same player at its top.
+ */
+async function entryStation(ctx: HarnessContext): Promise<void> {
+  webOnly(ctx)
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    SPEC,
+    'station',
+    'entry-station',
+    async (reduced, log, file) => {
+      const { run } = await entryOf(
+        ctx,
+        world,
+        reduced,
+        log,
+        file,
+        reduced ? 'Quiet station' : 'Moving station'
+      )
+      const web = run.web
+      const top = await tenRowsDown(web)
+      const first = await topPlayer(web, 'Hitting')
+      await web.m.tapOn({ text: 'Rating station, Hitting' })
+      await sheetSettled(web)
+      await eased(
+        run,
+        'entry station from the sheet',
+        async () => {
+          await web.m.tapOn({ css: SHEET + ' [aria-label="Throwing"]' })
+          await sheetGone(web)
+          await web.m.assertVisible({
+            text: 'Rating station, Throwing',
+            timeout: 15000
+          })
+          await element(web, wheelOf('Throwing', first))
+        },
+        { ignore: reduced ? STATION_SHEET_REDUCED : STATION_SHEET }
+      )
+      await ctx.checkpoint(
+        'station-sheet-keeps-place' + (reduced ? '-reduced' : ''),
+        {
+          readBack: async () => {
+            await offsetKept(web, top, 'after the sheet')
+            expect(await topPlayer(web, 'Throwing')).eq(first)
+          }
+        },
+        web.m
+      )
+      await web.page.focus(CARD)
+      await eased(run, 'entry station by arrow key', async () => {
+        await web.page.keyboard.press('ArrowDown')
+        await web.m.assertVisible({
+          text: 'Rating station, Running',
+          timeout: 15000
+        })
+        await element(web, wheelOf('Running', first))
+      })
+      await ctx.checkpoint(
+        'station-arrow-keeps-place' + (reduced ? '-reduced' : ''),
+        {
+          readBack: async () => {
+            await offsetKept(web, top, 'after the arrow key')
+            expect(await topPlayer(web, 'Running')).eq(first)
+          }
+        },
+        web.m
+      )
+      await web.close()
+    }
+  )
+}
+
 export default defineHarness({
   id: 'league/assessments/entry-motion',
   title:
@@ -470,7 +937,8 @@ export default defineHarness({
     'src/app/components/wheelTouch.ts',
     'src/app/components/DragSheet.tsx',
     'src/app/assessments/AssessmentEntry.tsx',
-    'src/app/assessments/AssessmentWheel.tsx'
+    'src/app/assessments/AssessmentWheel.tsx',
+    'src/app/components/Expanding.tsx'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
@@ -495,10 +963,21 @@ export default defineHarness({
   guards: [],
   faults: ['layout-shift', 'not-saved'],
   manual: false,
+  // These four read the page's own frames, which only a browser gives.
+  scenarioOn: {
+    sort: ['web-chromium'],
+    'save-failure': ['web-chromium'],
+    'save-mark': ['web-chromium'],
+    station: ['web-chromium']
+  },
   scenarios: {
     'wheel-and-sheet': async ctx => {
       if (ctx.surface === 'android-app') await onThePhone(ctx)
       else await onTheWeb(ctx)
-    }
+    },
+    sort: entrySort,
+    'save-failure': entrySaveFailure,
+    'save-mark': entrySaveMark,
+    station: entryStation
   }
 })

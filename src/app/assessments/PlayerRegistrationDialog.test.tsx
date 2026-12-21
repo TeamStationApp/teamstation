@@ -102,6 +102,61 @@ describe('a player registration over another administrator’s change', function
   })
 })
 
+describe('the player dialog’s pages', function () {
+  const pages = (): string[] =>
+    [...document.querySelectorAll('[data-testid^="registration-page-"]')].map(
+      node =>
+        node.getAttribute('data-testid')!.slice('registration-page-'.length) +
+        (node.getAttribute('aria-hidden') === 'true' ? ' leaving' : '')
+    )
+
+  /** A player whose registration another administrator changes on Save. */
+  function Edited(): React.ReactElement {
+    const [changes, setChanges] = React.useState(0)
+    return (
+      <PlayerRegistrationDialog
+        kind="edit"
+        playerName="Sam Rivera"
+        number="7"
+        savedDate={changes === 0 ? '2015-08-16' : '2015-08-1' + changes}
+        pendingDate={changes === 0 ? undefined : '2015-08-20'}
+        busy={false}
+        error=""
+        onSave={() => {
+          setChanges(count => count + 1)
+        }}
+        onRemove={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+  }
+
+  it('cross-fade: the calendar, and another administrator’s changes', async function () {
+    await mount(<Edited />)
+    expect(pages()).deep.equals(['form'])
+    await press('Birth date (optional)')
+    expect(pages()).deep.equals(['form leaving', 'calendar'])
+    await settle(500)
+    expect(pages()).deep.equals(['calendar'])
+    await press('Cancel date picker')
+    expect(pages()).deep.equals(['calendar leaving', 'form'])
+    await settle(500)
+    expect(pages()).deep.equals(['form'])
+    await fill('Tryout number', '8')
+    await press('Save')
+    expect(pages()).deep.equals(['form leaving', 'conflict:2015-08-11'])
+    await settle(500)
+    await press('Apply my change')
+    expect(pages()).deep.equals([
+      'conflict:2015-08-11 leaving',
+      'conflict:2015-08-12'
+    ])
+    await settle(500)
+    expect(text()).includes('Current birth date2015-08-12')
+    expect(pages()).deep.equals(['conflict:2015-08-12'])
+  })
+})
+
 describe('a birth date of today', function () {
   const zone = process.env.TZ
   afterEach(() => {

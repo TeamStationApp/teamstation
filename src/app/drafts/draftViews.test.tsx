@@ -19,24 +19,33 @@ import {
   button,
   changeField,
   click,
+  fiberPath,
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
 import { preferMotion } from '../../test/gameFormDom'
+import { fakeWindowSize } from '../../test/windowSize'
+import { Button } from '../components/Button'
+import { Expanding } from '../components/Expanding'
 import { ListRow } from '../components/ListRow'
+import { Modal } from '../components/Modal'
 import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { MotionListCard } from '../components/MotionListCard'
 import { PickerDialog } from '../components/PickerDialog'
-import { EXIT_MS } from '../components/stateMotion'
+import { SceneShownProvider } from '../components/sceneShown'
+import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { EXIT_MS, REDUCED_MS, STALL_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool } from './DraftPool'
 import { DraftPublication } from './DraftPublication'
 import { sortedPlayers, sortField } from './DraftSort'
-import { LeagueDraftScreen, sameBoard } from './LeagueDraftScreen'
+import { LeagueDraftScreen, sameBoard, YourTurnCard } from './LeagueDraftScreen'
 
 function board(): DraftBoard {
   const example = fieldExample()
@@ -191,6 +200,15 @@ function expectInOrder(...shown: string[]): void {
     from = at + words.length
   }
 }
+/** Ends the slide of a browser's full-screen modal, which jsdom never runs. */
+async function slidAway(): Promise<void> {
+  await act(async () => {
+    let node = document.querySelector('[data-testid="choice-scene-rows"]')
+    for (; node != null; node = node.parentElement)
+      for (const type of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(type, { bubbles: true }))
+  })
+}
 /** The innermost node showing exactly these words. */
 const words = (shown: string): Element =>
   [...document.querySelectorAll('body *')]
@@ -206,7 +224,7 @@ describe('league draft screens', () => {
         const b = board()
         b.state = 'setup'
         const client = {
-          drafts: { board: async () => b, choices: noChoices }
+          drafts: { board: async () => structuredClone(b), choices: noChoices }
         } as unknown as TeamStationClient
         close = await mountAssessment(
           <LeagueDraftScreen
@@ -239,6 +257,7 @@ describe('league draft screens', () => {
         }
         input.focus()
         await changeField('Find a player', 'Frank')
+        await faded()
         expect(document.activeElement).eq(input)
         expect(
           document.querySelector(
@@ -246,6 +265,7 @@ describe('league draft screens', () => {
           )
         ).eq(null)
         await click('Map rating columns')
+        await faded()
         expect(
           document.querySelector('[data-testid="draft-player-search"]')
         ).eq(null)
@@ -253,6 +273,7 @@ describe('league draft screens', () => {
           document.querySelector('[data-testid="search-field-clearance"]')
         ).eq(null)
         await click('Cancel')
+        await faded()
         expect(
           document.querySelector<HTMLInputElement>(
             'input[aria-label="Find a player"]'
@@ -320,6 +341,7 @@ describe('league draft screens', () => {
     await press('draft-sort-field-3')
     await click('Choose Player')
     await press('draft-sort-done')
+    await faded()
     expect(order()).eq('102534')
     await press('draft-sort-options')
     // The column is a switch, and each direction a value a tap turns over,
@@ -337,6 +359,7 @@ describe('league draft screens', () => {
     await press('draft-sort-direction-3')
     await toggle('draft-age-column')
     await press('draft-sort-done')
+    await faded()
     expect(order()).eq('320154')
     expect(target('draft-age-p0')).eq(null)
     expect(target('draft-pool-row-p0')?.getAttribute('aria-label')).eq(
@@ -354,10 +377,13 @@ describe('league draft screens', () => {
     await act(async () => {
       nativeProp<() => void>(target('draft-sort-done')!, 'onRequestClose')()
     })
+    await faded()
     expect(order()).eq('301254')
     await click('Sort by League age')
+    await faded()
     expect(order()).eq('012534')
     await click('Sort by Player')
+    await faded()
     expect(order()).eq('153420')
     expect(b.picks).deep.eq([])
     expect(b.nextTeamId).eq('comets')
@@ -440,7 +466,7 @@ describe('league draft screens', () => {
             search: async () => ({ items: [], nextCursor: null })
           },
           drafts: {
-            board: async () => b,
+            board: async () => structuredClone(b),
             setup: async (
               _league: string,
               _draft: string,
@@ -552,7 +578,7 @@ describe('league draft screens', () => {
         search: async () => ({ items: [], nextCursor: null })
       },
       drafts: {
-        board: async () => b,
+        board: async () => structuredClone(b),
         setup: async (
           _league: string,
           _draft: string,
@@ -789,14 +815,19 @@ describe('league draft screens', () => {
     const list = document.querySelector('[data-testid="choice-scene-rows"]')!
     expect(list.querySelectorAll('[role="button"]')).length(27)
     await click('Sunday tryouts · Station 26')
+    // It slides away with its rows drawn, then is gone, and opens afresh.
+    expect(list.isConnected).eq(true)
+    await slidAway()
+    expect(list.isConnected).eq(false)
     await click(first.getAttribute('aria-label')!)
     const chosen = document.querySelector(
       '[data-testid="choice-scene-rows"] [aria-selected="true"]'
     )
     expect(chosen?.getAttribute('aria-label')).eq('Sunday tryouts · Station 26')
     await click('Cancel')
+    await slidAway()
     await click('Save mapping')
-    expect(nativeProp<boolean>(button('Cancel'), 'disabled')).eq(true)
+    expect(button('Cancel').getAttribute('aria-disabled')).eq('true')
     await click('Cancel')
     expect(cancelled).eq(false)
     await act(async () => {
@@ -977,7 +1008,7 @@ describe('league draft screens', () => {
     const b = board()
     b.unavailablePlayerIds = ['ted']
     const client = {
-      drafts: { board: async () => b, choices: noChoices }
+      drafts: { board: async () => structuredClone(b), choices: noChoices }
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -999,6 +1030,21 @@ describe('league draft screens', () => {
     await choose('Show available')
     expect(text()).not.contains('Ted Williams')
     expect(text()).contains('Frank Thomas')
+    // Looked for by name under Show available, he is found, and says why he
+    // cannot be picked; nothing offers to select him.
+    await changeField('Find a player', 'Ted')
+    await faded()
+    const row = (): Element | null =>
+      document.querySelector('[data-testid="draft-pool-row-ted"]')
+    expect(row()?.textContent).contains('Unavailable')
+    expect(text()).not.contains('No matching players.')
+    await click('Player details for Ted Williams, League age unavailable')
+    expect(text()).contains('Combined ratings')
+    expect(text()).not.contains('Select player')
+    await click('Done')
+    await changeField('Find a player', '')
+    await faded()
+    expect(row()).eq(null)
   })
   it('requires the designated manager to confirm a pick and shows other managers the warning and the read-only board', async () => {
     const b = board()
@@ -1007,7 +1053,7 @@ describe('league draft screens', () => {
     const client = {
       drafts: {
         choices: noChoices,
-        board: async () => b,
+        board: async () => structuredClone(b),
         pick: async (...args: unknown[]) => {
           picks.push(args)
         }
@@ -1082,7 +1128,7 @@ describe('league draft screens', () => {
       add('foxes', 'frank', 2, null)
     ]
     const client = {
-      drafts: { board: async () => b, choices: noChoices }
+      drafts: { board: async () => structuredClone(b), choices: noChoices }
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -1114,7 +1160,7 @@ describe('league draft screens', () => {
         choices: noChoices,
         board: async () => {
           if (revoked) throw notFound()
-          return b
+          return structuredClone(b)
         },
         pick: async () => {
           revoked = true
@@ -1136,6 +1182,7 @@ describe('league draft screens', () => {
     await click('Player details for Ted Williams, League age unavailable')
     await fromDetails('Select player')
     await click('Confirm pick')
+    await faded()
     expect(text()).contains('Not found')
     expect(text()).not.contains('Ted Williams')
     expect(text()).not.contains('Ratings can still change')
@@ -1181,10 +1228,17 @@ describe('league draft screens', () => {
     )
     expect(text()).contains('The roster preview is unavailable')
     expect(text()).not.contains('Publish placements')
+    expect(expanding('draft-publication-loading').props.open).eq(false)
     await click('Refresh review')
+    expect(expanding('draft-publication-error').props.open).eq(false)
+    expect(expanding('draft-publication-review').props.open).eq(true)
+    await faded()
     expect(text()).not.contains('The roster preview is unavailable')
     expect(text()).contains('Ted Williams')
     await click('Publish placements')
+    expect(
+      stackGap(words('Publish placements?'), button('Confirm publication'))
+    ).eq(getTheme().rem(1) + 'px')
     expect(commits).length(0)
     await click('Confirm publication')
     expect(commits).deep.eq([['league', 'draft', 'publish', 3, 'refreshed']])
@@ -1280,7 +1334,9 @@ describe('draft administration from the league', () => {
     expect(text()).not.contains('Round robin')
     await changeField('Draft name', 'Fixed draft')
     await click('Choose season')
-    // The season list replaces the form inside the same dialog.
+    // The season list replaces the form inside the same dialog, the form
+    // collapsing as the list grows.
+    await wait(REDUCED_MS + 80)
     expect(text()).contains('Spring')
     expect(document.querySelector('[aria-label="Draft name"]')).eq(null)
     await click('Back')
@@ -1344,7 +1400,7 @@ describe('draft administration from the league', () => {
     const client = {
       group: async () => ({ children: [] }),
       drafts: {
-        board: async () => b,
+        board: async () => structuredClone(b),
         setup: async (...args: unknown[]) => {
           setups.push(args)
           b.pickOrder = (args[4] as { pickOrder: 'round_robin' }).pickOrder
@@ -1379,7 +1435,7 @@ describe('draft administration from the league', () => {
     b.canAdmin = false
     b.pickOrder = 'round_robin'
     const client = {
-      drafts: { board: async () => b, choices: noChoices }
+      drafts: { board: async () => structuredClone(b), choices: noChoices }
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -1406,7 +1462,7 @@ describe('draft administration from the league', () => {
     const client = {
       group: async () => ({ children: [] }),
       drafts: {
-        board: async () => b,
+        board: async () => structuredClone(b),
         setup: async (...args: unknown[]) => {
           setups.push(args)
         },
@@ -1544,7 +1600,7 @@ describe('live draft administration', () => {
             indexUnavailable = false
             throw Error('Refresh the draft')
           }
-          return b
+          return structuredClone(b)
         },
         state: async (
           _league: string,
@@ -1624,11 +1680,14 @@ describe('live draft administration', () => {
     )
     await click('Cancel')
     await choose('Show picked')
+    // The available body collapses as the picked one grows.
+    await wait(REDUCED_MS + 80)
     expect(text()).contains('Picked by Comets')
     expect(text()).not.contains('Frank Thomas')
     await choose('Show available')
     await pressCommand('Undo latest pick')
     await click('Confirm undo')
+    await wait(REDUCED_MS + 80)
     // The history lists accepted picks only: the undone one leaves it.
     expect(text()).not.contains('Confirmed by admin proxy')
     expect(text()).not.contains('Pick history')
@@ -1640,6 +1699,8 @@ describe('live draft administration', () => {
     await click('Review publication')
     await click('Publish placements')
     await click('Confirm publication')
+    // The page is left once its dialog has scaled away.
+    await wait(EXIT_MS + 150)
     await click('Family announcements')
     expect(text()).contains('no effective placements')
     await click('Back')
@@ -1651,7 +1712,7 @@ describe('live draft administration', () => {
     const client = {
       assessments: { list: async () => ({ assessments: [] }) },
       drafts: {
-        board: async () => b,
+        board: async () => structuredClone(b),
         setup: async (
           _l: string,
           _d: string,
@@ -1812,7 +1873,10 @@ describe('draft setup lists', () => {
         }
       }
     } as unknown as TeamStationClient
-    const mount = async (userId = 'admin'): Promise<void> => {
+    const mount = async (
+      userId = 'admin',
+      props: Partial<React.ComponentProps<typeof LeagueDraftScreen>> = {}
+    ): Promise<void> => {
       close = await mountAssessment(
         <LeagueDraftScreen
           client={client}
@@ -1822,6 +1886,7 @@ describe('draft setup lists', () => {
           onOpen={() => {}}
           onAssessment={() => {}}
           onBack={() => {}}
+          {...props}
         />
       )
     }
@@ -2062,6 +2127,87 @@ describe('draft setup lists', () => {
     })
     expect(f.writes).length(3)
     expect(order()).deep.eq(['foxes', 'comets'])
+  })
+
+  it('opens a team from its name with a click, a tap or Enter, lifts the row only when the mouse moves, and still opens nothing after a drag', async () => {
+    const f = setupDraft()
+    const opened: string[] = []
+    await f.mount('admin', { onOpenTeam: id => opened.push(id) })
+    const name = document.querySelector<HTMLElement>(
+      '[aria-label="Open Foxes"]'
+    )!
+    const captured: number[] = []
+    const row = orderRow(1)
+    row.setPointerCapture = id => captured.push(id)
+    row.hasPointerCapture = () => captured.length > 0
+    row.releasePointerCapture = () => undefined
+    const pointer = async (type: string, x: number): Promise<void> => {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        clientY: 88,
+        button: 0
+      })
+      Object.defineProperties(event, {
+        pointerType: { value: 'mouse' },
+        pointerId: { value: 1 }
+      })
+      await act(async () => {
+        name.dispatchEvent(event)
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    // A press and its release, a pixel apart: the mouse is never captured,
+    // so the browser gives its click to the name.
+    await pointer('pointerdown', 60)
+    await pointer('pointermove', 61)
+    expect(captured).deep.eq([])
+    expect(lifted()).eq(false)
+    await pointer('pointerup', 61)
+    await act(async () => {
+      name.click()
+    })
+    expect(opened).deep.eq(['foxes'])
+    // Moved, it is a drag, which keeps the mouse.
+    await pointer('pointerdown', 60)
+    await pointer('pointermove', 70)
+    expect(captured).deep.eq([1])
+    expect(lifted()).eq(true)
+    await pointer('pointerup', 70)
+    await pause()
+    expect(opened).deep.eq(['foxes'])
+    // A tap leaves its click to the browser; a swipe's end does not.
+    await touch(name, 'touchstart', 88)
+    expect((await touch(name, 'touchend', 88)).defaultPrevented).eq(false)
+    await touch(name, 'touchstart', 88)
+    await touch(name, 'touchmove', 140)
+    expect((await touch(name, 'touchend', 140)).defaultPrevented).eq(true)
+    // Enter opens it, and does not lift the row.
+    await key(name, 'Enter')
+    expect(opened).deep.eq(['foxes', 'foxes'])
+    expect(row.getAttribute('aria-description')).eq(null)
+  })
+
+  it('goes on taking drops on the team that moved into a removed one’s place', async () => {
+    const f = setupDraft()
+    await f.mount()
+    /** The rows that take drops, by the token each holds. */
+    const targets = (): string[] => {
+      let fiber = fiberOf(orderRow(0)) as unknown as Record<string, any>
+      while (fiber != null) {
+        const engine = fiber.memoizedProps?.value
+        if (engine?.targets instanceof Map) return [...engine.targets.keys()]
+        fiber = fiber.return
+      }
+      throw Error('No drag group')
+    }
+    expect(targets().sort()).deep.eq(['draft-team-0', 'draft-team-1'])
+    await click('Remove Comets')
+    await click('Remove team')
+    // Comets' row collapses, and only then unmounts.
+    await pause(EXIT_MS + 1200)
+    expect(order()).deep.eq(['foxes'])
+    expect(targets()).include('draft-team-0')
   })
 
   // After a touch a browser sends the emulated mouse events, whose mouseup
@@ -2751,7 +2897,7 @@ describe('the Draft3 setup and started board', () => {
     ({
       group: async () => ({ children: [] }),
       drafts: {
-        board: async () => b,
+        board: async () => structuredClone(b),
         choices: async () => ({
           teams: b.teams.map(t => ({
             teamId: t.teamId,
@@ -2925,15 +3071,195 @@ describe('the Draft3 setup and started board', () => {
     expect(text()).contains('Remove Frank Thomas from Spring draft?')
   })
 
+  it('opens the confirmation as soon as the details have gone on Android, which reports no dismissal, and not after another player’s details', async () => {
+    const previous = Platform.OS
+    const b = live()
+    b.teams[0].allowProxy = true
+    const presence = createModalPresence(0)
+    try {
+      Platform.OS = 'android'
+      close = await mountAssessment(
+        <ModalPresenceProvider presence={presence}>
+          {screen(reading(b))}
+        </ModalPresenceProvider>
+      )
+      let leave: (() => void) | undefined
+      await act(async () => {
+        leave = presence.show()
+      })
+      await click('Player details for Ted Williams, League age unavailable')
+      await click('Select player')
+      // Another player's row, pressed before it opened: that ask is off.
+      await click('Player details for Frank Thomas, League age unavailable')
+      await wait(EXIT_MS + 100)
+      expect(text()).not.contains('Confirm proxy pick')
+      await click('Select player')
+      await wait(EXIT_MS + 100)
+      expect(text()).contains('selects Frank Thomas')
+      leave!()
+    } finally {
+      Platform.OS = previous
+    }
+  })
+
+  it('keeps the pick dialog mounted, closing, when a refresh finds the draft refused', async () => {
+    const b = live()
+    b.teams[0].allowProxy = true
+    let refused = false
+    close = await mountAssessment(
+      screen(
+        reading(b, {
+          board: async () => {
+            if (refused) throw notFound()
+            return structuredClone(b)
+          },
+          pick: async () => {
+            refused = true
+            throw conflict('The draft moved on')
+          }
+        })
+      )
+    )
+    await click('Player details for Ted Williams, League age unavailable')
+    await fromDetails('Select player')
+    const dialogs = drawn(PickerDialog).length
+    const open = (): number =>
+      drawn(PickerDialog).filter(props => props.visible === true).length
+    expect(open()).eq(1)
+    await click('Confirm proxy pick')
+    await wait(20)
+    expect(open()).eq(0)
+    // The pool's two went with the board; the pick's and the command's stay.
+    expect(drawn(PickerDialog).length).gte(dialogs - 2)
+  })
+
+  it('leaves the publication page only once its confirmation has closed and gone', async () => {
+    const b = live()
+    b.state = 'finished'
+    const presence = createModalPresence(0)
+    const seen: string[] = []
+    let reviews = 0
+    close = await mountAssessment(
+      <ModalPresenceProvider presence={presence}>
+        <DraftPublication
+          client={
+            {
+              drafts: {
+                review: async () => {
+                  reviews++
+                  return { version: 3, token: 't', unpicked: 2, rows: [] }
+                },
+                confirmReview: async () => {
+                  seen.push('confirmed')
+                }
+              }
+            } as unknown as TeamStationClient
+          }
+          board={b}
+          mode="publish"
+          onDone={async () => {
+            seen.push('left with ' + presence.open() + ' up')
+          }}
+          onCancel={() => {}}
+        />
+      </ModalPresenceProvider>
+    )
+    const visible = (): boolean[] =>
+      drawn(PickerDialog).map(props => props.visible as boolean)
+    expect(visible()).deep.eq([false])
+    await click('Publish placements')
+    expect(visible()).deep.eq([true])
+    let leave: (() => void) | undefined
+    await act(async () => {
+      leave = presence.show()
+    })
+    await click('Confirm publication')
+    await wait(EXIT_MS + 100)
+    // Closed, still mounted, and waiting for the modal still on its way out.
+    expect(visible()).deep.eq([false])
+    expect(seen).deep.eq(['confirmed'])
+    await act(async () => {
+      leave!()
+    })
+    for (let tries = 0; tries < 40 && seen.length < 2; tries++) await wait(25)
+    expect(seen).deep.eq(['confirmed', 'left with 0 up'])
+    // Kept, as by somebody back before it had faded out, it reads again.
+    expect(reviews).eq(1)
+    await wait(EXIT_MS * 2 + 100)
+    expect(reviews).eq(2)
+  })
+
+  it('chooses a sort on a full-screen page over the settings, in the one modal, its choice marked, and Cancel goes back to them', async () => {
+    close = await mountAssessment(screen(reading(live())))
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="draft-sort-options"]')!
+        .click()
+    })
+    const press = async (id: string): Promise<void> => {
+      await act(async () => {
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click()
+      })
+      await wait(REDUCED_MS + 200)
+    }
+    const modals = drawn(Modal).length
+    await press('draft-sort-field-1')
+    // No second modal: iOS would drop one opened as the first one goes.
+    expect(drawn(Modal)).length(modals)
+    expect(drawn(Modal).filter(one => one.visible === true)).length(1)
+    const choices = document.querySelector(
+      '[data-testid="draft-sort-choices"]'
+    )!
+    // The page has its own title and scroller, and lies over the settings,
+    // which stay as they were, out of a screen reader's way.
+    const settings = document.querySelector(
+      '[data-testid="draft-sort-field-1"]'
+    )!
+    const scroller = choices.closest('[data-testid="choice-scene-rows"]')!
+    expect(scroller.contains(settings)).eq(false)
+    expect(scroller.parentElement!.textContent).contains('Primary sort')
+    expect(settings.closest('[aria-hidden="true"]')).not.eq(null)
+    const inert = (): boolean =>
+      settings.closest<HTMLElement>('[aria-hidden]')?.inert === true
+    expect(inert(), 'nor in the keyboard’s').eq(true)
+    expect(choices.closest('[aria-hidden="true"]')).eq(null)
+    expect(
+      choices
+        .querySelector('[aria-selected="true"]')
+        ?.getAttribute('aria-label')
+    ).eq('Choose League age')
+    await press('draft-sort-choices-cancel')
+    expect(document.querySelector('[data-testid="draft-sort-choices"]')).eq(
+      null
+    )
+    expect(settings.isConnected, 'the settings were there all along').eq(true)
+    expect(inert()).eq(false)
+    expect(settings.closest('[aria-hidden="true"]')).eq(null)
+    // Back on Android, and Escape, leave the page, not the dialog.
+    await press('draft-sort-field-1')
+    await act(async () => {
+      nativeProp<() => void>(settings, 'onRequestClose')()
+    })
+    await wait(REDUCED_MS + 200)
+    expect(document.querySelector('[data-testid="draft-sort-choices"]')).eq(
+      null
+    )
+    expect(text()).contains('Sort and columns')
+    await press('draft-sort-field-1')
+    await click('Choose Player')
+    await wait(REDUCED_MS + 200)
+    expect(
+      document.querySelector('[data-testid="draft-sort-field-1"]')?.textContent
+    ).contains('Player')
+  })
+
   it('shows the turn as team rows with pictures and associations, a tap opening the team and no chevron', async () => {
     const b = live()
     const opened: string[] = []
     close = await mountAssessment(
       screen(reading(b), { onOpenTeam: id => opened.push(id) })
     )
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0))
-    })
+    await faded()
     expectInOrder(
       'Current pick · #1',
       'Comets',
@@ -2998,12 +3324,15 @@ describe('the Draft3 setup and started board', () => {
     expect(text()).contains('Frank Thomas')
     expect(text()).not.contains('Picked by Comets')
     await choose('Show picked')
+    // The available body collapses as the picked one grows.
+    await wait(REDUCED_MS + 80)
     expect(text()).contains('Picked by Comets')
     expect(text()).not.contains('Frank Thomas')
     // The pick history lists the accepted pick.
     expectInOrder('Pick history', '1. Ted Williams', 'Comets')
     await pressCommand('Undo latest pick')
     await click('Confirm undo')
+    await wait(REDUCED_MS + 80)
     expect(undone).eq(true)
     // No pick left: the toggle goes, and the pool lists who is available.
     expect(document.querySelector('[role="tab"]')).eq(null)
@@ -3156,7 +3485,7 @@ describe('who may pick on the turn', () => {
         Object.assign(b.teams[0], row.comets)
         const client = {
           group: async () => ({ children: [] }),
-          drafts: { board: async () => b, choices: noChoices }
+          drafts: { board: async () => structuredClone(b), choices: noChoices }
         } as unknown as TeamStationClient
         close = await mountAssessment(
           <LeagueDraftScreen
@@ -3184,4 +3513,841 @@ describe('who may pick on the turn', () => {
         expect(() => button(other)).to.throw()
       }
     )
+})
+
+/** A mounted component's props and key, as React holds them. */
+interface Mounted {
+  key: string | null
+  props: Record<string, any>
+}
+/** The current tree's root, from the container React renders into. */
+function currentRoot(): any {
+  for (const host of document.body.children) {
+    const at = Object.keys(host).find(k => k.startsWith('__reactContainer'))
+    if (at != null)
+      return (host as unknown as Record<string, any>)[at].stateNode.current
+  }
+  throw Error('Nothing mounted')
+}
+/** Every instance of `type` under `fiber`, in tree order. */
+function instancesUnder(fiber: any, type: unknown): Mounted[] {
+  const found: Mounted[] = []
+  const walk = (node: any): void => {
+    for (let child = node; child != null; child = child.sibling) {
+      if (child.type === type)
+        found.push({ key: child.key, props: child.memoizedProps })
+      if (child.child != null) walk(child.child)
+    }
+  }
+  walk(fiber.child)
+  return found
+}
+/** Every mounted instance of `type`, in tree order. */
+function mounted(type: unknown): Mounted[] {
+  return instancesUnder(currentRoot(), type)
+}
+/** The `Expanding` drawn with `testID`. */
+function expanding(testID: string): Mounted {
+  const found = mounted(Expanding).find(one => one.props.testID === testID)
+  if (found == null) throw Error('Missing Expanding ' + testID)
+  return found
+}
+/** The keyed component holding the node drawn with `testID`. */
+function keyedHolder(testID: string): any {
+  const node = document.querySelector(`[data-testid="${testID}"]`)
+  if (node == null) throw Error('Missing ' + testID)
+  return fiberPath(node).findLast(fiber => fiber.key != null)
+}
+/** The `Expanding`s inside the component drawn with `testID`. */
+function expandingsIn(testID: string): Mounted[] {
+  const node = document.querySelector(`[data-testid="${testID}"]`)
+  if (node == null) return []
+  // The outermost component given this testID.
+  const path = fiberPath(node)
+  let at = path.length - 1
+  while (path[at - 1]?.memoizedProps?.testID === testID) at--
+  return instancesUnder(path[at], Expanding)
+}
+/** The key of the nearest keyed component holding the node drawn with `testID`. */
+function keyOf(testID: string): string | null {
+  return keyedHolder(testID)?.key ?? null
+}
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+/** Lets a `StateCrossFade`'s old layer finish leaving, with motion on or reduced. */
+async function faded(): Promise<void> {
+  await wait(Math.max(EXIT_MS, REDUCED_MS) + 80)
+}
+
+describe('the draft eases each change on the UI thread (M5)', () => {
+  const picked = (b: DraftBoard): void => {
+    b.picks = [
+      {
+        id: 'p1',
+        turn: 1,
+        teamId: 'comets',
+        playerId: 'ted',
+        actorId: 'randy',
+        at: '',
+        proxy: false,
+        undoneAt: null,
+        undoneBy: null
+      }
+    ]
+    b.nextTeamId = 'foxes'
+  }
+  const screen = (
+    client: TeamStationClient,
+    userId = 'admin'
+  ): React.ReactElement => (
+    <LeagueDraftScreen
+      client={client}
+      leagueId="league"
+      recordId="draft"
+      userId={userId}
+      onOpen={() => {}}
+      onAssessment={() => {}}
+      onBack={() => {}}
+    />
+  )
+  const reading = (
+    b: DraftBoard,
+    more: Record<string, unknown> = {}
+  ): TeamStationClient =>
+    ({
+      group: async () => ({ children: [] }),
+      updateGroup: async () => ({}),
+      drafts: {
+        board: async () => structuredClone(b),
+        choices: noChoices,
+        ...more
+      }
+    }) as unknown as TeamStationClient
+
+  /**
+   * Mounts the draft with the board's 4-second refresh run by hand: the
+   * answer reads the board as the next poll does.
+   */
+  const mountPolled = async (
+    client: TeamStationClient
+  ): Promise<() => Promise<void>> => {
+    const realInterval = globalThis.setInterval
+    const refreshes: Array<() => void> = []
+    globalThis.setInterval = ((handler: () => void, ms?: number) => {
+      if (ms !== 4000) return realInterval(handler, ms)
+      refreshes.push(handler)
+      return 0
+    }) as typeof setInterval
+    try {
+      close = await mountAssessment(screen(client))
+    } finally {
+      globalThis.setInterval = realInterval
+    }
+    return async () => {
+      await act(async () => {
+        refreshes.at(-1)!()
+      })
+      await wait(20)
+    }
+  }
+
+  it('passes the page column’s gap to every block that comes and goes in it, and one clock to both sides of each swap', async () => {
+    const b = board()
+    picked(b)
+    close = await mountAssessment(screen(reading(b)))
+    const gap = getTheme().rem(0.7)
+    for (const id of [
+      'draft-setup-block',
+      'draft-started-block',
+      'draft-turn-block',
+      'draft-commands',
+      'draft-your-turn-motion',
+      'draft-counts',
+      'draft-pick-history',
+      'draft-settings'
+    ])
+      expect(expanding(id).props.gap, id).eq(gap)
+    // Outside the scroll, the error line takes the Screen column's gap.
+    expect(expanding('draft-error').props.gap).eq(getTheme().rem(0.6))
+    // The setup and the started blocks, the counts and Draft settings run on
+    // one clock, the reduced cross-fade's here (the test page asks for it).
+    const ms = expanding('draft-setup-block').props.ms
+    expect(ms).eq(REDUCED_MS)
+    for (const id of ['draft-started-block', 'draft-counts', 'draft-settings'])
+      expect(expanding(id).props.ms, id).eq(ms)
+    // The commands and the order preview ease a change of their own height.
+    expect(expanding('draft-commands').props.resize).eq(true)
+    // Final pick and the next team swap at one ms.
+    const swap = expandingsIn('draft-turn-block').filter(
+      one => one.props.ms != null
+    )
+    expect(swap).length(2)
+    expect(swap[0].props.ms).eq(swap[1].props.ms)
+    // Two players and one picked: the next turn is the last.
+    expect(swap.map(one => one.props.open)).deep.eq([true, false])
+    // The pool's bodies swap at that ms too, with no gap: the scroller's
+    // inner view has none. "No matching players." takes the pool column's.
+    expect(expanding('draft-pool-available').props.ms).eq(ms)
+    expect(expanding('draft-pool-picked').props.ms).eq(ms)
+    expect(expanding('draft-pool-available').props.gap).eq(undefined)
+    expect(expanding('draft-pool-picked').props.gap).eq(undefined)
+    expect(expanding('draft-pool-available').props.resize).eq(true)
+    expect(expanding('draft-pool-none').props.gap).eq(6)
+  })
+
+  it('grows and collapses the league age cutoff step gently, with the page column’s gap', async () => {
+    for (const year of [2031, undefined]) {
+      const b = board()
+      b.state = 'setup'
+      b.seasonYear = year
+      close = await mountAssessment(screen(reading(b)))
+      const step = expanding('draft-cutoff-step').props
+      expect(step.open).eq(year != null)
+      expect(step.gentle).eq(true)
+      expect(step.gap).eq(getTheme().rem(0.7))
+      await close()
+      close = undefined
+    }
+  })
+
+  it('grows the commands as gently as the turn above them collapses', async () => {
+    const b = board()
+    picked(b)
+    b.state = 'finished'
+    b.nextTeamId = null
+    close = await mountAssessment(screen(reading(b)))
+    expect(expanding('draft-turn-block').props.open).eq(false)
+    expect(expanding('draft-turn-block').props.gentleClose).eq(true)
+    expect(expanding('draft-commands').props.resize).eq('gentle')
+  })
+
+  it('keys the turn rows by turn, the pick history by pick id, and moves no pool or history row with a layout transition', async () => {
+    const b = board()
+    b.players.push({ ...b.players[1], name: 'Babe Ruth', userId: 'babe' })
+    picked(b)
+    close = await mountAssessment(screen(reading(b)))
+    const history = mounted(MotionListCard).find(
+      one => one.props.testID === 'draft-pick-history-rows'
+    )!
+    const rows = history.props.children as React.ReactElement[]
+    expect(rows.map(row => row.key)).deep.eq(['p1'])
+    // The turn rows: the current pick's turn, then the next, each a
+    // cross-fade keyed by what it shows.
+    const views = mounted(StateCrossFade).map(one => one.props.id as string)
+    expect(views).include('current:1')
+    expect(views).include('next:1')
+    const shown = views.filter(key => key !== '').join(' ')
+    expect(
+      views.some(key => key.startsWith('1:comets:')),
+      shown
+    ).eq(false)
+    expect(views.includes('1:foxes:manager'), shown).eq(true)
+    expect(
+      views.some(key => /^2:\w+:manager$/.test(key)),
+      shown
+    ).eq(true)
+    // No pool or history row slides on its own.
+    for (const id of [
+      'draft-pool-available-rows',
+      'draft-pool-picked-rows',
+      'draft-pick-history-rows'
+    ]) {
+      const node = document.querySelector(`[data-testid="${id}"]`)
+      if (node == null) continue
+      for (const row of node.querySelectorAll('*')) {
+        const at = Object.keys(row).find(k => k.startsWith('__reactFiber'))
+        if (at == null) continue
+        let fiber = (row as unknown as Record<string, any>)[at]
+        while (fiber != null && fiber.stateNode !== node) {
+          expect(fiber.memoizedProps?.layout, id).eq(undefined)
+          fiber = fiber.return
+        }
+      }
+    }
+  })
+
+  it('keys the pool’s header by its columns and the body by all it shows, swaps the bodies with none collapsing, and remounts the body on a search', async () => {
+    const b = board()
+    picked(b)
+    close = await mountAssessment(screen(reading(b)))
+    // The header cross-fades with the body when a column comes or goes.
+    const columns = JSON.stringify([true, ['arm', 'arm2']])
+    const key = (words: string): string =>
+      JSON.stringify([[sortField('age')], columns, words, 0])
+    const header = (): boolean =>
+      mounted(StateCrossFade).some(one => one.props.id === columns)
+    expect(keyOf('draft-pool-available-rows')).eq(key(''))
+    expect(header()).eq(true)
+    const shut = (): number =>
+      expandingsIn('draft-pool-available-rows')
+        .concat(expandingsIn('draft-pool-picked-rows'))
+        .filter(one => one.props.open === false).length
+    // Show picked swaps the two bodies; no row collapses.
+    await choose('Show picked')
+    expect(expanding('draft-pool-available').props.open).eq(false)
+    expect(expanding('draft-pool-picked').props.open).eq(true)
+    expect(shut()).eq(0)
+    await choose('Show available')
+    await wait(REDUCED_MS + 80)
+    // A keystroke in Find a player remounts the body under a new key, with
+    // no row left shut.
+    await changeField('Find a player', 'Fr')
+    await faded()
+    expect(keyOf('draft-pool-available-rows')).eq(key('fr'))
+    expect(header()).eq(true)
+    // A space or a capital, which the filter does not read, changes nothing.
+    const row = document.querySelector('[data-testid="draft-pool-row-frank"]')
+    expect(row).not.eq(null)
+    await changeField('Find a player', ' FR ')
+    await faded()
+    expect(keyOf('draft-pool-available-rows')).eq(key('fr'))
+    expect(document.querySelector('[data-testid="draft-pool-row-frank"]')).eq(
+      row
+    )
+    expect(shut()).eq(0)
+    expect(text()).not.contains('Picked by')
+  })
+
+  it('cross-fades “Your turn” in the turn’s heading as the draft is paused', async () => {
+    for (const state of ['live', 'paused'] as const) {
+      const b = board()
+      b.state = state
+      close = await mountAssessment(screen(reading(b), 'randy'))
+      const heading = mounted(StateCrossFade).find(one =>
+        String(one.props.id).startsWith('current:')
+      )!
+      expect(heading.props.id).eq(
+        state === 'live' ? 'current:0:yours' : 'current:0'
+      )
+      expect(text().includes('· Your turn')).eq(state === 'live')
+      await close()
+      close = undefined
+    }
+  })
+
+  it('divides the sources’ rows, each keyed to collapse alone, and collapses the team order with its last team', async () => {
+    const b = board()
+    b.state = 'setup'
+    close = await mountAssessment(screen(reading(b)))
+    const card = mounted(MotionListCard).find(
+      one => one.props.testID === 'draft-sources'
+    )!
+    expect(card).not.eq(undefined)
+    // Two ways to add, the mapping, one assessment and the manual additions,
+    // each in an Expanding of its own under a divider.
+    expect(expandingsIn('draft-sources').map(one => one.props.open)).deep.eq(
+      Array(5).fill(true)
+    )
+    const order = expanding('draft-team-order-block').props
+    expect([order.open, order.gentleClose, order.gap]).deep.eq([
+      true,
+      true,
+      getTheme().rem(0.7)
+    ])
+    await close()
+    b.teams = []
+    close = await mountAssessment(screen(reading(b)))
+    expect(expanding('draft-team-order-block').props.open).eq(false)
+    expect(text()).not.contains('Team order')
+  })
+
+  it('keeps Sort in a row that wraps and eases its height, with no layout transition of its own', async () => {
+    const b = board()
+    picked(b)
+    close = await mountAssessment(screen(reading(b)))
+    expect(expanding('draft-sort-row').props.resize).eq(true)
+    const sort = document.querySelector('[data-testid="draft-sort-options"]')!
+    const row = document.querySelector('[data-testid="draft-sort-row"]')!
+    const path = fiberPath(sort)
+    const from = path.findIndex(fiber => fiber.stateNode === row)
+    for (const fiber of path.slice(from + 1))
+      expect(fiber.memoizedProps?.layout).eq(undefined)
+    expect(
+      getComputedStyle(row.firstElementChild!.firstElementChild!).flexWrap
+    ).eq('wrap')
+  })
+
+  it('spaces a player’s details as every draft dialog, its readings giving way to the buttons', async () => {
+    close = await mountAssessment(screen(reading(board()), 'randy'))
+    await click('Player details for Ted Williams, League age unavailable')
+    const readings = document.querySelector(
+      '[data-testid="draft-player-readings"]'
+    )!
+    const select = button('Select player')
+    expect(stackGap(readings, select)).eq(getTheme().rem(1) + 'px')
+    let stack = select.parentElement!
+    while (!stack.contains(readings)) stack = stack.parentElement!
+    expect(getComputedStyle(stack).flexShrink).eq('1')
+  })
+
+  it('grows a failed write’s error in its dialog, in the app’s font, and collapses it on the next press', async () => {
+    let writes = 0
+    close = await mountAssessment(
+      screen(
+        reading(board(), {
+          state: async () => {
+            if (++writes === 1) throw Error('The draft was not paused')
+            await new Promise(resolve => setTimeout(resolve, 400))
+          }
+        })
+      )
+    )
+    await pressCommand('Pause draft')
+    expect(expanding('draft-dialog-error').props.gap).eq(getTheme().rem(1))
+    await click('Confirm pause')
+    const line = document.querySelector<HTMLElement>(
+      '[data-testid="draft-dialog-error"] [role="alert"]'
+    )!
+    expect(line.textContent).eq('The draft was not paused')
+    expect(getComputedStyle(line).fontFamily).contains(
+      getTheme().regularTextFont.split(',')[0].replace(/["']/g, '')
+    )
+    await click('Confirm pause')
+    expect(expanding('draft-dialog-error').props.open).eq(false)
+    await wait(500)
+  })
+
+  it('cross-fades choosing assessments and reviewing their players as two pages with scrollers of their own', async () => {
+    const saturday = { ...fieldExample().assessment, id: 'Saturday' }
+    let previews = 0
+    const client = {
+      assessments: { list: async () => ({ assessments: [saturday] }) },
+      drafts: {
+        importPreview: async () => {
+          if (++previews === 1) throw Error('The preview failed')
+          return {
+            sources: [saturday],
+            metrics: [],
+            players: [
+              {
+                userId: 'ted',
+                name: 'Ted Williams',
+                inPool: false,
+                sources: []
+              }
+            ]
+          }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftImports
+        client={client}
+        board={board()}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    const page = (): string => mounted(StateCrossFade)[0].props.id
+    expect(mounted(StateCrossFade)[0].props.fill).eq(true)
+    expect(page()).eq('choose')
+    await act(async () => {
+      document
+        .querySelector<HTMLInputElement>('[aria-label="Use Saturday tryouts"]')!
+        .click()
+    })
+    await click('Preview players')
+    expect(expanding('draft-import-error').props.open).eq(true)
+    expect(text()).contains('The preview failed')
+    await click('Preview players')
+    expect(page()).eq('review')
+    // The page left fades out over the one that comes.
+    expect(
+      document.querySelector('[data-testid="draft-import-choose"]')
+    ).not.eq(null)
+    await wait(400)
+    expect(document.querySelector('[data-testid="draft-import-choose"]')).eq(
+      null
+    )
+    expect(text()).contains('1 unique player')
+    await click('Change assessments')
+    expect(page()).eq('choose')
+  })
+
+  it('collapses exactly one pool row when a pick is confirmed', async () => {
+    const b = board()
+    b.canAdmin = false
+    const client = reading(b, {
+      pick: async () => {
+        picked(b)
+        b.version++
+      }
+    })
+    close = await mountAssessment(screen(client, 'randy'))
+    const shut = (): Mounted[] =>
+      expandingsIn('draft-pool-available-rows').filter(
+        one => one.props.open === false
+      )
+    expect(shut()).length(0)
+    await click('Player details for Ted Williams, League age unavailable')
+    await fromDetails('Select player')
+    await click('Confirm pick')
+    // The pick's answer and the board's redraw come in their own time.
+    for (let tries = 0; tries < 80 && shut().length === 0; tries++)
+      await wait(25)
+    expect(shut()).length(1)
+    for (let tries = 0; tries < 80 && shut().length > 0; tries++) await wait(25)
+    expect(shut()).length(0)
+    expect(text()).contains('1. Ted Williams')
+  })
+
+  it('keeps a pressed column heading, and the keyboard’s focus on it, through each sort', async () => {
+    close = await mountAssessment(screen(reading(board())))
+    const heading = document.querySelector<HTMLElement>(
+      '[aria-label="Sort by Player"]'
+    )!
+    heading.focus()
+    for (const arrow of ['↑', '↓', '↑']) {
+      await act(async () => {
+        heading.click()
+      })
+      await faded()
+      expect(document.activeElement).eq(heading)
+      expect(heading.isConnected).eq(true)
+      expect(heading.textContent).eq('Player ' + arrow)
+    }
+  })
+
+  it('cross-fades the pool whole to an import of many players, with no row growing, and grows the row of one added alone', async () => {
+    const b = board()
+    b.state = 'setup'
+    const poll = await mountPolled(reading(b))
+    const add = (count: number): void => {
+      const at = b.players.length
+      for (let one = 0; one < count; one++)
+        b.players.push({
+          ...b.players[1],
+          name: 'Babe Ruth ' + (at + one),
+          userId: 'babe' + (at + one)
+        })
+      b.version++
+    }
+    const growing = (): number =>
+      expandingsIn('draft-pool-available-rows').filter(
+        one => one.props.appear === true
+      ).length
+    const before = keyOf('draft-pool-available-rows')
+    add(1)
+    await poll()
+    for (let tries = 0; tries < 40 && growing() === 0; tries++) await wait(25)
+    expect(growing(), text().slice(-300)).eq(1)
+    expect(keyOf('draft-pool-available-rows')).eq(before)
+    add(40)
+    await poll()
+    await faded()
+    expect(keyOf('draft-pool-available-rows')).not.eq(before)
+    expect(growing()).eq(0)
+    expect(
+      document.querySelectorAll(
+        '[data-testid="draft-pool-available-rows"] [data-testid^="draft-pool-row-"]'
+      )
+    ).length(43)
+  })
+
+  it('draws the pick history and Draft settings again for a new board, not for a letter or a dialog', async () => {
+    const b = board()
+    picked(b)
+    close = await mountAssessment(screen(reading(b)))
+    /** What a letter must not redraw: each card's own list of rows. */
+    const drawnRows = (): unknown[] =>
+      mounted(MotionListCard)
+        .filter(one =>
+          ['draft-pick-history-rows', 'draft-team-order', 'draft-sources'].some(
+            id => one.props.testID === id
+          )
+        )
+        .map(one => one.props.children)
+    const before = drawnRows()
+    expect(before.length).gte(3)
+    await changeField('Find a player', 'Fr')
+    await faded()
+    await pressCommand('Pause draft')
+    await click('Cancel')
+    const after = drawnRows()
+    expect(after).length(before.length)
+    after.forEach((rows, at) => {
+      expect(rows, 'the same rows, not drawn again').eq(before[at])
+    })
+  })
+
+  it('draws the pick history plain at rest but for the latest pick, a new one growing in, and an undone one collapsing at once', async () => {
+    const b = board()
+    picked(b)
+    const poll = await mountPolled(reading(b))
+    const easing = (): Mounted[] => expandingsIn('draft-pick-history-rows')
+    const history = (): string =>
+      document.querySelector('[data-testid="draft-pick-history-rows"]')
+        ?.textContent ?? ''
+    expect(history()).contains('1. Ted Williams')
+    const eased = (): unknown[] =>
+      easing().map(one => [one.props.open, one.props.appear])
+    // Only the pick an undo takes away is ready to collapse.
+    expect(eased()).deep.eq([[true, false]])
+    b.picks = [
+      ...b.picks,
+      {
+        ...b.picks[0],
+        id: 'p2',
+        turn: 2,
+        teamId: 'foxes',
+        playerId: 'frank',
+        actorId: 'greg'
+      }
+    ]
+    b.version++
+    await poll()
+    for (let tries = 0; tries < 40 && easing().length === 1; tries++)
+      await wait(25)
+    expect(eased()).deep.eq([
+      [true, true],
+      [true, false]
+    ])
+    // The one before it rests, and leaves nothing for a commit to copy.
+    await wait(REDUCED_MS + STALL_MS + 100)
+    expect(eased()).deep.eq([[true, true]])
+    expect(history()).contains('2. Frank Thomas')
+    b.picks = b.picks.map(p =>
+      p.id === 'p2' ? { ...p, undoneAt: 'now', undoneBy: 'admin' } : p
+    )
+    b.version++
+    await poll()
+    for (
+      let tries = 0;
+      tries < 40 && !easing().some(one => one.props.open === false);
+      tries++
+    )
+      await wait(25)
+    expect(easing()[0].props.open).eq(false)
+    expect(history()).contains('2. Frank Thomas')
+    await wait(REDUCED_MS + 100)
+    expect(history()).not.contains('Frank Thomas')
+    expect(history()).contains('1. Ted Williams')
+  })
+
+  it('gives each pool row the text it draws and one function, so a row not drawn again holds no old board', async () => {
+    const b = board()
+    b.players.push(
+      ...Array.from({ length: 4 }, (_, at) => ({
+        ...b.players[1],
+        name: 'Player ' + at,
+        userId: 'more' + at
+      }))
+    )
+    const poll = await mountPolled(reading(b))
+    /** What the memoized row drawn for `userId` was given. */
+    const given = (userId: string): Record<string, unknown> => {
+      const node = document.querySelector(
+        `[data-testid="draft-pool-row-${userId}"]`
+      )!
+      return fiberPath(node).findLast(
+        fiber => fiber.memoizedProps?.drawn != null
+      )!.memoizedProps!
+    }
+    const before = given('more0')
+    // Each poll rates another player, redrawing that row alone.
+    for (let at = 1; at < 4; at++) {
+      b.players.find(p => p.userId === 'more' + at)!.combined = {
+        arm: { value: at, contributors: 1 }
+      }
+      b.version++
+      await poll()
+    }
+    expect(given('more0'), 'not drawn again').eq(before)
+    expect(given('more3').drawn).not.eq(before.drawn)
+    const functions = new Set<unknown>()
+    for (const id of ['ted', 'more0', 'more1', 'more2', 'more3'])
+      for (const value of Object.values(given(id))) {
+        expect(value === null || typeof value !== 'object', id).eq(true)
+        if (typeof value === 'function') functions.add(value)
+      }
+    expect(functions.size, 'one onOpen, whichever board drew the row').eq(1)
+  })
+
+  for (const platform of ['android', 'web'] as const)
+    it(`on ${platform} draws the pool’s rows with no Expanding until a pick takes one away, which then collapses as it last showed`, async () => {
+      const previous = Platform.OS
+      try {
+        Platform.OS = platform
+        const b = board()
+        b.canAdmin = false
+        const client = reading(b, {
+          pick: async () => {
+            picked(b)
+            b.version++
+          }
+        })
+        close = await mountAssessment(screen(client, 'randy'))
+        const rows = (): Mounted[] => expandingsIn('draft-pool-available-rows')
+        const row = (): Element | null =>
+          document.querySelector(
+            '[data-testid="draft-pool-available-rows"] [data-testid="draft-pool-row-ted"]'
+          )
+        expect(row()?.textContent).contains('Available')
+        expect(rows()).length(0)
+        await click('Player details for Ted Williams, League age unavailable')
+        await fromDetails('Select player')
+        await click('Confirm pick')
+        for (let tries = 0; tries < 80 && rows().length === 0; tries++)
+          await wait(25)
+        expect(rows()).length(1)
+        for (let tries = 0; tries < 80 && row() != null; tries++) {
+          expect(row()!.textContent).not.contains('Picked by')
+          await wait(25)
+        }
+        expect(row()).eq(null)
+      } finally {
+        Platform.OS = previous
+      }
+    })
+
+  it('draws Step 4 as a setting row and the started Pick order as a label and its value', async () => {
+    const b = board()
+    b.state = 'setup'
+    close = await mountAssessment(screen(reading(b)))
+    const segment = mounted(SettingSegmentRow)
+    expect(segment).length(1)
+    expect(segment[0].props.label).eq('Pick order')
+    expect(segment[0].props.selected).eq('snake')
+    expect(
+      segment[0].props.options.map((o: { label: string }) => o.label)
+    ).deep.eq(['Snake order', 'Round robin'])
+    // The order preview cross-fades, keyed by the order and the teams.
+    expect(expanding('draft-order-preview').props.resize).eq(true)
+    expect(expanding('draft-order-preview').props.gap).eq(getTheme().rem(0.7))
+    await close()
+    const started = board()
+    close = await mountAssessment(screen(reading(started)))
+    expect(mounted(SettingSegmentRow)).length(0)
+    const row = mounted(ListRow).find(one => one.props.title === 'Pick order')!
+    // With the title at its own width, the value holds the right edge itself.
+    expect(row.props.keepTitle).eq(true)
+    expect(getComputedStyle(words('Snake order')).marginLeft).eq('auto')
+  })
+
+  it('draws Finish draft in the blue pill with the theme’s button text, and the card in its tokens', async () => {
+    const theme = getTheme()
+    close = await mountAssessment(screen(reading(board())))
+    const admin = mounted(Button).find(
+      one => one.props.label === 'Finish draft'
+    )!
+    expect(admin.props.color).eq(theme.scoreActionColor)
+    expect(admin.props.textColor).eq(undefined)
+    await close()
+    close = await mountAssessment(screen(reading(board()), 'randy'))
+    const card = document.querySelector<HTMLElement>(
+      '[data-testid="draft-your-turn"]'
+    )!
+    const style = getComputedStyle(card)
+    const rgb = (hex: string): string =>
+      'rgb(' +
+      [1, 3, 5]
+        .map(at => Number.parseInt(hex.slice(at, at + 2), 16))
+        .join(', ') +
+      ')'
+    expect(style.backgroundColor).eq(rgb(theme.turnCallColor))
+    expect(style.borderTopLeftRadius).eq(theme.rem(theme.radiusRem) + 'px')
+    expect(getComputedStyle(words('Your turn to pick.')).color).eq(
+      rgb(theme.turnCallTextColor)
+    )
+  })
+
+  it('runs the card’s sweep only with motion on, and stops it when the card goes', async () => {
+    const b = board()
+    // Under Reduce Motion the card shows still, with no band.
+    close = await mountAssessment(screen(reading(b), 'randy'))
+    const card = document.querySelector('[data-testid="draft-your-turn"]')!
+    const layOut = (node: Element, width: number): void => {
+      // The card's own onLayout, not one of a view around it.
+      const onLayout = fiberPath(node).findLast(
+        fiber => fiber.memoizedProps?.onLayout != null
+      )!.memoizedProps!.onLayout as (e: unknown) => void
+      act(() => {
+        onLayout({ nativeEvent: { layout: { width, height: 60 } } })
+      })
+    }
+    layOut(card, 300)
+    expect(document.querySelector('[data-testid="draft-your-turn-sweep"]')).eq(
+      null
+    )
+    await close()
+    close = undefined
+    const restore = preferMotion(false)
+    const unsized = fakeWindowSize({ width: 390, height: 844 })
+    // Where the page has every view: the test page lays nothing out.
+    let y = 100
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ x: 0, y, left: 0, top: y, width: 300, height: 60 })
+    })
+    // Reanimated asks the page's global for each frame of an animation.
+    const asked = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'requestAnimationFrame'
+    )!
+    const frames = (asked.value as typeof requestAnimationFrame).bind(
+      globalThis
+    )
+    let counting = false
+    let requested = 0
+    try {
+      const unmount = await mountAssessment(screen(reading(b), 'randy'))
+      await wait(30)
+      layOut(document.querySelector('[data-testid="draft-your-turn"]')!, 300)
+      const sweep = (): string =>
+        document.querySelector<HTMLElement>(
+          '[data-testid="draft-your-turn-sweep"]'
+        )?.style.transform ?? ''
+      await wait(300)
+      const first = sweep()
+      await wait(300)
+      expect(
+        sweep(),
+        String(
+          document.querySelector('[data-testid="draft-your-turn-sweep"]')
+            ?.outerHTML
+        ).slice(0, 300)
+      ).not.eq('')
+      expect(sweep()).not.eq(first)
+      await unmount()
+      // Scrolled out of the window, or under another screen, it stands still.
+      const still = async (view: React.ReactElement): Promise<void> => {
+        const gone = await mountAssessment(view)
+        layOut(document.querySelector('[data-testid="draft-your-turn"]')!, 300)
+        await wait(150)
+        const rest = sweep()
+        await wait(400)
+        expect(sweep()).eq(rest)
+        await gone()
+      }
+      await still(
+        <SceneShownProvider value={false}>
+          <YourTurnCard />
+        </SceneShownProvider>
+      )
+      y = -900
+      await still(<YourTurnCard />)
+      // Once the card has gone, no frame is asked for its sweep.
+      Object.defineProperty(globalThis, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (callback: FrameRequestCallback) => {
+          if (counting) requested++
+          return frames(callback)
+        }
+      })
+      await wait(100)
+      counting = true
+      await wait(300)
+      expect(requested).eq(0)
+    } finally {
+      Object.defineProperty(globalThis, 'requestAnimationFrame', asked)
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+      unsized()
+      restore()
+    }
+  })
 })

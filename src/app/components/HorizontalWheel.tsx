@@ -803,10 +803,10 @@ function NumberText(props: {
   )
 }
 
-/** Which way a number is drawn, for the page's tests. */
 /** The centre's highlight: room for its full-size number, not a whole pitch. */
 const SELECTED = STEP * 1.5
 
+/** Which way a number is drawn, for the page's tests. */
 const MOVING = { wheelNumber: 'animated' }
 const RESTING = { wheelNumber: 'resting' }
 

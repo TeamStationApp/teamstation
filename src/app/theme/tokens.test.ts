@@ -95,6 +95,23 @@ describe('theme tokens', function () {
     }
   })
 
+  it('reads the your-turn card’s text on its orange in both themes', function () {
+    for (const [file, theme] of [
+      ['tsBallpark.ts', tsBallpark],
+      ['tsDark.ts', tsDark]
+    ] as const) {
+      // Palette entries, so no screen spells the hex.
+      const source = readFileSync(join(__dirname, file), 'utf8')
+      expect(source).match(/\bturnCallColor: palette\.\w+,/)
+      expect(source).match(/\bturnCallTextColor: palette\.\w+,/)
+      expect(theme.turnCallColor).match(/^#[0-9A-Fa-f]{6}$/)
+      expect(theme.turnCallTextColor).match(/^#[0-9A-Fa-f]{6}$/)
+      expect(contrast(theme.turnCallTextColor, theme.turnCallColor)).at.least(
+        4.5
+      )
+    }
+  })
+
   it('keeps the ballpark’s Live button the red of its live marks', function () {
     expect(tsBallpark.liveActionColor).equals(tsBallpark.liveColor)
   })

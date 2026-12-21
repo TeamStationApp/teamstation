@@ -1,7 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Platform } from 'react-native'
+import { PixelRatio, Platform } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { conflict } from '../../common/errors'
 import { fieldExample } from '../../test/assessmentExamples'
@@ -9,14 +10,20 @@ import {
   button,
   changeField,
   click,
+  type Fiber,
+  fiberPath,
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
 import { Expanding } from '../components/Expanding'
-import { EXIT_MS } from '../components/stateMotion'
+import { ListCard } from '../components/ListCard'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { ENTER_MS, EXIT_MS, REDUCED_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { AssessmentEntry } from './AssessmentEntry'
-import { AssessmentResultsView } from './AssessmentResultsView'
+import { AssessmentResultsView, SWAPPED_MS } from './AssessmentResultsView'
+import { AssessmentTable, fourDigitsWidth } from './AssessmentTable'
 import { AssessorSheet } from './AssessorSheet'
 import type { EntryCell } from './entryQueue'
 import { RubricEditor } from './RubricEditor'
@@ -31,6 +38,32 @@ const wait = async (n: number): Promise<void> => {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, n))
   })
+}
+/**
+ * Lets the entry list fade out, take up what the controls now ask for, and
+ * fade back in: it swaps its rows only once it is unseen, and takes up the
+ * next change once it shows again.
+ */
+const listed = async (): Promise<void> => {
+  const shown = (): boolean => {
+    const fade = document.querySelector<HTMLElement>(
+      '[data-testid="assessment-entry-list-fade"]'
+    )
+    const opacity = fade == null ? '' : fade.style.opacity
+    return opacity === '' || Number(opacity) >= 0.999
+  }
+  // The fade starts on the next frame; then it shows again, and stays shown
+  // long enough that no change it held back is fading in turn.
+  await wait(EXIT_MS)
+  for (let tries = 0, calm = 0; calm < 3; tries++) {
+    if (tries > 100) throw Error('The entry list never settled')
+    await wait(40)
+    calm = shown() ? calm + 1 : 0
+  }
+}
+/** Lets a `StateCrossFade`'s old layer finish leaving, with motion on or reduced. */
+const faded = async (): Promise<void> => {
+  await wait(Math.max(EXIT_MS, REDUCED_MS) + 80)
 }
 /** Chooses a `SegmentedPill` region, by its label. */
 const tab = async (label: string): Promise<void> => {
@@ -83,7 +116,6 @@ describe('league field entry and review', () => {
                 data={data}
                 userId="cal"
                 onWrite={async () => ({ version: 1 })}
-                onBack={() => {}}
               />
             ) : (
               <AssessmentResultsView
@@ -120,6 +152,7 @@ describe('league field entry and review', () => {
           }
           input.focus()
           await changeField('Find by number or name', 'Frank')
+          await listed()
           expect(document.activeElement).eq(input)
           const label =
             page === 'entry' ? 'Throwing for Ted Williams' : 'View Ted Williams'
@@ -127,6 +160,7 @@ describe('league field entry and review', () => {
             null
           )
           await click('Clear search')
+          await listed()
           expect(document.querySelector('[aria-label="' + label + '"]')).not.eq(
             null
           )
@@ -145,7 +179,6 @@ describe('league field entry and review', () => {
         data={data}
         userId="cal"
         onWrite={async () => ({ version: 1 })}
-        onBack={() => {}}
       />
     )
     type Node = HTMLElement & {
@@ -205,7 +238,6 @@ describe('league field entry and review', () => {
         data={fieldExample()}
         userId="cal"
         onWrite={async () => ({ version: 1 })}
-        onBack={() => {}}
       />
     )
     const row = button('Edit Observation for Ted Williams')
@@ -216,14 +248,11 @@ describe('league field entry and review', () => {
   it('keeps the authored two-line note keyed to its original player across sorting and navigation', async () => {
     const data = fieldExample()
     const writes: EntryCell[] = []
-    let back = 0
+    const back = 0
     close = await mountAssessment(
       <AssessmentEntry
         data={data}
         userId="cal"
-        onBack={() => {
-          back++
-        }}
         onWrite={async cell => {
           writes.push({ ...cell })
           return { version: 2 }
@@ -231,7 +260,9 @@ describe('league field entry and review', () => {
       />
     )
     await click('Player name')
+    await listed()
     await click('Player name ascending')
+    await listed()
     await click('Edit Observation for Ted Williams')
     await changeField('Observation note', 'Charged the ball\nQuick transfer')
     await click('Done')
@@ -251,7 +282,6 @@ describe('league field entry and review', () => {
       <AssessmentEntry
         data={fieldExample()}
         userId="cal"
-        onBack={() => {}}
         onWrite={async cell => {
           writes.push({ ...cell })
           return { version: cell.version + 1 }
@@ -295,7 +325,6 @@ describe('league field entry and review', () => {
           userId={userId}
           queueOwner={owner}
           onWrite={write}
-          onBack={() => {}}
         />
       )
     close = await open('cal')
@@ -324,6 +353,8 @@ describe('league field entry and review', () => {
       [3, 'Quick transfer']
     ])
     expect(savedMark()).eq(true)
+    // The failure collapses under its row, then is gone.
+    await wait(REDUCED_MS + 100)
     expect(page()).not.contains('Apply my edit')
   })
   it('shows the personal empty state when only another assessor has ratings', async () => {
@@ -339,8 +370,18 @@ describe('league field entry and review', () => {
     expect(page()).not.contains('No ratings yet')
     await tab('My ratings')
     expect(page()).contains('2 players · 0 complete · 0 partial · 2 unrated')
+    // It opens once the table's old body has faded out and the new is in.
+    await faded()
+    await wait(SWAPPED_MS)
     expect(page()).contains('No ratings yet')
     await tab('Combined ratings')
+    // It collapses once the old body has gone, then is gone.
+    for (
+      let tries = 0;
+      tries < 60 && page().includes('No ratings yet');
+      tries++
+    )
+      await wait(50)
     expect(page()).not.contains('No ratings yet')
   })
   it('shows the saved value after a version conflict and reapplies the queued reading only when asked', async () => {
@@ -350,7 +391,6 @@ describe('league field entry and review', () => {
       <AssessmentEntry
         data={data}
         userId="cal"
-        onBack={() => {}}
         onWrite={async cell => {
           writes.push({ ...cell })
           if (writes.length === 1)
@@ -460,6 +500,7 @@ describe('league field entry and review', () => {
     expect(page()).contains('2 players · 1 complete · 0 partial · 1 unrated')
     expect(page()).contains('Cal Ripken: Clean throw')
     await click('Throwing')
+    await faded()
     await click('Throwing ascending')
     await tab('My ratings')
     await click('Columns')
@@ -885,7 +926,6 @@ describe('field station selection and save recovery', () => {
       <AssessmentEntry
         data={data}
         userId="cal"
-        onBack={() => {}}
         onWrite={async c => {
           writes.push({ ...c })
           if (writes.length === 1) throw Error('Connection interrupted')
@@ -906,15 +946,21 @@ describe('field station selection and save recovery', () => {
       document.querySelector('[data-testid="assessment-station-sheet"]')
     expect(selector().getAttribute('aria-label')).eq('Rating station, Fielding')
     await key(selector(), 'ArrowUp')
+    await listed()
     expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
     await key(selector(), 'ArrowUp')
+    await listed()
     expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
+    // A second key mid-fade is taken up when the fade ends.
     await key(selector(), 'ArrowDown')
     await key(selector(), 'ArrowDown')
+    await listed()
+    await listed()
     expect(selector().getAttribute('aria-label')).eq('Rating station, Fielding')
     await click('Rating station, Fielding')
     expect(selector().getAttribute('aria-expanded')).eq('true')
     await click('Throwing')
+    await listed()
     expect(sheet()).eq(null)
     expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
     await click('Rating station, Throwing')
@@ -926,6 +972,7 @@ describe('field station selection and save recovery', () => {
     expect(sheet()).eq(null)
     expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
     await key(selector(), 'ArrowDown')
+    await listed()
     await key(
       document.querySelector('[aria-label="Fielding for Ted Williams"]')!,
       'ArrowRight'
@@ -942,8 +989,10 @@ describe('field station selection and save recovery', () => {
     ])
     expect(savedMark()).eq(true)
     await changeField('Find by number or name', 'unmatched')
+    await listed()
     expect(page()).contains('No matching players.')
     await changeField('Find by number or name', '10')
+    await listed()
     expect(page()).contains('Ted Williams')
     expect(page()).not.contains('Frank Thomas')
   })
@@ -976,7 +1025,6 @@ describe('field station selection and save recovery', () => {
           data={data}
           userId="cal"
           onWrite={async () => ({ version: 1 })}
-          onBack={() => {}}
         />
       )
       await click('Rating station, Station A')
@@ -986,6 +1034,7 @@ describe('field station selection and save recovery', () => {
       expect(list.style.maxHeight).equals('560px')
       expect(list.contains(button('Station Z'))).equals(true)
       await click('Station Z')
+      await listed()
       expect(
         button('Rating station, Station Z').getAttribute('aria-label')
       ).equals('Rating station, Station Z')
@@ -1011,7 +1060,6 @@ describe('field station selection and save recovery', () => {
         data={data}
         userId="cal"
         onWrite={async () => ({ version: 1 })}
-        onBack={() => {}}
       />
     )
     expect(page()).contains('No numeric ratings are defined.')
@@ -1026,10 +1074,10 @@ describe('field station selection and save recovery', () => {
         data={numeric}
         userId="cal"
         onWrite={async () => ({ version: 1 })}
-        onBack={() => {}}
       />
     )
     await click('Player number ascending')
+    await listed()
     expect(page().indexOf('Frank Thomas')).lessThan(
       page().indexOf('Ted Williams')
     )
@@ -1148,15 +1196,21 @@ describe('assessment rubric corrections and result filters', () => {
     )
     await click('Coverage · all')
     await click('Unrated')
+    await faded()
     expect(document.querySelector('[aria-label="View Frank Thomas"]')).not.eq(
       null
     )
     expect(document.querySelector('[aria-label="View Ted Williams"]')).eq(null)
     await changeField('Find by number or name', 'Frank')
+    await faded()
     await click('View Frank Thomas')
     await click('Done')
     expect(page()).contains('Coverage · unrated')
     await changeField('Find by number or name', 'missing')
+    await faded()
+    // The line opens once the old rows have gone, and shuts with the search.
+    expect(page()).not.contains('No matching players.')
+    await wait(SWAPPED_MS + 100)
     expect(page()).contains('No matching players.')
     await act(async () => {
       iconButton('Export CSV').click()
@@ -1205,12 +1259,7 @@ describe('the Draft3 assessment screens', () => {
     })
   ): Promise<void> => {
     close = await mountAssessment(
-      <AssessmentEntry
-        data={fieldExample()}
-        userId="cal"
-        onWrite={onWrite}
-        onBack={() => {}}
-      />
+      <AssessmentEntry data={fieldExample()} userId="cal" onWrite={onWrite} />
     )
   }
   /** The heading's own text node, inside its sort button. */
@@ -1232,6 +1281,7 @@ describe('the Draft3 assessment screens', () => {
       getComputedStyle(headingText('Player number ascending')).whiteSpace
     ).eq('nowrap')
     await click('Player number ascending')
+    await faded()
     expect(headingText('Player number descending').textContent).eq('# ↓')
     expect(
       getComputedStyle(headingText('Player number descending')).whiteSpace
@@ -1243,6 +1293,7 @@ describe('the Draft3 assessment screens', () => {
     await entry()
     expect(headingText('Player number ascending').textContent).eq('# ↑')
     await click('Player number ascending')
+    await listed()
     expect(headingText('Player number descending').textContent).eq('# ↓')
   })
 
@@ -1319,18 +1370,23 @@ describe('the Draft3 assessment screens', () => {
       finish({ version: 2 })
     })
     await wait(50)
-    // Saved: the spinner turns to the green check.
-    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+    // Saved: the spinner fades out as the green check fades in over it.
+    expect(status().querySelector('[aria-label="Saving"]')).not.eq(null)
     const check = status().querySelector<HTMLElement>('[aria-label="Saved"]')
     expect(check).not.eq(null)
     expect(check!.childElementCount).greaterThan(0)
     expect(shown()).eq(0)
+    await wait(300)
+    expect(status().querySelector('[aria-label="Saving"]')).eq(null)
+    expect(status().querySelector('[aria-label="Saved"]')).not.eq(null)
     // Two seconds on the check fades, and the number fades back in.
     await wait(2000 + 300 + 400)
     expect(status().querySelector('[aria-label="Saved"]')).eq(null)
+    // The number then fades back in, on its own 300 ms.
+    for (let tries = 0; shown() < 1 && tries < 40; tries++) await wait(50)
     expect(shown()).eq(1)
     // The column kept its width throughout.
-    expect(status().style.width).eq(2 * getTheme().rem(1) + 'px')
+    expect(status().style.width).eq(fourDigitsWidth(getTheme().rem(1)) + 'px')
   })
 
   it('shows Combined and My ratings as one SegmentedPill', async () => {
@@ -1456,7 +1512,6 @@ describe('the Draft3 assessment screens', () => {
         data={data}
         userId="cal"
         onWrite={async () => ({ version: 1 })}
-        onBack={onBack}
       />
     ]) {
       close = await mountAssessment(screen)
@@ -1486,7 +1541,7 @@ describe('the Draft3 assessment screens', () => {
       expect(getComputedStyle(sheet()!.parentElement!).justifyContent).eq(
         'flex-end'
       )
-      expect(sheet()!.style.maxHeight).eq('600px')
+      expect(sheet()!.style.maxHeight).eq('75%')
       const switches = [
         ...sheet()!.querySelectorAll<HTMLInputElement>('input[role="switch"]')
       ]
@@ -1514,5 +1569,419 @@ describe('the Draft3 assessment screens', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('the assessment screens’ shared components and motion', () => {
+  /** The nearest component of `type` above a node, or null. */
+  const above = (node: Element, type: unknown): Fiber | null => {
+    return fiberPath(node).findLast(fiber => fiber.type === type) ?? null
+  }
+  /** Every fiber under `root`, `root` first. */
+  const under = (root: Fiber): Fiber[] => {
+    const all: Fiber[] = []
+    const visit = (fiber: Fiber | null): void => {
+      for (let one = fiber; one != null; one = one.sibling) {
+        all.push(one)
+        visit(one.child)
+      }
+    }
+    all.push(root)
+    visit(root.child)
+    return all
+  }
+  const testNode = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+  const table = (): Fiber =>
+    above(testNode('assessment-column-headings'), AssessmentTable)!
+  /** The cross-fades `AssessmentTable` keys by its `bodyKey`. */
+  const slots = (): Fiber[] => {
+    const root = table()
+    const key = root.memoizedProps!.bodyKey as string
+    return under(root).filter(
+      fiber => fiber.type === StateCrossFade && fiber.memoizedProps?.id === key
+    )
+  }
+  const results = async (): Promise<void> => {
+    close = await mountAssessment(
+      <AssessmentResultsView
+        data={fieldExample()}
+        userId="cal"
+        onInclude={async () => {}}
+        onExport={async () => {}}
+      />
+    )
+  }
+  const entry = async (): Promise<void> => {
+    close = await mountAssessment(
+      <AssessmentEntry
+        data={fieldExample()}
+        userId="cal"
+        onWrite={async () => ({ version: 1 })}
+      />
+    )
+  }
+  /** The players' names, in the order the page draws them. */
+  const order = (): string[] =>
+    [...document.querySelectorAll('[aria-label^="Throwing for "]')].map(n =>
+      (n.getAttribute('aria-label') ?? '').slice('Throwing for '.length)
+    )
+
+  it('draws the Visible columns rows as SettingToggleRows in one ListCard, each “Show <label>” and on', async () => {
+    await results()
+    await click('Columns')
+    const sheet = testNode('assessment-columns-sheet')
+    const switches = [
+      ...sheet.querySelectorAll<HTMLInputElement>('input[role="switch"]')
+    ]
+    expect(switches.length).greaterThan(1)
+    // One card holds them all.
+    const card = above(switches[0], ListCard)
+    expect(card).not.eq(null)
+    for (const one of switches) {
+      const row = above(one, SettingToggleRow)
+      expect(row, one.getAttribute('aria-label') ?? '').not.eq(null)
+      expect(one.getAttribute('aria-label')).eq(
+        'Show ' + (row!.memoizedProps!.label as string)
+      )
+      expect(one.checked).eq(true)
+      const holder = above(one, ListCard)!
+      expect([holder, holder.alternate]).includes(card)
+    }
+  })
+
+  it('fits a long entry name through useFittedText: 80% on the web before the ellipsis, the fit props on a phone', async () => {
+    const proto = HTMLElement.prototype
+    // The page lays nothing out: each box is 100 wide, each text 200.
+    Object.defineProperty(proto, 'clientWidth', {
+      configurable: true,
+      get: () => 100
+    })
+    Object.defineProperty(proto, 'scrollWidth', {
+      configurable: true,
+      get: () => 200
+    })
+    const nameOf = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === 'Ted Williams'
+      )!
+    const previous = Platform.OS
+    try {
+      await entry()
+      const full = getTheme().rem(1)
+      expect(getComputedStyle(nameOf()).fontSize).eq(full * 0.8 + 'px')
+      expect(getComputedStyle(nameOf()).textOverflow).eq('ellipsis')
+      // The web fits it itself, so the phone's fit props are not passed.
+      expect(() => nativeProp(nameOf(), 'adjustsFontSizeToFit')).throws()
+      await close!()
+      close = undefined
+      Platform.OS = 'ios'
+      await entry()
+      expect(nativeProp<boolean>(nameOf(), 'adjustsFontSizeToFit')).eq(true)
+      expect(nativeProp<number>(nameOf(), 'minimumFontScale')).eq(0.8)
+    } finally {
+      Platform.OS = previous
+      Reflect.deleteProperty(proto, 'clientWidth')
+      Reflect.deleteProperty(proto, 'scrollWidth')
+    }
+  })
+
+  it('cross-fades the results table’s four parts by bodyKey inside scrollers that stay mounted', async () => {
+    await results()
+    const scrollers = (): HTMLElement[] =>
+      [
+        'assessment-table-scroller',
+        'assessment-column-headings',
+        'assessment-column-data'
+      ].map(testNode)
+    const before = scrollers()
+    const keys: string[] = []
+    const check = (change: string): void => {
+      const key = table().memoizedProps!.bodyKey as string
+      expect(keys, change).not.includes(key)
+      keys.push(key)
+      // Four parts, each a cross-fade keyed by it.
+      expect(slots(), change).length(4)
+      // The scrollers are the same nodes: nothing remounted them.
+      const now = scrollers()
+      now.forEach((node, at) => {
+        expect(node, change).eq(before[at])
+        expect(node.isConnected, change).eq(true)
+      })
+      // No row moves on its own.
+      expect(
+        under(table()).filter(fiber => fiber.memoizedProps?.layout != null),
+        change
+      ).length(0)
+    }
+    check('first draw')
+    await click('Player number ascending')
+    await faded()
+    check('a sort')
+    await click('Columns')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('input[aria-label="Show Skills observed"]')!
+        .click()
+    })
+    await faded()
+    check('a Visible columns switch')
+    await changeField('Find by number or name', 'Frank')
+    await faded()
+    check('a search')
+    expect(table().memoizedProps!.bodyKey).contains('frank')
+    await tab('My ratings')
+    await faded()
+    check('Combined to My ratings')
+  })
+
+  it('sorts, filters and switches a column of the results table in place: the rows that stay, and the focused heading, keep their views', async () => {
+    await results()
+    const row = (name: string): Element | null =>
+      document.querySelector(`[aria-label="View ${name}"]`)
+    const settled = async (): Promise<void> => {
+      await faded()
+      await wait(ENTER_MS + 100)
+    }
+    const kept = ['Ted Williams', 'Frank Thomas'].map(row)
+    expect(kept).not.include(null)
+    // The browser does not scroll after a row that a sort has moved.
+    expect(testNode('assessment-table-scroller').style.overflowAnchor).eq(
+      'none'
+    )
+    const heading = document.querySelector<HTMLElement>(
+      '[aria-label="First name"]'
+    )!
+    heading.focus()
+    await act(async () => {
+      heading.click()
+    })
+    await settled()
+    expect(document.activeElement).eq(heading)
+    expect(heading.getAttribute('aria-label')).eq('First name ascending')
+    expect(['Ted Williams', 'Frank Thomas'].map(row)).deep.eq(kept)
+    await act(async () => {
+      heading.click()
+    })
+    await settled()
+    expect(heading.getAttribute('aria-label')).eq('First name descending')
+    await changeField('Find by number or name', 'Ted')
+    await settled()
+    expect(row('Frank Thomas')).eq(null)
+    expect(row('Ted Williams')).eq(kept[0])
+    // A space or a capital alone, which the filter does not read, fades
+    // nothing.
+    const key = table().memoizedProps!.bodyKey
+    await changeField('Find by number or name', ' TED ')
+    expect(table().memoizedProps!.bodyKey).eq(key)
+    await settled()
+    expect(row('Ted Williams')).eq(kept[0])
+  })
+
+  it('fits four digits in the number columns, larger with the phone’s text but not with its accessibility sizes', async () => {
+    const scale = Object.getOwnPropertyDescriptor(PixelRatio, 'getFontScale')!
+    const at = (of: number): number => {
+      Object.defineProperty(PixelRatio, 'getFontScale', {
+        configurable: true,
+        writable: true,
+        value: () => of
+      })
+      return fourDigitsWidth(16)
+    }
+    try {
+      // Space Grotesk's widest digit, 0, is 0.641 em.
+      expect(at(1)).within(4 * 0.641 * 16, 4 * 0.641 * 16 + 1.5)
+      expect(at(1.35)).within(4 * 0.641 * 21.6, 4 * 0.641 * 21.6 + 1.5)
+      expect(at(3)).eq(at(1.35))
+      expect(at(0.8)).eq(at(1))
+    } finally {
+      Object.defineProperty(PixelRatio, 'getFontScale', scale)
+    }
+    await entry()
+    const column = testNode('assessment-save-status')
+    expect(Number.parseFloat(getComputedStyle(column).width)).gte(
+      4 * 0.641 * 16
+    )
+  })
+
+  it('shows the number of a player rated earlier when their row is drawn again, the check only for a save it saw, and rests as a plain text', async () => {
+    await entry()
+    const status = (): HTMLElement =>
+      document
+        .querySelector('[aria-label$=" for Ted Williams"]')!
+        .closest('[data-testid]')!
+        .ownerDocument.querySelectorAll<HTMLElement>(
+          '[data-testid="assessment-save-status"]'
+        )[order().indexOf('Ted Williams')]
+    const check = (): Element | null =>
+      status().querySelector('[aria-label="Saved"]')
+    const number = (): HTMLElement =>
+      [...status().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === '10'
+      )!
+    const animated = (): boolean => above(number(), Animated.Text) != null
+    // At rest nothing of it is animated.
+    expect(animated(), 'at first').eq(false)
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Throwing for Ted Williams"]')!
+        .dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'ArrowRight',
+            bubbles: true
+          })
+        )
+    })
+    await wait(300)
+    // The save just made shows its check in the number's place.
+    expect(check()).not.eq(null)
+    expect(animated(), 'saving').eq(true)
+    const station = async (key: string): Promise<void> => {
+      await act(async () => {
+        testNode('assessment-station-card').dispatchEvent(
+          new window.KeyboardEvent('keydown', { bubbles: true, key })
+        )
+      })
+      await listed()
+    }
+    await station('ArrowDown')
+    await station('ArrowUp')
+    // Back on the station: his number, not the check of a save long over.
+    expect(check()).eq(null)
+    expect(animated(), 'back on the station').eq(false)
+    // Another save there shows its own check, and the number returns.
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Throwing for Ted Williams"]')!
+        .dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'ArrowRight',
+            bubbles: true
+          })
+        )
+    })
+    await wait(300)
+    expect(check()).not.eq(null)
+    for (let tries = 0; tries < 60 && animated(); tries++) await wait(100)
+    expect(check()).eq(null)
+    expect(animated(), 'once it has faded back').eq(false)
+  }).timeout(20000)
+
+  it('keeps one entry list across a sort, a station and a search, swapping its rows only once it has faded out', async () => {
+    await entry()
+    const list = testNode('assessment-entry-list')
+    const fade = testNode('assessment-entry-list-fade')
+    // The heading row and the list fade as one view.
+    expect(fade.contains(list)).eq(true)
+    expect(fade.contains(button('Player number ascending'))).eq(true)
+    expect(order()).deep.eq(['Frank Thomas', 'Ted Williams'])
+    await click('Player number ascending')
+    // Not yet: the list is still fading out.
+    expect(order()).deep.eq(['Frank Thomas', 'Ted Williams'])
+    await listed()
+    expect(order()).deep.eq(['Ted Williams', 'Frank Thomas'])
+    expect(testNode('assessment-entry-list')).eq(list)
+    // A station change: the rows' wheels and the card's name follow together.
+    await act(async () => {
+      testNode('assessment-station-card').dispatchEvent(
+        new window.KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })
+      )
+    })
+    expect(
+      document.querySelector('[aria-label="Throwing for Ted Williams"]')
+    ).not.eq(null)
+    expect(testNode('assessment-station-card').getAttribute('aria-label')).eq(
+      'Rating station, Throwing'
+    )
+    await listed()
+    expect(
+      document.querySelector('[aria-label="Fielding for Ted Williams"]')
+    ).not.eq(null)
+    expect(testNode('assessment-station-card').getAttribute('aria-label')).eq(
+      'Rating station, Fielding'
+    )
+    expect(testNode('assessment-entry-list')).eq(list)
+    // A search: the query reaches the rows only after the fade.
+    await changeField('Find by number or name', 'Frank')
+    expect(page()).contains('Ted Williams')
+    await listed()
+    expect(document.querySelector('[aria-label^="Fielding for Ted"]')).eq(null)
+    expect(
+      document.querySelector('[aria-label="Fielding for Frank Thomas"]')
+    ).not.eq(null)
+    expect(testNode('assessment-entry-list')).eq(list)
+    expect(fade.isConnected).eq(true)
+    // No row carries its own motion.
+    const rows = under(above(list, AssessmentEntry)!)
+    expect(rows.filter(fiber => fiber.memoizedProps?.layout != null)).length(0)
+  })
+
+  it('grows a failed save under its row and collapses it on retry', async () => {
+    let fail = true
+    close = await mountAssessment(
+      <AssessmentEntry
+        data={fieldExample()}
+        userId="cal"
+        onWrite={async c => {
+          if (fail) throw Error('Connection interrupted')
+          return { version: c.version + 1 }
+        }}
+      />
+    )
+    expect(
+      document.querySelector('[data-testid="assessment-save-failure"]')
+    ).eq(null)
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Throwing for Ted Williams"]')!
+        .dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'ArrowRight',
+            bubbles: true
+          })
+        )
+    })
+    await wait(210)
+    const failure = testNode('assessment-save-failure')
+    expect(failure.textContent).contains('Connection interrupted')
+    expect(above(failure, Expanding)!.memoizedProps!.open).eq(true)
+    fail = false
+    await click('Retry save')
+    expect(above(failure, Expanding)!.memoizedProps!.open).eq(false)
+    await wait(REDUCED_MS + 100)
+    expect(
+      document.querySelector('[data-testid="assessment-save-failure"]')
+    ).eq(null)
+  })
+
+  it('gives Define ratings’ table no bodyKey, so no part is wrapped or fades in, and its rows still grow', async () => {
+    close = await mountAssessment(
+      <RubricEditor
+        assessment={fieldExample().assessment}
+        onSave={async () => {}}
+        onBack={() => {}}
+      />
+    )
+    const root = table()
+    expect(root.memoizedProps!.bodyKey).eq(undefined)
+    const fibers = under(root)
+    for (const name of ['fixedHeading', 'headings', 'fixedRows', 'rows']) {
+      const given = root.memoizedProps![name] as unknown
+      const first = (Array.isArray(given) ? given[0] : given) as {
+        props: unknown
+      }
+      const drawn = fibers.find(
+        fiber =>
+          fiber.memoizedProps === first.props ||
+          fiber.alternate?.memoizedProps === first.props
+      )
+      expect(drawn, name).not.eq(undefined)
+      // Nothing between the table and the part fades it.
+      for (let at = drawn!.return; at != null && at !== root; at = at.return)
+        expect(at.memoizedProps?.entering, name).eq(undefined)
+    }
+    // Its rows still sit in their own Expanding.
+    const cell = document.querySelector('[data-testid="rubric-A-name"]')!
+    expect(above(cell, Expanding)).not.eq(null)
   })
 })

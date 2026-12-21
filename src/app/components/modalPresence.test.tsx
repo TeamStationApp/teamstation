@@ -2,12 +2,13 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 
 import { Modal } from './Modal'
 import {
   createModalPresence,
   ModalPresenceProvider,
+  useModalMayOpen,
   useModalsOpen,
   useScreenClaimed
 } from './modalPresence'
@@ -25,6 +26,49 @@ describe('the count of modals on show', function () {
     await act(async () => root?.unmount())
     root = undefined
     document.body.innerHTML = ''
+  })
+
+  it('lets a modal open at once on Android, and elsewhere only when none is up', async function () {
+    const previous = Platform.OS
+    const presence = createModalPresence(30)
+    let may = false
+    function Reader(): React.ReactElement {
+      may = useModalMayOpen()
+      return <View />
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const leave = presence.show()
+    try {
+      for (const [platform, expected] of [
+        ['ios', false],
+        ['web', false],
+        ['android', true]
+      ] as const) {
+        Platform.OS = platform
+        await act(async () => {
+          root!.render(
+            <ModalPresenceProvider key={platform} presence={presence}>
+              <Reader />
+            </ModalPresenceProvider>
+          )
+        })
+        expect(may, platform).eq(expected)
+      }
+      Platform.OS = 'ios'
+      await act(async () => {
+        leave()
+        root!.render(
+          <ModalPresenceProvider key="free" presence={presence}>
+            <Reader />
+          </ModalPresenceProvider>
+        )
+      })
+      expect(may).eq(true)
+    } finally {
+      Platform.OS = previous
+    }
   })
 
   it('re-renders the screen that opens a modal and what reads the count, never the shell', async function () {

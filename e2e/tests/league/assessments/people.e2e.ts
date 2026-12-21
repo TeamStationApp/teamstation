@@ -8,6 +8,10 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  holdRequests,
+  motionRoster
+} from '../../../rigs/league/assessmentMotion'
+import {
   add,
   addedIs,
   assessorIds,
@@ -18,6 +22,7 @@ import {
   isRed,
   oneLineRows,
   onTop,
+  peopleDrawn,
   playerNumbers,
   proof,
   remove,
@@ -29,9 +34,25 @@ import {
   textColour,
   unlisted
 } from '../../../rigs/league/assessmentPeople'
+import {
+  bothModes,
+  dialogClosing,
+  eased,
+  type MotionRun
+} from '../../../rigs/league/draftMotion'
 import { stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
-import { fill, fitsWidth, until } from '../../../rigs/umpires/web'
+import {
+  api,
+  contains,
+  element,
+  fill,
+  fitsWidth,
+  until
+} from '../../../rigs/umpires/web'
+
+/** A busy `Button`'s parts, which swap in one frame: tracked in #686. */
+const BUSY = ['settings-pill-button', '[progressbar]']
 
 /** The round Create player button, in the scene on top. */
 const CREATE =
@@ -84,6 +105,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await tap(ada, '^Players · 2$')
   await at(ada, '/assessments/' + id + '/players')
   await onTop(ada, 'Number unnumbered players')
+  await peopleDrawn(ada)
   await tap(ada, '^Number unnumbered players.*')
   await ctx.checkpoint(
     'numbered-one',
@@ -275,13 +297,13 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
         { text: '.*Willie Randolph.*', absent: true }
       ],
       readBack: async () => {
-        // Each is the Search screen's person row, with no kind pill and no
-        // switch inside it, and its switch beside it off before it is added.
+        // Each is the Search screen's person row, with no kind pill and one
+        // switch, off before it is added.
         const rows = await oneLineRows(ada)
         const labels = rows.map(row => row.label)
         expect(
           rows.every(row => !row.remove && row.addSwitch),
-          'a switch, off, beside every row not added'
+          'a switch, off, on every row not added'
         ).eq(true)
         expect(labels.some(label => label.startsWith('Willie Mays'))).eq(true)
         expect(labels.some(label => label.startsWith('Willie McCovey'))).eq(
@@ -342,6 +364,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
     ada.m
   )
   await onTop(ada, 'Willie Mays')
+  await peopleDrawn(ada)
   await tap(ada, '^Number unnumbered players.*')
   await ctx.checkpoint(
     'numbered-two',
@@ -548,6 +571,7 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   await tap(phone, '^Players · 2$')
   await at(phone, '/players')
   await onTop(phone, 'Willie McCovey')
+  await peopleDrawn(phone)
   await tap(phone, '^Number unnumbered players.*')
   await ctx.checkpoint(
     'phone-players-screen',
@@ -747,6 +771,428 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/**
+ * The Players and Assessors lists: the rows' pictures and lines cross-fade
+ * in when they are read, tryout numbers cross-fade in with the numbering
+ * row's message, a removed person's row collapses, and the last assessor's
+ * card with it, as "No assessors yet." grows in. A read of the assessment
+ * that fails grows the page's error, which Refresh collapses.
+ */
+async function listMotion(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  const spec = 'e2e/tests/league/assessments/people.e2e.ts'
+  await bothModes(
+    ctx,
+    spec,
+    'list-motion',
+    'people-lists',
+    async (reduced, log, file) => {
+      const roster = await motionRoster(
+        ctx,
+        world,
+        reduced ? 'Quiet people' : 'Moving people',
+        6,
+        false
+      )
+      const sql = stackSql(ctx)
+      // Two players without a number, for the numbering row.
+      await sql(
+        'update assessment_players set number=null where assessment_id=$1 and number>4',
+        [roster.id]
+      )
+      const web = await signedIn(ctx, world, 'ada', NARROW, {
+        clock: false,
+        path: roster.path,
+        reducedMotion: reduced
+      })
+      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const card = '[data-testid="assessment-people"]'
+      const none = '[data-testid="assessment-people-none"]'
+      const error = '[data-testid="assessment-error"]'
+      const gone = async (text: string): Promise<void> => {
+        await until(
+          web,
+          (wanted: string) => !document.body.innerText.includes(wanted),
+          text
+        )
+      }
+      const settle = async (): Promise<void> => {
+        await new Promise(resolve => setTimeout(resolve, 700))
+      }
+
+      // The pictures and lines, held back until the names are drawn.
+      const people = await holdRequests(web, '*/people?*')
+      try {
+        await web.m.tapOn({ text: '^Players · 6$', timeout: 20000 })
+        await contains(web, 'Number unnumbered players')
+        await people.caught()
+        // Slow to come: the names are drawn alone after a second.
+        await contains(web, roster.players[0].name.split(' ')[0])
+        await settle()
+        await eased(
+          run,
+          'the players’ pictures and lines come',
+          async () => {
+            await people.release()
+            await settle()
+          },
+          { pushedBy: [card] }
+        )
+      } finally {
+        await people.stop()
+      }
+      await eased(
+        run,
+        'the players are numbered',
+        async () => {
+          await web.m.tapOn({ text: '^Number unnumbered players.*' })
+          await contains(web, 'Numbered 2 players')
+        },
+        { pushedBy: [card] }
+      )
+      const [first] = roster.players
+      await web.m.tapOn({ text: `^${first.name.split(' ')[0]} .*#1$` })
+      await web.m.tapOn({ text: '^Remove player$', timeout: 15000 })
+      await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
+      await settle()
+      await eased(
+        run,
+        'a removed player’s row collapses',
+        async () => {
+          await web.m.tapOn({ text: '^Remove$' })
+          await until(
+            web,
+            (name: string) => {
+              const rows = document.querySelector<HTMLElement>(
+                '[data-testid="assessment-people-rows"]'
+              )
+              return rows !== null && !rows.innerText.includes(name)
+            },
+            first.name.split(' ')[0]
+          )
+        },
+        { ignore: dialogClosing('Remove'), pushedBy: [card] }
+      )
+
+      // The assessors, down to none.
+      await openPath(ctx, web, roster.path + '/assessors')
+      await contains(web, 'Uma Lee')
+      await settle()
+      for (const [at, name] of ['Uma Lee', 'Ada'].entries()) {
+        await web.m.tapOn({ text: `^${name}.*`, timeout: 15000 })
+        await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
+        await settle()
+        await eased(
+          run,
+          at === 0
+            ? 'a removed assessor’s row collapses'
+            : 'the last assessor’s card collapses for the line',
+          async () => {
+            await web.m.tapOn({ text: '^Remove$' })
+            if (at === 0) await gone('Uma Lee')
+            else {
+              await element(web, none)
+              await element(web, card, true)
+            }
+          },
+          { ignore: dialogClosing('Remove'), pushedBy: [card, none] }
+        )
+      }
+
+      // The page's error line: a numbering that fails.
+      await openPath(ctx, web, roster.path + '/players')
+      await contains(web, 'Number unnumbered players')
+      await settle()
+      const writes = await holdRequests(web, '*' + roster.id + '*', 'POST')
+      try {
+        await web.m.tapOn({ text: '^Number unnumbered players.*' })
+        await writes.caught()
+        await eased(
+          run,
+          'the page’s error grows in',
+          async () => {
+            await writes.fail('The players were not numbered.')
+            await element(web, error)
+          },
+          { pushedBy: [error] }
+        )
+      } finally {
+        await writes.stop()
+      }
+      await eased(
+        run,
+        'Refresh collapses it',
+        async () => {
+          await web.m.tapOn({ text: '^Refresh$' })
+          await element(web, error, true)
+        },
+        // As the draft's: `Expanding`'s height ease under Reduce Motion can
+        // clip Refresh out in one slow frame (tracked in #686).
+        { pushedBy: [error], ignore: reduced ? ['Refresh'] : [] }
+      )
+      await web.close()
+    }
+  )
+}
+
+/**
+ * A failed save's error grows in its dialog, which moves with it, and the
+ * next press collapses it: the pool's removal of a rated player, the player
+ * dialog and an assessor's removal. The player dialog's pages (its form, the
+ * calendar and another administrator's change) cross-fade as its height
+ * eases, and a cleared birth date takes its Clear row along.
+ */
+async function dialogErrors(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await bothModes(
+    ctx,
+    'e2e/tests/league/assessments/people.e2e.ts',
+    'dialog-errors',
+    'assessment-dialog-errors',
+    async (reduced, log, file) => {
+      const roster = await motionRoster(
+        ctx,
+        world,
+        reduced ? 'Quiet dialogs' : 'Moving dialogs',
+        6
+      )
+      const web = await signedIn(ctx, world, 'ada', NARROW, {
+        clock: false,
+        path: roster.path + '/players/add',
+        reducedMotion: reduced
+      })
+      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const error = '[data-testid="assessment-dialog-error"]'
+      // The page behind the dialog shows the same error over its list.
+      const lines = [
+        error,
+        '[data-testid="assessment-error"]',
+        '[data-testid="pool-search-error"]'
+      ]
+      const settle = async (): Promise<void> => {
+        await new Promise(resolve => setTimeout(resolve, 700))
+      }
+      /** Presses `label` twice, its first save failing, checking both. */
+      const failing = async (
+        what: string,
+        writes: string,
+        label: string,
+        page: string[] = []
+      ): Promise<void> => {
+        // A pressed button swaps its label for its spinner in one frame:
+        // older than this branch, tracked in #686.
+        const ignore = [...BUSY, label, ...page]
+        const held = await holdRequests(web, writes)
+        try {
+          await web.m.tapOn({ text: `^${label}$`, timeout: 15000 })
+          await held.caught()
+          await settle()
+          await eased(
+            run,
+            what + ' fails, its error growing in',
+            async () => {
+              await held.fail('The change was not saved.')
+              await element(web, error)
+            },
+            { ignore, pushedBy: lines }
+          )
+          await eased(
+            run,
+            what + ' again collapses it',
+            async () => {
+              await web.m.tapOn({ text: `^${label}$`, timeout: 15000 })
+              await held.caught()
+              await element(web, error, true)
+            },
+            {
+              ignore: [...ignore, ...(reduced ? ['Refresh'] : [])],
+              pushedBy: lines
+            }
+          )
+          await held.release()
+        } finally {
+          await held.stop()
+        }
+      }
+      const [rated, other] = roster.players.map(p => p.name.split(' ')[0])
+
+      // The pool: a rated player's removal asks first.
+      const off = `[data-scene-role="top"] [aria-label^="Remove ${rated}"]`
+      await element(web, off)
+      await still(web)
+      await web.m.tapOn({ css: off, timeout: 15000 })
+      await saveIs(web, true)
+      await still(web)
+      await web.m.tapOn({ text: '^Save$', timeout: 15000 })
+      await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
+      await settle()
+      // The header's Save is busy with the same write.
+      await failing('the pool’s removal', `*${roster.id}/players/*`, 'Remove', [
+        'Save'
+      ])
+      // The save done, the page goes back to the players: leaving it before
+      // then would ask about unsaved changes.
+      await at(web, roster.path + '/players')
+
+      // The player dialog.
+      await openPath(ctx, web, roster.path + '/players')
+      await contains(web, 'Number unnumbered players')
+      await peopleDrawn(web)
+      await web.m.tapOn({ text: `^${other} .*#2$`, timeout: 20000 })
+      await web.m.assertVisible({ id: 'registration-save', timeout: 15000 })
+      await settle()
+      // Its pages: the form, its calendar and the calendar's months, each
+      // for the last, the dialog easing to the new one's height.
+      const page = (name: string): string =>
+        `[data-testid^="registration-page-${name}"]`
+      const pages = async (
+        what: string,
+        tap: string,
+        from: string,
+        to: string,
+        ignore: string[] = []
+      ): Promise<void> => {
+        await eased(
+          run,
+          what,
+          async () => {
+            await web.m.tapOn({ css: tap, timeout: 15000 })
+            await element(web, to)
+            await element(web, from, true)
+          },
+          { ignore }
+        )
+        await settle()
+      }
+      const born = '[data-testid="registration-birth-date"]'
+      const month = '[aria-label^="Choose month:"]'
+      await pages('the calendar opens', born, page('form'), page('calendar'))
+      await pages(
+        'the calendar is left',
+        '[aria-label="Cancel date picker"]',
+        page('calendar'),
+        page('form')
+      )
+      await pages(
+        'the calendar opens again',
+        born,
+        page('form'),
+        page('calendar')
+      )
+      const august = '[aria-label="August"]'
+      const day = '[aria-label$="-08-16"]'
+      // The months are shorter than the days: under Reduce Motion the page's
+      // short height ease moves the rest of the centred dialog.
+      const pushedBy = [page('calendar')]
+      await eased(
+        run,
+        'the months open',
+        async () => {
+          await web.m.tapOn({ css: month })
+          await element(web, august)
+          await element(web, '[aria-label^="Choose 2"]', true)
+        },
+        { pushedBy }
+      )
+      await settle()
+      await eased(
+        run,
+        'a month is chosen',
+        async () => {
+          await web.m.tapOn({ css: august })
+          await element(web, day)
+          await element(web, august, true)
+        },
+        { pushedBy }
+      )
+      await settle()
+      await fill(web, 'Year', '2014')
+      await settle()
+      await web.m.tapOn({ css: day })
+      const clear = '[data-testid="registration-birth-date-clear"]'
+      await eased(run, 'the date is used', async () => {
+        await web.m.tapOn({ text: '^Use date$' })
+        await element(web, clear)
+        await element(web, page('calendar'), true)
+      })
+      await settle()
+      await eased(run, 'a cleared birth date takes its row', async () => {
+        await web.m.tapOn({ css: clear })
+        await element(web, clear, true)
+      })
+      await fill(web, 'Tryout number', '44')
+      await settle()
+      await failing('the player’s save', `*${roster.id}/players/*`, 'Save')
+      await element(web, '[data-testid="registration-save"]', true)
+
+      // A save over another administrator's change offers the date again,
+      // and once more when they change it again.
+      const third = roster.players[2]
+      const registration = `/leagues/${world.ids.league}/player-registrations/${third.id}`
+      const changedTo = async (birthDate: string): Promise<void> => {
+        const { version } = (await api(web, 'GET', registration)).body
+        const put = await api(web, 'PUT', registration, { birthDate, version })
+        expect(put.status, 'the other administrator’s change').eq(200)
+      }
+      await openPath(ctx, web, roster.path + '/players')
+      await contains(web, 'Number unnumbered players')
+      await peopleDrawn(web)
+      await web.m.tapOn({
+        text: `^${third.name.split(' ')[0]} .*#3$`,
+        timeout: 20000
+      })
+      await element(web, born)
+      await settle()
+      await web.m.tapOn({ css: born })
+      await web.m.tapOn({ text: '^Use date$', timeout: 15000 })
+      await element(web, page('calendar'), true)
+      await settle()
+      await changedTo('2014-05-05')
+      await pages(
+        'another administrator’s change',
+        '[data-testid="registration-save"]',
+        page('form'),
+        page('conflict:2014-05-05'),
+        // The pressed Save swaps its label for its spinner, as in `failing`,
+        // and Apply my change for its own until the page has read again.
+        [...BUSY, 'Save', 'Apply my change']
+      )
+      await changedTo('2014-05-06')
+      await eased(
+        run,
+        'and their next one',
+        async () => {
+          await web.m.tapOn({ text: '^Apply my change$' })
+          await element(web, page('conflict:2014-05-06'))
+          await element(web, page('conflict:2014-05-05'), true)
+        },
+        { ignore: [...BUSY, 'Apply my change'] }
+      )
+      await settle()
+      await web.m.tapOn({ text: '^Keep saved date$' })
+      await element(web, page('conflict'), true)
+      expect(
+        (await api(web, 'GET', registration)).body.birthDate,
+        'the saved date stays'
+      ).eq('2014-05-06')
+
+      // An assessor's removal: one of the page's own dialogs.
+      await openPath(ctx, web, roster.path + '/assessors')
+      await contains(web, 'Uma Lee')
+      await peopleDrawn(web)
+      await web.m.tapOn({ text: '^Uma Lee.*', timeout: 20000 })
+      await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
+      await settle()
+      await failing(
+        'the assessor’s removal',
+        `*${roster.id}/assessors/*`,
+        'Remove'
+      )
+      await web.close()
+    }
+  )
+}
+
 export default defineHarness({
   id: 'league/assessments/people',
   title:
@@ -778,6 +1224,8 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'screens-and-search': screensAndSearch,
-    'keyboard-fast-entry': keyboardFastEntry
+    'keyboard-fast-entry': keyboardFastEntry,
+    'list-motion': listMotion,
+    'dialog-errors': dialogErrors
   }
 })

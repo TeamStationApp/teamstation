@@ -8,7 +8,8 @@ import Animated, {
 
 import type { DraftMetric, DraftPlayerRatings } from '../../common/draftRatings'
 import { Button, ListCard, ListRow } from '../components'
-import { ChoiceScene } from '../components/ChoiceScene'
+import { ChoicePage } from '../components/ChoiceScene'
+import { Expanding } from '../components/Expanding'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useStateMotion } from '../components/stateMotion'
@@ -138,7 +139,11 @@ export function DraftSort({
   onSort: (fields: DraftSortField[]) => void
   showAge: boolean
   onToggleAge: () => void
-  /** Drawn at the right of the Sort button, on its row. */
+  /**
+   * Drawn beside the Sort button, on its row, or on a line of its own under
+   * it where the row is too narrow for both. Its own `marginLeft: 'auto'`
+   * keeps it at the right on either.
+   */
   trailing?: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
@@ -151,33 +156,84 @@ export function DraftSort({
     ...metrics.map(m => ({ id: m.id, label: m.name }))
   ]
   const positions = ['Primary', 'Secondary', 'Tertiary']
+  /** What the sort at `at` may be: any field no other sort has taken. */
+  const choices = (
+    at: number
+  ): Array<{
+    id: string
+    label: string
+    selected: boolean
+    onPress: () => void
+  }> => [
+    ...(at === 0
+      ? []
+      : [
+          {
+            id: 'none',
+            label: 'Choose None',
+            selected: sort[at] == null,
+            onPress: () => {
+              onSort(sort.filter((_, i) => i !== at))
+            }
+          }
+        ]),
+    ...fields
+      .filter(f => !sort.some((s, i) => i !== at && s.id === f.id))
+      .map(f => ({
+        id: f.id,
+        label: 'Choose ' + f.label,
+        selected: sort[at]?.id === f.id,
+        onPress: () => {
+          const next = [...sort]
+          next[at] = sort[at]?.id === f.id ? sort[at] : sortField(f.id)
+          onSort(next)
+        }
+      }))
+  ]
   return (
     <>
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: theme.rem(0.5)
-        }}
-      >
-        <Button
-          testID="draft-sort-options"
-          compact
-          kind="secondary"
-          label="Sort"
-          accessibilityLabel="Sort and columns"
-          onPress={() => {
-            setOpen(true)
-          }}
-        />
-        {trailing}
-      </View>
+      {/* What comes beside Sort may take a second line: the row's height
+          eases to it. Sort itself never moves in the row, so it has no
+          layout transition: on a phone that would also ease the moves the
+          page makes around the row, and leave Sort behind them. */}
+      <Expanding open resize testID="draft-sort-row">
+        <View style={styles.row}>
+          <Button
+            testID="draft-sort-options"
+            compact
+            kind="secondary"
+            label="Sort"
+            accessibilityLabel="Sort and columns"
+            onPress={() => {
+              setOpen(true)
+            }}
+          />
+          {trailing}
+        </View>
+      </Expanding>
+      {/* A sort is chosen on a full-screen page over the settings, in their
+          own modal: iOS drops a modal presented while another is up or
+          going, and leaves the screen under it dead. */}
       <PickerDialog
-        visible={open && picking == null}
+        visible={open}
         onClose={() => {
-          setOpen(false)
+          if (picking == null) setOpen(false)
+          else setPicking(null)
         }}
+        cover={
+          picking == null ? undefined : (
+            <ChoicePage
+              // Another sort's list starts at its top.
+              key={picking}
+              testID="draft-sort-choices"
+              title={positions[picking] + ' sort'}
+              choices={choices(picking)}
+              onClose={() => {
+                setPicking(null)
+              }}
+            />
+          )
+        }
       >
         <DialogStack>
           <UmpireHeading>Sort and columns</UmpireHeading>
@@ -252,46 +308,17 @@ export function DraftSort({
           />
         </DialogStack>
       </PickerDialog>
-      {picking != null && (
-        <ChoiceScene
-          title={positions[picking] + ' sort'}
-          onClose={() => {
-            setPicking(null)
-          }}
-          choices={[
-            ...(picking === 0
-              ? []
-              : [
-                  {
-                    id: 'none',
-                    label: 'Choose None',
-                    selected: sort[picking] == null,
-                    onPress: () => {
-                      onSort(sort.filter((_, i) => i !== picking))
-                    }
-                  }
-                ]),
-            ...fields
-              .filter(f => !sort.some((s, i) => i !== picking && s.id === f.id))
-              .map(f => ({
-                id: f.id,
-                label: 'Choose ' + f.label,
-                selected: sort[picking]?.id === f.id,
-                onPress: () => {
-                  const next = [...sort]
-                  next[picking] =
-                    sort[picking]?.id === f.id ? sort[picking] : sortField(f.id)
-                  onSort(next)
-                }
-              }))
-          ]}
-        />
-      )}
     </>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  row: {
+    flexDirection: 'row' as const,
+    flexWrap: 'wrap' as const,
+    alignItems: 'center' as const,
+    gap: theme.rem(0.5)
+  },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
   word: { fontSize: theme.rem(1), fontFamily: theme.regularTextFont },
   // In flow but unseen: it keeps the value as wide as its longer word.

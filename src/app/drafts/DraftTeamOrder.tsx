@@ -1,5 +1,12 @@
 import React from 'react'
-import { Pressable, Switch, Text, View } from 'react-native'
+import {
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
 import type { DraftTeam } from '../../common/leagueDrafts'
 import { MotionListCard } from '../components/MotionListCard'
@@ -84,6 +91,15 @@ export function DraftTeamOrder({
               onPress={() => {
                 onOpenTeam?.(team.teamId, team.name)
               }}
+              // The browser follows Enter on an anchor alone.
+              {...(Platform.OS === 'web'
+                ? {
+                    onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
+                      const { key } = event as unknown as { key: string }
+                      if (key === 'Enter') onOpenTeam?.(team.teamId, team.name)
+                    }
+                  }
+                : {})}
               // No wider than the column, so the web ellipsizes the name.
               style={({ pressed }) => [
                 styles.nameLink,
@@ -180,7 +196,7 @@ export function DraftTeamOrder({
     // the card's edge move with it; a reorder moves nothing at its drop, as
     // the drag has already opened the place it lands in, and a keyboard
     // drop slides the rows it passes from where they were drawn.
-    <MotionListCard testID="draft-team-order">
+    <MotionListCard testID="draft-team-order" gentleClose>
       {teams.map((team, index) => (
         <React.Fragment key={team.teamId}>
           {teamRow(team, index)}

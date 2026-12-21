@@ -58,6 +58,8 @@ const palette = {
   // the one colour a parent glancing at a screen reads without being taught it.
   clay: '#BC4A24',
   liveRed: '#D22B2B',
+  /** The draft's your-turn card: white on it reads at 5.2:1. */
+  turnOrange: '#C2410C',
   // The Replay button on a game's hero: a green white reads on at 5.1:1.
   replayGreen: '#2E7D32',
   gold: '#D4A017',
@@ -183,6 +185,8 @@ export const tsBallpark: Theme = {
   liveColor: palette.liveRed,
   liveActionColor: palette.liveRed,
   replayActionColor: palette.replayGreen,
+  turnCallColor: palette.turnOrange,
+  turnCallTextColor: palette.white,
   scheduledColor: palette.ash,
 
   // Badges: a win, a loss, and an honour such as 1st place.

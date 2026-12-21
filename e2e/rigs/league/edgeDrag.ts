@@ -47,7 +47,11 @@ export interface EdgeList {
 
 export type Phone = Awaited<ReturnType<HarnessContext['attach']>>
 
-/** The space between two neighbouring rows, as laid out at rest. */
+/**
+ * The space between two neighbouring rows, as laid out at rest. Measured, not
+ * assumed: the roster drag engine places its drop zones for a 16 dp gap, which
+ * gapless lists such as the team-order table do not have (tracked in #686).
+ */
 function rowGap(rows: Array<{ y: number; height: number }>): number {
   return Math.max(0, rows[1].y - (rows[0].y + rows[0].height))
 }
