@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { checkMotion, type MotionReport } from '../../../core/motion'
 import {
   defineHarness,
   type HarnessContext,
@@ -25,6 +26,101 @@ import {
  */
 
 const SWITCH = '[role="switch"][aria-label="Enable umpire management"]'
+
+/**
+ * On the requirements page: the tick of "Select Demo Regular" (its box's fill
+ * and border cross-fading, its mark fading in, the box not moving), then
+ * Next and Apply, and the return from Apply (Demo Regular's row growing its
+ * badges in, the rows below moving, the box fading out as the selection
+ * clears and Next collapsing), each in `checkMotion` with its strip.
+ */
+async function tickAndApply(
+  ctx: HarnessContext,
+  web: WebSession,
+  league: string,
+  reduced: boolean
+): Promise<MotionReport[]> {
+  const options = {
+    dir: ctx.artifact('motion'),
+    reducedMotion: reduced,
+    stripAlways: true
+  }
+  const suffix = reduced ? '-reduced' : ''
+  const ticked = await checkMotion(
+    web.page,
+    `umpire-requirements-tick${suffix}`,
+    async () => {
+      await web.m.tapOn({ text: 'Select Demo Regular', role: 'checkbox' })
+      await until(web, () =>
+        [...document.querySelectorAll('[role="checkbox"]')].some(
+          n =>
+            n.getAttribute('aria-label') === 'Select Demo Regular' &&
+            n.getAttribute('aria-checked') === 'true'
+        )
+      )
+    },
+    options
+  )
+  await tap(web, 'Next')
+  await contains(web, 'Apply umpire requirements to the below divisions')
+  // Apply pops the edit step off the stack: that slide is the stack's own
+  // move, not checked here. The list's read again is held until it stands
+  // alone; the check is of that read answering.
+  const control = ctx.stack.control!
+  const { rule } = (await control.call('PUT', 'rules', {
+    conversation: league,
+    class: 'umpire-requirements-read',
+    action: 'defer'
+  })) as { rule: { id: string } }
+  const release = async (): Promise<void> => {
+    await control.call('DELETE', `rules/${rule.id}`)
+  }
+  let applied: MotionReport
+  try {
+    await tap(web, 'Apply umpire requirements to the below divisions')
+    await until(
+      web,
+      () =>
+        !document.body.innerText.includes(
+          'Apply umpire requirements to the below divisions'
+        )
+    )
+    applied = await checkMotion(
+      web.page,
+      `umpire-requirements-apply-return${suffix}`,
+      async () => {
+        await release()
+        await contains(web, 'majors')
+        await until(web, () =>
+          [...document.querySelectorAll('[role="checkbox"]')].every(
+            n => n.getAttribute('aria-checked') !== 'true'
+          )
+        )
+      },
+      options
+    )
+  } finally {
+    await release().catch(() => undefined)
+  }
+  return [ticked, applied]
+}
+
+/** No check flagged anything, and each saw its change. */
+function motionClean(reports: MotionReport[]): void {
+  expect(
+    reports
+      .filter(report => report.flags.length > 0)
+      .map(
+        report =>
+          `${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
+      ),
+    'motion flags'
+  ).deep.equals([])
+  expect(
+    reports.filter(report => !report.changed).map(report => report.label),
+    'motion checks that saw no change'
+  ).deep.equals([])
+}
 
 /** Demo League before umpire management, its settings open, a type and a level added. */
 async function begin(
@@ -87,7 +183,8 @@ export default defineHarness({
     'src/app/umpires/UmpireRequirementsScreen.tsx',
     'src/app/umpires/LeagueUmpiresScreen.tsx',
     'src/server/umpires/admin.ts',
-    'src/server/routes/umpires.ts'
+    'src/server/routes/umpires.ts',
+    'e2e/faults/requestRules.ts'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
@@ -110,11 +207,32 @@ export default defineHarness({
       await openPath(ctx, web, settings)
       await tap(web, 'Set Division Requirements')
       await contains(web, 'Demo Regular')
-      await web.m.tapOn({ text: 'Select Demo Regular', role: 'checkbox' })
-      await tap(web, 'Next')
-      await contains(web, 'Apply umpire requirements to the below divisions')
-      await tap(web, 'Apply umpire requirements to the below divisions')
-      await contains(web, 'majors')
+      const requirementsPage = (await web.page.evaluate(
+        'location.pathname'
+      )) as string
+      const reports = await tickAndApply(ctx, web, world.ids.league, false)
+      // Once more under Reduce Motion, in a second browser on the same
+      // page: each change a cross-fade. Demo Regular's requirements are
+      // taken away first, so that the return from Apply gives its row its
+      // badges again.
+      const sql = stackSql(ctx)
+      for (const table of [
+        'division_umpire_type_requirements',
+        'division_umpire_requirements'
+      ])
+        await sql(
+          `delete from ${table} where division_id in (select id from divisions where league_id = $1)`,
+          [world.ids.league]
+        )
+      const reduced = await signedIn(ctx, world, 'ada', DESKTOP, {
+        path: requirementsPage,
+        reducedMotion: true
+      })
+      await contains(reduced, 'Demo Regular')
+      reports.push(
+        ...(await tickAndApply(ctx, reduced, world.ids.league, true))
+      )
+      motionClean(reports)
       await openPath(ctx, web, settings, 'Enable umpire management')
       await ctx.checkpoint(
         'set-up',

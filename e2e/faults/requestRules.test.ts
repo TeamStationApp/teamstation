@@ -158,6 +158,38 @@ describe('request classes', function () {
     ).equals(null)
     expect(REQUEST_CLASSES.map(row => row.name)).includes('history-page')
   })
+
+  it('names a league or division group read by its group, and no other read of it', function () {
+    expect(requestClass('GET', '/api/v1/divisions/div_1')).deep.equals({
+      class: 'group-read',
+      method: 'GET',
+      path: '/api/v1/divisions/div_1',
+      conversation: 'div_1',
+      query: {}
+    })
+    expect(
+      requestClass('GET', '/api/v1/leagues/lea_1?x=1')?.conversation
+    ).equals('lea_1')
+    expect(requestClass('GET', '/api/v1/teams/tea_1')).equals(null)
+    expect(requestClass('PUT', '/api/v1/divisions/div_1')).equals(null)
+    expect(requestClass('GET', '/api/v1/divisions/div_1/games')).equals(null)
+    expect(requestClass('GET', '/api/v1/groups/division/div_1')).equals(null)
+  })
+
+  it('names a league’s Umpire requirements read by its league', function () {
+    expect(
+      requestClass('GET', '/api/v1/leagues/lea_1/umpire-requirements')
+    ).deep.equals({
+      class: 'umpire-requirements-read',
+      method: 'GET',
+      path: '/api/v1/leagues/lea_1/umpire-requirements',
+      conversation: 'lea_1',
+      query: {}
+    })
+    expect(
+      requestClass('PUT', '/api/v1/leagues/lea_1/umpire-requirements')
+    ).equals(null)
+  })
 })
 
 describe('a rule', function () {
