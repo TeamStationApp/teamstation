@@ -106,6 +106,20 @@ describe('a cross-fade', function () {
     expect(node('Beta')).equals(undefined)
   })
 
+  it('starts its fades at the first frame that draws them, so a render that holds the page up costs them nothing', async function () {
+    await render('a', 'Alpha')
+    await render('b', 'Beta')
+    // Longer than either fade, before the page's next frame.
+    const until = Date.now() + 200
+    while (Date.now() < until);
+    await wait(20)
+    expect(copyOf(node('Alpha')!).opacity).greaterThan(0.5)
+    expect(copyOf(node('Beta')!).opacity).lessThan(0.5)
+    await wait(300)
+    expect(node('Alpha')).equals(undefined)
+    expect(copyOf(node('Beta')!).opacity).equals(1)
+  })
+
   it('fades the first copy in too when it comes back after another', async function () {
     await render('a', 'Alpha')
     await render('b', 'Beta')

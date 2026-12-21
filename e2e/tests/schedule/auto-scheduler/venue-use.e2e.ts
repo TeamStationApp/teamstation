@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 
@@ -27,12 +28,20 @@ import type {
   VenueUse
 } from '../../../../src/common/venues'
 import type { WindowPeriod } from '../../../../src/common/windowPeriods'
+import {
+  type Box,
+  checkMotion,
+  type MotionReport,
+  type MotionSamples
+} from '../../../core/motion'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { overlayScrollbars } from '../../../rigs/motionSession'
+import { recordPage } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
   apiCall,
@@ -63,8 +72,13 @@ import {
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
+  at,
+  chooseRange,
+  DESKTOP,
   element,
+  gone,
   leaveWeek,
+  setDay,
   typeTime,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
@@ -73,7 +87,8 @@ import {
  * A league uses a venue it has not claimed through its fields: the venue's
  * one switch on a venue with one field, each field's switch on one with
  * more, the field's own on its screen, and a League row for an admin of
- * two such leagues. What a league uses is offered for its games and
+ * two such leagues. A Google place nobody has registered is used the same way,
+ * and becomes a venue on the same screen. What a league uses is offered for its games and
  * practices, and builds place them there; what it stops using leaves every
  * division's choices.
  */
@@ -294,13 +309,22 @@ async function practiceFieldIds(world: StageWeb): Promise<string[]> {
 
 /**
  * The division's practices on these fields: one hour, one a weekend, Saturdays
- * 09:00–12:00, for four weeks from the later of the division's start and the
- * Monday of this week, since a build skips every week already past.
+ * 09:00–12:00 unless `times` says otherwise, for four weeks from the later of
+ * the division's start and the Monday of this week, since a build skips every
+ * week already past. Answers the four weeks' first and last day.
  */
 async function choosePracticeFields(
   world: StageWeb,
-  fieldIds: string[]
-): Promise<void> {
+  fieldIds: string[],
+  times: Pick<
+    PracticeSettings['blocks'][number],
+    'weekdayPractices' | 'weekendPractices' | 'hours'
+  > = {
+    weekdayPractices: 0,
+    weekendPractices: 1,
+    hours: [{ weekday: 6, start: '09:00', end: '12:00' }]
+  }
+): Promise<{ from: string; until: string }> {
   const { settings } = await api<{ settings: ScheduleSettings }>(
     world.web,
     'GET',
@@ -312,17 +336,14 @@ async function choosePracticeFields(
   )
   monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7))
   const from = [settings.startsOn, monday.toISOString().slice(0, 10)].sort()[1]
-  const until = new Date(`${from}T00:00:00Z`)
-  until.setUTCDate(until.getUTCDate() + 27)
+  const until = addDays(from, 27)
   const practice: PracticeSettings = {
     fieldIds,
     blocks: [
       {
         from,
-        until: until.toISOString().slice(0, 10),
-        weekdayPractices: 0,
-        weekendPractices: 1,
-        hours: [{ weekday: 6, start: '09:00', end: '12:00' }],
+        until,
+        ...times,
         practiceMinutes: 60,
         sameSlot: true,
         shareTeams: 0
@@ -333,6 +354,7 @@ async function choosePracticeFields(
     teamPreferences: {}
   }
   await api(world.web, 'PUT', divisionPaths(world).practices, practice)
+  return { from, until }
 }
 
 /** The league's setup, as its admin reads it. */
@@ -1995,6 +2017,754 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/** The only place the stack's Google stand-in answers. */
+const PLACE = { id: 'e2e-venue', name: 'Neutral Field' }
+const LOADING = 'Loading venue'
+/** What a request the stack refuses says. */
+const REFUSED = 'The server is busy. Try again.'
+/** What a use of the league's own venue is told. */
+const OWNED = 'This venue is already your league’s.'
+
+/**
+ * Gives the stand-in's one place back: a venue made of it before keeps its
+ * rows under another place and name, and nobody has registered the place.
+ */
+async function giveBack(ctx: HarnessContext): Promise<void> {
+  await sqlRows(
+    ctx,
+    `update venues set google_place_id = google_place_id || ':' || id,
+            name = name || ' ' || id
+     where google_place_id = $1`,
+    [PLACE.id]
+  )
+}
+
+/** The place's venues, each with its live fields and how many claims it has. */
+async function registry(
+  ctx: HarnessContext
+): Promise<Array<{ id: string; fields: string[]; claims: number }>> {
+  const rows = await sqlRows(
+    ctx,
+    `select v.id,
+            array(select f.id from venue_fields f
+                  where f.venue_id = v.id and f.deleted_at is null) as fields,
+            (select count(*)::int from venue_claims c where c.venue_id = v.id) as claims
+     from venues v where v.google_place_id = $1`,
+    [PLACE.id]
+  )
+  return rows as Array<{ id: string; fields: string[]; claims: number }>
+}
+
+/**
+ * The setup's rows for a field: one for a league that uses it. A field with
+ * no size is for practices alone, so the setup's `addedFieldIds`, its choice
+ * for games, leaves it out.
+ */
+function rowsOf(setup: ScheduleSetup, field: string): string[] {
+  return setup.fields
+    .filter(({ id }) => id === field)
+    .map(({ venueName, name }) => `${venueName}/${name}`)
+}
+
+/** Watches the page for a venue's loading state from now until it is asked. */
+async function watchLoading(web: WebSession): Promise<() => Promise<boolean>> {
+  await web.page.evaluate((label: string) => {
+    const seen = { loading: false }
+    const look = (): void => {
+      if (document.querySelector(`[aria-label="${label}"]`) !== null)
+        seen.loading = true
+    }
+    look()
+    new MutationObserver(look).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-label']
+    })
+    Object.assign(window, { venueLoading: seen })
+  }, LOADING)
+  return async () =>
+    await web.page.evaluate(
+      () =>
+        (window as unknown as { venueLoading: { loading: boolean } })
+          .venueLoading.loading
+    )
+}
+
+/** Records the page as `file` while `act` runs, and puts it together however that ends. */
+async function filmed(
+  ctx: HarnessContext,
+  web: WebSession,
+  file: string,
+  act: () => Promise<void>
+): Promise<void> {
+  const recording = await recordPage(
+    web,
+    ctx.artifact(file),
+    join(ctx.runDir, 'scratch')
+  )
+  try {
+    await act()
+    await new Promise(resolve => setTimeout(resolve, 600))
+  } finally {
+    await recording.stop()
+  }
+}
+
+/**
+ * A Google place nobody has claimed, used by the `practice` stage's league
+ * through the same switch: it becomes a venue on the same screen, its Main
+ * field takes the league's times and a practice, and turned off it stays
+ * registered.
+ */
+async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const { web, ids, names, visit, manifest } = world
+  const log: string[] = []
+  const placeUse = (league: string): string =>
+    `/leagues/${encodeURIComponent(league)}/places/${PLACE.id}/use`
+  const openPlace = async (): Promise<void> => {
+    await visit(stagePaths(ids).fieldManager)
+    await pageHolds(web, 'Field Manager')
+    await fillLabel(web, 'Search venues', PLACE.name)
+    await tapLabel(web, `Open ${PLACE.name}`)
+  }
+  await giveBack(ctx)
+  await openPlace()
+  await at(web.page, /^\/venues\/place\/e2e-venue$/)
+  await reads(web, VENUE, false)
+  await ctx.checkpoint(
+    'unclaimed-place',
+    {
+      readBack: async () => {
+        await topHolds(web, 'Unclaimed')
+        await topHolds(web, 'Claim this venue for your league')
+        expect((await topParts(web)).map(part => part.name)).not.includes(
+          'Open Main field'
+        )
+        expect(await registry(ctx)).deep.equals([])
+      }
+    },
+    web.m
+  )
+  await shot(ctx, web, 'unclaimed-place-after')
+
+  // On: the place is a venue with its one field, claimed by nobody.
+  await turn(web, VENUE, true)
+  const venuePath = await at(web.page, /^\/venues\/ven_[^/]+$/)
+  await labelled(web, 'Open Main field')
+  const [venue, ...others] = await registry(ctx)
+  const field = must(venue?.fields[0], 'its Main field')
+  await ctx.checkpoint(
+    'unclaimed-place-used',
+    {
+      readBack: async () => {
+        expect(others).deep.equals([])
+        expect(venuePath).equals(`/venues/${venue.id}`)
+        expect(venue).deep.equals({ id: venue.id, fields: [field], claims: 0 })
+        await topHolds(web, 'Claim this venue for your league')
+        await topHolds(web, 'Fields')
+        expect(rowsOf(await setupOf(world, ids.league), field)).deep.equals([
+          `${PLACE.name}/Main field`
+        ])
+      }
+    },
+    web.m
+  )
+  await shot(ctx, web, 'unclaimed-place-used')
+
+  // Back from the field is the same screen, never a venue loading again.
+  await tapLabel(web, 'Open Main field')
+  await topHolds(web, 'League time windows')
+  const loading = await watchLoading(web)
+  await filmed(ctx, web, 'unclaimed-place-back.mp4', async () => {
+    await web.page.evaluate(() => {
+      history.back()
+    })
+    await at(web.page, /^\/venues\/ven_[^/]+$/)
+    await topHolds(web, PLACE.name)
+    await reads(web, VENUE, true)
+    await new Promise(resolve => setTimeout(resolve, 800))
+    await web.page.evaluate(() => {
+      history.back()
+    })
+    await at(web.page, /\/scheduler\/fields$/)
+    await topHolds(web, 'Field Manager')
+  })
+  expect(await loading(), 'a loading venue on the way back').equals(false)
+
+  // The league's own times for the field: Tuesdays 4 to 7 PM.
+  const { from, until } = await choosePracticeFields(world, [field], {
+    weekdayPractices: 1,
+    weekendPractices: 0,
+    hours: [{ weekday: 2, start: '15:00', end: '21:00' }]
+  })
+  await openPlace()
+  await tapLabel(web, 'Open Main field')
+  await tapLabel(web, `${ADD_TIMES} for ${names.league}`)
+  await topHolds(web, 'Step 1: Date windows')
+  // They start as the field's own, open every day: its dates give way to these.
+  const hoursPath = `/leagues/${encodeURIComponent(ids.league)}/fields/${encodeURIComponent(field)}/league-hours`
+  const copied = await api<LeagueFieldWindows>(web, 'GET', hoursPath)
+  for (const { from: start } of copied.windows ?? []) {
+    const remove = `Remove League hours from ${longDay(start)}`
+    await tapLabel(web, remove)
+    await labelled(web, remove, false)
+  }
+  await tapText(web, 'Add date window')
+  await chooseRange(web.m, web.page, from, until)
+  const week = `League hours from ${longDay(from)}`
+  for (const day of DAY_NAMES) {
+    const button = labelCss(`${week}: ${day}`)
+    await element(web.page, button)
+    const open = await web.page.evaluate((css: string) => {
+      const node = document.querySelector(css)
+      return node !== null && node.getAttribute('aria-checked') === 'true'
+    }, button)
+    if (day !== 'Tuesday' && open) {
+      await tapLabel(web, `${week}: ${day}`)
+      await element(web.page, `${button}[aria-checked="false"]`)
+    }
+  }
+  await setDay(web.m, web.page, week, 'Tuesday', '16:00', '19:00')
+  await weekSaved(web.page)
+  const saved = await api<LeagueFieldWindows>(web, 'GET', hoursPath)
+  expect(saved.windows).deep.equals([
+    { from, until, hours: [{ weekday: 2, start: '16:00', end: '19:00' }] }
+  ])
+
+  // Its practices are built there, inside those times.
+  const zone = must(
+    (await api<VenueDetail>(web, 'GET', venuePath)).timezone ?? undefined,
+    'the venue’s zone'
+  )
+  await selectDivisions(world, [ids.division])
+  const built = await buildPracticeRun(world)
+  expect(built.practices.length).greaterThan(0)
+  for (const practice of built.practices) {
+    expect(practice.fieldId).equals(field)
+    const starts = wallOf(Date.parse(practice.startAt), zone)
+    const ends = wallOf(Date.parse(practice.endAt), zone)
+    expect(weekdayOf(starts.day), practice.startAt).equals(2)
+    expect(starts.time >= '16:00' && ends.time <= '19:00').equals(true)
+  }
+  // A venue's only Main field reads as the venue.
+  await topHolds(web, PLACE.name)
+  await web.page.evaluate((place: string) => {
+    const row = [...document.querySelectorAll('*')].find(
+      node =>
+        node.children.length === 0 && String(node.textContent).includes(place)
+    )
+    if (row !== undefined) row.scrollIntoView({ block: 'center' })
+  }, PLACE.name)
+  await web.m.waitForAnimationToEnd()
+  await shot(ctx, web, 'unclaimed-place-build')
+
+  // The route as another person, another league and a key get it.
+  const note = async (
+    who: string,
+    as: WebSession,
+    method: string,
+    path: string
+  ): Promise<{ status: number; body: unknown }> => {
+    const answer = await apiCall(as, method, path)
+    log.push(
+      `${who}:`,
+      `$ ${method} /api/v1${path}`,
+      `${answer.status} ${JSON.stringify(answer.body)}`
+    )
+    return answer
+  }
+  const again = await note(
+    'The league’s admin, again',
+    web,
+    'PUT',
+    placeUse(ids.league)
+  )
+  expect(again).deep.equals({
+    status: 200,
+    body: { venueId: venue.id, fieldId: field }
+  })
+  const setup = await setupOf(world, ids.league)
+  expect(rowsOf(setup, field)).length(1)
+  log.push(
+    `$ GET /api/v1/leagues/${ids.league}/schedule-setup`,
+    `fields, this one's rows: ${JSON.stringify(rowsOf(setup, field))}`
+  )
+  const stranger = await stageBrowser(ctx, manifest, 'games')
+  expect(
+    (
+      await note(
+        'Another league’s admin',
+        stranger.web,
+        'PUT',
+        placeUse(ids.league)
+      )
+    ).status
+  ).equals(403)
+  const made = await api<{ secret: string }>(web, 'POST', '/me/api-keys', {
+    name: 'Schedule key',
+    permissions: ['schedule:write']
+  })
+  const keyed = await fetch(
+    `${ctx.stack.origin}/api/v1${placeUse(ids.league)}`,
+    { method: 'PUT', headers: { authorization: `Bearer ${made.secret}` } }
+  )
+  log.push(
+    'A key of the league’s admin with schedule:write:',
+    `$ PUT /api/v1${placeUse(ids.league)}`,
+    `${keyed.status} ${await keyed.text()}`
+  )
+  expect(keyed.status).equals(403)
+  expect((await setupOf(world, ids.league)).fields).deep.equals(setup.fields)
+  writeFileSync(
+    ctx.artifact('unclaimed-place-routes.log'),
+    log.join('\n') + '\n'
+  )
+
+  // Off, on a screen that loads afresh: the league's no more, still a venue.
+  await openPlace()
+  await turn(web, VENUE, false)
+  await ctx.checkpoint('unclaimed-place-off', {
+    readBack: async () => {
+      expect(rowsOf(await setupOf(world, ids.league), field)).deep.equals([])
+      expect(await registry(ctx)).deep.equals([
+        { id: venue.id, fields: [field], claims: 0 }
+      ])
+    }
+  })
+}
+
+/** Runs one state change: filmed, or under the motion check. */
+type Step = (
+  name: string,
+  act: () => Promise<void>,
+  /** What the change must have drawn, from what was sampled. */
+  drew?: (samples: MotionSamples) => void
+) => Promise<void>
+
+/** Each sampled place of the elements named so, in order. */
+function placesOf(samples: MotionSamples, label: string): Box[] {
+  const tracks = Object.entries(samples.tracks)
+    .filter(([, track]) => track.label === label)
+    .map(([id]) => id)
+  return samples.frames.flatMap(frame =>
+    tracks.flatMap(id => {
+      const box = frame.boxes?.[id]
+      return box === undefined ? [] : [box]
+    })
+  )
+}
+
+/** These stood where they were in every frame. */
+function stood(samples: MotionSamples, labels: string[]): void {
+  for (const label of labels) {
+    const tops = placesOf(samples, label).map(box => box[1])
+    expect(tops.length, `${label} sampled`).greaterThan(0)
+    expect(Math.max(...tops) - Math.min(...tops), `${label} moved`).lessThan(1)
+  }
+}
+
+/** This came or went over several frames, not in one. */
+function eased(samples: MotionSamples, label: string): void {
+  const faint = placesOf(samples, label).filter(
+    box => box[4] > 0.02 && box[4] < 0.95
+  )
+  expect(faint.length, `${label} in between`).greaterThan(2)
+}
+
+function neverLoading(samples: MotionSamples): void {
+  expect(Object.values(samples.tracks).map(track => track.label)).not.includes(
+    LOADING
+  )
+}
+
+/**
+ * Every change a use or a claim of a Google place makes on its page, each
+ * filmed once on a phone, then under the motion check at a phone's and a
+ * desktop's size, with motion on and with Reduce Motion: the use refused, the
+ * use whose venue cannot load, the use, the claim after it and with none
+ * before it, a field refused in its dialog, and an admin of two leagues'
+ * choices.
+ */
+async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError('this stack has no control routes')
+  const phone = await openPracticeWorld(ctx, { size: PHONE })
+  const { ids, names, manifest } = phone
+  const other = stageWorld(manifest, 'games')
+  const placePath = `/venues/place/${PLACE.id}?leagueId=${encodeURIComponent(ids.league)}`
+  const refusing = async (
+    method: string,
+    pattern: string,
+    act: () => Promise<void>
+  ): Promise<void> => {
+    await control.call('PUT', 'refuse', {
+      method,
+      pattern,
+      status: 503,
+      body: { code: 'unavailable', message: REFUSED }
+    })
+    try {
+      await act()
+    } finally {
+      await control.call('PUT', 'refuse', null)
+    }
+  }
+  const alerted = async (web: WebSession): Promise<void> => {
+    await web.page.waitForFunction(
+      (words: string) =>
+        [...document.querySelectorAll('[role="alert"]')].some(node =>
+          String(node.textContent).includes(words)
+        ),
+      { timeout: 15000 },
+      REFUSED
+    )
+  }
+
+  /** The whole run of changes on one page, each through `step`. */
+  const changes = async (web: WebSession, step: Step): Promise<void> => {
+    const visit = async (path: string): Promise<void> => {
+      await web.m.openLink({ link: ctx.stack.origin + path })
+    }
+    // The place, nobody's again, with its switch, its claim and what is
+    // under them on show.
+    const open = async (path = placePath): Promise<void> => {
+      await giveBack(ctx)
+      await visit(path)
+      await reads(web, VENUE, false)
+      await toTop(web, PLACE.name)
+    }
+    const press = async (): Promise<void> => {
+      await tapLabel(web, VENUE)
+    }
+
+    await open()
+    await refusing(
+      'PUT',
+      '^/api/v1/leagues/[^/]+/places/[^/]+/use$',
+      async () => {
+        await step(
+          'unclaimed-place-refused',
+          async () => {
+            await press()
+            await alerted(web)
+            await reads(web, VENUE, false)
+          },
+          samples => {
+            stood(samples, [PLACE.name, VENUE, 'Claim', 'Map'])
+          }
+        )
+      }
+    )
+    expect(new URL(web.page.url()).pathname).equals(`/venues/place/${PLACE.id}`)
+    expect(await registry(ctx)).deep.equals([])
+    await gone(web.page, REFUSED)
+
+    await refusing('GET', '^/api/v1/venues/[^/]+$', async () => {
+      await step(
+        'unclaimed-place-load-refused',
+        async () => {
+          await press()
+          await alerted(web)
+        },
+        neverLoading
+      )
+    })
+    // On still, and held, until the venue comes.
+    expect(
+      await web.page.evaluate(
+        (css: string) => {
+          const node = document.querySelector<HTMLInputElement>(css)
+          return node === null ? null : [node.checked, node.disabled]
+        },
+        `input${labelCss(VENUE)}`
+      )
+    ).deep.equals([true, true])
+    await step(
+      'unclaimed-place-load-retried',
+      async () => {
+        await tapText(web, 'Retry')
+        await labelled(web, 'Open Main field')
+        await reads(web, VENUE, true)
+        await gone(web.page, REFUSED)
+      },
+      neverLoading
+    )
+
+    await open()
+    await step(
+      'unclaimed-place-use',
+      async () => {
+        await press()
+        await labelled(web, 'Open Main field')
+        await reads(web, VENUE, true)
+      },
+      samples => {
+        neverLoading(samples)
+        stood(samples, [PLACE.name, VENUE, 'Claim'])
+        eased(samples, 'Fields')
+      }
+    )
+    const claim = async (name: string): Promise<void> => {
+      const path = new URL(web.page.url()).pathname
+      await step(
+        name,
+        async () => {
+          await tapText(web, 'Claim')
+          await topHolds(web, 'Claim pending')
+          await labelled(web, 'Add field')
+        },
+        samples => {
+          neverLoading(samples)
+          stood(samples, [PLACE.name])
+          eased(samples, 'Claim')
+        }
+      )
+      const now = await at(web.page, /^\/venues\/ven_[^/]+$/)
+      if (path.startsWith('/venues/ven_')) expect(now).equals(path)
+      await gone(web.page, 'Claimed. The claim is approved')
+    }
+    await claim('unclaimed-place-claim')
+
+    // A field refused, on the venue just claimed.
+    await tapLabel(web, 'Add field')
+    await fillLabel(web, 'Field name', 'North diamond')
+    await web.m.waitForAnimationToEnd()
+    await refusing('POST', '^/api/v1/venues/[^/]+/fields$', async () => {
+      await step('venue-dialog-refused', async () => {
+        await tapText(web, 'Add field')
+        await alerted(web)
+      })
+    })
+    expect(
+      await web.page.evaluate(
+        (words: string) =>
+          [...document.querySelectorAll('[role="alert"]')].filter(node =>
+            String(node.textContent).includes(words)
+          ).length,
+        REFUSED
+      ),
+      'said once'
+    ).equals(1)
+    await labelled(web, 'Field name')
+    expect((await registry(ctx))[0]?.fields).length(1)
+    await tapText(web, 'Cancel')
+    await gone(web.page, REFUSED)
+
+    await open()
+    await claim('unclaimed-place-claim-unused')
+
+    // An admin of two leagues, from no league.
+    const role = makeId('scopeRole')
+    await sqlRows(
+      ctx,
+      `insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_at)
+       values ($1, $2, 'league', $3, 'admin', now())`,
+      [role, manifest.accounts[phone.admin].userId, other.ids.league]
+    )
+    try {
+      await open(`/venues/place/${PLACE.id}`)
+      const [first, next] = [names.league, other.names.league].sort((a, b) =>
+        a.localeCompare(b)
+      )
+      const sheet = async (title: string, up: boolean): Promise<void> => {
+        await web.page.waitForFunction(
+          (words: string, there: boolean) =>
+            [...document.querySelectorAll('[role="dialog"]')].some(node =>
+              String(node.textContent).includes(words)
+            ) === there,
+          { timeout: 15000 },
+          title,
+          up
+        )
+      }
+      await step('venue-league-opened', async () => {
+        await tapLabel(web, `League, ${first}`)
+        await sheet(next, true)
+      })
+      await step('venue-league-chosen', async () => {
+        await tapText(web, next)
+        await labelled(web, `League, ${next}`)
+        await sheet(next, false)
+      })
+      await step('venue-claim-for-opened', async () => {
+        await tapText(web, 'Claim')
+        await sheet('Claim for', true)
+      })
+      await step('venue-claim-for-cancelled', async () => {
+        await tapText(web, 'Cancel')
+        await sheet('Claim for', false)
+      })
+      await step('venue-claim-for-reopened', async () => {
+        await tapText(web, 'Claim')
+        await sheet('Claim for', true)
+      })
+      await step('venue-claim-for-chosen', async () => {
+        await tapText(web, names.league)
+        await topHolds(web, 'Claim pending')
+        await sheet('Claim for', false)
+      })
+    } finally {
+      await sqlRows(ctx, 'delete from scope_roles where id = $1', [role])
+    }
+  }
+
+  // Filmed first, on the phone, with motion on.
+  const films: Record<string, string> = {
+    'unclaimed-place-refused': 'unclaimed-place-refused.mp4',
+    'unclaimed-place-use': 'unclaimed-place-use.mp4',
+    'unclaimed-place-claim': 'unclaimed-place-claim.mp4',
+    'venue-dialog-refused': 'venue-dialog-refused.mp4'
+  }
+  // Changes that are one film: it starts with the first and ends with the last.
+  const reels = [
+    {
+      file: 'unclaimed-place-load-refused.mp4',
+      first: 'unclaimed-place-load-refused',
+      last: 'unclaimed-place-load-retried'
+    },
+    {
+      file: 'venue-league-sheets.mp4',
+      first: 'venue-league-opened',
+      last: 'venue-claim-for-chosen'
+    }
+  ]
+  let reel: Awaited<ReturnType<typeof recordPage>> | undefined
+  try {
+    await changes(phone.web, async (name, act) => {
+      const starts = reels.find(each => each.first === name)
+      if (starts !== undefined)
+        reel = await recordPage(
+          phone.web,
+          ctx.artifact(starts.file),
+          join(ctx.runDir, 'scratch')
+        )
+      if (films[name] === undefined) await act()
+      else await filmed(ctx, phone.web, films[name], act)
+      await phone.web.m.waitForAnimationToEnd()
+      if (reels.some(each => each.last === name)) {
+        await reel?.stop()
+        reel = undefined
+      }
+    })
+  } finally {
+    await reel?.stop()
+  }
+
+  // Another league's claim, approved while the place is open here: the use
+  // answers for the venue as it stands now.
+  await giveBack(ctx)
+  await phone.visit(placePath)
+  await reads(phone.web, VENUE, false)
+  const filed = await api<VenueDetail>(phone.web, 'POST', '/venues', {
+    placeId: PLACE.id,
+    leagueId: ids.league
+  })
+  await sqlRows(
+    ctx,
+    `update venue_claims set status = 'approved', decided_at = now()
+     where venue_id = $1`,
+    [filed.id]
+  )
+  await tapLabel(phone.web, VENUE)
+  await pageHolds(phone.web, OWNED)
+  await reads(phone.web, VENUE, false)
+  const conflict = await apiCall(
+    phone.web,
+    'PUT',
+    `/leagues/${encodeURIComponent(ids.league)}/places/${PLACE.id}/use`
+  )
+  expect(conflict.status).equals(409)
+  writeFileSync(
+    ctx.artifact('unclaimed-place-conflict.log'),
+    [
+      'The admin of a league whose claim on the place was approved:',
+      `$ PUT /api/v1/leagues/${ids.league}/places/${PLACE.id}/use`,
+      `${conflict.status} ${JSON.stringify(conflict.body)}`
+    ].join('\n') + '\n'
+  )
+
+  // Then under the check, in each of the four settings.
+  const reports: MotionReport[] = []
+  for (const [size, where] of [
+    [PHONE, 'phone'],
+    [DESKTOP, 'desktop']
+  ] as const)
+    for (const reduced of [false, true]) {
+      const web = await ctx.browser(size, { reducedMotion: reduced })
+      await web.m.openLink({ link: ctx.stack.origin + '/' })
+      await ctx.signIn(phone.admin, web.m)
+      if (where === 'desktop' && !reduced) {
+        await giveBack(ctx)
+        await web.m.openLink({ link: ctx.stack.origin + placePath })
+        await reads(web, VENUE, false)
+        await shot(ctx, web, 'unclaimed-place-after-desktop')
+      }
+      await changes(web, async (name, act, drew) => {
+        // The strips kept as proof are the use's and the claim's on the
+        // phone; the screencast they come from slows every frame.
+        const strips =
+          where === 'phone' &&
+          !reduced &&
+          ['unclaimed-place-use', 'unclaimed-place-claim'].includes(name)
+        const report = await overlayScrollbars(
+          web,
+          async () =>
+            await checkMotion(
+              web.page,
+              `${name}-${where}${reduced ? '-reduced' : ''}`,
+              act,
+              {
+                dir: ctx.artifact('motion'),
+                reducedMotion: reduced,
+                strip: strips,
+                stripAlways: strips,
+                ignore: [
+                  // A sheet's modal is a transparent frame the size of the
+                  // window, there at once while its sheet slides and its
+                  // scrim fades.
+                  '[dialog]',
+                  // Every pill button has this name, so one that comes as
+                  // another goes is taken for it, moved. The words in each
+                  // are still checked.
+                  'settings-pill-button',
+                  // The editor's sections grow past this title in a frame,
+                  // as its fade ends. The row under it is still checked.
+                  'Venue settings',
+                  // With Reduce Motion, the frame that brings a claimed
+                  // venue's sections can outlast the 60 ms Map fades out in.
+                  ...(reduced && /-claim(-unused|-for-chosen)?$/.test(name)
+                    ? ['Map', 'pin-map']
+                    : [])
+                ]
+              }
+            )
+        )
+        reports.push(report)
+        const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+          samples: MotionSamples
+        }
+        if (drew !== undefined && !reduced) drew(samples)
+      })
+    }
+  await ctx.checkpoint('unclaimed-place-motion', {
+    readBack: async () => {
+      expect(
+        reports.flatMap(report =>
+          report.flags.map(flag => `${report.label}: ${flag.detail}`)
+        ),
+        'motion flags'
+      ).deep.equals([])
+      expect(
+        reports.filter(report => !report.changed).map(report => report.label),
+        'changes never seen'
+      ).deep.equals([])
+    }
+  })
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/venue-use',
   title:
@@ -2002,6 +2772,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/VenueScreen.tsx',
+    'src/app/navigation/screenIdentity.ts',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/EventInfoTab.tsx',
     'src/app/screens/PracticePreviewScreen.tsx',
@@ -2025,7 +2796,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 20,
+  minutes: 30,
   guards: [],
   faults: [],
   manual: false,
@@ -2033,6 +2804,8 @@ export default defineHarness({
     'unclaimed-venue': unclaimedVenue,
     'field-switches': fieldSwitches,
     'owner-priority': ownerPriority,
-    'league-time-windows': leagueTimeWindows
+    'league-time-windows': leagueTimeWindows,
+    'unclaimed-place': unclaimedPlace,
+    'unclaimed-place-motion': unclaimedPlaceMotion
   }
 })

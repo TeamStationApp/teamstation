@@ -1,4 +1,4 @@
-import React, { useId } from 'react'
+import React, { useId, useRef } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -60,27 +60,13 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const gap = theme.rem(theme.spaceSmRem)
-  const entries = useLeaving(choices, choiceKey)
   const rows = (
-    // The choices go with the sheet as it closes, never after it.
-    <GoesWhole style={styles.choices}>
-      {entries.entries.map(({ key, item, shown, fresh }, index) => (
-        <Reveal
-          key={key}
-          shown={shown}
-          appear={fresh}
-          // In the sheet, the title comes before every choice; in the
-          // scroller, the first choice has nothing before it.
-          gapBefore={scrollable && index === 0 ? 0 : gap}
-          onGone={() => {
-            entries.gone(key)
-          }}
-        >
-          <ChoiceRow choice={item} onClose={onClose} />
-        </Reveal>
-      ))}
-    </GoesWhole>
+    <ChoiceRows
+      choices={choices}
+      scrollable={scrollable}
+      closing={visible === false}
+      onClose={onClose}
+    />
   )
   return (
     <Sheet
@@ -108,6 +94,44 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
         onPress={onClose}
       />
     </Sheet>
+  )
+}
+
+/**
+ * The sheet's choices, drawn anew each time it opens. Closing, it keeps the
+ * ones it had: the choice made may be one no more, and leaves with the sheet.
+ */
+function ChoiceRows(props: {
+  choices: Choice[]
+  scrollable: boolean
+  closing: boolean
+  onClose: () => void
+}): React.ReactElement {
+  const { choices, scrollable, closing, onClose } = props
+  const theme = useTheme()
+  const gap = theme.rem(theme.spaceSmRem)
+  const kept = useRef(choices)
+  if (!closing) kept.current = choices
+  const { entries, gone } = useLeaving(kept.current, choiceKey)
+  return (
+    // The choices go with the sheet as it closes, never after it.
+    <GoesWhole style={getStyles(theme).choices}>
+      {entries.map(({ key, item, shown, fresh }, index) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          // In the sheet, the title comes before every choice; in the
+          // scroller, the first choice has nothing before it.
+          gapBefore={scrollable && index === 0 ? 0 : gap}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <ChoiceRow choice={item} onClose={onClose} />
+        </Reveal>
+      ))}
+    </GoesWhole>
   )
 }
 

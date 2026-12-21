@@ -403,6 +403,35 @@ export function schedulingSetupPaths(
         }
       }
     },
+    '/leagues/{leagueId}/places/{placeId}/use': {
+      put: {
+        summary: 'Use a Google place for the league’s scheduling',
+        security: [{ bearer: [] }],
+        description:
+          'For a league admin, who need not claim the place. A place not yet in the venue registry joins it with its Main field and no claim, and that field joins the league’s added fields, both or neither. A place already registered is not added again: its Main field, or its first field by name, joins them. Repeating it changes nothing and answers the same ids. 404 for a place Google does not know, 409 for a venue that is already the league’s, 429 over the limit on Google lookups, and 503 when place lookup is not configured. Turn it off with PUT /leagues/{leagueId}/venues/{venueId}/use, which leaves the venue registered.',
+        parameters: [pathId('leagueId'), pathId('placeId')],
+        responses: {
+          200: {
+            description: 'The venue, and the field the league now uses.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['venueId', 'fieldId'],
+                  properties: {
+                    venueId: { type: 'string' },
+                    fieldId: { type: 'string' }
+                  }
+                }
+              }
+            }
+          },
+          ...errors,
+          429: errorResponse,
+          503: errorResponse
+        }
+      }
+    },
     '/divisions/{divisionId}/practice-settings': {
       get: {
         summary: 'Read a division’s practice settings',

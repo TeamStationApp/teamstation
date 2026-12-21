@@ -14,7 +14,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { FADE_EASE } from './presenceMotion'
+import { FADE_EASE, fromFirstFrame } from './presenceMotion'
 
 /** What a copy's contents draw, and who to tell when it changes. */
 interface Source {
@@ -82,17 +82,20 @@ const FadingCopy = React.memo(function FadingCopy({
     const to = leaving ? 0 : 1
     if (headed.current === to) return
     headed.current = to
-    opacity.value = withTiming(
-      to,
-      {
-        duration: leaving ? FADE_OUT_MS : FADE_IN_MS,
-        easing: FADE_EASE,
-        // The viewer's Reduce Motion setting keeps a fade.
-        reduceMotion: ReduceMotion.Never
-      },
-      finished => {
-        if (finished === true && leaving) scheduleOnRN(onGone, id)
-      }
+    // From the same frame as the `Reveal`s that move in this render.
+    opacity.value = fromFirstFrame(
+      withTiming(
+        to,
+        {
+          duration: leaving ? FADE_OUT_MS : FADE_IN_MS,
+          easing: FADE_EASE,
+          // The viewer's Reduce Motion setting keeps a fade.
+          reduceMotion: ReduceMotion.Never
+        },
+        finished => {
+          if (finished === true && leaving) scheduleOnRN(onGone, id)
+        }
+      )
     )
   }, [leaving, opacity, onGone, id])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
