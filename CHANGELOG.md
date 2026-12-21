@@ -22,7 +22,18 @@
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
+- added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
+- added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in
+- added: A season's Add existing division opens a search that lists the league's own divisions first, says which season each is in now, and invites a division from outside the league
+- added: The pages of a league, a season, a division and a team show which of them they are
+- added: Test infrastructure: a request rule can hold or fail a league's or division's page read and a league's Umpire requirements read
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
+- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler; the league page has no Teams tab
+- changed: A league's People tab lists its admins and staff only
+- changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
+- changed: A division made in a league takes the league's picture, with no photo step
+- changed: Rows, sections, sheets and buttons on Home, the league, season, division, team and settings pages grow, slide or fade as they come and go; with Reduce Motion on they fade
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
