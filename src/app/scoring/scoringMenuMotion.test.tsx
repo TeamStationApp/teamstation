@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useRef } from 'react'
+import React, { act, useLayoutEffect, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -8,7 +8,8 @@ import {
   MENU_OUT_MS,
   settledHeight,
   settledTop,
-  useMenuPanel
+  useMenuPanel,
+  useMenuPanels
 } from './scoringMenuMotion'
 
 interface Played {
@@ -172,6 +173,152 @@ describe('a web scoring menu panel’s way in and out', function () {
       played[1].end()
     })
     expect(panel()?.textContent).equals('Strike')
+  })
+
+  describe('when one submenu takes another’s place', function () {
+    const computed = Object.getOwnPropertyDescriptor(window, 'getComputedStyle')
+    afterEach(function () {
+      restore(window, 'getComputedStyle', computed)
+    })
+    let lead: HTMLElement | null = null
+    function Submenus({
+      value,
+      top,
+      hidden = false
+    }: {
+      value?: string
+      top: number
+      hidden?: boolean
+    }): React.ReactElement | null {
+      const panel = useRef<HTMLDivElement>(null)
+      const drawn = useMenuPanels(value, top, panel, 'left top')
+      useLayoutEffect(() => {
+        lead = panel.current
+      })
+      // Its menu gone, as the More menu takes its submenus with it.
+      if (hidden) return null
+      return (
+        <>
+          {drawn.map(one => (
+            <div
+              key={one.value}
+              ref={one.ref}
+              data-submenu={one.value}
+              aria-hidden={one.going}
+              style={{ top: one.place }}
+            >
+              {one.value}
+            </div>
+          ))}
+        </>
+      )
+    }
+    const ask = async (
+      value: string | undefined,
+      top: number,
+      hidden = false
+    ): Promise<void> => {
+      await act(async () => {
+        root.render(<Submenus value={value} top={top} hidden={hidden} />)
+      })
+    }
+    const submenu = (value: string): HTMLElement | null =>
+      host.querySelector<HTMLElement>(`[data-submenu="${value}"]`)
+
+    it('shrinks the old one back where it stood as the new one grows in', async function () {
+      stub(window, 'matchMedia', () => ({ matches: false }))
+      await ask('Base', 120)
+      const base = submenu('Base')
+      await act(async () => {
+        played[0].end()
+      })
+      await ask('Hit', 300)
+      // The old panel is the same node, still drawn where it stood, and on
+      // its way out; the new one grows in where it is asked.
+      expect(submenu('Base')).equals(base)
+      expect(base?.style.top).equals('120px')
+      expect(base?.getAttribute('aria-hidden')).equals('true')
+      expect(submenu('Hit')?.style.top).equals('300px')
+      expect(lead).equals(submenu('Hit'))
+      const out = played.find(one => one.options.duration === MENU_OUT_MS)
+      const grow = played[played.length - 1]
+      expect(out?.frames).deep.equals([
+        { opacity: 1, transform: 'none' },
+        { opacity: 0, transform: 'scale(0.92)' }
+      ])
+      expect(out?.options.fill).equals('forwards')
+      expect(grow.options.duration).equals(MENU_IN_MS)
+      expect(grow.frames[0]).deep.equals({
+        opacity: 0,
+        transform: 'scale(0.92)'
+      })
+      expect(base?.style.transformOrigin).equals('left top')
+      await act(async () => {
+        out?.end()
+      })
+      expect(submenu('Base')).equals(null)
+      expect(submenu('Hit')?.textContent).equals('Hit')
+    })
+
+    it('lets one already shrinking finish as another is asked', async function () {
+      stub(window, 'matchMedia', () => ({ matches: true }))
+      await ask('Base', 120)
+      await act(async () => {
+        played[0].end()
+      })
+      await ask(undefined, 120)
+      expect(played[1].frames).deep.equals([
+        { opacity: 1, transform: 'none' },
+        { opacity: 0 }
+      ])
+      await ask('Hit', 300)
+      // Its fade plays on, not cut short or begun again.
+      expect(played[1].cancelled).equals(false)
+      expect(played).lengthOf(3)
+      expect(played[2].frames[0]).deep.equals({ opacity: 0 })
+      expect(submenu('Base')?.style.top).equals('120px')
+      await act(async () => {
+        played[1].end()
+      })
+      expect(submenu('Base')).equals(null)
+      expect(submenu('Hit')).not.equals(null)
+    })
+
+    it('turns one back from where it is drawn when it goes part way in', async function () {
+      stub(window, 'matchMedia', () => ({ matches: false }))
+      await ask('Base', 120)
+      stub(window, 'getComputedStyle', () => ({
+        opacity: '0.5',
+        transform: 'matrix(0.96, 0, 0, 0.96, 0, 0)'
+      }))
+      await ask('Hit', 300)
+      expect(played[0].cancelled).equals(true)
+      expect(played[1].frames).deep.equals([
+        { opacity: '0.5', transform: 'matrix(0.96, 0, 0, 0.96, 0, 0)' },
+        { opacity: 0, transform: 'scale(0.92)' }
+      ])
+      expect(played[1].options.duration).equals(MENU_OUT_MS)
+    })
+
+    it('forgets one taken off the page with its menu as it goes', async function () {
+      stub(window, 'matchMedia', () => ({ matches: false }))
+      await ask('Base', 120)
+      await ask(undefined, 120)
+      await ask(undefined, 120, true)
+      await ask('Hit', 300)
+      expect(submenu('Base')).equals(null)
+      expect(host.querySelectorAll('[data-submenu]')).lengthOf(1)
+      expect(lead).equals(submenu('Hit'))
+    })
+
+    it('takes one away at once where the browser has no Web Animations', async function () {
+      stub(HTMLElement.prototype, 'animate', undefined)
+      await ask('Base', 120)
+      await ask('Hit', 300)
+      expect(submenu('Base')).equals(null)
+      expect(submenu('Hit')).not.equals(null)
+      expect(lead).equals(submenu('Hit'))
+    })
   })
 
   it('goes at once where the browser has no Web Animations', async function () {

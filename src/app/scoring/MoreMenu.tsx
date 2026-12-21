@@ -20,7 +20,12 @@ import {
 } from './ScoringControlAppearance'
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
-import { settledHeight, settledTop, useMenuPanel } from './scoringMenuMotion'
+import {
+  settledHeight,
+  settledTop,
+  useMenuPanel,
+  useMenuPanels
+} from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
@@ -56,9 +61,10 @@ export function MoreMenu({
   const childPanel = useRef<HTMLDivElement>(null)
   const [childTop, setChildTop] = useState(8)
   // The menu grows from this button as it opens, and its submenu from its
-  // row; each shrinks back as it closes, drawn as it last was.
+  // row; each shrinks back as it closes, drawn as it last was. A submenu
+  // another takes the place of shrinks back to its own row as that one grows.
   const menuDrawn = useMenuPanel(open || undefined, primaryPanel, 'left bottom')
-  const childDrawn = useMenuPanel(child, childPanel, 'left top')
+  const childPanels = useMenuPanels(child, childTop, childPanel, 'left top')
   // Over the deck, as the native menu is: left-aligned with this button, its
   // child to its right, both inside the deck's width and so the field column.
   // Kept as the menu goes, so it shrinks back where it stood.
@@ -384,27 +390,27 @@ export function MoreMenu({
               ))}
             </div>
           </div>
-          {childDrawn != null && (
+          {childPanels.map(drawn => (
             <div
-              key={childDrawn}
+              key={drawn.value}
               role="menu"
               aria-label={
-                childDrawn === BASE ? 'Batter base' : 'Pitch hit batter'
+                drawn.value === BASE ? 'Batter base' : 'Pitch hit batter'
               }
-              aria-hidden={child == null}
-              ref={childPanel}
+              aria-hidden={drawn.going}
+              ref={drawn.ref}
               style={{
                 ...scoringMenuPanel,
-                pointerEvents: child == null ? 'none' : undefined,
+                pointerEvents: drawn.going ? 'none' : undefined,
                 position: 'fixed',
                 left: childLeft,
                 maxWidth: 300,
-                top: childTop,
+                top: drawn.place,
                 zIndex: 20,
                 width: panelWidth ?? 'calc(50vw - 16px)'
               }}
             >
-              {childDrawn === BASE
+              {drawn.value === BASE
                 ? ['First', 'Second', 'Third'].map((label, index) =>
                     row(label, String(index + 1))
                   )
@@ -413,7 +419,7 @@ export function MoreMenu({
                     row(lstrings.scoring_more_hit_strike, 'hit-strike')
                   ]}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>

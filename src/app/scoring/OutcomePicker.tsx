@@ -20,7 +20,12 @@ import {
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
-import { settledHeight, settledTop, useMenuPanel } from './scoringMenuMotion'
+import {
+  settledHeight,
+  settledTop,
+  useMenuPanel,
+  useMenuPanels
+} from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
@@ -84,9 +89,10 @@ export function OutcomePicker({
   const main = useRef<HTMLDivElement>(null)
   const outPanel = useRef<HTMLDivElement>(null)
   // The menu grows from this button as it opens, and its submenu from its
-  // row; each shrinks back as it closes, drawn as it last was.
+  // row; each shrinks back as it closes, drawn as it last was. A submenu
+  // another takes the place of shrinks back to its own row as that one grows.
   const modeDrawn = useMenuPanel(mode, main, 'right bottom')
-  const submenuDrawn = useMenuPanel(submenu, outPanel, 'right top')
+  const submenus = useMenuPanels(submenu, submenuTop, outPanel, 'right top')
   // Over the deck, as the native menu is: right-aligned with this button, its
   // submenu to its left, both inside the deck's width and so the field column.
   // Kept as the menu goes, so it shrinks back where it stood.
@@ -456,24 +462,24 @@ export function OutcomePicker({
               )
             )}
           </div>
-          {submenuDrawn != null && (
+          {submenus.map(drawn => (
             <div
-              key={submenuDrawn}
+              key={drawn.value}
               role="menu"
               aria-label={
-                submenuDrawn === DOUBLE_PLAY
+                drawn.value === DOUBLE_PLAY
                   ? lstrings.scoring_double_play_menu
                   : 'Batter Out options'
               }
-              aria-hidden={submenu == null}
-              ref={outPanel}
+              aria-hidden={drawn.going}
+              ref={drawn.ref}
               style={{
                 ...scoringMenuPanel,
-                pointerEvents: submenu == null ? 'none' : undefined,
+                pointerEvents: drawn.going ? 'none' : undefined,
                 position: 'fixed',
                 zIndex: 20,
                 left: outLeft,
-                top: submenuTop,
+                top: drawn.place,
                 maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
                 overflowY: 'auto',
                 width: panelWidth ?? 'min(230px, 46vw)',
@@ -482,8 +488,8 @@ export function OutcomePicker({
                 gap: 0
               }}
             >
-              {submenuDrawn === DOUBLE_PLAY ? null : <OutTypeHeader />}
-              {(submenuDrawn === DOUBLE_PLAY
+              {drawn.value === DOUBLE_PLAY ? null : <OutTypeHeader />}
+              {(drawn.value === DOUBLE_PLAY
                 ? doublePlays
                 : OUT_TYPES.map(value => ({
                     key: value,
@@ -526,7 +532,7 @@ export function OutcomePicker({
                 </button>
               ))}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>

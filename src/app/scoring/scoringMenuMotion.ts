@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useState } from 'react'
+import { type RefObject, useCallback, useLayoutEffect, useState } from 'react'
 
 /** How long a web scoring menu's panel takes to come, and to go: less. */
 export const MENU_IN_MS = 160
@@ -98,6 +98,161 @@ export function useMenuPanel<T>(
     }
   }, [drawn, going, origin, panel])
   return drawn
+}
+
+/** A submenu panel `useMenuPanels` draws: the one asked, or one going. */
+export interface MenuPanelDrawn<T, P> {
+  value: T
+  /** Whether it is playing its way out, no longer asked. */
+  going: boolean
+  /** Where it was put while asked, kept as it goes. */
+  place: P
+  ref: (node: HTMLElement | null) => void
+}
+
+interface Shown<T, P> {
+  value: T
+  going: boolean
+  place: P
+}
+
+/** What is drawn once `value` is asked at `place`: `shown` itself if nothing changes. */
+function asked<T, P>(
+  shown: ReadonlyArray<Shown<T, P>>,
+  value: T | undefined,
+  place: P
+): ReadonlyArray<Shown<T, P>> {
+  let changed = false
+  const next = shown.map(entry => {
+    const going = entry.value !== value
+    const at = going ? entry.place : place
+    if (going === entry.going && at === entry.place) return entry
+    changed = true
+    return { value: entry.value, going, place: at }
+  })
+  if (value !== undefined && !shown.some(entry => entry.value === value)) {
+    next.push({ value, going: false, place })
+    changed = true
+  }
+  return changed ? next : shown
+}
+
+/** How a panel is drawn this frame, part way in or out. */
+function look(node: HTMLElement): Keyframe {
+  const { opacity, transform } = window.getComputedStyle(node)
+  return reducedMotion() ? { opacity } : { opacity, transform }
+}
+
+/**
+ * The submenu panels a web scoring menu draws, one per value (the row it is
+ * for), keyed by it: the one asked, at `place`, and any still playing their
+ * way out where they stood. Each grows from `origin` as it fades in and
+ * shrinks back to it as it fades out, as `useMenuPanel`'s does, so when one
+ * submenu takes another's place the old one shrinks back to its row as the
+ * new one grows from its own. A panel asked again, or let go, part way
+ * through turns back from where it is drawn. `panel` holds the asked one's
+ * node, or the last going one's while none is asked.
+ */
+export function useMenuPanels<T, P>(
+  value: T | undefined,
+  place: P,
+  panel: RefObject<HTMLElement | null>,
+  origin: string
+): ReadonlyArray<MenuPanelDrawn<T, P>> {
+  const [shown, setShown] = useState<ReadonlyArray<Shown<T, P>>>(() =>
+    value === undefined ? [] : [{ value, going: false, place }]
+  )
+  const next = asked(shown, value, place)
+  if (next !== shown) setShown(next)
+  const [nodes] = useState(() => new Map<T, HTMLElement>())
+  const [refs] = useState(
+    () => new Map<T, (node: HTMLElement | null) => void>()
+  )
+  const [motions] = useState(
+    () => new Map<T, { going: boolean; motion?: Animation }>()
+  )
+  /** Takes a panel that has played its way out off the page. */
+  const gone = useCallback(
+    (of: T): void => {
+      motions.delete(of)
+      setShown(list =>
+        list.filter(entry => !(entry.value === of && entry.going))
+      )
+    },
+    [motions]
+  )
+  const refOf = (of: T): ((node: HTMLElement | null) => void) => {
+    let ref = refs.get(of)
+    if (ref == null) {
+      ref = node => {
+        if (node != null) {
+          nodes.set(of, node)
+          return
+        }
+        nodes.delete(of)
+        // Taken off the page with its menu as it went: it has gone.
+        const record = motions.get(of)
+        if (record?.going === true) {
+          record.motion?.cancel()
+          gone(of)
+        }
+      }
+      refs.set(of, ref)
+    }
+    return ref
+  }
+  useLayoutEffect(() => {
+    const lead = shown.find(entry => !entry.going) ?? shown[shown.length - 1]
+    panel.current = lead == null ? null : (nodes.get(lead.value) ?? null)
+    for (const of of [...motions.keys()])
+      if (!shown.some(entry => entry.value === of)) motions.delete(of)
+    for (const of of [...refs.keys()])
+      if (!shown.some(entry => entry.value === of)) refs.delete(of)
+    for (const entry of shown) {
+      const had = motions.get(entry.value)
+      if (had?.going === entry.going) continue
+      const node = nodes.get(entry.value)
+      if (node == null || typeof node.animate !== 'function') {
+        if (entry.going) gone(entry.value)
+        else motions.set(entry.value, { going: false })
+        continue
+      }
+      const steps = frames(!entry.going)
+      // Turned back part way: from where it is drawn now.
+      if (had?.motion != null) steps[0] = look(node)
+      had?.motion?.cancel()
+      node.style.transformOrigin = origin
+      const motion = node.animate(steps, {
+        duration: entry.going ? MENU_OUT_MS : MENU_IN_MS,
+        easing: EASING,
+        fill: entry.going ? 'forwards' : 'backwards'
+      })
+      const record: { going: boolean; motion?: Animation } = {
+        going: entry.going,
+        motion
+      }
+      motions.set(entry.value, record)
+      motion.finished.then(
+        () => {
+          if (motions.get(entry.value) !== record) return
+          if (record.going) gone(entry.value)
+          else {
+            record.motion = undefined
+            redraw(node)
+          }
+        },
+        () => undefined
+      )
+    }
+  }, [gone, motions, nodes, origin, panel, refs, shown])
+  useLayoutEffect(
+    () => () => {
+      for (const record of motions.values()) record.motion?.cancel()
+      motions.clear()
+    },
+    [motions]
+  )
+  return next.map(entry => ({ ...entry, ref: refOf(entry.value) }))
 }
 
 /**
