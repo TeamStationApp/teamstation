@@ -2,7 +2,11 @@ import { type Random, shuffled } from './random'
 import { firstNonZero } from './score'
 import type { EngineDivision, FixedGame } from './types'
 
-/** A game the run must place: two teams, not yet a time or a field. */
+/**
+ * A game the run must place: two teams, not yet a time or a field. Only a
+ * required matchup (a fixed exhibition game being placed again) is an
+ * exhibition; the matchups the run pairs are regular-season games.
+ */
 export interface Matchup {
   /** Stable within a run, e.g. `sea_a:tem_x:tem_y:2`. */
   key: string
@@ -12,47 +16,46 @@ export interface Matchup {
   exhibition: boolean
 }
 
-/** How many games of each type every participant is to end up with. */
+/** How many games every participant is to end up with. */
 export interface Targets {
   regular: number
-  exhibition: number
 }
 
-/** A team's games of each type. */
+/** A team's games that count toward its total. */
 export interface TeamCounts {
   regular: number
-  exhibition: number
 }
 
-/** The division's teams: its participants, then its exhibition teams. */
+/** The division's teams: every participant, flagged or not. */
 export function divisionTeams(division: EngineDivision): string[] {
-  return [...division.participants, ...division.exhibitionTeams]
+  return [...division.participants]
 }
 
-/** The division's fixed games, counted per team of the division by type. */
+/**
+ * The division's fixed games, counted per team of the division. A fixed
+ * exhibition game holds its teams and field but counts toward no total.
+ */
 export function fixedCounts(
   division: EngineDivision,
   fixed: readonly FixedGame[]
 ): Map<string, TeamCounts> {
   const counts = new Map<string, TeamCounts>(
-    divisionTeams(division).map(team => [team, { regular: 0, exhibition: 0 }])
+    divisionTeams(division).map(team => [team, { regular: 0 }])
   )
   for (const game of fixed) {
-    if (game.divisionId !== division.id) continue
+    if (game.divisionId !== division.id || game.exhibition) continue
     for (const team of [game.homeTeamId, game.awayTeamId]) {
       const count = counts.get(team)
-      if (count == null) continue
-      if (game.exhibition) count.exhibition++
-      else count.regular++
+      if (count != null) count.regular++
     }
   }
   return counts
 }
 
 /**
- * What each participant still needs to reach the targets: the target less its
- * fixed games of that type, never below zero. A participant left out of a
- * partial run needs nothing.
+ * What each participant still needs to reach the target: the target less its
+ * counted fixed games, never below zero. A participant left out of a partial
+ * run needs nothing.
  */
 export function divisionNeeds(
   division: EngineDivision,
@@ -62,13 +65,10 @@ export function divisionNeeds(
 ): Map<string, TeamCounts> {
   const needs = new Map<string, TeamCounts>()
   for (const team of division.participants) {
-    const count = counts.get(team) ?? { regular: 0, exhibition: 0 }
+    const count = counts.get(team) ?? { regular: 0 }
     const playing = active == null || active.has(team)
     needs.set(team, {
-      regular: playing ? Math.max(0, targets.regular - count.regular) : 0,
-      exhibition: playing
-        ? Math.max(0, targets.exhibition - count.exhibition)
-        : 0
+      regular: playing ? Math.max(0, targets.regular - count.regular) : 0
     })
   }
   return needs
@@ -143,32 +143,6 @@ export function regularPairs(
     }
   }
   return pairs
-}
-
-/**
- * The exhibition teams a participant plays: participant `i` meets the
- * exhibition teams `(i·E + k) mod |X|` for `k` below `E`, which spreads the
- * games evenly across them. Opponents it already has a fixed exhibition game
- * against are crossed off first, then it takes as many as it still needs.
- */
-export function exhibitionOpponents(
-  index: number,
-  perTeam: number,
-  exhibitionTeams: readonly string[],
-  alreadyPlayed: readonly string[],
-  need: number
-): string[] {
-  if (exhibitionTeams.length === 0) return []
-  const assigned: string[] = []
-  for (let k = 0; k < perTeam; k++)
-    assigned.push(
-      exhibitionTeams[(index * perTeam + k) % exhibitionTeams.length]
-    )
-  for (const team of alreadyPlayed) {
-    const at = assigned.indexOf(team)
-    if (at >= 0) assigned.splice(at, 1)
-  }
-  return assigned.slice(0, need)
 }
 
 /**
@@ -253,9 +227,10 @@ export function orient(
 }
 
 /**
- * The games a division needs placed to reach the targets. Fixed games count
- * toward them, by type. Exhibition teams play only participants, and only
- * exhibition games. In a partial run, teams left out get no new games.
+ * The games a division needs placed to reach the target: regular-season
+ * games between its participants. Fixed games count toward it, but a fixed
+ * exhibition game, which counts toward no total. In a partial run, teams left
+ * out get no new games.
  */
 export function buildMatchups(
   division: EngineDivision,
@@ -272,20 +247,11 @@ export function buildMatchups(
     active
   )
   const met = new Map<string, number>()
-  const played = new Map<string, string[]>()
   for (const game of own) {
-    if (!game.exhibition) {
-      const key = pairKey(game.homeTeamId, game.awayTeamId)
-      met.set(key, (met.get(key) ?? 0) + 1)
-      continue
-    }
-    for (const [team, other] of [
-      [game.homeTeamId, game.awayTeamId],
-      [game.awayTeamId, game.homeTeamId]
-    ])
-      played.set(team, [...(played.get(team) ?? []), other])
+    if (game.exhibition) continue
+    const key = pairKey(game.homeTeamId, game.awayTeamId)
+    met.set(key, (met.get(key) ?? 0) + 1)
   }
-
   const regular = regularPairs(
     shuffled(division.participants, random),
     new Map([...needs].map(([team, need]) => [team, need.regular])),
@@ -295,40 +261,16 @@ export function buildMatchups(
       Math.ceil(targets.regular / Math.max(1, division.participants.length - 1))
     )
   )
-  const exhibitionTeams = division.exhibitionTeams.filter(
-    team => active == null || active.has(team)
-  )
-  const exhibition: Array<[string, string]> = []
-  division.participants.forEach((team, i) => {
-    const opponents = exhibitionOpponents(
-      i,
-      targets.exhibition,
-      division.exhibitionTeams,
-      played.get(team) ?? [],
-      needs.get(team)?.exhibition ?? 0
-    )
-    for (const opponent of opponents)
-      if (exhibitionTeams.includes(opponent)) exhibition.push([team, opponent])
-  })
-
-  return keyMatchups(
-    division.id,
-    orient([...regular, ...exhibition], own),
-    regular.length
-  )
+  return keyMatchups(division.id, orient(regular, own))
 }
 
-/**
- * Oriented pairs as matchups, keyed `division:home:away:n`, the first
- * `regularCount` regular and the rest exhibition.
- */
+/** Oriented pairs as regular-season matchups, keyed `division:home:away:n`. */
 export function keyMatchups(
   divisionId: string,
-  oriented: Array<[string, string]>,
-  regularCount: number
+  oriented: Array<[string, string]>
 ): Matchup[] {
   const seen = new Map<string, number>()
-  return oriented.map(([home, away], i) => {
+  return oriented.map(([home, away]) => {
     const base = `${divisionId}:${home}:${away}`
     const n = (seen.get(base) ?? 0) + 1
     seen.set(base, n)
@@ -337,7 +279,7 @@ export function keyMatchups(
       divisionId,
       homeTeamId: home,
       awayTeamId: away,
-      exhibition: i >= regularCount
+      exhibition: false
     }
   })
 }

@@ -208,7 +208,7 @@ Cause capacityCause(const RunContext& context, const DivisionContext& division,
   int shortTeam = -1;
   int shortBy = 0;
   for (const auto& [team, need] : needs) {
-    const int total = need.regular + need.exhibition;
+    const int total = need.regular;
     if (total == 0) continue;
     const int open = teamCapacity(division, team, true);
     if (open >= total || open >= teamCapacity(division, team, false)) continue;
@@ -279,11 +279,8 @@ std::optional<Cause> blockingCause(const RunContext& context) {
     if (blocked == nullptr) blocked = &division;
   }
   if (blocked == nullptr) return std::nullopt;
-  const Targets targets = requestedTargets(*blocked);
-  return targets.regular > 0
-             ? capacityCause(context, *blocked, GameKind::Regular, targets.regular)
-             : capacityCause(context, *blocked, GameKind::Exhibition,
-                             targets.exhibition);
+  return capacityCause(context, *blocked, GameKind::Regular,
+                       requestedTargets(*blocked).regular);
 }
 
 }  // namespace teamstation::scheduler

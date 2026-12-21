@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process'
 const appHelpers = [
   'src/test/chatWakeCases.ts',
   'src/test/fakeScoreboardSocket.ts',
+  'src/test/gridDraws.ts',
   'src/test/PagedListStandIn.tsx',
   'src/test/responderDrag.ts',
   'src/test/scoringHelpers.ts'
