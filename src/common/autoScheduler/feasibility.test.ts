@@ -149,8 +149,7 @@ describe('Occupancy', () => {
         division(),
         {
           ...division({ bufferMinutes: 30 }, { id: 'sea_late' }),
-          participants: ['tem_a', 'tem_b'],
-          exhibitionTeams: []
+          participants: ['tem_a', 'tem_b']
         }
       ],
       fixed: [

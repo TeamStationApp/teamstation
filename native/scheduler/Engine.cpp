@@ -17,9 +17,7 @@ namespace {
 using json::Writer;
 
 const char* kindName(GameKind kind) {
-  return kind == GameKind::Regular      ? "regular"
-         : kind == GameKind::Exhibition ? "exhibition"
-                                        : "required";
+  return kind == GameKind::Regular ? "regular" : "required";
 }
 
 const char* ruleName(Rule rule) {
@@ -293,7 +291,6 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       if (matchup.divisionId == division.division->id && placement.slots[i] != nullptr)
         add(matchup.home, matchup.away, placement.slots[i]->point, matchup.exhibition);
     }
-    const std::vector<int>& exhibitionTeams = division.division->exhibitionTeams;
     const Settings& settings = division.settings();
     for (const int team : division.teams) {
       const std::vector<Entry>& list = games[team];
@@ -307,27 +304,20 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       std::map<int, int> perDay;
       std::array<int, 7> weekdays{};
       std::array<int, 3> parts{};
+      // A fixed exhibition game is played, but counts toward no total.
       int regular = 0;
-      int exhibition = 0;
       for (const Entry& entry : list) {
         perDay[entry.point.day]++;
         weekdays[entry.point.weekday]++;
         parts[entry.point.timeOfDay]++;
-        if (entry.exhibition)
-          ++exhibition;
-        else
-          ++regular;
+        if (!entry.exhibition) ++regular;
       }
       int doubleheaders = 0;
       for (const auto& [day, count] : perDay) doubleheaders += count - 1;
       out.beginObject();
       out.key("teamId").string(input.teams.name(team));
       out.key("divisionId").string(division.division->id);
-      out.key("exhibitionTeam")
-          .boolean(std::find(exhibitionTeams.begin(), exhibitionTeams.end(), team) !=
-                   exhibitionTeams.end());
       out.key("regularGames").integer(regular);
-      out.key("exhibitionGames").integer(exhibition);
       out.key("mornings").integer(parts[kMorning]);
       out.key("afternoons").integer(parts[kAfternoon]);
       out.key("evenings").integer(parts[kEvening]);
@@ -455,73 +445,72 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
     std::vector<int> teams;
     for (const int team : division.division->participants)
       if (context.isActive(team)) teams.push_back(team);
-    for (const GameKind kind : {GameKind::Regular, GameKind::Exhibition}) {
-      const bool exhibition = kind == GameKind::Exhibition;
-      const int asked = exhibition ? requested.exhibition : requested.regular;
-      const int reached = exhibition ? target.exhibition : target.regular;
-      if (asked == 0) continue;
-      std::unordered_map<int, int> totals;
-      for (const int team : teams) totals[team] = 0;
-      auto count = [&](int team) {
-        const auto found = totals.find(team);
-        if (found != totals.end()) found->second++;
-      };
-      for (const FixedPoint& fixed : division.fixed) {
-        const FixedGame& game = input.fixed[fixed.game];
-        if (game.exhibition != exhibition) continue;
-        count(game.home);
-        count(game.away);
-      }
-      std::vector<Matchup> unplaced;
-      for (size_t i = 0; i < placement.matchups.size(); ++i) {
-        const Matchup& matchup = placement.matchups[i];
-        if (matchup.divisionId != id || matchup.exhibition != exhibition) continue;
-        if (placement.slots[i] == nullptr) {
-          unplaced.push_back(matchup);
-        } else {
-          count(matchup.home);
-          count(matchup.away);
-        }
-      }
-      if (teams.empty()) continue;
-      if (unplaced.empty() && reached >= asked) continue;
-      Cause cause;
-      // A schedule not proven the best says so, and names no other cause.
-      const auto team =
-          settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
-      if (!settlement.provenOptimal) {
-        cause = Cause{division.index, kind, Rule::TimeLimit, -1, asked};
-      } else if (team) {
-        cause = managerCause(division, kind, asked, *team);
+    const GameKind kind = GameKind::Regular;
+    const int asked = requested.regular;
+    const int reached = target.regular;
+    if (asked == 0) continue;
+    std::unordered_map<int, int> totals;
+    for (const int team : teams) totals[team] = 0;
+    auto count = [&](int team) {
+      const auto found = totals.find(team);
+      if (found != totals.end()) found->second++;
+    };
+    for (const FixedPoint& fixed : division.fixed) {
+      const FixedGame& game = input.fixed[fixed.game];
+      // A fixed exhibition game counts toward no total.
+      if (game.exhibition) continue;
+      count(game.home);
+      count(game.away);
+    }
+    std::vector<Matchup> unplaced;
+    for (size_t i = 0; i < placement.matchups.size(); ++i) {
+      const Matchup& matchup = placement.matchups[i];
+      if (matchup.divisionId != id || matchup.exhibition) continue;
+      if (placement.slots[i] == nullptr) {
+        unplaced.push_back(matchup);
       } else {
-        const auto key = std::make_pair(division.index, kind);
-        auto memo = causeMemo.find(key);
-        if (memo == causeMemo.end()) {
-          const auto exact = settlement.causes.find(key);
-          memo = causeMemo
-                     .emplace(key, exact != settlement.causes.end()
-                                       ? exact->second
-                                       : capacityCause(context, division, kind, asked))
-                     .first;
-        }
-        cause = memo->second;
+        count(matchup.home);
+        count(matchup.away);
       }
+    }
+    if (teams.empty()) continue;
+    if (unplaced.empty() && reached >= asked) continue;
+    Cause cause;
+    // A schedule not proven the best says so, and names no other cause.
+    const auto team =
+        settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
+    if (!settlement.provenOptimal) {
+      cause = Cause{division.index, kind, Rule::TimeLimit, -1, asked};
+    } else if (team) {
+      cause = managerCause(division, kind, asked, *team);
+    } else {
+      const auto key = std::make_pair(division.index, kind);
+      auto memo = causeMemo.find(key);
+      if (memo == causeMemo.end()) {
+        const auto exact = settlement.causes.find(key);
+        memo = causeMemo
+                   .emplace(key, exact != settlement.causes.end()
+                                     ? exact->second
+                                     : capacityCause(context, division, kind, asked))
+                   .first;
+      }
+      cause = memo->second;
+    }
+    out.beginObject();
+    out.key("divisionId").string(id);
+    out.key("kind").string(kindName(kind));
+    out.key("requested").integer(asked);
+    out.key("totals").beginArray();
+    for (const int team : teams) {
       out.beginObject();
-      out.key("divisionId").string(id);
-      out.key("kind").string(kindName(kind));
-      out.key("requested").integer(asked);
-      out.key("totals").beginArray();
-      for (const int team : teams) {
-        out.beginObject();
-        out.key("teamId").string(input.teams.name(team));
-        out.key("total").integer(totals[team]);
-        out.endObject();
-      }
-      out.endArray();
-      out.key("cause");
-      writeCause(out, context, cause);
+      out.key("teamId").string(input.teams.name(team));
+      out.key("total").integer(totals[team]);
       out.endObject();
     }
+    out.endArray();
+    out.key("cause");
+    writeCause(out, context, cause);
+    out.endObject();
   }
   out.endArray();
 }
@@ -621,7 +610,6 @@ std::string build(const std::string& text, const Solver* given, const ExactOptio
     out.beginObject();
     out.key("divisionId").string(context->divisions[s].division->id);
     out.key("regular").integer(settlement.targets[s].regular);
-    out.key("exhibition").integer(settlement.targets[s].exhibition);
     out.endObject();
   }
   out.endArray();

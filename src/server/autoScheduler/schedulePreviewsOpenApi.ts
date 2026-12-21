@@ -24,7 +24,7 @@ export function schedulePreviewPaths(
   })
   const preview = {
     description:
-      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, divisions (each with startsOn, its first day) and fields, each field with its timezone, the zone its games are placed and read in'
+      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, divisions (each with startsOn, its first day, and participants, every active team) and fields, each field with its timezone, the zone its games are placed and read in. For apps built before exhibition games left the Auto-Scheduler, each division also carries exhibitionTeams: [] and each fairness line exhibitionTeam: false and exhibitionGames: 0.'
   }
   const addedGame = {
     type: 'object',
@@ -175,13 +175,19 @@ export function schedulePreviewPaths(
       post: {
         summary: 'Prepare an authorized schedule input for the device',
         security: [{ bearer: [] }],
-        description: `For a league admin, from the league’s chosen divisions and fields. A full build of divisions that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search.`,
+        description: `For a league admin, from the league’s chosen divisions and fields. A full build of divisions that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search. The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s engine requires exhibition input the preparation no longer has, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”`,
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
-          required: ['mode'],
+          required: ['mode', 'supportsRunInput'],
           properties: {
             mode: { type: 'string', enum: ['full', 'partial'] },
+            supportsRunInput: {
+              type: 'boolean',
+              enum: [true],
+              description:
+                'The client builds from the current input, which has no exhibition games. Without it the request answers 410.'
+            },
             existing: { type: 'string', enum: ['replace', 'workAround'] },
             teamIds: { type: 'array', items: { type: 'string' } },
             fromPreviewId: { type: 'string' },
@@ -192,6 +198,10 @@ export function schedulePreviewPaths(
           201: {
             description:
               'Prepared preview id, authorized EngineInput, and solverLimitMs: how long the device’s solver may run before it asks the admin whether to go on (120 000, or a test server’s limit for the league); no schedule options are computed.'
+          },
+          410: {
+            description:
+              'Update the app or open TeamStation on the web to build schedules: the body lacks supportsRunInput.'
           },
           ...errors
         }

@@ -153,9 +153,7 @@ function counts(built) {
       {
         settled: target.regular,
         teams: built.options[0].fairness
-          .filter(
-            row => row.divisionId === target.divisionId && !row.exhibitionTeam
-          )
+          .filter(row => row.divisionId === target.divisionId)
           .map(row => row.regularGames)
           .sort((a, b) => a - b)
           .join(' ')

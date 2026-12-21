@@ -1420,7 +1420,8 @@ describe('scheduling setup routes', function () {
     expect(
       first.divisions.find(division => division.id === f.divisionA)
     ).deep.include({
-      participants: 1,
+      // The flagged Hawks are a participant too.
+      participants: 2,
       exhibitionTeams: 1,
       teams: [
         { id: f.teamA, name: 'Demo Hawks', exhibition: true },

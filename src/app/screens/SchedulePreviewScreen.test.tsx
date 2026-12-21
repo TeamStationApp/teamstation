@@ -69,9 +69,7 @@ function fairness(
   return {
     teamId,
     divisionId: 'sea_a',
-    exhibitionTeam: false,
     regularGames: 4,
-    exhibitionGames: 1,
     mornings: 2,
     afternoons: 2,
     evenings: 1,
@@ -98,8 +96,7 @@ function option(overrides: Partial<ScheduleOption> = {}): ScheduleOption {
     fairness: [
       fairness('tem_hawks'),
       fairness('tem_otters', {
-        exhibitionTeam: true,
-        regularGames: 0,
+        regularGames: 1,
         doubleheaders: 1,
         shortestGapDays: null,
         longestGapDays: null,
@@ -155,8 +152,8 @@ function previewOf(overrides: Partial<SchedulePreview> = {}): SchedulePreview {
         timezone: 'UTC',
         gameMinutes: 90,
         startsOn: '2027-03-01',
-        participants: ['tem_hawks', 'tem_owls', 'tem_foxes'],
-        exhibitionTeams: ['tem_otters']
+        // Every active team, a flagged exhibition team included.
+        participants: ['tem_hawks', 'tem_owls', 'tem_foxes', 'tem_otters']
       }
     ],
     fields: [
@@ -337,13 +334,12 @@ describe('a schedule preview', () => {
 
   it('reads a team’s fairness plainly', () => {
     expect(fairnessLine(fairness('tem_hawks'))).equals(
-      '4 regular-season games, 1 exhibition game · Mon 1, Sat 4 · 2 mornings, 2 afternoons, 1 evening · 3–14 days apart'
+      '4 games · Mon 1, Sat 4 · 2 mornings, 2 afternoons, 1 evening · 3–14 days apart'
     )
     expect(
       fairnessLine(
         fairness('tem_otters', {
-          exhibitionTeam: true,
-          exhibitionGames: 3,
+          regularGames: 3,
           weekdays: [0, 0, 0, 0, 0, 0, 0],
           shortestGapDays: null,
           longestGapDays: null,
@@ -351,7 +347,7 @@ describe('a schedule preview', () => {
         })
       )
     ).equals(
-      '3 exhibition games · no days · 2 mornings, 2 afternoons, 1 evening · 2 doubleheaders'
+      '3 games · no days · 2 mornings, 2 afternoons, 1 evening · 2 doubleheaders'
     )
   })
 
@@ -501,8 +497,7 @@ describe('a schedule preview', () => {
             timezone: 'UTC',
             gameMinutes: 90,
             startsOn: '2027-06-01',
-            participants: ['tem_bears', 'tem_hawks'],
-            exhibitionTeams: []
+            participants: ['tem_bears', 'tem_hawks']
           }
         ],
         fields: [
@@ -671,8 +666,7 @@ describe('a schedule preview', () => {
             timezone: 'UTC',
             gameMinutes: 90,
             startsOn: '2027-06-01',
-            participants: ['tem_bears'],
-            exhibitionTeams: []
+            participants: ['tem_bears']
           }
         ],
         teams: [...preview.teams, { id: 'tem_bears', name: 'Demo Bears' }]

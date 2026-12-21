@@ -224,8 +224,8 @@ function asDoubleheadersOf(raw: unknown): Doubleheaders {
 
 /**
  * The settings of a division nobody has set up yet: its own dates, or its
- * year's when it has none, 120-minute games with 15 minutes between, no
- * games, doubleheaders only if necessary, and no windows.
+ * year's when it has none, 46/60 fields, 120-minute games with 15 minutes
+ * between, no games, doubleheaders only if necessary, and no windows.
  */
 export function defaultScheduleSettings(division: {
   startsOn: string | null
@@ -234,7 +234,7 @@ export function defaultScheduleSettings(division: {
 }): ScheduleSettings {
   return {
     fieldIds: [],
-    fieldSize: '60/90',
+    fieldSize: '46/60',
     gameMinutes: 120,
     bufferMinutes: 15,
     regularGames: 0,
@@ -307,7 +307,7 @@ const asWireSetupDivision = asObject({
   name: asString,
   year: asNumber,
   timezone: asString,
-  /** The teams the scheduler gives games: the unflagged participants. */
+  /** The teams the scheduler gives games: every active team, flagged or not. */
   participants: asNumber,
   exhibitionTeams: asNumber,
   /** The division's teams the scheduler schedules, by name. */

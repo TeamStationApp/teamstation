@@ -156,7 +156,7 @@ export function requireKeepsRules(
     throw badRequest(
       `${division.name} plays on ${fieldSizeLabel(division.settings.fieldSize)} fields`
     )
-  const teams = new Set([...division.participants, ...division.exhibitionTeams])
+  const teams = new Set(division.participants)
   if (!teams.has(game.homeTeamId) || !teams.has(game.awayTeamId))
     throw badRequest(`Choose two of ${division.name}’s teams`)
   const problem = ruleProblem(

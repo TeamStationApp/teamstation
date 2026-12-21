@@ -193,3 +193,108 @@ describe('the scheduler input around other leagues’ bookings', () => {
     ).equals(false)
   })
 })
+
+describe('the scheduler input’s divisions', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('sends a flagged team as a participant, no exhibition games to place, and a fixed exhibition game as fixed', async () => {
+    const flagged = 'tem_otters'
+    mock.method(setup, 'scheduleSetup', async () => ({
+      divisionIds: [division.id],
+      fieldIds: [venue.id],
+      divisions: [
+        {
+          ...division,
+          settings: { ...division.settings, exhibitionGames: 2 },
+          teams: [...division.participants, flagged].map(id => ({
+            id,
+            name: id,
+            exhibition: id === flagged
+          }))
+        }
+      ]
+    }))
+    mock.method(
+      facts,
+      'fieldFacts',
+      async () =>
+        new Map([[venue.id, { ...venue, venueId: 'ven', switchMs: 0 }]])
+    )
+    mock.method(leagueWindows, 'leagueFieldWindowsOf', async () => new Map())
+    mock.method(
+      ownership,
+      'venueRoles',
+      async () => new Map([['ven', { owners: ['lea_x'], keepers: new Set() }]])
+    )
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: []
+    }))
+    const played = {
+      id: 'gam_exhibition',
+      home_team_id: home,
+      away_team_id: flagged,
+      division_id: division.id,
+      start_at: new Date(start),
+      end_at: new Date(end),
+      status: 'scheduled',
+      exhibition: true,
+      field_id: venue.id,
+      field_size: '50/70'
+    }
+    await withQueryReplies(
+      query =>
+        query.sql.includes('from "games"')
+          ? [played]
+          : query.sql.includes('from "teams"')
+            ? [{ id: home }]
+            : [],
+      async db => {
+        const snap = await snapshot(
+          db,
+          {
+            leagueId: 'lea_x',
+            existing: 'workAround',
+            teamIds: null,
+            required: [],
+            requireReplaced: false,
+            keep: [],
+            reschedules: []
+          },
+          clock
+        )
+        const [sent] = snap.engine.divisions
+        expect(sent.participants).deep.equals([
+          ...division.participants,
+          flagged
+        ])
+        expect(sent).not.have.property('exhibitionTeams')
+        expect(sent.settings).not.have.property('exhibitionGames')
+        expect(sent.settings.regularGames).equals(
+          division.settings.regularGames
+        )
+        expect(snap.engine.fixed).deep.equals([
+          {
+            key: 'gam_exhibition',
+            divisionId: division.id,
+            homeTeamId: home,
+            awayTeamId: flagged,
+            exhibition: true,
+            fieldId: venue.id,
+            size: '50/70',
+            start,
+            end
+          }
+        ])
+        // The device's copy keeps the flagged team's own id.
+        expect(deviceInput(snap.engine).divisions[0].participants).includes(
+          flagged
+        )
+      }
+    )
+  })
+})

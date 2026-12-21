@@ -222,7 +222,7 @@ export async function runPackedLeague(
         game_minutes: settings.gameMinutes,
         buffer_minutes: settings.bufferMinutes,
         regular_games: settings.regularGames,
-        exhibition_games: settings.exhibitionGames,
+        exhibition_games: 0,
         doubleheaders: settings.doubleheaders,
         max_games_on_weekdays: settings.maxGamesOnWeekdays,
         max_games_on_weekend: settings.maxGamesOnWeekend,

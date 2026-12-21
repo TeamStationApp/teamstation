@@ -34,8 +34,8 @@ const PREVIEW = {
       timezone: 'UTC',
       gameMinutes: 90,
       startsOn: '2027-03-07',
-      participants: ['tem_hawks', 'tem_owls', 'tem_foxes'],
-      exhibitionTeams: ['tem_otters']
+      // Every active team, the flagged Otters included.
+      participants: ['tem_hawks', 'tem_owls', 'tem_foxes', 'tem_otters']
     },
     {
       id: 'sea_summer',
@@ -43,8 +43,7 @@ const PREVIEW = {
       timezone: 'UTC',
       gameMinutes: 90,
       startsOn: '2027-06-01',
-      participants: ['tem_bears', 'tem_hawks'],
-      exhibitionTeams: []
+      participants: ['tem_bears', 'tem_hawks']
     }
   ],
   fields: [

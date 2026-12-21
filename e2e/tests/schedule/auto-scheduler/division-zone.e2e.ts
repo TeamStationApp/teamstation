@@ -99,7 +99,7 @@ async function localToField(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('division-zone-after.png'))
   // In the Auto-Scheduler, the playoffs join the run and save a number.
-  const regularGames = `${names.playoffs} Regular-season games`
+  const regularGames = `${names.playoffs} Total games`
   await visit(paths.scheduler)
   await pageHolds(web, 'Step 2: Select division schedule constraints')
   // The division's checkbox, "Auto-schedule <division>" (a86703d7e).
