@@ -156,9 +156,14 @@ export function DropMenuView({
   // `Modal` hears when it has gone.
   const [drawn, setDrawn] = useState(menu.open)
   if (menu.open && !drawn) setDrawn(true)
-  const last = useRef({ child: menu.child, hover: menu.hover })
-  if (menu.open) last.current = { child: menu.child, hover: menu.hover }
-  const { child, hover } = menu.open ? menu : last.current
+  // What a pick changes as the menu goes (its rows, the row it was on) is
+  // drawn as it last stood open, so nothing in the panels moves as they fade.
+  const asked = { child: menu.child, hover: menu.hover, rows, submenus }
+  const last = useRef(asked)
+  if (menu.open) last.current = asked
+  const { child, hover } = menu.open ? asked : last.current
+  const drawnRows = menu.open ? rows : last.current.rows
+  const drawnSubmenus = menu.open ? submenus : last.current.submenus
   useEffect(() => {
     if (menu.open || !drawn) return
     const gone = setTimeout(() => {
@@ -230,7 +235,8 @@ export function DropMenuView({
           insets.right,
           anchor == null ? GAP : window.width - anchor.x - anchor.width
         )
-  const open = child != null && child in submenus ? submenus[child] : undefined
+  const open =
+    child != null && child in drawnSubmenus ? drawnSubmenus[child] : undefined
   const childHeight =
     open == null
       ? 0
@@ -260,8 +266,8 @@ export function DropMenuView({
         subtext={item.subtext}
         bases={item.bases}
         disabled={item.disabled}
-        submenuRight={item.key in submenus && side === 'left'}
-        submenuLeft={item.key in submenus && side === 'right'}
+        submenuRight={item.key in drawnSubmenus && side === 'left'}
+        submenuLeft={item.key in drawnSubmenus && side === 'right'}
         highlighted={hover === item.key}
         onPress={() => {
           menu.select(item.key)
@@ -339,8 +345,8 @@ export function DropMenuView({
               >
                 <ScrollView bounces={false} onScrollEndDrag={measureRows}>
                   {(menu.mode === 'drag' && side === 'right'
-                    ? [...rows].reverse()
-                    : rows
+                    ? [...drawnRows].reverse()
+                    : drawnRows
                   ).map(row)}
                 </ScrollView>
               </MeasuredPanel>
