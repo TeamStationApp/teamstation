@@ -25,6 +25,7 @@ import {
   type MockField,
   rankOf,
   type RankKind,
+  seasonDivisions,
   setRank,
   usableFields,
   useMock
@@ -68,7 +69,9 @@ export function FieldRanksScreen({
       clearTimeout(timer)
     }
   }, [notice])
-  const divisions = league?.divisions.filter(d => d.selected) ?? []
+  // The chosen season's divisions (step 2) that the run schedules.
+  const divisions =
+    league == null ? [] : seasonDivisions(mock, league).filter(d => d.selected)
   const fields = league?.fields ?? []
   const usable = (division: MockDivision, field: MockField): boolean =>
     league != null &&
@@ -170,14 +173,16 @@ export function FieldRanksScreen({
           }
         />
         <Text style={styles.note}>
-          The higher the number, the higher priority a division has to get
-          scheduled for a field.
+          Tap on the cell for a division or field to edit its priority
+          ranking. The higher the number, the higher priority a division has
+          to get scheduled for a field. Tap on a field header or a division to
+          see its fields or divisions in ranked order.
         </Text>
         {divisions.length === 0 || fields.length === 0 ? (
           <Text style={styles.meta}>
             {divisions.length === 0
-              ? 'Choose divisions in step 5.'
-              : 'Add fields in step 2.'}
+              ? 'Choose divisions in step 6.'
+              : 'Add fields in step 3.'}
           </Text>
         ) : (
           <MockTable

@@ -94,10 +94,39 @@ export function FieldManagerScreen({
       clearTimeout(timer.current)
     }
   }, [query, position, revision, reveals, load])
+  // Mockup: the venues listed first are the named league's, not every
+  // league the person admins. Its own venues, or those its fields are at; an
+  // invented league's are made from its invented fields.
+  const leagueVenueNames = new Set(mockLeague?.fields.map(f => f.venueName) ?? [])
+  const inventedVenues: VenueSummary[] =
+    mockLeague == null || mockLeague.own
+      ? []
+      : [...leagueVenueNames].map(name => ({
+          id: null,
+          placeId: `mock-${mockLeague.id}-${name}`,
+          name,
+          address: `${mockLeague.city} · ${mockLeague.fields.filter(f => f.venueName === name).length} fields`,
+          owners: [{ claimId: `mock-${name}`, leagueId: mockLeague.id, name: mockLeague.name }],
+          pendingClaim: false,
+          claimed: true,
+          group: 'yours' as const,
+          distanceKm: null
+        }))
+  const forLeague = (item: VenueSummary): boolean =>
+    mockLeague == null ||
+    (mockLeague.own &&
+      (item.owners.some(owner => owner.leagueId === mockLeague.id) ||
+        leagueVenueNames.has(item.name)))
   const groups = (['yours', 'claimed', 'unclaimed'] as const)
     .map(group => ({
       group,
-      rows: (items ?? []).filter(item => item.group === group)
+      rows:
+        group === 'yours'
+          ? [
+              ...inventedVenues,
+              ...(items ?? []).filter(item => item.group === group && forLeague(item))
+            ]
+          : (items ?? []).filter(item => item.group === group)
     }))
     .filter(entry => entry.rows.length > 0)
   return (
@@ -153,13 +182,17 @@ export function FieldManagerScreen({
             <Text accessibilityRole="header" style={styles.groupTitle}>
               {group === 'claimed' && query === '' && position != null
                 ? 'Claimed venues nearby'
-                : GROUP_TITLES[group]}
+                : group === 'yours' && mockLeague != null
+                  ? `${mockLeague.name} venues`
+                  : GROUP_TITLES[group]}
             </Text>
             {rows.map(item => (
               <VenueCard
                 key={item.id ?? item.placeId}
                 item={item}
                 onPress={() => {
+                  // An invented league's venue has no page.
+                  if (item.placeId.startsWith('mock-')) return
                   if (item.id == null) onOpenPlace(item.placeId)
                   else onOpenVenue(item.id)
                 }}
@@ -220,11 +253,6 @@ export function VenueCard({
 }
 
 export const getStyles = cacheStyles((theme: Theme) => ({
-  mockLeague: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.secondaryTextColor
-  },
   mockLeague: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),

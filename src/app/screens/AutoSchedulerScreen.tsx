@@ -60,7 +60,8 @@ import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import { ScheduleSendSheet } from './ScheduleSendSheet'
 import { MockAutoScheduler } from './schedulingMock/MockAutoScheduler'
-import { type RankKind, seed } from './schedulingMock/mockStore'
+import { readEverySeason } from '../../common/seasons'
+import { type RankKind, type RealSeason, seed } from './schedulingMock/mockStore'
 
 /** UI mockup: the screen draws the multi-league mock over its real setup. */
 const MOCKUP = true
@@ -113,7 +114,10 @@ export function AutoSchedulerScreen({
   onOpenPreview,
   onFieldManagerFor,
   onOpenGroups,
-  onOpenRanks
+  onOpenRanks,
+  onOpenLeagueSearch,
+  onOpenSeasons,
+  onOpenLeague
 }: {
   client: TeamStationClient
   leagueId: string
@@ -129,6 +133,12 @@ export function AutoSchedulerScreen({
   onFieldManagerFor?: (leagueId: string) => void
   onOpenGroups?: () => void
   onOpenRanks?: (kind: RankKind, leagueId: string) => void
+  /** Mockup: step 1's league search. */
+  onOpenLeagueSearch?: () => void
+  /** Mockup: a run league's seasons. */
+  onOpenSeasons?: (leagueId: string) => void
+  /** Mockup: a league's own page. */
+  onOpenLeague?: (leagueId: string) => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -189,19 +199,34 @@ export function AutoSchedulerScreen({
   const [mockReady, setMockReady] = useState(false)
   useEffect(() => {
     if (setup == null || mockReady) return
+    let real: RealSeason[] = []
     const done = (name: string, imageUrl: string | null): void => {
-      seed(leagueId, name, imageUrl, setup)
+      seed(leagueId, name, imageUrl, setup, real)
       setMockReady(true)
     }
-    client.group({ kind: 'league', id: leagueId }).then(
-      detail => {
-        const group = detail.group as { name?: string; imageUrl?: string | null }
-        done(group.name ?? leagueName ?? 'Your league', group.imageUrl ?? null)
-      },
-      () => {
-        done(leagueName ?? 'Your league', null)
-      }
-    )
+    readEverySeason(client, leagueId)
+      .then(
+        seasons => {
+          real = seasons.map(season => ({
+            id: season.id,
+            name: season.name,
+            startsOn: season.startsOn,
+            endsOn: season.endsOn,
+            divisionIds: season.divisions.map(d => d.id)
+          }))
+        },
+        () => undefined
+      )
+      .then(async () => await client.group({ kind: 'league', id: leagueId }))
+      .then(
+        detail => {
+          const group = detail.group as { name?: string; imageUrl?: string | null }
+          done(group.name ?? leagueName ?? 'Your league', group.imageUrl ?? null)
+        },
+        () => {
+          done(leagueName ?? 'Your league', null)
+        }
+      )
   }, [client, leagueId, leagueName, setup, mockReady])
   useEffect(() => {
     const current = begin()
@@ -460,6 +485,9 @@ export function AutoSchedulerScreen({
               else onFieldManager()
             }}
             onOpenGroups={() => onOpenGroups?.()}
+            onOpenLeagueSearch={() => onOpenLeagueSearch?.()}
+            onOpenSeasons={id => onOpenSeasons?.(id)}
+            onOpenLeague={id => onOpenLeague?.(id)}
             onOpenRanks={(kind, id) => onOpenRanks?.(kind, id)}
             onOpenDivision={onOpenDivision}
             onOpenDivisionPage={onOpenDivisionPage}

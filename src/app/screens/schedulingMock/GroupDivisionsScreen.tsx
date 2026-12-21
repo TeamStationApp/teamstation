@@ -21,6 +21,7 @@ import {
   type MockGroup,
   type MockLeague,
   runLeagues,
+  seasonDivisions,
   ungroup,
   updateGroup,
   useMock
@@ -46,7 +47,7 @@ export function GroupDivisionsScreen(): React.ReactElement {
   const [naming, setNaming] = useState<string>()
   const bands: GroupBand[] = mock.groups.map(group => {
     const byLeague = leagues.map(league =>
-      league.divisions.filter(d => group.divisionIds.includes(d.id))
+      seasonDivisions(mock, league).filter(d => group.divisionIds.includes(d.id))
     )
     return {
       group,
@@ -54,8 +55,9 @@ export function GroupDivisionsScreen(): React.ReactElement {
       rows: Math.max(1, ...byLeague.map(list => list.length))
     }
   })
+  // Only the divisions of each league's chosen season (step 2).
   const loose = leagues.map(league =>
-    league.divisions.filter(d => groupOf(mock, d.id) == null)
+    seasonDivisions(mock, league).filter(d => groupOf(mock, d.id) == null)
   )
   const looseRows = Math.max(0, ...loose.map(list => list.length))
   const chosenGroup = selected
@@ -176,6 +178,7 @@ export function GroupDivisionsScreen(): React.ReactElement {
                     open={naming === band.group.id}
                     width={phone ? 9 : 11}
                     rounded
+                    fill
                     keyboard="default"
                     textStyle={styles.groupName}
                     onOpen={() => {

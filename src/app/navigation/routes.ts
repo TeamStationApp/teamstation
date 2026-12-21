@@ -147,6 +147,9 @@ export type CreationRoute =
   | { name: 'fieldManager'; leagueId: string }
   /** UI mockup: the run's division groups, and a league's field priorities. */
   | { name: 'schedulerGroups'; leagueId: string }
+  /** UI mockup: step 1's league search, and a run league's seasons. */
+  | { name: 'schedulerLeagues'; leagueId: string }
+  | { name: 'schedulerSeasons'; leagueId: string; seasonLeagueId: string }
   | {
       name: 'schedulerRanks'
       leagueId: string
@@ -212,6 +215,8 @@ export function isCreationRoute(route: {
     'autoScheduler',
     'fieldManager',
     'schedulerGroups',
+    'schedulerLeagues',
+    'schedulerSeasons',
     'schedulerRanks',
     'divisionPractices',
     'scheduleDivision',
@@ -742,6 +747,14 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
           ? { name: 'fieldManager', leagueId: groupId }
           : parts[4] === 'groups'
           ? { name: 'schedulerGroups', leagueId: groupId }
+          : parts[4] === 'leagues'
+          ? { name: 'schedulerLeagues', leagueId: groupId }
+          : parts[4] === 'seasons' && parts[5] != null && parts[5] !== ''
+          ? {
+              name: 'schedulerSeasons',
+              leagueId: groupId,
+              seasonLeagueId: decodeURIComponent(parts[5])
+            }
           : parts[4] === 'ranks' &&
               (parts[5] === 'games' || parts[5] === 'practices') &&
               parts[6] != null &&
@@ -1186,6 +1199,10 @@ export function routePath(route: Route): string {
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/fields`
     case 'schedulerGroups':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/groups`
+    case 'schedulerLeagues':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/leagues`
+    case 'schedulerSeasons':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonLeagueId)}`
     case 'schedulerRanks':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/ranks/${route.kind}/${encodeURIComponent(route.rankLeagueId)}`
     case 'divisionPractices':

@@ -15,9 +15,15 @@ import {
   type ViewStyle
 } from 'react-native'
 
+import Animated, { Easing, LinearTransition } from 'react-native-reanimated'
+
 import { useBreakpoint, WideTable } from '../../components'
+import { FADE_IN, FADE_OUT } from '../../components/presenceMotion'
 import { selectAllAfterFocus } from '../../components/GridNumberCell'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+
+/** How rows and columns slide when a table re-sorts or one comes or goes. */
+const MOVE = LinearTransition.duration(220).easing(Easing.out(Easing.cubic))
 
 export interface CellPos {
   row: number
@@ -84,6 +90,7 @@ export function EditableCell({
   muted = false,
   disabled = false,
   rounded = false,
+  fill = false,
   keyboard = 'decimal-pad',
   align = 'left',
   textStyle,
@@ -99,6 +106,11 @@ export function EditableCell({
   disabled?: boolean
   /** A rounded text field, as a name cell's. */
   rounded?: boolean
+  /**
+   * Fills its cell's height, drawn as a text field box the whole cell
+   * opens, as a group's name is.
+   */
+  fill?: boolean
   keyboard?: 'decimal-pad' | 'number-pad' | 'default'
   align?: 'left' | 'center'
   textStyle?: StyleProp<TextStyle>
@@ -136,7 +148,8 @@ export function EditableCell({
   const cellStyle: StyleProp<ViewStyle> = [
     styles.cell,
     { width: theme.rem(width) },
-    align === 'center' && styles.centered
+    align === 'center' && styles.centered,
+    fill && styles.fill
   ]
   if (open)
     return (
@@ -198,18 +211,20 @@ export function EditableCell({
       style={({ pressed }) => [cellStyle, pressed && styles.pressed]}
       onPress={onOpen}
     >
-      <Text
-        numberOfLines={2}
-        style={[
-          styles.value,
-          disabled ? styles.fixed : styles.link,
-          muted && styles.muted,
-          textStyle,
-          align === 'center' && styles.centerText
-        ]}
-      >
-        {text}
-      </Text>
+      <View style={fill && styles.fillBox}>
+        <Text
+          numberOfLines={2}
+          style={[
+            styles.value,
+            disabled ? styles.fixed : styles.link,
+            muted && styles.muted,
+            textStyle,
+            align === 'center' && styles.centerText
+          ]}
+        >
+          {text}
+        </Text>
+      </View>
     </Pressable>
   )
 }
@@ -241,6 +256,7 @@ export interface TableColumn {
  */
 export function MockTable({
   nameTitle,
+  nameIcon,
   rows,
   columns,
   cell,
@@ -248,6 +264,8 @@ export function MockTable({
   nameWidthRem
 }: {
   nameTitle: string
+  /** Drawn before the name column's title: a league's emblem. */
+  nameIcon?: React.ReactNode
   rows: TableRow[]
   columns: TableColumn[]
   cell: (row: TableRow, column: TableColumn, rowIndex: number, colIndex: number) => React.ReactNode
@@ -268,14 +286,24 @@ export function MockTable({
             { width: theme.rem(nameWidthRem ?? (phone ? 10 : 12)) }
           ]}
         >
-          <View style={head}>
-            <Text numberOfLines={2} style={[styles.name, styles.headText]}>
+          <View style={[head, nameIcon != null && styles.headWithIcon]}>
+            {nameIcon}
+            <Text
+              numberOfLines={2}
+              style={[
+                nameIcon == null ? styles.name : styles.nameBesideIcon,
+                styles.headText
+              ]}
+            >
               {nameTitle}
             </Text>
           </View>
           {rows.map(row => (
-            <View
+            <Animated.View
               key={row.id}
+              entering={FADE_IN}
+              exiting={FADE_OUT}
+              layout={MOVE}
               style={[
                 body,
                 styles.nameRow,
@@ -301,16 +329,22 @@ export function MockTable({
                   {row.name}
                 </Text>
               </Pressable>
-            </View>
+            </Animated.View>
           ))}
         </View>
         <View style={styles.cells}>
           <WideTable>
             <View style={head}>
-              {columns.map(column =>
-                column.onPressTitle == null ? (
+              {columns.map(column => (
+                <Animated.View
+                  key={column.id}
+                  entering={FADE_IN}
+                  exiting={FADE_OUT}
+                  layout={MOVE}
+                  style={styles.headCell}
+                >
+                {column.onPressTitle == null ? (
                   <Text
-                    key={column.id}
                     numberOfLines={3}
                     style={[
                       styles.cell,
@@ -322,7 +356,6 @@ export function MockTable({
                   </Text>
                 ) : (
                   <Pressable
-                    key={column.id}
                     accessibilityRole="button"
                     accessibilityLabel={`Focus ${column.title}`}
                     style={({ pressed }) => [
@@ -339,20 +372,30 @@ export function MockTable({
                       {column.title}
                     </Text>
                   </Pressable>
-                )
-              )}
+                )}
+                </Animated.View>
+              ))}
             </View>
             {rows.map((row, rowIndex) => (
-              <View
+              <Animated.View
                 key={row.id}
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+                layout={MOVE}
                 style={[body, row.highlighted === true && styles.highlighted]}
               >
                 {columns.map((column, colIndex) => (
-                  <React.Fragment key={column.id}>
+                  <Animated.View
+                    key={column.id}
+                    entering={FADE_IN}
+                    exiting={FADE_OUT}
+                    layout={MOVE}
+                    style={styles.bodyCell}
+                  >
                     {cell(row, column, rowIndex, colIndex)}
-                  </React.Fragment>
+                  </Animated.View>
                 ))}
-              </View>
+              </Animated.View>
             ))}
           </WideTable>
         </View>
@@ -439,6 +482,15 @@ export const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   name: { paddingHorizontal: theme.rem(1) },
+  headCell: { alignSelf: 'stretch' as const, flexDirection: 'row' as const },
+  bodyCell: { alignSelf: 'stretch' as const, flexDirection: 'row' as const },
+  headWithIcon: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: theme.rem(0.5),
+    paddingLeft: theme.rem(1)
+  },
+  nameBesideIcon: { flex: 1, paddingRight: theme.rem(0.5) },
   cell: {
     alignSelf: 'stretch' as const,
     paddingHorizontal: theme.rem(0.375),
@@ -461,6 +513,16 @@ export const getStyles = cacheStyles((theme: Theme) => ({
     borderColor: '#1565C0'
   },
   rounded: { borderRadius: theme.rem(0.5), paddingHorizontal: theme.rem(0.5) },
+  fill: { flex: 1 },
+  fillBox: {
+    flex: 1,
+    justifyContent: 'center' as const,
+    borderWidth: 1,
+    borderColor: theme.inputBorderColor,
+    borderRadius: theme.rem(0.5),
+    paddingHorizontal: theme.rem(0.5),
+    backgroundColor: theme.inputBackgroundColor
+  },
   refused: { borderColor: theme.dangerColor, borderWidth: 2 },
   centerText: { textAlign: 'center' as const },
   link: { color: theme.linkTextColor },

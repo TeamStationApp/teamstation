@@ -235,6 +235,8 @@ import { PracticePreviewScreen } from './screens/PracticePreviewScreen'
 import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { FieldRanksScreen } from './screens/schedulingMock/FieldRanksScreen'
+import { LeagueSearchScreen } from './screens/schedulingMock/LeagueSearchScreen'
+import { SeasonPickScreen } from './screens/schedulingMock/SeasonPickScreen'
 import { GroupDivisionsScreen } from './screens/schedulingMock/GroupDivisionsScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
@@ -3118,6 +3120,15 @@ function Shell(props: AppProps): React.ReactElement {
         onOpenGroups={() => {
           push({ name: 'schedulerGroups', leagueId: top.leagueId })
         }}
+        onOpenLeagueSearch={() => {
+          push({ name: 'schedulerLeagues', leagueId: top.leagueId })
+        }}
+        onOpenSeasons={seasonLeagueId => {
+          push({ name: 'schedulerSeasons', leagueId: top.leagueId, seasonLeagueId })
+        }}
+        onOpenLeague={id => {
+          push({ name: 'group', kind: 'league', id })
+        }}
         onOpenRanks={(kind, rankLeagueId) => {
           push({
             name: 'schedulerRanks',
@@ -3129,6 +3140,19 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'schedulerGroups' ? (
       <GroupDivisionsScreen key={top.leagueId} />
+    ) : top.name === 'schedulerLeagues' ? (
+      <LeagueSearchScreen
+        key={top.leagueId}
+        onOpenLeague={id => {
+          push({ name: 'group', kind: 'league', id })
+        }}
+      />
+    ) : top.name === 'schedulerSeasons' ? (
+      <SeasonPickScreen
+        key={top.seasonLeagueId}
+        leagueId={top.seasonLeagueId}
+        onDone={pop}
+      />
     ) : top.name === 'schedulerRanks' ? (
       <FieldRanksScreen
         key={`${top.kind}:${top.rankLeagueId}`}
@@ -4934,6 +4958,8 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
     route.name === 'schedulerGroups' ||
+    route.name === 'schedulerLeagues' ||
+    route.name === 'schedulerSeasons' ||
     route.name === 'schedulerRanks' ||
     route.name === 'divisionPractices' ||
     route.name === 'scheduleDivision' ||

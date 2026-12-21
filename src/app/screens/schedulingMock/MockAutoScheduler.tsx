@@ -3,8 +3,9 @@
  * with division groups and field priorities, drawn from the app's own
  * components over the in-memory mock store. Nothing is saved.
  */
-import React, { useEffect, useMemo, useState } from 'react'
-import { Platform, Switch, Text, View } from 'react-native'
+import React, { useMemo, useState } from 'react'
+import { Switch, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   DOUBLEHEADERS,
@@ -23,12 +24,14 @@ import { CardThemeScope } from '../../components/ActionRow'
 import { BluePillButton } from '../../components/BluePillButton'
 import { CheckBox } from '../../components/CheckRow'
 import { ChoiceSheet } from '../../components/ChoiceSheet'
-import { SearchField } from '../../components/SearchField'
+import { GroupEmblem } from '../../components/GroupEmblem'
+import { FADE_IN, FADE_OUT } from '../../components/presenceMotion'
 import {
   VerticalToggle,
   type VerticalToggleOption
 } from '../../components/VerticalToggle'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { InventedLeagueSheet, LeagueRow } from './LeagueRow'
 import { MockBuildSheet } from './MockBuildSheet'
 import {
   EditableCell,
@@ -46,8 +49,10 @@ import {
   type MockGroup,
   type MockLeague,
   type RankKind,
+  removeLeague,
   runLeagues,
-  toggleLeague,
+  seasonDivisions,
+  seasonOf,
   update,
   updateDivision,
   updateGroup,
@@ -56,6 +61,7 @@ import {
 
 const STEPS = stepNumbers([
   'leagues',
+  'seasons',
   'fields',
   'groups',
   'groupConstraints',
@@ -86,9 +92,15 @@ export function MockAutoScheduler({
   onOpenGroups,
   onOpenRanks,
   onOpenDivision,
-  onOpenDivisionPage
+  onOpenDivisionPage,
+  onOpenLeagueSearch,
+  onOpenSeasons,
+  onOpenLeague
 }: {
   onFieldManager: (leagueId: string) => void
+  onOpenLeagueSearch: () => void
+  onOpenSeasons: (leagueId: string) => void
+  onOpenLeague: (leagueId: string) => void
   onOpenGroups: () => void
   onOpenRanks: (kind: RankKind, leagueId: string) => void
   onOpenDivision: (divisionId: string) => void
@@ -101,6 +113,7 @@ export function MockAutoScheduler({
   const own = leagues[0]
   const [building, setBuilding] = useState(false)
   const [invented, setInvented] = useState<MockDivision>()
+  const [inventedLeague, setInventedLeague] = useState<MockLeague>()
   const [sheet, setSheet] = useState<
     | { kind: 'groupSize'; group: MockGroup }
     | { kind: 'size'; division: MockDivision }
@@ -139,7 +152,75 @@ export function MockAutoScheduler({
           are invented.
         </Text>
       </View>
-      <LeaguePicker />
+      <View style={styles.section}>
+        <StepHeader
+          step={STEPS.leagues}
+          title="Pick other leagues to cross-schedule with (optional)"
+          titleLines={2}
+        />
+        <CardThemeScope>
+          <ListCard>
+            <ListRow
+              title="Search leagues"
+              subtitle={
+                mock.addedLeagueIds.length === 0
+                  ? 'Only your league is in this schedule'
+                  : `${mock.addedLeagueIds.length} ${mock.addedLeagueIds.length === 1 ? 'league' : 'leagues'} added`
+              }
+              emblemIcon="search"
+              onPress={onOpenLeagueSearch}
+            />
+            {leagues
+              .filter(league => !league.own)
+              .map(league => (
+                <LeagueRow
+                  key={league.id}
+                  league={league}
+                  onOpen={() => {
+                    // A real league opens its page; an invented one has none.
+                    if (league.imageUrl != null && !league.id.startsWith('mock-'))
+                      onOpenLeague(league.id)
+                    else setInventedLeague(league)
+                  }}
+                  onRemove={() => {
+                    removeLeague(league.id)
+                  }}
+                />
+              ))}
+          </ListCard>
+        </CardThemeScope>
+      </View>
+      <View style={styles.section}>
+        <StepHeader step={STEPS.seasons} title="Select season" />
+        <CardThemeScope>
+          <ListCard>
+            {leagues.map(league => {
+              const season = seasonOf(mock, league)
+              const count = seasonDivisions(mock, league).length
+              return (
+                <ListRow
+                  key={league.id}
+                  group={{
+                    kind: 'league',
+                    id: league.id,
+                    name: league.name,
+                    uri: league.imageUrl
+                  }}
+                  title={league.name}
+                  subtitle={
+                    season == null
+                      ? 'No season'
+                      : `${season.name} · ${count} ${count === 1 ? 'division' : 'divisions'}`
+                  }
+                  onPress={() => {
+                    onOpenSeasons(league.id)
+                  }}
+                />
+              )
+            })}
+          </ListCard>
+        </CardThemeScope>
+      </View>
       <View style={styles.section}>
         <StepHeader step={STEPS.fields} title="Select fields for your schedule" />
         <CardThemeScope>
@@ -192,7 +273,7 @@ export function MockAutoScheduler({
           titleLines={2}
         />
         {mock.groups.length === 0 ? (
-          <Text style={styles.meta}>Group divisions in step 3.</Text>
+          <Text style={styles.meta}>Group divisions in step {STEPS.groups}.</Text>
         ) : (
           <GroupTable
             groups={mock.groups}
@@ -249,6 +330,10 @@ export function MockAutoScheduler({
               titleNumberOfLines={0}
               subtitle="Interdivision and interleague games count in both teams’ records and stats"
               subtitleNumberOfLines={2}
+              accessibilityLabel="Count interdivision games in both divisions"
+              onPress={() => {
+                update(s => ({ ...s, countInBoth: !s.countInBoth }))
+              }}
               end={
                 <Switch
                   accessibilityLabel="Count interdivision games in both divisions"
@@ -265,6 +350,13 @@ export function MockAutoScheduler({
               subtitle={
                 leagues.length > 1 ? 'Across every league in this schedule' : undefined
               }
+              accessibilityLabel="Avoid manager/head coach double bookings"
+              onPress={() => {
+                update(s => ({
+                  ...s,
+                  avoidHeadCoachConflicts: !s.avoidHeadCoachConflicts
+                }))
+              }}
               end={
                 <Switch
                   accessibilityLabel="Avoid manager/head coach double bookings"
@@ -311,6 +403,14 @@ export function MockAutoScheduler({
           groups={mock.groups.length}
           onClose={() => {
             setBuilding(false)
+          }}
+        />
+      )}
+      {inventedLeague != null && (
+        <InventedLeagueSheet
+          league={inventedLeague}
+          onClose={() => {
+            setInventedLeague(undefined)
           }}
         />
       )}
@@ -391,113 +491,11 @@ export function MockAutoScheduler({
   )
 }
 
-/** Step 1: a league search whose rows switch a league into the run. */
-function LeaguePicker(): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const mock = useMock()
-  const [query, setQuery] = useState('')
-  const [pick, setPick] = useState(0)
-  const others = mock.leagues.filter(league => !league.own)
-  const words = query.trim().toLowerCase()
-  const found =
-    words === ''
-      ? []
-      : others.filter(league =>
-          `${league.name} ${league.city}`.toLowerCase().includes(words)
-        )
-  const added = mock.addedLeagueIds
-    .map(id => others.find(league => league.id === id))
-    .filter((league): league is MockLeague => league != null)
-  const shown = words === '' ? added : found
-  useEffect(() => {
-    setPick(0)
-  }, [words])
-  // On the web, Arrow Down and Arrow Up pick a result while the cursor stays
-  // in the field, and Enter switches the pick, as the draft's search does.
-  useEffect(() => {
-    if (Platform.OS !== 'web' || words === '') return
-    const keys = (event: KeyboardEvent): void => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        setPick(at =>
-          Math.max(
-            0,
-            Math.min(found.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))
-          )
-        )
-      } else if (event.key === 'Enter' && found[pick] != null) {
-        event.preventDefault()
-        toggleLeague(found[pick].id)
-      }
-    }
-    window.addEventListener('keydown', keys)
-    return () => {
-      window.removeEventListener('keydown', keys)
-    }
-  }, [words, found, pick])
-  return (
-    <View style={styles.section}>
-      <StepHeader
-        step={STEPS.leagues}
-        title="Pick other leagues to cross-schedule with"
-        note="Optional"
-        titleLines={2}
-      />
-      <SearchField
-        testID="mock-league-search"
-        placeholder="Search leagues you’re an admin of"
-        value={query}
-        autoCapitalize="words"
-        onChangeText={setQuery}
-      />
-      {shown.length === 0 ? (
-        <Text style={styles.meta}>
-          {words === ''
-            ? 'Only your league is in this schedule. Search to add another league.'
-            : 'No league you’re an admin of matches.'}
-        </Text>
-      ) : (
-        <CardThemeScope>
-          <ListCard>
-            {shown.map((league, index) => {
-              const on = mock.addedLeagueIds.includes(league.id)
-              return (
-                <ListRow
-                  key={league.id}
-                  group={{
-                    kind: 'league',
-                    id: league.id,
-                    name: league.name,
-                    uri: league.imageUrl
-                  }}
-                  title={league.name}
-                  subtitle={league.city}
-                  selected={words !== '' && index === pick}
-                  end={
-                    <Switch
-                      accessibilityLabel={`${on ? 'Remove' : 'Add'} ${league.name}`}
-                      value={on}
-                      onValueChange={() => {
-                        toggleLeague(league.id)
-                      }}
-                    />
-                  }
-                />
-              )
-            })}
-          </ListCard>
-        </CardThemeScope>
-      )}
-    </View>
-  )
-}
-
 const GROUP_COLUMNS: TableColumn[] = [
-  { id: 'size', title: 'Size', widthRem: 5.25 },
-  { id: 'gameMinutes', title: 'Game MINS', widthRem: 5.5 },
-  { id: 'bufferMinutes', title: 'Between MINS', widthRem: 6.25 },
-  { id: 'interleague', title: '# Interleague', widthRem: 7 },
+  { id: 'size', title: 'Field size', widthRem: 6 },
+  { id: 'gameMinutes', title: 'Game minutes', widthRem: 6.5 },
+  { id: 'bufferMinutes', title: 'Between-game mins', widthRem: 7.5 },
+  { id: 'interleague', title: 'Number interleague games', widthRem: 8.5 },
   { id: 'exhibition', title: 'Make interleague exhibition', widthRem: 8.5 }
 ]
 
@@ -589,12 +587,16 @@ function GroupTable({
           )
         }}
       />
-      {unbalanced.map(({ group, balance }) => (
-        <Text key={group.id} style={styles.meta}>
-          {group.name}: {balance.slots} interleague team-games is odd, so one
-          team plays one fewer.
-        </Text>
-      ))}
+      {unbalanced.length > 0 && (
+        <Animated.View entering={FADE_IN} exiting={FADE_OUT} style={styles.warnings}>
+          {unbalanced.map(({ group, balance }) => (
+            <Text key={group.id} style={styles.warning}>
+              {group.name}: {balance.slots} interleague team-games is odd, so
+              one team plays one fewer.
+            </Text>
+          ))}
+        </Animated.View>
+      )}
     </>
   )
 }
@@ -643,7 +645,7 @@ function DivisionTable({
   const theme = useTheme()
   const styles = getStyles(theme)
   const mock = useMock()
-  const divisions = league.divisions
+  const divisions = seasonDivisions(mock, league)
   const editableAt = (row: number, col: number): boolean => {
     const division = divisions[row]
     const id = DIVISION_COLUMNS[col]?.id
@@ -682,6 +684,16 @@ function DivisionTable({
   return (
     <MockTable
       nameTitle={league.name}
+      nameIcon={
+        <GroupEmblem
+          kind="league"
+          id={league.id}
+          name={league.name}
+          uri={league.imageUrl}
+          size={1.75}
+        />
+      }
+      nameWidthRem={15}
       rows={rows}
       columns={DIVISION_COLUMNS}
       cell={(row, column, rowIndex, colIndex) => {
@@ -816,12 +828,17 @@ function RankSteps({
     <View style={styles.section}>
       <StepHeader
         step={step}
-        title={kind === 'games' ? 'Rank fields for games' : 'Rank fields for practices'}
+        title={
+          kind === 'games'
+            ? 'Rank fields for games (optional)'
+            : 'Rank fields for practices (optional)'
+        }
       />
       <CardThemeScope>
         <ListCard>
           {leagues.map(league => {
-            const ranked = league.divisions.filter(
+            const shown = seasonDivisions(mock, league)
+            const ranked = shown.filter(
               d => Object.keys(mock.ranks[kind][d.id] ?? {}).length > 0
             ).length
             return (
@@ -837,7 +854,7 @@ function RankSteps({
                 subtitle={
                   ranked === 0
                     ? 'Every field 1'
-                    : `${ranked} of ${league.divisions.length} divisions ranked`
+                    : `${ranked} of ${shown.length} divisions ranked`
                 }
                 onPress={() => {
                   onOpen(kind, league.id)

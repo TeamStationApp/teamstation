@@ -42,6 +42,15 @@ export interface MockDivision {
   fieldIds: string[]
   practiceFieldIds: string[]
   settings: MockDivisionSettings
+  /** The season it belongs to; the run works inside one season per league. */
+  seasonId: string
+}
+
+export interface MockSeason {
+  id: string
+  name: string
+  /** Its dates, as the season list shows them. */
+  dates: string
 }
 
 export interface MockLeague {
@@ -53,6 +62,8 @@ export interface MockLeague {
   own: boolean
   divisions: MockDivision[]
   fields: MockField[]
+  /** Newest first. */
+  seasons: MockSeason[]
 }
 
 export interface MockGroup {
@@ -76,6 +87,8 @@ export interface MockState {
   leagues: MockLeague[]
   /** The leagues added in step 1, in the order added. */
   addedLeagueIds: string[]
+  /** The season each league in the run schedules within, by league. */
+  seasonByLeague: Record<string, string>
   groups: MockGroup[]
   ranks: Record<RankKind, Record<string, Record<string, number>>>
   avoidHeadCoachConflicts: boolean
@@ -129,6 +142,8 @@ interface Invented {
   city: string
   divisions: Array<[string, number, FieldSize]>
   fields: Array<[string, string, FieldSize[]]>
+  /** Last fall's divisions, a smaller season before this spring's. */
+  fall?: Array<[string, number, FieldSize]>
 }
 
 const INVENTED: Invented[] = [
@@ -207,7 +222,18 @@ const INVENTED: Invented[] = [
   }
 ]
 
+const SPRING = { id: 'spring-2027', name: '2027 Spring', dates: 'Feb 15 – Jun 13, 2027' }
+const FALL = { id: 'fall-2026', name: '2026 Fall', dates: 'Aug 31 – Nov 22, 2026' }
+
 function invent(league: Invented): MockLeague {
+  const fieldIdsFor = (size: FieldSize): string[] =>
+    league.fields
+      .map((field, i) => ({ id: `${league.id}-f${i}`, sizes: field[2] }))
+      .filter(field => field.sizes.includes(size))
+      .map(field => field.id)
+  const fall = league.fall ?? league.divisions.slice(0, 2).map(
+    ([name, count, size]): [string, number, FieldSize] => [`Fall ${name}`, count, size]
+  )
   return {
     id: league.id,
     name: league.name,
@@ -228,9 +254,26 @@ function invent(league: Invented): MockLeague {
         selected: true,
         fieldIds,
         practiceFieldIds: fieldIds,
-        settings: { ...defaults(12 + (index % 2) * 2), fieldSize: size }
+        settings: { ...defaults(12 + (index % 2) * 2), fieldSize: size },
+        seasonId: `${league.id}-${SPRING.id}`
       }
-    }),
+    }).concat(
+      fall.map(([name, count, size], index) => ({
+        id: `${league.id}-fall${index}`,
+        leagueId: league.id,
+        name,
+        teams: teams(name, count, index * 5),
+        selected: true,
+        fieldIds: fieldIdsFor(size),
+        practiceFieldIds: fieldIdsFor(size),
+        settings: { ...defaults(10), fieldSize: size },
+        seasonId: `${league.id}-${FALL.id}`
+      }))
+    ),
+    seasons: [
+      { ...SPRING, id: `${league.id}-${SPRING.id}` },
+      { ...FALL, id: `${league.id}-${FALL.id}` }
+    ],
     fields: league.fields.map(([name, venueName, sizes], i) => ({
       id: `${league.id}-f${i}`,
       name,
@@ -249,17 +292,73 @@ export function shortNameOf(name: string): string {
   return short === '' ? name : short
 }
 
+/** A league's real season, with the divisions in it. */
+export interface RealSeason {
+  id: string
+  name: string
+  startsOn: string
+  endsOn: string
+  divisionIds: string[]
+}
+
+function shortDate(iso: string, year: boolean): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]
+  return year ? `${month} ${d}, ${y}` : `${month} ${d}`
+}
+
+/**
+ * The own league's seasons: its real ones; a division in none goes in a
+ * season named for its name's year and term ("2027 Spring AA" in "2027
+ * Spring"), so a league without seasons still has some to pick.
+ */
+function ownSeasons(
+  leagueId: string,
+  setup: ScheduleSetup,
+  real: RealSeason[]
+): { seasons: MockSeason[]; seasonOf: Map<string, string> } {
+  const seasonOf = new Map<string, string>()
+  const seasons: MockSeason[] = real.map(season => {
+    for (const id of season.divisionIds) seasonOf.set(id, season.id)
+    return {
+      id: season.id,
+      name: season.name,
+      dates: `${shortDate(season.startsOn, false)} – ${shortDate(season.endsOn, true)}`
+    }
+  })
+  for (const division of setup.divisions) {
+    if (seasonOf.has(division.id)) continue
+    const term = /^(\d{4} \S+)/.exec(division.name)?.[1] ?? `${division.year}`
+    const id = `${leagueId}-derived-${term}`
+    if (!seasons.some(season => season.id === id)) {
+      const dates = division.divisionDates ?? {
+        startsOn: division.settings.startsOn,
+        endsOn: division.settings.endsOn
+      }
+      seasons.push({
+        id,
+        name: term,
+        dates: `${shortDate(dates.startsOn, false)} – ${shortDate(dates.endsOn, true)}`
+      })
+    }
+    seasonOf.set(division.id, id)
+  }
+  return { seasons, seasonOf }
+}
+
 /** The person's own league, from its real setup; invented without one. */
 function ownLeague(
   leagueId: string,
   name: string,
   imageUrl: string | null,
-  setup: ScheduleSetup | undefined
+  setup: ScheduleSetup | undefined,
+  real: RealSeason[]
 ): MockLeague {
   if (setup == null || setup.divisions.length === 0) {
     const made = invent({ ...INVENTED[0], id: leagueId, name })
     return { ...made, shortName: shortNameOf(name), own: true, imageUrl }
   }
+  const { seasons, seasonOf } = ownSeasons(leagueId, setup, real)
   const fields: MockField[] = setup.fields
     .filter(field => !field.deleted)
     .map(field => ({
@@ -276,6 +375,7 @@ function ownLeague(
     imageUrl,
     own: true,
     fields,
+    seasons,
     divisions: setup.divisions.map(division => {
       const s = division.settings
       const fieldIds =
@@ -303,7 +403,8 @@ function ownLeague(
           maxGamesOnWeekdays: s.maxGamesOnWeekdays ?? 1,
           maxGamesOnWeekend: s.maxGamesOnWeekend ?? 1,
           preferGameOn: s.preferGameOn ?? 'weekend'
-        }
+        },
+        seasonId: seasonOf.get(division.id) ?? ''
       }
     })
   }
@@ -314,6 +415,7 @@ let state: MockState = {
   ownLeagueId: '',
   leagues: [],
   addedLeagueIds: [],
+  seasonByLeague: {},
   groups: [],
   ranks: { games: {}, practices: {} },
   avoidHeadCoachConflicts: true,
@@ -348,14 +450,24 @@ export function seed(
   leagueId: string,
   name: string,
   imageUrl: string | null,
-  setup: ScheduleSetup | undefined
+  setup: ScheduleSetup | undefined,
+  real: RealSeason[] = []
 ): void {
   if (state.ready && state.ownLeagueId === leagueId) return
+  const leagues = [
+    ownLeague(leagueId, name, imageUrl, setup, real),
+    ...INVENTED.map(invent)
+  ]
   set({
     ready: true,
     ownLeagueId: leagueId,
-    leagues: [ownLeague(leagueId, name, imageUrl, setup), ...INVENTED.map(invent)],
+    leagues,
     addedLeagueIds: [],
+    // Each league starts on its current season: the one with the most
+    // recent division, else its newest.
+    seasonByLeague: Object.fromEntries(
+      leagues.map(league => [league.id, currentSeason(league)])
+    ),
     groups: [],
     ranks: { games: {}, practices: {} },
     avoidHeadCoachConflicts: setup?.avoidHeadCoachConflicts ?? true,
@@ -370,6 +482,55 @@ export function runLeagues(s: MockState): MockLeague[] {
     .map(id => s.leagues.find(league => league.id === id))
     .filter((league): league is MockLeague => league != null)
   return own == null ? added : [own, ...added]
+}
+
+/** The season a league starts on: its newest that holds a division. */
+function currentSeason(league: MockLeague): string {
+  const held = new Set(league.divisions.map(d => d.seasonId))
+  return (league.seasons.find(season => held.has(season.id)) ?? league.seasons[0])?.id ?? ''
+}
+
+/** The divisions of a league's chosen season, the ones the run schedules. */
+export function seasonDivisions(s: MockState, league: MockLeague): MockDivision[] {
+  const season = s.seasonByLeague[league.id]
+  return league.divisions.filter(d => d.seasonId === season)
+}
+
+export function seasonOf(s: MockState, league: MockLeague): MockSeason | undefined {
+  return league.seasons.find(season => season.id === s.seasonByLeague[league.id])
+}
+
+/**
+ * Moves a league onto another season. Its divisions of the old one leave
+ * their groups, since the run no longer schedules them.
+ */
+export function chooseSeason(leagueId: string, seasonId: string): void {
+  update(s => {
+    const league = leagueOf(s, leagueId)
+    const gone = new Set(
+      league?.divisions.filter(d => d.seasonId !== seasonId).map(d => d.id) ?? []
+    )
+    return {
+      ...s,
+      seasonByLeague: { ...s.seasonByLeague, [leagueId]: seasonId },
+      groups: s.groups
+        .map(group => ({
+          ...group,
+          divisionIds: group.divisionIds.filter(id => !gone.has(id))
+        }))
+        .filter(group => group.divisionIds.length > 1)
+    }
+  })
+}
+
+/** Takes a league out of the run (a no-op for one not in it). */
+export function removeLeague(leagueId: string): void {
+  if (state.addedLeagueIds.includes(leagueId)) toggleLeague(leagueId)
+}
+
+/** Adds a league to the run (a no-op for one already in it). */
+export function addLeague(leagueId: string): void {
+  if (!state.addedLeagueIds.includes(leagueId)) toggleLeague(leagueId)
 }
 
 export function leagueOf(s: MockState, leagueId: string): MockLeague | undefined {

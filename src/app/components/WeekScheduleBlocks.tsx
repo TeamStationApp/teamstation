@@ -746,8 +746,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center' as const,
     ...pillShadow(theme)
   },
-  dayOn: { backgroundColor: theme.inputBackgroundColor },
-  dayOff: { backgroundColor: theme.tertiaryTextColor },
+  // On: a solid pill in the blocks' blue. Off: the same blue greyed as an
+  // off day's column is (the track's `off`, half opacity).
+  dayOn: { backgroundColor: theme.scoreActionColor },
+  dayOff: { backgroundColor: theme.scoreActionColor, opacity: 0.5 },
   /** Pressed, it settles, as `Button`'s `lowered`. */
   lowered: {
     shadowRadius: 4,
@@ -761,8 +763,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.875),
     fontWeight: '600' as const
   },
-  dayLabelOn: { color: theme.scoreActionColor },
-  dayLabelOff: { color: theme.dayOffTextColor },
+  dayLabelOn: { color: '#FFFFFF' },
+  dayLabelOff: { color: '#FFFFFF' },
   field: {
     minHeight: theme.rem(3),
     paddingHorizontal: theme.rem(theme.spaceXsRem),
