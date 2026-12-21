@@ -131,4 +131,14 @@ describe('SlideSlot', function () {
     expect(outer().style.opacity).equals('0')
     expect(child()).equals(false)
   })
+
+  it('sits where it is told across its row', async function () {
+    await prefer(false)
+    await render(
+      <SlideSlot shown width={48} alignSelf="flex-start">
+        <Text>box</Text>
+      </SlideSlot>
+    )
+    expect(outer().style.alignSelf).equals('flex-start')
+  })
 })

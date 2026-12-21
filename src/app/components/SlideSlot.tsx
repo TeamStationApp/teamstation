@@ -25,6 +25,8 @@ export interface SlideSlotProps {
    * closes: at rest closed, the row lays out as if it were absent.
    */
   gapBefore?: number
+  /** Where it sits across its row, for a child that sits at the row's top. */
+  alignSelf?: 'flex-start' | 'center'
   children: React.ReactNode
 }
 
@@ -40,6 +42,7 @@ export function SlideSlot({
   shown,
   width,
   gapBefore = 0,
+  alignSelf,
   children
 }: SlideSlotProps): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -79,7 +82,7 @@ export function SlideSlot({
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      style={[{ overflow: 'hidden' }, style]}
+      style={[{ overflow: 'hidden', alignSelf }, style]}
     >
       <View style={{ width }}>{drawn && children}</View>
     </Animated.View>
