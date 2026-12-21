@@ -5,6 +5,7 @@ import { defineHarness } from '../../../core/spec'
 import {
   dismissOutcomes,
   GROUND,
+  menuStands,
   openDoublePlays,
   rowsShown,
   stealSecond,
@@ -38,11 +39,13 @@ async function draggedOpen(
   await page.mouse.down()
   await page.mouse.move(swing.x, swing.y - 60, { steps: 6 })
   await field.shown('Single')
+  await menuStands(field, 'Single')
   await field.m.takeScreenshot({ path: ctx.artifact('swing-dragged-open.png') })
   await field.shown('Double Play')
   const row = await centre('Double Play')
   await page.mouse.move(row.x, row.y, { steps: 12 })
   await field.shown('Caught out')
+  await menuStands(field, 'Caught out')
   await field.m.takeScreenshot({
     path: ctx.artifact('swing-dragged-open-double-play.png')
   })
@@ -69,6 +72,7 @@ async function menuVisibility(ctx: HarnessContext): Promise<void> {
   // Bases empty: no Double Play.
   await field.tap('Swing in Play')
   await field.shown('Single')
+  await menuStands(field, 'Single')
 
   await ctx.checkpoint('bases-empty', {
     expect: [{ text: 'Single' }],
@@ -85,11 +89,13 @@ async function menuVisibility(ctx: HarnessContext): Promise<void> {
   if (field.web) await draggedOpen(ctx, field)
   await field.tap('Swing in Play')
   await field.shown('Single')
+  await menuStands(field, 'Single')
   await field.m.takeScreenshot({ path: ctx.artifact('swing-tapped-open.png') })
 
   if (await field.showing('Double Play')) {
     await field.tap('Double Play')
     await field.shown('Caught out')
+    await menuStands(field, 'Caught out')
   }
   await field.m.takeScreenshot({ path: ctx.artifact('swing-menu.png') })
   await ctx.checkpoint('runner-on-first', {
@@ -154,6 +160,7 @@ async function menuVisibility(ctx: HarnessContext): Promise<void> {
   if (await field.showing('Finish at-bat')) await field.tap('Finish at-bat')
   await field.tap('Swing in Play')
   await field.shown('Single')
+  await menuStands(field, 'Single')
 
   await ctx.checkpoint('two-outs', {
     expect: [{ text: 'Single' }],
