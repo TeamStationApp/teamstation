@@ -665,14 +665,17 @@ function DivisionTable({
           }
         : undefined,
       leading: (
-        <CheckBox
-          label={`Auto-schedule ${division.name}`}
-          checked={group != null || division.selected}
-          disabled={group != null}
-          onToggle={() => {
-            updateDivision(division.id, d => ({ ...d, selected: !d.selected }))
-          }}
-        />
+        // Grouped: checked and greyed, since the group schedules it.
+        <View style={group != null && styles.greyed}>
+          <CheckBox
+            label={`Auto-schedule ${division.name}`}
+            checked={group != null || division.selected}
+            disabled={group != null}
+            onToggle={() => {
+              updateDivision(division.id, d => ({ ...d, selected: !d.selected }))
+            }}
+          />
+        </View>
       )
     }
   })
@@ -849,6 +852,7 @@ function RankSteps({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  greyed: { opacity: 0.4 },
   page: { gap: theme.rem(1.5), paddingBottom: theme.rem(6) },
   section: { gap: theme.rem(1) },
   title: {

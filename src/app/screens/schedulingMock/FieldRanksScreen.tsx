@@ -105,9 +105,14 @@ export function FieldRanksScreen({
         <Text style={styles.meta}>This league isn’t in the schedule.</Text>
       </Screen>
     )
+  // One venue: its fields go by their own names; several: venue, then field.
+  const oneVenue = new Set(league.fields.map(field => field.venueName)).size === 1
   const columns: TableColumn[] = shownFields.map(field => ({
     id: field.id,
-    title: field.venueName === field.name ? field.name : `${field.venueName} ${field.name}`,
+    title:
+      oneVenue || field.venueName === field.name
+        ? field.name
+        : `${field.venueName} ${field.name}`,
     widthRem: RANK_COLUMN_REM,
     titleLink: true,
     onPressTitle: () => {
