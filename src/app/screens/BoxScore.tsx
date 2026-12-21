@@ -20,6 +20,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -141,13 +142,40 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     { key: 'home', teamId: game.homeTeamId, name: game.homeTeamName }
   ] as const
 
-  const tables = (side: (typeof sides)[number]): React.ReactElement => {
-    const batting = battingOrder(
+  // A side's rows: its batters in order, its pitchers, and the runs charged
+  // to its fielding team rather than a pitcher.
+  const rowsOf = (
+    side: (typeof sides)[number]
+  ): {
+    batting: BattingLine[]
+    pitching: PitchingRow[]
+    teamLine: TeamLine | undefined
+  } => ({
+    batting: battingOrder(
       box.batting.filter(row => row.teamId === side.teamId),
       lineups?.[side.key],
       side.teamId
+    ),
+    pitching: box.pitching.filter(row => row.teamId === side.teamId),
+    teamLine: box.teamLines?.find(
+      line => line.teamId === side.teamId && line.r > 0
     )
-    const pitching = box.pitching.filter(row => row.teamId === side.teamId)
+  })
+  // Who each side draws a row for, as a key: a row joining or leaving
+  // changes its height.
+  const arrangement = sides
+    .map(side => {
+      const { batting, pitching, teamLine } = rowsOf(side)
+      return [
+        batting.map(row => row.userId).join(','),
+        pitching.map(row => row.userId).join(','),
+        teamLine == null ? '' : 'team'
+      ].join(';')
+    })
+    .join('|')
+
+  const tables = (side: (typeof sides)[number]): React.ReactElement => {
+    const { batting, pitching, teamLine } = rowsOf(side)
     // The division the line counts in, as the server named it beside its
     // average: the Player screen it opens reads the same one. A server older
     // than that names none, and the game's own stands in.
@@ -157,10 +185,6 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
       )
       return named?.countedDivisionId ?? game.divisionId
     }
-    // The runs charged to this side's fielding team rather than a pitcher.
-    const teamLine = box.teamLines?.find(
-      line => line.teamId === side.teamId && line.r > 0
-    )
     const open =
       onOpenPlayer == null
         ? undefined
@@ -210,43 +234,55 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>
       )}
 
-      {first != null ? (
-        <View style={styles.boxSide}>
-          {[...sides]
-            .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
-            .map(side => (
+      {/*
+        With Reduce Motion on, a row joining or leaving a side fades the old
+        box out as the new one fades in, rather than moving what is below it.
+      */}
+      <ReducedCrossFade
+        shows={arrangement}
+        style={styles.boxScore}
+        testID="box-tables"
+      >
+        {first != null ? (
+          <View style={styles.boxSide}>
+            {[...sides]
+              .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
+              .map(side => (
+                <View key={side.key}>{tables(side)}</View>
+              ))}
+          </View>
+        ) : sideBySide ? (
+          <View style={styles.boxColumns}>
+            {sides.map(side => (
+              <View key={side.key} style={styles.boxColumn}>
+                {tables(side)}
+              </View>
+            ))}
+          </View>
+        ) : (
+          // One long column rather than a row of pills. Four tables of nine
+          // rows is a scroll, not a decision, and a pill for each is four
+          // taps to read what one thumb can.
+          <View style={styles.boxSide}>
+            {[...sides].reverse().map(side => (
               <View key={side.key}>{tables(side)}</View>
             ))}
-        </View>
-      ) : sideBySide ? (
-        <View style={styles.boxColumns}>
-          {sides.map(side => (
-            <View key={side.key} style={styles.boxColumn}>
-              {tables(side)}
-            </View>
-          ))}
-        </View>
-      ) : (
-        // One long column rather than a row of pills. Four tables of nine
-        // rows is a scroll, not a decision, and a pill for each is four taps
-        // to read what one thumb can.
-        <View style={styles.boxSide}>
-          {[...sides].reverse().map(side => (
-            <View key={side.key}>{tables(side)}</View>
-          ))}
-        </View>
-      )}
-      {(box.batting.length > 0 || box.pitching.length > 0 || first != null) && (
-        <StatsKey
-          kind="box"
-          flags={flags}
-          columns={[
-            ...boxBattingColumns(flags).map(column => column.label),
-            ...boxPitchingColumns(flags).map(column => column.label),
-            'E'
-          ]}
-        />
-      )}
+          </View>
+        )}
+        {(box.batting.length > 0 ||
+          box.pitching.length > 0 ||
+          first != null) && (
+          <StatsKey
+            kind="box"
+            flags={flags}
+            columns={[
+              ...boxBattingColumns(flags).map(column => column.label),
+              ...boxPitchingColumns(flags).map(column => column.label),
+              'E'
+            ]}
+          />
+        )}
+      </ReducedCrossFade>
     </View>
   )
 }

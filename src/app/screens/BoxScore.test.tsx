@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
@@ -15,6 +16,7 @@ import {
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -25,6 +27,11 @@ import { GameScreen } from './GameScreen'
 let root: Root | undefined
 let host: HTMLElement | undefined
 
+/* eslint-disable @typescript-eslint/unbound-method -- Kept to put back. */
+const reduceMotionQuery = AccessibilityInfo.isReduceMotionEnabled
+const reduceMotionListener = AccessibilityInfo.addEventListener
+/* eslint-enable @typescript-eslint/unbound-method */
+
 afterEach(async function () {
   await act(async () => {
     root?.unmount()
@@ -32,7 +39,35 @@ afterEach(async function () {
   root = undefined
   host?.remove()
   host = undefined
+  AccessibilityInfo.isReduceMotionEnabled = reduceMotionQuery
+  AccessibilityInfo.addEventListener = reduceMotionListener
 })
+
+/**
+ * Answers Reduce Motion as asked. The last answer is remembered, so a view
+ * drawn after this starts from it, as one drawn after the app's first does.
+ */
+async function prefer(reduced: boolean): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  const settling = createRoot(document.createElement('div'))
+  await act(async () => {
+    settling.render(<ReducedCrossFade shows="">{null}</ReducedCrossFade>)
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await act(async () => {
+    settling.unmount()
+  })
+}
+
+/**
+ * Whether a view fades in: Reanimated on the web draws one with `entering`
+ * hidden, then names its animation; jsdom never starts it, so it stays so.
+ */
+function fadesIn(node: Element): boolean {
+  const { style } = node as HTMLElement
+  return style.visibility === 'hidden' || style.animationName !== ''
+}
 
 /** `#F5F7F1` → `rgb(245, 247, 241)`, as the computed style reports it. */
 function rgb(hex: string): string {
@@ -1267,6 +1302,7 @@ describe('the box score by the game’s rules', function () {
   })
 
   it('draws a Team line that joins a live box inside its side’s Reveal, the same one, which eases to its new height', async function () {
+    await prefer(false)
     const game = {
       ...gameFixture,
       linescore: {
@@ -1304,6 +1340,7 @@ describe('the box score by the game’s rules', function () {
     const side = (key: string): HTMLElement =>
       host!.querySelector<HTMLElement>(`[data-testid="box-side-${key}"]`)!
     await draw([])
+    const tables = host!.querySelector('[data-testid="box-tables"]')!
     const home = side('home')
     const away = side('away')
     const awayBefore = away.textContent
@@ -1313,10 +1350,70 @@ describe('the box score by the game’s rules', function () {
     await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
     expect(side('home')).equals(home)
     expect(side('away')).equals(away)
+    expect(host!.querySelector('[data-testid="box-tables"]')).equals(tables)
+    expect(fadesIn(tables)).equals(false)
     const [team] = frozen(host!, 'Team')
     expect(team, 'the Team row').not.equals(undefined)
     expect(home.contains(team)).equals(true)
     // The side without a Team line draws as before.
     expect(side('away').textContent).equals(awayBefore)
+  })
+  it('with Reduce Motion on, fades the box out as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
+    await prefer(true)
+    const game = {
+      ...gameFixture,
+      linescore: {
+        away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    }
+    const draw = async (teamLines: TeamLine[]): Promise<void> => {
+      const view = (
+        <ThemeProvider>
+          <BoxScore
+            game={game}
+            box={{
+              batting,
+              pitching: [...pitching, pitcher(24, 'Lee A', 'away', 0)],
+              stats: undefined,
+              statFlags: IPRIDE,
+              teamLines
+            }}
+            theme={tsBallpark}
+            sideBySide={false}
+            first="home"
+          />
+        </ThemeProvider>
+      )
+      if (root == null) {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await act(async () => {
+        root!.render(view)
+      })
+    }
+    const tables = (): Element =>
+      host!.querySelector('[data-testid="box-tables"]')!
+    await draw([])
+    const before = tables()
+    const key = host!.querySelector('[data-testid="box-stats-key"]')
+    expect(key, 'the box key').not.equals(null)
+    expect(before.contains(key)).equals(true)
+    expect(fadesIn(before)).equals(false)
+    // A play that changes no row draws the box where it stands.
+    await draw([])
+    expect(tables()).equals(before)
+    // Coach Game reads the box again as a play charges a run to the team.
+    await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
+    expect(before.isConnected).equals(false)
+    expect(fadesIn(tables())).equals(true)
+    expect(frozen(host!, 'Team')).has.length(1)
+    // The key below comes with the new box, rather than moving.
+    expect(key!.isConnected).equals(false)
+    expect(tables().querySelector('[data-testid="box-stats-key"]')).not.equals(
+      null
+    )
   })
 })

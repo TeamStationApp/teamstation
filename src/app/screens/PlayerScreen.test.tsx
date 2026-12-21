@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import {
   asBattingRow,
@@ -34,6 +35,7 @@ import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { App } from '../App'
 import { chat } from '../chat/chatViews.test.helpers'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { personTint } from '../components/teamTile'
 import { lstrings } from '../locales/strings'
 import { parseRoute, routePath } from '../navigation/routes'
@@ -264,12 +266,45 @@ function playerClient(
   } as unknown as TeamStationClient
 }
 
+/* eslint-disable @typescript-eslint/unbound-method -- Kept to put back. */
+const reduceMotionQuery = AccessibilityInfo.isReduceMotionEnabled
+const reduceMotionListener = AccessibilityInfo.addEventListener
+/* eslint-enable @typescript-eslint/unbound-method */
+
+/**
+ * Answers Reduce Motion as asked. The last answer is remembered, so a view
+ * drawn after this starts from it, as one drawn after the app's first does.
+ */
+async function prefer(reduced: boolean): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  const settling = createRoot(document.createElement('div'))
+  await act(async () => {
+    settling.render(<ReducedCrossFade shows="">{null}</ReducedCrossFade>)
+    await delay(0)
+  })
+  await act(async () => {
+    settling.unmount()
+  })
+}
+
+/**
+ * Whether a view fades in: Reanimated on the web draws one with `entering`
+ * hidden, then names its animation; jsdom never starts it, so it stays so.
+ */
+function fadesIn(node: Element): boolean {
+  const { style } = node as HTMLElement
+  return style.visibility === 'hidden' || style.animationName !== ''
+}
+
 afterEach(async function () {
   await act(async () => {
     root?.unmount()
   })
   root = undefined
   globalThis.fetch = originalFetch
+  AccessibilityInfo.isReduceMotionEnabled = reduceMotionQuery
+  AccessibilityInfo.addEventListener = reduceMotionListener
 })
 
 describe('a player’s tabs', function () {
@@ -3027,6 +3062,7 @@ describe('a player’s stats tables', function () {
     })
 
     it('changes in place on a filter change: the split shrinks out and grows back, new columns fade in, the key stays', async function () {
+      await prefer(false)
       // A career over Baseball and iPride games draws the union of their
       // columns; Division C, iPride's alone, draws no steals and no split.
       const career = split([entry('A', 'div_a'), entry('C', 'div_c')], {
@@ -3070,6 +3106,8 @@ describe('a player’s stats tables', function () {
       expect(table(0).figures[0]).includes('SB')
       const keyed = key()
       const careerColumns = columnsView()
+      // First drawn, it stands there at once.
+      expect(fadesIn(careerColumns)).equals(false)
 
       await press('Filter stats')
       await press('Spring 2026')
@@ -3082,6 +3120,7 @@ describe('a player’s stats tables', function () {
       // New columns: a new view, which fades in; the old one fades out.
       expect(careerColumns.isConnected).equals(false)
       expect(columnsView().textContent).not.includes('SB')
+      expect(fadesIn(columnsView())).equals(true)
       await settle()
       expect(opponents()).equals(null)
       expect(key()).equals(keyed)
@@ -3089,6 +3128,9 @@ describe('a player’s stats tables', function () {
       await press('Filter stats')
       await press('Career')
       await press('Show these')
+      // Back to the columns it was first drawn with, the table fades in too.
+      expect(columnsView()).not.equals(careerColumns)
+      expect(fadesIn(columnsView())).equals(true)
       expect(opponents()).not.equals(null)
       expect(opponents()!.getAttribute('aria-hidden')).not.equals('true')
       expect(
@@ -3104,6 +3146,112 @@ describe('a player’s stats tables', function () {
     it('shows MBA in the batting table under iPride’s flags', async function () {
       await showStats(split(undefined))
       expect(table(0).figures[0].startsWith('GPPAABAVGMBA')).equals(true)
+    })
+  })
+
+  describe('on a filter change that keeps the columns', function () {
+    // A career, a row per team, then Spring 2026, a row per game: the same
+    // Baseball columns over other rows.
+    const career: PlayerStats = {
+      ...stats,
+      batting: batting(9, 4),
+      pitching: pitching(13),
+      splits: {
+        by: 'team',
+        batting: [{ split: split({}), line: batting(9, 4) }],
+        pitching: [{ split: split({}), line: pitching(13) }]
+      }
+    }
+    const spring: PlayerStats = {
+      ...stats,
+      filter: { divisionId: 's1', teamId: null, year: null },
+      batting: batting(4, 1),
+      pitching: pitching(6),
+      splits: {
+        by: 'game',
+        batting: [
+          {
+            split: split({ gameId: 'g1', opponentName: 'Owls', home: true }),
+            line: batting(4, 1)
+          }
+        ],
+        pitching: [
+          {
+            split: split({ gameId: 'g1', opponentName: 'Owls', home: true }),
+            line: pitching(6)
+          }
+        ]
+      }
+    }
+    async function showCareer(): Promise<void> {
+      await render(
+        <PlayerScreen
+          client={Object.assign(playerClient(), {
+            playerStats: async (
+              _userId: string,
+              filter: { divisionId?: string | null }
+            ) => (filter.divisionId == null ? career : spring)
+          })}
+          userId={userIdOfGumbo(7)}
+          initialTab="stats"
+          initialFilter={{}}
+        />
+      )
+    }
+    async function chooseSpring(): Promise<void> {
+      await press('Filter stats')
+      await press('Spring 2026')
+      await press('Show these')
+    }
+    /** A table's own view, keyed by what it shows. */
+    const shown = (kind: 'batting' | 'pitching'): Element =>
+      document.querySelector(`[data-testid="${kind}-stats-table"]`)!
+        .firstElementChild!.firstElementChild!
+    const cards = (): Element =>
+      document.querySelector('[data-testid="player-stats-cards"]')!
+    const key = (): Element =>
+      document.querySelector('[data-testid="batting-stats-key-reveal"]')!
+
+    it('fades each table’s new rows and figures in over the old, the cards and the key staying', async function () {
+      await prefer(false)
+      await showCareer()
+      const before = { batting: shown('batting'), pitching: shown('pitching') }
+      const [standing, keyed] = [cards(), key()]
+      expect(fadesIn(before.batting)).equals(false)
+      expect(table(0).names[0]).equals('Team')
+
+      await chooseSpring()
+      expect(table(0).names[0]).equals('Game')
+      for (const kind of ['batting', 'pitching'] as const) {
+        expect(before[kind].isConnected, kind).equals(false)
+        expect(fadesIn(shown(kind)), kind).equals(true)
+      }
+      // With motion on the tables ease their own heights (`Reveal`), moving
+      // what is below them; nothing else is drawn anew.
+      expect(cards()).equals(standing)
+      expect(fadesIn(cards())).equals(false)
+      expect(key()).equals(keyed)
+    })
+
+    it('with Reduce Motion on, fades the cards out as the new ones fade in, so nothing below a table moves at full opacity', async function () {
+      await prefer(true)
+      await showCareer()
+      const [standing, keyed] = [cards(), key()]
+      // First drawn, they stand there at once.
+      expect(fadesIn(standing)).equals(false)
+
+      await chooseSpring()
+      expect(table(0).names[0]).equals('Game')
+      expect(standing.isConnected).equals(false)
+      expect(fadesIn(cards())).equals(true)
+      // The key and the pitching card below come with the new cards.
+      expect(keyed.isConnected).equals(false)
+      expect(cards().contains(key())).equals(true)
+      expect(
+        cards().contains(
+          document.querySelector('[data-testid="pitching-stats-table"]')
+        )
+      ).equals(true)
     })
   })
 })

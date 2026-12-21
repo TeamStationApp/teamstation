@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -61,10 +61,10 @@ interface SplitRow<T> {
  * to a second line rather than lose the opponent or the team that tells two
  * rows apart.
  *
- * A filter change redraws it in place, with the tab showing: a change of
- * columns fades the old table out as the new one fades in, and the table,
- * the "Opponent division" table and the key each ease to their new height,
- * moving what is below them (`Reveal`).
+ * A filter change redraws it in place, with the tab showing: the old table
+ * fades out as the new one fades in, whether its columns, its rows or only
+ * its figures changed, and the table, the "Opponent division" table and the
+ * key each ease to their new height, moving what is below them (`Reveal`).
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
@@ -73,9 +73,12 @@ export function PlayerStatsTable(props: {
   const { stats, kind } = props
   const theme = useTheme()
   const total = stats[kind]
-  // The columns the table was first drawn with: it stands there at once, and
-  // only a later set of columns fades in.
-  const firstColumns = useRef<string | undefined>(undefined)
+  // Whether the table has been drawn: it stands there at once the first
+  // time, and every table that takes its place later fades in.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   if (total == null) return null
   const by = stats.splits?.by ?? (isNarrowed(stats) ? 'game' : 'team')
   const rows: Array<SplitRow<BattingRow | PitchingRow>> =
@@ -92,16 +95,14 @@ export function PlayerStatsTable(props: {
   const columns = (
     kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
   ) as Array<StatColumn<BattingRow | PitchingRow>>
-  const columnsKey = columns.map(column => column.label).join(' ')
-  firstColumns.current ??= columnsKey
   return (
     <>
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
         <Reveal resizes testID={`${kind}-stats-table`}>
           <Animated.View
-            key={columnsKey}
-            entering={columnsKey === firstColumns.current ? undefined : FADE_IN}
+            key={shownKey(stats, kind)}
+            entering={drawn.current ? FADE_IN : undefined}
             exiting={FADE_OUT}
           >
             <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
@@ -123,9 +124,7 @@ export function PlayerStatsTable(props: {
                     ? undefined
                     : row => column.accessibilityValue!(row.line)
               }))}
-              rowKey={(row, index) =>
-                `${row.split!.gameId ?? ''}:${row.split!.teamId ?? index}`
-              }
+              rowKey={(row, index) => splitKey(row.split!, index)}
               name={(row, index) => <SplitLabel text={labels[index]} />}
               rowLabel={(row, index) => labels[index]}
               total={{
@@ -260,6 +259,33 @@ function opponentDivisionLabels(entries: OpponentDivisionSplit[]): string[] {
     const same = alike.get(label(entry, '')) ?? []
     return label(entry, same.length > 1 ? ` (${same.indexOf(entry) + 1})` : '')
   })
+}
+
+/**
+ * What a player's table shows, as a key: the games the filter covers, the
+ * columns their rules call for, and the rows. Any change of it is a new
+ * table, which fades in over the old.
+ */
+export function shownKey(
+  stats: PlayerStats,
+  kind: 'batting' | 'pitching'
+): string {
+  const { divisionId, teamId, year } = stats.filter
+  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
+  const columns =
+    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
+  const rows = stats.splits?.[kind] ?? []
+  return [
+    `${divisionId ?? ''}:${teamId ?? ''}:${year ?? ''}`,
+    stats.splits?.by ?? '',
+    columns.map(column => column.label).join(' '),
+    rows.map((row, index) => splitKey(row.split, index)).join(' ')
+  ].join('|')
+}
+
+/** A row's key: its game, or its team. */
+function splitKey(split: StatSplit, index: number): string {
+  return `${split.gameId ?? ''}:${split.teamId ?? index}`
 }
 
 function isNarrowed(stats: PlayerStats): boolean {
