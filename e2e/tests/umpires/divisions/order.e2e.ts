@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { checkMotion, type MotionReport } from '../../../core/motion'
 import {
   defineHarness,
   type HarnessContext,
@@ -76,6 +77,25 @@ async function openOrder(ctx: HarnessContext): Promise<Opened> {
 
 /** The division list's names, top to bottom. */
 async function divisionNames(web: WebSession): Promise<string[]> {
+  // Rows put in a new order slide there: read them once they rest.
+  // Only the rows' own motion counts: a spinner elsewhere never rests. No
+  // `??` or `?.` in here: this runs in the page, which has no helper for them.
+  await web.page.waitForFunction(
+    () =>
+      document.getAnimations().filter(a => {
+        const effect = a.effect as KeyframeEffect | null
+        const target = effect === null ? null : effect.target
+        return (
+          a.playState === 'running' &&
+          effect !== null &&
+          effect.getComputedTiming().endTime !== Infinity &&
+          target !== null &&
+          target.querySelector('[data-testid^="division-requirements-"]') !==
+            null
+        )
+      }).length === 0,
+    { timeout: 10000 }
+  )
   return await web.page.evaluate(() =>
     Array.from(
       document.querySelectorAll<HTMLElement>(
@@ -114,6 +134,68 @@ async function readMode(web: WebSession): Promise<void> {
     web,
     () => document.querySelectorAll('[data-roster-grip]').length === 0
   )
+}
+
+/**
+ * Sort and then Cancel, each wrapped in `checkMotion`: Sort grows the grips
+ * in, collapses the checkboxes and grows Save in; Cancel slides the grips
+ * out with the rows back, collapses Save, grows the checkboxes back and
+ * fades the label from Cancel to Sort. Its strip is the proof
+ * (`umpire-requirements-sort-strip.png`).
+ */
+async function sortMotion(
+  ctx: HarnessContext,
+  web: WebSession,
+  reduced: boolean,
+  between: () => Promise<void>
+): Promise<MotionReport[]> {
+  const options = {
+    dir: ctx.artifact('motion'),
+    reducedMotion: reduced,
+    stripAlways: true
+  }
+  const suffix = reduced ? ' (reduced)' : ''
+  const sorted = await checkMotion(
+    web.page,
+    // Named apart from Cancel's report, `umpire-requirements-sort`, by more
+    // than its case: a Mac's disk would hold the two as one file.
+    `umpire requirements Sort grows the grips in${suffix}`,
+    async () => {
+      await reorderMode(web)
+    },
+    // Sorting names each row's drag wrapper ("Reorder …") around the row it
+    // already drew: a label arriving, not a box popping in.
+    { ...options, ignore: [/^Reorder /] }
+  )
+  await between()
+  const cancelled = await checkMotion(
+    web.page,
+    `umpire-requirements-sort${reduced ? '-reduced' : ''}`,
+    async () => {
+      await sortTap(web)
+      await readMode(web)
+    },
+    // Cancel takes the drag wrappers' names away from the rows they hold.
+    { ...options, ignore: [/^Reorder /] }
+  )
+  return [sorted, cancelled]
+}
+
+/** No check flagged anything, and each saw its change. */
+function motionClean(reports: MotionReport[]): void {
+  expect(
+    reports
+      .filter(report => report.flags.length > 0)
+      .map(
+        report =>
+          `${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
+      ),
+    'motion flags'
+  ).deep.equals([])
+  expect(
+    reports.filter(report => !report.changed).map(report => report.label),
+    'motion checks that saw no change'
+  ).deep.equals([])
 }
 
 /** Fall Minors, by its grip, onto the top edge of the first row. */
@@ -234,8 +316,10 @@ export default defineHarness({
           listLeft: document
             .querySelector('[data-roster-target="division-0"]')!
             .getBoundingClientRect().left,
-          checkboxes: document.querySelectorAll('[aria-label^="Select "]')
-            .length
+          // A checkbox collapsing out is hidden as it goes.
+          checkboxes: Array.from(
+            document.querySelectorAll('[aria-label^="Select "]')
+          ).filter(n => n.closest('[aria-hidden="true"]') === null).length
         }
       })
       expect(mode.sort).equals('Cancel')
@@ -256,12 +340,24 @@ export default defineHarness({
       const opened = await openOrder(ctx)
       const { web } = opened
       await until(web, () => document.body.innerText.includes('Spring Majors'))
-      await reorderMode(web)
-      await dragFallToTop(web)
-      expect(await divisionNames(web)).deep.equals(MOVED)
-      await sortTap(web)
-      await readMode(web)
+      const reports = await sortMotion(ctx, web, false, async () => {
+        await dragFallToTop(web)
+        expect(await divisionNames(web)).deep.equals(MOVED)
+      })
       expect(await divisionNames(web)).deep.equals(READ_ORDER)
+      motionClean(reports)
+      // Once more under Reduce Motion, in a second browser on the same
+      // list: each change a cross-fade.
+      const reduced = await signedIn(ctx, opened.world, 'ada', WIDE, {
+        observeNetwork: true,
+        path: opened.requirementsPage,
+        reducedMotion: true
+      })
+      await until(reduced, () =>
+        document.body.innerText.includes('Spring Majors')
+      )
+      motionClean(await sortMotion(ctx, reduced, true, async () => {}))
+      expect(await divisionNames(reduced)).deep.equals(READ_ORDER)
       await ctx.checkpoint(
         'cancelled',
         {

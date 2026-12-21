@@ -106,7 +106,8 @@ async function warm(phone: OfflinePhone, world: OfflineWorld): Promise<void> {
   )
   await phone.openFromHome(
     new RegExp(`^${NAMES.league}$`),
-    `leagues/${world.league}`
+    `leagues/${world.league}`,
+    'Divisions'
   )
   await phone.waitFor(new RegExp(`^Open ${NAMES.division}$`), 20000)
   await scoringOnline(phone)
@@ -193,7 +194,8 @@ export default offlineSpec({
       )
       await phone.openFromHome(
         new RegExp(`^${NAMES.league}$`),
-        `leagues/${world.league}`
+        `leagues/${world.league}`,
+        'Divisions'
       )
       await scoringOnline(phone)
       await pauseMs(5000)
@@ -250,7 +252,8 @@ export default offlineSpec({
       )
       await phone.openFromHome(
         new RegExp(`^${NAMES.league}$`),
-        `leagues/${world.league}`
+        `leagues/${world.league}`,
+        'Divisions'
       )
       await phone.waitFor(new RegExp(`^Open ${NAMES.division}$`), 20000)
       await ctx.checkpoint(
