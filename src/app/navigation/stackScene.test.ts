@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { Pushed } from '../App'
 import {
   inChatWorkspace,
+  keepOpenedAs,
   presentationOf,
   screenIdentity as identityOf
 } from './screenIdentity'
@@ -248,5 +249,69 @@ describe('the chat workspace scene', function () {
   it('pushes a chat over the list like any other screen when narrower', function () {
     expect(inChatWorkspace('chat', undefined, false)).equals(false)
     expect(inChatWorkspace('chat', conversation('a'), false)).equals(false)
+  })
+})
+
+describe('a venue registered from its place’s own screen', function () {
+  const opened: Pushed = {
+    name: 'venue',
+    venueId: 'ven_1',
+    leagueId: 'lea_1',
+    openedAs: 'example-park'
+  }
+
+  it('is still that screen, and another from the same venue opened by its id or as another place', function () {
+    const place = identityOf({ name: 'venuePlace', placeId: 'example-park' })
+    expect(identityOf(opened)).equals(place)
+    expect(identityOf({ name: 'venue', venueId: 'ven_1' })).not.equals(place)
+    expect(identityOf({ ...opened, openedAs: 'other-park' })).not.equals(place)
+  })
+
+  it('keeps the place it was opened as through a stack rebuilt from an address, for the same venue only', function () {
+    const field: Pushed = {
+      name: 'venueField',
+      venueId: 'ven_1',
+      fieldId: 'fld_1'
+    }
+    const venue: Pushed = { name: 'venue', venueId: 'ven_1' }
+    const other: Pushed = { name: 'venue', venueId: 'ven_2' }
+    expect(keepOpenedAs([opened, field], [other, venue, field])).deep.equals([
+      other,
+      { ...venue, openedAs: 'example-park' },
+      field
+    ])
+    expect(keepOpenedAs([venue], [venue])).deep.equals([venue])
+  })
+
+  it('is told from the same venue opened again over its field, by the screen the address names', function () {
+    const field: Pushed = {
+      name: 'venueField',
+      venueId: 'ven_1',
+      fieldId: 'fld_1'
+    }
+    const again: Pushed = { name: 'venue', venueId: 'ven_1' }
+    const over: Pushed = { ...field, fieldId: 'fld_2' }
+    const kept = { ...again, openedAs: 'example-park' }
+    // Back to the field, over the first; and what is under it, if anything.
+    expect(keepOpenedAs([opened, field, again], [again, field])).deep.equals([
+      kept,
+      field
+    ])
+    expect(
+      keepOpenedAs(
+        [{ name: 'notifications' }, opened, field, again, over],
+        [again, field]
+      )
+    ).deep.equals([kept, field])
+    // Back to the later one, and to a field held over it, it stays as it was.
+    expect(keepOpenedAs([opened, field, again, over], [again])).deep.equals([
+      again
+    ])
+    expect(
+      keepOpenedAs([opened, field, again, over], [again, over])
+    ).deep.equals([again, over])
+    // A screen not held yet, as Forward brings: over the last one held.
+    expect(keepOpenedAs([opened], [again, field])).deep.equals([kept, field])
+    expect(keepOpenedAs([opened], [])).deep.equals([])
   })
 })

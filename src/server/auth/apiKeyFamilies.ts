@@ -9,11 +9,11 @@ import type { ApiKeyArea, ApiKeyPermission } from '../../common/apiKeys'
  *
  * Left out on purpose, so a key is refused them: the password, deleting the
  * account, catalog pictures, onboarding, follows, notifications, invites,
- * join codes, people-role management, venues, locations, parent links,
- * relationship requests, live streams, video and media, the Director and its
- * uploads, device event control, node administration, walk-up songs,
- * narrations, chat, push registrations, Tess, OAuth approvals, and the
- * account's own API keys.
+ * join codes, people-role management, venues, a league's use of a Google
+ * place (which adds a venue), locations, parent links, relationship requests,
+ * live streams, video and media, the Director and its uploads, device event
+ * control, node administration, walk-up songs, narrations, chat, push
+ * registrations, Tess, OAuth approvals, and the account's own API keys.
  */
 export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
   account: [
