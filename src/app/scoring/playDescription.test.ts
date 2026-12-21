@@ -1092,4 +1092,25 @@ describe('the history counts by the game’s rules', function () {
       'Chase L. strikes out'
     )
   })
+  it('under iPride C, a home run past the limit: “Chase L. out, home run over the limit”, as the narration and the rule notice read it', function () {
+    const overFence: BallInPlayAction = {
+      ...inPlay(16, 'fly_ball'),
+      homeRunKind: 'out-of-park'
+    }
+    expect(
+      told(
+        iprideGame(undefined, { homeRunLimit: 0 }),
+        overFence,
+        result('home_run')
+      )?.primary
+    ).equals('Chase L. out, home run over the limit')
+    // Within the limit it is the home run it was.
+    expect(
+      told(
+        iprideGame(undefined, { homeRunLimit: 1 }),
+        overFence,
+        result('home_run')
+      )?.primary
+    ).equals('Chase L. fly ball home run to left')
+  })
 })

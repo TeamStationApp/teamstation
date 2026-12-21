@@ -20,6 +20,7 @@ import {
 } from './ScoringControlAppearance'
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
+import { useMenuPanel } from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
@@ -54,9 +55,14 @@ export function MoreMenu({
   const primaryPanel = useRef<HTMLDivElement>(null)
   const childPanel = useRef<HTMLDivElement>(null)
   const [childTop, setChildTop] = useState(8)
+  // The menu grows from this button as it opens, and its submenu from its
+  // row; each shrinks back as it closes, drawn as it last was.
+  const menuDrawn = useMenuPanel(open || undefined, primaryPanel, 'left bottom')
+  const childDrawn = useMenuPanel(child, childPanel, 'left top')
   // Over the deck, as the native menu is: left-aligned with this button, its
   // child to its right, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(open, trigger)
+  // Kept as the menu goes, so it shrinks back where it stood.
+  const anchor = useMenuAnchor(menuDrawn === true, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const center =
     anchor == null ? undefined : (anchor.deckLeft + anchor.deckRight) / 2
@@ -315,25 +321,29 @@ export function MoreMenu({
         <ControlBackdrop kind="more" />
         <ControlFace kind="more" />
       </button>
-      {open && (
+      {menuDrawn === true && (
         <>
-          <button
-            aria-label="Dismiss More"
-            onClick={close}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              border: 0,
-              background: 'transparent',
-              zIndex: 19
-            }}
-          />
+          {open && (
+            <button
+              aria-label="Dismiss More"
+              onClick={close}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                border: 0,
+                background: 'transparent',
+                zIndex: 19
+              }}
+            />
+          )}
           <div
             role="menu"
             aria-label="More scoring actions"
+            aria-hidden={!open}
             ref={primaryPanel}
             style={{
               ...scoringMenuPanel,
+              pointerEvents: open ? undefined : 'none',
               position: 'fixed',
               left:
                 anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
@@ -365,14 +375,18 @@ export function MoreMenu({
               ))}
             </div>
           </div>
-          {child != null && (
+          {childDrawn != null && (
             <div
-              key={child}
+              key={childDrawn}
               role="menu"
-              aria-label={child === BASE ? 'Batter base' : 'Pitch hit batter'}
+              aria-label={
+                childDrawn === BASE ? 'Batter base' : 'Pitch hit batter'
+              }
+              aria-hidden={child == null}
               ref={childPanel}
               style={{
                 ...scoringMenuPanel,
+                pointerEvents: child == null ? 'none' : undefined,
                 position: 'fixed',
                 left: childLeft,
                 maxWidth: 300,
@@ -381,7 +395,7 @@ export function MoreMenu({
                 width: panelWidth ?? 'calc(50vw - 16px)'
               }}
             >
-              {child === BASE
+              {childDrawn === BASE
                 ? ['First', 'Second', 'Third'].map((label, index) =>
                     row(label, String(index + 1))
                   )

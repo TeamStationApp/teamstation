@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Text, View } from 'react-native'
+import { View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GameRulesForGame } from '../../common/gameRules/forGame'
@@ -9,11 +9,11 @@ import {
 } from '../../common/gameRules/pairs'
 import type { GameChoices } from '../../common/gameRules/stored'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
+import { SectionHeader } from '../components/SectionHeader'
 import { lstrings, sprintf } from '../locales/strings'
 import { ScoringDecisionSheet } from './EndGameConfirmation'
 import { ScoringRadioRow } from './ScoringRadioRow'
 import { ScoringButton, ScoringError } from './ScoringSheet'
-import { useScoringSheetTheme } from './scoringSheetTheme'
 
 type HomeRuns = NonNullable<GameChoices['homeRuns']>
 
@@ -108,21 +108,14 @@ export function RuleChoicesSheet({
   onClose: () => void
   onAnswered: (answer: GameRulesAnswer) => void
 }): React.ReactElement {
-  const theme = useScoringSheetTheme()
   const [answers, setAnswers] = useState<GameChoices>({})
   const [posting, setPosting] = useState(false)
   const [problem, setProblem] = useState<string>()
+  // The app's section label, set apart from the rows under it.
   const header = (title: string): React.ReactElement => (
-    <Text
-      accessibilityRole="header"
-      style={{
-        color: theme.scoringSurface.text,
-        fontFamily: theme.boldTextFont,
-        fontSize: 16
-      }}
-    >
-      {title}
-    </Text>
+    <View accessibilityRole="header">
+      <SectionHeader title={title} uppercase={false} />
+    </View>
   )
   const answered = rules.pending.every(choice => answers[choice] != null)
   const start = (): void => {

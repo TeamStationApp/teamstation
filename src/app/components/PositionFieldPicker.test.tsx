@@ -7,7 +7,6 @@ import { View } from 'react-native'
 import type { PlayerPosition } from '../../common/playerSettings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
-  FIELD_HEIGHT,
   FIELD_MIN_WIDTH,
   FIELD_SPOTS,
   PositionFieldPicker,
@@ -43,18 +42,19 @@ async function show(
       </ThemeProvider>
     )
   })
-  // jsdom lays nothing out: report the width the field was given, through
-  // the View's own onLayout.
-  const field = document.querySelector('[data-testid="Position field"]')!
-  const key = Object.keys(field).find(one => one.startsWith('__reactFiber'))!
-  let fiber = (field as unknown as Record<string, any>)[key]
-  while (fiber != null && fiber.memoizedProps?.onLayout == null)
-    fiber = fiber.return
-  await act(async () => {
-    fiber.memoizedProps.onLayout({
-      nativeEvent: { layout: { width, height: FIELD_HEIGHT } }
-    })
-  })
+}
+
+/**
+ * Where a toggle stands across the field, as drawn: its share of the field's
+ * width less its own, so that it is placed in the field's first drawing,
+ * before anything is measured, and never moves after.
+ */
+function across(node: HTMLElement): (width: number) => number {
+  const share = parseFloat(node.style.left) / 100
+  const margin =
+    node.style.marginLeft === '' ? 0 : parseFloat(node.style.marginLeft)
+  expect(node.style.left.endsWith('%'), node.style.left).equals(true)
+  return width => share * width + margin
 }
 
 describe('PositionFieldPicker', function () {
@@ -71,7 +71,10 @@ describe('PositionFieldPicker', function () {
       await show(width)
       for (const { position, x, top } of FIELD_SPOTS) {
         const style = toggle(position).style
-        expect(style.left, position).equals(`${(width - TOGGLE) * x}px`)
+        expect(across(toggle(position))(width), position).closeTo(
+          (width - TOGGLE) * x,
+          1e-9
+        )
         expect(style.top, position).equals(`${top}px`)
         expect(style.width).equals(`${TOGGLE}px`)
       }
@@ -80,7 +83,7 @@ describe('PositionFieldPicker', function () {
   it('puts DH alone, centred beneath the field, and offers no EH', async () => {
     await show(200)
     expect(toggle('DH').style.top).equals('334px')
-    expect(toggle('DH').style.left).equals(`${(200 - TOGGLE) / 2}px`)
+    expect(across(toggle('DH'))(200)).closeTo((200 - TOGGLE) / 2, 1e-9)
     expect(
       FIELD_SPOTS.filter(spot => spot.top >= 334).map(spot => spot.position)
     ).deep.equals(['DH'])
@@ -127,8 +130,9 @@ describe('PositionFieldPicker', function () {
     await show(200, [], undefined, TEN)
     expect(drawn().sort()).deep.equals([...TEN].sort())
     for (const { position, x, top } of TEN_FIELDER_SPOTS) {
-      expect(toggle(position).style.left, position).equals(
-        `${(200 - TOGGLE) * x}px`
+      expect(across(toggle(position))(200), position).closeTo(
+        (200 - TOGGLE) * x,
+        1e-9
       )
       expect(toggle(position).style.top, position).equals(`${top}px`)
     }

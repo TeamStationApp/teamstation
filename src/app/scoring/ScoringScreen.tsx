@@ -69,7 +69,11 @@ import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import type { FieldPlayer } from '../field/fieldModel'
 import { createRelay, type Relay, useRelay } from '../field/fieldPropsRelay'
-import { scoringMenuFrame, WEB_MENU_BUTTON } from '../field/fieldSafeArea'
+import {
+  scoringMenuFrame,
+  toastTopBelow,
+  WEB_MENU_BUTTON
+} from '../field/fieldSafeArea'
 import type { BaseProjection } from '../field/fieldTypes'
 import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
@@ -209,7 +213,12 @@ import {
   scoreboardFor
 } from './scoringSelectors'
 import { ScoringSettings } from './ScoringSettings'
-import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
+import {
+  ScoringButton,
+  ScoringError,
+  ScoringSheet,
+  ScoringSheetPresence
+} from './ScoringSheet'
 import {
   DEFAULT_LINEUP_WAIT_MS,
   defaultsOf,
@@ -4594,8 +4603,11 @@ function ScoringPanel(props: {
       )}
       {sheet !== 'rosters' && noticeBar}
       {props.active && <RotateToPortrait />}
+      {/* The cards drop from below ☰, as the instruction toast does: on a
+          phone the status bar moves ☰ down. */}
       <PlanSyncNotice
         cards={planCards}
+        top={toastTopBelow(menuButton)}
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
@@ -4604,6 +4616,7 @@ function ScoringPanel(props: {
       {rulesCardMounted && (
         <RulesCard
           shown={rulesCardUp}
+          top={toastTopBelow(menuButton)}
           rules={gameRules}
           teams={{
             home: session.gameData.teams.home.name,
@@ -4624,57 +4637,70 @@ function ScoringPanel(props: {
           onAnswered={takeRules}
         />
       )}
-      {hrQuestion === 'kind' && (
-        <HomeRunKindSheet
-          kind={state.pendingPlay?.homeRunKind ?? 'in-park'}
-          onConfirm={kind => {
-            dispatch({
-              type: 'HOME_RUN_KIND',
-              kind,
-              generation: state.generation
-            })
-          }}
-          onCancel={() => {
-            dispatch({ type: 'HOME_RUN_CANCEL', generation: state.generation })
-          }}
-        />
-      )}
-      {hrQuestion === 'overLimit' && (
-        <OverLimitConfirmation
-          homeRuns={homeRunsOverFence(session, battingSide(session))}
-          limit={homeRunLimitOf(session, battingSide(session)) ?? 0}
-          overLimit={rulesOf(session).rules.overLimit}
-          onConfirm={() => {
-            dispatch({
-              type: 'HOME_RUN_OVER_LIMIT',
-              generation: state.generation
-            })
-          }}
-          onCancel={() => {
-            dispatch({ type: 'HOME_RUN_CANCEL', generation: state.generation })
-          }}
-        />
-      )}
-      {choicesShown && (
-        <RuleChoicesSheet
-          rules={gameRules}
-          teams={{
-            home: session.gameData.teams.home.name,
-            away: session.gameData.teams.away.name
-          }}
-          client={client}
-          gameId={props.gameId}
-          onClose={() => {
-            setChoicesOpen(false)
-            setChoicesFromToast(false)
-          }}
-          onAnswered={answer => {
-            setChoicesOpen(false)
-            setChoicesFromToast(false)
-            takeRules(answer)
-          }}
-        />
-      )}
+      {/* Each sheet leaves the way it came, drawn as it last was. */}
+      <ScoringSheetPresence open={hrQuestion === 'kind'}>
+        {() => (
+          <HomeRunKindSheet
+            kind={state.pendingPlay?.homeRunKind ?? 'in-park'}
+            onConfirm={kind => {
+              dispatch({
+                type: 'HOME_RUN_KIND',
+                kind,
+                generation: state.generation
+              })
+            }}
+            onCancel={() => {
+              dispatch({
+                type: 'HOME_RUN_CANCEL',
+                generation: state.generation
+              })
+            }}
+          />
+        )}
+      </ScoringSheetPresence>
+      <ScoringSheetPresence open={hrQuestion === 'overLimit'}>
+        {() => (
+          <OverLimitConfirmation
+            homeRuns={homeRunsOverFence(session, battingSide(session))}
+            limit={homeRunLimitOf(session, battingSide(session)) ?? 0}
+            overLimit={rulesOf(session).rules.overLimit}
+            onConfirm={() => {
+              dispatch({
+                type: 'HOME_RUN_OVER_LIMIT',
+                generation: state.generation
+              })
+            }}
+            onCancel={() => {
+              dispatch({
+                type: 'HOME_RUN_CANCEL',
+                generation: state.generation
+              })
+            }}
+          />
+        )}
+      </ScoringSheetPresence>
+      <ScoringSheetPresence open={choicesShown}>
+        {() => (
+          <RuleChoicesSheet
+            rules={gameRules}
+            teams={{
+              home: session.gameData.teams.home.name,
+              away: session.gameData.teams.away.name
+            }}
+            client={client}
+            gameId={props.gameId}
+            onClose={() => {
+              setChoicesOpen(false)
+              setChoicesFromToast(false)
+            }}
+            onAnswered={answer => {
+              setChoicesOpen(false)
+              setChoicesFromToast(false)
+              takeRules(answer)
+            }}
+          />
+        )}
+      </ScoringSheetPresence>
       {state.session.final && (
         <View
           pointerEvents="none"

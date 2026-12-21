@@ -116,8 +116,32 @@ export function fadingIn(
 }
 
 /**
- * Ends every fade out still running on the page, as the platform does when
- * each has run its course, and lets what they were holding go.
+ * The modals on the page that are on their way out: react-native-web keeps a
+ * modal drawn, taking no touch, until its way out's CSS animation ends, which
+ * nothing plays under test.
+ */
+function leavingModals(root: ParentNode): Element[] {
+  const found: Element[] = []
+  for (const modal of root.querySelectorAll('[aria-modal="true"]')) {
+    for (let at = modal.parentElement; at != null; at = at.parentElement) {
+      const propsKey = Object.keys(at).find(each =>
+        each.startsWith('__reactProps$')
+      )
+      const props = (at as unknown as Record<string, unknown>)[
+        propsKey ?? ''
+      ] as { onAnimationEnd?: unknown } | undefined
+      if (props?.onAnimationEnd == null) continue
+      if (getComputedStyle(at).pointerEvents === 'none') found.push(at)
+      break
+    }
+  }
+  return found
+}
+
+/**
+ * Ends every fade out still running on the page, and every modal's way out,
+ * as the platform does when each has run its course, and lets what they were
+ * holding go.
  */
 export async function fadeDone(
   _act?: unknown,
@@ -126,6 +150,16 @@ export async function fadeDone(
   for (const node of root.querySelectorAll('[aria-hidden="true"]')) {
     const fade = drawnFade(node)
     if (fade?.to === 0) await fade.end()
+  }
+  for (const modal of leavingModals(root)) {
+    await act(async () => {
+      // React listens for whichever name this DOM's style says it has.
+      modal.dispatchEvent(new window.Event('animationend', { bubbles: true }))
+      if (getComputedStyle(modal).pointerEvents === 'none')
+        modal.dispatchEvent(
+          new window.Event('webkitAnimationEnd', { bubbles: true })
+        )
+    })
   }
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, 10))

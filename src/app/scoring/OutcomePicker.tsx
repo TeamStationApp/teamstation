@@ -20,6 +20,7 @@ import {
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
+import { useMenuPanel } from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
@@ -82,9 +83,14 @@ export function OutcomePicker({
   useEffect(() => grace.clear, [grace])
   const main = useRef<HTMLDivElement>(null)
   const outPanel = useRef<HTMLDivElement>(null)
+  // The menu grows from this button as it opens, and its submenu from its
+  // row; each shrinks back as it closes, drawn as it last was.
+  const modeDrawn = useMenuPanel(mode, main, 'right bottom')
+  const submenuDrawn = useMenuPanel(submenu, outPanel, 'right top')
   // Over the deck, as the native menu is: right-aligned with this button, its
   // submenu to its left, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(mode != null, trigger)
+  // Kept as the menu goes, so it shrinks back where it stood.
+  const anchor = useMenuAnchor(modeDrawn != null, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const panelWidth =
     anchor == null
@@ -367,19 +373,23 @@ export function OutcomePicker({
         <ControlBackdrop kind="contact" />
         <ControlFace kind="contact" contact={contactKind} />
       </button>
-      {mode != null && (
+      {modeDrawn != null && (
         <>
-          <div
-            aria-label="Dismiss outcomes"
-            onClick={close}
-            style={{ position: 'fixed', inset: 0, zIndex: 19 }}
-          />
+          {mode != null && (
+            <div
+              aria-label="Dismiss outcomes"
+              onClick={close}
+              style={{ position: 'fixed', inset: 0, zIndex: 19 }}
+            />
+          )}
           <div
             ref={main}
             role="menu"
             aria-label={`${label} outcomes`}
+            aria-hidden={mode == null}
             style={{
               ...scoringMenuPanel,
+              pointerEvents: mode == null ? 'none' : undefined,
               position: 'fixed',
               zIndex: 20,
               right:
@@ -393,7 +403,7 @@ export function OutcomePicker({
               overflowY: 'auto'
             }}
           >
-            {(mode === 'drag' ? [...outcomes].reverse() : outcomes).map(
+            {(modeDrawn === 'drag' ? [...outcomes].reverse() : outcomes).map(
               value => (
                 <button
                   role="menuitem"
@@ -444,18 +454,20 @@ export function OutcomePicker({
               )
             )}
           </div>
-          {submenu != null && (
+          {submenuDrawn != null && (
             <div
-              key={submenu}
+              key={submenuDrawn}
               role="menu"
               aria-label={
-                submenu === DOUBLE_PLAY
+                submenuDrawn === DOUBLE_PLAY
                   ? lstrings.scoring_double_play_menu
                   : 'Batter Out options'
               }
+              aria-hidden={submenu == null}
               ref={outPanel}
               style={{
                 ...scoringMenuPanel,
+                pointerEvents: submenu == null ? 'none' : undefined,
                 position: 'fixed',
                 zIndex: 20,
                 left: outLeft,
@@ -468,8 +480,8 @@ export function OutcomePicker({
                 gap: 0
               }}
             >
-              {submenu === DOUBLE_PLAY ? null : <OutTypeHeader />}
-              {(submenu === DOUBLE_PLAY
+              {submenuDrawn === DOUBLE_PLAY ? null : <OutTypeHeader />}
+              {(submenuDrawn === DOUBLE_PLAY
                 ? doublePlays
                 : OUT_TYPES.map(value => ({
                     key: value,

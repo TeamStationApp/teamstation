@@ -1,8 +1,15 @@
-import React, { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React from 'react'
+import { Pressable, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { PlayerPosition } from '../../common/playerSettings'
 import { useTheme } from '../theme/ThemeContext'
+import { stateTransition } from './presenceMotion'
+
+/** A toggle's disc and words blend between on, off and turned off. */
+const DISC_CHANGE = stateTransition('backgroundColor')
+const WORDS_CHANGE = stateTransition('color')
+const DIMMING = stateTransition('opacity')
 
 /** The box the field is drawn in, and each toggle's diameter. */
 export const FIELD_HEIGHT = 382
@@ -90,14 +97,9 @@ export function PositionFieldPicker({
   offered?: readonly PlayerPosition[]
 }): React.ReactElement {
   const theme = useTheme()
-  const [width, setWidth] = useState(FIELD_MIN_WIDTH)
-  const free = Math.max(0, width - TOGGLE)
   return (
     <View
       testID="Position field"
-      onLayout={event => {
-        setWidth(event.nativeEvent.layout.width)
-      }}
       style={{
         height: FIELD_HEIGHT,
         minWidth: FIELD_MIN_WIDTH,
@@ -122,30 +124,61 @@ export function PositionFieldPicker({
             }}
             style={{
               position: 'absolute',
-              left: free * x,
+              // `x` of the width the toggles can move across, the field's
+              // less one toggle, as a share of the field: placed in its first
+              // drawing, never moved once the field is measured.
+              left: `${x * 100}%`,
+              marginLeft: -x * TOGGLE,
               top,
               width: TOGGLE,
               height: TOGGLE,
-              borderRadius: TOGGLE / 2,
               alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: theme.defaultBorderColor,
-              backgroundColor: on
-                ? theme.pillActiveBackground
-                : theme.pillBackground,
-              opacity: off ? 0.5 : 1
+              justifyContent: 'center'
             }}
           >
-            <Text
-              style={{
-                fontFamily: theme.semiBoldTextFont,
-                fontSize: theme.rem(0.875),
-                color: on ? theme.pillActiveTextColor : theme.pillTextColor
-              }}
+            {/* The toggle's disc and its words blend to their new look as
+                it is tapped on or off, or turned off: never in one frame. */}
+            <Animated.View
+              testID="positionToggleFace"
+              style={[
+                {
+                  position: 'absolute',
+                  inset: 0,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: off ? 0.5 : 1
+                },
+                DIMMING
+              ]}
             >
-              {position}
-            </Text>
+              <Animated.View
+                style={[
+                  {
+                    position: 'absolute',
+                    inset: 0,
+                    borderRadius: TOGGLE / 2,
+                    borderWidth: 1,
+                    borderColor: theme.defaultBorderColor,
+                    backgroundColor: on
+                      ? theme.pillActiveBackground
+                      : theme.pillBackground
+                  },
+                  DISC_CHANGE
+                ]}
+              />
+              <Animated.Text
+                style={[
+                  {
+                    fontFamily: theme.semiBoldTextFont,
+                    fontSize: theme.rem(0.875),
+                    color: on ? theme.pillActiveTextColor : theme.pillTextColor
+                  },
+                  WORDS_CHANGE
+                ]}
+              >
+                {position}
+              </Animated.Text>
+            </Animated.View>
           </Pressable>
         )
       })}

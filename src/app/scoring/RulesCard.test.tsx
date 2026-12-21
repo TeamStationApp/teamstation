@@ -342,6 +342,8 @@ describe('the rules card', function () {
       rows.some(row => row.getAttribute('aria-label') === 'Fielders: 10')
     ).equals(true)
     await click('Done')
+    // It slides away, then is gone.
+    await fadeDone(act)
     expect(document.querySelectorAll('[data-testid="ruleRow"]')).has.length(0)
   })
 
@@ -417,6 +419,7 @@ describe('the rules card', function () {
     })
     await settle()
     expect(answered).deep.equals([done])
+    await fadeDone(act)
     expect(radios()).has.length(0)
     expect(card()).not.equals(null)
   })

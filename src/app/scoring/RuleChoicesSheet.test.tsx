@@ -371,6 +371,7 @@ describe('the rule choices on the scoring screen', function () {
     )
     expect(byLabel('Answer')).equals(null)
     await click('Cancel')
+    await fadeDone(act)
     expect(byLabel('Start with these rules')).equals(null)
     expect(posts).deep.equals([])
     // The rules card first; the toast waits for it.
@@ -391,6 +392,7 @@ describe('the rule choices on the scoring screen', function () {
     await click("Home team's limit — 5 each")
     await click('Start with these rules')
     await settle()
+    await fadeDone(act)
     expect(posts).deep.equals([{ homeRuns: 'home' }])
     expect(byLabel('Start with these rules')).equals(null)
     // Answered, though the game has not read its new rules yet: the toast

@@ -20,6 +20,7 @@ import {
 import { Button, Card, SectionHeader } from '../components'
 import { GuardiansModal, kindLabel } from '../components/GuardiansModal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -161,134 +162,146 @@ export function PlayerSettingsTab(
     }
   }, [client, teamId, userId, fullNames])
 
-  if (loadError != null) {
-    return (
-      <Card>
-        <Text style={styles.error}>{loadError}</Text>
-      </Card>
-    )
-  }
-  if (saved == null || draft == null || offered == null) {
-    return (
-      <Card>
-        <Text style={styles.muted}>{lstrings.player_loading}</Text>
-      </Card>
-    )
-  }
+  // The form waits behind its loading line for the player and the team's
+  // rules, then takes its place: the line fades where it stands as the form
+  // grows in under it, never swapped in one frame.
+  let form: React.ReactElement | undefined
+  if (loadError == null && saved != null && draft != null && offered != null) {
+    const changes = changesOf(saved, draft, offered)
+    const changed = Object.keys(changes).length > 0
+    const edit = (next: Partial<Draft>): void => {
+      if (busy) return
+      setDraft({ ...draft, ...next })
+      setDone(false)
+    }
 
-  const changes = changesOf(saved, draft, offered)
-  const changed = Object.keys(changes).length > 0
-  const edit = (next: Partial<Draft>): void => {
-    if (busy) return
-    setDraft({ ...draft, ...next })
-    setDone(false)
-  }
+    const save = (): void => {
+      setBusy(true)
+      setError(undefined)
+      const stored: Promise<{ saved: Saved; entry?: RosterEntry }> =
+        teamId == null
+          ? client
+              .setPlayerBatsThrows(userId, changes)
+              .then(({ bats, throws }) => ({
+                saved: { ...saved, bats, throws }
+              }))
+          : client
+              .setPlayerSettings(teamId, userId, changes)
+              .then(entry => ({ saved: entry, entry }))
+      stored
+        .then(({ saved: now, entry }) => {
+          setSaved(now)
+          setDraft(draftOf(now))
+          setDone(true)
+          onSaved?.({ bats: now.bats, throws: now.throws }, entry)
+        })
+        .catch((caught: unknown) => {
+          setError(
+            caught instanceof Error && caught.message !== ''
+              ? caught.message
+              : lstrings.player_settings_cannot_save
+          )
+        })
+        .finally(() => {
+          setBusy(false)
+        })
+    }
 
-  const save = (): void => {
-    setBusy(true)
-    setError(undefined)
-    const stored: Promise<{ saved: Saved; entry?: RosterEntry }> =
+    const fields: PlayerFormFields =
       teamId == null
-        ? client
-            .setPlayerBatsThrows(userId, changes)
-            .then(({ bats, throws }) => ({ saved: { ...saved, bats, throws } }))
-        : client
-            .setPlayerSettings(teamId, userId, changes)
-            .then(entry => ({ saved: entry, entry }))
-    stored
-      .then(({ saved: now, entry }) => {
-        setSaved(now)
-        setDraft(draftOf(now))
-        setDone(true)
-        onSaved?.({ bats: now.bats, throws: now.throws }, entry)
-      })
-      .catch((caught: unknown) => {
-        setError(
-          caught instanceof Error && caught.message !== ''
-            ? caught.message
-            : lstrings.player_settings_cannot_save
-        )
-      })
-      .finally(() => {
-        setBusy(false)
-      })
-  }
+        ? { name: 'hidden', hands: 'edit', jersey: false, positions: false }
+        : {
+            name: draft.name == null ? 'hidden' : 'edit',
+            hands: saved?.ownIdentity === true ? 'readOnly' : 'edit',
+            jersey: true,
+            positions: true
+          }
+    const value: PlayerFormValue = {
+      firstName: draft.name?.firstName ?? '',
+      lastName: draft.name?.lastName ?? '',
+      jersey: draft.jersey,
+      throws: draft.throws,
+      bats: draft.bats,
+      positions: draft.positions
+    }
+    // A jersey stored before the form checked jerseys is the player's until
+    // somebody changes it: only an edited one is held to the digits rule.
+    const problem = playerFormError(
+      { ...value, jersey: 'jersey' in changes ? value.jersey : '' },
+      { nameRequired: draft.name != null }
+    )
 
-  const fields: PlayerFormFields =
-    teamId == null
-      ? { name: 'hidden', hands: 'edit', jersey: false, positions: false }
-      : {
-          name: draft.name == null ? 'hidden' : 'edit',
-          hands: saved?.ownIdentity === true ? 'readOnly' : 'edit',
-          jersey: true,
-          positions: true
-        }
-  const value: PlayerFormValue = {
-    firstName: draft.name?.firstName ?? '',
-    lastName: draft.name?.lastName ?? '',
-    jersey: draft.jersey,
-    throws: draft.throws,
-    bats: draft.bats,
-    positions: draft.positions
+    form = (
+      <View style={styles.sections}>
+        <Card style={styles.form}>
+          <PlayerForm
+            value={value}
+            fields={fields}
+            disabled={busy}
+            offeredPositions={offered}
+            onChange={next => {
+              edit({
+                ...(draft.name == null
+                  ? {}
+                  : {
+                      name: {
+                        firstName: next.firstName,
+                        lastName: next.lastName
+                      }
+                    }),
+                jersey: next.jersey,
+                // In the stored order, so positions compare as a set and a
+                // picked SF stays.
+                positions: STORED_PLAYER_POSITIONS.filter(position =>
+                  next.positions.includes(position)
+                ),
+                bats: next.bats,
+                throws: next.throws
+              })
+            }}
+          />
+
+          {(error ?? (changed ? problem : undefined)) != null && (
+            <Text style={styles.error}>{error ?? problem}</Text>
+          )}
+          {done && !changed && (
+            <Text style={styles.muted}>{lstrings.player_settings_saved}</Text>
+          )}
+
+          <Button
+            label={lstrings.player_settings_save}
+            accessibilityLabel={lstrings.player_settings_save}
+            busy={busy}
+            disabled={!changed || problem != null}
+            onPress={save}
+          />
+        </Card>
+        <BirthMonthSection client={client} userId={userId} />
+        {teamId != null && saved.ownIdentity !== true && (
+          <GuardiansSection
+            client={client}
+            teamId={teamId}
+            userId={userId}
+            playerName={saved.shortName}
+          />
+        )}
+      </View>
+    )
   }
-  // A jersey stored before the form checked jerseys is the player's until
-  // somebody changes it: only an edited one is held to the digits rule.
-  const problem = playerFormError(
-    { ...value, jersey: 'jersey' in changes ? value.jersey : '' },
-    { nameRequired: draft.name != null }
-  )
 
   return (
-    <View style={styles.sections}>
-      <Card style={styles.form}>
-        <PlayerForm
-          value={value}
-          fields={fields}
-          disabled={busy}
-          offeredPositions={offered}
-          onChange={next => {
-            edit({
-              ...(draft.name == null
-                ? {}
-                : {
-                    name: { firstName: next.firstName, lastName: next.lastName }
-                  }),
-              jersey: next.jersey,
-              // In the stored order, so positions compare as a set and a
-              // picked SF stays.
-              positions: STORED_PLAYER_POSITIONS.filter(position =>
-                next.positions.includes(position)
-              ),
-              bats: next.bats,
-              throws: next.throws
-            })
-          }}
-        />
-
-        {(error ?? (changed ? problem : undefined)) != null && (
-          <Text style={styles.error}>{error ?? problem}</Text>
-        )}
-        {done && !changed && (
-          <Text style={styles.muted}>{lstrings.player_settings_saved}</Text>
-        )}
-
-        <Button
-          label={lstrings.player_settings_save}
-          accessibilityLabel={lstrings.player_settings_save}
-          busy={busy}
-          disabled={!changed || problem != null}
-          onPress={save}
-        />
-      </Card>
-      <BirthMonthSection client={client} userId={userId} />
-      {teamId != null && saved.ownIdentity !== true && (
-        <GuardiansSection
-          client={client}
-          teamId={teamId}
-          userId={userId}
-          playerName={saved.shortName}
-        />
-      )}
+    <View>
+      <Reveal still shown={loadError == null && form == null}>
+        <Card>
+          <Text style={styles.muted}>{lstrings.player_loading}</Text>
+        </Card>
+      </Reveal>
+      <Reveal still shown={loadError != null}>
+        <Card>
+          <Text style={styles.error}>{loadError}</Text>
+        </Card>
+      </Reveal>
+      <Reveal shown={form != null}>{form}</Reveal>
     </View>
   )
 }

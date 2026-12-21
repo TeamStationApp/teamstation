@@ -1,8 +1,17 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  cancelAnimation,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { FadeView } from '../components/FadeView'
 import { PillButton } from '../components/PillTabs'
+import { EASE_OUT } from '../components/presenceMotion'
 import type { ScoringFrame } from '../field/scoringFrame'
 import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
@@ -16,6 +25,16 @@ const LINE_HEIGHT = 16
 const RULE_DONE_GAP = 8
 const DEFAULT_SIZE = 13
 const MIN_SIZE = 11
+/**
+ * The strip's slide up into place and back down, eased to a stop. Reduce
+ * Motion is read by the bar itself, which fades instead (`FadeView`), so
+ * Reanimated's own reading of it must not skip the slide as well.
+ */
+const SLIDE = {
+  duration: 200,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
 
 /**
  * What the fit reads of the web's page, typed here because the phone's build
@@ -194,9 +213,10 @@ export function ScoringNoticeBar({
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
-  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
-  // With Reduce Motion on the same progress fades the strip in place instead.
-  const [progress] = useState(() => new Animated.Value(1))
+  // Progress, rather than pixels, keeps an in-flight slide flush on rotation:
+  // a Reanimated shared value, moved by `withTiming` on the UI thread. With
+  // Reduce Motion on the strip fades in place instead (`FadeView`).
+  const progress = useSharedValue(1)
   const [exiting, setExiting] = useState<Display>()
   const shown = notice != null
   const last = useRef<Display | undefined>(undefined)
@@ -207,33 +227,35 @@ export function ScoringNoticeBar({
     last.current = undefined
     setExiting(undefined)
   }
+  const goneNow = useRef(gone)
+  goneNow.current = gone
   useLayoutEffect(() => {
     if (!shown) setExiting(last.current)
     if (!shown && last.current == null) {
-      progress.setValue(1)
+      cancelAnimation(progress)
+      progress.value = 1
       setExiting(undefined)
       return
     }
     // With Reduce Motion on it fades where it stands (`FadeView`), and lets
     // go of what went when that fade ends.
     if (reducedMotion) return
-    const move = Animated.timing(progress, {
-      toValue: shown ? 0 : 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    // It starts with the first frame drawn after the change, not at the
-    // commit, and what goes stays drawn until its move has ended.
-    const frame = requestAnimationFrame(() => {
-      move.start(({ finished }) => {
-        if (finished && !shown) gone()
-      })
+    // A second change turns the slide from where it stands; what goes stays
+    // drawn until its slide has ended.
+    const went = (): void => {
+      goneNow.current()
+    }
+    progress.value = withTiming(shown ? 0 : 1, SLIDE, finished => {
+      if (finished === true && !shown) scheduleOnRN(went)
     })
     return () => {
-      cancelAnimationFrame(frame)
-      move.stop()
+      cancelAnimation(progress)
     }
   }, [progress, reducedMotion, shown])
+  const slide = useAnimatedStyle(
+    () => ({ transform: [{ translateY: progress.value * stripHeight }] }),
+    [stripHeight]
+  )
   // As it goes, the notice it last drew, from the first drawing without it:
   // the same view goes on to fade.
   const current =
@@ -330,17 +352,7 @@ export function ScoringNoticeBar({
       aria-hidden={!shown}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={{
-        ...place,
-        transform: [
-          {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
-          }
-        ]
-      }}
+      style={[place, slide]}
     >
       {content}
     </Animated.View>

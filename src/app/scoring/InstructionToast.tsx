@@ -1,7 +1,8 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useRef, useState } from 'react'
+import { Pressable, Text, View, type ViewStyle } from 'react-native'
 
 import { CrossFade } from '../components/CrossFade'
+import { FadeView } from '../components/FadeView'
 import { useTheme } from '../theme/ThemeContext'
 import { GuidanceDetail } from './GuidanceDetail'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
@@ -20,20 +21,7 @@ export interface SetupToast {
   /** The filled button's words in place of "Set Lineup": "Answer", say. */
   actionLabel?: string
 }
-export function InstructionToast({
-  setup,
-  instruction,
-  detail,
-  status,
-  finishLabel = 'Finish at-bat',
-  remainingMs,
-  canFinish = false,
-  onFinish,
-  bounds,
-  compact = false,
-  minTop = 62,
-  below = 0
-}: {
+interface ToastBodyProps {
   setup?: SetupToast
   instruction?: string
   detail?: string
@@ -42,38 +30,111 @@ export function InstructionToast({
   remainingMs?: number
   canFinish?: boolean
   onFinish?: () => void
-  bounds?: ScoreboardBounds
   compact?: boolean
+}
+
+interface InstructionToastProps extends ToastBodyProps {
+  bounds?: ScoreboardBounds
   /** The highest the toast may start, clear of ☰: 62 on the web. */
   minTop?: number
   /** Keeps the toast below whatever sits above it — the dictation log. */
   below?: number
-}): React.ReactElement | null {
+}
+
+/**
+ * The toast over the board: an instruction, the setup's ask, or the time
+ * left to edit a play. It fades in where it stands as it comes and out
+ * where it stands as it goes, drawn as it last was, read by nobody and
+ * taking no touch while it goes; it is never pushed in or out in one frame.
+ * Drawn as the screen first is, it stands at once.
+ */
+export function InstructionToast(
+  props: InstructionToastProps
+): React.ReactElement | null {
+  const up = toastUp(props)
+  const [drawn, setDrawn] = useState(up)
+  if (up && !drawn) setDrawn(true)
+  // Whether it has been down since the screen drew it: from then on, it
+  // fades in as it comes.
+  const [cameAfter, setCameAfter] = useState(!up)
+  if (!up && !cameAfter) setCameAfter(true)
+  // What it last said while up: what goes is drawn as it stood.
+  const shown = useRef(props)
+  if (up) shown.current = props
+  if (!drawn) return null
+  const said = shown.current
+  return (
+    <FadeView
+      shown={up}
+      from={cameAfter ? 0 : undefined}
+      pointerEvents="box-none"
+      onHidden={() => {
+        setDrawn(false)
+      }}
+      style={toastPlace(said)}
+    >
+      <ToastBody {...said} />
+    </FadeView>
+  )
+}
+
+/** Whether it has anything to say. */
+function toastUp({
+  instruction,
+  remainingMs,
+  onFinish
+}: Pick<
+  InstructionToastProps,
+  'instruction' | 'remainingMs' | 'onFinish'
+>): boolean {
+  return instruction != null || remainingMs != null || onFinish != null
+}
+
+/** Where the toast stands: over the board, below ☰ and the dictation log. */
+function toastPlace({
+  bounds,
+  compact = false,
+  minTop = 62,
+  below = 0
+}: InstructionToastProps): ViewStyle {
+  return {
+    position: 'absolute',
+    top: Math.max(
+      below,
+      compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
+    ),
+    left: bounds?.x ?? 12,
+    right: bounds == null ? 12 : undefined,
+    width: bounds?.width,
+    // At a phone's landscape height the toast lies over the controls' top
+    // row (the walk-up song and the dictation mic), so it draws above them
+    // and its own Finish stays tappable.
+    zIndex: compact ? 1 : undefined
+  }
+}
+
+function ToastBody({
+  setup,
+  instruction,
+  detail,
+  status,
+  finishLabel = 'Finish at-bat',
+  remainingMs,
+  canFinish = false,
+  onFinish,
+  compact = false
+}: ToastBodyProps): React.ReactElement {
   const theme = useTheme()
-  if (instruction == null && remainingMs == null && onFinish == null)
-    return null
   return (
     <View
       pointerEvents="box-none"
       style={{
-        position: 'absolute',
-        top: Math.max(
-          below,
-          compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
-        ),
-        left: bounds?.x ?? 12,
-        right: bounds == null ? 12 : undefined,
-        width: bounds?.width,
         borderRadius: theme.rem(theme.radiusRem),
         borderWidth: 2,
         borderColor: theme.scoringInstructionBorder,
         backgroundColor: theme.scoringInstructionBackground,
         padding: compact ? 8 : 12,
-        gap: compact ? 6 : 10,
-        // At a phone's landscape height the toast lies over the controls'
-        // top row (the walk-up song and the dictation mic), so it draws above
-        // them and its own Finish stays tappable.
-        zIndex: compact ? 1 : undefined
+        gap: compact ? 6 : 10
       }}
     >
       <Text

@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Animated, Platform, Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { drawnFade, fadeDone } from '../../test/drawnFade'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -63,11 +63,19 @@ describe('the scoring notice bar', function () {
       )
     })
   }
-  /** A frame: each move starts on the first frame drawn after its change. */
-  const nextFrame = async (): Promise<void> => {
+  const wait = async (ms: number): Promise<void> => {
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 40))
+      await new Promise(resolve => setTimeout(resolve, ms))
     })
+  }
+  /** Past a whole slide (200 ms), run by Reanimated frame by frame. */
+  const settle = async (): Promise<void> => {
+    await wait(400)
+  }
+  /** How far below its strip the bar is drawn now, in points. */
+  const offset = (box: HTMLElement): number => {
+    const moved = /translateY\((-?[\d.]+)px\)/.exec(box.style.transform)
+    return moved == null ? 0 : Number(moved[1])
   }
   const bar = (): HTMLElement | null =>
     host.querySelector('[data-testid="scoringNotice"]')
@@ -115,34 +123,22 @@ describe('the scoring notice bar', function () {
   })
   it('keeps the report still when the text changes and slides only on entry and exit', async () => {
     reduced = false
-    const timing = Animated.timing
-    const moves: number[] = []
-    const observedTiming: typeof Animated.timing = (value, config) => {
-      moves.push(Number(config.toValue))
-      expect(config.duration).equals(200)
-      return timing(value, { ...config, duration: 1 })
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      value: observedTiming
-    })
-    try {
-      await draw(null)
-      await draw(report('First report'))
-      await draw(report('Second report'))
-      expect(label().textContent).equals('Second report')
-      await draw(null)
-      expect(moves).deep.equals([0, 1])
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
-      })
-      expect(host.textContent).equals('')
-    } finally {
-      Object.defineProperty(Animated, 'timing', {
-        configurable: true,
-        value: timing
-      })
-    }
+    await draw(null)
+    await draw(report('First report'))
+    // It starts below its strip and slides up into it.
+    const box = bar()!
+    expect(offset(box)).greaterThan(0)
+    await settle()
+    expect(offset(box)).equals(0)
+    await draw(report('Second report'))
+    expect(label().textContent).equals('Second report')
+    // A new text in place: no move.
+    expect(offset(box)).equals(0)
+    await draw(null)
+    // Going, it is drawn as it was while it slides back down.
+    expect(host.textContent).equals('Second report')
+    await settle()
+    expect(host.textContent).equals('')
   })
   it('shows full details and the discard and retry choices from the held button', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
@@ -307,57 +303,6 @@ describe('the scoring notice bar', function () {
     expect(getComputedStyle(bar()!).pointerEvents).equals('none')
   })
 
-  /**
-   * Animated.timing, observed: each move's target and duration. A test page's
-   * Animated (its mock) ends each move at once; these end only when `ended`
-   * is called, as a move on a phone or in a browser ends after its duration.
-   */
-  const observeTiming = (
-    moves: Array<{ to: number; duration?: number }>
-  ): {
-    started: () => number
-    ended: () => Promise<void>
-    restore: () => void
-  } => {
-    const timing = Animated.timing
-    const ends: Array<() => void> = []
-    let started = 0
-    const observedTiming: typeof Animated.timing = (value, config) => {
-      moves.push({ to: Number(config.toValue), duration: config.duration })
-      const move = timing(value, config)
-      return {
-        ...move,
-        start: callback => {
-          started++
-          ends.push(() => {
-            const moved = value as Animated.Value
-            moved.setValue(Number(config.toValue))
-            callback?.({ finished: true })
-          })
-        },
-        stop: () => undefined
-      }
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      value: observedTiming
-    })
-    return {
-      started: () => started,
-      ended: async () => {
-        await nextFrame()
-        await act(async () => {
-          for (const end of ends.splice(0)) end()
-        })
-      },
-      restore: () => {
-        Object.defineProperty(Animated, 'timing', {
-          configurable: true,
-          value: timing
-        })
-      }
-    }
-  }
   const rule: ScoringNotice = {
     kind: 'rule',
     id: '9',
@@ -367,71 +312,61 @@ describe('the scoring notice bar', function () {
   it('slides a rule notice away after Done as it came, its text and Done pill where they stood, hidden and untouched', async () => {
     reduced = false
     done.splice(0)
-    const moves: Array<{ to: number; duration?: number }> = []
-    const { ended, restore } = observeTiming(moves)
-    try {
-      await draw(rule)
-      await ended()
-      await draw(null)
-      expect(moves).deep.equals([
-        { to: 0, duration: 200 },
-        { to: 1, duration: 200 }
-      ])
-      // Going, it is drawn as it was: the text clear of the Done pill.
-      const text = host.querySelector<HTMLElement>(
-        '[data-testid="scoringRuleNoticeText"]'
-      )
-      expect(text?.style.width).equals('232px')
-      expect(text?.textContent).includes('Over the home-run limit')
-      const pill = host.querySelector<HTMLElement>(
-        '[data-testid="scoring-rule-notice-done"]'
-      )!
-      expect(pill.textContent).equals('Done')
-      expect(getComputedStyle(pill).pointerEvents).equals('none')
-      expect(
-        text!.parentElement!.parentElement!.getAttribute('aria-hidden')
-      ).equals('true')
-      await act(async () => {
-        pill.click()
-      })
-      expect(done).deep.equals([])
-      await ended()
-      expect(host.textContent).equals('')
-    } finally {
-      restore()
-    }
+    await draw(rule)
+    const strip = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="scoringRuleNoticeText"]')!
+        .parentElement!.parentElement!
+    expect(offset(strip())).greaterThan(0)
+    await settle()
+    expect(offset(strip())).equals(0)
+    await draw(null)
+    // Going, it is drawn as it was: the text clear of the Done pill.
+    const text = host.querySelector<HTMLElement>(
+      '[data-testid="scoringRuleNoticeText"]'
+    )
+    expect(text?.style.width).equals('232px')
+    expect(text?.textContent).includes('Over the home-run limit')
+    const pill = host.querySelector<HTMLElement>(
+      '[data-testid="scoring-rule-notice-done"]'
+    )!
+    expect(pill.textContent).equals('Done')
+    expect(getComputedStyle(pill).pointerEvents).equals('none')
+    expect(strip().getAttribute('aria-hidden')).equals('true')
+    await act(async () => {
+      pill.click()
+    })
+    expect(done).deep.equals([])
+    // It slides down the way it came, its whole height, and then goes.
+    await wait(100)
+    const midway = offset(strip())
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(40)
+    await settle()
+    expect(host.textContent).equals('')
   })
 
   it('with Reduce Motion on, fades a rule notice in and out where it stands in CSS fades, rather than sliding, and lets it go when its fade ends', async () => {
     reduced = true
-    const moves: Array<{ to: number; duration?: number }> = []
-    const { restore } = observeTiming(moves)
-    try {
-      await draw(rule)
-      const strip = host.querySelector<HTMLElement>(
-        '[data-testid="scoringRuleNoticeText"]'
-      )!.parentElement!.parentElement!
-      // No slide: it stands in the strip, fading in from nothing, in CSS
-      // keyframes the platform runs from the first frame it draws.
-      expect(strip.style.transform).not.includes('translateY')
-      expect(drawnFade(strip)).deep.include({ from: 0, to: 1, duration: 160 })
-      await draw(null)
-      expect(drawnFade(strip)).deep.include({ from: 1, to: 0, duration: 120 })
-      // No timed value moves it.
-      expect(moves).deep.equals([])
-      // Going, it is drawn as it was, read by nobody and untouched, however
-      // long the first frame takes to come.
-      expect(strip.getAttribute('aria-hidden')).equals('true')
-      expect(getComputedStyle(strip).pointerEvents).equals('none')
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 100))
-      })
-      expect(host.textContent).includes('Over the home-run limit')
-      await drawnFade(strip)!.end()
-      expect(host.textContent).equals('')
-    } finally {
-      restore()
-    }
+    await draw(rule)
+    const strip = host.querySelector<HTMLElement>(
+      '[data-testid="scoringRuleNoticeText"]'
+    )!.parentElement!.parentElement!
+    // No slide: it stands in the strip, fading in from nothing, in CSS
+    // keyframes the platform runs from the first frame it draws.
+    expect(strip.style.transform).not.includes('translateY')
+    expect(drawnFade(strip)).deep.include({ from: 0, to: 1, duration: 160 })
+    await draw(null)
+    expect(drawnFade(strip)).deep.include({ from: 1, to: 0, duration: 120 })
+    // Going, it is drawn as it was, read by nobody and untouched, however
+    // long the first frame takes to come.
+    expect(strip.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(strip).pointerEvents).equals('none')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+    })
+    expect(host.textContent).includes('Over the home-run limit')
+    await drawnFade(strip)!.end()
+    expect(host.textContent).equals('')
   })
 
   it('keeps a rule notice and its Done pill in the text area, clear of a 48-point bottom inset', async () => {

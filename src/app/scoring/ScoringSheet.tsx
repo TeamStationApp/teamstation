@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -26,6 +27,7 @@ import {
 } from 'react-native-safe-area-context'
 
 import { Modal } from '../components/Modal'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { NOTICE_TEXT_AREA } from './scoringControlStyle'
@@ -154,6 +156,67 @@ export function ScoringButton({
 }
 export const ScoringSheetHeight = createContext<number | undefined>(undefined)
 
+/**
+ * Where a sheet is put away by unmounting it, what keeps it drawn as it goes
+ * (`ScoringSheetPresence`): whether it is still up, and what to tell once
+ * its modal has gone.
+ */
+const SheetPresence = createContext<
+  { up: boolean; gone: () => void } | undefined
+>(undefined)
+
+/**
+ * How long a sheet that went is kept past its way out where nothing reports
+ * its end (Android's modal, a screen hidden as it went).
+ */
+const LEAVING_MS = 600
+
+/**
+ * A scoring sheet the screen puts away by no longer drawing it, kept drawn
+ * as it goes: `open` turned off, the sheet it last drew is hidden rather
+ * than unmounted, so its modal leaves the way it came (sliding down, or
+ * fading with Reduce Motion on), drawn as it last was, and only then is it
+ * taken away. Turned on again as it goes, it comes back.
+ */
+export function ScoringSheetPresence({
+  open,
+  children
+}: {
+  open: boolean
+  /** The sheet, drawn while open; as it goes, as it was last drawn open. */
+  children: () => React.ReactNode
+}): React.ReactElement | null {
+  const [drawn, setDrawn] = useState(open)
+  if (open && !drawn) setDrawn(true)
+  // The sheet as it was last drawn open: what goes is drawn as it stood.
+  const shown = useRef(children)
+  if (open) shown.current = children
+  useEffect(() => {
+    if (open || !drawn) return
+    const late = setTimeout(() => {
+      setDrawn(false)
+    }, LEAVING_MS)
+    return () => {
+      clearTimeout(late)
+    }
+  }, [open, drawn])
+  const presence = useMemo(
+    () => ({
+      up: open,
+      gone: () => {
+        if (!open) setDrawn(false)
+      }
+    }),
+    [open]
+  )
+  if (!drawn) return null
+  return (
+    <SheetPresence.Provider value={presence}>
+      {shown.current()}
+    </SheetPresence.Provider>
+  )
+}
+
 /** How far, or how fast, a sheet must be pulled down to close. */
 const SWIPE_CLOSE_PX = 120
 const SWIPE_CLOSE_SPEED = 0.8
@@ -176,7 +239,7 @@ export function ScoringSheet(
 }
 
 function SheetContent({
-  visible = true,
+  visible: visibleAsked = true,
   compact = false,
   placement = 'bottom',
   title,
@@ -249,6 +312,11 @@ function SheetContent({
   children: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
+  const presence = useContext(SheetPresence)
+  // Put away by its screen, it stays drawn while it leaves.
+  const visible = visibleAsked && (presence?.up ?? true)
+  // With Reduce Motion on it fades in and out where it stands.
+  const reduced = useMotionPreference(true)
   const window = useWindowDimensions()
   const narrowed =
     fullScreenAsked && maxWidth != null && window.width > maxWidth
@@ -304,9 +372,10 @@ function SheetContent({
     <Modal
       visible={visible}
       transparent={!fullScreen}
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       supportedOrientations={MODAL_ORIENTATIONS}
       onShow={onShow}
+      onDismiss={presence?.gone}
       onRequestClose={onClose}
     >
       {!hidden && visible && (fullScreen || tall) && (

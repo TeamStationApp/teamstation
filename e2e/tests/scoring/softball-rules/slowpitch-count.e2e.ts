@@ -301,6 +301,9 @@ async function shortFielder(
   await f.shown(new RegExp(HOSTS_SF))
   await tapFielder(f, 'P')
   await f.shown('Defensive roster')
+  // On a phone the tenth fielder's row can sit below the sheet's fold (a
+  // Galaxy S23's 2340 rows): it is scrolled to before it is read.
+  if (!f.web) await f.app.reach(`Assign P #10 ${HOSTS_SF}`)
   await ctx.checkpoint('defence-sheet', {
     expect: [
       { text: '^Fielders$' },

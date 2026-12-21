@@ -1,13 +1,22 @@
 import React from 'react'
 import { Pressable, Text } from 'react-native'
+import Animated from 'react-native-reanimated'
 
+import { CrossFade } from '../components/CrossFade'
+import { stateTransition } from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
 import { useScoringSheetTheme } from './scoringSheetTheme'
+
+/** A row waiting on its pick dims, blending to it and back. */
+const DIMMING = stateTransition('opacity')
 
 /**
  * One choice in a scoring sheet's picker: its label at the left, the radio
  * mark at the right, a hairline under it. A tap only reports itself; the
- * sheet decides whether it posts, marks or closes.
+ * sheet decides whether it posts, marks or closes. A pick cross-fades the
+ * mark from the bare ring to the ring with its dot (and the old pick back),
+ * and a row the sheet turns off blends to its dimmed look: neither swaps in
+ * one frame.
  */
 export function ScoringRadioRow({
   label,
@@ -32,26 +41,38 @@ export function ScoringRadioRow({
       onPress={onPress}
       style={{
         minHeight: 48,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
         paddingVertical: 8,
+        justifyContent: 'center',
         borderBottomWidth: 1,
-        borderBottomColor: theme.scoringSurface.divider,
-        opacity: disabled ? 0.5 : 1
+        borderBottomColor: theme.scoringSurface.divider
       }}
     >
-      <Text
-        style={{
-          flex: 1,
-          color: theme.scoringSurface.text,
-          fontFamily: theme.regularTextFont,
-          fontSize: 16
-        }}
+      <Animated.View
+        testID="scoringRadioRowFace"
+        style={[
+          {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            opacity: disabled ? 0.5 : 1
+          },
+          DIMMING
+        ]}
       >
-        {label}
-      </Text>
-      <RadioMark on={checked} />
+        <Text
+          style={{
+            flex: 1,
+            color: theme.scoringSurface.text,
+            fontFamily: theme.regularTextFont,
+            fontSize: 16
+          }}
+        >
+          {label}
+        </Text>
+        <CrossFade value={checked ? 'on' : 'off'}>
+          <RadioMark on={checked} />
+        </CrossFade>
+      </Animated.View>
     </Pressable>
   )
 }

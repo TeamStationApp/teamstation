@@ -186,8 +186,11 @@ async function click(label: string): Promise<void> {
     element?.click()
   })
 }
+/** Whether the screen offers it: one fading away, hidden, is not offered. */
 const shown = (label: string): boolean =>
-  document.querySelector(`[aria-label="${label}"]`) != null
+  [...document.querySelectorAll(`[aria-label="${label}"]`)].some(
+    node => node.closest('[aria-hidden="true"]') == null
+  )
 /** The batting order the roster sheet shows, by name. */
 const order = (): string[] =>
   [...document.querySelectorAll('[aria-label^="Reorder "]')].map(

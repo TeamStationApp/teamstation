@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GameRulesForGame } from '../../common/gameRules/forGame'
@@ -16,12 +16,23 @@ import { rulesSummary } from '../../common/gameRules/summary'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import { CrossFade } from '../components/CrossFade'
 import { FadeView } from '../components/FadeView'
+import { Reveal } from '../components/Reveal'
+import { SectionHeader } from '../components/SectionHeader'
 import type { StringKey } from '../locales/en_US'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import {
+  NOTICE_CARD_GAP,
+  NoticeCardAction,
+  NoticeCardActions
+} from './NoticeCardActions'
 import { RULE_GROUPS, ruleLabel, ruleValue } from './ruleLabels'
 import { ScoringRadioRow } from './ScoringRadioRow'
-import { ScoringError, ScoringSheet } from './ScoringSheet'
+import {
+  ScoringError,
+  ScoringSheet,
+  ScoringSheetPresence
+} from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 
 /** A team as the card names it: "Hawks (C)", or the name alone with no division. */
@@ -129,6 +140,10 @@ export function RulesCard({
   gameId: string
   onDismiss: () => void
   onAnswered: (answer: GameRulesAnswer) => void
+  /**
+   * Where the card starts: below ☰ (`toastTopBelow`), which a phone's status
+   * bar moves down; the web's 62 by default.
+   */
   top?: number
 }): React.ReactElement {
   const theme = useTheme()
@@ -136,27 +151,21 @@ export function RulesCard({
   // Drawn while up, and while it fades out after.
   const [drawn, setDrawn] = useState(shown)
   if (shown && !drawn) setDrawn(true)
-  const textButton = (
-    label: string,
-    onPress: () => void
-  ): React.ReactElement => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-    >
+  const [first, second, pair] = rulesCardLines(rules, teams)
+  const line = (words: string): React.ReactElement => (
+    // A line the rules change cross-fades where it stands.
+    <CrossFade value={words}>
       <Text
         style={{
+          fontFamily: theme.regularTextFont,
           color: theme.scoringInstructionText,
-          fontFamily: theme.semiBoldTextFont
+          fontSize: 14
         }}
       >
-        {label}
+        {words}
       </Text>
-    </Pressable>
+    </CrossFade>
   )
-  const [first, ...rest] = rulesCardLines(rules, teams)
   return (
     <View
       // The card takes every touch on it while it is up, and none as it goes
@@ -180,100 +189,82 @@ export function RulesCard({
               borderColor: theme.scoringInstructionBorder,
               backgroundColor: theme.scoringInstructionBackground,
               padding: 12,
-              gap: 6
+              gap: NOTICE_CARD_GAP
             }}
           >
-            <CrossFade value={first}>
-              <Text
-                accessibilityLiveRegion="polite"
-                style={{
-                  fontFamily: theme.semiBoldTextFont,
-                  color: theme.scoringInstructionText,
-                  fontSize: 16
-                }}
-              >
-                {first}
-              </Text>
-            </CrossFade>
-            {rest.map((line, index) => (
-              // By its place, so a line the rules change cross-fades.
-              <CrossFade key={index} value={line}>
+            {/* A line that re-wraps eases the card to its new height, and
+                the pair's line grows in or out with its gap: the card never
+                takes a new height in one frame. */}
+            <Reveal resizes>
+              <CrossFade value={first}>
                 <Text
+                  accessibilityLiveRegion="polite"
                   style={{
-                    fontFamily: theme.regularTextFont,
+                    fontFamily: theme.semiBoldTextFont,
                     color: theme.scoringInstructionText,
-                    fontSize: 14
+                    fontSize: 16
                   }}
                 >
-                  {line}
+                  {first}
                 </Text>
               </CrossFade>
-            ))}
-            <View
-              testID="rulesCardActions"
-              style={{
-                flexDirection: 'row',
-                justifyContent: 'flex-end',
-                alignItems: 'center',
-                gap: 12
-              }}
-            >
-              {textButton(lstrings.scoring_rules_dismiss, onDismiss)}
-              {textButton(lstrings.scoring_rules_all, () => {
-                setOpen('all')
-              })}
+            </Reveal>
+            <Reveal resizes>{line(second)}</Reveal>
+            <Reveal resizes shown={pair != null} gapBefore={NOTICE_CARD_GAP}>
+              {pair == null ? null : line(pair)}
+            </Reveal>
+            <NoticeCardActions testID="rulesCardActions">
+              <NoticeCardAction
+                label={lstrings.scoring_rules_dismiss}
+                onPress={onDismiss}
+              />
+              <NoticeCardAction
+                label={lstrings.scoring_rules_all}
+                onPress={() => {
+                  setOpen('all')
+                }}
+              />
               {editable && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={lstrings.scoring_rules_game}
+                <NoticeCardAction
+                  filled
+                  label={lstrings.scoring_rules_game}
                   onPress={() => {
                     setOpen('game')
                   }}
-                  style={{
-                    minHeight: 44,
-                    paddingHorizontal: 16,
-                    borderRadius: theme.rem(theme.radiusRem),
-                    backgroundColor: theme.scoringSafeColor,
-                    justifyContent: 'center'
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: theme.scoringDecisionText,
-                      fontFamily: theme.semiBoldTextFont
-                    }}
-                  >
-                    {lstrings.scoring_rules_game}
-                  </Text>
-                </Pressable>
+                />
               )}
-            </View>
+            </NoticeCardActions>
           </View>
         </FadeView>
       )}
-      {shown && open === 'all' && (
-        <AllRulesSheet
-          rules={rules}
-          onClose={() => {
-            setOpen(null)
-          }}
-        />
-      )}
-      {shown && open === 'game' && editable && (
-        <GameRulesSheet
-          presetId={rules.presetId}
-          own={own}
-          client={client}
-          gameId={gameId}
-          onClose={() => {
-            setOpen(null)
-          }}
-          onAnswered={answer => {
-            setOpen(null)
-            onAnswered(answer)
-          }}
-        />
-      )}
+      {/* Each sheet leaves the way it came, drawn as it last was. */}
+      <ScoringSheetPresence open={shown && open === 'all'}>
+        {() => (
+          <AllRulesSheet
+            rules={rules}
+            onClose={() => {
+              setOpen(null)
+            }}
+          />
+        )}
+      </ScoringSheetPresence>
+      <ScoringSheetPresence open={shown && open === 'game' && editable}>
+        {() => (
+          <GameRulesSheet
+            presetId={rules.presetId}
+            own={own}
+            client={client}
+            gameId={gameId}
+            onClose={() => {
+              setOpen(null)
+            }}
+            onAnswered={answer => {
+              setOpen(null)
+              onAnswered(answer)
+            }}
+          />
+        )}
+      </ScoringSheetPresence>
     </View>
   )
 }
@@ -302,16 +293,10 @@ export function AllRulesSheet({
       <View style={{ gap: 16 }}>
         {RULE_GROUPS.map(group => (
           <View key={group.title} style={{ gap: 4 }}>
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: theme.scoringSurface.text,
-                fontFamily: theme.boldTextFont,
-                fontSize: 16
-              }}
-            >
-              {lstrings[group.title]}
-            </Text>
+            {/* The app's section label, set apart from the rows under it. */}
+            <View accessibilityRole="header">
+              <SectionHeader title={lstrings[group.title]} uppercase={false} />
+            </View>
             {group.keys.map(key => {
               const label = ruleLabel(key)
               const value = ruleValue(key, rules.rules)

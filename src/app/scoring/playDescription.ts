@@ -256,6 +256,19 @@ function runnerWords(
 }
 
 /**
+ * Whether the play `batter` batted in, in the game after the edit, is a home
+ * run past his team's limit (`ts_hr_over_limit`): the latest play he batted
+ * in, read from the end.
+ */
+function overTheLimit(after: GameState, batter: number): boolean {
+  const { currentPlay, allPlays } = after.liveData.plays
+  let play = currentPlay?.matchup.batter.id === batter ? currentPlay : undefined
+  for (let i = allPlays.length - 1; play == null && i >= 0; i--)
+    if (allPlays[i].matchup.batter.id === batter) play = allPlays[i]
+  return play?.result.eventType === 'ts_hr_over_limit'
+}
+
+/**
  * The two lines for one edit. `before` is the game the actions were applied
  * to, `after` the game they made. Omit the secondary pitch clause when a
  * caller presents the pitch sequence separately.
@@ -322,7 +335,11 @@ export function describePlay(
         : words.direction(fielder)
     const to = direction == null ? '' : ` to ${direction}`
     const hit = HITS[result.eventType]
-    if (hit != null) {
+    if (overTheLimit(after, batter)) {
+      // The engine makes a home run past the team's limit the batter's out,
+      // whatever was posted, as the narration and the rule notice say.
+      primary = `${name} out, home run over the limit`
+    } else if (hit != null) {
       primary = `${name} ${trajectory == null ? '' : `${trajectory} `}${hit}${to}`
       // Thrown out stretching it.
       if (batterOut != null) {

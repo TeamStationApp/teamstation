@@ -4187,19 +4187,24 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     expect(text()).includes('Home run type')
     expect(checked('Over the fence')).equals('true')
     await press('Cancel')
+    // Each sheet slides away, then is gone.
+    await fadeDone()
     expect(document.querySelector('[role="radio"]')).equals(null)
     expect(live.actions).deep.equals([])
 
     // So does the confirmation's.
     await overTheFence()
     await press('Confirm')
+    await fadeDone()
     expect(text()).includes('1st home run — over the limit of 0. Batter out.')
     await press('Cancel')
+    await fadeDone()
     expect(text()).not.includes('over the limit of 0')
     expect(live.actions).deep.equals([])
 
     await overTheFence()
     await press('Confirm')
+    await fadeDone()
     await press('Confirm Home Run')
     await step(() =>
       field().onTrajectoryAccepted?.(45, field().interaction!.generation)
