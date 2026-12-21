@@ -105,7 +105,10 @@ export function FieldManagerScreen({
           id: null,
           placeId: `mock-${mockLeague.id}-${name}`,
           name,
-          address: `${mockLeague.city} · ${mockLeague.fields.filter(f => f.venueName === name).length} fields`,
+          address: (() => {
+            const count = mockLeague.fields.filter(f => f.venueName === name).length
+            return `${mockLeague.city} · ${count} ${count === 1 ? 'field' : 'fields'}`
+          })(),
           owners: [{ claimId: `mock-${name}`, leagueId: mockLeague.id, name: mockLeague.name }],
           pendingClaim: false,
           claimed: true,
@@ -126,7 +129,10 @@ export function FieldManagerScreen({
               ...inventedVenues,
               ...(items ?? []).filter(item => item.group === group && forLeague(item))
             ]
-          : (items ?? []).filter(item => item.group === group)
+          : // A league's manager lists other venues only for a search.
+            mockLeague != null && query.trim() === ''
+            ? []
+            : (items ?? []).filter(item => item.group === group)
     }))
     .filter(entry => entry.rows.length > 0)
   return (
@@ -146,7 +152,7 @@ export function FieldManagerScreen({
           leadingIcon="search"
           autoCapitalize="words"
         />
-        {position === null && query === '' && (
+        {position === null && query === '' && mockLeague == null && (
           <Text style={styles.note}>
             Allow location access to see claimed venues near you. Your leagues’
             venues are listed either way.

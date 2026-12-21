@@ -52,7 +52,7 @@ export function SeasonPickScreen({
                   subtitle={`${season.dates} · ${count} ${count === 1 ? 'division' : 'divisions'}`}
                   emblemIcon="event"
                   selected={season.id === chosen}
-                  trailing={season.id === chosen ? 'Selected' : undefined}
+                  badgeLabel={season.id === chosen ? 'Selected' : undefined}
                   accessibilityLabel={`${season.name}${season.id === chosen ? ', selected' : ''}`}
                   onPress={() => {
                     chooseSeason(league.id, season.id)

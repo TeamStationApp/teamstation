@@ -122,7 +122,15 @@ export function LeagueSearchScreen({
         {words !== '' && (
           <Animated.View entering={FADE_IN} exiting={FADE_OUT} layout={ROW_MOVE}>
             {found.length === 0 ? (
-              <Text style={styles.meta}>No league you’re an admin of matches.</Text>
+              <Text style={styles.meta}>
+                {mock.leagues.some(
+                  league =>
+                    (league.own || mock.addedLeagueIds.includes(league.id)) &&
+                    `${league.name} ${league.city}`.toLowerCase().includes(words)
+                )
+                  ? 'Already in this schedule.'
+                  : 'No league you’re an admin of matches.'}
+              </Text>
             ) : (
               <CardThemeScope>
                 <ListCard>
