@@ -1,6 +1,12 @@
 import type { RatingDefinition } from './assessmentRubric'
 
 export type AssessmentState = 'setup' | 'open' | 'closed'
+/** Every state, in order: the values the list's `state` filter takes. */
+export const assessmentStates: readonly AssessmentState[] = [
+  'setup',
+  'open',
+  'closed'
+]
 
 export interface AssessmentSummary {
   id: string
@@ -13,6 +19,11 @@ export interface AssessmentSummary {
   closedBy: string | null
   playerCount: number
   assessorCount: number
+  /**
+   * On the list: whether the signed-in person is one of its assessors and may
+   * still rate (`eligibleAssessorOne`), as the detail's `assigned` says.
+   */
+  assigned?: boolean
 }
 
 export interface AssessmentPerson {

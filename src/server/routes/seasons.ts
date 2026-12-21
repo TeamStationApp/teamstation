@@ -875,6 +875,23 @@ export function valuesAsked(
   return values as string[]
 }
 
+/**
+ * `valuesAsked`, each one of `allowed`: a value it does not take answers 400
+ * naming it.
+ */
+export function valuesAmong<T extends string>(
+  asked: unknown,
+  name: string,
+  allowed: readonly T[]
+): T[] | undefined {
+  const values = valuesAsked(asked, name)
+  const unknown = values?.find(
+    value => !(allowed as readonly string[]).includes(value)
+  )
+  if (unknown != null) throw badRequest(`Unknown ${name}: ${unknown}`)
+  return values as T[] | undefined
+}
+
 /** The `externalId` filter of `GET /events`, `GET /users` and `GET /teams`. */
 export function externalIdsAsked(asked: unknown): string[] | undefined {
   return valuesAsked(asked, 'externalId')

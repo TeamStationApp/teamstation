@@ -1,6 +1,14 @@
 import type { DraftMetricMapping, DraftRatings } from './draftRatings'
 
 export type DraftState = 'setup' | 'live' | 'paused' | 'finished' | 'published'
+/** Every state, in order: the values the list's `state` filter takes. */
+export const draftStates: readonly DraftState[] = [
+  'setup',
+  'live',
+  'paused',
+  'finished',
+  'published'
+]
 /** Snake reverses the team order every other round; round robin repeats it. */
 export type DraftPickOrder = 'snake' | 'round_robin'
 export const draftPickOrders: readonly DraftPickOrder[] = [

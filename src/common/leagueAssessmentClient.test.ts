@@ -89,6 +89,32 @@ describe('league assessment client', () => {
     })
     response = { canAdmin: false, assessments: [fixture.assessment] }
     expect((await api.list(league)).assessments).length(1)
+    expect(captured.at(-1)?.path).eq('/leagues/my%2Fleague/assessments')
+    // A summary from a server that does not send `assigned` still parses.
+    const summary: Record<string, unknown> = { ...fixture.assessment }
+    delete summary.assigned
+    response = { canAdmin: false, assessments: [summary] }
+    const [plain] = (await api.list(league)).assessments
+    expect(plain.assigned).eq(undefined)
+    expect(plain.name).eq(summary.name)
+    // `assigned` is kept, and each state asked for is its own `state=`.
+    response = {
+      canAdmin: false,
+      assessments: [{ ...summary, assigned: true, extra: 1 }]
+    }
+    const [mine] = (await api.list(league, { state: ['open', 'closed'] }))
+      .assessments
+    expect(mine.assigned).eq(true)
+    expect(mine).not.have.property('extra')
+    expect(captured.at(-1)?.path).eq(
+      '/leagues/my%2Fleague/assessments?state=open&state=closed'
+    )
+    response = { canAdmin: false, assessments: [{ ...summary, assigned: 1 }] }
+    let refused: unknown
+    await api.list(league).catch((error: unknown) => {
+      refused = error
+    })
+    expect(refused).instanceOf(TypeError)
     response = { id: 'new' }
     expect(await api.create(league, { id: 'new', name: 'Sunday' })).deep.eq(
       response

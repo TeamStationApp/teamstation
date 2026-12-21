@@ -641,6 +641,41 @@ describe('the API document', function () {
     expect(twice).deep.equals([])
   })
 
+  it('filters the league assessment and draft lists by state, repeated, and lists whether each assessment is the reader’s to rate', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    for (const [route, states] of [
+      ['/leagues/{leagueId}/assessments', ['setup', 'open', 'closed']],
+      [
+        '/leagues/{leagueId}/drafts',
+        ['setup', 'live', 'paused', 'finished', 'published']
+      ]
+    ] as const) {
+      const state = paths[route].get.parameters.filter(
+        (parameter: { name: string }) => parameter.name === 'state'
+      )
+      expect(state, route).has.lengthOf(1)
+      expect(state[0], route).deep.include({
+        in: 'query',
+        required: false,
+        style: 'form',
+        explode: true
+      })
+      expect(state[0].schema, route).deep.eq({
+        type: 'array',
+        items: { type: 'string', enum: states }
+      })
+    }
+    const listed =
+      paths['/leagues/{leagueId}/assessments'].get.responses[200].content[
+        'application/json'
+      ].schema
+    expect(listed.required).deep.eq(['canAdmin', 'assessments'])
+    expect(listed.properties.assessments.items.required).includes('assigned')
+    expect(
+      listed.properties.assessments.items.properties.assigned
+    ).deep.include({ type: 'boolean' })
+  })
+
   it('says who may read public games, and what a public list takes', function () {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const names = (route: string): string[] =>

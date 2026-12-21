@@ -12,8 +12,10 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { recordStatements } from '../../test/pgStatements'
 import { previewEnrollment } from '../assessments/enrollment'
 import type { Actor } from '../auth/sessions'
+import { afterCommitsSettled } from '../db/atomic'
 import { imageUrl } from '../media/imageUrls'
 import { searchOnce } from '../search/engine'
 import { draftTeamSearch, listDrafts, readDraftBoard } from './board'
@@ -779,6 +781,77 @@ describe('current assessment results in a separate draft pool', function () {
       'notFound'
     )
     expect((await listDrafts(f.h.db, admin, f.leagueA)).drafts).deep.eq([])
+  })
+  it('lists only the drafts in the states asked for, with no transaction or lock, and keeps the lock without a filter', async () => {
+    for (const state of ['live', 'paused', 'finished', 'published'] as const) {
+      await createDraft(f.h.db, admin, f.leagueA, {
+        id: 'draft-' + state,
+        name: state + ' draft',
+        seasonId: f.seasonA
+      })
+      await f.h.db
+        .updateTable('league_drafts')
+        .set({ state })
+        .where('id', '=', 'draft-' + state)
+        .execute()
+    }
+    // Nothing a creation queued after its commit is still running.
+    await afterCommitsSettled()
+    const filtered = await recordStatements(
+      async () => await listDrafts(f.h.db, admin, f.leagueA, ['live', 'paused'])
+    )
+    expect(filtered.result.drafts.map(d => d.id).sort()).deep.eq([
+      'draft-live',
+      'draft-paused'
+    ])
+    const texts = (sent: Array<{ text: string }>): string[] =>
+      sent.map(each => each.text)
+    expect(texts(filtered.sent).filter(t => /^begin/i.test(t))).deep.eq([])
+    expect(
+      texts(filtered.sent).filter(t =>
+        t.includes('pg_advisory_xact_lock_shared')
+      )
+    ).deep.eq([])
+    const everything = await recordStatements(
+      async () => await listDrafts(f.h.db, admin, f.leagueA)
+    )
+    expect(everything.result.drafts.map(d => d.id).sort()).deep.eq(
+      [
+        id,
+        'draft-finished',
+        'draft-live',
+        'draft-paused',
+        'draft-published'
+      ].sort()
+    )
+    expect(texts(everything.sent).filter(t => /^begin/i.test(t))).has.lengthOf(
+      1
+    )
+    expect(
+      texts(everything.sent).filter(t =>
+        t.includes('pg_advisory_xact_lock_shared')
+      )
+    ).has.lengthOf(1)
+    // A head coach of a draft team reads only theirs, filtered the same way.
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    expect(
+      (await listDrafts(f.h.db, manager, f.leagueA, ['setup'])).drafts.map(
+        d => d.id
+      )
+    ).deep.eq([id])
+    // The coach may see the league's drafts: none in these states is a list.
+    expect(await listDrafts(f.h.db, manager, f.leagueA, ['live'])).deep.eq({
+      canAdmin: false,
+      drafts: []
+    })
+    // Who coaches no draft team is refused, whatever the states.
+    await edit({ action: 'teams', teamIds: [] })
+    for (const states of [undefined, ['setup'], ['live']] as const)
+      expect(
+        await listDrafts(f.h.db, manager, f.leagueA, states).catch(
+          (e: unknown) => e
+        )
+      ).property('code', 'notFound')
   })
   it('retains imported identities, reads the latest sources for every entrant and leaves accepted picks untouched', async () => {
     expect((await board(admin)).editableSources).deep.eq([])

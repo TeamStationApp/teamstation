@@ -17,17 +17,21 @@ import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import {
   actor,
+  demoLocality,
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
-import { atomic } from '../db/atomic'
+import { recordStatements } from '../../test/pgStatements'
+import { afterCommitsSettled, atomic } from '../db/atomic'
 import { makeDatabase } from '../db/database'
+import { rolesReadIn } from '../db/readOnce'
 import { imageUrl } from '../media/imageUrls'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
 import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
 import { searchOnce } from '../search/engine'
+import { eligibleAssessorOne } from './access'
 import { readAssessmentPeople } from './people'
 import {
   readAssessment,
@@ -64,6 +68,11 @@ const ratings = [
   },
   { id: 'note', letter: 'D', name: 'Field note', description: '', type: 'text' }
 ]
+/**
+ * The statements of one list request's transaction, from its `begin` to its
+ * `commit`, whatever the league's or the person's number of assessments.
+ */
+const LIST_STATEMENTS = 12
 const first = userIdOfGumbo(103)
 const second = userIdOfGumbo(104)
 const player = userIdOfGumbo(106)
@@ -677,6 +686,217 @@ describe('league player assessment HTTP lifecycle', function () {
       writer.status === 200 ? 2 : null
     )
     await entry(103, 'infield', 3, writer.status === 200 ? 1 : 0, 409)
+  })
+
+  it('lists whether each assessment is the reader’s to rate, filtered by state, in one transaction of a pinned statement count that reads the roles once', async () => {
+    const { db } = f.h
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 7 })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PATCH', '', { state: 'open' })
+    interface Listed {
+      assessments: Array<{ id: string; state: string; assigned: boolean }>
+    }
+    /** One list request, and the statements of its own transaction. */
+    const list = async (
+      league: string,
+      user: number,
+      query = ''
+    ): Promise<{ answer: Listed; statements: string[] }> => {
+      let pooled: unknown = 'unread'
+      await afterCommitsSettled()
+      const { result, sent } = await recordStatements(
+        async () => {
+          const response = await f.h.request(
+            'GET',
+            `/leagues/${league}/assessments${query}`,
+            undefined,
+            user
+          )
+          const text = await response.text()
+          expect(response.status, text).eq(200)
+          return JSON.parse(text) as Listed
+        },
+        {
+          hold: statement => {
+            // The request's caches are its transaction's, never the pool's.
+            if (statement.text.includes('from "league_assessments" as "a"'))
+              pooled = rolesReadIn(db)
+            return undefined
+          }
+        }
+      )
+      expect(pooled, 'the list ran').not.eq('unread')
+      expect(pooled, 'no roles cached on the shared pool').eq(undefined)
+      // The transaction the list's own read ran in, begin to commit.
+      const read = sent.findIndex(each =>
+        each.text.includes('from "league_assessments" as "a"')
+      )
+      const pid = sent[read].pid
+      const mine = sent.filter(each => each.pid === pid)
+      let begin = mine.indexOf(sent[read])
+      while (begin > 0 && !/^begin/i.test(mine[begin].text)) begin--
+      expect(mine[begin].text, 'the list runs in a transaction').match(
+        /^begin/i
+      )
+      const statements: string[] = []
+      for (const each of mine.slice(begin)) {
+        statements.push(each.text)
+        if (/^(commit|rollback)/i.test(each.text)) break
+      }
+      return { answer: result, statements }
+    }
+    const assignedOf = (answer: Listed): Record<string, boolean> =>
+      Object.fromEntries(answer.assessments.map(a => [a.id, a.assigned]))
+
+    // The assigned, eligible assessor; an admin who is not assigned.
+    const one = await list(f.leagueA, 103, '?state=open')
+    expect(assignedOf(one.answer)).deep.eq({ 'day-one': true })
+    expect(assignedOf((await list(f.leagueA, 101)).answer)).deep.eq({
+      'day-one': false
+    })
+    // Pinned: begin, the actor, the roles, the access probes, the
+    // eligibility read, the list, commit.
+    expect(one.statements, one.statements.join('\n')).has.lengthOf(
+      LIST_STATEMENTS
+    )
+    // The roles and the account are read once however many checks ask.
+    const reads = (statements: string[], pattern: RegExp): number =>
+      statements.filter(each => pattern.test(each)).length
+    expect(
+      reads(
+        one.statements,
+        /^select "user_id", "scope_type", "scope_id", "role" from "scope_roles"/
+      )
+    ).eq(1)
+    expect(
+      reads(
+        one.statements,
+        /^select "is_admin", "disabled_at", "merged_into", "login_enabled" from "users"/
+      )
+    ).eq(1)
+    expect(reads(one.statements, /pg_advisory/)).eq(0)
+
+    // Assigned, but not eligible: a site admin, who can read the list, put
+    // on it directly with no tie to the league (`eligibleAssessorOne`).
+    await db
+      .insertInto('assessment_assessors')
+      .values({ assessment_id: 'day-one', user_id: userIdOfGumbo(105) })
+      .execute()
+    expect(
+      await db
+        .selectFrom('users')
+        .select('id')
+        .where('id', '=', userIdOfGumbo(105))
+        .where(eligibleAssessorOne(f.leagueA))
+        .executeTakeFirst()
+    ).eq(undefined)
+    expect(assignedOf((await list(f.leagueA, 105)).answer)).deep.eq({
+      'day-one': false
+    })
+
+    // 20 closed assessments of 300 players each: `state=open` answers only
+    // the open one, at the same statements.
+    const crowd = Array.from({ length: 300 }, (_, i) => 2001 + i)
+    await insertFixtureUsers(
+      db,
+      crowd.map(id => ({
+        id,
+        legacyId: 'usr_crowd_' + id,
+        display_name: 'Demo Crowd ' + id,
+        first_name: 'Demo',
+        last_name: 'Crowd ' + id
+      }))
+    )
+    for (let n = 0; n < 20; n++) {
+      const id = 'closed-' + n
+      await db
+        .insertInto('league_assessments')
+        .values({
+          id,
+          league_id: f.leagueA,
+          name: 'Closed ' + n,
+          state: 'closed',
+          rubric: JSON.stringify(ratings),
+          closed_at: new Date(),
+          closed_by: userIdOfGumbo(101)
+        })
+        .execute()
+      await db
+        .insertInto('assessment_players')
+        .values(
+          crowd.map((gumbo, i) => ({
+            assessment_id: id,
+            user_id: userIdOfGumbo(gumbo),
+            number: i
+          }))
+        )
+        .execute()
+      await db
+        .insertInto('assessment_assessors')
+        .values({ assessment_id: id, user_id: first })
+        .execute()
+    }
+    const many = await list(f.leagueA, 103, '?state=open')
+    expect(many.answer.assessments.map(a => a.id)).deep.eq(['day-one'])
+    expect(many.statements).deep.eq(one.statements)
+    const all = await list(f.leagueA, 103)
+    expect(all.answer.assessments).has.lengthOf(21)
+    expect(all.statements).has.lengthOf(LIST_STATEMENTS)
+    // A state it does not take answers 400 naming it.
+    const refused = await f.h.request(
+      'GET',
+      `/leagues/${f.leagueA}/assessments?state=open&state=bogus`,
+      undefined,
+      103
+    )
+    expect(refused.status).eq(400)
+    expect(await refused.text()).includes('bogus')
+
+    // The same person in 10 leagues: each league's list costs the same.
+    const leagues: string[] = []
+    for (let n = 0; n < 9; n++) {
+      const response = await f.h.request(
+        'POST',
+        '/leagues',
+        {
+          name: 'Demo League ' + n,
+          idempotencyKey: 'list-league-' + n,
+          locality: demoLocality,
+          timezone: 'UTC'
+        },
+        101
+      )
+      expect(response.status, await response.clone().text()).eq(201)
+      const league = ((await response.json()) as { id: string }).id
+      leagues.push(league)
+      await db
+        .insertInto('league_members')
+        .values({ id: 'list_lm_' + n, league_id: league, user_id: first })
+        .execute()
+      await db
+        .insertInto('league_assessments')
+        .values({
+          id: 'open-' + n,
+          league_id: league,
+          name: 'Open ' + n,
+          state: 'open',
+          rubric: JSON.stringify(ratings)
+        })
+        .execute()
+      await db
+        .insertInto('assessment_assessors')
+        .values({ assessment_id: 'open-' + n, user_id: first })
+        .execute()
+    }
+    for (const league of [f.leagueA, ...leagues]) {
+      const each = await list(league, 103, '?state=open')
+      expect(
+        each.answer.assessments.map(a => a.assigned),
+        league
+      ).deep.eq([true])
+      expect(each.statements, league).has.lengthOf(LIST_STATEMENTS)
+    }
   })
 
   it('S1: answers the added people’s pictures and Search’s lines in a fixed number of statements, and nowhere else', async () => {

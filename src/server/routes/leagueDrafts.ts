@@ -2,6 +2,7 @@ import type { Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, unauthorized } from '../../common/errors'
+import { draftStates } from '../../common/leagueDrafts'
 import { requestBody } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -13,6 +14,7 @@ import { changeDraftState, confirmPick } from '../drafts/turns'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { valuesAmong } from './seasons'
 
 export function registerLeagueDraftRoutes(
   router: Router,
@@ -36,7 +38,8 @@ export function registerLeagueDraftRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId } = ctx(req)
-      res.json(await listDrafts(db, actor, leagueId))
+      const states = valuesAmong(req.query.state, 'state', draftStates)
+      res.json(await listDrafts(db, actor, leagueId, states))
     })
   )
   router.post(

@@ -12,6 +12,7 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
+import { stateQuery } from './leagueAssessmentClient'
 import type {
   DraftBoard,
   DraftChoices,
@@ -250,8 +251,10 @@ interface VersionedDraft {
   version: number
 }
 interface LeagueDraftClient {
+  /** The league's drafts; with `state`, only those in these states. */
   list: (
-    leagueId: string
+    leagueId: string,
+    filter?: { state?: ReadonlyArray<DraftSummary['state']> }
   ) => Promise<{ canAdmin: boolean; drafts: DraftSummary[] }>
   create: (
     leagueId: string,
@@ -315,10 +318,10 @@ interface LeagueDraftClient {
 }
 export function leagueDraftClient(request: Request): LeagueDraftClient {
   return {
-    list: async leagueId =>
+    list: async (leagueId, filter = {}) =>
       await request(
         'GET',
-        root(leagueId),
+        root(leagueId) + stateQuery(filter.state),
         asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
       ),
     create: async (leagueId, id, name, seasonId, pickOrder) =>

@@ -11,6 +11,7 @@ import type {
   AssessmentPlayer,
   AssessmentResult,
   AssessmentResults,
+  AssessmentState,
   AssessmentSummary,
   AssessorObservation,
   CombinedReading
@@ -60,13 +61,28 @@ function summary(
   }
 }
 
+/**
+ * The league's assessments the actor may see, newest first; with `states`,
+ * only those in one of them. Each says whether the actor is one of its
+ * assessors and may still rate (`assigned`, the detail's rule): one
+ * eligibility read for the list and one correlated `exists` per row, never a
+ * read per assessment.
+ */
 export async function listAssessments(
   db: Kysely<Database>,
   actor: Actor,
-  leagueId: string
+  leagueId: string,
+  states?: readonly AssessmentState[]
 ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> {
   const access = await leagueAssessmentAccess(db, actor, leagueId)
   if (!access.view) throw notFound()
+  const eligible =
+    (await db
+      .selectFrom('users')
+      .select('id')
+      .where('id', '=', actor.userId)
+      .where(eligibleAssessorOne(leagueId))
+      .executeTakeFirst()) != null
   const records = await db
     .selectFrom('league_assessments as a')
     .leftJoin('users as closer', 'closer.id', 'a.closed_by')
@@ -82,9 +98,21 @@ export async function listAssessments(
         .select(b => b.fn.countAll<number>().as('n'))
         .whereRef('s.assessment_id', '=', 'a.id')
         .as('assessorCount'),
+      eb
+        .exists(
+          eb
+            .selectFrom('assessment_assessors as m')
+            .select('m.user_id')
+            .whereRef('m.assessment_id', '=', 'a.id')
+            .where('m.user_id', '=', actor.userId)
+        )
+        .as('mine'),
       'closer.display_name as closedBy'
     ])
     .where('a.league_id', '=', leagueId)
+    .$if(states != null && states.length > 0, query =>
+      query.where('a.state', 'in', states ?? [])
+    )
     .orderBy('a.created_at', 'desc')
     .orderBy('a.id')
     .execute()
@@ -96,14 +124,15 @@ export async function listAssessments(
     : undefined
   return {
     canAdmin: access.admin,
-    assessments: records.map(a =>
-      summary(
+    assessments: records.map(a => ({
+      ...summary(
         a,
         Number(a.playerCount),
         Number(a.assessorCount),
         a.closed_by == null ? null : (safeNames?.get(a.closed_by) ?? a.closedBy)
-      )
-    )
+      ),
+      assigned: eligible && a.mine === true
+    }))
   }
 }
 

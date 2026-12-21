@@ -1,3 +1,5 @@
+import { draftStates } from '../../common/leagueDrafts'
+
 const text = { type: 'string' }
 const strings = { type: 'array', items: text, uniqueItems: true }
 const version = { type: 'integer', minimum: 0 }
@@ -88,6 +90,20 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     'get',
     'List drafts visible to this league administrator or participating Manager/Head Coach'
   )
+  const listed = paths[root].get as { parameters: unknown[] }
+  listed.parameters.push({
+    name: 'state',
+    in: 'query',
+    required: false,
+    schema: {
+      type: 'array',
+      items: { type: 'string', enum: [...draftStates] }
+    },
+    style: 'form',
+    explode: true,
+    description:
+      'Only drafts in these states; repeat it for several. Left out, every state.'
+  })
   route(
     root,
     'post',

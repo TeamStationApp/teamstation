@@ -78,6 +78,14 @@ describe('typed draft requests', () => {
     }
     response = { canAdmin: true, drafts: [] }
     expect((await api.list(league)).drafts).length(0)
+    expect(calls.at(-1)?.[1]).eq('/leagues/A%2FB/drafts')
+    // One `state=` per state asked for.
+    await api.list(league, { state: ['live', 'paused'] })
+    expect(calls.at(-1)).deep.eq([
+      'GET',
+      '/leagues/A%2FB/drafts?state=live&state=paused',
+      undefined
+    ])
     response = { id: 'new' }
     expect((await api.create(league, 'new', 'Sunday draft', 'season')).id).eq(
       'new'

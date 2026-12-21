@@ -288,9 +288,11 @@ interface Setup {
   playbackUrl?: (videoId: string) => string | null
   /** The person umpires for a league: Home offers Help Umpire. */
   onOpenUmpireSchedule?: () => void
-  /** A league's assessments and drafts, by league id. */
+  /**
+   * A league's assessments and drafts, by league id, of which the list answers
+   * those in the states asked for, as the server does.
+   */
   assessments?: (leagueId: string) => Promise<unknown[]>
-  assessment?: (leagueId: string, id: string) => Promise<unknown>
   drafts?: (leagueId: string) => Promise<unknown[]>
   /** Given, Home can open a started assessment and draft. */
   runs?: boolean
@@ -307,6 +309,8 @@ interface Calls {
   details: string[]
   /** Each league's assessments, assessment and drafts asked for. */
   asked: string[]
+  /** Each list asked for, with the states it asked for. */
+  listed: string[]
   /** Each assessment and draft opened, with its league. */
   runs: string[][]
 }
@@ -322,26 +326,28 @@ async function mount(setup: Setup = {}): Promise<Calls> {
     playbacks: [],
     details: [],
     asked: [],
+    listed: [],
     runs: []
   }
   const client = {
     assessments: {
-      list: async (leagueId: string) => {
+      list: async (leagueId: string, filter: { state?: string[] } = {}) => {
         calls.asked.push('assessments ' + leagueId)
+        calls.listed.push(listed('assessments', leagueId, filter.state))
         const list = await (setup.assessments ?? (async () => []))(leagueId)
-        return { canAdmin: false, assessments: list }
+        return { canAdmin: false, assessments: inStates(list, filter.state) }
       },
       detail: async (leagueId: string, id: string) => {
         calls.asked.push('assessment ' + leagueId + ' ' + id)
-        if (setup.assessment == null) throw new Error('No assessment')
-        return await setup.assessment(leagueId, id)
+        throw new Error('Home reads no assessment')
       }
     },
     drafts: {
-      list: async (leagueId: string) => {
+      list: async (leagueId: string, filter: { state?: string[] } = {}) => {
         calls.asked.push('drafts ' + leagueId)
+        calls.listed.push(listed('drafts', leagueId, filter.state))
         const list = await (setup.drafts ?? (async () => []))(leagueId)
-        return { canAdmin: false, drafts: list }
+        return { canAdmin: false, drafts: inStates(list, filter.state) }
       }
     },
     guardedPlayers: async () => {
@@ -1307,14 +1313,35 @@ function pictured(id: string, name: string): PublicGroup {
   })
 }
 
-/** An assessment as a league's list carries it, in `state`. */
+/** A list request as `calls.listed` records it. */
+function listed(
+  kind: string,
+  leagueId: string,
+  state: string[] | undefined
+): string {
+  return `${kind} ${leagueId} ${state == null ? '(all)' : state.join('&')}`
+}
+
+/** The rows in one of `state`, or all of them with none asked for. */
+function inStates(rows: unknown[], state: string[] | undefined): unknown[] {
+  return state == null
+    ? rows
+    : rows.filter(row => state.includes((row as { state: string }).state))
+}
+
+/**
+ * An assessment as a league's list carries it, in `state`; `assigned` when
+ * this person is one of its assessors and may rate.
+ */
 function assessmentRow(
   leagueId: string,
   id: string,
   name: string,
-  state: 'setup' | 'open' | 'closed'
+  state: 'setup' | 'open' | 'closed',
+  assigned = false
 ): unknown {
   return {
+    assigned,
     id,
     leagueId,
     name,
@@ -1370,18 +1397,13 @@ describe('the home screen’s assessments and drafts', function () {
       players: async () => [guarded(7, 'Jordan P')],
       groups: async () => [pictured('lea_alta', 'Alta League')],
       onOpenUmpireSchedule: () => undefined,
-      assessments: async leagueId => [
-        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open'),
-        assessmentRow(leagueId, 'sun', 'Sunday tryouts', 'open'),
-        assessmentRow(leagueId, 'mon', 'Monday tryouts', 'setup'),
-        assessmentRow(leagueId, 'old', 'Old tryouts', 'closed')
-      ],
       // Only Saturday's assessors include this person.
-      assessment: async (leagueId, id) => ({
-        id,
-        name: id === 'sat' ? 'Saturday tryouts' : 'Sunday tryouts',
-        assigned: id === 'sat'
-      }),
+      assessments: async leagueId => [
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open', true),
+        assessmentRow(leagueId, 'sun', 'Sunday tryouts', 'open'),
+        assessmentRow(leagueId, 'mon', 'Monday tryouts', 'setup', true),
+        assessmentRow(leagueId, 'old', 'Old tryouts', 'closed', true)
+      ],
       drafts: async leagueId => [
         draftRow(leagueId, 'd_live', 'Spring draft', 'live'),
         draftRow(leagueId, 'd_paused', 'Fall draft', 'paused'),
@@ -1406,10 +1428,16 @@ describe('the home screen’s assessments and drafts', function () {
       'Run Draft, Spring draft',
       'Run Draft, Fall draft'
     ])
-    // Only the open assessments are read for whether this person rates.
-    const read = calls.asked.filter(call => call.startsWith('assessment '))
-    expect(read).members(['assessment lea_alta sat', 'assessment lea_alta sun'])
-    expect(read).has.lengthOf(2)
+    // Two list requests for the league, each asking only for what Home
+    // shows, and no assessment read for whether this person rates.
+    expect(calls.listed).members([
+      'assessments lea_alta open',
+      'drafts lea_alta live&paused'
+    ])
+    expect(calls.listed).has.lengthOf(2)
+    expect(calls.asked.filter(call => call.startsWith('assessment '))).deep.eq(
+      []
+    )
     for (const label of runRows())
       expect(
         labelled(label).querySelector(
@@ -1434,13 +1462,8 @@ describe('the home screen’s assessments and drafts', function () {
       ],
       assessments: async leagueId => {
         if (leagueId === 'lea_alta') throw new Error('No league')
-        return [assessmentRow(leagueId, 'sat', 'Bay tryouts', 'open')]
+        return [assessmentRow(leagueId, 'sat', 'Bay tryouts', 'open', true)]
       },
-      assessment: async (leagueId, id) => ({
-        id,
-        name: 'Bay tryouts',
-        assigned: true
-      }),
       drafts: async leagueId => {
         if (leagueId === 'lea_alta') throw new Error('No league')
         return [draftRow(leagueId, 'd_bay', 'Bay draft', 'live')]
@@ -1462,13 +1485,8 @@ describe('the home screen’s assessments and drafts', function () {
     const lists = {
       groups: async () => [pictured('lea_alta', 'Alta League')],
       assessments: async (leagueId: string) => [
-        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open')
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open', true)
       ],
-      assessment: async (leagueId: string, id: string) => ({
-        id,
-        name: 'Saturday tryouts',
-        assigned: true
-      }),
       drafts: async (leagueId: string) => [
         draftRow(leagueId, 'd_live', 'Spring draft', 'live')
       ]
@@ -1488,11 +1506,9 @@ describe('the home screen’s assessments and drafts', function () {
     const none = await mount({
       ...lists,
       runs: true,
-      assessment: async (leagueId: string, id: string) => ({
-        id,
-        name: 'Saturday tryouts',
-        assigned: false
-      }),
+      assessments: async (leagueId: string) => [
+        assessmentRow(leagueId, 'sat', 'Saturday tryouts', 'open')
+      ],
       drafts: async (leagueId: string) => [
         draftRow(leagueId, 'd_setup', 'Spring draft', 'setup')
       ]
@@ -1503,6 +1519,62 @@ describe('the home screen’s assessments and drafts', function () {
     expect(none.asked).includes('drafts lea_alta')
     expect(text()).not.includes('ASSESSMENTS AND DRAFTS')
     expect(runRows()).deep.equals([])
+  })
+
+  it('reads at most four leagues at a time, two list requests each', async function () {
+    const leagues = Array.from({ length: 12 }, (_, i) =>
+      pictured(`lea_${String(i).padStart(2, '0')}`, `League ${i}`)
+    )
+    // Each list answers only when let go, so the requests pile up as they
+    // would on a slow network.
+    const held: Array<() => void> = []
+    const inFlight = new Map<string, number>()
+    let most = 0
+    const hold = async <T,>(leagueId: string, rows: T): Promise<T> => {
+      inFlight.set(leagueId, (inFlight.get(leagueId) ?? 0) + 1)
+      most = Math.max(most, inFlight.size)
+      await new Promise<void>(resolve => held.push(resolve))
+      const left = (inFlight.get(leagueId) ?? 1) - 1
+      if (left === 0) inFlight.delete(leagueId)
+      else inFlight.set(leagueId, left)
+      return rows
+    }
+    const calls = await mount({
+      runs: true,
+      groups: async () => leagues,
+      assessments: async leagueId =>
+        await hold(leagueId, [
+          assessmentRow(leagueId, 'a_' + leagueId, 'Tryouts', 'open', true)
+        ]),
+      drafts: async leagueId =>
+        await hold(leagueId, [
+          draftRow(leagueId, 'd_' + leagueId, 'Draft', 'live')
+        ])
+    })
+    for (let round = 0; round < 12 && calls.listed.length < 24; round++) {
+      await act(async () => {
+        await delay(5)
+      })
+      expect(inFlight.size).at.most(4)
+      await act(async () => {
+        for (const release of held.splice(0)) release()
+        await delay(5)
+      })
+    }
+    await act(async () => {
+      for (const release of held.splice(0)) release()
+      await delay(20)
+    })
+    expect(most).eq(4)
+    expect(calls.listed).has.lengthOf(24)
+    for (const league of leagues) {
+      expect(calls.listed).includes(`assessments ${league.id} open`)
+      expect(calls.listed).includes(`drafts ${league.id} live&paused`)
+    }
+    expect(calls.asked.filter(call => call.startsWith('assessment '))).deep.eq(
+      []
+    )
+    expect(runRows()).has.lengthOf(24)
   })
 
   it('asks for nothing with no signal', async function () {

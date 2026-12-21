@@ -484,6 +484,88 @@ describe('league draft API decisions at the database boundary', () => {
       }
     )
   })
+  it('reads Home’s state-filtered list outside any transaction and lock, and refuses a state it does not take', async () => {
+    canAdminister = false
+    const live = [
+      { ...draft, id: 'live', state: 'live' },
+      { ...draft, id: 'paused', state: 'paused' }
+    ]
+    await withQueryReplies(
+      [
+        ['with recursive closed', [{ id: 'manager' }]],
+        [
+          'from "league_drafts"',
+          live,
+          q => {
+            expect(q.sql).includes('"state" in ($')
+            expect(q.parameters).include.members(['live', 'paused'])
+            expect(q.sql).include('from "draft_teams"')
+          }
+        ]
+      ],
+      async db => {
+        const opened = mock.method(db, 'transaction')
+        const result = (await request(db, 'GET', collection, undefined, {
+          state: ['live', 'paused']
+        })) as { drafts: Array<{ id: string }> }
+        expect(result.drafts.map(d => d.id)).deep.eq(['live', 'paused'])
+        // No `begin`, and (by the script) no pg_advisory_xact_lock_shared.
+        expect(opened.mock.callCount()).eq(0)
+      }
+    )
+    // Unfiltered, the Drafts screen's read keeps its transaction and lock.
+    await withQueryReplies(
+      [
+        ['pg_advisory_xact_lock_shared', []],
+        ['with recursive closed', [{ id: 'manager' }]],
+        [
+          'from "league_drafts"',
+          live,
+          q => expect(q.sql).not.includes('"state" in')
+        ]
+      ],
+      async db => {
+        const opened = mock.method(db, 'transaction')
+        await request(db, 'GET', collection)
+        expect(opened.mock.callCount()).eq(1)
+      }
+    )
+    for (const state of ['bogus', ['live', 'bogus'], ''])
+      await withQueryReplies([], async db => {
+        await assert.rejects(
+          request(db, 'GET', collection, undefined, { state }),
+          (e: unknown) => {
+            expect(e).to.have.property('code', 'badRequest')
+            if (state !== '')
+              expect(String((e as Error).message)).includes('bogus')
+            return true
+          }
+        )
+      })
+    const list = draftPaths({})['/leagues/{leagueId}/drafts'] as {
+      get: { parameters: Array<{ name: string; in: string }> }
+    }
+    expect(
+      list.get.parameters.filter(p => p.in === 'query' && p.name === 'state')
+    ).deep.eq([
+      {
+        name: 'state',
+        in: 'query',
+        required: false,
+        schema: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['setup', 'live', 'paused', 'finished', 'published']
+          }
+        },
+        style: 'form',
+        explode: true,
+        description:
+          'Only drafts in these states; repeat it for several. Left out, every state.'
+      }
+    ])
+  })
   it('creates and retries an independent season draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
     await fixture(async db => {
       const create = async (

@@ -9,6 +9,7 @@ import { notFound } from '../../common/errors'
 import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
+  type DraftState,
   type DraftSummary,
   type DraftTeamPage,
   teamOnTurn
@@ -64,56 +65,84 @@ function summary(
   }
 }
 
+/**
+ * The league's drafts the actor may see, newest first. With `states` (Home's
+ * read, which only names a draft and opens its board), only those in one of
+ * them, read outside any transaction and under no lock: the board's own read
+ * checks the parent graph when it opens. Without, the Drafts screen's read
+ * holds the shared parent-graph lock in its transaction.
+ */
 export async function listDrafts(
   db: Kysely<Database>,
   actor: Actor,
-  leagueId: string
+  leagueId: string,
+  states?: readonly DraftState[]
 ): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+  if (states != null && states.length > 0)
+    return await draftSummaries(db, actor, leagueId, states)
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
-    const canAdmin = await canAdminister(trx, actor, {
-      kind: 'league',
-      id: leagueId
-    })
-    let selection = trx
-      .selectFrom('league_drafts')
-      .select(summaryFields)
-      .where('league_id', '=', leagueId)
-      .where(eb =>
-        eb.exists(
-          eb
-            .selectFrom('seasons')
-            .select('seasons.id')
-            .whereRef('seasons.id', '=', 'league_drafts.season_id')
-            .where('seasons.league_id', '=', leagueId)
-        )
-      )
-    if (!canAdmin) {
-      const identities = await rowsOfPeople(trx, [actor.userId])
-      selection = selection.where(eb =>
-        eb.exists(
-          eb
-            .selectFrom('draft_teams')
-            .innerJoin('teams', 'teams.id', 'draft_teams.team_id')
-            .innerJoin('scope_roles', 'scope_roles.scope_id', 'teams.id')
-            .select('draft_teams.draft_id')
-            .whereRef('draft_teams.draft_id', '=', 'league_drafts.id')
-            .where('scope_roles.is_head_coach', '=', true)
-            .where('scope_roles.user_id', '=', anyOf(identities))
-            .where(
-              draftTeamEligible(leagueId, sql.ref('league_drafts.season_id'))
-            )
-        )
-      )
-    }
-    const records = await selection
-      .orderBy('created_at', 'desc')
-      .orderBy('id')
-      .execute()
-    const drafts = records.map(summary)
-    if (!canAdmin && drafts.length === 0) throw notFound()
-    return { canAdmin, drafts }
+    return await draftSummaries(trx, actor, leagueId)
   })
+}
+
+async function draftSummaries(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  states?: readonly DraftState[]
+): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+  const canAdmin = await canAdminister(db, actor, {
+    kind: 'league',
+    id: leagueId
+  })
+  let selection = db
+    .selectFrom('league_drafts')
+    .select(summaryFields)
+    .where('league_id', '=', leagueId)
+    .where(eb =>
+      eb.exists(
+        eb
+          .selectFrom('seasons')
+          .select('seasons.id')
+          .whereRef('seasons.id', '=', 'league_drafts.season_id')
+          .where('seasons.league_id', '=', leagueId)
+      )
+    )
+  if (!canAdmin) {
+    const identities = await rowsOfPeople(db, [actor.userId])
+    selection = selection.where(eb =>
+      eb.exists(
+        eb
+          .selectFrom('draft_teams')
+          .innerJoin('teams', 'teams.id', 'draft_teams.team_id')
+          .innerJoin('scope_roles', 'scope_roles.scope_id', 'teams.id')
+          .select('draft_teams.draft_id')
+          .whereRef('draft_teams.draft_id', '=', 'league_drafts.id')
+          .where('scope_roles.is_head_coach', '=', true)
+          .where('scope_roles.user_id', '=', anyOf(identities))
+          .where(
+            draftTeamEligible(leagueId, sql.ref('league_drafts.season_id'))
+          )
+      )
+    )
+  }
+  const wanted =
+    states == null ? selection : selection.where('state', 'in', states)
+  const records = await wanted
+    .orderBy('created_at', 'desc')
+    .orderBy('id')
+    .execute()
+  const drafts = records.map(summary)
+  // Nothing found is not found to who may see none of the league's drafts;
+  // where only the states left none, the answer is an empty list.
+  if (
+    !canAdmin &&
+    drafts.length === 0 &&
+    (states == null || (await selection.limit(1).execute()).length === 0)
+  )
+    throw notFound()
+  return { canAdmin, drafts }
 }
 
 export function draftFieldKeys(pool: DraftRatings): Set<string> {

@@ -1,3 +1,5 @@
+import { assessmentStates } from '../../common/leagueAssessments'
+
 const string = { type: 'string' }
 const version = {
   type: 'integer',
@@ -133,8 +135,75 @@ export function assessmentPaths(
   operation(
     root,
     'get',
-    'List the league assessments visible to the signed-in person'
+    'List the league assessments visible to the signed-in person',
+    undefined,
+    [
+      {
+        name: 'state',
+        in: 'query',
+        required: false,
+        schema: {
+          type: 'array',
+          items: { type: 'string', enum: [...assessmentStates] }
+        },
+        style: 'form',
+        explode: true,
+        description:
+          'Only assessments in these states; repeat it for several. Left out, every state.'
+      }
+    ]
   )
+  const listed = paths[root].get as { responses: Record<number, unknown> }
+  listed.responses[200] = {
+    description: 'The assessments, newest first',
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['canAdmin', 'assessments'],
+          properties: {
+            canAdmin: { type: 'boolean' },
+            assessments: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: [
+                  'id',
+                  'leagueId',
+                  'name',
+                  'state',
+                  'version',
+                  'createdAt',
+                  'closedAt',
+                  'closedBy',
+                  'playerCount',
+                  'assessorCount',
+                  'assigned'
+                ],
+                properties: {
+                  id: string,
+                  leagueId: string,
+                  name: string,
+                  state: { type: 'string', enum: [...assessmentStates] },
+                  version: { type: 'integer', minimum: 0 },
+                  createdAt: { type: 'string', format: 'date-time' },
+                  closedAt: { type: ['string', 'null'], format: 'date-time' },
+                  closedBy: { type: ['string', 'null'] },
+                  playerCount: { type: 'integer', minimum: 0 },
+                  assessorCount: { type: 'integer', minimum: 0 },
+                  assigned: {
+                    type: 'boolean',
+                    description:
+                      'Whether the signed-in person is one of its assessors and may still rate.'
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   operation(
     root,
     'post',

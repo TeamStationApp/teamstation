@@ -20,6 +20,7 @@ import type {
   AssessmentDetail,
   AssessmentPersonDetail,
   AssessmentResults,
+  AssessmentState,
   AssessmentSummary
 } from './leagueAssessments'
 
@@ -48,7 +49,8 @@ const summary = {
   closedAt: nullableString,
   closedBy: nullableString,
   playerCount: asNumber,
-  assessorCount: asNumber
+  assessorCount: asNumber,
+  assigned: asOptional(asBoolean)
 }
 const rating: Cleaner<RatingDefinition> = asObject({
   id: asString,
@@ -142,17 +144,24 @@ const collection = (league: string): string =>
   '/leagues/' + enc(league) + '/assessments'
 const record = (league: string, id: string): string =>
   collection(league) + '/' + enc(id)
+/** `?state=a&state=b`, one per state asked for; nothing with none. */
+export function stateQuery(state: readonly string[] | undefined): string {
+  if (state == null || state.length === 0) return ''
+  return '?' + state.map(each => 'state=' + enc(each)).join('&')
+}
 
 // The request cleaners supply each endpoint's return type.
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function leagueAssessmentClient(request: Request) {
   return {
+    /** The league's assessments; with `state`, only those in these states. */
     list: async (
-      league: string
+      league: string,
+      filter: { state?: readonly AssessmentState[] } = {}
     ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> =>
       await request(
         'GET',
-        collection(league),
+        collection(league) + stateQuery(filter.state),
         asObject({
           canAdmin: asBoolean,
           assessments: asArray(asObject(summary))

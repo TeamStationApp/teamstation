@@ -6321,6 +6321,47 @@
       "file": "e2e/tests/app-shell/home/cards.e2e.ts"
     },
     {
+      "id": "app-shell/home/runs#rows-and-open",
+      "title": "Home’s Run Assessment and Run Draft rows open their screens, read from two state-filtered list requests per league and no record reads",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/HomeScreen.tsx",
+        "src/common/leagueAssessmentClient.ts",
+        "src/common/leagueDraftClient.ts",
+        "src/server/assessments/results.ts",
+        "src/server/drafts/board.ts",
+        "src/server/routes/leagueAssessments.ts",
+        "src/server/routes/leagueDrafts.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "app-shell/home/runs",
+      "file": "e2e/tests/app-shell/home/runs.e2e.ts"
+    },
+    {
       "id": "app-shell/lists/home-window#five-teams",
       "title": "Home shows five rows of a longer list, with More and Less, kept across a reload",
       "kind": "e2e",

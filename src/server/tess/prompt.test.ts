@@ -191,6 +191,17 @@ describe("Tess's system prompt", function () {
     expect(index.split('\n').every(line => line.length <= 900)).equals(true)
   })
 
+  it('indexes the league assessment and draft lists with their state filter', function () {
+    const index = instructions().split('## API index')[1]
+    for (const route of [
+      'GET /leagues/{leagueId}/assessments:',
+      'GET /leagues/{leagueId}/drafts:'
+    ]) {
+      const line = index.split('\n').find(each => each.startsWith(route))
+      expect(line, route).match(/\. Query: state$/)
+    }
+  })
+
   it('tells her how to page the umpire leaderboard in either direction', function () {
     const line = instructions()
       .split('\n')

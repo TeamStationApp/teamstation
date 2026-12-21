@@ -3,7 +3,7 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { type Request, type Response, Router } from 'express'
-import type { Kysely } from 'kysely'
+import type { CompiledQuery, Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { RatingDefinition } from '../../common/assessmentRubric'
@@ -17,6 +17,7 @@ import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
 import { PERSON_ASSOCIATIONS_MAX } from '../search/engine'
 import * as names from '../users/nameBook'
 import * as affiliations from '../users/personAffiliations'
+import { assessmentPaths } from './openApi'
 
 const user = { userId: 'assessor', isAdmin: false, scopes: [] }
 const ratings: RatingDefinition[] = [
@@ -645,9 +646,10 @@ describe('assessment API decisions with independent database replies', () => {
     ]
     await withQueryReplies(
       [
+        ['from "users"', [{ id: 'assessor' }]],
         [
           'from "league_assessments" as "a"',
-          [{ ...record, playerCount: '1', assessorCount: '1' }]
+          [{ ...record, playerCount: '1', assessorCount: '1', mine: true }]
         ]
       ],
       async db => {
@@ -690,6 +692,135 @@ describe('assessment API decisions with independent database replies', () => {
       })
       expect(csv).is.a('string').and.includes('R.')
     })
+  })
+
+  it('lists each assessment with whether this person is its assessor and may rate, in one eligibility read, filtered by state', async () => {
+    const listed = (
+      eligible: boolean,
+      mine: boolean,
+      check?: (q: CompiledQuery) => void
+    ): QueryStep[] => [
+      [
+        'from "users"',
+        eligible ? [{ id: 'assessor' }] : [],
+        q => {
+          // The detail's rule: league-associated, and a full account.
+          expect(q.sql).includes('"users"."disabled_at" is null')
+          expect(q.parameters).includes('assessor')
+        }
+      ],
+      [
+        'from "league_assessments" as "a"',
+        [{ ...record, playerCount: '300', assessorCount: '2', mine }],
+        q => {
+          expect(q.sql).includes('exists (select "m"."user_id"')
+          expect(q.parameters).includes('assessor')
+          check?.(q)
+        }
+      ]
+    ]
+    const assignedOf = async (
+      steps: QueryStep[],
+      query: Record<string, unknown> = {}
+    ): Promise<unknown> => {
+      let answer: unknown
+      await withQueryReplies(steps, async db => {
+        answer = (
+          (await request(db, 'GET', collection, undefined, query)) as {
+            assessments: Array<{ assigned: unknown }>
+          }
+        ).assessments.map(a => a.assigned)
+      })
+      return answer
+    }
+    // Assigned and eligible; assigned to none; assigned but no longer eligible.
+    expect(await assignedOf(listed(true, true))).deep.eq([true])
+    expect(await assignedOf(listed(true, false))).deep.eq([false])
+    expect(await assignedOf(listed(false, true))).deep.eq([false])
+    // Unfiltered, every state; `?state=open`, only the open ones, in SQL.
+    await assignedOf(
+      listed(true, true, q => expect(q.sql).not.includes('"a"."state" in'))
+    )
+    await assignedOf(
+      listed(true, true, q => {
+        expect(q.sql).includes('"a"."state" in ($')
+        expect(q.parameters).includes('open')
+      }),
+      { state: 'open' }
+    )
+    await assignedOf(
+      listed(true, true, q =>
+        expect(q.parameters).includes.members(['setup', 'open'])
+      ),
+      { state: ['setup', 'open'] }
+    )
+    // A state it does not take answers 400 naming it, and reads nothing.
+    for (const state of ['bogus', ['open', 'bogus']])
+      await withQueryReplies([], async db => {
+        await assert.rejects(
+          request(db, 'GET', collection, undefined, { state }),
+          (e: unknown) => {
+            expect(e).to.have.property('code', 'badRequest')
+            expect(String((e as Error).message)).includes('bogus')
+            return true
+          }
+        )
+      })
+  })
+
+  it('documents the list’s state filter and its assigned flag', () => {
+    interface Listed {
+      parameters: Array<{ name: string }>
+      responses: Record<
+        number,
+        {
+          content: Record<
+            string,
+            {
+              schema: {
+                properties: {
+                  assessments: {
+                    items: {
+                      required: string[]
+                      properties: Record<
+                        string,
+                        { type?: string; enum?: string[] }
+                      >
+                    }
+                  }
+                }
+              }
+            }
+          >
+        }
+      >
+    }
+    const paths = assessmentPaths({ description: 'Error' }) as Record<
+      string,
+      Record<string, unknown>
+    >
+    const list = paths['/leagues/{leagueId}/assessments'].get as Listed
+    expect(list.parameters.filter(p => p.name === 'state')).deep.eq([
+      {
+        name: 'state',
+        in: 'query',
+        required: false,
+        schema: {
+          type: 'array',
+          items: { type: 'string', enum: ['setup', 'open', 'closed'] }
+        },
+        style: 'form',
+        explode: true,
+        description:
+          'Only assessments in these states; repeat it for several. Left out, every state.'
+      }
+    ])
+    const item =
+      list.responses[200].content['application/json'].schema.properties
+        .assessments.items
+    expect(item.required).includes('assigned')
+    expect(item.properties.assigned.type).eq('boolean')
+    expect(item.properties.state.enum).deep.eq(['setup', 'open', 'closed'])
   })
 
   it('PE1: answers the added players’ and assessors’ pictures and lines in one read after the access check', async () => {

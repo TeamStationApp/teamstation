@@ -174,7 +174,7 @@ describe('the home list window on this device', () => {
       '/me/home': home,
       '/leagues/lea_alta/assessments': {
         canAdmin: false,
-        assessments: [assessment]
+        assessments: [{ ...assessment, assigned: true }]
       },
       '/leagues/lea_alta/assessments/sat': {
         ...assessment,
@@ -209,6 +209,7 @@ describe('the home list window on this device', () => {
         editableSources: []
       }
     }
+    const read: string[] = []
     const fallback = globalThis.fetch
     globalThis.fetch = async (input, init) => {
       const url = new URL(
@@ -220,6 +221,7 @@ describe('the home list window on this device', () => {
         'http://x'
       )
       const path = url.pathname.replace(/^.*\/api\/v1/, '')
+      if (path.startsWith('/leagues/')) read.push(path + url.search)
       return path in answers
         ? Response.json(answers[path])
         : await fallback(input, init)
@@ -248,6 +250,11 @@ describe('the home list window on this device', () => {
       socket.receive({ type: 'subscribed', scope: 'home', id: asked!.id })
     })
     await settle(100)
+    // Home's two lists, asking only for what it shows, and no detail read.
+    expect(read).deep.equals([
+      '/leagues/lea_alta/assessments?state=open',
+      '/leagues/lea_alta/drafts?state=live&state=paused'
+    ])
     await press('Run Assessment, Saturday tryouts')
     await settle(100)
     expect(window.location.pathname).equals(

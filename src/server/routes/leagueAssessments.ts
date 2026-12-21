@@ -2,9 +2,10 @@ import type { Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, forbidden, unauthorized } from '../../common/errors'
-import type {
-  CoverageFilter,
-  ResultQuery
+import {
+  assessmentStates,
+  type CoverageFilter,
+  type ResultQuery
 } from '../../common/leagueAssessments'
 import { commitEnrollment, previewEnrollment } from '../assessments/enrollment'
 import { assessmentCsv } from '../assessments/export'
@@ -26,10 +27,13 @@ import {
   updateAssessment
 } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { withRolesRead } from '../db/readOnce'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { valuesAmong } from './seasons'
 
 const ctx = (req: Request): { actor: Actor; leagueId: string; id: string } => {
   if (req.actor == null) throw unauthorized()
@@ -140,7 +144,19 @@ export function registerLeagueAssessmentRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId } = ctx(req)
-      res.json(await listAssessments(db, actor, leagueId))
+      const states = valuesAmong(req.query.state, 'state', assessmentStates)
+      // One short transaction, so the access check's roles are read once
+      // (`withRolesRead` holds only on a transaction, never the shared pool).
+      res.json(
+        await atomic(
+          db,
+          async trx =>
+            await withRolesRead(
+              trx,
+              async () => await listAssessments(trx, actor, leagueId, states)
+            )
+        )
+      )
     })
   )
   router.post(

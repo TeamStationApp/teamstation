@@ -100,6 +100,9 @@ interface HomeRun {
   leagueUri: string | null
 }
 
+/** The most leagues whose assessments and drafts Home reads at once. */
+export const RUN_LEAGUES_AT_ONCE = 4
+
 /** A live-list answer this slow is logged even when nothing changed. */
 const SLOW_LIVE_LIST_MS = 2000
 
@@ -420,33 +423,20 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       }
       const [assessments, drafts] = await Promise.all([
         client.assessments
-          .list(leagueId)
-          .then(async list => {
-            const open = list.assessments.filter(a => a.state === 'open')
-            const details = await Promise.all(
-              open.map(
-                async a =>
-                  await client.assessments
-                    .detail(leagueId, a.id)
-                    .catch(() => null)
-              )
-            )
-            return details.flatMap(d =>
-              d?.assigned === true
-                ? [
-                    {
-                      ...base,
-                      kind: 'assessment' as const,
-                      id: d.id,
-                      name: d.name
-                    }
-                  ]
-                : []
-            )
-          })
+          .list(leagueId, { state: ['open'] })
+          .then(list =>
+            list.assessments
+              .filter(a => a.state === 'open' && a.assigned === true)
+              .map(a => ({
+                ...base,
+                kind: 'assessment' as const,
+                id: a.id,
+                name: a.name
+              }))
+          )
           .catch(() => []),
         client.drafts
-          .list(leagueId)
+          .list(leagueId, { state: ['live', 'paused'] })
           .then(list =>
             list.drafts
               .filter(d => d.state === 'live' || d.state === 'paused')
@@ -461,8 +451,20 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       ])
       return [...assessments, ...drafts]
     }
-    Promise.all(ids.map(one))
-      .then(found => {
+    // A few leagues at a time, each with its two list requests, so a person
+    // in many leagues never has more than RUN_LEAGUES_AT_ONCE * 2 in flight.
+    const found: HomeRun[][] = ids.map(() => [])
+    let next = 0
+    const worker = async (): Promise<void> => {
+      for (let at = next++; at < ids.length; at = next++) {
+        if (!live) return
+        found[at] = await one(ids[at])
+      }
+    }
+    Promise.all(
+      Array.from({ length: Math.min(RUN_LEAGUES_AT_ONCE, ids.length) }, worker)
+    )
+      .then(() => {
         if (live) setRuns(found.flat())
       })
       .catch(() => undefined)
