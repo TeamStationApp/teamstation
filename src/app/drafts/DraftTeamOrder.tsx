@@ -222,10 +222,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     backgroundColor: theme.cardBackgroundColor
   },
-  // As the umpire season list's grip column.
+  // As the umpire season list's grip column, but laid out as a row, so the
+  // grip stretches over the row's whole height and takes a touch anywhere
+  // in it.
   grip: {
     alignSelf: 'stretch',
-    justifyContent: 'center',
+    flexDirection: 'row',
     paddingLeft: 16,
     paddingVertical: 10
   },

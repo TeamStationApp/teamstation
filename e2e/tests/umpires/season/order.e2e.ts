@@ -242,11 +242,7 @@ export default defineHarness({
   fixtures: ['umpire-league'],
   exclusive: false,
   surfaces: {
-    // The covered drag engine is the scoring screens' too: a GPU.
-    'web-chromium': {
-      devices: [],
-      browser: { role: 'browser', needs: ['gpu'] }
-    }
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],
   apps: [],

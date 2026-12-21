@@ -4,7 +4,11 @@ import { insert, newId, stackSql } from '../umpires/seed'
 import { seedRoom } from './draftRoom'
 import type { EdgeList } from './edgeDrag'
 
-/** Eleven invented teams Demo League owns, after Demo Hawks: twelve in all. */
+/**
+ * Fifteen invented teams Demo League owns, after Demo Hawks: sixteen in all,
+ * so a held team carried to the bottom edge on a tall phone still has rows
+ * below what was in view to land on, however far the page glides under it.
+ */
 const NAMES = [
   'Comets',
   'Foxes',
@@ -16,10 +20,14 @@ const NAMES = [
   'Herons',
   'Mariners',
   'Sparrows',
-  'Thunder'
+  'Thunder',
+  'Beacons',
+  'Harbors',
+  'Meteors',
+  'Walruses'
 ]
 
-/** A draft in setup with twelve teams in its Team order: long enough to scroll. */
+/** A draft in setup with sixteen teams in its Team order: long enough to scroll. */
 export interface TeamOrder {
   draft: string
   path: string

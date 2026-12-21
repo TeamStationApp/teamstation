@@ -598,13 +598,19 @@ export async function phoneEdgeSteps(
     })
     await sleep(700)
   }
+  const tallest = new Map<string, number>()
   /**
-   * Scrolls until the row of `id` stands near the page's top (`top`) or
-   * bottom (`bottom`), searching towards it when it is not shown.
+   * Scrolls until the row of `id` stands whole near the page's top (`top`)
+   * or bottom (`bottom`), searching towards it when it is not shown. A row
+   * partly past the page's edge is reported cut off there, its centre no
+   * longer its grip's, so its place is worked out from its whole height: the
+   * tallest it has been seen, as rows of one list can differ.
    */
   const bring = async (id: string, where: 'top' | 'bottom'): Promise<void> => {
     for (let i = 0; i < 12; i++) {
       const s = await shown(m, list, order)
+      for (const r of s.rows)
+        tallest.set(r.id, Math.max(r.box.height, tallest.get(r.id) ?? 0))
       const row = s.rows.find(r => r.id === id)
       if (row == null) {
         // Towards it: up the page when a row shown comes after it.
@@ -612,13 +618,14 @@ export async function phoneEdgeSteps(
         await drag(s, (after ? -1 : 1) * s.page.height * 0.4)
         continue
       }
-      const want =
+      const whole = tallest.get(id)!
+      // How far the whole row stands inside the edge: negative, cut off.
+      const inside =
         where === 'top'
-          ? s.page.y + row.box.height * 0.3
-          : s.page.y + s.page.height - row.box.height * 1.3
-      const dy = row.box.y - want
-      if (Math.abs(dy) < row.box.height * 0.6) return
-      await drag(s, dy)
+          ? row.box.y + row.box.height - whole - s.page.y
+          : s.page.y + s.page.height - row.box.y - whole
+      if (inside >= 0 && inside < whole * 0.9) return
+      await drag(s, (where === 'top' ? 1 : -1) * (inside - whole * 0.5))
     }
     throw new Error(`Could not bring ${list.noun} ${id} to the ${where}`)
   }
@@ -685,8 +692,10 @@ export async function phoneEdgeSteps(
     const liftedRow = rowOf(before, order[2])
     const lift = body(liftedRow)
     const fifth = rowOf(before, order[4])
-    // The rows below a lifted one close its place, and the card gap.
-    const gap = liftedRow.height * 0.25
+    // The rows below a lifted one close its place: its height and the gap
+    // between rows, as the list draws them (a card gap, or none for rows in
+    // one card), so the finger ends 0.75 down the fifth row's closed-up place.
+    const gap = rowGap([liftedRow, rowOf(before, order[3])])
     await m.dragPath({
       points: [
         point(lift),
@@ -713,18 +722,37 @@ export async function phoneEdgeSteps(
     await savedAs(list, order, 'the drop two rows down')
 
     // 3: the grip lifts the first row at once: a short press then a move
-    // drags it below the second.
+    // drags it below the second. It starts with that row half past the page's
+    // top, where a press on what shows of it can miss the grip: `bring` must
+    // first show it whole.
+    before = await shown(m, list, order)
+    const cut = rowOf(before, order[0])
+    await drag(before, cut.y + cut.height / 2 - before.page.y)
+    after = await shown(m, list, order)
+    const left = after.rows.find(r => r.id === order[0])?.box
+    lines.push(
+      `grip: row 1 cut to ${left?.height ?? 0} of ${cut.height} at the page's top`
+    )
+    expect(left?.height ?? 0, 'row 1 cut off').lessThan(cut.height * 0.8)
     await bring(order[0], 'top')
     before = await shown(m, list, order)
     const first = rowOf(before, order[0])
     const second = rowOf(before, order[1])
     const grip = await gripOf(m, list.gripLabel(order[0]), first)
+    // The second row closes up into the first's place (its height and the
+    // gap between rows, as drawn), so the finger ends a quarter row below
+    // the grip: past the 6 dp a lifted row must travel to count as dragged,
+    // even where the rows sit in one card with no gap between them.
     await m.dragPath({
       points: [
         point(grip),
         point({
           x: grip.x,
-          y: second.y - first.height - gap + second.height * 0.75
+          y:
+            second.y -
+            first.height -
+            rowGap([first, second]) +
+            second.height * 0.75
         })
       ],
       holdDuration: 80,

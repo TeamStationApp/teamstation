@@ -13,7 +13,7 @@ import { phoneEdgeSteps, webEdgeSteps } from '../../../rigs/league/edgeDrag'
 import { NARROW, signedIn } from '../../../rigs/umpires/session'
 
 /**
- * Draft setup's Team order, twelve teams long, on a page that scrolls (E7):
+ * Draft setup's Team order, sixteen teams long, on a page that scrolls (E7):
  * a swipe that starts on a team's name scrolls the page; a long press lifts
  * a row, the page holding still while it is held, and the drop saves the
  * order; the grip lifts a row at once; and a held row taken to within 12 px
@@ -62,10 +62,10 @@ export default defineHarness({
   fixtures: ['umpire-league'],
   exclusive: false,
   surfaces: {
-    // The covered drag engine is the scoring screens' too: a GPU.
+    // A flat list, which a browser with no GPU draws.
     'web-chromium': {
       devices: [],
-      browser: { role: 'browser', needs: ['gpu'] }
+      browser: { role: 'browser', needs: [] }
     },
     'android-app': {
       devices: [

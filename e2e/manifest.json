@@ -84158,9 +84158,7 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": [
-              "gpu"
-            ]
+            "needs": []
           }
         }
       },
@@ -84198,9 +84196,7 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": [
-              "gpu"
-            ]
+            "needs": []
           }
         }
       },
@@ -84238,9 +84234,7 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": [
-              "gpu"
-            ]
+            "needs": []
           }
         }
       },
@@ -84278,9 +84272,7 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": [
-              "gpu"
-            ]
+            "needs": []
           }
         }
       },
@@ -84318,9 +84310,7 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": [
-              "gpu"
-            ]
+            "needs": []
           }
         }
       },

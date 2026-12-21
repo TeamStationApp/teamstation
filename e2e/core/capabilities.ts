@@ -73,6 +73,18 @@ export const GPU_SCREENS = [
   'src/app/field'
 ] as const
 
+/**
+ * The drag engine, kept with the scoring screens and shared with flat lists
+ * (a draft's Team order): it draws nothing in 3D. A spec that names these
+ * files, and nothing else of the 3D screens, needs no GPU.
+ */
+export const FLAT_FILES: readonly string[] = [
+  'src/app/scoring/RosterDrag.tsx',
+  'src/app/scoring/RosterDragContext.tsx',
+  'src/app/scoring/rosterGesture.ts',
+  'src/app/scoring/edgeScroll.ts'
+]
+
 export function isCapability(value: string): value is Capability {
   return (
     (DEVICE_CLASSES as readonly string[]).includes(value) ||
@@ -169,6 +181,7 @@ export function capabilityProblems(spec: Pick<E2eSpec, 'surfaces'>): string[] {
 
 /** Whether a `covers` glob reaches into one of the 3D screens' folders. */
 function reachesGpuScreen(glob: string): boolean {
+  if (FLAT_FILES.includes(glob)) return false
   const pattern = globToRegExp(glob)
   return GPU_SCREENS.some(
     dir =>
