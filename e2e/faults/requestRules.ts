@@ -57,6 +57,13 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     method: 'GET',
     path: /^\/api\/v1\/chat\/attachments\/[^/]+$/
   },
+  {
+    // A league's or division's group read; its group's id is in the
+    // conversation slot, so a rule's `conversation` names the group.
+    name: 'group-read',
+    method: 'GET',
+    path: /^\/api\/v1\/groups\/(?:league|division)\/([^/]+)$/
+  },
   { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
 ]
 

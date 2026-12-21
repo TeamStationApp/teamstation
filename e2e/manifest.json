@@ -55267,6 +55267,489 @@
       "file": "e2e/tests/schedule/rsvp/eligibility.e2e.ts"
     },
     {
+      "id": "schedule/seasons/seasonless-divisions#add-and-remove-season",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#create-in-league",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#home-seasons",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#league-lists-seasonless",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#orgs-tabs",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#season-add-existing",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-orgs-device#orgs-tabs",
+      "title": "The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/server/dev/fixtures/seasonlessLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0.1,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/seasonless-orgs-device",
+      "file": "e2e/tests/schedule/seasons/seasonless-orgs-device.e2e.ts"
+    },
+    {
       "id": "schedule/sponsors/admin#event-stream-desktop",
       "title": "A league administrator sets up sponsor logos, reels and sponsored Schedule rows on the real API, shrinking uploads in the browser",
       "kind": "e2e",

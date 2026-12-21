@@ -158,6 +158,25 @@ describe('request classes', function () {
     ).equals(null)
     expect(REQUEST_CLASSES.map(row => row.name)).includes('history-page')
   })
+
+  it('names a league or division group read by its group, and nothing else under groups', function () {
+    expect(requestClass('GET', '/api/v1/groups/division/div_1')).deep.equals({
+      class: 'group-read',
+      method: 'GET',
+      path: '/api/v1/groups/division/div_1',
+      conversation: 'div_1',
+      query: {}
+    })
+    expect(
+      requestClass('GET', '/api/v1/groups/league/lea_1?x=1')?.conversation
+    ).equals('lea_1')
+    expect(requestClass('GET', '/api/v1/groups/team/tea_1')).equals(null)
+    expect(requestClass('PUT', '/api/v1/groups/division/div_1')).equals(null)
+    expect(
+      requestClass('GET', '/api/v1/groups/division/div_1/settings')
+    ).equals(null)
+    expect(requestClass('GET', '/api/v1/me/groups/division/div_1')).equals(null)
+  })
 })
 
 describe('a rule', function () {
