@@ -1,0 +1,457 @@
+import { writeFileSync } from 'node:fs'
+
+import { expect } from 'chai'
+
+import type { HarnessContext } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
+import {
+  contactSheet,
+  frames,
+  recordScreen,
+  videoSize
+} from '../../../core/video'
+import { fieldTopPerFrame, restRow } from '../../../rigs/app/keyboardMotion'
+import {
+  type Bounds,
+  flatten,
+  type HierarchyNode,
+  label
+} from '../../../rigs/people/pinnedHeadLogic'
+import { pause } from '../../../rigs/people/pinnedHeadPhone'
+
+/**
+ * The Division and Team Orgs tabs on the phone app over the
+ * `seasonless-league` world, the device half of
+ * `schedule/seasons/seasonless-divisions#orgs-tabs` (whose web half draws
+ * the motion): 12U's Orgs tab is the strip's last, reached by scrolling the
+ * strip, and lists Parent League Riverside LL and Parent Season Spring 2027;
+ * Majors' lists the league alone; the Labor Day Classic has no Orgs tab; the
+ * Tigers' lists the league, then 12U above Minors. Each screen is opened by
+ * the develop build's own link, as `leagueAdmin`.
+ *
+ * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
+ * Majors under "In Riverside LL": back on the season, Majors grows in below
+ * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
+ * recorded around the tap, and the row's top edge, followed back from where
+ * it rests, passes through at least three places between where it stood
+ * and where it rests: never one jump.
+ */
+
+/** The develop build's link scheme (`rigs/app/pointAtStack.ts`'s `PHONE_SCHEME`). */
+const SCHEME = 'teamstation-develop'
+const SPRING = 'Spring 2027'
+
+interface Phone {
+  ctx: HarnessContext
+  m: any
+  appId: string
+  lines: string[]
+}
+
+/** A regular expression matching `text` exactly. */
+const exactly = (text: string): string =>
+  `^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
+
+/** A regular expression matching a label that holds `text`. */
+const holding = (text: string): string =>
+  `.*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`
+
+/** A section title, drawn in capitals: either case. */
+const title = (text: string): string =>
+  `(${holding(text)}|${holding(text.toUpperCase())})`
+
+function check(phone: Phone, ok: boolean, message: string): void {
+  phone.lines.push(`${ok ? 'ok' : 'FAIL'}: ${message}`)
+  expect(ok, message).equals(true)
+}
+
+async function nodesOf(phone: Phone): Promise<HierarchyNode[]> {
+  return flatten((await phone.m.hierarchy()) as HierarchyNode)
+}
+
+async function seen(
+  phone: Phone,
+  text: string,
+  timeout = 20000
+): Promise<boolean> {
+  return await phone.m.assertVisible({ text, timeout }).then(
+    () => true,
+    () => false
+  )
+}
+
+/** Opens a page by its link from a stopped app, and waits for `text`. */
+async function open(phone: Phone, path: string, text: string): Promise<void> {
+  const { m, appId } = phone
+  await m.stopApp({ appId })
+  await m.openLink({ link: `${SCHEME}://${path.replace(/^\//, '')}` })
+  // iOS may ask once whether to open the link in the app.
+  if (await seen(phone, '^Open$', 2500)) await m.tapOn({ text: '^Open$' })
+  check(phone, await seen(phone, holding(text), 30000), `${path} shows ${text}`)
+  await pause(1500)
+}
+
+/** The box of the strip's tab named `name`, if the hierarchy has it. */
+async function tabBox(phone: Phone, name: string): Promise<Bounds | undefined> {
+  // The bottom bar holds Videos and Schedule too: the strip's tab is the
+  // highest of them.
+  return (await nodesOf(phone))
+    .filter(node => label(node) === name && node.bounds != null)
+    .map(node => node.bounds!)
+    .sort((a, b) => a.y - b.y)[0]
+}
+
+/**
+ * Brings the strip's Orgs tab into view: a phone's strip can hold it past
+ * its right edge, so the strip is swiped left along its own row until Orgs
+ * shows, then Orgs is tapped.
+ */
+async function chooseOrgs(phone: Phone): Promise<void> {
+  for (let i = 0; i < 4 && !(await seen(phone, '^Orgs$', 1500)); i++) {
+    let strip: Bounds | undefined
+    for (const name of ['Standings', 'Stats', 'Schedule', 'Videos', 'People']) {
+      strip = await tabBox(phone, name)
+      if (strip != null) break
+    }
+    if (strip == null) break
+    const y = Math.round(strip.y + strip.height / 2)
+    const info = (await phone.m.platformInfo().catch(() => ({}))) as {
+      screenWidth?: number
+    }
+    const width = info.screenWidth ?? strip.x + strip.width * 3
+    await phone.m.swipe({
+      start: `${Math.round(width * 0.8)},${y}`,
+      end: `${Math.round(width * 0.2)},${y}`,
+      duration: 600
+    })
+    await pause(800)
+  }
+  check(phone, await seen(phone, '^Orgs$', 5000), 'the strip reaches Orgs')
+  await phone.m.tapOn({ text: '^Orgs$' })
+  await pause(1000)
+}
+
+/**
+ * The screen's height in points: the hierarchy's root (the window), else
+ * what its nodes reach. Content scrolled past the window's foot reaches
+ * further than the screen does.
+ */
+function screenHeight(nodes: HierarchyNode[]): number {
+  const root = nodes[0]?.bounds
+  if (root != null && root.height > 0) return root.y + root.height
+  return Math.max(
+    0,
+    ...nodes.map(node =>
+      node.bounds == null ? 0 : node.bounds.y + node.bounds.height
+    )
+  )
+}
+
+/** The box of the first node whose label starts with `start`. */
+function boxStarting(
+  nodes: HierarchyNode[],
+  start: string
+): Bounds | undefined {
+  return nodes.find(
+    node => label(node).startsWith(start) && node.bounds != null
+  )?.bounds
+}
+
+/**
+ * The places an edge passed through strictly between `from` and `to` (rows
+ * of the picture, `from` above `to`), read back from the last frame, where
+ * it rests at `to`, until it reaches `from`: the row's own move down, so
+ * read back each place is no lower than the one after it. An edge that
+ * never reaches `from`, or that goes back down on the way (the page sliding
+ * in, or another edge the follower caught), is not that move: none.
+ * `tolerance` absorbs the picture's own shimmer.
+ */
+function placesBetween(
+  positions: number[],
+  from: number,
+  to: number,
+  tolerance = 2
+): number[] {
+  const places = new Set<number>()
+  let below = to + tolerance
+  for (const y of [...positions].reverse()) {
+    if (y <= from + tolerance) return [...places]
+    if (y > below + tolerance) return []
+    below = Math.min(below, y)
+    if (y < to - tolerance) places.add(y)
+  }
+  return []
+}
+
+export default defineHarness({
+  id: 'schedule/seasons/seasonless-orgs-device',
+  title:
+    'The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/OrgsTab.tsx',
+    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/GroupLinkScreen.tsx',
+    'src/app/screens/teamOrgs.ts',
+    'src/app/screens/DivisionPresentation.tsx',
+    'src/app/screens/TeamScreen.tsx',
+    'src/app/screens/TeamPage.tsx',
+    'src/app/screens/GroupScreen.tsx',
+    'src/app/components/PillTabs.tsx',
+    'src/app/components/KindPill.tsx',
+    'src/server/dev/fixtures/seasonlessLeague.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['seasonless-league'],
+  exclusive: false,
+  surfaces: {
+    'ios-app': {
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
+      ]
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios', 'teamstation-android'],
+  secrets: [],
+  costUsd: 0.1,
+  minutes: 8,
+  guards: [],
+  faults: ['api-500', 'wrong-data', 'app-crash'],
+  manual: false,
+  sendsNoMail: true,
+  scenarios: {
+    'orgs-tabs': async ctx => {
+      const world = await ctx.fixture('seasonless-league')
+      const ids = world.ids
+      const n = (name: string): string => `${name} ${world.nonce}`
+      const ios = ctx.surface === 'ios-app'
+      const m = ctx.attached('phone')
+      const phone: Phone = {
+        ctx,
+        m,
+        appId: ctx.app(ios ? 'teamstation-ios' : 'teamstation-android'),
+        lines: []
+      }
+      try {
+        await ctx.signIn('leagueAdmin', m)
+
+        // 12U: the Division pill; Orgs, the strip's last, lists the league
+        // and the season.
+        await open(phone, `/divisions/${ids.twelveU}`, n('12U'))
+        check(
+          phone,
+          await seen(phone, '^Division$'),
+          '12U has the Division pill'
+        )
+        check(
+          phone,
+          // The row reads "Spring 2027 • Season"; iOS names it by its label.
+          await seen(
+            phone,
+            `(${holding(`${SPRING} • Season`)}|${exactly(`Open season ${SPRING}`)})`
+          ),
+          '12U shows its season row'
+        )
+        await chooseOrgs(phone)
+        check(phone, await seen(phone, title('Parent League')), 'Parent League')
+        check(phone, await seen(phone, title('Parent Season')), 'Parent Season')
+        check(
+          phone,
+          await seen(phone, holding(n('Riverside LL'))),
+          '12U’s league is Riverside LL'
+        )
+        check(
+          phone,
+          await seen(phone, holding(`${SPRING}, Season`)),
+          '12U’s season is Spring 2027'
+        )
+        await m.takeScreenshot(
+          ctx.artifact(`division-orgs-${ios ? 'ios' : 'android'}.png`)
+        )
+        await m.tapOn({ text: holding(n('Riverside LL')) })
+        check(
+          phone,
+          await seen(phone, exactly('Divisions'), 20000),
+          'the league row opens Riverside LL'
+        )
+
+        // Majors: the league alone.
+        await open(phone, `/divisions/${ids.majors}`, n('Majors'))
+        await chooseOrgs(phone)
+        check(
+          phone,
+          await seen(phone, title('Parent League')),
+          'Majors: Parent League'
+        )
+        check(
+          phone,
+          !(await seen(phone, title('Parent Season'), 2000)),
+          'Majors: no Parent Season'
+        )
+
+        // The Labor Day Classic: no Orgs tab.
+        await open(
+          phone,
+          `/groups/division/${ids.laborDay}`,
+          n('Labor Day Classic')
+        )
+        check(
+          phone,
+          !(await seen(phone, '^Orgs$', 2000)) &&
+            (await tabBox(phone, 'Orgs')) == null,
+          'the Labor Day Classic has no Orgs tab'
+        )
+
+        // Tigers: the Team pill; Orgs lists the league, then 12U above
+        // Minors.
+        await open(phone, `/teams/${ids.tigers}`, n('Tigers'))
+        check(
+          phone,
+          await seen(phone, '^Team$'),
+          'the Tigers have the Team pill'
+        )
+        await chooseOrgs(phone)
+        check(
+          phone,
+          await seen(phone, title('Parent League')),
+          'Tigers: Parent League'
+        )
+        const twelve = (await nodesOf(phone)).find(node =>
+          label(node).startsWith(n('12U'))
+        )?.bounds
+        const minors = (await nodesOf(phone)).find(node =>
+          label(node).startsWith(n('Minors'))
+        )?.bounds
+        check(
+          phone,
+          twelve != null && minors != null && twelve.y < minors.y,
+          'Tigers: 12U above Minors'
+        )
+        await m.takeScreenshot(
+          ctx.artifact(`team-orgs-${ios ? 'ios' : 'android'}.png`)
+        )
+      } finally {
+        writeFileSync(
+          ctx.artifact('orgs-tabs.txt'),
+          phone.lines.join('\n') + '\n'
+        )
+      }
+    },
+
+    'season-row-joins': async ctx => {
+      const world = await ctx.fixture('seasonless-league')
+      const ids = world.ids
+      const n = (name: string): string => `${name} ${world.nonce}`
+      const ios = ctx.surface === 'ios-app'
+      const platform = ios ? 'ios' : 'android'
+      const m = ctx.attached('phone')
+      const phone: Phone = {
+        ctx,
+        m,
+        appId: ctx.app(ios ? 'teamstation-ios' : 'teamstation-android'),
+        lines: []
+      }
+      try {
+        await ctx.signIn('leagueAdmin', m)
+        await open(phone, `/seasons/${ids.spring2027}`, n('12U'))
+        check(
+          phone,
+          await seen(phone, holding('Auto-Scheduler')),
+          'Spring 2027 shows its Auto-Scheduler row'
+        )
+        const twelve = boxStarting(await nodesOf(phone), `Open ${n('12U')}`)
+        await m.tapOn({ text: exactly('Add Division') })
+        check(
+          phone,
+          await seen(phone, holding('Add existing division')),
+          'Add Division offers Add existing division'
+        )
+        await m.tapOn({ text: holding('Add existing division') })
+        check(
+          phone,
+          (await seen(phone, holding(`In ${n('Riverside LL')}`), 30000)) &&
+            (await seen(phone, holding(`Add ${n('Majors')}`), 30000)),
+          'the search lists Majors under In Riverside LL'
+        )
+        await pause(1000)
+        let file: string
+        try {
+          file = (
+            await recordScreen(
+              m,
+              ctx.runDir,
+              `season-row-joins-${platform}`,
+              async () => {
+                await m.tapOn({ text: holding(`Add ${n('Majors')}`) })
+                check(
+                  phone,
+                  await seen(phone, holding(`Open ${n('Majors')}`), 30000),
+                  'back on Spring 2027, Majors joins its list'
+                )
+                // The row's whole move, and its rest after.
+                await pause(2500)
+              }
+            )
+          ).file
+        } catch (error) {
+          if (!/CAPTURE_UNAVAILABLE|capture unavailable/i.test(String(error)))
+            throw error
+          ctx.degrade(
+            'maestro-d cannot record this phone’s screen: the move not measured'
+          )
+          return
+        }
+        const nodes = await nodesOf(phone)
+        const auto = boxStarting(nodes, 'Auto-Scheduler')
+        const majors = boxStarting(nodes, `Open ${n('Majors')}`)
+        const twelveNow = boxStarting(nodes, `Open ${n('12U')}`)
+        check(
+          phone,
+          auto != null && majors != null && twelveNow != null,
+          'the Auto-Scheduler, Majors and 12U rows are on screen'
+        )
+        check(phone, majors!.y > twelveNow!.y, 'Majors is listed below 12U')
+        const size = videoSize(file)
+        contactSheet(
+          file,
+          ctx.artifact(`season-row-joins-${platform}-strip.png`)
+        )
+        const screen = screenHeight(nodes)
+        const rest = restRow(auto!.y, screen, size.height)
+        // Where it stood: one row higher, the height Majors' row takes.
+        const stood = restRow(
+          auto!.y -
+            (majors!.height > 0 ? majors!.height : (twelve?.height ?? 0)),
+          screen,
+          size.height
+        )
+        // A row's height crosses in a fifth of a second: a few dozen rows of
+        // the picture a frame at most, so the edge is followed that close.
+        const positions = fieldTopPerFrame(
+          [...(await frames(file, { ...size, x: 0, y: 0 }))].reverse(),
+          rest,
+          Math.max(12, Math.round(size.height / 40))
+        ).reverse()
+        const between = placesBetween(positions, stood, rest)
+        phone.lines.push(
+          `Auto-Scheduler top per frame: ${positions.join(' ')}`,
+          `stood ${stood}, rests ${rest}: ${between.length} places between`
+        )
+        check(
+          phone,
+          between.length >= 3,
+          'the Auto-Scheduler row moves down over frames, never in one'
+        )
+      } finally {
+        writeFileSync(
+          ctx.artifact(`season-row-joins-${platform}.txt`),
+          phone.lines.join('\n') + '\n'
+        )
+      }
+    }
+  }
+})

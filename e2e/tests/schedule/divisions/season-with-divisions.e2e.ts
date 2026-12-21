@@ -903,7 +903,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   })
 
   // The League page's Divisions tab: a pill per season, newest-ending
-  // first, two shown, and See more for the world's two.
+  // first, all four on show, with nothing more to see.
   const pills = [SUMMER.name, SPRING.name, playoffs, names.regular].map(
     name => `Open season ${name}`
   )
@@ -913,10 +913,20 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await ordered(
     web,
     [...pills, ...springRows],
-    [pills[0], 'Open C', 'Open B', pills[1], 'Open C', 'Open B']
+    [
+      pills[0],
+      'Open C',
+      'Open B',
+      pills[1],
+      'Open C',
+      'Open B',
+      pills[2],
+      pills[3]
+    ]
   )
   const divisionsTab = await shownButtons(web)
-  for (const name of ['See more', 'Create Division', 'Add Division'])
+  expect(divisionsTab.some(b => named(b, 'See more'))).equals(false)
+  for (const name of ['Create Division', 'Add Division'])
     expect(
       divisionsTab.some(b => named(b, name)),
       `${name} on the Divisions tab`
@@ -924,22 +934,17 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   // The league's Auto-Scheduler, for its admins, under the tab's list.
   expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(true)
   expect((await tabsOnTop(web)).selected).deep.equals(['Divisions'])
-  // Down to See more, the tab's foot, with both pills still in the frame.
+  // Down to the third season, with both pills above it still in the frame.
   await web.m.scrollUntilVisible({
-    element: { text: 'See more' },
+    element: { text: pills[2] },
     timeout: 15000
   })
   await web.m.waitForAnimationToEnd()
   await ctx.checkpoint('league-divisions', {
-    expect: [
-      { text: pills[0] },
-      { text: pills[1] },
-      { text: 'See more' },
-      { text: pills[2], absent: true }
-    ],
+    expect: [{ text: pills[0] }, { text: pills[1] }, { text: pills[2] }],
     readBack: async () => {
       // The frame holds both pills, Spring 2027's rows (the last C and B)
-      // and See more.
+      // and the season after it.
       await eventually(async () => {
         expect(
           await drawnWhole(web, [
@@ -947,7 +952,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
             pills[1],
             'Open C',
             'Open B',
-            'See more'
+            pills[2]
           ])
         ).deep.equals([true, true, true, true, true])
       }, 5000)

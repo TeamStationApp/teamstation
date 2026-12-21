@@ -319,30 +319,27 @@ export default defineHarness({
     'placeholder-teams': async ctx => {
       const opened = await harbor(ctx)
       const { web, ids } = opened
-      for (const [kind, id, title] of [
-        ['division', ids.divisionA, opened.division],
-        ['league', ids.leagueA, opened.league]
-      ] as const) {
-        await go(opened, web, `/groups/${kind}/${id}?tab=teams`, title)
-        await near(web, 'Create team')
-        await tap(web, 'Create team')
-        await tap(web, 'Placeholder team')
-        await contains(web, 'Create Placeholder Team')
-        await fill(
-          web,
-          'Team name',
-          `${kind === 'division' ? 'Division' : 'League'} Placeholder ${opened.nonce}`
-        )
-        await tap(web, 'Continue')
-        await contains(web, 'Choose this team')
-        // The placeholder starts from its group's city.
-        expect(await labelled(web, 'Toronto, Ontario, Canada')).equals(true)
-        await ctx.checkpoint(`placeholder-${kind}-location`, {
-          expect: [{ text: '.*Choose this team.*' }]
-        })
-        await tap(web, 'Previous step')
-        await tap(web, 'Cancel')
-      }
+      // From a division: a league lists no teams, so it makes none.
+      await go(
+        opened,
+        web,
+        `/groups/division/${ids.divisionA}?tab=teams`,
+        opened.division
+      )
+      await near(web, 'Create team')
+      await tap(web, 'Create team')
+      await tap(web, 'Placeholder team')
+      await contains(web, 'Create Placeholder Team')
+      await fill(web, 'Team name', `Division Placeholder ${opened.nonce}`)
+      await tap(web, 'Continue')
+      await contains(web, 'Choose this team')
+      // The placeholder starts from its group's city.
+      expect(await labelled(web, 'Toronto, Ontario, Canada')).equals(true)
+      await ctx.checkpoint('placeholder-division-location', {
+        expect: [{ text: '.*Choose this team.*' }]
+      })
+      await tap(web, 'Previous step')
+      await tap(web, 'Cancel')
     },
     'unknown-invite-link': async ctx => {
       const opened = await openSettings(ctx)
