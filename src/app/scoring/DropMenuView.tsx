@@ -14,7 +14,7 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { Modal } from '../components/Modal'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { FADE_IN } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useInsets } from '../platform/safeArea'
 import { DRAG_OPEN_PX, type DropMenu, type DropRect } from './dropMenu'
@@ -56,16 +56,14 @@ const panel: ViewStyle = {
   elevation: 8
 }
 
-/** How long a panel takes to come, and to go: less. */
+/** How long a panel takes to come. */
 const MENU_IN_MS = 160
-const MENU_OUT_MS = 120
 /** `EASE_OUT`'s curve: the app's ease to a stop. */
 const EASE = Easing.bezier(0.2, 0.9, 0.3, 1)
 /**
- * A panel grows from the button or row that opened it as it fades in, and
- * shrinks back to it, quicker, as it goes. Reduce Motion is read by the menu,
- * which only fades them then (`FADE_IN`, `FADE_OUT`), so Reanimated's own
- * reading of it must not skip these.
+ * A panel grows from the button or row that opened it as it fades in.
+ * Reduce Motion is read by the menu, which only fades it in then
+ * (`FADE_IN`), so Reanimated's own reading of it must not skip this.
  */
 const GROW = new Keyframe({
   0: { opacity: 0, transform: [{ scale: 0.92 }] },
@@ -73,17 +71,11 @@ const GROW = new Keyframe({
 })
   .duration(MENU_IN_MS)
   .reduceMotion(ReduceMotion.Never)
-const SHRINK = new Keyframe({
-  0: { opacity: 1, transform: [{ scale: 1 }] },
-  100: { opacity: 0, transform: [{ scale: 0.92 }], easing: EASE }
-})
-  .duration(MENU_OUT_MS)
-  .reduceMotion(ReduceMotion.Never)
 /**
- * How long the menu's modal stays after it closed, for its panels to go:
- * their way out, and a frame or two.
+ * How long the menu's hidden modal stays mounted where nothing reports the
+ * end of its dismissal (Android's, which is gone at once).
  */
-const LEAVING_MS = MENU_OUT_MS + 80
+const GONE_MS = 200
 
 async function measure(view: ViewRef | null | undefined): Promise<DropRect> {
   return await new Promise(resolve => {
@@ -136,22 +128,26 @@ export function DropMenuView({
   const window = useWindowDimensions()
   const insets = useInsets()
   const reduced = useMotionPreference(true)
-  // The modal stays while the panels go, and then it goes.
+  // The menu's modal is hidden the moment the menu closes, panels and all, as
+  // a sheet is (`ScoringSheetPresence`): a native modal still on show, however
+  // empty, takes every touch on the screen and holds back the sheet a pick
+  // opens. It stays mounted until its dismissal has finished, so `Modal`
+  // hears when it has gone.
   const [drawn, setDrawn] = useState(menu.open)
   if (menu.open && !drawn) setDrawn(true)
   useEffect(() => {
     if (menu.open || !drawn) return
     const gone = setTimeout(() => {
       setDrawn(false)
-    }, LEAVING_MS)
+    }, GONE_MS)
     return () => {
       clearTimeout(gone)
     }
   }, [menu.open, drawn])
-  const motion = {
-    entering: reduced ? FADE_IN : GROW,
-    exiting: reduced ? FADE_OUT : SHRINK
+  const handleDismiss = (): void => {
+    if (!menu.open) setDrawn(false)
   }
+  const entering = reduced ? FADE_IN : GROW
   const trigger = useRef<ViewRef>(null)
   const [anchor, setAnchor] = useState<DropRect>()
   const dragged = useRef(false)
@@ -275,13 +271,14 @@ export function DropMenuView({
       </GestureDetector>
       {drawn && (
         <Modal
-          visible
+          visible={menu.open}
           transparent
           animationType="none"
           statusBarTranslucent
           navigationBarTranslucent
           supportedOrientations={MODAL_ORIENTATIONS}
           onRequestClose={handleClose}
+          onDismiss={handleDismiss}
         >
           {menu.open && (
             <Pressable
@@ -293,7 +290,7 @@ export function DropMenuView({
           {menu.open && (
             <MeasuredPanel
               label={panelLabel}
-              motion={motion}
+              entering={entering}
               origin={side === 'left' ? 'left bottom' : 'right bottom'}
               onMeasured={rect => {
                 menu.setPanel('parent', rect)
@@ -321,7 +318,7 @@ export function DropMenuView({
             <MeasuredPanel
               key={menu.child}
               label={open.label}
-              motion={motion}
+              entering={entering}
               origin={side === 'left' ? 'left top' : 'right top'}
               onMeasured={rect => {
                 menu.setPanel('child', rect)
@@ -366,7 +363,7 @@ export function DropMenuView({
 function MeasuredPanel({
   label,
   style,
-  motion,
+  entering,
   origin,
   onMeasured,
   onGone,
@@ -374,11 +371,8 @@ function MeasuredPanel({
 }: {
   label: string
   style: React.ComponentProps<typeof View>['style']
-  /** How it comes and goes. */
-  motion: Pick<
-    React.ComponentProps<typeof Animated.View>,
-    'entering' | 'exiting'
-  >
+  /** How it comes; it goes with the menu's modal, at once. */
+  entering: React.ComponentProps<typeof Animated.View>['entering']
   /** Where it grows from: the corner nearest what opened it. */
   origin: string
   onMeasured: (rect: DropRect) => void
@@ -408,8 +402,7 @@ function MeasuredPanel({
       ref={view}
       accessibilityLabel={label}
       accessibilityRole="menu"
-      entering={motion.entering}
-      exiting={motion.exiting}
+      entering={entering}
       style={[style, { transformOrigin: origin }]}
       onLayout={() => {
         measure(view.current)
