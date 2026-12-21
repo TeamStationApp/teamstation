@@ -1625,7 +1625,7 @@ describe('an owner’s and another league’s builds on one field', function () 
       101,
       'POST',
       `/leagues/${w!.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' }
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' }
     )
     expect(built.status, JSON.stringify(built.body)).equals(201)
     return built.body

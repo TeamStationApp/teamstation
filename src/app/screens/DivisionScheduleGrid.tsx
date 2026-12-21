@@ -32,7 +32,6 @@ export type GridColumn =
   | 'gameMinutes'
   | 'bufferMinutes'
   | 'regularGames'
-  | 'exhibitionGames'
   | 'doubleheaders'
   | 'maxGamesOnWeekdays'
   | 'maxGamesOnWeekend'
@@ -45,12 +44,9 @@ interface Column {
   value: (division: SetupDivision) => string
 }
 
-/** What a screen reader hears for a division's teams. */
+/** What a screen reader hears for a division's teams: every active team. */
 export function teamsLabel(division: SetupDivision): string {
-  const teams = `${division.participants} ${division.participants === 1 ? 'team' : 'teams'}`
-  return division.exhibitionTeams === 0
-    ? teams
-    : `${teams} and ${division.exhibitionTeams} exhibition ${division.exhibitionTeams === 1 ? 'team' : 'teams'}`
+  return `${division.participants} ${division.participants === 1 ? 'team' : 'teams'}`
 }
 
 /**
@@ -65,10 +61,7 @@ export const GRID_COLUMNS: Column[] = [
     id: 'teams',
     title: 'Teams',
     widthRem: 4.5,
-    value: division =>
-      division.exhibitionTeams === 0
-        ? String(division.participants)
-        : `${division.participants} + ${division.exhibitionTeams}`
+    value: division => String(division.participants)
   },
   {
     id: 'fieldSize',
@@ -93,15 +86,9 @@ export const GRID_COLUMNS: Column[] = [
   },
   {
     id: 'regularGames',
-    title: '# Regular',
+    title: '# Total',
     widthRem: 5.5,
     value: division => String(division.settings.regularGames)
-  },
-  {
-    id: 'exhibitionGames',
-    title: '# Exhibition',
-    widthRem: 6.5,
-    value: division => String(division.settings.exhibitionGames)
   },
   {
     id: 'doubleheaders',

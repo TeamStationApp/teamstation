@@ -364,7 +364,6 @@ export function packedLeagueRun(
       id: `sea_${shape.name.toLowerCase()}`,
       name: shape.name,
       participants,
-      exhibitionTeams: [],
       settings: {
         fieldIds: [shape.field],
         fieldSize: shape.size,
@@ -374,7 +373,6 @@ export function packedLeagueRun(
           overrides.shortCount === true && shape.name === SHORT_DIVISION
             ? shape.requested + 1
             : shape.requested,
-        exhibitionGames: 0,
         doubleheaders: 'never',
         maxGamesOnWeekdays: shape.weekdayMax,
         maxGamesOnWeekend: 1,

@@ -128,13 +128,22 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await cellSelected(web, cell('Time between games in minutes'), '10')
   await web.m.inputText({ text: '5' })
   await web.m.pressKey({ key: 'Tab' })
-  await cellSelected(web, cell('Regular-season games'), '4')
+  await cellSelected(web, cell('Total games'), '4')
   await web.m.inputText({ text: '6' })
   await web.m.pressKey({ key: 'Tab' })
-  await cellSelected(web, cell('Exhibition games'), '1')
-  await web.m.inputText({ text: '2' })
+  // # Total is followed by the weekly maxima: no exhibition column.
+  await cellSelected(
+    web,
+    cell('Most games a team plays on weekdays in a week'),
+    '200'
+  )
+  await web.m.inputText({ text: '3' })
   await web.m.pressKey({ key: 'Enter' })
-  await labelled(web, `${cell('Exhibition games')}: 2`)
+  await labelled(
+    web,
+    `${cell('Most games a team plays on weekdays in a week')}: 3`
+  )
+  await labelled(web, `${cell('Exhibition games')}: 1`, false)
   // A number off the 5-minute step is refused, and the cell stays open with
   // it selected; Escape restores the saved number.
   await web.m.tapOn({
@@ -160,12 +169,16 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         game_minutes: saved!.gameMinutes,
         buffer_minutes: saved!.bufferMinutes,
         regular_games: saved!.regularGames,
+        max_games_on_weekdays: saved!.maxGamesOnWeekdays,
+        // The stored exhibition count stays as it was: the grid no longer
+        // shows or edits it.
         exhibition_games: saved!.exhibitionGames
       }).deep.equals({
         game_minutes: 100,
         buffer_minutes: 5,
         regular_games: 6,
-        exhibition_games: 2
+        max_games_on_weekdays: 3,
+        exhibition_games: 1
       })
     }
   })
@@ -207,8 +220,12 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               valueOf('gameMinutes'),
               valueOf('bufferMinutes'),
               valueOf('regularGames'),
-              valueOf('exhibitionGames')
+              valueOf('maxGamesOnWeekdays')
             ],
+            exhibitionCell:
+              document.querySelector(
+                `[data-testid="grid-cell-${divisionId}-exhibitionGames"]`
+              ) != null,
             teams: teams.textContent,
             teamsLabel: teams.getAttribute('aria-label'),
             teamsWidth: box(`${division} Teams: `).width,
@@ -226,8 +243,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               'Teams',
               'Game MINS',
               'Between MINS',
-              '# Regular',
-              '# Exhibition'
+              '# Total'
             ].map(title => {
               const node = [...table.querySelectorAll('div')].find(
                 item =>
@@ -245,18 +261,15 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         ids.division,
         regular
       )
-      for (const header of [
-        'GAME MINS',
-        'BETWEEN MINS',
-        '# REGULAR',
-        '# EXHIBITION'
-      ])
+      for (const header of ['GAME MINS', 'BETWEEN MINS', '# TOTAL'])
         expect(grid.headers).includes(header)
-      expect(grid.values).deep.equals(['100', '5', '6', '2'])
-      expect(grid.teams).equals('7 + 2')
-      expect(grid.teamsLabel).equals(
-        `${regular} Teams: 7 teams and 2 exhibition teams`
-      )
+      for (const header of ['# REGULAR', '# EXHIBITION'])
+        expect(grid.headers).not.includes(header)
+      expect(grid.values).deep.equals(['100', '5', '6', '3'])
+      expect(grid.exhibitionCell).equals(false)
+      // Every active team counts, the two flagged exhibition teams included.
+      expect(grid.teams).equals('9')
+      expect(grid.teamsLabel).equals(`${regular} Teams: 9 teams`)
       expect(grid.adjacent).equals(true)
       // Teams is 4.5 rem, where it was 7; Size is a little wider, for 46/60 MP.
       expect(grid.teamsWidth).equals(72)

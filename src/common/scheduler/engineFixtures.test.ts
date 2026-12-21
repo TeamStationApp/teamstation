@@ -91,7 +91,7 @@ export function target(result: Built, divisionId: string): number | undefined {
 }
 
 /**
- * A short, exact-ready run: the given teams, no exhibition games, and
+ * A short, exact-ready run: the given teams and
  * Saturdays 08:00–18:00 in March 2027 unless the settings say otherwise.
  */
 export function small(
@@ -104,7 +104,6 @@ export function small(
       division(
         {
           regularGames: 2,
-          exhibitionGames: 0,
           startsOn: '2027-03-01',
           endsOn: '2027-03-31',
           windows: [
@@ -116,7 +115,7 @@ export function small(
           ],
           ...settings
         },
-        { participants: teams, exhibitionTeams: [] }
+        { participants: teams }
       )
     ],
     ...changes
@@ -225,7 +224,6 @@ export function shared(
 ): EngineInput {
   const settings = (asked: number): object => ({
     regularGames: asked,
-    exhibitionGames: 0,
     startsOn: '2027-03-01',
     endsOn: '2027-03-31',
     windows: [
@@ -240,11 +238,11 @@ export function shared(
     divisions: [
       division(
         { ...settings(a.asked), ...a.changes },
-        { id: 'sea_a', participants: a.teams, exhibitionTeams: [] }
+        { id: 'sea_a', participants: a.teams }
       ),
       division(
         { ...settings(b.asked), ...b.changes },
-        { id: 'sea_b', participants: b.teams, exhibitionTeams: [] }
+        { id: 'sea_b', participants: b.teams }
       )
     ]
   })
@@ -261,15 +259,14 @@ export function twoSizes(): EngineInput {
   return input({
     divisions: [
       division(
-        { regularGames: 1, exhibitionGames: 0, ...day, fieldSize: '50/70' },
-        { participants: two, exhibitionTeams: [] }
+        { regularGames: 1, ...day, fieldSize: '50/70' },
+        { participants: two }
       ),
       division(
-        { regularGames: 1, exhibitionGames: 0, ...day, fieldSize: '46/60' },
+        { regularGames: 1, ...day, fieldSize: '46/60' },
         {
           id: 'sea_other',
-          participants: PARTICIPANTS.slice(2, 4),
-          exhibitionTeams: []
+          participants: PARTICIPANTS.slice(2, 4)
         }
       )
     ]
@@ -280,7 +277,6 @@ export function twoSizes(): EngineInput {
 export function twoDivisionsOneTeam(): EngineInput {
   const saturdays = {
     regularGames: 2,
-    exhibitionGames: 0,
     startsOn: '2027-03-06',
     endsOn: '2027-03-13',
     windows: [
@@ -294,15 +290,13 @@ export function twoDivisionsOneTeam(): EngineInput {
   return input({
     divisions: [
       division(saturdays, {
-        participants: [PARTICIPANTS[0], PARTICIPANTS[1]],
-        exhibitionTeams: []
+        participants: [PARTICIPANTS[0], PARTICIPANTS[1]]
       }),
       division(
         { ...saturdays, fieldIds: ['fld_two'] },
         {
           id: 'sea_other',
-          participants: [PARTICIPANTS[0], PARTICIPANTS[2]],
-          exhibitionTeams: []
+          participants: [PARTICIPANTS[0], PARTICIPANTS[2]]
         }
       )
     ],

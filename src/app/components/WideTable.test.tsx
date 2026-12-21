@@ -109,7 +109,7 @@ async function grid(): Promise<void> {
       node.scrollLeft = options.left ?? 0
     }
   })
-  // A phone's 380-point grid, scrolled to show Game MINS and # Regular.
+  // A phone's 380-point grid, scrolled to show Game MINS and # Total.
   await lay(table(), 0, 380)
   await lay(cell('gameMinutes'), 300, 88)
   await lay(cell('regularGames'), 488, 88)
@@ -155,9 +155,9 @@ describe('a wide table holding its offset while a cell opens', () => {
   it('scrolls just far enough to show a cell opened at the table’s edge', async () => {
     Platform.OS = 'android'
     await grid()
-    // # Regular’s right edge, 576, is past the table’s at 150 + 380.
+    // # Total’s right edge, 576, is past the table’s at 150 + 380.
     await scrollTable(150)
-    await tapLabel('Demo Regular Regular-season games: 4')
+    await tapLabel('Demo Regular Total games: 4')
     expect(table().scrollLeft).equals(196)
     await scrollTable(0)
     expect(table().scrollLeft).equals(196)
@@ -174,7 +174,7 @@ describe('a wide table holding its offset while a cell opens', () => {
     await scrollTable(60)
     expect(table().scrollLeft).equals(60)
     // Once the hold has run out, a scroll stands too.
-    await tapLabel('Demo Regular Regular-season games: 4')
+    await tapLabel('Demo Regular Total games: 4')
     const now = Date.now
     try {
       Date.now = () => now() + HOLD_MS + 1

@@ -325,7 +325,7 @@ export async function firstShown(
   }
 }
 
-/** Every team's regular games in the preview's Fairness tab, by division. */
+/** Every team's games in the preview's Fairness tab, by division. */
 export async function countsShown(
   web: WebSession
 ): Promise<Record<string, number[]>> {
@@ -333,9 +333,10 @@ export async function countsShown(
   const out: Record<string, number[]> = {}
   for (const name of Object.keys(COUNTS)) {
     await web.m.tapOn({ text: name })
-    await web.m.assertVisible({ text: '.*regular-season game.*' })
+    // Each team's line starts with its games: "16 games · Sat 4, …".
+    await web.m.assertVisible({ text: '.*\\d+ games? · .*' })
     const text = await bodyText(web)
-    out[name] = [...text.matchAll(/(\d+) regular-season games?,/g)].map(match =>
+    out[name] = [...text.matchAll(/(\d+) games? · /g)].map(match =>
       Number(match[1])
     )
   }
