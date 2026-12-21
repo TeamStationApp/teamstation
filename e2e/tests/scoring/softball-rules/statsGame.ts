@@ -196,10 +196,17 @@ export async function scoreGame(
       client.roster(game.homeTeamId)
     ])
     const rules = game.rules ?? BASEBALL_GAME_RULES
+    // Each team's default lineup, as the scoring screen opens with: the
+    // world's bats its players in their order, the pitcher leading off.
+    const [awayLineup, homeLineup] = await Promise.all([
+      client.defaultLineup(game.awayTeamId),
+      client.defaultLineup(game.homeTeamId)
+    ])
+    const defaults = { away: awayLineup.lineup, home: homeLineup.lineup }
     return {
       gamePk: gameId,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home, {}, true, rules.rules),
+      setup: startingSetup(game, away, home, defaults, true, rules.rules),
       rules
     }
   }

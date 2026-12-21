@@ -10,6 +10,7 @@ import {
   type BattingRow,
   type LineScoreSide,
   type PitchingRow,
+  type TeamLine,
   TeamStationClient
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
@@ -1263,5 +1264,59 @@ describe('the box score by the game’s rules', function () {
       box: { batting, pitching, stats: undefined, statFlags: IPRIDE }
     })
     expect(frozen(host!, 'Team')).has.length(0)
+  })
+
+  it('draws a Team line that joins a live box inside its side’s Reveal, the same one, which eases to its new height', async function () {
+    const game = {
+      ...gameFixture,
+      linescore: {
+        away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    }
+    const draw = async (teamLines: TeamLine[]): Promise<void> => {
+      const view = (
+        <ThemeProvider>
+          <BoxScore
+            game={game}
+            box={{
+              batting,
+              pitching: [...pitching, pitcher(24, 'Lee A', 'away', 0)],
+              stats: undefined,
+              statFlags: IPRIDE,
+              teamLines
+            }}
+            theme={tsBallpark}
+            sideBySide={false}
+            first="home"
+          />
+        </ThemeProvider>
+      )
+      if (root == null) {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await act(async () => {
+        root!.render(view)
+      })
+    }
+    const side = (key: string): HTMLElement =>
+      host!.querySelector<HTMLElement>(`[data-testid="box-side-${key}"]`)!
+    await draw([])
+    const home = side('home')
+    const away = side('away')
+    const awayBefore = away.textContent
+    expect(home.contains(frozen(host!, 'Pat V')[0])).equals(true)
+    expect(frozen(host!, 'Team')).has.length(0)
+    // Coach Game reads the box again as a play charges a run to the team.
+    await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
+    expect(side('home')).equals(home)
+    expect(side('away')).equals(away)
+    const [team] = frozen(host!, 'Team')
+    expect(team, 'the Team row').not.equals(undefined)
+    expect(home.contains(team)).equals(true)
+    // The side without a Team line draws as before.
+    expect(side('away').textContent).equals(awayBefore)
   })
 })

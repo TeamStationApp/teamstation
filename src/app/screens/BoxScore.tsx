@@ -20,6 +20,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
@@ -175,24 +176,29 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
               onTeam: side.teamId
             })
           }
+    // Read again as plays arrive (Coach Game's live box), a side gains a
+    // row (a relief pitcher, its Team line): it eases to its new height, and
+    // what is below it moves through the layout.
     return (
-      <View style={styles.boxSide}>
-        <BattingTable
-          name={side.name}
-          rows={batting}
-          flags={flags}
-          theme={theme}
-          onOpenPlayer={open}
-        />
-        <PitchingTable
-          name={side.name}
-          rows={pitching}
-          teamLine={teamLine}
-          flags={flags}
-          theme={theme}
-          onOpenPlayer={open}
-        />
-      </View>
+      <Reveal resizes testID={`box-side-${side.key}`}>
+        <View style={styles.boxSide}>
+          <BattingTable
+            name={side.name}
+            rows={batting}
+            flags={flags}
+            theme={theme}
+            onOpenPlayer={open}
+          />
+          <PitchingTable
+            name={side.name}
+            rows={pitching}
+            teamLine={teamLine}
+            flags={flags}
+            theme={theme}
+            onOpenPlayer={open}
+          />
+        </View>
+      </Reveal>
     )
   }
 

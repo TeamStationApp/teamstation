@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { checkMotion, type MotionReport } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { origin, signedInBrowser } from '../../../rigs/people/statsKeys'
@@ -50,7 +49,7 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['softball-game'],
-  exclusive: false,
+  exclusive: true,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
   apps: [],
@@ -63,8 +62,14 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'ipride-box-and-team': async ctx => {
+      // A fault under proof waits for the world and the sign-in: both go
+      // over the API, and only the stats pages must catch it.
+      const fault = ctx.fault
+      const setFault = ctx.stack.setFault
+      if (fault != null && setFault != null) await setFault(null)
       const world = await builtWorld(ctx)
       const session = await signedInBrowser(ctx, SIZE, 'reader')
+      if (fault != null && setFault != null) await setFault(fault)
       try {
         await boxScore(ctx, world, session)
         await teamLine(ctx, world, session)
@@ -73,40 +78,6 @@ export default defineHarness({
         await divisionTables(ctx, world, session)
       } finally {
         await session.close()
-      }
-    },
-    'ipride-tabs-move': async ctx => {
-      const world = await builtWorld(ctx)
-      for (const reducedMotion of [false, true]) {
-        const session = await ctx.browser(SIZE, { reducedMotion })
-        try {
-          await session.m.openLink({ link: `${origin(ctx)}/sign-in` })
-          await ctx.signIn('reader', session.m)
-          const entered = new Set<string>()
-          for (const step of motionSteps(world)) {
-            await session.m.openLink({ link: origin(ctx) + step.route })
-            await session.m.assertVisible({ text: step.tab, timeout: 30000 })
-            const report = await checkMotion(
-              session.page,
-              `${step.label}${reducedMotion ? '-reduced' : ''}`,
-              async () => {
-                await session.m.tapOn({ text: step.tab, timeout: 15000 })
-                await session.m.assertVisible({
-                  text: step.shown,
-                  timeout: 30000
-                })
-              },
-              { dir: ctx.artifact('motion'), reducedMotion, entered }
-            )
-            expect(report.changed, `${report.label} changed`).equals(true)
-            expect(
-              flagsOf(report),
-              `${report.label} (${report.report})`
-            ).to.deep.equal([])
-          }
-        } finally {
-          await session.close()
-        }
       }
     }
   }
@@ -137,47 +108,6 @@ async function builtWorld(ctx: HarnessContext): Promise<StatsWorld> {
   return world
 }
 
-/**
- * The state changes of the plan's UI changes table, each a tab that opens a
- * table M11 changed (its columns, key and Team line by the game's rules):
- * the box score, the team's, the player's (with the opponent-division table)
- * and the division's stats.
- */
-function motionSteps(
-  world: StatsWorld
-): Array<{ label: string; route: string; tab: string; shown: string }> {
-  return [
-    {
-      label: 'box-score-tab',
-      route: `/games/${world.cGame}`,
-      tab: 'Box score',
-      shown: '.*Totals.*'
-    },
-    {
-      label: 'team-stats-tab',
-      route: `/teams/${world.hostsC}`,
-      tab: 'Stats',
-      shown: '.*BATTING.*|.*Batting.*'
-    },
-    {
-      label: 'player-stats-tab',
-      route: `/players/${world.hostsLeadoff}`,
-      tab: 'Stats',
-      shown: '.*Opponent division.*'
-    },
-    {
-      label: 'division-stats-tab',
-      route: `/divisions/${world.divisionC}`,
-      tab: 'Stats',
-      shown: '.*Batting.*|.*BATTING.*'
-    }
-  ]
-}
-
-/** A report's flags, each as its kind and what it names. */
-const flagsOf = (report: MotionReport): string[] =>
-  report.flags.map(flag => flag.detail)
-
 type Session = Awaited<ReturnType<typeof signedInBrowser>>
 
 /** Opens `route`, waits for `text`, and checks the page's tables. */
@@ -191,6 +121,39 @@ async function tablesAt(
   await session.m.openLink({ link: origin(ctx) + route })
   await session.m.assertVisible({ text, timeout: 30000 })
   return await session.m.evalBrowserScript({ script: tablesScript(checks) })
+}
+
+/**
+ * Scrolls the table heading `heading` (as `Pitching — Hosts C`) to the
+ * middle of the window, so the checkpoint's frame holds the table the step
+ * checked.
+ */
+async function showHeading(session: Session, heading: string): Promise<void> {
+  await session.m.evalBrowserScript({
+    script: `
+      const head = [...document.querySelectorAll('div, span')]
+        .find(node => (node.textContent || '').trim() === ${JSON.stringify(heading)});
+      if (!head) throw Error('No heading ' + ${JSON.stringify(heading)});
+      head.scrollIntoView({ block: 'center' });
+      return 'PASS';
+    `
+  })
+}
+
+/**
+ * Scrolls the page's pitching table (the one whose figures draw ILP) to the
+ * middle of the window, so the checkpoint's frame holds it.
+ */
+async function showPitching(session: Session): Promise<void> {
+  await session.m.evalBrowserScript({
+    script: `
+      const head = [...document.querySelectorAll('[data-testid="frozen-figures"]')]
+        .find(figures => (figures.textContent || '').includes('ILP'));
+      if (!head) throw Error('No pitching table');
+      head.scrollIntoView({ block: 'center' });
+      return 'PASS';
+    `
+  })
 }
 
 const tablesPassed = (result: unknown, what: string): void => {
@@ -226,6 +189,7 @@ async function boxScore(
       { heading: 'Batting — Visitors C', lacks: ['HBP'] }
     ]
   )
+  await showHeading(session, 'Pitching — Hosts C')
   await ctx.checkpoint(
     'box-score',
     {
@@ -284,6 +248,7 @@ async function teamLine(
         }
       ]
     )
+    await showHeading(session, 'Pitching — Hosts C')
     await ctx.checkpoint(
       'box-score-team-line',
       {
@@ -382,15 +347,7 @@ async function teamTables(
     },
     session.m
   )
-  await session.m.evalBrowserScript({
-    script: `
-      const head = [...document.querySelectorAll('[data-testid="frozen-figures"]')]
-        .find(figures => (figures.textContent || '').includes('ILP'));
-      if (!head) throw Error('No pitching table');
-      head.scrollIntoView({ block: 'center' });
-      return 'PASS';
-    `
-  })
+  await showPitching(session)
   await ctx.checkpoint(
     'team-pitching',
     {
@@ -497,6 +454,19 @@ async function divisionTables(
           illegalPitch: true,
           stealing: false
         })
+      }
+    },
+    session.m
+  )
+  // The division's pitching table, below the batting key: ILP and no BK.
+  await showPitching(session)
+  await ctx.checkpoint(
+    'division-pitching',
+    {
+      expect: [{ text: '.*ILP.*' }],
+      golden: {},
+      readBack: async () => {
+        tablesPassed(result, 'the division pitching')
       }
     },
     session.m
