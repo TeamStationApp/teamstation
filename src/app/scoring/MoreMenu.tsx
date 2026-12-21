@@ -20,7 +20,7 @@ import {
 } from './ScoringControlAppearance'
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
-import { useMenuPanel } from './scoringMenuMotion'
+import { settledHeight, settledTop, useMenuPanel } from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
@@ -80,13 +80,22 @@ export function MoreMenu({
   useLayoutEffect(() => {
     if (child == null) return
     const measure = (): void => {
-      const parent = primaryPanel.current
-        ?.querySelector(`[data-more="${child}"]`)
-        ?.getBoundingClientRect()
-      const height = childPanel.current?.getBoundingClientRect().height ?? 132
-      if (parent != null)
+      // Where its row and it will stand, not as drawn: either may still be
+      // growing in.
+      const row = primaryPanel.current?.querySelector<HTMLElement>(
+        `[data-more="${child}"]`
+      )
+      const height =
+        childPanel.current == null ? 132 : settledHeight(childPanel.current)
+      if (row != null)
         setChildTop(
-          Math.max(8, Math.min(parent.top, window.innerHeight - height - 8))
+          Math.max(
+            8,
+            Math.min(
+              settledTop(row, primaryPanel.current),
+              window.innerHeight - height - 8
+            )
+          )
         )
     }
     measure()

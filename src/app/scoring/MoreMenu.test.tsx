@@ -418,6 +418,87 @@ describe('More under a game’s rules', () => {
       }
     })
   }
+  it('places Pitch Hit Batter’s Ball / Strike where its row and it will stand while they grow in on web', async function () {
+    const saved = {
+      innerHeight: Object.getOwnPropertyDescriptor(window, 'innerHeight'),
+      getComputedStyle: Object.getOwnPropertyDescriptor(
+        window,
+        'getComputedStyle'
+      )
+    }
+    await mount(false, true, true, iPride)
+    await click('More')
+    // The panels' own prototype, nearest to them, so nothing else's stub of
+    // a box comes between: the submenu is drawn only once it opens.
+    const panels: object = Object.getPrototypeOf(button('More scoring actions'))
+    const panelBounds = Object.getOwnPropertyDescriptor(
+      panels,
+      'getBoundingClientRect'
+    )
+    // Both menus drawn at 0.92 of their size, as on a grow-in's first frame:
+    // the menu from its bottom (its row 200 px above it), the submenu 300 px
+    // tall, in a window 1000 px tall.
+    let bottom = 600
+    const rects: Record<string, () => DOMRect> = {
+      'More scoring actions': () =>
+        new window.DOMRect(0, bottom - 0.92 * 400, 160, 0.92 * 400),
+      'Pitch Hit Batter': () =>
+        new window.DOMRect(0, bottom - 0.92 * 200, 160, 0.92 * 44),
+      'Pitch hit batter': () => new window.DOMRect(170, 0, 160, 0.92 * 300)
+    }
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 1000
+    })
+    Object.defineProperty(window, 'getComputedStyle', {
+      configurable: true,
+      writable: true,
+      value: (node: Element, pseudo?: string | null) =>
+        node.getAttribute('role') === 'menu'
+          ? { transform: 'matrix(0.92, 0, 0, 0.92, 0, 0)' }
+          : saved.getComputedStyle?.value.call(window, node, pseudo)
+    })
+    Object.defineProperty(panels, 'getBoundingClientRect', {
+      configurable: true,
+      writable: true,
+      value(this: Element): DOMRect {
+        const rect = rects[this.getAttribute('aria-label') ?? '']
+        return rect == null
+          ? Reflect.apply(
+              Reflect.get(
+                Object.getPrototypeOf(panels),
+                'getBoundingClientRect'
+              ),
+              this,
+              []
+            )
+          : rect()
+      }
+    })
+    button('Pitch Hit Batter').getBoundingClientRect = rects['Pitch Hit Batter']
+    try {
+      await click('Pitch Hit Batter')
+      expect(button('Pitch hit batter').style.top).equals('400px')
+      await click('Dismiss More')
+      // Low enough that the submenu meets the window's foot: kept 8 px
+      // above it by its full height.
+      bottom = 1100
+      await click('More')
+      button('Pitch Hit Batter').getBoundingClientRect =
+        rects['Pitch Hit Batter']
+      await click('Pitch Hit Batter')
+      expect(button('Pitch hit batter').style.top).equals(`${1000 - 300 - 8}px`)
+      await click('Dismiss More')
+    } finally {
+      for (const [target, key, descriptor] of [
+        [window, 'innerHeight', saved.innerHeight],
+        [window, 'getComputedStyle', saved.getComputedStyle],
+        [panels, 'getBoundingClientRect', panelBounds]
+      ] as const)
+        if (descriptor != null) Object.defineProperty(target, key, descriptor)
+        else Reflect.deleteProperty(target, key)
+    }
+  })
   for (const native of [false, true]) {
     it(`hides what the rules turn off, names Pitch Hit Batter and opens its Ball / Strike on ${native ? 'native' : 'web'}`, async () => {
       await mount(native, true, true, iPride)
