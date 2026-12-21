@@ -204,8 +204,14 @@ export async function previewView(
       gameMinutes: division.settings.gameMinutes,
       // Its first day, where the preview's Week 1 starts.
       startsOn: division.settings.startsOn,
-      participants: division.participants,
-      exhibitionTeams: division.exhibitionTeams,
+      // A snapshot stored before M1 kept its flagged teams apart.
+      participants: [
+        ...new Set([
+          ...division.participants,
+          ...((division as { exhibitionTeams?: string[] }).exhibitionTeams ??
+            [])
+        ])
+      ],
       // The fields its games may go on, for the add-game picker.
       fieldIds: division.settings.fieldIds ?? []
     })),
@@ -657,10 +663,7 @@ export async function currentHoldings(
   ]
   const teamIds = [
     ...new Set([
-      ...snap.engine.divisions.flatMap(division => [
-        ...division.participants,
-        ...division.exhibitionTeams
-      ]),
+      ...snap.engine.divisions.flatMap(division => division.participants),
       ...snap.engine.fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
       ...(snap.engine.required ?? []).flatMap(game => [
         game.homeTeamId,
@@ -692,10 +695,7 @@ export async function currentHoldings(
       end: booking.end
     }))
   const participants = new Set(
-    snap.engine.divisions.flatMap(division => [
-      ...division.participants,
-      ...division.exhibitionTeams
-    ])
+    snap.engine.divisions.flatMap(division => division.participants)
   )
   const liveEvents = teamEventBookings(
     await teamEventHolds(db, query),
