@@ -8,7 +8,7 @@ import { type FieldSize, fieldSizeLabel } from '../venues'
  * written here, so the words stay in TypeScript.
  */
 
-export type GameKind = 'regular' | 'exhibition'
+export type GameKind = 'regular'
 
 /** The cause a binding weekday or weekend maximum gives. */
 export const WEEK_PARTS_CAUSE =
@@ -25,8 +25,7 @@ const firstNonZero = (...values: number[]): number =>
   values.find(value => value !== 0) ?? 0
 
 const KIND_WORDS: Record<GameKind, string> = {
-  regular: 'regular-season game',
-  exhibition: 'exhibition game'
+  regular: 'regular-season game'
 }
 
 function gamesOf(kind: GameKind, count: number): string {
@@ -129,6 +128,6 @@ export function causeLine(
     case 'timeLimit':
       return TIME_LIMIT_CAUSE
     default:
-      return `${field} to give every team ${plural(cause.requested, cause.kind === 'exhibition' ? 'exhibition game' : 'game')}`
+      return `${field} to give every team ${plural(cause.requested, 'game')}`
   }
 }

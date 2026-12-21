@@ -66,7 +66,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' }
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' }
     )
     expect(built.status).equals(201)
     if (waiting) await setVisitorsActive(false)
@@ -125,7 +125,7 @@ describe('rescheduling published games', function () {
     const preview = await published(true)
     await sendWaiting()
     const waiting = (await rows(preview.id)).filter(row => row.game_id == null)
-    expect(waiting.length).equals(5)
+    expect(waiting.length).equals(4)
     expect(await listed()).deep.equals([])
     expect(
       (
@@ -402,7 +402,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'partial', existing: 'replace', teamIds }
+      { supportsRunInput: true, mode: 'partial', existing: 'replace', teamIds }
     )
     expect(partial.status).equals(201)
     const option = partial.body.options[0]
@@ -498,6 +498,7 @@ describe('rescheduling published games', function () {
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
       {
+        supportsRunInput: true,
         mode: 'partial',
         existing: 'replace',
         teamIds: [declined!.home_team_id, declined!.away_team_id]
@@ -538,7 +539,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'replace' }
+      { supportsRunInput: true, mode: 'full', existing: 'replace' }
     )
     expect(built.status).equals(201)
     await w.call(
@@ -575,7 +576,12 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'partial', existing: 'replace', teamIds: [bears, owls] }
+      {
+        supportsRunInput: true,
+        mode: 'partial',
+        existing: 'replace',
+        teamIds: [bears, owls]
+      }
     )
     const option = partial.body.options[0]
     const placed = option.games.find(game => game.key.startsWith('listed:'))!

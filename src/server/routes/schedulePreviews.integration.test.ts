@@ -23,6 +23,8 @@ import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 describe('schedule preview routes', function () {
   this.timeout(240000)
   let w: SchedulerWorld
+  // The current app says its engine takes the run input without exhibition
+  // games; a body that is not an object is sent as it is.
   const build = async (
     body: unknown,
     user = 101
@@ -31,7 +33,9 @@ describe('schedule preview routes', function () {
       user,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      body
+      typeof body === 'object' && body !== null
+        ? { supportsRunInput: true, ...body }
+        : body
     )
   const edit = async (
     previewId: string,
@@ -66,6 +70,7 @@ describe('schedule preview routes', function () {
       const reply = await w.call<{
         details: { stale: Array<{ gameKey: string }> }
       }>(101, 'POST', path, {
+        supportsRunInput: true,
         mode: 'partial',
         fromPreviewId: built.body.id,
         option: 0
@@ -200,8 +205,16 @@ describe('schedule preview routes', function () {
         )
       ).status
     ).equals(403)
+    // An installed app from before exhibition games left the Auto-Scheduler
+    // sends no supportsRunInput, and is told to update.
+    for (const old of ['full', { mode: 'full', supportsRunInput: false }]) {
+      const refused = await build(old)
+      expect(refused.status, JSON.stringify(old)).equals(410)
+      expect(JSON.stringify(refused.body)).includes(
+        'Update the app or open TeamStation on the web to build schedules.'
+      )
+    }
     for (const bad of [
-      'full',
       { mode: 'some' },
       { mode: 'full', existing: 'keep' },
       { mode: 'full', teamIds: [w.fx.teams.Hawks] },
@@ -565,7 +578,7 @@ describe('schedule preview routes', function () {
       const response = await w.fx.f.h.request(
         'POST',
         `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-        { mode: 'full', existing: 'workAround' },
+        { supportsRunInput: true, mode: 'full', existing: 'workAround' },
         101
       )
       expect(response.status).equals(201)
@@ -613,7 +626,7 @@ describe('schedule preview routes', function () {
     const response = await w.fx.f.h.request(
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' },
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' },
       101
     )
     const prepared = asPreparedPreview(await response.json())
@@ -637,7 +650,7 @@ describe('schedule preview routes', function () {
     const bad = await w.fx.f.h.request(
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' },
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' },
       101
     )
     const next = asPreparedPreview(await bad.json())

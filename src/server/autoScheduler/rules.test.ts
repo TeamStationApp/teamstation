@@ -4,15 +4,21 @@ import { describe, it } from 'mocha'
 import { buildContext } from '../../common/autoScheduler/context'
 import { Occupancy } from '../../common/autoScheduler/feasibility'
 import {
+  DIVISION,
   division as engineDivision,
+  FIELD,
   field as engineField,
   fixedGame,
   hoursOn,
   input,
+  PARTICIPANTS,
   present
 } from '../../common/autoScheduler/fixtures.test'
+import type { PlannedGame } from '../../common/autoScheduler/types'
 import type { FieldSize } from '../../common/venues'
+import { requireKeepsRules } from './placementChecks'
 import { type Holding, type RuleContext, ruleProblem } from './rules'
+import type { Snapshot } from './snapshot'
 
 const MINUTE = 60 * 1000
 const at = (time: string): number => Date.parse(`2027-03-06T${time}:00Z`)
@@ -499,5 +505,52 @@ describe('the scheduler’s hard rules', () => {
         'A Manager/Head Coach already has a game at this time.'
       )
     })
+  })
+})
+
+describe('an added game’s hard rules', () => {
+  /** A run of the demo division with the Otters, once flagged, among its teams. */
+  const run = (): Snapshot => ({
+    engine: input({
+      divisions: [
+        engineDivision({}, { participants: [...PARTICIPANTS, 'tem_otters'] })
+      ],
+      fields: [engineField()]
+    }),
+    existing: 'workAround',
+    teamIds: null,
+    replaceGameIds: [],
+    knownGameIds: [],
+    reschedules: [],
+    divisions: [],
+    fields: [],
+    teams: []
+  })
+  const added = (awayTeamId: string): PlannedGame => ({
+    key: 'added',
+    divisionId: DIVISION,
+    homeTeamId: 'tem_hawks',
+    awayTeamId,
+    exhibition: false,
+    fieldId: FIELD,
+    size: '50/70',
+    // A Saturday morning in the division's window, on the field's hours.
+    startAt: '2027-03-06T16:00:00.000Z',
+    endAt: '2027-03-06T17:30:00.000Z'
+  })
+  const now = new Date('2027-01-01T00:00:00Z')
+
+  it('accepts a game of a team once flagged for exhibition, a participant like any other', () => {
+    expect(() => {
+      requireKeepsRules(run(), added('tem_otters'), [], now)
+    }).not.to.throw()
+  })
+
+  it('refuses a team outside the division', () => {
+    expect(() => {
+      requireKeepsRules(run(), added('tem_strangers'), [], now)
+    })
+      .to.throw()
+      .with.property('message', 'Choose two of Demo Spring’s teams')
   })
 })

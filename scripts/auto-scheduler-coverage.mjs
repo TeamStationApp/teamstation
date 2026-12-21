@@ -224,7 +224,9 @@ const tsSuites = [
   // Practice Scheduling 7: every league's times for a field, read by anyone
   // signed in and given in short.
   'src/common/leagueTimesSummary.test.ts',
-  'src/server/routes/leagueTimesRoutes.unit.test.ts'
+  'src/server/routes/leagueTimesRoutes.unit.test.ts',
+  // Exhibition leaves the Auto-Scheduler: a flagged team is a participant.
+  'src/server/scheduler/setup.unit.test.ts'
 ]
 
 if (unitOnly) {

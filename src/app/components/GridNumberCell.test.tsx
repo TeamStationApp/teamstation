@@ -19,8 +19,7 @@ type Values = Record<string, Record<NumberColumn, number>>
 const TITLES: Record<NumberColumn, string> = {
   gameMinutes: 'Game MINS',
   bufferMinutes: 'Between MINS',
-  regularGames: '# Regular',
-  exhibitionGames: '# Exhibition',
+  regularGames: '# Total',
   maxGamesOnWeekdays: 'Max weekday games',
   maxGamesOnWeekend: 'Max weekend games'
 }
@@ -30,7 +29,6 @@ const START: Values = {
     gameMinutes: 90,
     bufferMinutes: 10,
     regularGames: 4,
-    exhibitionGames: 1,
     maxGamesOnWeekdays: 1,
     maxGamesOnWeekend: 2
   },
@@ -38,7 +36,6 @@ const START: Values = {
     gameMinutes: 60,
     bufferMinutes: 5,
     regularGames: 8,
-    exhibitionGames: 0,
     maxGamesOnWeekdays: 0,
     maxGamesOnWeekend: 1
   }
@@ -201,6 +198,14 @@ describe('the grid’s spreadsheet number cells', () => {
   }
 
   it('moves row by row through the number cells, and stops at the ends', () => {
+    // # Total is followed by the weekly maxima: no exhibition column.
+    expect(NUMBER_COLUMNS).deep.equals([
+      'gameMinutes',
+      'bufferMinutes',
+      'regularGames',
+      'maxGamesOnWeekdays',
+      'maxGamesOnWeekend'
+    ])
     const ids = ['a', 'b']
     expect(
       nextGridCell(
@@ -254,13 +259,13 @@ describe('the grid’s spreadsheet number cells', () => {
     expect(numberRefusal('bufferMinutes', 'Between MINS', '0')).equals(
       undefined
     )
-    expect(numberRefusal('regularGames', '# Regular', '0')).equals(undefined)
-    expect(numberRefusal('regularGames', '# Regular', '')).equals(
-      '# Regular: choose 0 to 200.'
+    expect(numberRefusal('regularGames', '# Total', '0')).equals(undefined)
+    expect(numberRefusal('regularGames', '# Total', '')).equals(
+      '# Total: choose 0 to 200.'
     )
-    expect(numberRefusal('exhibitionGames', '# Exhibition', '201')).equals(
-      '# Exhibition: choose 0 to 200.'
-    )
+    expect(
+      numberRefusal('maxGamesOnWeekdays', 'Max weekday games', '201')
+    ).equals('Max weekday games: choose 0 to 200.')
   })
 
   it('opens a tapped cell with its whole number selected, and typing replaces it', async () => {
@@ -416,15 +421,15 @@ describe('the grid’s spreadsheet number cells', () => {
     await tap('a', 'regularGames')
     await fill('')
     await key('Enter')
-    expect(alert()).equals('# Regular: choose 0 to 200.')
+    expect(alert()).equals('# Total: choose 0 to 200.')
     await fill('0')
     expect(alert()).equals('')
     await key('Enter')
-    await tap('a', 'exhibitionGames')
+    await tap('a', 'maxGamesOnWeekdays')
     await fill('201')
     await blur()
-    expect(alert()).equals('# Exhibition: choose 0 to 200.')
-    selected('a', 'exhibitionGames')
+    expect(alert()).equals('Max weekday games: choose 0 to 200.')
+    selected('a', 'maxGamesOnWeekdays')
     expect(writes).deep.equals([['a', 'regularGames', 0]])
   })
 

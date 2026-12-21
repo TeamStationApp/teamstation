@@ -28,14 +28,12 @@ function division(
     id: 'sea_one',
     name: 'Demo Regular',
     participants: 8,
-    exhibitionTeams: 2,
     ...more,
     settings: {
       fieldIds: ['fld_one'],
       fieldSize: '50/70',
       gameMinutes: 90,
       regularGames: 4,
-      exhibitionGames: 1,
       startsOn: '2027-03-01',
       endsOn: '2027-07-31',
       windows: [
@@ -75,43 +73,22 @@ describe('schedulingChecks', () => {
     ).not.includes('oddTotal')
   })
 
-  it('names the split of exhibition games that don’t divide evenly', () => {
-    const message = (participants: number, teams: number): string[] =>
-      schedulingChecks(
-        [division({}, { participants, exhibitionTeams: teams })],
-        [FIELD]
-      )
-        .filter(check => check.kind === 'unevenExhibition')
-        .map(check => check.message)
-    expect(message(7, 2)).deep.equals([
-      'Demo Regular: 7 exhibition games don’t split evenly over 2 exhibition teams: 4 for one, 3 for the other.'
-    ])
-    expect(message(8, 3)).deep.equals([
-      'Demo Regular: 8 exhibition games don’t split evenly over 3 exhibition teams: 3 for some, 2 for the other.'
-    ])
-    expect(message(7, 3)).deep.equals([
-      'Demo Regular: 7 exhibition games don’t split evenly over 3 exhibition teams: 3 for one, 2 for the others.'
-    ])
-    expect(message(8, 2)).deep.equals([])
-  })
-
-  it('warns of exhibition games with no exhibition teams, without blocking', () => {
-    const checks = schedulingChecks(
-      [division({}, { exhibitionTeams: 0 })],
-      [FIELD]
-    )
-    expect(checks.map(check => check.kind)).deep.equals(['noExhibitionTeams'])
-    expect(buildable(checks)).equals(true)
-    expect(
-      kinds([division({ exhibitionGames: 0 }, { exhibitionTeams: 0 })])
-    ).deep.equals([])
+  it('gives no exhibition warning: the Auto-Scheduler places no exhibition games', () => {
+    // A division saved with exhibition games and no flagged teams, or flagged
+    // teams that would split them unevenly, warns of nothing.
+    const base = division({ regularGames: 4 }, { participants: 7 })
+    const saved = {
+      ...base,
+      exhibitionTeams: 0,
+      settings: { ...base.settings, exhibitionGames: 3 }
+    }
+    expect(kinds([saved])).deep.equals([])
+    expect(kinds([division({ regularGames: 0 })])).deep.equals(['noGames'])
   })
 
   it('blocks a run with no division, no games, no field of the size or no windows', () => {
     expect(kinds([])).deep.equals(['noDivisions'])
-    expect(
-      kinds([division({ regularGames: 0, exhibitionGames: 0 })])
-    ).deep.equals(['noGames'])
+    expect(kinds([division({ regularGames: 0 })])).deep.equals(['noGames'])
     const noField = schedulingChecks(
       [division({ fieldSize: '60/90' })],
       [FIELD]
@@ -289,9 +266,7 @@ describe('schedulingChecks', () => {
   it('says a single team and game plainly', () => {
     expect(
       schedulingChecks(
-        [
-          division({ regularGames: 1, exhibitionGames: 0 }, { participants: 1 })
-        ],
+        [division({ regularGames: 1 }, { participants: 1 })],
         [FIELD]
       ).map(check => check.message)
     ).deep.equals([

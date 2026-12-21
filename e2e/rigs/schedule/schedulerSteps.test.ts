@@ -632,6 +632,8 @@ describe('scheduler steps: the API from the page', function () {
     const done = await prepareAndBuild(ok.m, engine, 'lea_1', { mode: 'full' })
     expect(done.status).equals(201)
     expect(done.json).deep.equals({ id: 'sp_1', options: [] })
+    // The preparation says it is the current app's build.
+    expect(String(ok.calls[0][1])).includes('supportsRunInput')
     // The URL as the page script spells it: a literal with '/' escaped.
     expect(String(ok.calls[1][1])).includes(
       scriptLiteral('/api/v1/schedule-previews/sp_1/result')
