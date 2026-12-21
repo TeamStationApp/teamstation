@@ -160,9 +160,7 @@ export function fairnessLine(row: FairnessRow): string {
     )
     .filter(part => part !== '')
     .join(', ')
-  const games = row.exhibitionTeam
-    ? plural(row.exhibitionGames, 'exhibition game')
-    : `${plural(row.regularGames, 'regular-season game')}, ${plural(row.exhibitionGames, 'exhibition game')}`
+  const games = plural(row.regularGames, 'game')
   const gaps =
     row.shortestGapDays == null || row.longestGapDays == null
       ? ''
@@ -866,10 +864,7 @@ function AddGameSheet({
   const [exhibition, setExhibition] = useState(false)
   const [picking, setPicking] = useState<Picking>()
   const division = preview.divisions.find(item => item.id === divisionId)
-  const teams =
-    division == null
-      ? []
-      : [...division.participants, ...division.exhibitionTeams]
+  const teams = division == null ? [] : division.participants
   const name = (id: string | undefined): string =>
     preview.teams.find(team => team.id === id)?.name ?? 'Choose'
   const field = preview.fields.find(item => item.id === fieldId)

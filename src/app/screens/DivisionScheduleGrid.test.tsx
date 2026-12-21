@@ -58,7 +58,9 @@ describe('the division schedule grid', () => {
             ...DIVISION,
             id: 'sea_b',
             name: 'Demo Fall',
-            participants: 7,
+            // Two of its nine active teams are flagged exhibition teams:
+            // every active team is counted.
+            participants: 9,
             exhibitionTeams: 2,
             settings: {
               ...DIVISION.settings,
@@ -95,6 +97,7 @@ describe('the division schedule grid', () => {
           'Constraints',
           'Game MINS',
           'Between MINS',
+          '# Total',
           '# Regular',
           '# Exhibition',
           'Doubleheaders',
@@ -107,8 +110,7 @@ describe('the division schedule grid', () => {
       'Constraints',
       'Game MINS',
       'Between MINS',
-      '# Regular',
-      '# Exhibition',
+      '# Total',
       'Doubleheaders',
       'Max weekday games',
       'Max weekend games',
@@ -119,8 +121,12 @@ describe('the division schedule grid', () => {
     expect(hasLabel('Demo Regular Time between games in minutes: 15')).equals(
       true
     )
-    expect(hasLabel('Demo Regular Regular-season games: 5')).equals(true)
-    expect(hasLabel('Demo Regular Exhibition games: 2')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 5')).equals(true)
+    // Exhibition games are not scheduled: no column shows or edits them.
+    expect(hasLabel('Demo Regular Exhibition games: 2')).equals(false)
+    expect(
+      document.querySelector('[data-testid="grid-cell-sea_a-exhibitionGames"]')
+    ).equals(null)
     const shown = (divisionId: string, column: string): string =>
       document.querySelector(
         `[data-testid="grid-cell-${divisionId}-${column}"]`
@@ -129,15 +135,11 @@ describe('the division schedule grid', () => {
     expect(shown('sea_a', 'bufferMinutes')).equals('15')
     expect(hasLabel('Demo Regular Teams: 6 teams')).equals(true)
     expect(text()).not.includes('exh.')
-    expect(text()).includes('7 + 2')
-    expect(hasLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')).equals(
-      true
-    )
+    expect(text()).not.includes('+ 2')
+    expect(hasLabel('Demo Fall Teams: 9 teams')).equals(true)
     // T-ball and 46/60 are two sizes.
     expect(hasLabel('Demo Regular Size: T-ball')).equals(true)
     expect(hasLabel('Demo Fall Size: 46/60')).equals(true)
-    // No exhibition teams: the exhibition games aren't counted.
-    expect(hasLabel('Demo Regular Total games: 15')).equals(false)
     expect(hasLabel('Demo Regular Doubleheaders: Allowed')).equals(true)
     // A division saved before the weekly maxima has 1 of each.
     expect(
@@ -151,7 +153,7 @@ describe('the division schedule grid', () => {
     expect(hasLabel('Demo Regular Preferred days: Weekend')).equals(true)
     await tapLabel('Demo Fall Size: 46/60')
     // The team count is plain text: the division's own page changes it.
-    await tapLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')
+    await tapLabel('Demo Fall Teams: 9 teams')
     expect(
       document.querySelector('[data-testid="grid-cell-sea_b-teams"]')
     ).equals(null)
@@ -168,9 +170,8 @@ describe('the division schedule grid', () => {
     // The number columns open in place, never through onEdit.
     for (const label of [
       'Demo Fall Time between games in minutes: 15',
-      'Demo Regular Exhibition games: 2',
       'Demo Regular Game length in minutes: 120',
-      'Demo Regular Regular-season games: 5'
+      'Demo Regular Total games: 5'
     ]) {
       await tapLabel(label)
       expect(hasLabel(`Edit ${label.replace(/: \d+$/, '')}`)).equals(true)

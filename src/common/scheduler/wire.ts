@@ -48,7 +48,6 @@ export interface WireRequest extends EngineRequest {
 export interface DivisionTargets {
   divisionId: string
   regular: number
-  exhibition: number
 }
 
 /**
@@ -98,7 +97,7 @@ type WireReason =
 type WireUnmet =
   | {
       divisionId: string
-      kind: 'regular' | 'exhibition'
+      kind: 'regular'
       requested: number
       totals: Array<{ teamId: string; total: number }>
       cause: Cause
