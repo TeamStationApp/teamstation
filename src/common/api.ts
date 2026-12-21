@@ -321,9 +321,11 @@ import {
   type PersonAdministration
 } from './userManagement'
 import {
+  asPlaceUse,
   asVenueDetail,
   asVenueSummary,
   asVenueUse,
+  type PlaceUse,
   type VenueDetail,
   type VenueSummary,
   type VenueUse
@@ -7053,6 +7055,15 @@ export class TeamStationClient {
       `/leagues/${encodeURIComponent(leagueId)}/venues/${encodeURIComponent(venueId)}/use`,
       asVenueUse,
       change
+    )
+  }
+
+  /** Registers a Google place, unclaimed, and uses its field for a league. */
+  async usePlace(leagueId: string, placeId: string): Promise<PlaceUse> {
+    return await this.request(
+      'PUT',
+      `/leagues/${encodeURIComponent(leagueId)}/places/${encodeURIComponent(placeId)}/use`,
+      asPlaceUse
     )
   }
 

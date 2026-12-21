@@ -20,7 +20,8 @@ describe('ChoiceSheet', () => {
   it('waits on iOS for the sheet to have gone before a choice that opens a modal, and nowhere else', async () => {
     const os = Platform.OS
     const events: string[] = []
-    const sheet = (
+    /** Drawn again before each choice: one is made an opening. */
+    const sheet = (): React.ReactElement => (
       <ChoiceSheet
         title="Add divisions"
         choices={[
@@ -44,7 +45,7 @@ describe('ChoiceSheet', () => {
       document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
     try {
       Platform.OS = 'ios'
-      await render(sheet)
+      await render(sheet())
       await click(choice('Copy'))
       expect(events).deep.equals(['closed'])
       await gone()
@@ -53,11 +54,13 @@ describe('ChoiceSheet', () => {
       await gone()
       expect(events).deep.equals(['closed', 'copy'])
       // A choice that opens none runs at once.
+      await rerender(sheet())
       await click(choice('Create'))
       expect(events).deep.equals(['closed', 'copy', 'closed', 'create'])
       for (const elsewhere of ['android', 'web'] as const) {
         events.length = 0
         Platform.OS = elsewhere
+        await rerender(sheet())
         await click(choice('Copy'))
         expect(events, elsewhere).deep.equals(['closed', 'copy'])
         await gone()
@@ -164,6 +167,19 @@ describe('ChoiceSheet', () => {
     expect(row('Spring 2027')).not.equals(undefined)
   })
 
+  it('keeps its choices as it closes, one of them taken away meanwhile, and opens again with those there are', async () => {
+    const up = { visible: true }
+    await render(sheet('Claim for', ['Games League', 'Practice League'], up))
+    await rerender(sheet('Claim for', ['Practice League'], { visible: false }))
+    // Sliding away, it is drawn as it last was.
+    expect(revealOf('Games League').shown).equals(true)
+    expect(revealOf('Practice League').shown).equals(true)
+    await rerender(sheet('Claim for', ['Practice League'], up))
+    await wait(600)
+    expect(row('Games League')).equals(undefined)
+    expect(revealOf('Practice League').shown).equals(true)
+  })
+
   it('keeps the sheet’s spacing: each choice’s gap is spaceSmRem, none before the first in the scroller', async () => {
     const small = getTheme().rem(getTheme().spaceSmRem)
     await render(sheet('Add to season', ['A', 'B', 'C']))
@@ -184,5 +200,48 @@ describe('ChoiceSheet', () => {
     await rerender(sheet('Add to season', ['Spring 2027']))
     expect(copyOf(titleNode('Add to season')).opacity).lessThan(0.5)
     expect(copyOf(titleNode('Loading seasons…')).leaving).equals(true)
+  })
+
+  it('takes one choice an opening: none as it closes, and one for two presses at once', async () => {
+    const pressed: string[] = []
+    let closed = 0
+    const asking = (visible: boolean): React.ReactElement => (
+      <ChoiceSheet
+        title="Claim for"
+        visible={visible}
+        choices={['Games League', 'Practice League'].map(label => ({
+          label,
+          onPress: () => pressed.push(label)
+        }))}
+        onClose={() => {
+          closed++
+        }}
+      />
+    )
+    await render(asking(true))
+    await act(async () => {
+      row('Games League')!.click()
+      row('Games League')!.click()
+      row('Practice League')!.click()
+    })
+    expect([pressed, closed]).deep.equals([['Games League'], 1])
+    // On its way out, still drawn and still holding the focus.
+    await rerender(asking(false))
+    await click(row('Games League')!)
+    await click(row('Practice League')!)
+    expect([pressed, closed]).deep.equals([['Games League'], 1])
+    // Up again, it takes another.
+    await rerender(asking(true))
+    await click(row('Practice League')!)
+    expect([pressed, closed]).deep.equals([
+      ['Games League', 'Practice League'],
+      2
+    ])
+    // Closed with nothing chosen, a choice pressed as it goes does nothing.
+    await rerender(asking(false))
+    await rerender(asking(true))
+    await rerender(asking(false))
+    await click(row('Games League')!)
+    expect([pressed.length, closed]).deep.equals([2, 2])
   })
 })

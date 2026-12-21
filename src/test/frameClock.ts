@@ -1,3 +1,5 @@
+import { act } from 'react'
+
 /**
  * A clock a test turns by hand, for animations measured frame by frame.
  *
@@ -78,6 +80,20 @@ export function installFrameClock(start = 1000): FrameClock {
       delete (performance as { now?: () => number }).now
     }
   }
+}
+
+/**
+ * Runs `ms` of a clock's frames under React's `act`, drawing after each what
+ * Reanimated changed in it.
+ */
+export async function runFrames(clock: FrameClock, ms: number): Promise<void> {
+  await act(async () => {
+    for (let passed = 0; passed < ms; passed += FRAME_MS) {
+      clock.advance(FRAME_MS)
+      // Reanimated draws a frame's values in a microtask of their own.
+      await Promise.resolve()
+    }
+  })
 }
 
 /** The x and y offsets of an element's inline `transform`, in px. */

@@ -14,15 +14,23 @@ import {
   View
 } from 'react-native'
 import {
+  type AnimationObject,
   type BaseAnimationBuilder,
-  LinearTransition
+  LinearTransition,
+  ReduceMotion,
+  withTiming
 } from 'react-native-reanimated'
 
-import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import {
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
 import {
+  fromFirstFrame,
   useMovedTransition,
   useMovedTransitions,
   useReorderedRows
@@ -400,6 +408,34 @@ describe('Reveal, moving', () => {
     expect(parseFloat(heightOf())).greaterThan(30)
     await wait(300)
     expect(heightOf()).equals('auto')
+  })
+
+  it('starts at the first frame that draws it, so a render that holds the page up costs it none of its motion', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    // Longer than nearly all of the motion, before the page's next frame.
+    const holdUp = (): void => {
+      const until = Date.now() + 170
+      while (Date.now() < until);
+    }
+    await render(view(false))
+    await render(view(true))
+    await layOut(52)
+    holdUp()
+    await wait(20)
+    expect(parseFloat(heightOf())).within(0, 46)
+    await wait(320)
+    expect(heightOf()).equals('auto')
+    await render(view(false))
+    holdUp()
+    await wait(20)
+    expect(parseFloat(heightOf())).within(6, 52)
+    await wait(320)
+    expect(outer()).equals(null)
   })
 
   it('goes at once when it never laid out, and takes no move of its own', async () => {
@@ -1103,69 +1139,6 @@ describe('Reveal, on the phones', () => {
       expect(opacityOf()).equals(1)
     })
 
-  it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {
-    await prefer(false)
-    const heights: Record<string, number> = { r: 40 }
-    const drawn = laidOutAsDrawn(heights)
-    const web = onPhone()
-    restore = () => {
-      web()
-      drawn()
-    }
-    const view = (label: string, still = false): React.ReactElement => (
-      <Reveal testID="r" still={still} resizes>
-        <Text>{label}</Text>
-      </Reveal>
-    )
-    await render(view('One line'))
-    // Reanimated draws what it is given in its next frame.
-    await wait(40)
-    expect(heightOf()).equals('40px')
-    // At rest too it scrolls: React Native's layout would squeeze words that
-    // come to need another line into the height they had, and it would never
-    // hear that they are taller.
-    expect(outer()!.style.overflowY).equals('scroll')
-    // Its children have room around them for their shadows, which it would
-    // otherwise cut, where they stand.
-    const inner = getComputedStyle(outer()!.firstElementChild!)
-    const box = getComputedStyle(outer()!)
-    expect([inner.paddingLeft, inner.paddingBottom]).deep.equals(['8px', '8px'])
-    expect([box.marginLeft, box.marginBottom]).deep.equals(['-8px', '-8px'])
-    heights.r = 100
-    await render(view('Three lines'))
-    expect(outer()!.style.overflowY).equals('scroll')
-    // Drawn at the height they had, it starts easing at once: a frame may
-    // already have passed.
-    const start = parseFloat(heightOf())
-    expect(start).greaterThanOrEqual(40)
-    expect(start).lessThan(70)
-    await wait(60)
-    const before = parseFloat(heightOf())
-    expect(before).greaterThan(40)
-    expect(before).lessThan(100)
-    // One of its children grows 30 px, laid out after the render.
-    heights.r = 130
-    await layOut(130)
-    expect(parseFloat(heightOf()) - before).closeTo(30, 1)
-    await wait(400)
-    // It stays at their height, rather than as tall as they are.
-    expect(heightOf()).equals('130px')
-    // Only fading, it is as tall as they are, its style still on: a frame
-    // later it leaves the opacity alone.
-    await render(view('Three lines', true))
-    await wait(60)
-    expect(heightOf()).equals('auto')
-    expect(opacityOf()).equals(1)
-    heights.r = 160
-    await render(view('Four lines', true))
-    await wait(40)
-    expect(heightOf()).equals('auto')
-    // Moving again, it stands at their height once more.
-    await render(view('Four lines'))
-    await wait(40)
-    expect(heightOf()).equals('160px')
-  })
-
   it('comes from and goes to nothing on a phone, moving nothing below it, from the commit that brings it', async () => {
     await prefer(false)
     restore = onPhone()
@@ -1271,34 +1244,6 @@ describe('Reveal, on the phones', () => {
     expect(solid[closing.findIndex(height => height < 450)]).greaterThan(0.25)
     expect(outer()).equals(null)
     expect(gone).equals(1)
-  })
-
-  it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
-    await prefer(false)
-    const heights: Record<string, number> = { r: 40 }
-    const drawn = laidOutAsDrawn(heights)
-    const web = onPhone()
-    restore = () => {
-      web()
-      drawn()
-    }
-    const view = (label: string): React.ReactElement => (
-      <Reveal testID="r">
-        <Text>{label}</Text>
-      </Reveal>
-    )
-    await render(view('One line'))
-    await wait(40)
-    expect(heightOf()).equals('auto')
-    expect(outer()!.style.overflowY).equals('visible')
-    expect(getComputedStyle(outer()!.firstElementChild!).paddingLeft).equals(
-      '0px'
-    )
-    heights.r = 100
-    await render(view('Three lines'))
-    expect(heightOf()).equals('auto')
-    await wait(60)
-    expect(heightOf()).equals('auto')
   })
 
   it('grows from nothing in a box that lays its children out at their own height: one that hid what it cuts would lay them out no taller than itself', async () => {
@@ -1490,6 +1435,115 @@ describe('Reveal, on the phones', () => {
       expect(outer()).equals(null)
     }
   })
+})
+
+describe('Reveal, on the phones, each frame turned by hand', () => {
+  let restore: () => void = () => undefined
+  // Frames come only as a test asks, so a busy machine passes none between
+  // a render and what is read after it.
+  let clock: FrameClock
+  const frames = async (ms: number): Promise<void> => {
+    await runFrames(clock, ms)
+  }
+  beforeEach(() => {
+    clock = installFrameClock()
+  })
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    restore()
+    clock.restore()
+  })
+
+  it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (label: string, still = false): React.ReactElement => (
+      <Reveal testID="r" still={still} resizes>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('One line'))
+    // Reanimated draws what it is given in its next frame.
+    await frames(40)
+    expect(heightOf()).equals('40px')
+    // At rest too it scrolls: React Native's layout would squeeze words that
+    // come to need another line into the height they had, and it would never
+    // hear that they are taller.
+    expect(outer()!.style.overflowY).equals('scroll')
+    // Its children have room around them for their shadows, which it would
+    // otherwise cut, where they stand.
+    const inner = getComputedStyle(outer()!.firstElementChild!)
+    const box = getComputedStyle(outer()!)
+    expect([inner.paddingLeft, inner.paddingBottom]).deep.equals(['8px', '8px'])
+    expect([box.marginLeft, box.marginBottom]).deep.equals(['-8px', '-8px'])
+    heights.r = 100
+    await render(view('Three lines'))
+    expect(outer()!.style.overflowY).equals('scroll')
+    // Drawn at the height they had, until the next frame.
+    expect(heightOf()).equals('40px')
+    await frames(60)
+    const before = parseFloat(heightOf())
+    expect(before).greaterThan(40)
+    expect(before).lessThan(100)
+    // One of its children grows 30 px, laid out after the render.
+    heights.r = 130
+    await layOut(130)
+    expect(parseFloat(heightOf()) - before).closeTo(30, 0.01)
+    await frames(400)
+    // It stays at their height, rather than as tall as they are.
+    expect(heightOf()).equals('130px')
+    // Only fading, it is as tall as they are, its style still on: a frame
+    // later it leaves the opacity alone.
+    await render(view('Three lines', true))
+    await frames(60)
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+    heights.r = 160
+    await render(view('Four lines', true))
+    await frames(40)
+    expect(heightOf()).equals('auto')
+    // Moving again, it stands at their height once more.
+    await render(view('Four lines'))
+    await frames(40)
+    expect(heightOf()).equals('160px')
+  })
+
+  it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r">
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('One line'))
+    await frames(40)
+    expect(heightOf()).equals('auto')
+    expect(outer()!.style.overflowY).equals('visible')
+    expect(getComputedStyle(outer()!.firstElementChild!).paddingLeft).equals(
+      '0px'
+    )
+    heights.r = 100
+    await render(view('Three lines'))
+    expect(heightOf()).equals('auto')
+    await frames(60)
+    expect(heightOf()).equals('auto')
+  })
 
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
@@ -1517,21 +1571,28 @@ describe('Reveal, on the phones', () => {
       </Reveal>
     )
     await render(view('One line'))
-    await wait(40)
+    await frames(40)
     expect(heightOf()).equals('40px')
     expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
     })
-    await wait(60)
+    await frames(60)
     expect(heightOf()).equals('auto')
     expect(outer()!.style.overflowY).equals('visible')
     expect(opacityOf()).equals(1)
     heights.r = 100
     await render(view('Three lines'))
-    await wait(40)
+    await frames(40)
     expect(heightOf()).equals('auto')
+  })
+})
+
+describe('Reveal, on the phones, by the browser’s own frames', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
   })
 
   it('at rest, takes each height something in it eases to as it is, beginning no ease of its own', async () => {
@@ -1714,6 +1775,58 @@ describe('Reveal, on the phones', () => {
       await wait(500)
     }
     expect(outer()).equals(null)
+  })
+})
+
+describe('fromFirstFrame', () => {
+  it('starts values given moments apart in one render at the same frame, skips nothing over slow first frames, and ends as its timing does', () => {
+    // An array: a worklet keeps what it captures by value.
+    const ended: number[] = []
+    const given = (at: number): { step: (now: number) => boolean } => {
+      const held = fromFirstFrame(
+        withTiming(
+          100,
+          {
+            duration: 100,
+            easing: t => t,
+            reduceMotion: ReduceMotion.Never
+          },
+          () => {
+            ended.push(at)
+          }
+        )
+      ) as unknown as AnimationObject<number>
+      held.onStart(held, 0, at, null)
+      expect(held.onFrame(held, at)).equals(false)
+      return {
+        step: now => {
+          const done = held.onFrame(held, now)
+          if (done) held.callback?.(true)
+          values.set(at, held.current!)
+          return done
+        }
+      }
+    }
+    const values = new Map<number, number>()
+    // The next frame's time falls between the two, as it can after a render
+    // that ran past it.
+    const early = given(1000)
+    const late = given(1003)
+    for (const [now, value] of [
+      [1001.5, 0],
+      // Four slow frames, each worth one at 60 a second, then real time.
+      [1041.5, 17],
+      [1081.5, 34],
+      [1121.5, 51],
+      [1161.5, 68],
+      [1191.5, 98]
+    ]) {
+      expect([early.step(now), late.step(now)]).deep.equals([false, false])
+      expect([...values.values()]).deep.equals([value, value])
+    }
+    expect([early.step(1201.5), late.step(1201.5)]).deep.equals([true, true])
+    expect([...values.values()]).deep.equals([100, 100])
+    expect(ended).deep.equals([1000, 1003])
   })
 })
 
@@ -2093,6 +2206,37 @@ describe('Reveal, with Reduce Motion on', () => {
       expect(parseFloat(heightOf())).within(21, 36)
       await wait(400)
       expect(heightOf()).equals('auto')
+    } finally {
+      restore()
+    }
+  })
+
+  it('is not seen before its fade starts, drawn again or not, and is gone with what held it, fading nothing over the page', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    try {
+      const view = (held: boolean, label = 'Field 1'): React.ReactElement => (
+        <>
+          {held && (
+            <Reveal testID="r" appear>
+              <Text>{label}</Text>
+            </Reveal>
+          )}
+        </>
+      )
+      await render(view(false))
+      act(() => {
+        root!.render(view(true))
+      })
+      act(() => {
+        root!.render(view(true, 'Field 2'))
+      })
+      expect(opacityOf()).equals(0)
+      await wait(60)
+      expect(opacityOf()).equals(1)
+      expect(outer()!.style.animationName).not.equals('')
+      await render(view(false))
+      expect(document.body.textContent).not.includes('Field 2')
     } finally {
       restore()
     }

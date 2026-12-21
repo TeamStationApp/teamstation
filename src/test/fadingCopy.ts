@@ -31,3 +31,20 @@ export function wordsOf(node: Element): string {
   for (const old of now.querySelectorAll('[aria-hidden="true"]')) old.remove()
   return now.textContent ?? ''
 }
+
+/** Whether `node` is in a copy that is leaving: still drawn, out of reach. */
+export function leaves(node: Element): boolean {
+  let at = node.closest<HTMLElement>('[aria-hidden="true"]')
+  while (at != null) {
+    if (at.style.opacity !== '' && getComputedStyle(at).position === 'absolute')
+      return true
+    at = at.parentElement?.closest<HTMLElement>('[aria-hidden="true"]') ?? null
+  }
+  return false
+}
+
+/** The elements `selector` finds, but for those of a copy that is leaving. */
+export const standing = <T extends HTMLElement = HTMLElement>(
+  selector: string,
+  root: ParentNode = document
+): T[] => [...root.querySelectorAll<T>(selector)].filter(node => !leaves(node))

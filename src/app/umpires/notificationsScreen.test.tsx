@@ -212,6 +212,40 @@ describe('notificationsScreen.test.tsx', () => {
     ])
   })
 
+  it('eases the Days row with the rows beside it as missing slots turns off and on, on the web and in the app', async () => {
+    for (const os of ['web', 'ios'] as const) {
+      const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
+      await open(f.client, os)
+      // Held until the settings came, it is still easing free.
+      await wait(300)
+      await act(async () => {
+        toggle(MISSING).click()
+      })
+      // The app's row is held by the view around its days.
+      const row = [
+        ...document.querySelectorAll<HTMLElement>('[aria-disabled="true"]')
+      ].find(
+        node =>
+          node.getAttribute('role') == null &&
+          node.textContent!.includes(
+            'Number of days prior to send notification'
+          )
+      )!
+      const opacity = (): number => Number(getComputedStyle(row).opacity)
+      expect(opacity(), `${os}, held`).greaterThan(0.9)
+      await wait(50)
+      expect(opacity(), `${os}, on its way`).within(0.41, 0.99)
+      await wait(250)
+      expect(opacity(), os).closeTo(0.4, 0.001)
+      await act(async () => {
+        toggle(MISSING).click()
+      })
+      await wait(300)
+      expect(row.getAttribute('aria-disabled')).not.equals('true')
+      expect(opacity(), os).closeTo(1, 0.001)
+    }
+  })
+
   it('refuses 0 and 31 in the web’s cell, and saves 3 on Enter and on leaving it', async () => {
     const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
     await open(f.client)
