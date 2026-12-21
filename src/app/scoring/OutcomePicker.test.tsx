@@ -13,6 +13,18 @@ function button(label: string): HTMLElement {
   expect(node, label).not.equals(null)
   return node!
 }
+/**
+ * The node labelled `label` that is still on show: a phone menu that has
+ * closed stays drawn, hidden from touch and from assistive technology, while
+ * its modal fades out.
+ */
+function shown(label: string): HTMLElement | null {
+  return (
+    Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).find(node => node.closest('[aria-hidden="true"]') == null) ?? null
+  )
+}
 async function click(label: string): Promise<void> {
   await act(async () => {
     button(label).click()
@@ -442,7 +454,7 @@ describe('the phone in-play control', () => {
     await click('Double')
     expect(chosen).deep.equals(['Double'])
     expect(active).deep.equals([true, false])
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(shown('Single')).equals(null)
   })
   it('opens how the batter was put out beside Batter Out', async () => {
     const chosen: string[] = []
@@ -494,7 +506,7 @@ describe('the phone in-play control', () => {
     await mountNative({}, chosen, active)
     await click('Swing in Play')
     await click('Dismiss outcomes')
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(shown('Single')).equals(null)
     await click('Swing in Play')
     await act(async () => {
       root!.render(
@@ -505,9 +517,9 @@ describe('the phone in-play control', () => {
         />
       )
     })
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(shown('Single')).equals(null)
     await click('Swing in Play')
-    expect(document.querySelector('[aria-label="Single"]')).equals(null)
+    expect(shown('Single')).equals(null)
     expect(chosen).deep.equals([])
     expect(active.at(-1)).equals(false)
   })
@@ -681,7 +693,7 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
       await click('6-4-3')
       expect(played).deep.equals(['6-4-3'])
       expect(chosen).deep.equals([])
-      expect(document.querySelector('[aria-label="Single"]')).equals(null)
+      expect(shown('Single')).equals(null)
       await click('Swing in Play')
       await click('Double Play')
       await click('Caught out')

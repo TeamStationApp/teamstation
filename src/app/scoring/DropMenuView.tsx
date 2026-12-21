@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  Platform,
   Pressable,
   ScrollView,
   useWindowDimensions,
@@ -10,11 +11,13 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, {
   Easing,
   Keyframe,
+  LayoutAnimationConfig,
   ReduceMotion
 } from 'react-native-reanimated'
 
 import { Modal } from '../components/Modal'
-import { FADE_IN } from '../components/presenceMotion'
+import { DISMISS_MS } from '../components/modalPresence'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useInsets } from '../platform/safeArea'
 import { DRAG_OPEN_PX, type DropMenu, type DropRect } from './dropMenu'
@@ -56,14 +59,16 @@ const panel: ViewStyle = {
   elevation: 8
 }
 
-/** How long a panel takes to come. */
+/** How long a panel takes to come, and a submenu to go: less. */
 const MENU_IN_MS = 160
+const MENU_OUT_MS = 120
 /** `EASE_OUT`'s curve: the app's ease to a stop. */
 const EASE = Easing.bezier(0.2, 0.9, 0.3, 1)
 /**
- * A panel grows from the button or row that opened it as it fades in.
- * Reduce Motion is read by the menu, which only fades it in then
- * (`FADE_IN`), so Reanimated's own reading of it must not skip this.
+ * A panel grows from the button or row that opened it as it fades in, and a
+ * submenu that goes while the menu stays shrinks back to its row, quicker.
+ * Reduce Motion is read by the menu, which only fades them then (`FADE_IN`,
+ * `FADE_OUT`), so Reanimated's own reading of it must not skip these.
  */
 const GROW = new Keyframe({
   0: { opacity: 0, transform: [{ scale: 0.92 }] },
@@ -71,11 +76,26 @@ const GROW = new Keyframe({
 })
   .duration(MENU_IN_MS)
   .reduceMotion(ReduceMotion.Never)
+const SHRINK = new Keyframe({
+  0: { opacity: 1, transform: [{ scale: 1 }] },
+  100: { opacity: 0, transform: [{ scale: 0.92 }], easing: EASE }
+})
+  .duration(MENU_OUT_MS)
+  .reduceMotion(ReduceMotion.Never)
 /**
- * How long the menu's hidden modal stays mounted where nothing reports the
- * end of its dismissal (Android's, which is gone at once).
+ * Android picks a modal's window animation when it makes the window, and
+ * makes a new one when the animation changes, so its menu fades in and out
+ * (200 ms) and the panel grows within that. iOS reads it as it presents or
+ * dismisses, so there the menu comes with only its panels' own motion and
+ * fades as it goes. With Reduce Motion on it is the same fade, as a sheet's.
  */
-const GONE_MS = 200
+const FADES_IN = Platform.OS === 'android'
+/**
+ * How long a closed menu stays mounted where nothing reports the end of its
+ * modal's fade: Android, whose modal draws nothing more once hidden, and an
+ * iOS dismissal that never reports.
+ */
+const GONE_MS = Platform.OS === 'android' ? 200 : DISMISS_MS
 
 async function measure(view: ViewRef | null | undefined): Promise<DropRect> {
   return await new Promise(resolve => {
@@ -128,13 +148,17 @@ export function DropMenuView({
   const window = useWindowDimensions()
   const insets = useInsets()
   const reduced = useMotionPreference(true)
-  // The menu's modal is hidden the moment the menu closes, panels and all, as
-  // a sheet is (`ScoringSheetPresence`): a native modal still on show, however
-  // empty, takes every touch on the screen and holds back the sheet a pick
-  // opens. It stays mounted until its dismissal has finished, so `Modal`
-  // hears when it has gone.
+  // The menu's modal is hidden the moment the menu closes, as a sheet is
+  // (`ScoringSheetPresence`): a native modal still on show, however empty,
+  // takes every touch on the screen and holds back the sheet a pick opens.
+  // Hidden, it fades out natively, its panels drawn as they last stood open
+  // and taking no touch, and it stays mounted until that has finished, so
+  // `Modal` hears when it has gone.
   const [drawn, setDrawn] = useState(menu.open)
   if (menu.open && !drawn) setDrawn(true)
+  const last = useRef({ child: menu.child, hover: menu.hover })
+  if (menu.open) last.current = { child: menu.child, hover: menu.hover }
+  const { child, hover } = menu.open ? menu : last.current
   useEffect(() => {
     if (menu.open || !drawn) return
     const gone = setTimeout(() => {
@@ -148,6 +172,7 @@ export function DropMenuView({
     if (!menu.open) setDrawn(false)
   }
   const entering = reduced ? FADE_IN : GROW
+  const exiting = reduced ? FADE_OUT : SHRINK
   const trigger = useRef<ViewRef>(null)
   const [anchor, setAnchor] = useState<DropRect>()
   const dragged = useRef(false)
@@ -205,10 +230,7 @@ export function DropMenuView({
           insets.right,
           anchor == null ? GAP : window.width - anchor.x - anchor.width
         )
-  const open =
-    menu.child != null && menu.child in submenus
-      ? submenus[menu.child]
-      : undefined
+  const open = child != null && child in submenus ? submenus[child] : undefined
   const childHeight =
     open == null
       ? 0
@@ -217,7 +239,7 @@ export function DropMenuView({
   const childTop = Math.max(
     top,
     Math.min(
-      (menu.child == null ? undefined : menu.rowRect(menu.child)?.y) ?? top,
+      (child == null ? undefined : menu.rowRect(child)?.y) ?? top,
       window.height - bottom - childHeight
     )
   )
@@ -240,7 +262,7 @@ export function DropMenuView({
         disabled={item.disabled}
         submenuRight={item.key in submenus && side === 'left'}
         submenuLeft={item.key in submenus && side === 'right'}
-        highlighted={menu.hover === item.key}
+        highlighted={hover === item.key}
         onPress={() => {
           menu.select(item.key)
         }}
@@ -273,82 +295,93 @@ export function DropMenuView({
         <Modal
           visible={menu.open}
           transparent
-          animationType="none"
+          animationType={menu.open && !FADES_IN ? 'none' : 'fade'}
           statusBarTranslucent
           navigationBarTranslucent
           supportedOrientations={MODAL_ORIENTATIONS}
           onRequestClose={handleClose}
           onDismiss={handleDismiss}
         >
-          {menu.open && (
-            <Pressable
-              accessibilityLabel={dismissLabel}
+          {/* The panels go with the modal, not on their own way out: Android's
+              modal unmounts them as it hides, and a panel's exit would keep
+              the modal up. */}
+          <LayoutAnimationConfig skipExiting>
+            <View
+              collapsable={false}
+              aria-hidden={!menu.open}
+              pointerEvents={menu.open ? 'box-none' : 'none'}
               style={{ position: 'absolute', inset: 0 }}
-              onPress={handleClose}
-            />
-          )}
-          {menu.open && (
-            <MeasuredPanel
-              label={panelLabel}
-              entering={entering}
-              origin={side === 'left' ? 'left bottom' : 'right bottom'}
-              onMeasured={rect => {
-                menu.setPanel('parent', rect)
-                measureRows()
-              }}
-              style={[
-                panel,
-                side === 'left' ? { left: edge } : { right: edge },
-                {
-                  bottom,
-                  width: panelWidth,
-                  maxHeight: window.height - bottom - top
-                }
-              ]}
             >
-              <ScrollView bounces={false} onScrollEndDrag={measureRows}>
-                {(menu.mode === 'drag' && side === 'right'
-                  ? [...rows].reverse()
-                  : rows
-                ).map(row)}
-              </ScrollView>
-            </MeasuredPanel>
-          )}
-          {menu.open && open != null && (
-            <MeasuredPanel
-              key={menu.child}
-              label={open.label}
-              entering={entering}
-              origin={side === 'left' ? 'left top' : 'right top'}
-              onMeasured={rect => {
-                menu.setPanel('child', rect)
-                measureRows()
-              }}
-              onGone={() => {
-                menu.setPanel('child', undefined)
-              }}
-              style={[
-                panel,
-                side === 'left'
-                  ? {
-                      left: Math.min(
-                        edge + panelWidth + GAP,
-                        window.width - panelWidth - GAP
-                      )
-                    }
-                  : {
-                      right: Math.min(
-                        edge + panelWidth + GAP,
-                        window.width - panelWidth - GAP
-                      )
-                    },
-                { top: childTop, width: panelWidth }
-              ]}
-            >
-              {open.header}
-              {open.rows.map(row)}
-            </MeasuredPanel>
-          )}
+              {menu.open && (
+                <Pressable
+                  accessibilityLabel={dismissLabel}
+                  style={{ position: 'absolute', inset: 0 }}
+                  onPress={handleClose}
+                />
+              )}
+              <MeasuredPanel
+                label={panelLabel}
+                entering={entering}
+                origin={side === 'left' ? 'left bottom' : 'right bottom'}
+                onMeasured={rect => {
+                  menu.setPanel('parent', rect)
+                  measureRows()
+                }}
+                style={[
+                  panel,
+                  side === 'left' ? { left: edge } : { right: edge },
+                  {
+                    bottom,
+                    width: panelWidth,
+                    maxHeight: window.height - bottom - top
+                  }
+                ]}
+              >
+                <ScrollView bounces={false} onScrollEndDrag={measureRows}>
+                  {(menu.mode === 'drag' && side === 'right'
+                    ? [...rows].reverse()
+                    : rows
+                  ).map(row)}
+                </ScrollView>
+              </MeasuredPanel>
+              {open != null && (
+                <MeasuredPanel
+                  key={child}
+                  label={open.label}
+                  entering={entering}
+                  exiting={exiting}
+                  origin={side === 'left' ? 'left top' : 'right top'}
+                  onMeasured={rect => {
+                    menu.setPanel('child', rect)
+                    measureRows()
+                  }}
+                  onGone={() => {
+                    menu.setPanel('child', undefined)
+                  }}
+                  style={[
+                    panel,
+                    side === 'left'
+                      ? {
+                          left: Math.min(
+                            edge + panelWidth + GAP,
+                            window.width - panelWidth - GAP
+                          )
+                        }
+                      : {
+                          right: Math.min(
+                            edge + panelWidth + GAP,
+                            window.width - panelWidth - GAP
+                          )
+                        },
+                    { top: childTop, width: panelWidth }
+                  ]}
+                >
+                  {open.header}
+                  {open.rows.map(row)}
+                </MeasuredPanel>
+              )}
+            </View>
+          </LayoutAnimationConfig>
         </Modal>
       )}
     </>
@@ -364,6 +397,7 @@ function MeasuredPanel({
   label,
   style,
   entering,
+  exiting,
   origin,
   onMeasured,
   onGone,
@@ -371,8 +405,10 @@ function MeasuredPanel({
 }: {
   label: string
   style: React.ComponentProps<typeof View>['style']
-  /** How it comes; it goes with the menu's modal, at once. */
+  /** How it comes; it goes with the menu's modal, fading. */
   entering: React.ComponentProps<typeof Animated.View>['entering']
+  /** How a submenu goes while its menu stays open. */
+  exiting?: React.ComponentProps<typeof Animated.View>['exiting']
   /** Where it grows from: the corner nearest what opened it. */
   origin: string
   onMeasured: (rect: DropRect) => void
@@ -403,6 +439,7 @@ function MeasuredPanel({
       accessibilityLabel={label}
       accessibilityRole="menu"
       entering={entering}
+      exiting={exiting}
       style={[style, { transformOrigin: origin }]}
       onLayout={() => {
         measure(view.current)
