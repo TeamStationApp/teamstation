@@ -142,6 +142,11 @@ export interface RevealProps {
   onGone?: () => void
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
+  /**
+   * Its own place among its siblings, for a box that shares a row with
+   * others: how it grows, and how narrow it may be.
+   */
+  boxStyle?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }
@@ -166,6 +171,7 @@ export function Reveal({
   layout,
   onGone,
   style,
+  boxStyle,
   testID,
   children
 }: RevealProps): React.ReactElement | null {
@@ -436,6 +442,7 @@ export function Reveal({
       layout={layout}
       aria-hidden={!shown}
       style={[
+        boxStyle,
         {
           marginTop: -gapBefore - room,
           marginBottom: -gapAfter - room,
