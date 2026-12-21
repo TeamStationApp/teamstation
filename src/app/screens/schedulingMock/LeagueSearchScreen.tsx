@@ -77,7 +77,9 @@ export function LeagueSearchScreen({
     if (Platform.OS !== 'web' || found.length === 0) return
     const keys = (event: KeyboardEvent): void => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        // Taken before the field sees it, which would otherwise keep it.
         event.preventDefault()
+        event.stopPropagation()
         setPick(at =>
           Math.max(
             0,
@@ -85,13 +87,15 @@ export function LeagueSearchScreen({
           )
         )
       } else if (event.key === 'Enter' && found[pick] != null) {
+        // Before the field: its Enter would submit and drop the cursor.
         event.preventDefault()
+        event.stopPropagation()
         add(found[pick])
       }
     }
-    window.addEventListener('keydown', keys)
+    window.addEventListener('keydown', keys, true)
     return () => {
-      window.removeEventListener('keydown', keys)
+      window.removeEventListener('keydown', keys, true)
     }
   }, [found, pick])
   // The field takes the cursor as the page opens, as the draft's search does.
