@@ -158,6 +158,21 @@ describe('api client venues', () => {
     ])
   })
 
+  it('uses a Google place for a league by its id, with nothing to send', async () => {
+    const { api, calls } = client({
+      venueId: 'ven_1',
+      fieldId: 'fld_1',
+      fieldIds: ['fld_1']
+    })
+    expect(await api.usePlace('lea/a', 'google:pla/1')).deep.equals({
+      venueId: 'ven_1',
+      fieldId: 'fld_1'
+    })
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['PUT', '/api/v1/leagues/lea%2Fa/places/google%3Apla%2F1/use', undefined]
+    ])
+  })
+
   it('reads every league’s times for a field, and the league a screen asks about', async () => {
     const times = {
       fieldName: 'Field 1',

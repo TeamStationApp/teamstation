@@ -134,6 +134,7 @@ import {
 import {
   CHAT_WORKSPACE_KEY,
   inChatWorkspace,
+  keepOpenedAs,
   presentationOf,
   screenIdentity
 } from './navigation/screenIdentity'
@@ -1976,7 +1977,9 @@ function Shell(props: AppProps): React.ReactElement {
         return {
           ...current,
           [next]:
-            at >= 0 ? held.slice(0, at + 1) : (stackFor(route)[next] ?? [])
+            at >= 0
+              ? held.slice(0, at + 1)
+              : keepOpenedAs(held, stackFor(route)[next] ?? [])
         }
       })
       // The shell writes the address from these filters. Leaving them stale
@@ -3168,7 +3171,8 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'venue' || top.name === 'venuePlace' ? (
       <VenueScreen
-        key={top.name === 'venue' ? top.venueId : top.placeId}
+        // The same screen once its place is registered and has its own address.
+        key={top.name === 'venue' ? (top.openedAs ?? top.venueId) : top.placeId}
         client={client}
         venueId={top.name === 'venue' ? top.venueId : undefined}
         placeId={top.name === 'venuePlace' ? top.placeId : undefined}
@@ -3182,11 +3186,24 @@ function Shell(props: AppProps): React.ReactElement {
             ...venueLeagueContext(leagueId)
           })
         }}
+        // The place's address gives way to the venue's, with no step behind
+        // for Back to walk into: one Back still leaves the venue.
         onClaimed={venueId => {
+          markInPlace(true)
           replace({
             name: 'venue',
             venueId,
+            openedAs: top.name === 'venue' ? top.openedAs : top.placeId,
             ...venueLeagueContext(top.leagueId)
+          })
+        }}
+        onUsed={(venueId, leagueId) => {
+          markInPlace(true)
+          replace({
+            name: 'venue',
+            venueId,
+            openedAs: top.name === 'venue' ? top.openedAs : top.placeId,
+            ...venueLeagueContext(leagueId)
           })
         }}
         onNotice={notify}

@@ -2,11 +2,12 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { onPhone } from '../../test/revealDom'
 import { GoesWhole, MoveScope, nextFrame, useErrorLine } from './Moved'
-import { Reveal } from './Reveal'
+import { FADE_OUT } from './presenceMotion'
 
 describe('what moves with a page', () => {
   let undo: Array<() => void> = []
@@ -41,9 +42,9 @@ describe('what moves with a page', () => {
       const [held, setHeld] = React.useState(true)
       show = setHeld
       const lines = (
-        <Reveal testID="line">
+        <Animated.View testID="line" exiting={FADE_OUT}>
           <Text>One line</Text>
-        </Reveal>
+        </Animated.View>
       )
       return (
         <View testID="page">
@@ -91,10 +92,10 @@ describe('what moves with a page', () => {
       expect(await told('')).equals(reduced ? 'Refused' : '')
       // Another one meanwhile takes its place at once, and stays.
       expect(await told('Refused again')).equals('Refused again')
-      await settle(260)
+      await settle(420)
       expect(find('line').textContent).equals('Refused again')
       await told('')
-      await settle(260)
+      await settle(420)
       expect(find('line').textContent).equals('')
       await unmount()
     }

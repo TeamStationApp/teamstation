@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { Pushed } from '../App'
 import {
   inChatWorkspace,
+  keepOpenedAs,
   presentationOf,
   screenIdentity as identityOf
 } from './screenIdentity'
@@ -248,5 +249,37 @@ describe('the chat workspace scene', function () {
   it('pushes a chat over the list like any other screen when narrower', function () {
     expect(inChatWorkspace('chat', undefined, false)).equals(false)
     expect(inChatWorkspace('chat', conversation('a'), false)).equals(false)
+  })
+})
+
+describe('a venue registered from its place’s own screen', function () {
+  const opened: Pushed = {
+    name: 'venue',
+    venueId: 'ven_1',
+    leagueId: 'lea_1',
+    openedAs: 'example-park'
+  }
+
+  it('is still that screen, and another from the same venue opened by its id or as another place', function () {
+    const place = identityOf({ name: 'venuePlace', placeId: 'example-park' })
+    expect(identityOf(opened)).equals(place)
+    expect(identityOf({ name: 'venue', venueId: 'ven_1' })).not.equals(place)
+    expect(identityOf({ ...opened, openedAs: 'other-park' })).not.equals(place)
+  })
+
+  it('keeps the place it was opened as through a stack rebuilt from an address, for the same venue only', function () {
+    const field: Pushed = {
+      name: 'venueField',
+      venueId: 'ven_1',
+      fieldId: 'fld_1'
+    }
+    const venue: Pushed = { name: 'venue', venueId: 'ven_1' }
+    const other: Pushed = { name: 'venue', venueId: 'ven_2' }
+    expect(keepOpenedAs([opened, field], [other, venue, field])).deep.equals([
+      other,
+      { ...venue, openedAs: 'example-park' },
+      field
+    ])
+    expect(keepOpenedAs([venue], [venue])).deep.equals([venue])
   })
 })

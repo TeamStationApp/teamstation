@@ -88,10 +88,33 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
 
 /** Which screen a pushed frame is, for its scene key (`frameKey`). */
 export function screenIdentity(frame: Pushed): string {
+  // A venue registered from the place's own screen is still that screen.
+  if (frame.name === 'venue' && frame.openedAs != null)
+    return screenIdentity({ name: 'venuePlace', placeId: frame.openedAs })
   const ids = SCREEN_IDS[frame.name] as (
     frame: Pushed
   ) => ReturnType<Ids<Pushed['name']>>
   return identityOf(frame.name, ids(frame))
+}
+
+/**
+ * A stack rebuilt from an address, whose venue frames keep the place the held
+ * stack's frame of the same venue was opened as: the address does not say it,
+ * and without it browser Back would draw that venue as another screen.
+ */
+export function keepOpenedAs(
+  held: readonly Pushed[],
+  rebuilt: Pushed[]
+): Pushed[] {
+  return rebuilt.map(frame => {
+    if (frame.name !== 'venue') return frame
+    const same = held.findLast(
+      item => item.name === 'venue' && item.venueId === frame.venueId
+    )
+    return same?.name === 'venue' && same.openedAs != null
+      ? { ...frame, openedAs: same.openedAs }
+      : frame
+  })
 }
 
 /**

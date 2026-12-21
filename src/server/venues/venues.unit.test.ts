@@ -20,6 +20,7 @@ import {
   placeDetail,
   updateField,
   updateVenue,
+  usePlace,
   venueDetail,
   type VenueServices
 } from './venues'
@@ -623,36 +624,268 @@ describe('the leagues that use a venue they do not own', () => {
     expect(owner.setupReads).deep.equals([])
   })
 
-  it('answers no use for a place not yet in the registry, which has no field to use', async () => {
+  it('answers each league the viewer runs, by name and with no field, for a place not yet in the registry', async () => {
     mock.method(rights, 'currentActor', async () => actor)
     mock.method(lookups, 'limitGoogleLookup', async () => undefined)
-    const heard = mock.method(ownership, 'venueRights', async () => ({
-      canEdit: false
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(['lea_c', 'lea_a']),
+      divisionIds: new Set(),
+      teamIds: new Set(),
+      isAdmin: false
     }))
-    const places = {
-      venueDetails: async (placeId: string) => ({
+    await withQueryReplies(
+      query => {
+        if (query.sql.startsWith('select "id" from "venues"')) return []
+        if (query.sql.includes('from "leagues"'))
+          return Object.entries(names)
+            .filter(([id]) => query.parameters.includes(id))
+            .map(([id, name]) => ({ id, name }))
+        // Neither league has a setup; nothing asks for the claims of no venue.
+        if (query.sql.includes('from "league_schedule_setups"')) return []
+        throw new Error(query.sql)
+      },
+      async db => {
+        const detail = await placeDetail(db, actor, 'google:demo', {
+          ...services,
+          places: demoPlaces(),
+          clock
+        })
+        expect(detail).deep.include({
+          id: null,
+          placeId: 'demo',
+          fields: [],
+          uses: [
+            { leagueId: 'lea_a', leagueName: 'Demo League A', fieldIds: [] },
+            { leagueId: 'lea_c', leagueName: 'Demo League C', fieldIds: [] }
+          ]
+        })
+      }
+    )
+  })
+})
+
+/** Google's answer for any place: Demo Park, each lookup told to `asked`. */
+function demoPlaces(
+  asked: (placeId: string) => void = () => undefined
+): GooglePlaces {
+  return {
+    venueDetails: async (placeId: string) => {
+      asked(placeId)
+      return {
         placeId,
         name: venue.name,
         address: venue.address,
         latitude: venue.latitude,
         longitude: venue.longitude,
         timezone: venue.timezone
-      })
-    } as unknown as GooglePlaces
+      }
+    }
+  } as unknown as GooglePlaces
+}
+
+describe('a league’s use of a Google place', () => {
+  const clock = { now: () => new Date('2027-03-01T12:00:00Z') }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  /**
+   * `usePlace` over a registry that holds the place as `known`, or not, with
+   * these live fields, the league listing `added` already: what happened in
+   * order, how many statements ran, what the league's setup was given, and
+   * the answer or the failure.
+   */
+  const run = async (
+    placeId: string,
+    world: {
+      known?: string
+      /** Someone else registered it after the first look. */
+      raced?: string
+      fields?: Array<{ id: string; name: string }>
+      added?: string[]
+      places?: GooglePlaces | null
+    }
+  ): Promise<{
+    steps: string[]
+    statements: number
+    listed?: unknown
+    answer?: { venueId: string; fieldId: string }
+    failure?: unknown
+    created: string
+  }> => {
+    mock.restoreAll()
+    const steps: string[] = []
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(lookups, 'limitGoogleLookup', async () => {
+      steps.push('limit')
+    })
+    let created = ''
+    let statements = 0
+    let listed: unknown
+    let answer: { venueId: string; fieldId: string } | undefined
+    let failure: unknown
+    let live = [...(world.fields ?? [])]
     await withQueryReplies(
       query => {
-        if (query.sql.startsWith('select "id" from "venues"')) return []
-        throw new Error(query.sql)
+        const { sql, parameters } = query
+        statements++
+        if (sql.includes('pg_advisory_xact_lock')) {
+          steps.push(`lock ${(parameters[0] as string[]).join()}`)
+          return []
+        }
+        if (sql.startsWith('select "id" from "venues"')) {
+          expect(parameters).deep.equals(['demo'])
+          const found =
+            world.known ??
+            (steps.includes('lock venue-place:demo') ? world.raced : undefined)
+          return found == null ? [] : [{ id: found }]
+        }
+        if (sql.startsWith('insert into "venues"')) {
+          created = parameters[0] as string
+          expect(parameters).includes('demo')
+          steps.push('venue')
+          return []
+        }
+        if (sql.startsWith('insert into venue_fields')) {
+          steps.push('main field')
+          if (live.length === 0)
+            live = [{ id: parameters[0] as string, name: 'Main field' }]
+          return []
+        }
+        if (sql.startsWith('select "id" from "venue_fields"')) {
+          // One row, by the database: Main field first, then by name.
+          expect(sql).matches(
+            /"deleted_at" is null order by "name" = \$\d+ desc, "name", "id" limit \$\d+$/
+          )
+          expect(parameters).includes('Main field')
+          return [...live]
+            .sort(
+              (a, b) =>
+                Number(a.name !== 'Main field') -
+                Number(b.name !== 'Main field') +
+                a.name.localeCompare(b.name) / 2
+            )
+            .slice(0, 1)
+            .map(({ id }) => ({ id }))
+        }
+        if (sql.startsWith('select * from "venue_claims"')) return []
+        if (sql.includes('from "venues" left join "venue_fields"'))
+          return live.map(each => ({ field_id: each.id }))
+        if (sql.startsWith('select "added_field_ids", "field_ids"'))
+          return [{ added_field_ids: world.added ?? [], field_ids: [] }]
+        if (sql.startsWith('insert into "league_schedule_setups"')) {
+          steps.push('setup')
+          listed = parameters.find(each => Array.isArray(each))
+          return []
+        }
+        if (sql.includes('from "leagues"'))
+          return [{ id: 'lea_one', name: 'Demo League' }]
+        // A claim, above all, is never written.
+        throw new Error(sql)
       },
       async db => {
-        const detail = await placeDetail(db, actor, 'google:demo', {
-          ...services,
-          places,
+        await usePlace(db, actor, placeId, 'lea_one', {
+          places:
+            world.places === null
+              ? undefined
+              : (world.places ??
+                demoPlaces(asked => {
+                  steps.push(`lookup ${asked}`)
+                })),
           clock
-        })
-        expect(detail).deep.include({ id: null, fields: [], uses: [] })
-        expect(heard.mock.calls[0].arguments[2]).equals(null)
+        }).then(
+          result => {
+            answer = result
+          },
+          (error: unknown) => {
+            failure = error
+          }
+        )
       }
     )
+    return { steps, statements, listed, answer, failure, created }
+  }
+
+  it('registers a new place after its lookup, with one Main field and no claim, and lists that field for the league', async () => {
+    const { steps, listed, answer, created } = await run('google:demo', {
+      added: ['fld_elsewhere']
+    })
+    expect(steps).deep.equals([
+      'limit',
+      'lookup demo',
+      'lock venue-place:demo',
+      'venue',
+      `lock venue:${created}`,
+      'main field',
+      'lock schedule-setup:lea_one',
+      'setup'
+    ])
+    expect(created).matches(/^ven_/)
+    expect(answer?.venueId).equals(created)
+    expect(answer?.fieldId).matches(/^fld_/)
+    expect(listed).deep.equals(['fld_elsewhere', answer!.fieldId])
+  })
+
+  it('takes the venue another person registered while it asked Google', async () => {
+    const { steps, answer } = await run('demo', {
+      raced: 'ven_first',
+      fields: [{ id: 'fld_main', name: 'Main field' }]
+    })
+    expect(steps).not.includes('venue')
+    expect(answer).deep.equals({ venueId: 'ven_first', fieldId: 'fld_main' })
+  })
+
+  it('uses a registered place with no lookup and none of the lookup limit, giving one with no field its Main field', async () => {
+    const { steps, answer, listed } = await run('demo', { known: 'ven_known' })
+    expect(steps).deep.equals([
+      'lock venue:ven_known',
+      'main field',
+      'lock schedule-setup:lea_one',
+      'setup'
+    ])
+    expect(answer?.venueId).equals('ven_known')
+    expect(listed).deep.equals([answer!.fieldId])
+  })
+
+  it('lists a venue’s Main field when it has several, otherwise its first by name, once', async () => {
+    const north = { id: 'fld_north', name: 'North Diamond' }
+    const south = { id: 'fld_south', name: 'South Diamond' }
+    const main = { id: 'fld_main', name: 'Main field' }
+    for (const [fields, chosen] of [
+      [[north, main, south], 'fld_main'],
+      [[south, north], 'fld_north']
+    ] as const) {
+      const { answer, listed } = await run('demo', {
+        known: 'ven_known',
+        fields: [...fields],
+        added: [chosen]
+      })
+      expect(answer).deep.equals({ venueId: 'ven_known', fieldId: chosen })
+      expect(listed).deep.equals([chosen])
+    }
+  })
+
+  it('makes as many statements for a venue of twenty fields as for one', async () => {
+    const fields = Array.from({ length: 20 }, (unused, i) => ({
+      id: `fld_${i}`,
+      name: `Field ${String(i).padStart(2, '0')}`
+    }))
+    const one = await run('demo', {
+      known: 'ven_known',
+      fields: fields.slice(0, 1)
+    })
+    const twenty = await run('demo', { known: 'ven_known', fields })
+    expect(twenty.statements).equals(one.statements)
+  })
+
+  it('answers 503 with no place provider, writing nothing', async () => {
+    const { failure, steps, statements } = await run('demo', { places: null })
+    expect(failure).deep.include({
+      code: 'unavailable',
+      message: 'Place lookup is not configured'
+    })
+    expect(steps).deep.equals([])
+    // The one read that found no such venue.
+    expect(statements).equals(1)
   })
 })

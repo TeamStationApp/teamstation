@@ -254,6 +254,7 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{leagueId}/schedule-sends` | — | — | POST |
 | `/leagues/{leagueId}/schedule-setup` | — | GET, PUT | — |
 | `/leagues/{leagueId}/venues/{venueId}/use` | PUT | — | — |
+| `/leagues/{leagueId}/places/{placeId}/use` | PUT | — | — |
 | `/leagues/{leagueId}/sponsors` | GET | — | — |
 | `/leagues/{leagueId}/sponsors/logos` | POST | — | — |
 | `/leagues/{leagueId}/sponsors/media` | — | — | POST |

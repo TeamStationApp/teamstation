@@ -52,13 +52,25 @@ export async function motion(
     await new Promise(resolve => setTimeout(resolve, FILM_SETTLE_MS))
     return undefined
   }
-  // Scrollbars overlay the page through the check, as they do on a phone
-  // and a Mac: a page that grows past the window there moves nothing, where
-  // the rig's classic scrollbar would narrow every row by its width. Taken
-  // away again after, so screenshots and goldens see the page as it is.
-  // Scroll anchoring is off through it too, as a phone's scroll view has
-  // none: Chromium would scroll the page by what grows above the window.
-  await s.web.page.evaluate(`(function () {
+  return await overlayScrollbars(
+    s.web,
+    async () => await checked(s, label, act, ignore, options)
+  )
+}
+
+/**
+ * Scrollbars overlay the page through `act`, as they do on a phone and a
+ * Mac: a page that grows past the window there moves nothing, where the rig's
+ * classic scrollbar would narrow every row by its width. Taken away again
+ * after, so screenshots and goldens see the page as it is. Scroll anchoring
+ * is off through it too, as a phone's scroll view has none: Chromium would
+ * scroll the page by what grows above the window.
+ */
+export async function overlayScrollbars<T>(
+  web: WebSession,
+  act: () => Promise<T>
+): Promise<T> {
+  await web.page.evaluate(`(function () {
     var style = document.createElement('style')
     style.id = 'e2e-overlay-scrollbars'
     style.textContent = '*{scrollbar-width:none;overflow-anchor:none}*::-webkit-scrollbar{display:none}'
@@ -67,9 +79,9 @@ export async function motion(
   // A few frames for the page to lay out without them.
   await new Promise(resolve => setTimeout(resolve, 100))
   try {
-    return await checked(s, label, act, ignore, options)
+    return await act()
   } finally {
-    await s.web.page.evaluate(`(function () {
+    await web.page.evaluate(`(function () {
       var style = document.getElementById('e2e-overlay-scrollbars')
       if (style) style.remove()
     })()`)

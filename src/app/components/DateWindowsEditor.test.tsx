@@ -50,7 +50,7 @@ import {
   type DateWindowsEditorProps
 } from './DateWindowsEditor'
 import { Moved, MoveScope, useMoved } from './Moved'
-import { CROSS_FADE } from './presenceMotion'
+import { CROSS_FADE, MOVE_FADE } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { SettingStepperRow } from './settings/SettingStepperRow'
 
@@ -1171,7 +1171,7 @@ describe('the date windows editor, as its windows come and go', () => {
       expect(new Set(seen)).deep.equals(new Set([undefined]))
       await addDateWindow('2027-04-01', '2027-04-30')
       expect(seen.filter(move => move != null)).deep.equals(
-        reduced ? [CROSS_FADE] : []
+        reduced ? [MOVE_FADE] : []
       )
       // The editor's own line is news to the page too.
       seen = []

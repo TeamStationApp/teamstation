@@ -41,7 +41,6 @@ export const settingRowStyles = cacheStyles((theme: Theme) => ({
     flexShrink: 1,
     flexBasis: theme.rem(SETTING_NAME_MIN_REM)
   },
-  gated: { opacity: GATED_OPACITY },
   text: { flex: 1, gap: theme.rem(0.125) },
   title: {
     fontFamily: theme.semiBoldTextFont,

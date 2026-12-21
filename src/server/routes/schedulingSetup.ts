@@ -12,6 +12,7 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import type { GooglePlaces } from '../location/googlePlaces'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import {
@@ -34,6 +35,7 @@ import {
   leagueFieldWindowsOf,
   saveLeagueFieldWindows
 } from '../venues/leagueFieldWindows'
+import { usePlace } from '../venues/venues'
 
 function actor(req: Request): Actor {
   if (req.actor == null) throw unauthorized()
@@ -60,7 +62,7 @@ const param = (value: unknown): string => {
  */
 export function schedulingSetupRoutes(
   db: Kysely<Database>,
-  options: { clock?: Clock } = {}
+  options: { clock?: Clock; places?: GooglePlaces } = {}
 ): Router {
   const router = Router()
   const clock = options.clock ?? realClock
@@ -147,6 +149,23 @@ export function schedulingSetupRoutes(
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const change = clean(asVenueUseChoice, req.body)
       res.json(await saveVenueUse(db, leagueId, venueId, change, clock))
+    })
+  )
+  // A Google place nobody has registered has no venue id to use it by: this
+  // registers it, with no claim, and turns its Main field on for the league.
+  router.put(
+    '/leagues/:leagueId/places/:placeId/use',
+    requireActor,
+    withAsync(async (req, res) => {
+      const leagueId = param(req.params.leagueId)
+      const placeId = param(req.params.placeId)
+      await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
+      res.json(
+        await usePlace(db, actor(req), placeId, leagueId, {
+          places: options.places,
+          clock
+        })
+      )
     })
   )
   const practicePath = '/divisions/:divisionId/practice-settings'

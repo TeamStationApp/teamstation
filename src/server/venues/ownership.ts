@@ -316,7 +316,7 @@ export function decidesClaim(
  * What the person may do with the venue. `heardUsers`, when given, hears the
  * leagues they run that may use its fields without owning it: their own
  * (never every league, for a site administrator), less those whose claims
- * count, and none for a place not in the registry.
+ * count. Nobody owns a place not in the registry, so it hears them all.
  */
 export async function venueRights(
   db: Kysely<Database>,
@@ -330,9 +330,7 @@ export async function venueRights(
   const claims = venueId == null ? [] : await liveClaims(db, [venueId])
   const ownership = ownershipOf(claims, clock)
   const owning = new Set(ownership.owners.map(claim => claim.league_id))
-  heardUsers?.(
-    venueId == null ? [] : [...leagues.ids].filter(id => !owning.has(id))
-  )
+  heardUsers?.([...leagues.ids].filter(id => !owning.has(id)))
   const held = new Set(claims.map(claim => claim.league_id))
   // A site administrator claims for the leagues they run themselves.
   const mine = [...leagues.ids].filter(id => !held.has(id)).sort()

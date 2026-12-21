@@ -1,14 +1,16 @@
 import React, { useState } from 'react'
-import { View } from 'react-native'
 
-import { useTheme } from '../../theme/ThemeContext'
 import { ChoiceSheet } from '../ChoiceSheet'
+import { CrossFade } from '../CrossFade'
 import { ListRow } from '../ListRow'
-import { settingRowStyles } from './settingRowStyles'
+import { Reveal } from '../Reveal'
+import { GatedView } from './GatedView'
 
 /**
  * A setting whose choices are too long for one line: its name over the
- * choice it holds, with a chevron that opens the choices as rows.
+ * choice it holds, with a chevron that opens the choices as rows. A new
+ * choice crosses with the old one where it stands, easing the row's height
+ * when one of them wraps.
  */
 export function SettingChoiceRow<Id extends string | number>({
   label,
@@ -23,40 +25,39 @@ export function SettingChoiceRow<Id extends string | number>({
   onSelect: (id: Id) => void
   disabled?: boolean
 }): React.ReactElement {
-  const styles = settingRowStyles(useTheme())
   const [open, setOpen] = useState(false)
   const chosen = options.find(option => option.id === selected)
   return (
-    <View
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={disabled && styles.gated}
-    >
-      <ListRow
+    <GatedView gated={disabled}>
+      <Reveal resizes>
+        <CrossFade id={chosen?.label ?? ''}>
+          <ListRow
+            title={label}
+            titleNumberOfLines={0}
+            subtitle={chosen?.label}
+            subtitleNumberOfLines={0}
+            disabled={disabled}
+            onPress={() => {
+              setOpen(true)
+            }}
+          />
+        </CrossFade>
+      </Reveal>
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      <ChoiceSheet
+        visible={open}
         title={label}
-        titleNumberOfLines={0}
-        subtitle={chosen?.label}
-        subtitleNumberOfLines={0}
-        disabled={disabled}
-        onPress={() => {
-          setOpen(true)
+        choices={options.map(option => ({
+          label: option.label,
+          selected: option.id === selected,
+          onPress: () => {
+            if (option.id !== selected) onSelect(option.id)
+          }
+        }))}
+        onClose={() => {
+          setOpen(false)
         }}
       />
-      {open && (
-        <ChoiceSheet
-          title={label}
-          choices={options.map(option => ({
-            label: option.label,
-            selected: option.id === selected,
-            onPress: () => {
-              if (option.id !== selected) onSelect(option.id)
-            }
-          }))}
-          onClose={() => {
-            setOpen(false)
-          }}
-        />
-      )}
-    </View>
+    </GatedView>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
+  type AnimationObject,
   type BaseAnimationBuilder,
   Easing,
   FadeIn,
@@ -27,6 +28,55 @@ export const EASE_OUT = (progress: number): number => {
   return easeOut(Math.min(1, Math.max(0, progress)))
 }
 
+/** A frame at 60 a second, and how many of its first steps are held to one. */
+const FRAME_MS = 17
+const HELD_STEPS = 4
+
+/**
+ * Starts a `withTiming`'s clock at the frame that first draws it. The web's
+ * own starts as it is given, in the render: one that brings a whole page of
+ * content would be nearly over by the time the browser has laid that out and
+ * painted it. Not for one given again every frame, which would never get past
+ * its start. The phones time it on the thread that draws it.
+ */
+export function fromFirstFrame(timing: number): number {
+  if (Platform.OS !== 'web') return timing
+  // Counted in frames, not in time: values given in one render, moments
+  // apart, all start at the same frame, so what shrinks and what grows
+  // beside it move together. Its first step is taken as it is given.
+  const next = timing as unknown as AnimationObject
+  let steps = 0
+  let clock = 0
+  let last = 0
+  const held: AnimationObject = {
+    isHigherOrder: true,
+    current: next.current,
+    callback: finished => next.callback?.(finished),
+    onStart: (animation: AnimationObject, value: unknown) => {
+      animation.current = value as AnimationObject['current']
+    },
+    onFrame: (animation: AnimationObject, now) => {
+      steps++
+      if (steps === 1) return false
+      if (steps === 2) {
+        clock = now
+        next.onStart(next, animation.current, clock, null)
+      } else {
+        // An ease is steepest as it starts, and the frames that lay out what
+        // came are the slowest: each of these moves it on by a frame's worth
+        // at most, so a slow one holds it back rather than skipping its start.
+        const passed = now - last
+        clock += steps <= 2 + HELD_STEPS ? Math.min(passed, FRAME_MS) : passed
+      }
+      last = now
+      const finished = next.onFrame(next, clock)
+      animation.current = next.current
+      return finished
+    }
+  }
+  return held as unknown as number
+}
+
 // Each builder here is the motion the viewer's Reduce Motion setting already
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
@@ -42,6 +92,19 @@ export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
  * in where it goes: a `layout`.
  */
 export const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+  ReduceMotion.Never
+)
+
+/** How long `MOVE_FADE` takes, in ms. */
+export const MOVE_FADE_MS = 320
+
+/**
+ * The same on the web for a page's cards and lines (`Moved.tsx`). The web
+ * fades out in the first fifth, which must outlast two slow frames, or what
+ * is redrawn as a whole page changes is seen to vanish: `CROSS_FADE`'s 32 ms
+ * can fall between two. The phones fade out for half of `CROSS_FADE`.
+ */
+export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
   ReduceMotion.Never
 )
 

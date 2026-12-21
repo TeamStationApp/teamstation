@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import { EASE_OUT, FADE_IN, FADE_OUT, fromFirstFrame } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -99,6 +99,22 @@ function pin(
   box.style.height = `${height}px`
   box.style.overflow = 'hidden'
   if (opacity != null) box.style.opacity = String(opacity)
+}
+
+/**
+ * On the web, keeps the box around a view unseen until its fade in starts,
+ * with the next frame: Reanimated hides an entering view only in its first
+ * render, so another before that frame would show it whole.
+ */
+function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.opacity = '0'
+  // Asked for after Reanimated's own, which has set the fade by then.
+  requestAnimationFrame(() => {
+    box.style.opacity = ''
+  })
 }
 
 export interface RevealProps {
@@ -241,11 +257,12 @@ export function Reveal({
     ended.current?.()
   }, [])
   const ease = useCallback(
-    (to: number) => {
+    (to: number, following = false) => {
       target.current = to
-      height.value = withTiming(to, SIZE, done => {
+      const timing = withTiming(to, SIZE, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
+      height.value = following ? timing : fromFirstFrame(timing)
     },
     [height, autoAtRest]
   )
@@ -270,10 +287,10 @@ export function Reveal({
         const at = height.value + next - was
         pin(inner.current, at)
         height.value = at
-        ease(next)
+        ease(next, true)
         return
       }
-      if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
+      if (Math.abs((target.current ?? next) - next) >= 1) ease(next, true)
     },
     [ease, height]
   )
@@ -282,7 +299,7 @@ export function Reveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
+      opacity.value = fromFirstFrame(withTiming(1, SHOW))
       ease(to)
     },
     [ease, opacity]
@@ -315,7 +332,10 @@ export function Reveal({
     const now = heightNow(inner.current)
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
-      if (!moving) return
+      if (!moving) {
+        hideUntilFade(inner.current)
+        return
+      }
       growing.current = true
       pin(inner.current, 0, 0)
       height.value = 0
@@ -341,7 +361,7 @@ export function Reveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
+        opacity.value = fromFirstFrame(withTiming(1, SHOW))
         ease(now ?? natural.current!)
         return
       }
@@ -388,10 +408,12 @@ export function Reveal({
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
-      if (done === true) scheduleOnRN(gone)
-    })
-    opacity.value = withTiming(0, HIDE)
+    height.value = fromFirstFrame(
+      withTiming(0, SIZE, done => {
+        if (done === true) scheduleOnRN(gone)
+      })
+    )
+    opacity.value = fromFirstFrame(withTiming(0, HIDE))
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -438,7 +460,12 @@ export function Reveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      // On the web it fades out only as it goes itself: taken away with what
+      // holds it, such as a sheet that has closed, it would fade once more
+      // over the page.
+      exiting={
+        moving || (shown && Platform.OS === 'web') ? undefined : FADE_OUT
+      }
       layout={layout}
       aria-hidden={!shown}
       style={[

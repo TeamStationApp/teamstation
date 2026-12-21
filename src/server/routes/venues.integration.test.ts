@@ -1010,6 +1010,227 @@ describe('a venue’s Main field', function () {
   })
 })
 
+describe('a league’s use of a Google place', function () {
+  this.timeout(120000)
+  let stub: Awaited<ReturnType<typeof googlePlacesStub>>
+  let f: GroupFixture
+  const usePlace = async (
+    user = 101,
+    leagueId = f.leagueA,
+    placeId = EXAMPLE_PARK.id
+  ): Promise<Response> =>
+    await f.h.request(
+      'PUT',
+      `/leagues/${leagueId}/places/${placeId}/use`,
+      undefined,
+      user
+    )
+  const used = async (
+    response: Response
+  ): Promise<{ venueId: string; fieldId: string }> => {
+    const body = await response.text()
+    expect(response.status, body).equals(200)
+    return JSON.parse(body) as { venueId: string; fieldId: string }
+  }
+  /** The fields a league has added to its own, none with no setup. */
+  const added = async (leagueId = f.leagueA): Promise<string[]> =>
+    (
+      await f.h.db
+        .selectFrom('league_schedule_setups')
+        .select('added_field_ids')
+        .where('league_id', '=', leagueId)
+        .executeTakeFirst()
+    )?.added_field_ids ?? []
+  const venues = async (): Promise<Array<{ id: string }>> =>
+    await f.h.db.selectFrom('venues').select('id').execute()
+  const liveFields = async (): Promise<Array<{ id: string; name: string }>> =>
+    await f.h.db
+      .selectFrom('venue_fields')
+      .select(['id', 'name'])
+      .where('deleted_at', 'is', null)
+      .orderBy('name')
+      .execute()
+  const claims = async (): Promise<string[]> =>
+    (await f.h.db.selectFrom('venue_claims').select('league_id').execute()).map(
+      row => row.league_id
+    )
+  /** The registry's own venue for the place, with these fields. */
+  const register = async (
+    fields: Array<[id: string, name: string]>
+  ): Promise<void> => {
+    await f.h.db
+      .insertInto('venues')
+      .values({
+        id: 'ven_known',
+        google_place_id: EXAMPLE_PARK.id,
+        name: EXAMPLE_PARK.name,
+        latitude: EXAMPLE_PARK.location.latitude,
+        longitude: EXAMPLE_PARK.location.longitude,
+        timezone: 'America/New_York'
+      })
+      .execute()
+    for (const [id, name] of fields)
+      await f.h.db
+        .insertInto('venue_fields')
+        .values({ id, venue_id: 'ven_known', name, sizes: [] })
+        .execute()
+  }
+  beforeEach(async () => {
+    stub = await googlePlacesStub()
+    f = await groupFixture(
+      undefined,
+      undefined,
+      undefined,
+      googlePlaces({ apiKey: 'placeholder-key', baseUrl: stub.baseUrl })
+    )
+  })
+  afterEach(async () => {
+    await f?.h.close()
+    await stub?.close()
+  })
+
+  it('registers the place with its Main field and no claim, lists the field once, and is turned off with the venue kept', async () => {
+    const read = async (): Promise<VenueDetail> =>
+      (
+        (await (
+          await f.h.request('GET', `/venues?place=${EXAMPLE_PARK.id}`)
+        ).json()) as { items: VenueDetail[] }
+      ).items[0]
+    const before = await read()
+    expect(before.id).equals(null)
+    expect(before.uses).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [] }
+    ])
+    const first = await used(await usePlace())
+    expect(await venues()).deep.equals([{ id: first.venueId }])
+    expect(await liveFields()).deep.equals([
+      { id: first.fieldId, name: 'Main field' }
+    ])
+    expect(await claims()).deep.equals([])
+    expect(await added()).deep.equals([first.fieldId])
+    // Again, by the id search answers a place under: nothing changes.
+    expect(
+      await used(await usePlace(101, f.leagueA, `google%3A${EXAMPLE_PARK.id}`))
+    ).deep.equals(first)
+    expect(await added()).deep.equals([first.fieldId])
+    const after = await read()
+    expect(after).include({ id: first.venueId })
+    expect(after.owners).deep.equals([])
+    expect(after.uses).deep.equals([
+      {
+        leagueId: f.leagueA,
+        leagueName: 'Demo League A',
+        fieldIds: [first.fieldId]
+      }
+    ])
+    const off = await f.h.request(
+      'PUT',
+      `/leagues/${f.leagueA}/venues/${first.venueId}/use`,
+      { addedFieldIds: [], removedFieldIds: [first.fieldId] }
+    )
+    expect(off.status).equals(200)
+    expect(await added()).deep.equals([])
+    expect(await liveFields()).deep.equals([
+      { id: first.fieldId, name: 'Main field' }
+    ])
+  })
+
+  it('makes one venue and one field for two leagues that use the place at once', async () => {
+    // Both are past their look at the registry while Google is asked.
+    stub.controls.delay = 300
+    const [a, b] = await Promise.all([
+      usePlace().then(used),
+      usePlace(102, f.leagueB).then(used)
+    ])
+    expect(a).deep.equals(b)
+    expect(await venues()).deep.equals([{ id: a.venueId }])
+    expect(await liveFields()).deep.equals([
+      { id: a.fieldId, name: 'Main field' }
+    ])
+    expect(await added()).deep.equals([a.fieldId])
+    expect(await added(f.leagueB)).deep.equals([a.fieldId])
+  })
+
+  it('ends with one venue beside another league’s claim of the same place', async () => {
+    stub.controls.delay = 300
+    const [use, claimed] = await Promise.all([
+      usePlace().then(used),
+      f.h.request(
+        'POST',
+        '/venues',
+        { placeId: EXAMPLE_PARK.id, leagueId: f.leagueB },
+        102
+      )
+    ])
+    expect(claimed.status).equals(201)
+    expect(((await claimed.json()) as VenueDetail).id).equals(use.venueId)
+    expect(await venues()).deep.equals([{ id: use.venueId }])
+    expect(await liveFields()).deep.equals([
+      { id: use.fieldId, name: 'Main field' }
+    ])
+    expect(await claims()).deep.equals([f.leagueB])
+    expect(await added()).deep.equals([use.fieldId])
+  })
+
+  it('refuses a stranger before asking Google, a league whose claim counts, and a place Google does not know, writing nothing', async () => {
+    expect((await usePlace(102)).status).equals(403)
+    expect(stub.calls).deep.equals([])
+    expect((await usePlace(101, f.leagueA, 'nope-place')).status).equals(404)
+    expect(await venues()).deep.equals([])
+    expect(await added()).deep.equals([])
+    const claimed = await f.h.request('POST', '/venues', {
+      placeId: EXAMPLE_PARK.id,
+      leagueId: f.leagueA
+    })
+    expect(claimed.status).equals(201)
+    f.advance(WEEK)
+    const before = await added()
+    expect((await usePlace()).status).equals(409)
+    expect(await added()).deep.equals(before)
+  })
+
+  it('gives a registered venue with no field its Main field, and lists one of several without adding any', async () => {
+    await register([])
+    const main = await used(await usePlace())
+    expect(main.venueId).equals('ven_known')
+    expect(await liveFields()).deep.equals([
+      { id: main.fieldId, name: 'Main field' }
+    ])
+    expect(await added()).deep.equals([main.fieldId])
+    // With a second field, Main field is still the one.
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({
+        id: 'fld_annex',
+        venue_id: 'ven_known',
+        name: 'Annex',
+        sizes: []
+      })
+      .execute()
+    expect(await used(await usePlace(102, f.leagueB))).deep.equals(main)
+    expect(await added(f.leagueB)).deep.equals([main.fieldId])
+    expect(await liveFields()).length(2)
+    // Google was asked for neither.
+    expect(stub.calls).deep.equals([])
+  })
+
+  it('lists the first field by name of a venue with several and no Main field', async () => {
+    await register([
+      ['fld_south', 'South diamond'],
+      ['fld_north', 'North diamond']
+    ])
+    expect(await used(await usePlace())).deep.equals({
+      venueId: 'ven_known',
+      fieldId: 'fld_north'
+    })
+    expect(await added()).deep.equals(['fld_north'])
+    expect((await liveFields()).map(field => field.id)).deep.equals([
+      'fld_north',
+      'fld_south'
+    ])
+  })
+})
+
 describe('venue routes without a place provider', function () {
   this.timeout(120000)
   let f: GroupFixture
@@ -1030,6 +1251,14 @@ describe('venue routes without a place provider', function () {
     ).equals(503)
     expect(
       (await f.h.request('GET', `/venues?place=${EXAMPLE_PARK.id}`)).status
+    ).equals(503)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          `/leagues/${f.leagueA}/places/${EXAMPLE_PARK.id}/use`
+        )
+      ).status
     ).equals(503)
     const response = await f.h.request('GET', '/venues?query=Example')
     expect(response.status).equals(200)

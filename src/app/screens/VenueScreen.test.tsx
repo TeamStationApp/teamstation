@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -11,17 +12,21 @@ import {
 } from '../../common/venues'
 import { sizesLabel } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { crossed, reads } from '../../test/crossFadeDom'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   rowTextColor,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, stackAround } from '../../test/revealDom'
+import { errorComesAndGoes, onPhone, stackAround } from '../../test/revealDom'
 import {
   before,
   lineOf,
@@ -217,15 +222,40 @@ const owner = (canEdit = true): VenueDetail['rights'] => ({
  */
 function toasts(): {
   shown: string[]
-  handleNotice: (message: string) => void
+  /** Those of them that say a write failed. */
+  failed: string[]
+  handleNotice: (message: string, tone?: 'error') => void
 } {
   const shown: string[] = []
+  const failed: string[] = []
   return {
     shown,
-    handleNotice: message => {
+    failed,
+    handleNotice: (message, tone) => {
       shown.push(message)
+      if (tone === 'error') failed.push(message)
     }
   }
+}
+
+/** What the page says as an error, a dialog's own included, in order. */
+const alerts = (): string[] =>
+  [...document.querySelectorAll('[role="alert"]')].map(
+    node => node.textContent ?? ''
+  )
+
+/** Whether an element is in a dialog rather than on the page. */
+const inDialog = (node: Element): boolean =>
+  node.closest('[role="dialog"], [aria-modal="true"]') != null
+
+/** jsdom runs no CSS animation: a closing sheet's end is announced by hand. */
+async function animationsEnd(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+  await settle(0)
 }
 
 describe('the venue screen', () => {
@@ -540,18 +570,21 @@ describe('the venue screen', () => {
       }
     })
     const { client } = fakeClient(venue, () => new Error('Already requested'))
+    const toast = toasts()
     await mount(
       <VenueScreen
         client={client}
         venueId="ven_demo"
         onOpenField={() => undefined}
         onClaimed={() => undefined}
+        onNotice={toast.handleNotice}
       />
     )
     expect(text()).includes('Demo League B')
     await press('Request to co-own')
     await settle()
-    expect(text()).includes('Already requested')
+    expect(toast.failed).deep.equals(['Already requested'])
+    expect(alerts()).deep.equals([])
   })
 
   it('approves and declines requests for whoever may decide them', async () => {
@@ -1265,11 +1298,25 @@ describe('the venue screen', () => {
     await held[1].answer(new Error('Too long'))
     expect(hasLabel('Minutes')).equals(true)
     expect(busyButtons()).length(0)
-    // The failure stays on the page, and no notice goes with it.
-    expect(text()).includes('Too long')
+    // The dialog says why, alone: no line on the page and no notice.
+    expect(alerts()).deep.equals(['Too long'])
+    expect(inDialog(document.querySelector('[role="alert"]')!)).equals(true)
     expect(toast.shown).length(1)
     // Back on the time as last saved.
     expect(text()).includes('30 minutes to change a field')
+    // The next try clears it, and closed before its answer it leaves the
+    // failure to the page.
+    await tapText('Save')
+    expect(alerts()).deep.equals([])
+    await tapText('Cancel')
+    await animationsEnd()
+    await held[2].answer(new Error('Still too long'))
+    expect(alerts()).deep.equals(['Still too long'])
+    expect(inDialog(document.querySelector('[role="alert"]')!)).equals(false)
+    expect(toast.shown).length(1)
+    // Opened again, the dialog has nothing old to say.
+    await press('Change size switch time')
+    expect(alerts()).deep.equals(['Still too long'])
   })
 
   it('passes the week the screen’s scroll, and fails an hours save back to the saved hours', async () => {
@@ -1766,7 +1813,11 @@ describe('a league’s use of a venue it does not own', () => {
   it('uses a venue with one field through the venue’s one switch, above the claim text', async () => {
     for (const name of ['Main field', 'North Diamond']) {
       const field = venueField({ id: 'fld_main', name, sizes: [] })
-      const { client, writes, reads } = usingClient(
+      const {
+        client,
+        writes,
+        reads: asked
+      } = usingClient(
         venueDetail({ fields: [field], rights: claimer(), uses: [use('a')] })
       )
       const opened: unknown[][] = []
@@ -1812,7 +1863,7 @@ describe('a league’s use of a venue it does not own', () => {
       expect(on(VENUE)).equals(false)
       // The switch is its own answer, and neither screen reads the setup.
       expect(toast.shown).deep.equals([])
-      expect(reads).deep.equals([])
+      expect(asked).deep.equals([])
       await unmount()
     }
     // A field the league uses reads on.
@@ -1904,27 +1955,8 @@ describe('a league’s use of a venue it does not own', () => {
     expect(find('Open Field 2')!.textContent).includes('chevron_right')
   })
 
-  it('shows no switch on a venue with no field, a place not yet in the registry, or a venue the league owns', async () => {
-    const empty = usingClient(
-      venueDetail({ rights: claimer(), uses: [use('a')] })
-    )
-    await mount(
-      <VenueScreen
-        client={empty.client}
-        venueId="ven_demo"
-        onOpenField={() => undefined}
-        onClaimed={() => undefined}
-      />
-    )
-    expect(text()).includes(CLAIM_TEXT)
-    expect(hasLabel(VENUE)).equals(false)
-    await unmount()
-    const place = venueDetail({
-      id: null,
-      fields: [venueField()],
-      rights: claimer(),
-      uses: [use('a')]
-    })
+  it('shows no switch to a person who runs no league, on a place or a venue with no field, nor on a venue the league owns', async () => {
+    const place = venueDetail({ id: null })
     await mount(
       <VenueScreen
         client={
@@ -1936,6 +1968,19 @@ describe('a league’s use of a venue it does not own', () => {
       />
     )
     expect(text()).includes('Unclaimed')
+    expect(hasLabel(VENUE)).equals(false)
+    expect(text()).not.includes('Fields')
+    await unmount()
+    const empty = usingClient(venueDetail())
+    await mount(
+      <VenueScreen
+        client={empty.client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(text()).includes('No fields have been set up here yet.')
     expect(hasLabel(VENUE)).equals(false)
     await unmount()
     // The owner's venue, opened with no league, opens a field for none.
@@ -2056,19 +2101,25 @@ describe('a league’s use of a venue it does not own', () => {
 
   it('holds only the use controls while a use saves, and puts a refused switch back with the error', async () => {
     const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
-    const { client, writes, reads } = usingClient(
+    const {
+      client,
+      writes,
+      reads: asked
+    } = usingClient(
       venueDetail({
         fields: two,
         rights: waiting(),
         uses: [use('a'), use('b')]
       })
     )
+    const toast = toasts()
     await mount(
       <VenueScreen
         client={client}
         venueId="ven_demo"
         onOpenField={() => undefined}
         onClaimed={() => undefined}
+        onNotice={toast.handleNotice}
       />
     )
     // The switch, then Delete, side by side in the row's end.
@@ -2094,10 +2145,9 @@ describe('a league’s use of a venue it does not own', () => {
     await writes[0].answer(new Error('Only a league admin can do that.'))
     expect(on('Use Field 1 for scheduling')).equals(false)
     expect(held('Use Field 1 for scheduling')).equals(false)
-    expect(document.querySelector('[role="alert"]')!.textContent).equals(
-      'Only a league admin can do that.'
-    )
-    expect(reads).deep.equals([])
+    expect(toast.failed).deep.equals(['Only a league admin can do that.'])
+    expect(alerts()).deep.equals([])
+    expect(asked).deep.equals([])
     await unmount()
     // A claimant's Claim is not busy while a use saves.
     const claiming = usingClient(
@@ -2210,6 +2260,603 @@ describe('a league’s use of a venue it does not own', () => {
       await settle()
       expect(on(VENUE)).equals(false)
       await unmount()
+    }
+  })
+})
+
+/** What the shell would do with the place screen's address, and its client. */
+interface PlaceRig {
+  /** Each `usePlace` and claim, answered or refused when the test says. */
+  uses: Array<UseWrite<{ venueId: string; fieldId: string }>>
+  claims: Array<UseWrite<VenueDetail>>
+  /** Each load of the registered venue, held the same way. */
+  loads: Array<UseWrite<VenueDetail>>
+  /** Each `saveVenueUse`. */
+  writes: UseWrite[]
+  opened: Array<[by: 'used' | 'claimed', venueId: string, leagueId?: string]>
+  toast: ReturnType<typeof toasts>
+}
+
+/**
+ * A Google place's screen in a shell that, as the app does, gives it the
+ * venue's address once it is registered: same screen, new props.
+ */
+async function mountPlace(
+  place: VenueDetail,
+  leagueId?: string
+): Promise<PlaceRig> {
+  const rig: PlaceRig = {
+    uses: [],
+    claims: [],
+    loads: [],
+    writes: [],
+    opened: [],
+    toast: toasts()
+  }
+  const client = {
+    venueForPlace: async () => place,
+    venue: async (...args: unknown[]) => await heldWrite(rig.loads, args),
+    usePlace: async (...args: unknown[]) => await heldWrite(rig.uses, args),
+    claimPlace: async (...args: unknown[]) => await heldWrite(rig.claims, args),
+    saveVenueUse: async (...args: unknown[]) =>
+      await heldWrite(rig.writes, args)
+  } as unknown as TeamStationClient
+  function Shell(): React.ReactElement {
+    const [at, setAt] = React.useState<{ venueId?: string; leagueId?: string }>(
+      { leagueId }
+    )
+    return (
+      <VenueScreen
+        client={client}
+        placeId={at.venueId == null ? 'example-park' : undefined}
+        venueId={at.venueId}
+        leagueId={at.leagueId}
+        onOpenField={() => undefined}
+        onClaimed={venueId => {
+          rig.opened.push(['claimed', venueId])
+          setAt({ venueId, leagueId: at.leagueId })
+        }}
+        onUsed={(venueId, league) => {
+          rig.opened.push(['used', venueId, league])
+          setAt({ venueId, leagueId: league })
+        }}
+        onNotice={rig.toast.handleNotice}
+      />
+    )
+  }
+  await mount(
+    <CoverableScene>
+      <Shell />
+    </CoverableScene>
+  )
+  return rig
+}
+
+describe('a league’s use of a Google place nobody has claimed', () => {
+  afterEach(unmount)
+  const VENUE = 'Use this venue for scheduling'
+  const main = venueField({ id: 'fld_main', name: 'Main field', sizes: [] })
+  const placed = { venueId: 'ven_new', fieldId: 'fld_main' }
+  const place = (...uses: VenueUse[]): VenueDetail =>
+    venueDetail({ id: null, rights: claimer(), uses })
+  /** The place's venue as it loads once used. */
+  const registered = (...uses: VenueUse[]): VenueDetail =>
+    venueDetail({ id: 'ven_new', fields: [main], rights: claimer(), uses })
+
+  it('shows its switch, off, above the claim text, and turned on goes on as the registered venue', async () => {
+    const rig = await mountPlace(place(use('a')))
+    expect(on(VENUE)).equals(false)
+    expect(before(find(VENUE)!, lineOf(CLAIM_TEXT))).equals(true)
+    expect(hasLabel('Claim') || find('Claim') != null).equals(true)
+    expect(text()).not.includes('Fields')
+    expect(hasLabel('League, Demo League A')).equals(false)
+    const map = document.querySelector('iframe')
+    await press(VENUE)
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, true])
+    // A second press, before the first answers, asks nothing more.
+    await press(VENUE)
+    expect(rig.uses.map(each => each.args)).deep.equals([
+      ['lea_a', 'example-park']
+    ])
+    expect(rig.opened).deep.equals([])
+    await rig.uses[0].answer(placed)
+    expect(rig.opened).deep.equals([['used', 'ven_new', 'lea_a']])
+    expect(rig.loads.map(each => each.args)).deep.equals([['ven_new']])
+    // Still on and held, on the same page, until the venue is here.
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, true])
+    expect(hasLabel('Loading venue')).equals(false)
+    await rig.loads[0].answer(registered(use('a', ['fld_main'])))
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, false])
+    expect(sectionHeaders()).includes('Fields')
+    expect(hasLabel('Open Main field')).equals(true)
+    expect(rig.loads).length(1)
+    expect(document.querySelector('iframe')).equals(map)
+    expect(rig.toast.shown).deep.equals([])
+    // Off again is the venue's own use, its field taken off.
+    await press(VENUE)
+    expect(rig.uses).length(1)
+    expect(rig.writes[0].args).deep.equals([
+      'lea_a',
+      'ven_new',
+      turned('fld_main', false)
+    ])
+    await rig.writes[0].answer(use('a'))
+    expect(on(VENUE)).equals(false)
+  })
+
+  it('keeps the League row and the league chosen in it once the address names that league', async () => {
+    const rig = await mountPlace(place(use('b'), use('a')))
+    expect(before(find('League, Demo League A')!, find(VENUE)!)).equals(true)
+    await press('League, Demo League A')
+    await tapText('Demo League B')
+    await animationsEnd()
+    await press(VENUE)
+    expect(held('League, Demo League B')).equals(true)
+    expect(rig.uses[0].args).deep.equals(['lea_b', 'example-park'])
+    await rig.uses[0].answer(placed)
+    expect(rig.opened).deep.equals([['used', 'ven_new', 'lea_b']])
+    await rig.loads[0].answer(registered(use('a'), use('b', ['fld_main'])))
+    expect(hasLabel('League, Demo League B')).equals(true)
+    expect(on(VENUE)).equals(true)
+    // The other league is still a choice, and its use is off.
+    await press('League, Demo League B')
+    await tapText('Demo League A')
+    expect(on(VENUE)).equals(false)
+  })
+
+  it('turns a refused use off again and says why in the shell’s notice alone', async () => {
+    const rig = await mountPlace(place(use('a')))
+    await press(VENUE)
+    await rig.uses[0].answer(new Error('Google is busy. Try again.'))
+    expect([on(VENUE), held(VENUE)]).deep.equals([false, false])
+    expect(rig.toast.failed).deep.equals(['Google is busy. Try again.'])
+    expect(alerts()).deep.equals([])
+    expect(rig.opened).deep.equals([])
+    // And can be tried again.
+    await press(VENUE)
+    expect(rig.uses).length(2)
+  })
+
+  it('says the venue could not load over the page, on until Retry brings it, and clears it for nothing else', async () => {
+    const rig = await mountPlace(place(use('a')))
+    await press(VENUE)
+    await rig.uses[0].answer(placed)
+    await rig.loads[0].answer(new Error('No signal'))
+    expect(alerts()).deep.equals(['No signal'])
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, true])
+    // A claim refused meanwhile neither clears it nor joins it.
+    await press('Claim')
+    await rig.claims[0].answer(new Error('Not now'))
+    expect(alerts()).deep.equals(['No signal'])
+    expect(rig.toast.failed).deep.equals(['Not now'])
+    await press('Retry')
+    // Kept, its Retry with it, until an answer comes.
+    expect(alerts()).deep.equals(['No signal'])
+    await rig.loads[1].answer(registered(use('a', ['fld_main'])))
+    expect(alerts()).deep.equals([])
+    expect(find('Retry')).equals(undefined)
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, false])
+  })
+
+  it('ends the hold on the registered venue when it was covered while the use was out', async () => {
+    const rig = await mountPlace(place(use('a')))
+    await press(VENUE)
+    await coverAndReveal(async () => {
+      await rig.uses[0].answer(placed)
+    })
+    await settle(0)
+    for (const load of rig.loads)
+      await load.answer(registered(use('a', ['fld_main'])))
+    expect(rig.opened).deep.equals([['used', 'ven_new', 'lea_a']])
+    expect([on(VENUE), held(VENUE)]).deep.equals([true, false])
+    expect(hasLabel('Open Main field')).equals(true)
+  })
+
+  it('opens the venue once for a claim and a use of the same place, whichever answers first', async () => {
+    for (const useFirst of [true, false]) {
+      const order = `use first: ${useFirst}`
+      const rig = await mountPlace(place(use('a')))
+      await press('Claim')
+      await press(VENUE)
+      // The claim read the league's use as it was before.
+      const claimed = registered(use('a'))
+      if (useFirst) {
+        await rig.uses[0].answer(placed)
+        await rig.claims[0].answer(claimed)
+      } else {
+        await rig.claims[0].answer(claimed)
+        expect(on(VENUE), order).equals(true)
+        await rig.uses[0].answer(placed)
+      }
+      expect(rig.opened, order).deep.equals([
+        ...(useFirst ? [] : [['claimed', 'ven_new']]),
+        ['used', 'ven_new', 'lea_a']
+      ])
+      expect(on(VENUE), order).equals(true)
+      for (const load of rig.loads)
+        await load.answer(registered(use('a', ['fld_main'])))
+      expect([on(VENUE), held(VENUE)], order).deep.equals([true, false])
+      expect(new Set(rig.loads.map(each => each.args[0]))).deep.equals(
+        new Set(['ven_new'])
+      )
+      await unmount()
+    }
+  })
+
+  it('gives a registered venue with no field its Main field through the same switch, above an editor’s Add field', async () => {
+    for (const editor of [false, true]) {
+      const rights = editor ? waiting() : claimer()
+      const uses: Array<UseWrite<{ venueId: string; fieldId: string }>> = []
+      let read = 0
+      const loads = [
+        venueDetail({ rights, uses: [use('a')] }),
+        venueDetail({
+          rights,
+          fields: [main],
+          uses: [use('a', ['fld_main'])]
+        })
+      ]
+      const opened: string[] = []
+      await mount(
+        <VenueScreen
+          client={
+            {
+              venue: async () => loads[Math.min(read++, 1)],
+              usePlace: async (...args: unknown[]) =>
+                await heldWrite(uses, args)
+            } as unknown as TeamStationClient
+          }
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+          onUsed={id => opened.push(id)}
+        />
+      )
+      const none = 'No fields have been set up here yet.'
+      expect(text().includes(none)).equals(!editor)
+      await press(VENUE)
+      expect(uses[0].args).deep.equals(['lea_a', 'example-park'])
+      await uses[0].answer({ venueId: 'ven_demo', fieldId: 'fld_main' })
+      await settle()
+      // Its address is its own already: it only loads again.
+      expect(opened).deep.equals([])
+      expect(read).equals(2)
+      expect([on(VENUE), held(VENUE)]).deep.equals([true, false])
+      expect(text()).not.includes(none)
+      const row = find('Open Main field')!
+      expect(hasLabel('Add field')).equals(editor)
+      if (editor) expect(before(row, find('Add field')!)).equals(true)
+      await unmount()
+    }
+  })
+
+  it('gives the venue’s switch up to its fields’ when it loads with several, the League row left alone', async () => {
+    const rig = await mountPlace(place(use('a'), use('b')))
+    await press(VENUE)
+    await rig.uses[0].answer(placed)
+    await rig.loads[0].answer(
+      venueDetail({
+        id: 'ven_new',
+        rights: claimer(),
+        fields: [main, venueField({ id: 'fld_two', name: 'Field 2' })],
+        uses: [use('a', ['fld_main']), use('b')]
+      })
+    )
+    await settle()
+    expect(hasLabel(VENUE)).equals(false)
+    expect(hasLabel('League, Demo League A')).equals(true)
+    expect(on('Use Main field for scheduling')).equals(true)
+    expect(on('Use Field 2 for scheduling')).equals(false)
+    expect(held('Use Field 2 for scheduling')).equals(false)
+  })
+})
+
+describe('a venue’s writes that fail', () => {
+  afterEach(unmount)
+
+  it('says a refused decision, and a photo that could not be read, in the shell’s notice', async () => {
+    const venue = venueDetail({
+      claims: [REQUEST],
+      rights: { ...owner(), decidableClaimIds: ['vcl_b'] }
+    })
+    const { client, held } = heldClient(venue)
+    const toast = toasts()
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+        onNotice={toast.handleNotice}
+        pickPhoto={async () => {
+          throw new Error('That picture is too large.')
+        }}
+      />
+    )
+    await press('Approve Demo League B')
+    await held[0].answer(new Error('Already decided'))
+    await tapLabel('Add Example Park photo')
+    expect(toast.failed).deep.equals([
+      'Already decided',
+      'That picture is too large.'
+    ])
+    expect(alerts()).deep.equals([])
+  })
+
+  it('says a refused settings save on the page, with no Retry, until the next save', async () => {
+    const venue = venueDetail({
+      rights: owner(),
+      defaultBlackouts: ['2027-07-04', '2027-07-05']
+    })
+    const { client, held } = heldClient(venue)
+    const toast = toasts()
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+        onNotice={toast.handleNotice}
+      />
+    )
+    await openDay('Tuesday')
+    await held[0].answer(new Error('Hours refused'))
+    expect(alerts()).deep.equals(['Hours refused'])
+    expect(find('Retry')).equals(undefined)
+    expect(toast.shown).deep.equals([])
+    await openDay('Tuesday')
+    // The line leaves as it came, saying it still.
+    await settle(500)
+    expect(alerts()).deep.equals([])
+    await held[1].answer(venue)
+    expect(alerts()).deep.equals([])
+  })
+
+  it('keeps Add field open with why it was refused, and leaves it to the shell’s notice once closed', async () => {
+    const { client, held } = heldClient(venueDetail({ rights: owner() }))
+    const toast = toasts()
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+        onNotice={toast.handleNotice}
+      />
+    )
+    const submit = async (): Promise<void> => {
+      await tapText('Add field')
+    }
+    await press('Add field')
+    await fill('Field name', 'North diamond')
+    expect(
+      await crossed(
+        submit,
+        reads('Add field'),
+        node => node.getAttribute('aria-busy') === 'true'
+      )
+    ).equals(true)
+    await held[0].answer(new Error('That name is taken'))
+    expect(alerts()).deep.equals(['That name is taken'])
+    expect(inDialog(document.querySelector('[role="alert"]')!)).equals(true)
+    expect(hasLabel('Field name')).equals(true)
+    expect(busyButtons()).deep.equals([])
+    expect(toast.shown).deep.equals([])
+    // Pressed again, it says nothing until its answer.
+    await submit()
+    expect(alerts()).deep.equals([])
+    await tapText('Cancel')
+    await animationsEnd()
+    // Opened anew, the old try's refusal is the page's, not this opening's.
+    await press('Add field')
+    await held[1].answer(new Error('Still taken'))
+    expect(alerts()).deep.equals([])
+    expect(toast.failed).deep.equals(['Still taken'])
+    expect(hasLabel('Field name')).equals(true)
+  })
+})
+
+describe('what comes and goes on a venue', () => {
+  afterEach(unmount)
+
+  it('crosses the badge, the photo, the League row’s choice and the Claim button to what takes their place', async () => {
+    const claimed = venueDetail({
+      claims: [{ ...REQUEST, kind: 'claim' }],
+      fields: [venueField()],
+      rights: { ...claimer(), canClaim: false },
+      uses: [use('a'), use('b')]
+    })
+    const { client, others } = usingClient({
+      ...claimed,
+      claims: [],
+      rights: claimer()
+    })
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(
+      await crossed(
+        async () => {
+          await press('League, Demo League A')
+          await tapText('Demo League B')
+        },
+        reads('League, Demo League A'),
+        reads('League, Demo League B')
+      ),
+      'League'
+    ).equals(true)
+    expect(
+      await crossed(
+        async () => {
+          await press('Claim')
+        },
+        reads('Claim'),
+        node => node.getAttribute('aria-busy') === 'true'
+      ),
+      'Claim'
+    ).equals(true)
+    expect(
+      await crossed(
+        async () => {
+          await others[0].answer(claimed)
+        },
+        reads('Unclaimed'),
+        reads('Claim pending')
+      ),
+      'badge'
+    ).equals(true)
+    // The claim section went as it last looked, and has gone.
+    expect(text()).not.includes(CLAIM_TEXT)
+    await unmount()
+    // Another photo, and the first one, take the tile's place the same way.
+    const editable = venueDetail({ rights: owner() })
+    const photos = heldClient(editable)
+    await mount(
+      <VenueScreen
+        client={photos.client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+        pickPhoto={async () => ({
+          contentType: 'image/png',
+          base64: 'AAAA'
+        })}
+      />
+    )
+    const drawn = (uri: string) => (node: Element) =>
+      node.outerHTML.split('>')[0].includes(uri)
+    await tapLabel('Add Example Park photo')
+    expect(
+      await crossed(
+        async () => {
+          await photos.held[0].answer({
+            ...editable,
+            photoUrl: 'https://media.example.test/one.jpg'
+          })
+        },
+        reads('Add Example Park photo'),
+        drawn('one.jpg')
+      ),
+      'first photo'
+    ).equals(true)
+    await tapLabel('Change Example Park photo')
+    expect(
+      await crossed(
+        async () => {
+          await photos.held[1].answer({
+            ...editable,
+            photoUrl: 'https://media.example.test/two.jpg'
+          })
+        },
+        drawn('one.jpg'),
+        drawn('two.jpg')
+      ),
+      'next photo'
+    ).equals(true)
+  })
+
+  it('with Reduce Motion on, moves each part of the page once: its section whole, or by itself when the section changes size', async () => {
+    // On a phone a move stays given until the next frame, held here.
+    const undo = [preferMotion(true), onPhone()]
+    const ask = globalThis.requestAnimationFrame
+    let asked: FrameRequestCallback[] = []
+    try {
+      const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+      const venue = venueDetail({ fields: two, rights: waiting() })
+      const { client, held } = heldClient(venue)
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+      const header = (words: string): Element =>
+        [...document.querySelectorAll('*')].find(
+          node => node.children.length === 0 && node.textContent === words
+        )!
+      const moves = (node: Element): number =>
+        propsAbove<{ layout?: unknown }>(node, Animated.View).filter(
+          ({ layout }) => layout != null
+        ).length
+      const parts = (): Record<string, number> => ({
+        name: moves(header('Example Park')),
+        fields: moves(header('Fields')),
+        field: moves(find('Open Field 1')!),
+        windows: moves(header('Date windows')),
+        addWindow: moves(find('Add date window')!),
+        blackouts: moves(header('Blackout dates')),
+        addBlackout: moves(find('Add blackout dates')!),
+        settings: moves(header('Venue settings')),
+        map: moves(header('Map'))
+      })
+      const still = Object.fromEntries(
+        Object.keys(parts()).map(key => [key, 0])
+      )
+      const once = Object.fromEntries(
+        Object.keys(parts()).map(key => [key, key === 'name' ? 0 : 1])
+      )
+      expect(parts()).deep.equals(still)
+      await openDay('Tuesday')
+      await press('Delete Field 2')
+      await tapText('Delete')
+      globalThis.requestAnimationFrame = callback => asked.push(callback)
+      const nextFrames = async (): Promise<void> => {
+        await act(async () => {
+          const due = asked
+          asked = []
+          for (const callback of due) callback(performance.now())
+        })
+      }
+      // An error line comes over them all.
+      await held[0].answer(new Error('Hours refused'))
+      expect(parts()).deep.equals(once)
+      await nextFrames()
+      // A field goes: its card changes size, so its rows move by themselves.
+      await held[1].answer({ ...venue, fields: [two[0]] })
+      expect(find('Open Field 2')).equals(undefined)
+      expect(parts()).deep.equals(once)
+    } finally {
+      globalThis.requestAnimationFrame = ask
+      for (const one of undo.reverse()) one()
+    }
+  })
+
+  it('takes a row out only once it has gone, with its divider', async () => {
+    const restore = preferMotion(false)
+    try {
+      const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+      const { client, others } = usingClient(
+        venueDetail({ fields: two, rights: waiting() })
+      )
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+      await layOutAll()
+      await press('Delete Field 2')
+      await tapText('Delete')
+      await others[0].answer(
+        venueDetail({ fields: [two[0]], rights: waiting() })
+      )
+      // Still drawn, hidden, as it shrinks away.
+      const row = find('Open Field 2')
+      expect(row?.closest('[aria-hidden="true"]') ?? null).not.equals(null)
+      await settle(400)
+      expect(find('Open Field 2')).equals(undefined)
+      expect(find('Open Field 1')).not.equals(undefined)
+    } finally {
+      restore()
     }
   })
 })

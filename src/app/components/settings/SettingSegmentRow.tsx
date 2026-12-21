@@ -3,6 +3,7 @@ import { Text, View } from 'react-native'
 
 import { useTheme } from '../../theme/ThemeContext'
 import { SegmentedPill, type SegmentedPillOption } from '../SegmentedPill'
+import { GatedView } from './GatedView'
 import { settingRowStyles } from './settingRowStyles'
 
 /**
@@ -33,11 +34,7 @@ export function SettingSegmentRow<Id extends string | number>({
 }): React.ReactElement {
   const styles = settingRowStyles(useTheme())
   return (
-    <View
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={[styles.row, styles.wrapping, disabled && styles.gated]}
-    >
+    <GatedView gated={disabled} style={[styles.row, styles.wrapping]}>
       <View style={styles.wrappingText}>
         <Text style={styles.title}>{label}</Text>
         {subtitle != null && <Text style={styles.subtitle}>{subtitle}</Text>}
@@ -50,6 +47,6 @@ export function SettingSegmentRow<Id extends string | number>({
         onSelect={onSelect}
         disabled={disabled}
       />
-    </View>
+    </GatedView>
   )
 }

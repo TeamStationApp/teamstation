@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
+import { checkMotion } from '../../../core/motion'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -692,6 +693,30 @@ export default defineHarness({
         await visit(path)
         await labelled(web, `Add ${place} photo`)
         await toTop(web)
+        // The venue's tile crosses from what it held to the new photo.
+        const crossing = async (
+          name: string,
+          act: () => Promise<void>
+        ): Promise<void> => {
+          if (field !== undefined) {
+            await act()
+            return
+          }
+          const report = await checkMotion(
+            web.page,
+            `venue-photo-${name}`,
+            act,
+            {
+              dir: ctx.artifact('motion'),
+              stripAlways: true
+            }
+          )
+          expect(
+            report.flags.map(flag => flag.detail),
+            `the ${name} photo`
+          ).deep.equals([])
+          expect(report.changed, `the ${name} photo seen`).equals(true)
+        }
         await ctx.checkpoint(
           `${file}-add-pill`,
           {
@@ -704,13 +729,15 @@ export default defineHarness({
           web.m
         )
         await keep(ctx, web, `${file}-after`)
-        await givePhoto(
-          ctx,
-          web,
-          `Add ${place} photo`,
-          `${file}-1.png`,
-          [0x3f, 0x7f, 0x2f]
-        )
+        await crossing('first', async () => {
+          await givePhoto(
+            ctx,
+            web,
+            `Add ${place} photo`,
+            `${file}-1.png`,
+            [0x3f, 0x7f, 0x2f]
+          )
+        })
         await labelled(web, `Change ${place} photo`)
         await toTop(web)
         const first = await photoOf(field)
@@ -738,13 +765,15 @@ export default defineHarness({
           web.m
         )
         await keep(ctx, web, `${file}-pencil`)
-        await givePhoto(
-          ctx,
-          web,
-          `Change ${place} photo`,
-          `${file}-2.png`,
-          [0x2f, 0x4f, 0x9f]
-        )
+        await crossing('next', async () => {
+          await givePhoto(
+            ctx,
+            web,
+            `Change ${place} photo`,
+            `${file}-2.png`,
+            [0x2f, 0x4f, 0x9f]
+          )
+        })
         await ctx.checkpoint(`${file}-changed`, {
           readBack: async () => {
             const changed = await photoOf(field)
