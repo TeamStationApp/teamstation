@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import { lstrings, sprintf } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { GatedView } from './GatedView'
 import { settingRowStyles } from './settingRowStyles'
 
 /**
@@ -61,11 +62,7 @@ export function SettingStepperRow<Value extends string | number>({
     )
   }
   return (
-    <View
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={[row.row, row.wrapping, disabled && row.gated]}
-    >
+    <GatedView gated={disabled} style={[row.row, row.wrapping]}>
       <View style={row.wrappingText}>
         <Text style={row.title}>{label}</Text>
       </View>
@@ -83,7 +80,7 @@ export function SettingStepperRow<Value extends string | number>({
         </Text>
         {step(1, lstrings.setting_stepper_increase)}
       </View>
-    </View>
+    </GatedView>
   )
 }
 
