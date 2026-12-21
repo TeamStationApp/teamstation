@@ -18,13 +18,19 @@ const HIDE_MS = 160
 export interface SlideSlotProps {
   /** On, it slides open; off, it slides closed. */
   shown: boolean
-  /** The child's own width, which the slot opens to. */
-  width: number
+  /**
+   * The child's own width, which the slot opens to. Left out, an open slot
+   * is as wide as its child, for one measured only once it is to slide:
+   * give it, as measured, in the render that turns `shown` off.
+   */
+  width?: number
   /**
    * The gap its row leaves before it (the row's `gap`), given back as it
    * closes: at rest closed, the row lays out as if it were absent.
    */
   gapBefore?: number
+  /** Where it sits across its row, for a child that sits at the row's top. */
+  alignSelf?: 'flex-start' | 'center'
   children: React.ReactNode
 }
 
@@ -40,6 +46,7 @@ export function SlideSlot({
   shown,
   width,
   gapBefore = 0,
+  alignSelf,
   children
 }: SlideSlotProps): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -68,7 +75,7 @@ export function SlideSlot({
     opacity.value = withTiming(target, timing)
   }, [shown, reduced, progress, opacity])
   const style = useAnimatedStyle(() => ({
-    width: width * progress.value,
+    width: width == null ? 'auto' : width * progress.value,
     marginLeft: -gapBefore * (1 - progress.value),
     opacity: opacity.value
   }))
@@ -79,7 +86,7 @@ export function SlideSlot({
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      style={[{ overflow: 'hidden' }, style]}
+      style={[{ overflow: 'hidden', alignSelf }, style]}
     >
       <View style={{ width }}>{drawn && children}</View>
     </Animated.View>

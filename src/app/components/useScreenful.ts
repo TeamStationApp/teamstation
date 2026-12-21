@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type LeavingEntry, useLeaving } from './Reveal'
 
 /** The rows that fill a phone's screen: only these move as a list changes. */
-const SCREENFUL = 8
+export const SCREENFUL = 8
 /** A little past the time a row takes to grow in (`Reveal`). */
 const GROWN_MS = 300
 
@@ -19,10 +19,15 @@ export interface ScreenfulEntry<T> extends LeavingEntry<T> {
  * come and go in their own `Reveal`, and those below it wait until these have
  * grown, then stand. A frame of the change draws a screenful, not every row,
  * so it is not a slow one. A row below the screen goes at once.
+ *
+ * `size` counts the rows from the list's top that may move, for a list that
+ * grows from its middle. `stands` draws a change whole and at once: the rows
+ * come with the section they are in.
  */
 export function useScreenful<T>(
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  { size = SCREENFUL, stands = false }: { size?: number; stands?: boolean } = {}
 ): { entries: Array<ScreenfulEntry<T>>; gone: (key: string) => void } {
   // The items last drawn whole; the first ones are at once.
   const [whole, setWhole] = useState(items)
@@ -32,13 +37,17 @@ export function useScreenful<T>(
   if (items !== given || (whole === items && drawn !== items)) {
     setGiven(items)
     // Those already drawn stay, wherever they are now.
-    setDrawn(
-      whole === items || items.length <= SCREENFUL
+    const now =
+      stands || whole === items || items.length <= size
         ? items
         : items.filter(
-            (item, index) => index < SCREENFUL || had.current.has(keyOf(item))
+            (item, index) => index < size || had.current.has(keyOf(item))
           )
-    )
+    // With none held back the change is drawn whole here, and no timer has
+    // the host draw it a second time.
+    const all = now.length === items.length
+    if (all) setWhole(items)
+    setDrawn(all ? items : now)
   }
   useEffect(() => {
     had.current = new Set(drawn.map(keyOf))
@@ -55,7 +64,7 @@ export function useScreenful<T>(
   const { entries, gone } = useLeaving(drawn, keyOf)
   const near = entries.map((entry, index) => ({
     ...entry,
-    near: index < SCREENFUL
+    near: index < size
   }))
   useEffect(() => {
     for (const entry of near) if (!entry.shown && !entry.near) gone(entry.key)

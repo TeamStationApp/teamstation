@@ -131,4 +131,33 @@ describe('SlideSlot', function () {
     expect(outer().style.opacity).equals('0')
     expect(child()).equals(false)
   })
+
+  it('with no width is as wide as its child, then slides closed from the width given', async function () {
+    await prefer(false)
+    await render(
+      <SlideSlot shown>
+        <Text>box</Text>
+      </SlideSlot>
+    )
+    const node = outer()
+    expect(node.style.width).equals('auto')
+    await render(slot(false))
+    expect(outer()).equals(node)
+    await wait(60)
+    expect(width()).greaterThan(0)
+    expect(width()).lessThan(48)
+    await wait(300)
+    expect(width()).equals(0)
+    expect(child()).equals(false)
+  })
+
+  it('sits where it is told across its row', async function () {
+    await prefer(false)
+    await render(
+      <SlideSlot shown width={48} alignSelf="flex-start">
+        <Text>box</Text>
+      </SlideSlot>
+    )
+    expect(outer().style.alignSelf).equals('flex-start')
+  })
 })
