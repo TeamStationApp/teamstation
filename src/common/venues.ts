@@ -378,6 +378,10 @@ export const asVenueUse = asObject({
 })
 export type VenueUse = ReturnType<typeof asVenueUse>
 
+/** What a league's use of a Google place answers: its venue, and the field used. */
+export const asPlaceUse = asObject({ venueId: asString, fieldId: asString })
+export type PlaceUse = ReturnType<typeof asPlaceUse>
+
 /** Leagues' uses of a venue, by the league's name. */
 export function byLeagueName(uses: readonly VenueUse[]): VenueUse[] {
   return [...uses].sort((a, b) => {

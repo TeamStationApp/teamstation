@@ -17,6 +17,7 @@ import {
 import { Button, ListCard, ListRow, Screen } from '../components'
 import { GridNumberCell, selectAll } from '../components/GridNumberCell'
 import { PickerDialog } from '../components/PickerDialog'
+import { GatedView } from '../components/settings/GatedView'
 import { settingRowStyles } from '../components/settings/settingRowStyles'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -148,7 +149,6 @@ export function UmpireNotificationsScreen({
             <DaysWheel
               value={shown.daysBefore}
               disabled={daysOff}
-              gated={rows.gated}
               onSave={daysBefore => {
                 save({ daysBefore }).catch(() => undefined)
               }}
@@ -221,12 +221,7 @@ function DaysCell({
       .catch(() => undefined)
   }
   return (
-    <View
-      testID="umpire-notifications-days"
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={disabled && rowStyles.gated}
-    >
+    <GatedView testID="umpire-notifications-days" gated={disabled}>
       <View style={rowStyles.row}>
         <View style={rowStyles.text}>
           <Text style={rowStyles.title}>
@@ -278,7 +273,7 @@ function DaysCell({
           }
         />
       </View>
-    </View>
+    </GatedView>
   )
 }
 
@@ -289,12 +284,10 @@ function DaysCell({
 function DaysWheel({
   value,
   disabled,
-  gated,
   onSave
 }: {
   value: number
   disabled: boolean
-  gated: ReturnType<typeof settingRowStyles>['gated']
   onSave: (value: number) => void
 }): React.ReactElement {
   const [turned, setTurned] = useState<number>()
@@ -302,11 +295,7 @@ function DaysWheel({
     setTurned(undefined)
   }
   return (
-    <View
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={disabled && gated}
-    >
+    <GatedView gated={disabled}>
       <ListRow
         title={lstrings.umpire_notifications_days}
         titleNumberOfLines={0}
@@ -340,7 +329,7 @@ function DaysWheel({
           />
         </PickerDialog>
       )}
-    </View>
+    </GatedView>
   )
 }
 

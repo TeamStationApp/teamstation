@@ -1066,7 +1066,7 @@ function runWorker(): void {
     })
   )
   app.use('/api/v1', venueRoutes(db, mediaContext, { places: placesProvider }))
-  app.use('/api/v1', schedulingSetupRoutes(db))
+  app.use('/api/v1', schedulingSetupRoutes(db, { places: placesProvider }))
   app.use('/api/v1', practicePreviewRoutes(db))
   app.use(
     '/api/v1',

@@ -96,13 +96,28 @@ export async function motion(
   ignore: Array<string | RegExp> = [],
   options: { settledOk?: boolean } = {}
 ): Promise<void> {
-  // Scrollbars overlay the page through the change, as they do on a phone
-  // and a Mac: a page that grows past the window there moves nothing, where
-  // the rig's classic scrollbar would narrow every row by its width. Taken
-  // away again after, so screenshots and goldens see the page as it is.
-  // Scroll anchoring is off through it too, as a phone's scroll view has
-  // none: Chromium would scroll the page by what grows above the window.
-  await s.web.m.evalBrowserScript({
+  await overlayScrollbars(s.web, async () => {
+    if (s.checked) await checked(s, label, act, ignore, options)
+    else {
+      await act()
+      await settle(s.web)
+    }
+  })
+}
+
+/**
+ * Scrollbars overlay the page through `act`, as they do on a phone and a
+ * Mac: a page that grows past the window there moves nothing, where the rig's
+ * classic scrollbar would narrow every row by its width. Taken away again
+ * after, so screenshots and goldens see the page as it is. Scroll anchoring
+ * is off through it too, as a phone's scroll view has none: Chromium would
+ * scroll the page by what grows above the window.
+ */
+export async function overlayScrollbars<T>(
+  web: WebSession,
+  act: () => Promise<T>
+): Promise<T> {
+  await web.m.evalBrowserScript({
     script: `(function () {
     var style = document.createElement('style')
     style.id = 'e2e-overlay-scrollbars'
@@ -113,13 +128,9 @@ export async function motion(
   // A few frames for the page to lay out without them.
   await new Promise(resolve => setTimeout(resolve, 100))
   try {
-    if (s.checked) await checked(s, label, act, ignore, options)
-    else {
-      await act()
-      await settle(s.web)
-    }
+    return await act()
   } finally {
-    await s.web.m.evalBrowserScript({
+    await web.m.evalBrowserScript({
       script: `(function () {
       var style = document.getElementById('e2e-overlay-scrollbars')
       if (style) style.remove()

@@ -291,6 +291,11 @@ describe('what an API key may call', function () {
       'schedule:write'
     )
     expect(keyNeeds('GET', '/leagues/lea_1/venues/ven_1/use')).equals(null)
+    // So is its use of a Google place, which adds the venue first.
+    expect(routes).includes('PUT /leagues/{leagueId}/places/{placeId}/use')
+    expect(keyNeeds('PUT', '/leagues/lea_1/places/pla_1/use')).equals(
+      'schedule:write'
+    )
     // The assessment's people and a draft's choices are league reads.
     expect(keyNeeds('GET', '/leagues/lea_1/assessments/asm_1/people')).equals(
       'league:read'

@@ -192,6 +192,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /leagues/{leagueId}/fields/{fieldId}/league-hours',
     'PUT /leagues/{leagueId}/schedule-setup',
     'PUT /leagues/{leagueId}/venues/{venueId}/use',
+    // Adds the venue from the place, then uses it.
+    'PUT /leagues/{leagueId}/places/{placeId}/use',
     'GET /leagues/{leagueId}/schedule-previews/latest',
     'DELETE /schedule-previews/{previewId}/preparation',
     'POST /game-requests/{id}/accept',
