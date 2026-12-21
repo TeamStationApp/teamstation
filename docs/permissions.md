@@ -742,13 +742,15 @@ Who can read the roster:
 
 ### A division's and a league's people
 
-A division and a league have the same list on their **People** tab, in the same sections, for their members and role holders:
+A division and a league have a **People** tab, for their members and role holders. A league's lists its **Admins** and **Staff** alone. A division's has these sections:
 
-- **Admins** and **Staff**: roles given on the division or on its league (a league's own on a league's list), the league's with a pill such as **"League coach"** on a division's list
-- **Players**: everybody playing now on a team the division or league manages, with the names of their teams
+- **Admins** and **Staff**: roles given on the division or on its league, the league's with a pill such as **"League coach"**
+- **Players**: everybody playing now on a team the division manages, with the names of their teams
 - **Family members**: their guardians
-- **Spectators**: members of the division or league, and on a division's list members of its league, pilled **"League spectator"**
-- **Followers**: people who follow the division or league itself
+- **Spectators**: members of the division, and members of its league, pilled **"League spectator"**
+- **Followers**: people who follow the division itself
+
+Somebody added to a league with no role is a member of it, and its People tab does not list them; Add People says so.
 
 Rows open the same way as a team's: a player's page, and for the level's admins, coaches and assistants everybody else's profile.
 
