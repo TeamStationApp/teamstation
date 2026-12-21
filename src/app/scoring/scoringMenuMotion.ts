@@ -35,8 +35,9 @@ function frames(coming: boolean): Keyframe[] {
  * out. The panel grows from `origin` as it fades in each time a value is
  * first drawn, and shrinks back to it as it fades out once there is none,
  * by the browser's Web Animations (transform and opacity, off the main
- * thread); then it is no longer drawn. A browser without them draws it in
- * and out at once. A value asked again as it goes comes back.
+ * thread); then it is no longer drawn. Once in, it stands as if it had
+ * never moved. A browser without them draws it in and out at once. A value
+ * asked again as it goes comes back.
  */
 export function useMenuPanel<T>(
   value: T | undefined,
@@ -54,44 +55,67 @@ export function useMenuPanel<T>(
       return
     }
     node.style.transformOrigin = origin
+    // Hinted only while it moves: once the hint goes, the browser draws the
+    // standing panel afresh, its text on the pixel grid as if it had never
+    // moved, not as the last frame of its growth left it.
+    node.style.willChange = 'transform, opacity'
     const motion = node.animate(frames(!going), {
       duration: going ? MENU_OUT_MS : MENU_IN_MS,
       easing: EASING,
       fill: going ? 'forwards' : 'backwards'
     })
     let live = true
-    if (going)
-      motion.finished.then(
-        () => {
-          if (live) setDrawn(undefined)
-        },
-        () => undefined
-      )
+    motion.finished.then(
+      () => {
+        if (!live) return
+        if (going) setDrawn(undefined)
+        else {
+          motion.cancel()
+          node.style.willChange = ''
+        }
+      },
+      () => undefined
+    )
     return () => {
       live = false
       motion.cancel()
+      node.style.willChange = ''
     }
   }, [drawn, going, origin, panel])
   return drawn
 }
 
 /**
- * Where a row's top is on screen once its panel has grown in: from the
- * panel's bottom, which its grow from 'right bottom' leaves in place, and the
- * row's laid-out offset, which no transform changes. A row with no panel is
- * where it is drawn.
+ * The scale a panel is drawn at: below 1 while it grows in or shrinks
+ * out, 1 once it stands.
+ */
+function drawnScale(panel: HTMLElement): number {
+  const matrix = /^matrix\(([^)]*)\)$/.exec(
+    window.getComputedStyle(panel).transform
+  )
+  const scale = matrix == null ? 1 : Number(matrix[1].split(',')[3])
+  return Number.isFinite(scale) && scale > 0 ? scale : 1
+}
+
+/** A panel's height once it has grown in, while it is still growing. */
+export function settledHeight(panel: HTMLElement): number {
+  return panel.getBoundingClientRect().height / drawnScale(panel)
+}
+
+/**
+ * Where a row's top is on screen once its panel has grown in: the panel
+ * grows from its bottom ('right bottom'), which stays where it is, so the
+ * row's distance from it is drawn at the panel's scale. A row outside a
+ * panel, or in one that stands, is where it is drawn.
  */
 export function settledTop(
   row: HTMLElement,
   panel: HTMLElement | null
 ): number {
-  if (panel == null || row.offsetParent !== panel)
-    return row.getBoundingClientRect().top
-  return (
-    panel.getBoundingClientRect().bottom -
-    panel.offsetHeight +
-    panel.clientTop +
-    row.offsetTop -
-    panel.scrollTop
-  )
+  const top = row.getBoundingClientRect().top
+  if (panel?.contains(row) !== true) return top
+  const scale = drawnScale(panel)
+  if (scale === 1) return top
+  const bottom = panel.getBoundingClientRect().bottom
+  return bottom - (bottom - top) / scale
 }

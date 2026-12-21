@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   MENU_IN_MS,
   MENU_OUT_MS,
+  settledHeight,
   settledTop,
   useMenuPanel
 } from './scoringMenuMotion'
@@ -106,6 +107,7 @@ describe('a web scoring menu panel’s way in and out', function () {
     stub(window, 'matchMedia', () => ({ matches: false }))
     await draw('Ball')
     expect(panel()?.style.transformOrigin).equals('left bottom')
+    expect(panel()?.style.willChange).equals('transform, opacity')
     expect(played).lengthOf(1)
     expect(played[0].options.duration).equals(MENU_IN_MS)
     expect(played[0].frames[0]).deep.equals({
@@ -125,6 +127,16 @@ describe('a web scoring menu panel’s way in and out', function () {
       played[1].end()
     })
     expect(panel()).equals(null)
+  })
+
+  it('stands as if it had never moved once it has grown in', async function () {
+    await draw('Ball')
+    await act(async () => {
+      played[0].end()
+    })
+    expect(played[0].cancelled).equals(true)
+    expect(panel()?.style.willChange).equals('')
+    expect(panel()?.textContent).equals('Ball')
   })
 
   it('only fades with Reduce Motion on, and comes back when asked again as it goes', async function () {
@@ -149,32 +161,49 @@ describe('a web scoring menu panel’s way in and out', function () {
   })
 })
 
-describe('a scoring menu row’s settled top', function () {
-  /** An element whose layout and drawn box read as given. */
-  const box = (
-    layout: Record<string, unknown>,
-    drawn: Partial<DOMRect>
-  ): HTMLElement => {
+describe('a scoring menu panel’s settled place', function () {
+  const computed = Object.getOwnPropertyDescriptor(window, 'getComputedStyle')
+  afterEach(function () {
+    if (computed != null)
+      Object.defineProperty(window, 'getComputedStyle', computed)
+  })
+  /** Draws every element at `transform`, as a panel mid-growth is. */
+  const drawnAt = (transform: string): void => {
+    Object.defineProperty(window, 'getComputedStyle', {
+      value: () => ({ transform }),
+      configurable: true,
+      writable: true
+    })
+  }
+  /** An element drawn in `rect`, inside `parent` when given. */
+  const box = (rect: Partial<DOMRect>, parent?: HTMLElement): HTMLElement => {
     const node = document.createElement('div')
-    for (const [name, value] of Object.entries(layout))
-      Object.defineProperty(node, name, { value, configurable: true })
-    node.getBoundingClientRect = () => drawn as DOMRect
+    node.getBoundingClientRect = () => rect as DOMRect
+    parent?.appendChild(node)
     return node
   }
 
-  it('reads the row where it will be once its panel has grown in', function () {
-    // A 300 px panel ending 600 px down, drawn at 0.92 of its height.
-    const panel = box(
-      { offsetHeight: 300, clientTop: 1, scrollTop: 10 },
-      { top: 324, bottom: 600 }
-    )
-    const row = box({ offsetParent: panel, offsetTop: 100 }, { top: 0 })
-    expect(settledTop(row, panel)).equals(600 - 300 + 1 + 100 - 10)
+  it('reads a growing panel and its row where they will stand', function () {
+    // A 300 px panel ending 600 px down, drawn at 0.92 from its bottom.
+    drawnAt('matrix(0.92, 0, 0, 0.92, 0, 0)')
+    const panel = box({ top: 324, bottom: 600, height: 276 })
+    const row = box({ top: 600 - 0.92 * 200 }, panel)
+    expect(settledHeight(panel)).closeTo(300, 1e-9)
+    expect(settledTop(row, panel)).closeTo(400, 1e-9)
   })
 
-  it('reads the row as drawn when it is not in that panel', function () {
-    const row = box({ offsetParent: null }, { top: 42 })
+  it('reads a standing panel and its row as they are drawn', function () {
+    drawnAt('none')
+    const panel = box({ top: 300.4, bottom: 600.4, height: 300 })
+    const row = box({ top: 400.6 }, panel)
+    expect(settledHeight(panel)).equals(300)
+    expect(settledTop(row, panel)).equals(400.6)
+  })
+
+  it('reads a row outside the panel as it is drawn', function () {
+    drawnAt('matrix(0.92, 0, 0, 0.92, 0, 0)')
+    const row = box({ top: 42 })
     expect(settledTop(row, null)).equals(42)
-    expect(settledTop(row, box({}, {}))).equals(42)
+    expect(settledTop(row, box({ bottom: 600 }))).equals(42)
   })
 })

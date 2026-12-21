@@ -20,7 +20,7 @@ import {
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
-import { settledTop, useMenuPanel } from './scoringMenuMotion'
+import { settledHeight, settledTop, useMenuPanel } from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
@@ -111,9 +111,11 @@ export function OutcomePicker({
   useLayoutEffect(() => {
     if (submenu == null) return
     const measure = (): void => {
-      // Its laid-out height, not its drawn one: it is still growing in.
+      // Its height once grown, not as drawn: it is still growing in.
       const height =
-        outPanel.current?.offsetHeight ?? SCORING_MENU.outPanelHeight
+        outPanel.current == null
+          ? SCORING_MENU.outPanelHeight
+          : settledHeight(outPanel.current)
       setSubmenuTop(top =>
         Math.max(12, Math.min(top, window.innerHeight - menuBottom - height))
       )
