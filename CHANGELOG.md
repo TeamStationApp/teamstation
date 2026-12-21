@@ -22,7 +22,24 @@
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
+- added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
+- added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in
+- added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
+- added: The pages of a league, a season, a division and a team show which of them they are
+- added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games
+- added: Test infrastructure: a request rule can hold or fail a league's or division's page read and a league's Umpire requirements read
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
+- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
+- changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
+- changed: Choosing a season for a division, or one to copy divisions from, opens a full screen of the league's seasons that scrolls to the oldest, says when they cannot load and offers Retry
+- changed: Adding a division to a league opens a screen titled Add existing division, no longer Add a management relationship, and its review says that joining shares the league's roles and permissions
+- changed: The search for a group to link (adding a division, a team or a league, and joining a division) has the app's search field, which floats at the bottom on a phone or tablet and rises with the keyboard
+- changed: A league's People tab lists its admins and staff only
+- changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
+- changed: Lists of divisions read a number in a name as a number, so 8U comes before 10U everywhere, not only on the umpire schedule
+- changed: A division made in a league takes the league's picture, with no photo step
+- changed: Rows, sections, sheets and buttons on Home, the league, season, division, team and settings pages grow, slide or fade as they come and go; with Reduce Motion on they fade
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature

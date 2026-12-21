@@ -121,6 +121,8 @@ async function scrollDown(web: WebSession, narrow: boolean): Promise<void> {
 
 /** The page at its top, where the filter row is. */
 async function toTop(web: WebSession): Promise<void> {
+  // A sort just chosen reads the schedule again, with no row meanwhile.
+  await element(web, '[data-testid="umpire-filter-row"]')
   for (let turn = 0; turn < 10; turn++) {
     await script(
       web,
@@ -222,6 +224,8 @@ async function shownRows(
 
 /** What stands on the filter row, by test id, in order. */
 async function rowButtons(web: WebSession): Promise<string[]> {
+  // A new sort reads the schedule again, with no row on the page meanwhile.
+  await element(web, '[data-testid="umpire-filter-row"]')
   return (
     await web.page.$eval('[data-testid="umpire-filter-row"]', el =>
       Array.from(el.firstElementChild!.children).map(node =>

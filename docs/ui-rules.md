@@ -84,7 +84,9 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`) and Add Player (`AddPlayerScene`) are the examples.
+Search (`SearchScreen`), Add Player (`AddPlayerScene`) and the screen that finds
+a group to link (`GroupLinkScreen`: Add existing division, Join a division and
+every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next
 time it is changed, as is a screen with a search field at the top.
@@ -133,8 +135,9 @@ and every text column at the same left edge, regardless of the number of lines.
   teams, divisions or leagues in one `ListCard`, with padded rows and hairline
   dividers. Relationship lists with independent actions use `ActionList bounded`
   and `GroupRelationshipRow`. Each category may have its own shared card.
-  League Teams, including kept placeholder teams, is one such collection:
-  keep its heading, count and Add/Create actions outside the shared card,
+  A league's or a division's Teams, including kept placeholder teams, is one
+  such collection: keep its heading, count and Add/Create actions outside the
+  shared card,
   even when the list is large. An empty collection has no empty card shell.
   `ActionList bounded` keeps the colours its rows read from the theme readable
   on a theme whose card surface matches its canvas text. Only colours read
