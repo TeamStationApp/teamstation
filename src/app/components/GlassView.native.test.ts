@@ -48,6 +48,7 @@ function nativeGlass(
     '../theme/ThemeContext': { useTheme: () => tsBallpark },
     '../theme/tsDark': { tsDark },
     './glassBackdrop': { backdropOf },
+    './glassHandback': { HandbackLayer: 'handback-layer', HANDBACK_MS: 200 },
     './glass': {
       canBlur,
       glassStyle: () => ({ backgroundColor: 'fallback' }),
@@ -139,5 +140,111 @@ describe('GlassView native subtle blur', () => {
       (ordinary.props as { children: React.ReactElement[] }).children[0].props
     ).includes({ glassSubtleBlur: false })
     expect(Glass({ opaque: true, subtleBlur: true }).type).equals('native-view')
+  })
+  it('tints the glass on iOS only, and nowhere else', () => {
+    const tint = '#2B42218C'
+    const ios = nativeGlass('ios')
+    const tinted = (
+      ios({ tint, interactive: true }).props as {
+        children: React.ReactElement[]
+      }
+    ).children[0]
+    expect(tinted.type).equals('TSGlassView')
+    expect(tinted.props).includes({ glassTint: tint, glassInteractive: true })
+    const plain = (ios({}).props as { children: React.ReactElement[] })
+      .children[0]
+    expect((plain.props as { glassTint?: string }).glassTint).equals(undefined)
+    // Android draws its fill, blurred or not, and the web its View: neither
+    // takes a tint, and neither passes one on.
+    for (const [platform, androidBlur] of [
+      ['android', false],
+      ['android', true],
+      ['web', false]
+    ] as const) {
+      const Glass = nativeGlass(platform)
+      const drawn = JSON.stringify(Glass({ tint, androidBlur }))
+      expect(drawn, `${platform} ${androidBlur}`).not.includes(tint)
+      expect(drawn).equals(JSON.stringify(Glass({ androidBlur })))
+    }
+  })
+  it('draws no material and no fill when bare, keeping the children in their place', () => {
+    const child = React.createElement('label', null, 'Back')
+    const parts = (element: React.ReactElement): unknown[] =>
+      (element.props as { children: unknown[] }).children
+    const fills = (element: React.ReactElement): string =>
+      JSON.stringify((element.props as { style: unknown }).style)
+    // iOS: the material's slot is emptied, never removed.
+    const ios = nativeGlass('ios')
+    const glass = ios({ children: child })
+    const bare = ios({ children: child, bare: true })
+    expect(bare.type).equals(glass.type)
+    expect(parts(glass)).length(2)
+    expect((parts(glass)[0] as React.ReactElement).type).equals('TSGlassView')
+    expect(parts(bare)).deep.equals([null, child])
+    expect(parts(bare)[1]).equals(parts(glass)[1])
+    // Android's blur: the same.
+    const android = nativeGlass('android')
+    const blurred = android({ children: child, androidBlur: true })
+    const bareBlur = android({ children: child, androidBlur: true, bare: true })
+    expect((parts(blurred)[0] as React.ReactElement).type).equals('TSBlurView')
+    expect(parts(bareBlur)).deep.equals([null, child])
+    // Android's fallback: the same view and child, with no fill.
+    const filled = android({ children: child, style: { height: 48 } })
+    const bareFill = android({
+      children: child,
+      style: { height: 48 },
+      bare: true
+    })
+    expect(bareFill.type).equals(filled.type)
+    expect((bareFill.props as { children: unknown }).children).equals(child)
+    expect(fills(filled)).includes('backgroundColor')
+    expect(fills(bareFill)).not.includes('backgroundColor')
+    expect(fills(bareFill)).not.includes('elevation')
+    // The browser: no material.
+    const web = nativeGlass('web', true)
+    const webBare = web({ children: child, bare: true })
+    expect((webBare.props as { children: unknown }).children).equals(child)
+    expect(fills(webBare)).not.includes('fallback')
+    expect(fills(webBare)).not.includes('blur')
+    expect(fills(web({ children: child }))).includes('fallback')
+  })
+
+  it('keeps handed material in a layer a handback fades, and eases the browser’s', () => {
+    const child = React.createElement('label', null, 'Back')
+    const parts = (element: React.ReactElement): React.ReactElement[] =>
+      (element.props as { children: React.ReactElement[] }).children
+    // iOS and Android's blur: the material in a layer shown or hidden by its
+    // opacity, which fades only for a handback.
+    for (const [platform, androidBlur, material] of [
+      ['ios', false, 'TSGlassView'],
+      ['android', true, 'TSBlurView']
+    ] as const) {
+      const Glass = nativeGlass(platform)
+      for (const bare of [false, true])
+        for (const fade of [false, true]) {
+          const drawn = parts(
+            Glass({ children: child, androidBlur, bare, bareFade: fade })
+          )
+          expect(drawn[0].type, platform).equals('handback-layer')
+          expect(drawn[0].props).includes({ shown: !bare, fade })
+          const inner = (drawn[0].props as { children: React.ReactElement })
+            .children
+          expect(inner.type).equals(material)
+          expect(drawn[1]).equals(child)
+        }
+    }
+    // Android's fill is held by its owner, and drawn as ever.
+    const android = nativeGlass('android')
+    const filled = android({ children: child, bareFade: true })
+    expect(JSON.stringify(filled.props)).includes('backgroundColor')
+    // The browser: the material's properties ease for a handback, and change
+    // at once for the scroll's swap.
+    const web = nativeGlass('web', true)
+    const eased = JSON.stringify(web({ children: child, bareFade: true }))
+    expect(eased).includes('"transitionDuration":"200ms"')
+    expect(eased).includes('backdrop-filter')
+    const at = JSON.stringify(web({ children: child, bareFade: false }))
+    expect(at).includes('"transitionDuration":"0ms"')
+    expect(JSON.stringify(web({ children: child }))).not.includes('transition')
   })
 })

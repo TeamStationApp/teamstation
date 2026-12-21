@@ -45,6 +45,16 @@ const DESKTOP = { width: 1280, height: 900 }
 const PHONE = { width: 390, height: 844 }
 const NODE_ADMIN = 'José Alvarez'
 const ACCOUNT_ROW = `Account, ${NODE_ADMIN}`
+/**
+ * The phone header's account button, by either of its labels: a node
+ * administrator may act on every request waiting anywhere on the node, so
+ * while another world on the stack holds one (the long lists' invitations,
+ * say) the button reads "notifications waiting" and its picture, and the
+ * menu's Notifications row, carry a dot (`AppHeader`).
+ */
+const ACCOUNT_BUTTON = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
+/** Those dots: drawn by what other worlds on the stack hold, not this one. */
+const PENDING_DOTS = ['notification-pending-dot', 'notification-row-dot']
 const TABS = ['Recent Logins', 'Recent Sessions', 'User List']
 const REFUSED = 'Only node administrators can open User Management.'
 const SESSION_GAP = '120 minutes'
@@ -537,7 +547,7 @@ export default defineHarness({
       const web = await openLogins(ctx, PHONE)
       // No sidebar: the account menu's last row.
       await openPath(ctx, web, '/')
-      await tapNamed(web, ACCOUNT_ROW)
+      await tapNamed(web, ACCOUNT_BUTTON)
       await waitForCss(web, byLabel('Node administration'))
       await web.m.waitForAnimationToEnd()
       // The menu is what this frames: Home's length under it, and so its
@@ -545,7 +555,7 @@ export default defineHarness({
       const unmaskBar = await maskNodeWide(web, 'scrollbar')
       await ctx.checkpoint('menu-node-admin', {
         expect: [{ text: 'Node administration' }],
-        golden: await worldGolden(web, world)
+        golden: await worldGolden(web, world, [], PENDING_DOTS)
       })
       await unmaskBar()
       await tapNamed(web, 'Node administration')
