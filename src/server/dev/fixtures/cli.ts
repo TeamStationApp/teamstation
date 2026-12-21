@@ -54,6 +54,7 @@ import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runNamePrivacy } from './namePrivacy'
 import { runNativeChat } from './nativeChat'
+import { runNpllPractices } from './npllPractices'
 import { runObservabilityFunnel } from './observabilityFunnel'
 import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
@@ -68,6 +69,7 @@ import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
+import { runRunLeagues } from './runLeagues'
 import { runScoreboardGames } from './scoreboardGames'
 import { runScoringField } from './scoringField'
 import { runScoringGame } from './scoringGame'
@@ -162,6 +164,8 @@ export const WORLDS: Record<
   'scoring-sheets': runScoringSheets,
   'roster-edit': runRosterEdit,
   'auto-scheduler-division': runAutoSchedulerDivision,
+  'run-leagues': runRunLeagues,
+  'npll-practices': runNpllPractices,
   'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'seasonless-league': runSeasonlessLeague,
