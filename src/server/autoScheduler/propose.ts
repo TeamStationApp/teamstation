@@ -19,6 +19,18 @@ export function requireScheduleSendSupport(supported: boolean): void {
     )
 }
 
+/**
+ * Older apps build with an engine that requires exhibition input and reads
+ * no other league's: they are refused a preparation rather than sent input
+ * they would misread.
+ */
+export function requireRunInputSupport(supported: boolean): void {
+  if (!supported)
+    throw gone(
+      'Update the app or open TeamStation on the web to build schedules.'
+    )
+}
+
 /** How `proposePlanned` proposes a preview's games. */
 export interface ProposeOptions {
   /**

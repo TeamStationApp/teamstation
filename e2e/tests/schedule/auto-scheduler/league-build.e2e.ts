@@ -229,18 +229,10 @@ export default defineHarness({
         {
           readBack: async () => {
             expect(stored.options.length).within(1, 3)
-            for (const row of best.fairness.filter(
-              item => !item.exhibitionTeam
-            ))
-              expect([row.regularGames, row.exhibitionGames]).deep.equals([
-                4, 1
-              ])
-            expect(
-              best.fairness
-                .filter(row => row.exhibitionTeam)
-                .map(row => row.exhibitionGames)
-                .sort((a, b) => a - b)
-            ).deep.equals([3, 4])
+            // Every active team, the two flagged exhibition teams included,
+            // gets its 4 games; no exhibition games are scheduled.
+            expect(best.fairness).length(9)
+            for (const row of best.fairness) expect(row.regularGames).equals(4)
             const { rows: fixed } = await sql(
               'select start_at, end_at from games where field_id = $1',
               [ids.setupField]
@@ -258,7 +250,8 @@ export default defineHarness({
         m
       )
       // The title row's Recalculate is drawn, greyed out until an edit; the
-      // three filter rows and the weeks, with their day headers and EXH tags.
+      // three filter rows and the weeks, with their day headers; no game is an
+      // exhibition, so no box carries an EXH tag.
       const weekTitles = (await page.evaluate(
         `[...document.querySelectorAll('[data-testid="preview-week-title"]')].map(title => title.innerText)`
       )) as string[]
@@ -270,7 +263,7 @@ export default defineHarness({
             expect(await disabled(page, 'Recalculate')).equals(true)
             for (const all of ['All divisions', 'All teams', 'All fields'])
               await shown(page, all)
-            await shown(page, 'EXH')
+            await gone(page, 'EXH')
             expect(weekTitles.length).greaterThan(0)
             for (const title of weekTitles)
               expect(title).matches(
@@ -368,7 +361,9 @@ export default defineHarness({
       await m.takeScreenshot(ctx.artifact('preview-phone-scrolled.png'))
       await wheel(m, -5000)
       await tapText(m, 'Fairness', SECTION)
-      await shown(page, 'regular-season games')
+      // Each team's line counts its games, with no exhibition games.
+      await shown(page, '4 games')
+      await gone(page, 'exhibition game')
       await m.takeScreenshot(ctx.artifact('preview-fairness.png'))
       await tapText(m, 'Schedule', SECTION)
       if (stored.options.length > 1) {
@@ -767,9 +762,7 @@ export default defineHarness({
               'not enough 50/70 field time to give every team 40 games'
             )
             const counts = new Set(
-              capacity.options[0].fairness
-                .filter(row => !row.exhibitionTeam)
-                .map(row => row.regularGames)
+              capacity.options[0].fairness.map(row => row.regularGames)
             )
             expect(counts.size).equals(1)
             await shown(page, unmet.message)
@@ -869,7 +862,10 @@ export default defineHarness({
         }
       )
       const preparations = `/leagues/${ids.setupLeague}/schedule-previews/preparations`
-      await logged('POST', preparations, { mode: 'full' })
+      await logged('POST', preparations, {
+        mode: 'full',
+        supportsRunInput: true
+      })
       const complete = async (prepared: PageAnswer): Promise<PageAnswer> => {
         expect(prepared.status, prepared.text).within(200, 299)
         const { id, input } = prepared.json as { id: string; input: unknown }
@@ -883,7 +879,8 @@ export default defineHarness({
         await complete(
           await logged('POST', preparations, {
             mode: 'full',
-            existing: 'workAround'
+            existing: 'workAround',
+            supportsRunInput: true
           })
         )
       ).json as {
@@ -902,7 +899,8 @@ export default defineHarness({
           await logged('POST', preparations, {
             mode: 'partial',
             fromPreviewId: first.id,
-            option: 0
+            option: 0,
+            supportsRunInput: true
           })
         )
       ).json as { id: string }

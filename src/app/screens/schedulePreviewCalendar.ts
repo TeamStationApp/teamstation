@@ -67,9 +67,9 @@ const byLabel = (a: { label: string }, b: { label: string }): number =>
   a.label.localeCompare(b.label)
 
 /**
- * The Teams and Fields rows under a division: its participants and exhibition
- * teams, and the fields its games are on. With no division, every team and
- * every field.
+ * The Teams and Fields rows under a division: its participants (every
+ * active team), and the fields its games are on. With no division, every
+ * team and every field.
  */
 export function filterChoices(
   preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
@@ -81,7 +81,7 @@ export function filterChoices(
   const teams =
     division == null
       ? preview.teams.map(team => ({ id: team.id, label: team.name }))
-      : [...division.participants, ...division.exhibitionTeams].map(id => ({
+      : division.participants.map(id => ({
           id,
           label: names.get(id) ?? 'A team'
         }))
