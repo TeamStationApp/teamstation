@@ -233,7 +233,15 @@ describe('scoring instruction and completion toast', function () {
         compact
       />
     )
-    expect((host.firstChild as HTMLElement).style.zIndex).equals('1')
+    const toast = host.firstChild as HTMLElement
+    expect(toast.style.zIndex).equals('1')
+    // Only what the toast draws takes a tap: its boxes, the one that fades
+    // it and the card under the words, pass a tap through to what lies under
+    // them (the lower Done pill at 874×292).
+    expect(getComputedStyle(toast).pointerEvents).equals('none')
+    expect(
+      getComputedStyle(toast.firstElementChild as HTMLElement).pointerEvents
+    ).equals('none')
     await render(
       <InstructionToast
         instruction={CORRECTION_INSTRUCTION}

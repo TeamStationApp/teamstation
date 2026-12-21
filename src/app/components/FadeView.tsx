@@ -89,12 +89,13 @@ export function FadeView({
       aria-hidden={!shown}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      // A prop, not a style: the web compiles `box-none` only from a prop or
+      // a created sheet, and drops it from an inline style, so the view's own
+      // box would take every tap over what lies under it.
+      pointerEvents={shown ? pointerEvents : 'none'}
       style={[
         style,
         { opacity: shown ? 1 : 0 },
-        (!shown || pointerEvents != null) && {
-          pointerEvents: shown ? pointerEvents : 'none'
-        },
         moving && {
           animationName: shown ? FADING_IN : FADING_OUT,
           animationDuration: shown ? FADE_IN_MS : FADE_OUT_MS,
