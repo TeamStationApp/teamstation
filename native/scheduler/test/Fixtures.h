@@ -47,13 +47,14 @@ struct Period {
 struct Division {
   std::string id = "sea_demo";
   std::vector<std::string> participants{"tem_hawks", "tem_owls", "tem_foxes", "tem_bears"};
-  std::vector<std::string> exhibitionTeams;
   std::vector<std::string> fieldIds{"fld_one"};
   std::string fieldSize = "50/70";
   int gameMinutes = 90;
   int bufferMinutes = 10;
   int regularGames = 2;
-  int exhibitionGames = 0;
+  // An older server's keys, which the engine ignores: `exhibitionTeams` beside
+  // the participants and `exhibitionGames` in the settings.
+  bool olderKeys = false;
   std::string doubleheaders = "ifNecessary";
   int maxWeekdays = 200;
   int maxWeekend = 200;
@@ -175,8 +176,10 @@ inline std::string request(const Run& run) {
     out.key("name").string(division.id);
     out.key("participants");
     strings(out, division.participants);
-    out.key("exhibitionTeams");
-    strings(out, division.exhibitionTeams);
+    if (division.olderKeys) {
+      out.key("exhibitionTeams");
+      strings(out, {division.participants.front()});
+    }
     out.key("settings").beginObject();
     out.key("fieldIds");
     strings(out, division.fieldIds);
@@ -184,7 +187,7 @@ inline std::string request(const Run& run) {
     out.key("gameMinutes").integer(division.gameMinutes);
     out.key("bufferMinutes").integer(division.bufferMinutes);
     out.key("regularGames").integer(division.regularGames);
-    out.key("exhibitionGames").integer(division.exhibitionGames);
+    if (division.olderKeys) out.key("exhibitionGames").integer(2);
     out.key("doubleheaders").string(division.doubleheaders);
     out.key("maxGamesOnWeekdays").integer(division.maxWeekdays);
     out.key("maxGamesOnWeekend").integer(division.maxWeekend);

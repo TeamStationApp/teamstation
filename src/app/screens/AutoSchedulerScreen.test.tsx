@@ -754,15 +754,14 @@ describe('the Auto-Scheduler setup', () => {
     await press('Retry')
     await settle(50)
     expect(text()).includes('Demo League A')
-    expect(
-      hasLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
-    ).equals(true)
+    expect(hasLabel('Demo Regular Teams: 7 teams')).equals(true)
     expect(hasLabel('Demo Regular Size: 50/70')).equals(true)
     expect(hasLabel('Demo Regular Doubleheaders: Only if necessary')).equals(
       true
     )
     expect(text()).includes('an odd number')
-    expect(text()).includes('4 for one, 3 for the other')
+    // Exhibition is no longer scheduled, so no uneven-exhibition warning.
+    expect(text()).not.includes('exhibition')
     expect(disabled(buildButton())).equals(false)
     await tapText('Build schedule')
     await settle(20)
@@ -773,7 +772,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(calls.fieldManager).equals(1)
     await tapLabel('Demo Regular: Set constraints')
     // The team count opens nothing; the division's name opens its own page.
-    await tapLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
+    await tapLabel('Demo Regular Teams: 7 teams')
     await tapLabel('Open Demo Regular')
     await settle(20)
     expect(calls.divisions).deep.equals(['sea_a'])
@@ -813,7 +812,7 @@ describe('the Auto-Scheduler setup', () => {
           '[data-testid="settings-pill-count"]'
         )
       ].map(node => node.textContent)
-    ).deep.equals(['2', '2'])
+    ).deep.equals(['1', '2'])
     // Drawn as written, and nothing past Step 2 is numbered.
     for (const capitals of [
       'SELECT DIVISIONS TO AUTO SCHEDULE.',
@@ -1107,8 +1106,8 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.saves.at(-1)?.[1].gameMinutes).equals(75)
     expect(hasLabel('Demo Regular Game length in minutes: 75')).equals(true)
     // Each cell's save sends the division's other settings unchanged.
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '4')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
     await key('Tab')
     expect(fake.saves.at(-1)).deep.equals([
       'sea_a',
@@ -1121,10 +1120,18 @@ describe('the Auto-Scheduler setup', () => {
       }
     ])
     expect(text()).not.includes('an odd number')
-    // Tab opened # Exhibition; Escape leaves it as it was.
-    expect(hasLabel('Edit Demo Regular Exhibition games')).equals(true)
+    // Tab opened Max weekday games, past # Total: no exhibition column;
+    // Escape leaves it as it was.
+    expect(
+      hasLabel(
+        'Edit Demo Regular Most games a team plays on weekdays in a week'
+      )
+    ).equals(true)
     await key('Escape')
-    expect(hasLabel('Demo Regular Exhibition games: 1')).equals(true)
+    expect(
+      hasLabel('Demo Regular Most games a team plays on weekdays in a week: 1')
+    ).equals(true)
+    expect(hasLabel('Demo Regular Exhibition games: 1')).equals(false)
     // No dialog opens for a number.
     expect(text()).not.includes('Game length, in minutes')
     expect(fake.saves.length).equals(4)
@@ -1145,8 +1152,8 @@ describe('the Auto-Scheduler setup', () => {
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
     await key('Enter')
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '4')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
     await key('Enter')
     await tapLabel('Demo Fall Game length in minutes: 90')
     await fill('Edit Demo Fall Game length in minutes', '80')
@@ -1274,8 +1281,8 @@ describe('the Auto-Scheduler setup', () => {
     )
     const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '0')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '0')
     await key('Enter')
     await tapText('Build schedule')
     await settle(20)
@@ -1306,8 +1313,8 @@ describe('the Auto-Scheduler setup', () => {
     )
     const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '8')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '8')
     await key('Enter')
     // A field is checked while the cell's save is on its way; the choice
     // reads the old count, and answers after the save.
@@ -1316,10 +1323,10 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.choices.at(-1)?.divisionIds).deep.equals(['sea_a', 'sea_c'])
     releaseSave()
     await settle(50)
-    expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 8')).equals(true)
     releaseChoice()
     await settle(50)
-    expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 8')).equals(true)
   })
 
   it('saves a cell still open before a native build or a division’s screen, and goes nowhere when it refuses', async () => {

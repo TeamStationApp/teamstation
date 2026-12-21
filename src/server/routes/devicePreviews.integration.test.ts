@@ -34,7 +34,7 @@ describe('device preview lifecycle', function () {
       const response = await h.request(
         'POST',
         `/leagues/${leagueA}/schedule-previews/preparations`,
-        { mode: 'full', existing: 'workAround' },
+        { supportsRunInput: true, mode: 'full', existing: 'workAround' },
         key
       )
       expect(response.status, await response.clone().text()).equals(201)
@@ -68,7 +68,7 @@ describe('device preview lifecycle', function () {
       const response = await f.h.request(
         'POST',
         `/leagues/${f.leagueA}/schedule-previews/preparations`,
-        { mode: 'full', existing: 'workAround' },
+        { supportsRunInput: true, mode: 'full', existing: 'workAround' },
         101
       )
       expect(response.status).equals(201)

@@ -335,7 +335,7 @@ export async function seedThrough(
     101,
     'POST',
     `/leagues/${fx.f.leagueA}/schedule-previews/preparations`,
-    { mode: 'full', existing: 'workAround' }
+    { supportsRunInput: true, mode: 'full', existing: 'workAround' }
   )
   if (order < 9) return { venueId, fieldId, previewId: preview.id }
   await api(fx, 101, 'POST', `/schedule-previews/${preview.id}/publications`, {

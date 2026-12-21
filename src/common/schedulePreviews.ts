@@ -174,15 +174,18 @@ const asWirePlannedGame = asObject({
 
 const asNullableNumber = asEither(asNull, asNumber)
 
+/**
+ * An option as a device sends it and the server answers it. A preview stored
+ * before exhibition games left the Auto-Scheduler, or an answer that still
+ * carries their keys for installed apps, reads too: the keys are dropped.
+ */
 const asWireOption = asObject({
   games: asArray(asWirePlannedGame),
   fairness: asArray(
     asObject({
       teamId: asString,
       divisionId: asString,
-      exhibitionTeam: asBoolean,
       regularGames: asNumber,
-      exhibitionGames: asNumber,
       mornings: asNumber,
       afternoons: asNumber,
       evenings: asNumber,
@@ -202,6 +205,48 @@ const asWireOption = asObject({
 /** Where one published game stands. */
 export type PublishedState =
   'scheduled' | 'awaiting' | 'needsRescheduling' | 'rejected' | 'resolved'
+
+const asWirePreviewDivision = asObject({
+  id: asString,
+  name: asString,
+  timezone: asString,
+  gameMinutes: asNumber,
+  /**
+   * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
+   * server that does not send it yet still reads; the weeks then count
+   * from the first game.
+   */
+  startsOn: asOptional(asString),
+  /**
+   * Every active team of the division. An answer also carries
+   * `exhibitionTeams` for installed apps, read as participants below.
+   */
+  participants: asArray(asString),
+  /**
+   * The fields the division selected. Optional, so an answer from a server
+   * that does not send it yet still reads; every field is offered then.
+   */
+  fieldIds: asOptional(asArray(asString))
+})
+
+/**
+ * A preview's division. A preview stored before exhibition games left the
+ * Auto-Scheduler kept its flagged teams in `exhibitionTeams`, apart from its
+ * participants: they are read as participants, so they stay in its rows.
+ */
+function asPreviewDivision(
+  raw: unknown
+): ReturnType<typeof asWirePreviewDivision> {
+  const division = asWirePreviewDivision(raw)
+  const flagged =
+    isRecord(raw) && raw.exhibitionTeams !== undefined
+      ? asArray(asString)(raw.exhibitionTeams)
+      : []
+  return {
+    ...division,
+    participants: [...new Set([...division.participants, ...flagged])]
+  }
+}
 
 export const asSchedulePreview = asObject({
   id: asString,
@@ -241,27 +286,7 @@ export const asSchedulePreview = asObject({
     []
   ),
   teams: asArray(asObject({ id: asString, name: asString })),
-  divisions: asArray(
-    asObject({
-      id: asString,
-      name: asString,
-      timezone: asString,
-      gameMinutes: asNumber,
-      /**
-       * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
-       * server that does not send it yet still reads; the weeks then count
-       * from the first game.
-       */
-      startsOn: asOptional(asString),
-      participants: asArray(asString),
-      exhibitionTeams: asArray(asString),
-      /**
-       * The fields the division selected. Optional, so an answer from a server
-       * that does not send it yet still reads; every field is offered then.
-       */
-      fieldIds: asOptional(asArray(asString))
-    })
-  ),
+  divisions: asArray(asPreviewDivision),
   fields: asArray(
     asObject({
       id: asString,

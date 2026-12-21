@@ -979,9 +979,8 @@ export interface StoredOption {
   }>
   fairness: Array<{
     teamId: string
-    exhibitionTeam: boolean
+    /** Its games in the option, fixed ones included. */
     regularGames: number
-    exhibitionGames: number
   }>
   reasons: string[]
   unmet: Array<{ message: string; cause: string }>
@@ -1070,7 +1069,8 @@ export async function prepareAndBuild(
     m,
     'POST',
     `/leagues/${leagueId}/schedule-previews/preparations`,
-    body
+    // The current app's flag: a build from an older one is refused.
+    { ...(body as object), supportsRunInput: true }
   )
   if (prepared.status < 200 || prepared.status > 299) return prepared
   const { id, input, solverLimitMs } = prepared.json as {

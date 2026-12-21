@@ -29,7 +29,8 @@ import {
 
 /**
  * The league admin sets a division up for the Auto-Scheduler: two divisions
- * chosen and their numbers set in the grid, two exhibition teams flagged
+ * chosen and their numbers set in the grid (# Total, no exhibition games),
+ * two exhibition teams flagged, who still count among its teams,
  * and a second window period from June 1 on the division's own screen, and
  * Field 1 chosen; the early warnings change live as the numbers do, and
  * Build schedule waits until the division with no field of its size is
@@ -102,11 +103,11 @@ export default defineHarness({
       await tapLabel(m, `Auto-schedule ${regular}`)
       await shown(page, 'Step 2: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${playoffs}`)
-      await tapLabel(m, `${playoffs} Size: 60/90`)
+      await tapLabel(m, `${playoffs} Size: 46/60`)
       await tapLabel(m, '55/80')
       await tapLabel(m, `${playoffs} Size: 55/80`)
       await tapText(m, 'Cancel')
-      await tapLabel(m, `${regular} Size: 60/90`)
+      await tapLabel(m, `${regular} Size: 46/60`)
       await tapLabel(m, '50/70')
       await setNumber(m, page, `${regular} Game length in minutes: 120`, '90')
       await setNumber(
@@ -115,8 +116,7 @@ export default defineHarness({
         `${regular} Time between games in minutes: 15`,
         '10'
       )
-      await setNumber(m, page, `${regular} Regular-season games: 0`, '3')
-      await setNumber(m, page, `${regular} Exhibition games: 0`, '1')
+      await setNumber(m, page, `${regular} Total games: 0`, '3')
       await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
       await tapLabel(m, 'Only if necessary')
       // The division's detail: exhibition teams and windows.
@@ -182,7 +182,8 @@ export default defineHarness({
               game_minutes: 90,
               buffer_minutes: 10,
               regular_games: 3,
-              exhibition_games: 1,
+              // The grid no longer sets exhibition games: the default stays.
+              exhibition_games: 0,
               doubleheaders: 'ifNecessary'
             })
           }
@@ -196,11 +197,13 @@ export default defineHarness({
         {
           readBack: async () => {
             await shown(page, 'Early warnings')
+            // Every active team counts, the two flagged teams included, and
+            // no exhibition warning is given.
             await shown(
               page,
-              '7 teams × 3 games is 21 team games, an odd number'
+              '9 teams × 3 games is 27 team games, an odd number'
             )
-            await shown(page, '4 for one, 3 for the other')
+            await gone(page, 'exhibition games')
             await shown(
               page,
               `Must fix: ${playoffs} has no chosen field that sets up as 55/80.`
@@ -210,13 +213,12 @@ export default defineHarness({
         },
         m
       )
-      await setNumber(m, page, `${regular} Regular-season games: 3`, '4')
+      await setNumber(m, page, `${regular} Total games: 3`, '4')
       await ctx.checkpoint(
         'odd-total-clears',
         {
           readBack: async () => {
             await gone(page, 'an odd number')
-            await shown(page, '4 for one, 3 for the other')
             expect(await disabled(page, 'Build schedule')).equals(true)
           }
         },
