@@ -33,8 +33,13 @@ const ownDivision = {
   ends_on: '2027-05-15'
 }
 describe('practice preparation calendar', () => {
+  // One mock per test: a second `mock.method` on it would leave this one in
+  // place after `restoreAll`, leaking into every later test file.
+  let roleScopes: ReturnType<typeof mock.method>
   beforeEach(() => {
-    mock.method(access, 'roleScopes', async () => ({ isAdmin: true }))
+    roleScopes = mock.method(access, 'roleScopes', async () => ({
+      isAdmin: true
+    }))
   })
   afterEach(() => {
     mock.restoreAll()
@@ -358,7 +363,7 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     // The administrator schedules the Hawks alone; the Owls are the
     // division's too.
-    mock.method(access, 'roleScopes', async () => ({
+    roleScopes.mock.mockImplementation(async () => ({
       isAdmin: false,
       admin: {
         leagueIds: new Set(),
