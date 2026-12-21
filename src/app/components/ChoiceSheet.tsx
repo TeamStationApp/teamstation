@@ -1,4 +1,4 @@
-import React, { useId, useRef } from 'react'
+import React, { useId, useLayoutEffect, useRef } from 'react'
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -66,31 +66,26 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const gap = theme.rem(theme.spaceSmRem)
-  const entries = useLeaving(choices, choiceKey)
   /** What a choice pressed waits to do until the sheet has gone. */
   const afterGone = useRef<(() => void) | undefined>(undefined)
+  // One choice is made an opening: once it is, or the sheet is closing, a
+  // press does nothing. Read at the press: a sheet on its way out is drawn as
+  // it last was, and a choice in it that holds the focus still takes a key.
+  const made = useRef(false)
+  useLayoutEffect(() => {
+    made.current = visible === false
+  })
   const choose = (choice: Choice): void => {
+    if (made.current) return
+    made.current = true
     onClose()
     if (choice.opensModal === true && Platform.OS === 'ios')
       afterGone.current = choice.onPress
     else choice.onPress()
   }
-  const rows = entries.entries.map(({ key, item, shown, fresh }, index) => (
-    <Reveal
-      key={key}
-      shown={shown}
-      appear={fresh}
-      // In the sheet, the title comes before every choice; in the scroller,
-      // the first choice has nothing before it.
-      gapBefore={scrollable && index === 0 ? 0 : gap}
-      onGone={() => {
-        entries.gone(key)
-      }}
-    >
-      <ChoiceRow choice={item} onChoose={choose} />
-    </Reveal>
-  ))
+  const rows = (
+    <ChoiceRows choices={choices} scrollable={scrollable} onChoose={choose} />
+  )
   return (
     <Sheet
       visible={visible}
@@ -127,6 +122,37 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
         onPress={onClose}
       />
     </Sheet>
+  )
+}
+
+/** The sheet's choices, drawn anew each time it opens. */
+function ChoiceRows(props: {
+  choices: Choice[]
+  scrollable: boolean
+  onChoose: (choice: Choice) => void
+}): React.ReactElement {
+  const { choices, scrollable, onChoose } = props
+  const theme = useTheme()
+  const gap = theme.rem(theme.spaceSmRem)
+  const { entries, gone } = useLeaving(choices, choiceKey)
+  return (
+    <>
+      {entries.map(({ key, item, shown, fresh }, index) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          // In the sheet, the title comes before every choice; in the
+          // scroller, the first choice has nothing before it.
+          gapBefore={scrollable && index === 0 ? 0 : gap}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <ChoiceRow choice={item} onChoose={onChoose} />
+        </Reveal>
+      ))}
+    </>
   )
 }
 

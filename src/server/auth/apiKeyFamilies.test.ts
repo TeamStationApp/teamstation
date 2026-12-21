@@ -301,6 +301,9 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/leagues/lea_1/assessments/asm_1/people')).equals(
       null
     )
+    // Its use of a Google place adds a venue too, which is another area's.
+    expect(routes).includes('PUT /leagues/{leagueId}/places/{placeId}/use')
+    expect(keyNeeds('PUT', '/leagues/lea_1/places/pla_1/use')).equals(null)
   })
 
   it('keeps a league’s seasons in the league family: reads under read, writes under write', function () {

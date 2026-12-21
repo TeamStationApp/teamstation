@@ -30,7 +30,13 @@ import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
-import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  fromFirstFrame,
+  SIZE_EASE
+} from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -464,11 +470,13 @@ function MovingReveal({
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took. Coming, or back again, it fades in
-  // with it (`shows`).
+  // with it (`shows`). `following` its children, perhaps on every frame, it
+  // starts at once: from the first frame drawn, it would never get past its
+  // start.
   // With `swaps`, when the old card will have faded, for it to shrink from.
   const fadedAt = useRef(0)
   const ease = useCallback(
-    (to: number, from?: number, shows = false) => {
+    (to: number, from?: number, shows = false, following = false) => {
       target.current = to
       // A move that still waits goes to the last height asked for.
       if (from == null && waiting.current) return
@@ -489,14 +497,18 @@ function MovingReveal({
         }
         const sized = gently
           ? steadyTiming(end, GENTLE, done)
-          : withTiming(end, SIZE, done)
+          : following || wait > 0
+            ? withTiming(end, SIZE, done)
+            : fromFirstFrame(withTiming(end, SIZE, done))
         const easing = held ? paced(sized, ONE_FRAME) : sized
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
         if (!shows) return
         if (held) opacity.value = paced(withTiming(1, SIZE), ONE_FRAME)
         else
-          opacity.value = steady ? steadyTiming(1, SHOW) : withTiming(1, SHOW)
+          opacity.value = steady
+            ? steadyTiming(1, SHOW)
+            : fromFirstFrame(withTiming(1, SHOW))
       }
       if (from == null) begin()
       else move(begin)
@@ -526,10 +538,11 @@ function MovingReveal({
         const at = height.value + next - was
         pin(inner.current, at)
         height.value = at
-        ease(next)
+        ease(next, undefined, false, true)
         return
       }
-      if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
+      if (Math.abs((target.current ?? next) - next) >= 1)
+        ease(next, undefined, false, true)
     },
     [ease, height, autoAtRest]
   )
@@ -634,7 +647,7 @@ function MovingReveal({
         const back = now ?? natural.current
         if (back == null) {
           height.value = AUTO
-          opacity.value = withTiming(1, SHOW)
+          opacity.value = fromFirstFrame(withTiming(1, SHOW))
         } else ease(back, height.value, true)
         return
       }
@@ -697,12 +710,15 @@ function MovingReveal({
     }
     const sized = steady
       ? steadyTiming(least, GENTLE, done)
-      : withTiming(least, SIZE, done)
+      : fromFirstFrame(withTiming(least, SIZE, done))
     height.value = held ? paced(sized, ONE_FRAME) : sized
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
     if (held) opacity.value = paced(withTiming(0, SIZE), ONE_FRAME)
-    else opacity.value = steady ? steadyTiming(0, GENTLE) : withTiming(0, HIDE)
+    else
+      opacity.value = steady
+        ? steadyTiming(0, GENTLE)
+        : fromFirstFrame(withTiming(0, HIDE))
   })
 
   // Its children's height as they are laid out: on the web as each frame lays

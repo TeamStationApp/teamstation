@@ -14,8 +14,11 @@ import {
   View
 } from 'react-native'
 import {
+  type AnimationObject,
   type BaseAnimationBuilder,
-  LinearTransition
+  LinearTransition,
+  ReduceMotion,
+  withTiming
 } from 'react-native-reanimated'
 
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
@@ -23,6 +26,7 @@ import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
 import {
+  fromFirstFrame,
   useMovedTransition,
   useMovedTransitions,
   useReorderedRows
@@ -400,6 +404,34 @@ describe('Reveal, moving', () => {
     expect(parseFloat(heightOf())).greaterThan(30)
     await wait(300)
     expect(heightOf()).equals('auto')
+  })
+
+  it('starts at the first frame that draws it, so a render that holds the page up costs it none of its motion', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    // Longer than nearly all of the motion, before the page's next frame.
+    const holdUp = (): void => {
+      const until = Date.now() + 170
+      while (Date.now() < until);
+    }
+    await render(view(false))
+    await render(view(true))
+    await layOut(52)
+    holdUp()
+    await wait(20)
+    expect(parseFloat(heightOf())).within(0, 46)
+    await wait(320)
+    expect(heightOf()).equals('auto')
+    await render(view(false))
+    holdUp()
+    await wait(20)
+    expect(parseFloat(heightOf())).within(6, 52)
+    await wait(320)
+    expect(outer()).equals(null)
   })
 
   it('goes at once when it never laid out, and takes no move of its own', async () => {
@@ -1832,6 +1864,58 @@ describe('Reveal, under a pinned head on the phones', () => {
   })
 })
 
+describe('fromFirstFrame', () => {
+  it('starts values given moments apart in one render at the same frame, skips nothing over slow first frames, and ends as its timing does', () => {
+    // An array: a worklet keeps what it captures by value.
+    const ended: number[] = []
+    const given = (at: number): { step: (now: number) => boolean } => {
+      const held = fromFirstFrame(
+        withTiming(
+          100,
+          {
+            duration: 100,
+            easing: t => t,
+            reduceMotion: ReduceMotion.Never
+          },
+          () => {
+            ended.push(at)
+          }
+        )
+      ) as unknown as AnimationObject<number>
+      held.onStart(held, 0, at, null)
+      expect(held.onFrame(held, at)).equals(false)
+      return {
+        step: now => {
+          const done = held.onFrame(held, now)
+          if (done) held.callback?.(true)
+          values.set(at, held.current!)
+          return done
+        }
+      }
+    }
+    const values = new Map<number, number>()
+    // The next frame's time falls between the two, as it can after a render
+    // that ran past it.
+    const early = given(1000)
+    const late = given(1003)
+    for (const [now, value] of [
+      [1001.5, 0],
+      // Four slow frames, each worth one at 60 a second, then real time.
+      [1041.5, 17],
+      [1081.5, 34],
+      [1121.5, 51],
+      [1161.5, 68],
+      [1191.5, 98]
+    ]) {
+      expect([early.step(now), late.step(now)]).deep.equals([false, false])
+      expect([...values.values()]).deep.equals([value, value])
+    }
+    expect([early.step(1201.5), late.step(1201.5)]).deep.equals([true, true])
+    expect([...values.values()]).deep.equals([100, 100])
+    expect(ended).deep.equals([1000, 1003])
+  })
+})
+
 describe('Reveal, still', () => {
   it('only fades, where it stands: it never grows, shrinks or eases a new height, and goes at once, fading over the page', async () => {
     await prefer(false)
@@ -1993,6 +2077,37 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(outer('inside')!.style.animationName).equals('FadeIn')
     await render(view(false))
     expect(left).equals('')
+  })
+
+  it('is not seen before its fade starts, drawn again or not, and is gone with what held it, fading nothing over the page', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    try {
+      const view = (held: boolean, label = 'Field 1'): React.ReactElement => (
+        <>
+          {held && (
+            <Reveal testID="r" appear>
+              <Text>{label}</Text>
+            </Reveal>
+          )}
+        </>
+      )
+      await render(view(false))
+      act(() => {
+        root!.render(view(true))
+      })
+      act(() => {
+        root!.render(view(true, 'Field 2'))
+      })
+      expect(opacityOf()).equals(0)
+      await wait(60)
+      expect(opacityOf()).equals(1)
+      expect(outer()!.style.animationName).not.equals('')
+      await render(view(false))
+      expect(document.body.textContent).not.includes('Field 2')
+    } finally {
+      restore()
+    }
   })
 
   it('tells an item drawn first already gone that it has gone', async () => {
