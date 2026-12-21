@@ -29,7 +29,6 @@ export type NumberColumn =
   | 'gameMinutes'
   | 'bufferMinutes'
   | 'regularGames'
-  | 'exhibitionGames'
   | 'maxGamesOnWeekdays'
   | 'maxGamesOnWeekend'
 
@@ -38,7 +37,6 @@ export const NUMBER_COLUMNS: NumberColumn[] = [
   'gameMinutes',
   'bufferMinutes',
   'regularGames',
-  'exhibitionGames',
   'maxGamesOnWeekdays',
   'maxGamesOnWeekend'
 ]
@@ -51,7 +49,6 @@ export const GRID_NUMBERS: Record<
   gameMinutes: { ...GAME_MINUTES, step: 5 },
   bufferMinutes: { ...BUFFER_MINUTES, step: 5 },
   regularGames: { min: 0, max: MAX_GAMES, step: 1 },
-  exhibitionGames: { min: 0, max: MAX_GAMES, step: 1 },
   maxGamesOnWeekdays: { min: 0, max: MAX_GAMES, step: 1 },
   maxGamesOnWeekend: { min: 0, max: MAX_GAMES, step: 1 }
 }
@@ -63,8 +60,7 @@ export const GRID_NUMBERS: Record<
 export const NUMBER_LABELS: Record<NumberColumn, string> = {
   gameMinutes: 'Game length in minutes',
   bufferMinutes: 'Time between games in minutes',
-  regularGames: 'Regular-season games',
-  exhibitionGames: 'Exhibition games',
+  regularGames: 'Total games',
   maxGamesOnWeekdays: 'Most games a team plays on weekdays in a week',
   maxGamesOnWeekend: 'Most games a team plays on the weekend in a week'
 }

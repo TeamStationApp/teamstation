@@ -11,6 +11,12 @@ import type { FieldSize } from '../venues'
  */
 
 /**
+ * A division's settings as the engine reads them: every game it schedules is
+ * a regular one, so the stored exhibition count is not sent.
+ */
+export type EngineSettings = Omit<ScheduleSettings, 'exhibitionGames'>
+
+/**
  * A division of the run, with the teams it schedules. A division is only dates:
  * its days, blackouts and game windows are read in the zone of the field a
  * game is placed on.
@@ -18,11 +24,12 @@ import type { FieldSize } from '../venues'
 export interface EngineDivision {
   id: string
   name: string
-  settings: ScheduleSettings
-  /** Unflagged teams: each plays `regularGames` and `exhibitionGames`. */
+  settings: EngineSettings
+  /**
+   * Every active team of the division, flagged as an exhibition team or not:
+   * each plays `regularGames`.
+   */
   participants: string[]
-  /** Flagged teams: each plays only participants, only exhibition games. */
-  exhibitionTeams: string[]
 }
 
 /** A chosen field, with its effective availability. */
@@ -78,7 +85,8 @@ export interface EngineBooking {
  * A game of a run's division that stays where it is and counts toward its
  * teams' totals: a played game, one kept by Work around, one a team outside
  * the league consented to, one added by hand, or a scheduler proposal still
- * waiting for consent. It also holds its field and teams.
+ * waiting for consent. It also holds its field and teams. An exhibition game
+ * holds them the same way and counts toward no total.
  */
 export interface FixedGame {
   key: string
@@ -153,10 +161,8 @@ export interface PlannedGame {
 export interface FairnessRow {
   teamId: string
   divisionId: string
-  exhibitionTeam: boolean
-  /** Its games in the option, fixed ones included. */
+  /** Its games in the option, fixed ones included, exhibitions not. */
   regularGames: number
-  exhibitionGames: number
   /** Games starting before 12:00, from 12:00 to 17:00, and after. */
   mornings: number
   afternoons: number

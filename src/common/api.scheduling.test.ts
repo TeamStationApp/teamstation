@@ -465,7 +465,9 @@ describe('api client scheduling setup', () => {
       [
         'POST',
         '/api/v1/leagues/lea%2Fa/schedule-previews/preparations',
-        { mode: 'full', existing: 'workAround' }
+        // The flag says this app builds from the input without exhibition
+        // games; the server refuses an installed app that does not send it.
+        { mode: 'full', existing: 'workAround', supportsRunInput: true }
       ],
       [
         'PUT',
@@ -490,19 +492,15 @@ describe('api client scheduling setup', () => {
   it('builds with this platform’s engine', async () => {
     const engine = input({
       divisions: [
-        division(
-          {
-            regularGames: 2,
-            exhibitionGames: 0,
-            windows: [
-              {
-                from: '2027-03-01',
-                hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
-              }
-            ]
-          },
-          { exhibitionTeams: [] }
-        )
+        division({
+          regularGames: 2,
+          windows: [
+            {
+              from: '2027-03-01',
+              hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
+            }
+          ]
+        })
       ]
     })
     const preview: SchedulePreview = {
@@ -711,14 +709,34 @@ describe('api client scheduling setup', () => {
       fields: []
     }
     const { startsOn: _dropped, ...undated } = division
-    const { api } = client([preview, { ...preview, divisions: [undated] }])
-    expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
-      '2027-03-01'
-    )
+    const stored = {
+      ...preview,
+      divisions: [
+        {
+          ...division,
+          participants: ['tem_a'],
+          exhibitionTeams: ['tem_x', 'tem_a']
+        }
+      ]
+    }
+    const { api } = client([
+      preview,
+      { ...preview, divisions: [undated] },
+      stored
+    ])
+    const [read] = (await api.schedulePreview('spv/1')).divisions
+    expect(read.startsOn).equals('2027-03-01')
+    // The key the server keeps for installed apps is not kept.
+    expect(read).not.have.property('exhibitionTeams')
     // An answer from a server that does not send it yet still reads.
     expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
       undefined
     )
+    // A preview stored before M1 kept its flagged teams apart: they read
+    // as participants, once each.
+    expect(
+      (await api.schedulePreview('spv/1')).divisions[0].participants
+    ).deep.equals(['tem_a', 'tem_x'])
   })
 })
 

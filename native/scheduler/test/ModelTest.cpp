@@ -1,6 +1,6 @@
 // The exact model: its rows, the settle, placement and cause solves,
-// lowering, required matchups and exhibition games, with HiGHS and with
-// stand-in solvers.
+// lowering, required matchups and fixed exhibition games, with HiGHS and
+// with stand-in solvers.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -420,20 +420,17 @@ TEST_CASE("soft time without a session: the second solve has the causes' budget,
   CHECK(secondSolve(3'000) == 3);
 }
 
-TEST_CASE("soft time: every division's regular and exhibition counts stay where they settled") {
-  // Two divisions on one field, with an exhibition game each: six slots on
-  // each of two Saturdays, the whole first one soft.
+TEST_CASE("soft time: every division's counts stay where they settled") {
+  // Two divisions on one field: six slots on each of two Saturdays, the
+  // whole first one soft.
   Run run = small({"tem_hawks", "tem_owls"}, 1);
   fixtures::Division& a = run.divisions[0];
-  a.exhibitionTeams = {"tem_otters"};
-  a.exhibitionGames = 1;
   a.startsOn = "2027-03-06";
   a.endsOn = "2027-03-13";
   a.windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
   fixtures::Division b = a;
   b.id = "sea_other";
-  b.participants = {"tem_foxes", "tem_bears", "tem_wolves"};
-  b.exhibitionTeams = {"tem_lynx"};
+  b.participants = {"tem_foxes", "tem_bears", "tem_wolves", "tem_lynx"};
   run.divisions.push_back(b);
   const Settled before = Booked{}.settle(run);
   run.bookings = {fixtures::softly(saturday(14, 0), saturday(24, 0))};
@@ -441,18 +438,18 @@ TEST_CASE("soft time: every division's regular and exhibition counts stay where 
   const Settled after = booked.settle(run);
   CHECK(booked.solves.back() == 'f');
   REQUIRE(after.settlement.targets.size() == 2);
-  for (size_t s = 0; s < 2; ++s) {
+  for (size_t s = 0; s < 2; ++s)
     CHECK(after.settlement.targets[s].regular == before.settlement.targets[s].regular);
-    CHECK(after.settlement.targets[s].exhibition == before.settlement.targets[s].exhibition);
-  }
   const auto counts = [](const Settled& settled) {
-    std::map<std::pair<std::string, bool>, int> out;
-    for (const Matchup& matchup : settled.settlement.matchups)
-      out[{matchup.divisionId, matchup.exhibition}]++;
+    std::map<std::string, int> out;
+    for (const Matchup& matchup : settled.settlement.matchups) {
+      CHECK(!matchup.exhibition);
+      out[matchup.divisionId]++;
+    }
     return out;
   };
   CHECK(counts(after) == counts(before));
-  // The second Saturday holds six of the seven or so games.
+  // The second Saturday holds six of the games.
   CHECK(overOf(after) == std::max(0, placedOf(after) - 6));
 }
 
@@ -503,13 +500,11 @@ TEST_CASE("soft time: a recalculation and the floors take the fewest too") {
   CHECK(most.solves.back() == 'f');
 }
 
-TEST_CASE("soft time: the floors come off it where there is free time, but not after a use") {
+TEST_CASE("soft time: the floors come off it where there is free time") {
   // One played game sets every floor at one, so one new game is due, with
-  // the first of three slots soft. The exhibitions do not fit the regular
-  // counts, as the stand-in has it, so the floors are what is settled.
+  // the first of three slots soft. The targets do not fit, as the stand-in
+  // has it, so the floors are what is settled.
   Run run = oneSaturday("13:00", 1);
-  run.divisions[0].exhibitionTeams = {"tem_otters"};
-  run.divisions[0].exhibitionGames = 1;
   fixtures::Game played;
   played.key = "g1";
   played.home = "tem_hawks";
@@ -517,21 +512,16 @@ TEST_CASE("soft time: the floors come off it where there is free time, but not a
   played.field = "";
   played.start = fixtures::at("2027-02-01T15:00:00Z");
   run.fixed = {played};
-  for (const bool use : {false, true}) {
-    CAPTURE(use);
-    Booked booked;
-    int settling = 0;
-    booked.settled = [&settling, use](SolveResult& result) {
-      ++settling;
-      if (settling == 1) result.proven = !use;
-      if (settling == 2) result = answer(SolveStatus::Infeasible);
-    };
-    const Settled floors = booked.settle(run);
-    CHECK(floors.settlement.lowered);
-    CHECK(placedOf(floors) == 1);
-    CHECK(booked.solves == (use ? "sss" : "sssf"));
-    CHECK(overOf(floors) == (use ? 1 : 0));
-  }
+  Booked booked;
+  int settling = 0;
+  booked.settled = [&settling](SolveResult& result) {
+    if (++settling == 1) result = answer(SolveStatus::Infeasible);
+  };
+  const Settled floors = booked.settle(run);
+  CHECK(floors.settlement.lowered);
+  CHECK(placedOf(floors) == 1);
+  CHECK(booked.solves == "ssf");
+  CHECK(overOf(floors) == 0);
 }
 
 TEST_CASE("soft time: a recalculation keeps its count of each type of game") {
@@ -539,7 +529,7 @@ TEST_CASE("soft time: a recalculation keeps its count of each type of game") {
   // first slot, or their exhibition, which would fit a free one.
   Run run = oneSaturday("13:00", 1);
   run.divisions[0].doubleheaders = "never";
-  run.divisions[0].exhibitionTeams = {"tem_otters"};
+  run.divisions[0].participants.push_back("tem_otters");
   run.required = true;
   run.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"},
                   {"row_2", "sea_demo", "tem_hawks", "tem_otters", true}};
@@ -934,8 +924,6 @@ TEST_CASE("at the floors, the most games that fit: uneven totals when floors can
                                            "tem_wolves", "tem_lynx", "tem_elks"},
                   30);
   run.divisions[0].endsOn = "2027-03-06";
-  run.divisions[0].exhibitionGames = 1;
-  run.divisions[0].exhibitionTeams = {"tem_otters"};
   run.divisions[0].windows = {{"2027-03-01", "2027-03-31", {{{6}, "08:00", "18:00"}}}};
   run.fields[0].hours = {{{6}, "08:00", "09:30"}};
   fixtures::Game played;
@@ -1046,22 +1034,32 @@ TEST_CASE("required matchups packed against what already holds the field and the
   CHECK(result.settlement.slots[1] != nullptr);
 }
 
-TEST_CASE("exhibition games: each participant its need over its assignments, regular first") {
+TEST_CASE("regular games only: 8 a team, no exhibition column; a fixed exhibition game holds its time and counts toward no total") {
   Run run;
-  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears", "tem_wolves"};
-  run.divisions[0].exhibitionTeams = {"tem_otters", "tem_lynx"};
-  run.divisions[0].regularGames = 2;
-  run.divisions[0].exhibitionGames = 2;
+  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears", "tem_otters"};
+  run.divisions[0].regularGames = 8;
+  // An older server's exhibition keys are read past.
+  run.divisions[0].olderKeys = true;
   run.divisions[0].endsOn = "2027-04-30";
   run.divisions[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
   const Settled result = settled(run);
-  CHECK(result.settlement.targets[0].exhibition == 2);
-  int exhibitions = 0;
-  for (const Matchup& matchup : result.settlement.matchups)
-    if (matchup.exhibition) ++exhibitions;
-  CHECK(exhibitions == 10);
+  CHECK(result.settlement.targets[0].regular == 8);
+  CHECK(!result.settlement.lowered);
+  for (const auto& team : run.divisions[0].participants) CHECK(result.teams.at(team) == 8);
+  for (const Matchup& matchup : result.settlement.matchups) CHECK(!matchup.exhibition);
 
-  // A participant with a fixed exhibition game against an assigned opponent.
+  // The first model's columns: the games, the target and the parity row's
+  // `half`, and nothing else.
+  const auto context = fixtures::context(run);
+  const auto model = targetModel(*context, 400'000);
+  REQUIRE(model);
+  REQUIRE(model->targetCols.size() == 1);
+  const size_t games = static_cast<size_t>(model->targetCols[0]);
+  CHECK(model->model.colLower.size() == games + 2);
+  for (size_t j = 0; j < games; ++j) CHECK(model->model.colCost[j] == 0);
+
+  // Hawks host Otters in two exhibitions already on the field: each holds
+  // its field and both teams, and neither counts toward their 8.
   Run played = run;
   fixtures::Game game;
   game.key = "x1";
@@ -1072,24 +1070,28 @@ TEST_CASE("exhibition games: each participant its need over its assignments, reg
   played.fixed = {game, game};
   played.fixed[1].key = "x2";
   played.fixed[1].start = fixtures::at("2027-03-13T14:00:00Z");
-  const Settled full = settled(played);
-  CHECK(full.teams.at("tem_hawks") == 2);  // its regular games only
-
-  // A partial run whose exhibition teams sit out: short only by that.
-  Run partial = run;
-  partial.partial = true;
-  partial.teamIds = {"tem_hawks", "tem_owls"};
-  const Settled sitting = settled(partial);
-  for (const Matchup& matchup : sitting.settlement.matchups) CHECK(!matchup.exhibition);
-
-  // Exhibition games lowered and their cause.
-  Run tight = run;
-  tight.divisions[0].endsOn = "2027-03-13";
-  tight.fields[0].hours = {{{6}, "08:00", "14:50"}};
-  const Settled lowered = settled(tight);
-  CHECK(lowered.settlement.targets[0].regular == 2);
-  CHECK(lowered.settlement.targets[0].exhibition < 2);
-  CHECK(cause(lowered.settlement, 0, GameKind::Exhibition) != "none");
+  const Settled held = settled(played);
+  CHECK(held.settlement.targets[0].regular == 8);
+  for (const auto& team : run.divisions[0].participants) CHECK(held.teams.at(team) == 8);
+  const auto& fixed = held.context->divisions[0].fixed;
+  REQUIRE(fixed.size() == 2);
+  for (size_t i = 0; i < held.settlement.slots.size(); ++i) {
+    const Slot* slot = held.settlement.slots[i];
+    REQUIRE(slot != nullptr);
+    for (const FixedPoint& point : fixed) {
+      const Instant start = fixtures::at(point.game == 0 ? "2027-03-06T14:00:00Z"
+                                                         : "2027-03-13T14:00:00Z");
+      const Instant end = start + 90 * kMinute;
+      if (slot->start >= end || slot->end <= start) continue;
+      CHECK(slot->field != 0);
+      const Matchup& matchup = held.settlement.matchups[i];
+      for (const int team : {matchup.home, matchup.away}) {
+        const std::string name = held.context->input->teams.name(team);
+        CHECK(name != "tem_hawks");
+        CHECK(name != "tem_otters");
+      }
+    }
+  }
 }
 
 TEST_CASE("a model's rows hold through the build: switch time, buffers, managers across divisions") {
