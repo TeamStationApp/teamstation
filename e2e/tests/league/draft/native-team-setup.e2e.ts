@@ -8,6 +8,69 @@ import {
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
 import { savedOrder, seedTeamSetup } from '../../../rigs/league/draftTeamSetup'
+import {
+  type Bounds,
+  flatten,
+  type HierarchyNode,
+  label
+} from '../../../rigs/people/pinnedHeadLogic'
+
+type Phone = Awaited<ReturnType<HarnessContext['attach']>>
+
+const sleep = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Taps the control whose text matches `name` once its centre stands clear of
+ * what floats over the page's foot: Step 2's docked player search and the
+ * tab bar above it. A row under them is on screen, so scrolling it "into
+ * view" stops at once, and a tap at its centre lands on the search field.
+ * The page is swiped up a little at a time until the row clears them.
+ */
+async function tapClearOfDock(m: Phone, name: RegExp): Promise<void> {
+  for (let i = 0; i < 8; i++) {
+    const nodes = flatten((await m.hierarchy()) as HierarchyNode)
+    const boxes = nodes.flatMap(node =>
+      node.bounds != null && node.bounds.height > 0
+        ? [{ node, box: node.bounds }]
+        : []
+    )
+    const screen = boxes
+      .map(b => b.box)
+      .reduce((a, b): Bounds =>
+        b.width * b.height > a.width * a.height ? b : a
+      )
+    const floats = boxes
+      .filter(
+        ({ node }) =>
+          node.id?.endsWith('search-dock') === true ||
+          node.id?.endsWith('tab-bar-capsule') === true
+      )
+      .map(b => b.box.y)
+    const floor = Math.min(screen.y + screen.height, ...floats)
+    const top = screen.y + screen.height * 0.15
+    const row = boxes.find(({ node }) => name.test(label(node)))?.box
+    const y = row == null ? undefined : row.y + row.height / 2
+    if (row != null && y != null && y > top && y < floor - 24) {
+      await m.tapOn({
+        point: `${Math.round(row.x + row.width / 2)},${Math.round(y)}`
+      })
+      return
+    }
+    // Up the page by a third of the screen, or down when the row is above.
+    const x = Math.round(screen.x + screen.width * 0.85)
+    const mid = screen.y + screen.height * 0.5
+    const by = (y != null && y <= top ? -1 : 1) * screen.height * 0.3
+    await m.swipe({
+      start: `${x}, ${Math.round(mid + by / 2)}`,
+      end: `${x}, ${Math.round(mid - by / 2)}`,
+      duration: 800
+    })
+    await sleep(700)
+  }
+  throw new Error(`${String(name)} never came clear of the docked search`)
+}
 
 /** The refusal Add teams showed on the phone apps before the query fix. */
 const REFUSAL = 'Pool search cannot be combined with other collection filters'
@@ -28,16 +91,15 @@ async function addTeamsNative(ctx: HarnessContext): Promise<void> {
   await ctx.signIn('ada', m)
   await openInApp(m, appId, appLink(setup.path))
 
-  // Step 1: draft setup's Step 3, Select teams and order, then Add teams.
-  // Centred: at the screen's foot the row lies under Step 2's docked player
-  // search, which would take the tap.
+  // Step 1: draft setup's Step 3, Select teams and order, then Add teams,
+  // tapped clear of Step 2's docked player search floating over the page's
+  // foot, which would take the tap.
   await m.scrollUntilVisible({
     element: { text: '^Add teams$' },
     direction: 'DOWN',
-    centerElement: true,
     timeout: 20000
   })
-  await m.tapOn({ text: '^Add teams$' })
+  await tapClearOfDock(m, /^Add teams$/)
 
   // Step 2: two letters of a fixture team.
   await m.tapOn({ id: 'search-field-input', timeout: 15000 })
