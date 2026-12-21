@@ -25,7 +25,13 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  fromFirstFrame,
+  SIZE_EASE
+} from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -237,6 +243,22 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/**
+ * On the web, keeps the box around a view unseen until its fade in starts,
+ * with the next frame: Reanimated hides an entering view only in its first
+ * render, so another before that frame would show it whole.
+ */
+function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.opacity = '0'
+  // Asked for after Reanimated's own, which has set the fade by then.
+  requestAnimationFrame(() => {
+    box.style.opacity = ''
+  })
+}
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -403,16 +425,17 @@ export function Reveal({
   // With `swaps`, when the old card will have faded, for it to shrink from.
   const fadedAt = useRef(0)
   const ease = useCallback(
-    (to: number) => {
+    (to: number, following = false) => {
       target.current = to
       standing.current = false
       const end = (done?: boolean): void => {
         'worklet'
         if (done === true && autoAtRest) height.value = AUTO
       }
+      const first = following ? (timing: number) => timing : fromFirstFrame
       const easing =
         Platform.OS === 'web' || sizing.current
-          ? withTiming(to, SIZE, end)
+          ? first(withTiming(to, SIZE, end))
           : withPace(to, PHONE_SIZE, end)
       const wait = fadedAt.current - Date.now()
       height.value =
@@ -457,10 +480,10 @@ export function Reveal({
         const at = height.value + next - was
         pin(inner.current, at)
         height.value = at
-        ease(next)
+        ease(next, true)
         return
       }
-      if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
+      if (Math.abs((target.current ?? next) - next) >= 1) ease(next, true)
     },
     [ease, height, autoAtRest]
   )
@@ -470,7 +493,9 @@ export function Reveal({
       sizing.current = false
       natural.current = to
       opacity.value =
-        Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
+        Platform.OS === 'web'
+          ? fromFirstFrame(withTiming(1, SHOW))
+          : withPace(1, PHONE_FADE)
       ease(to)
     },
     [ease, opacity]
@@ -527,7 +552,10 @@ export function Reveal({
     held.current = null
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
-      if (!moving) return
+      if (!moving) {
+        hideUntilFade(inner.current)
+        return
+      }
       growing.current = true
       pin(inner.current, 0, 0)
       height.value = 0
@@ -554,7 +582,9 @@ export function Reveal({
         // On again while it was going: back to its height.
         sizing.current = false
         opacity.value =
-          Platform.OS === 'web' ? withTiming(1, SHOW) : withPace(1, PHONE_FADE)
+          Platform.OS === 'web'
+            ? fromFirstFrame(withTiming(1, SHOW))
+            : withPace(1, PHONE_FADE)
         ease(now ?? natural.current!)
         return
       }
@@ -607,8 +637,12 @@ export function Reveal({
       'worklet'
       if (done === true) scheduleOnRN(gone)
     }
-    height.value = web ? withTiming(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
-    opacity.value = web ? withTiming(0, HIDE) : withPace(0, PHONE_FADE)
+    height.value = web
+      ? fromFirstFrame(withTiming(0, SIZE, end))
+      : withPace(0, PHONE_SIZE, end)
+    opacity.value = web
+      ? fromFirstFrame(withTiming(0, HIDE))
+      : withPace(0, PHONE_FADE)
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -657,8 +691,9 @@ export function Reveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      // On the web only in the render that takes it away: Reanimated would
-      // otherwise draw it again, fading, as a parent goes with it inside.
+      // On the web it fades out only as it goes itself: taken away with what
+      // holds it, such as a sheet that has closed, it would fade once more
+      // over the page.
       exiting={
         moving || (shown && Platform.OS === 'web') ? undefined : FADE_OUT
       }

@@ -50,8 +50,15 @@ async function rights(
   {
     leagues = [],
     isAdmin = false,
-    venueId = 'ven_demo'
-  }: { leagues?: string[]; isAdmin?: boolean; venueId?: string | null }
+    venueId = 'ven_demo',
+    heard
+  }: {
+    leagues?: string[]
+    isAdmin?: boolean
+    venueId?: string | null
+    /** Hears the leagues that may use its fields without owning it. */
+    heard?: (leagueIds: string[]) => void
+  }
 ): Promise<VenueRights> {
   const actor: Actor = {
     userId: 'usr_ruth',
@@ -84,7 +91,7 @@ async function rights(
       return []
     },
     async db => {
-      answer = await venueRights(db, actor, venueId, clock)
+      answer = await venueRights(db, actor, venueId, clock, heard)
     }
   )
   return answer!
@@ -132,6 +139,30 @@ describe('who owns a venue', () => {
   it('is nobody for a place with no venue yet', async () => {
     const none = await rights([], { isAdmin: true, venueId: null })
     expect([none.canEdit, none.owns]).deep.equals([false, false])
+  })
+
+  it('names the leagues the person runs as users of a place, and an owner never as a user of its venue', async () => {
+    const users = async (
+      claims: ClaimRow[],
+      who: Parameters<typeof rights>[1]
+    ): Promise<string[]> => {
+      let heard: string[] = []
+      await rights(claims, {
+        ...who,
+        heard: leagueIds => {
+          heard = leagueIds
+        }
+      })
+      return heard.sort()
+    }
+    expect(
+      await users([], { leagues: ['home', 'away'], venueId: null })
+    ).deep.equals(['lea_away', 'lea_home'])
+    // Never every league, for a site administrator who runs none.
+    expect(await users([], { isAdmin: true, venueId: null })).deep.equals([])
+    expect(await users(owned, { leagues: ['home', 'away'] })).deep.equals([
+      'lea_away'
+    ])
   })
 })
 

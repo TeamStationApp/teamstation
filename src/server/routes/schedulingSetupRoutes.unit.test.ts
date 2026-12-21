@@ -27,6 +27,7 @@ import { asFieldSize } from '../../common/venues'
 import { withQueryReplies } from '../../test/queryReplies'
 import { type StoredRow, venueClaimsStore } from '../../test/venueClaimsStore'
 import * as rights from '../groups/rights'
+import type { GooglePlaces } from '../location/googlePlaces'
 import * as practice from '../scheduler/practiceSettings'
 import * as setup from '../scheduler/setup'
 import * as warnings from '../venues/fieldWarnings'
@@ -919,5 +920,122 @@ describe('a league’s use of a venue it does not own', () => {
     })
     expect(writes.row).equals(undefined)
     expect(writes.cuts).deep.equals([])
+  })
+})
+
+describe('a league’s use of a Google place', () => {
+  const path = '/leagues/league/places/example-park/use'
+  const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  /**
+   * The PUT over a registry that holds the place with one field, the league
+   * owning the venue or not: the answer or the failure, and each write.
+   */
+  const use = async (
+    owns = false,
+    signedIn = true
+  ): Promise<{
+    answer?: unknown
+    failure?: unknown
+    statements: number
+    writes: string[]
+    lookups: number
+  }> => {
+    const writes: string[] = []
+    let statements = 0
+    let lookups = 0
+    let answer: unknown
+    let failure: unknown
+    const places = {
+      venueDetails: async () => {
+        lookups++
+        throw new Error('The place is registered')
+      }
+    } as unknown as GooglePlaces
+    await withQueryReplies(
+      ({ sql }) => {
+        statements++
+        if (/^(insert|update|delete)/.test(sql)) writes.push(sql)
+        if (sql.startsWith('select "id" from "venues"'))
+          return [{ id: 'ven_harbor' }]
+        if (sql.startsWith('select "id" from "venue_fields"'))
+          return [{ id: 'fld_main' }]
+        if (sql.startsWith('select * from "venue_claims"'))
+          return owns
+            ? [
+                {
+                  league_id: 'league',
+                  status: 'approved',
+                  approves_at: new Date('2026-12-01T00:00:00Z')
+                }
+              ]
+            : []
+        if (sql.includes('from "venues" left join "venue_fields"'))
+          return [{ field_id: 'fld_main' }]
+        if (sql.includes('from "leagues"'))
+          return [{ id: 'league', name: 'Demo League' }]
+        return []
+      },
+      async db => {
+        await request(
+          schedulingSetupRoutes(db, { clock, places }),
+          'PUT',
+          undefined,
+          signedIn,
+          path
+        ).then(
+          result => {
+            answer = result
+          },
+          (error: unknown) => {
+            failure = error
+          }
+        )
+      }
+    )
+    return { answer, failure, statements, writes, lookups }
+  }
+
+  it('answers the venue and the field the league now uses', async () => {
+    const access = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    const { answer, writes } = await use()
+    expect(answer).deep.equals({ venueId: 'ven_harbor', fieldId: 'fld_main' })
+    expect(writes.at(-1)).includes('insert into "league_schedule_setups"')
+    expect(access.mock.calls[0].arguments.slice(1)).deep.equals([
+      admin,
+      { kind: 'league', id: 'league' }
+    ])
+  })
+
+  it('refuses a caller who does not run the league, or is not signed in, before it looks anything up', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => {
+      throw forbidden()
+    })
+    for (const [signedIn, code] of [
+      [true, 'forbidden'],
+      [false, 'unauthorized']
+    ] as const) {
+      const refused = await use(false, signedIn)
+      expect(refused.failure).deep.include({ code })
+      expect([refused.statements, refused.lookups]).deep.equals([0, 0])
+    }
+  })
+
+  it('refuses a venue whose claim counts for the league, leaving its lists', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const { failure, writes } = await use(true)
+    expect(failure).deep.include({
+      code: 'conflict',
+      message: 'This venue is already your league’s.'
+    })
+    expect(
+      writes.filter(sql => sql.includes('league_schedule_setups'))
+    ).deep.equals([])
   })
 })
