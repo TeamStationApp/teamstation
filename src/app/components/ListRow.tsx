@@ -67,6 +67,11 @@ export interface ListRowProps {
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
   onPress?: () => void
+  /**
+   * The row flips the switch in `end` rather than opening something: the
+   * whole row stays tappable, with no chevron, and reads as a switch.
+   */
+  toggle?: boolean
 }
 
 /**
@@ -146,7 +151,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
       {end}
-      {onPress != null && (
+      {onPress != null && props.toggle !== true && (
         <ButtonIcon
           name="chevron_right"
           color={
@@ -164,7 +169,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   return (
     <Pressable
       testID={props.testID}
-      accessibilityRole="button"
+      accessibilityRole={props.toggle === true ? 'switch' : 'button'}
       aria-selected={props.selected}
       accessibilityState={{
         disabled: props.disabled,

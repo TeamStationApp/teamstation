@@ -331,6 +331,7 @@ export function MockAutoScheduler({
               subtitle="Interdivision and interleague games count in both teams’ records and stats"
               subtitleNumberOfLines={2}
               accessibilityLabel="Count interdivision games in both divisions"
+              toggle
               onPress={() => {
                 update(s => ({ ...s, countInBoth: !s.countInBoth }))
               }}
@@ -351,6 +352,7 @@ export function MockAutoScheduler({
                 leagues.length > 1 ? 'Across every league in this schedule' : undefined
               }
               accessibilityLabel="Avoid manager/head coach double bookings"
+              toggle
               onPress={() => {
                 update(s => ({
                   ...s,
