@@ -4,7 +4,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { division } from '../../common/autoScheduler/fixtures.test'
-import { boundedDivisionWindows } from '../../common/divisionScheduling'
+import {
+  boundedDivisionWindows,
+  type ScheduleSettings
+} from '../../common/divisionScheduling'
 import { openAllDay } from '../../common/fieldAvailability'
 import type { FieldChanges, VenueChanges } from '../../common/venues'
 import { weeklyWindow } from '../../common/windowPeriods'
@@ -20,6 +23,11 @@ import {
 } from './setup'
 
 const hours = [{ weekday: 6, start: '08:00', end: '18:00' }]
+/** The demo division's settings as a division saves them, exhibition count kept. */
+const savedSettings = (): ScheduleSettings => ({
+  ...division().settings,
+  exhibitionGames: 1
+})
 const windows = weeklyWindow(hours)
 const venue = {
   id: 'ven_demo',
@@ -118,7 +126,7 @@ describe('device scheduling persistence boundaries', () => {
   })
   it('writes selected fields, preserves omitted choices, drops stale stored fields and refuses unavailable added ones', async () => {
     const spans = [{ date: '2027-03-06', start: '09:00', end: '12:00' }]
-    const open = division().settings
+    const open = savedSettings()
     const settings = {
       ...open,
       windows: boundedDivisionWindows(open.windows, open.startsOn, open.endsOn)
@@ -237,7 +245,7 @@ describe('device scheduling persistence boundaries', () => {
   })
   it('dates a division by its windows, and ends and cuts an older client’s open windows to the dates it sends', async () => {
     const settings = {
-      ...division().settings,
+      ...savedSettings(),
       fieldIds: [],
       startsOn: '2027-01-01',
       endsOn: '2027-12-31',
@@ -347,7 +355,7 @@ describe('device scheduling persistence boundaries', () => {
       },
       async db => {
         const settings = {
-          ...division().settings,
+          ...savedSettings(),
           fieldIds: [],
           startsOn: '2027-04-01',
           endsOn: '2027-06-30',
@@ -398,8 +406,8 @@ describe('device scheduling persistence boundaries', () => {
       async db => {
         const found = await divisionScheduleSettings(db, 'sea_demo')
         expect(found.saved).equals(false)
-        // The default size is 60/90, so only that field.
-        expect(found.settings.fieldIds).deep.equals(['fld_big'])
+        // The default size is 46/60, so only that field.
+        expect(found.settings.fieldIds).deep.equals(['fld_small'])
       }
     )
   })

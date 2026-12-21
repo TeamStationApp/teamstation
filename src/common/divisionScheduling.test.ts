@@ -238,3 +238,20 @@ describe('a run field', () => {
     expect(asSetupField(FIELD).byVenue).equals(false)
   })
 })
+
+it('sets up a division nobody has set up on 46/60 fields', () => {
+  expect(
+    defaultScheduleSettings({
+      startsOn: '2027-03-01',
+      endsOn: '2027-07-31',
+      year: 2027
+    }).fieldSize
+  ).equals('46/60')
+  expect(
+    defaultScheduleSettings({ startsOn: null, endsOn: null, year: 2027 })
+  ).deep.include({
+    fieldSize: '46/60',
+    startsOn: '2027-01-01',
+    endsOn: '2027-12-31'
+  })
+})

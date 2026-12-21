@@ -407,8 +407,8 @@ export async function chosenDivisionIds(
 
 /**
  * The teams the scheduler gives a division's games: its active and
- * parent-managed teams, not merged away. Flagged ones are its exhibition
- * teams; the rest are its participants.
+ * parent-managed teams, not merged away. Each is a participant; the
+ * exhibition flag is kept for the Set screen and the division's own pages.
  */
 export async function schedulingTeams(
   db: Db,
@@ -678,7 +678,9 @@ export async function scheduleSetup(
           sentAt: sends.get(division.id)?.sent_at?.toISOString() ?? null,
           year: division.year,
           timezone: division.timezone,
-          participants: teams.filter(team => !team.exhibition).length,
+          // Every active team is scheduled, flagged or not.
+          participants: teams.length,
+          // Read only by the Set screen's exhibition step.
           exhibitionTeams: teams.filter(team => team.exhibition).length,
           teams,
           saved: found.saved,
