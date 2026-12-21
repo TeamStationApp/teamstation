@@ -141,7 +141,10 @@ export async function creationHarness(
           googleMapsApiKey: venueOptions.googleMapsApiKey ?? ''
         })
       )
-      app.use('/api/v1', schedulingSetupRoutes(db, { clock }))
+      app.use(
+        '/api/v1',
+        schedulingSetupRoutes(db, { clock, places: cityLookup })
+      )
       app.use(
         '/api/v1',
         schedulePreviewRoutes(db, { clock, testSettings: true })

@@ -178,6 +178,7 @@ function signedIn(canManage = true): void {
       }
     })
   proto.claimPlace = async () => venueDetail({ id: 'ven_new' })
+  proto.usePlace = async () => ({ venueId: 'ven_new', fieldId: 'fld_one' })
 }
 
 async function open(path: string): Promise<void> {
@@ -443,6 +444,99 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_new')
     expect(window.location.search).equals('?leagueId=lea_a')
+  })
+
+  it('keeps a place’s own screen through a use or a claim, one Back from the Field Manager', async () => {
+    const button = (label: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => (node.getAttribute('aria-label') ?? node.textContent) === label
+      )
+    for (const by of ['use', 'claim'] as const) {
+      signedIn()
+      const place = proto.venueForPlace.bind(proto)
+      const use = { leagueId: 'lea_a', leagueName: 'Demo League A' }
+      proto.venueForPlace = async placeId => ({
+        ...(await place(placeId)),
+        uses: [{ ...use, fieldIds: [] }]
+      })
+      const loads: string[] = []
+      proto.venue = async id => {
+        loads.push(id)
+        // Held a moment, so a second screen would show its spinner.
+        await new Promise(resolve => setTimeout(resolve, 60))
+        return venueDetail({
+          id,
+          placeId: 'harbor-field',
+          name: 'Harbor Field',
+          fields: [venueField()],
+          uses: [{ ...use, fieldIds: ['fld_one'] }]
+        })
+      }
+      proto.venues = async () => [
+        summary({
+          id: null,
+          placeId: 'harbor-field',
+          name: 'Harbor Field',
+          owners: [],
+          claimed: false,
+          group: 'unclaimed'
+        })
+      ]
+      await open('/groups/league/lea_a/scheduler/fields')
+      await settle(200)
+      await press('Open Harbor Field')
+      await settle(300)
+      expect(window.location.pathname).equals('/venues/place/harbor-field')
+      const steps = window.history.length
+      const map = document.querySelector('iframe[data-testid="pin-map"]')
+      expect(map).not.equals(null)
+      if (by === 'use')
+        await act(async () => {
+          document
+            .querySelector<HTMLInputElement>(
+              'input[aria-label="Use this venue for scheduling"]'
+            )!
+            .click()
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      else {
+        await press('Claim')
+        await settle(20)
+      }
+      expect(window.location.pathname, by).equals('/venues/ven_new')
+      expect(window.location.search).equals('?leagueId=lea_a')
+      // The same view, on show while the venue loads.
+      const same = (): boolean =>
+        document.querySelector('iframe[data-testid="pin-map"]') === map
+      expect(same(), by).equals(true)
+      expect(document.querySelector('[aria-label="Loading venue"]')).equals(
+        null
+      )
+      await settle(300)
+      expect(loads).deep.equals(['ven_new'])
+      expect(same(), by).equals(true)
+      expect(window.history.length).equals(steps)
+      // The field's Back returns to that screen, and one more leaves it.
+      await act(async () => {
+        button('Open Field 1')!.click()
+      })
+      await settle(300)
+      expect(window.location.pathname).equals('/venues/ven_new/fields/fld_one')
+      window.history.back()
+      await settle(400)
+      expect(window.location.pathname).equals('/venues/ven_new')
+      expect(same(), `${by}, after the field`).equals(true)
+      window.history.back()
+      await settle(400)
+      expect(window.location.pathname, by).equals(
+        '/groups/league/lea_a/scheduler/fields'
+      )
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+      root = undefined
+    }
   })
 
   it('offers no Auto-Scheduler to someone who does not run the league', async () => {

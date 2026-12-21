@@ -18,7 +18,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GlassView } from './GlassView'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, fromFirstFrame } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { floatingBarTop } from './Screen'
 import { useBreakpoint } from './useBreakpoint'
@@ -187,7 +187,7 @@ function ToastPill({
     ended.current()
   }, [])
   useEffect(() => {
-    if (shown) progress.value = withTiming(1, RISE)
+    if (shown) progress.value = fromFirstFrame(withTiming(1, RISE))
     else
       progress.value = withTiming(0, SINK, done => {
         if (done === true) scheduleOnRN(gone)
