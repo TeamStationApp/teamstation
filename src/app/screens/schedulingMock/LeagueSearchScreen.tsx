@@ -24,6 +24,18 @@ import {
   useMock
 } from './mockStore'
 
+/** Puts the cursor in the search field (the web's; a phone leaves it). */
+function focusSearch(delay = 0): void {
+  if (Platform.OS !== 'web') return
+  setTimeout(() => {
+    const field =
+      document.querySelector<HTMLInputElement>('input[data-testid="mock-league-search"]') ??
+      document.querySelector<HTMLInputElement>('[data-testid="mock-league-search"] input') ??
+      document.querySelector<HTMLInputElement>('input[placeholder="Search leagues you’re an admin of"]')
+    field?.focus()
+  }, delay)
+}
+
 export function LeagueSearchScreen({
   onOpenLeague
 }: {
@@ -49,6 +61,8 @@ export function LeagueSearchScreen({
   const add = (league: MockLeague): void => {
     addLeague(league.id)
     setQuery('')
+    // The cursor stays in the search, ready for the next league.
+    focusSearch()
   }
   const open = (league: MockLeague): void => {
     if (league.own) onOpenLeague(league.id)
@@ -82,13 +96,7 @@ export function LeagueSearchScreen({
   }, [found, pick])
   // The field takes the cursor as the page opens, as the draft's search does.
   useEffect(() => {
-    if (Platform.OS !== 'web') return
-    const id = setTimeout(() => {
-      document.querySelector<HTMLInputElement>('[data-testid="mock-league-search"] input, input[data-testid="mock-league-search"]')?.focus()
-    }, 300)
-    return () => {
-      clearTimeout(id)
-    }
+    focusSearch(300)
   }, [])
   return (
     <Screen wide>
