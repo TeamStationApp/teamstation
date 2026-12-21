@@ -152,7 +152,17 @@ export type CreationRoute =
   | { name: 'practicePreview'; leagueId: string; previewId: string }
   | { name: 'schedulePreview'; leagueId: string; previewId: string }
   /** A venue in the registry, or a Google place not yet in it. */
-  | { name: 'venue'; venueId: string; leagueId?: string }
+  | {
+      name: 'venue'
+      venueId: string
+      leagueId?: string
+      /**
+       * The Google place its screen was opened as, before a use or a claim
+       * registered it: the same screen, under the venue's own address, which
+       * never says this.
+       */
+      openedAs?: string
+    }
   | { name: 'venuePlace'; placeId: string; leagueId?: string }
   | { name: 'venueField'; venueId: string; fieldId: string; leagueId?: string }
   /** One league's times for a field: its own screen, opened from the field's list. */

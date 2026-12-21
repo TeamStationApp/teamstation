@@ -2,6 +2,7 @@ import React from 'react'
 import { Switch, Text, View } from 'react-native'
 
 import { useTheme } from '../../theme/ThemeContext'
+import { GatedView } from './GatedView'
 import { settingRowStyles } from './settingRowStyles'
 
 /**
@@ -28,12 +29,7 @@ export function SettingToggleRow({
 }): React.ReactElement {
   const styles = settingRowStyles(useTheme())
   return (
-    <View
-      testID={testID}
-      accessibilityState={{ disabled }}
-      aria-disabled={disabled}
-      style={[styles.row, disabled && styles.gated]}
-    >
+    <GatedView testID={testID} gated={disabled} style={styles.row}>
       <View style={styles.text}>
         <Text style={styles.title}>{label}</Text>
         {subtitle != null && <Text style={styles.subtitle}>{subtitle}</Text>}
@@ -44,6 +40,6 @@ export function SettingToggleRow({
         disabled={disabled}
         onValueChange={onChange}
       />
-    </View>
+    </GatedView>
   )
 }

@@ -1,4 +1,4 @@
-import { type Kysely, type Selectable, sql } from 'kysely'
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import { asTimedBlackouts, type TimedBlackout } from '../../common/blackouts'
 import {
@@ -48,6 +48,7 @@ import {
   releaseReplacedPicture
 } from '../media/republishImages'
 import { spaceConfigured } from '../media/spacesHls'
+import { saveVenueUse } from '../scheduler/setup'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { asPictureBody } from '../teams/storeTeamPictures'
@@ -319,7 +320,7 @@ function mapAt(
   }
 }
 
-function placesOf(services: VenueServices): GooglePlaces {
+function placesOf(services: Pick<VenueServices, 'places'>): GooglePlaces {
   if (services.places == null)
     throw unavailable('Place lookup is not configured')
   return services.places
@@ -330,6 +331,19 @@ function bareId(id: string): string {
   return id.startsWith('google:') ? id.slice('google:'.length) : id
 }
 
+/** The registry's venue for a Google place, by its bare id; none for one not in it. */
+async function registeredVenue(
+  db: Kysely<Database>,
+  placeId: string
+): Promise<string | undefined> {
+  const venue = await db
+    .selectFrom('venues')
+    .select('id')
+    .where('google_place_id', '=', placeId)
+    .executeTakeFirst()
+  return venue?.id
+}
+
 /** The venue for a Google place: the registry's, or the place itself. */
 export async function placeDetail(
   db: Kysely<Database>,
@@ -338,16 +352,22 @@ export async function placeDetail(
   services: VenueServices
 ): Promise<VenueDetail> {
   const id = bareId(placeId)
-  const known = await db
-    .selectFrom('venues')
-    .select('id')
-    .where('google_place_id', '=', id)
-    .executeTakeFirst()
-  if (known != null) return await venueDetail(db, actor, known.id, services)
+  const known = await registeredVenue(db, id)
+  if (known != null) return await venueDetail(db, actor, known, services)
   const places = placesOf(services)
   const fresh = await currentActor(db, actor)
   await limitGoogleLookup(db, fresh.userId, true)
   const place = await places.venueDetails(id)
+  let users: string[] = []
+  const rights = await venueRights(
+    db,
+    fresh,
+    null,
+    services.clock,
+    leagueIds => {
+      users = leagueIds
+    }
+  )
   return {
     id: null,
     placeId: place.placeId,
@@ -364,9 +384,10 @@ export async function placeDetail(
     owners: [],
     claims: [],
     fields: [],
-    rights: await venueRights(db, fresh, null, services.clock),
+    rights,
     map: mapAt(place, services),
-    uses: []
+    // Each league the person runs may use it, and none has a field here yet.
+    uses: await venueUses(db, users, [])
   }
 }
 
@@ -396,8 +417,10 @@ export interface VenueSearch {
  * The Field Manager's list. With leagues, the venues those leagues own.
  * Without a query: the person's leagues' venues, then other claimed venues,
  * nearest first. With a query: matches the person's leagues own, then
- * claimed ones, then unclaimed ones, Google's places last. A failed Google
- * search leaves the registry's matches.
+ * claimed ones, then unclaimed ones, Google's places last. A place Google
+ * finds that is in the registry is one of its matches, whatever the words
+ * say of it, but for a search of some leagues' venues. A failed Google search
+ * leaves the registry's matches.
  */
 export async function searchVenues(
   db: Kysely<Database>,
@@ -409,8 +432,10 @@ export async function searchVenues(
   const fresh = await currentActor(db, actor)
   const mine = (await adminScopes(db, fresh.userId, fresh.isAdmin)).leagueIds
   const query = search.query?.trim() ?? ''
+  const leagueIds = search.leagueIds ?? []
+  const ofLeagues = leagueIds.length > 0
   let rows: VenueRow[]
-  if (search.leagueIds != null && search.leagueIds.length > 0)
+  if (ofLeagues)
     rows = await db
       .selectFrom('venues')
       .selectAll()
@@ -420,7 +445,7 @@ export async function searchVenues(
         db
           .selectFrom('venue_claims')
           .select('venue_id')
-          .where('league_id', 'in', search.leagueIds)
+          .where('league_id', 'in', leagueIds)
           .where('status', 'in', ['pending', 'approved'])
       )
       .execute()
@@ -447,6 +472,49 @@ export async function searchVenues(
           .where('status', 'in', ['pending', 'approved'])
       )
       .execute()
+  let google: VenueSummary[] = []
+  if (query !== '' && services.places != null) {
+    const listed = new Set(rows.map(row => row.google_place_id))
+    try {
+      await limitGoogleLookup(db, fresh.userId, false)
+      google = (
+        await services.places.eventPlaces(query, 'venue', {
+          limit: GOOGLE_LIMIT,
+          near: search.near
+        })
+      )
+        .map(place => ({
+          id: null,
+          placeId: bareId(place.id),
+          name: place.name ?? place.address,
+          address: place.address,
+          owners: [],
+          pendingClaim: false,
+          claimed: false,
+          group: 'unclaimed' as const,
+          distanceKm: null
+        }))
+        .filter(place => !listed.has(place.placeId))
+    } catch (error) {
+      // A Google outage leaves the registry's answer; a refused rate limit too.
+      if (!(error instanceof Error)) throw error
+    }
+  }
+  if (google.length > 0) {
+    // A Google place already in the registry is listed once, as the registry's.
+    const found = await db
+      .selectFrom('venues')
+      .selectAll()
+      .where(
+        'google_place_id',
+        'in',
+        google.map(place => place.placeId)
+      )
+      .execute()
+    const registered = new Set(found.map(row => row.google_place_id))
+    google = google.filter(place => !registered.has(place.placeId))
+    if (!ofLeagues) rows = [...rows, ...found]
+  }
   const claims = await liveClaims(
     db,
     rows.map(row => row.id)
@@ -485,11 +553,9 @@ export async function searchVenues(
     }
   })
   const wanted =
-    search.leagueIds != null && search.leagueIds.length > 0
+    ofLeagues || query !== ''
       ? summaries
-      : query === ''
-        ? summaries.filter(item => item.group < 2)
-        : summaries
+      : summaries.filter(item => item.group < 2)
   const ordered = wanted
     .sort((a, b) => {
       if (a.group !== b.group) return a.group - b.group
@@ -500,50 +566,36 @@ export async function searchVenues(
     })
     .slice(0, SEARCH_LIMIT)
     .map(item => item.summary)
-  if (query === '' || services.places == null) return ordered
-  const known = new Set(ordered.map(item => item.placeId))
-  let google: VenueSummary[] = []
-  try {
-    await limitGoogleLookup(db, fresh.userId, false)
-    google = (
-      await services.places.eventPlaces(query, 'venue', {
-        limit: GOOGLE_LIMIT,
-        near: search.near
-      })
-    )
-      .map(place => ({
-        id: null,
-        placeId: bareId(place.id),
-        name: place.name ?? place.address,
+  return [...ordered, ...google]
+}
+
+/**
+ * Puts a Google place in the registry with its Main field, or answers the
+ * venue already made of it, under the place's own lock.
+ */
+async function insertPlaceVenue(
+  trx: Transaction<Database>,
+  place: VenuePlace
+): Promise<string> {
+  await lockKeys(trx, [`venue-place:${place.placeId}`])
+  let venueId = await registeredVenue(trx, place.placeId)
+  if (venueId == null) {
+    venueId = makeId('venue')
+    await trx
+      .insertInto('venues')
+      .values({
+        id: venueId,
+        google_place_id: place.placeId,
+        name: place.name,
         address: place.address,
-        owners: [],
-        pendingClaim: false,
-        claimed: false,
-        group: 'unclaimed' as const,
-        distanceKm: null
-      }))
-      .filter(place => !known.has(place.placeId))
-  } catch (error) {
-    // A Google outage leaves the registry's answer; a refused rate limit too.
-    if (!(error instanceof Error)) throw error
+        latitude: place.latitude,
+        longitude: place.longitude,
+        timezone: place.timezone
+      })
+      .execute()
   }
-  // A Google place already in the registry is listed once, as the registry's.
-  const registered = new Set(
-    (
-      await (google.length === 0
-        ? Promise.resolve([])
-        : db
-            .selectFrom('venues')
-            .select('google_place_id')
-            .where(
-              'google_place_id',
-              'in',
-              google.map(place => place.placeId)
-            )
-            .execute())
-    ).map(row => row.google_place_id)
-  )
-  return [...ordered, ...google.filter(place => !registered.has(place.placeId))]
+  await ensureMainField(trx, venueId)
+  return venueId
 }
 
 /**
@@ -559,43 +611,64 @@ export async function claimPlace(
 ): Promise<VenueDetail> {
   const id = bareId(placeId)
   const fresh = await currentActor(db, actor)
-  let venueId = (
-    await db
-      .selectFrom('venues')
-      .select('id')
-      .where('google_place_id', '=', id)
-      .executeTakeFirst()
-  )?.id
+  let venueId = await registeredVenue(db, id)
   if (venueId == null) {
     const places = placesOf(services)
     await limitGoogleLookup(db, fresh.userId, true)
-    const place: VenuePlace = await places.venueDetails(id)
-    venueId = await atomic(db, async trx => {
-      await lockKeys(trx, [`venue-place:${place.placeId}`])
-      const existing = await trx
-        .selectFrom('venues')
-        .select('id')
-        .where('google_place_id', '=', place.placeId)
-        .executeTakeFirst()
-      if (existing != null) return existing.id
-      const created = makeId('venue')
-      await trx
-        .insertInto('venues')
-        .values({
-          id: created,
-          google_place_id: place.placeId,
-          name: place.name,
-          address: place.address,
-          latitude: place.latitude,
-          longitude: place.longitude,
-          timezone: place.timezone
-        })
-        .execute()
-      await ensureMainField(trx, created)
-      return created
-    })
+    const place = await places.venueDetails(id)
+    venueId = await atomic(db, async trx => await insertPlaceVenue(trx, place))
   }
   return await claimVenue(db, fresh, venueId, leagueId, services)
+}
+
+/**
+ * A league uses a Google place for scheduling without claiming it: the place
+ * joins the registry if it is not there, and its Main field joins the
+ * league's added fields, together or not at all. A registered venue gets its
+ * Main field when it has no field, and one with several lists its `Main
+ * field`, or its first by name. The caller has checked that the person
+ * administers the league. Google is asked before the transaction, which takes
+ * the place's lock, then the venue's, then the league's setup's, the order
+ * `listChosenVenueFields` states.
+ */
+export async function usePlace(
+  db: Kysely<Database>,
+  actor: Actor,
+  placeId: string,
+  leagueId: string,
+  services: Pick<VenueServices, 'places' | 'clock'>
+): Promise<{ venueId: string; fieldId: string }> {
+  const id = bareId(placeId)
+  const known = await registeredVenue(db, id)
+  let place: VenuePlace | undefined
+  if (known == null) {
+    const places = placesOf(services)
+    const fresh = await currentActor(db, actor)
+    await limitGoogleLookup(db, fresh.userId, true)
+    place = await places.venueDetails(id)
+  }
+  return await atomic(db, async trx => {
+    const venueId = known ?? (await insertPlaceVenue(trx, place!))
+    if (known != null) await ensureMainField(trx, known)
+    const { id: fieldId } = await trx
+      .selectFrom('venue_fields')
+      .select('id')
+      .where('venue_id', '=', venueId)
+      .where('deleted_at', 'is', null)
+      .orderBy(eb => eb('name', '=', MAIN_FIELD), 'desc')
+      .orderBy('name')
+      .orderBy('id')
+      .limit(1)
+      .executeTakeFirstOrThrow()
+    await saveVenueUse(
+      trx,
+      leagueId,
+      venueId,
+      { addedFieldIds: [fieldId], removedFieldIds: [] },
+      services.clock
+    )
+    return { venueId, fieldId }
+  })
 }
 
 /**
