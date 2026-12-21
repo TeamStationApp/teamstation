@@ -29,6 +29,29 @@ function frames(coming: boolean): Keyframe[] {
 }
 
 /**
+ * Draws a panel that has just grown in afresh. Chrome keeps drawing a
+ * panel whose transform has stopped from the layer it grew in, its text a
+ * fraction of a pixel off where it lies in a panel that never moved; taken
+ * out of the layout and put back in one task, the panel gets a new layer
+ * and nothing is painted between. Its focus and scroll are kept.
+ */
+function redraw(node: HTMLElement): void {
+  const focused =
+    document.activeElement instanceof HTMLElement &&
+    node.contains(document.activeElement)
+      ? document.activeElement
+      : undefined
+  const { scrollTop } = node
+  const { display } = node.style
+  node.style.display = 'none'
+  // Asked for its box, the browser lays it out without it now.
+  node.getBoundingClientRect()
+  node.style.display = display
+  node.scrollTop = scrollTop
+  focused?.focus({ preventScroll: true })
+}
+
+/**
  * The value a web scoring menu's panel is drawn for (`true` for a menu,
  * the row whose submenu it is for a submenu): what is asked while there is
  * one, and as it goes, the one it last had, while the panel plays its way
@@ -55,10 +78,6 @@ export function useMenuPanel<T>(
       return
     }
     node.style.transformOrigin = origin
-    // Hinted only while it moves: once the hint goes, the browser draws the
-    // standing panel afresh, its text on the pixel grid as if it had never
-    // moved, not as the last frame of its growth left it.
-    node.style.willChange = 'transform, opacity'
     const motion = node.animate(frames(!going), {
       duration: going ? MENU_OUT_MS : MENU_IN_MS,
       easing: EASING,
@@ -69,17 +88,13 @@ export function useMenuPanel<T>(
       () => {
         if (!live) return
         if (going) setDrawn(undefined)
-        else {
-          motion.cancel()
-          node.style.willChange = ''
-        }
+        else redraw(node)
       },
       () => undefined
     )
     return () => {
       live = false
       motion.cancel()
-      node.style.willChange = ''
     }
   }, [drawn, going, origin, panel])
   return drawn

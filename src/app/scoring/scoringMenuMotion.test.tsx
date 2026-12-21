@@ -107,7 +107,6 @@ describe('a web scoring menu panel’s way in and out', function () {
     stub(window, 'matchMedia', () => ({ matches: false }))
     await draw('Ball')
     expect(panel()?.style.transformOrigin).equals('left bottom')
-    expect(panel()?.style.willChange).equals('transform, opacity')
     expect(played).lengthOf(1)
     expect(played[0].options.duration).equals(MENU_IN_MS)
     expect(played[0].frames[0]).deep.equals({
@@ -129,13 +128,36 @@ describe('a web scoring menu panel’s way in and out', function () {
     expect(panel()).equals(null)
   })
 
-  it('stands as if it had never moved once it has grown in', async function () {
+  it('is laid out afresh once it has grown in, keeping its focus and scroll', async function () {
     await draw('Ball')
+    const node = panel()
+    if (node == null) throw new Error('no panel')
+    node.style.display = 'flex'
+    const row = document.createElement('button')
+    node.appendChild(row)
+    row.focus()
+    let scrolled = 7
+    Object.defineProperty(node, 'scrollTop', {
+      configurable: true,
+      get: () => scrolled,
+      set: (value: number) => {
+        scrolled = value
+      }
+    })
+    // What the panel shows when the browser is made to lay it out.
+    const laidOut: string[] = []
+    const box = node.getBoundingClientRect.bind(node)
+    node.getBoundingClientRect = () => {
+      laidOut.push(node.style.display)
+      return box()
+    }
     await act(async () => {
       played[0].end()
     })
-    expect(played[0].cancelled).equals(true)
-    expect(panel()?.style.willChange).equals('')
+    expect(laidOut).deep.equals(['none'])
+    expect(node.style.display).equals('flex')
+    expect(node.scrollTop).equals(7)
+    expect(document.activeElement).equals(row)
     expect(panel()?.textContent).equals('Ball')
   })
 
