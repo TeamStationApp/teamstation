@@ -237,6 +237,7 @@ import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { FieldRanksScreen } from './screens/schedulingMock/FieldRanksScreen'
 import { LeagueSearchScreen } from './screens/schedulingMock/LeagueSearchScreen'
 import { SeasonPickScreen } from './screens/schedulingMock/SeasonPickScreen'
+import { enterFromSeason } from './screens/schedulingMock/mockStore'
 import { GroupDivisionsScreen } from './screens/schedulingMock/GroupDivisionsScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
@@ -3012,6 +3013,7 @@ function Shell(props: AppProps): React.ReactElement {
           push(linkFrame(choice))
         }}
         onAutoScheduler={league => {
+          enterFromSeason(league.id, top.seasonId)
           push({ name: 'autoScheduler', leagueId: league.id })
         }}
       />

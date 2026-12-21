@@ -445,6 +445,20 @@ export function useMock(): MockState {
   )
 }
 
+/**
+ * The season page the Auto-Scheduler was opened from: the own league's season
+ * for the run. Only the added leagues' seasons are picked in the scheduler.
+ */
+let entry: { leagueId: string; seasonId: string } | undefined
+
+export function enterFromSeason(leagueId: string, seasonId: string): void {
+  entry = { leagueId, seasonId }
+  const league = state.ready && state.ownLeagueId === leagueId ? leagueOf(state, leagueId) : undefined
+  if (league?.seasons.some(season => season.id === seasonId) === true) {
+    chooseSeason(leagueId, seasonId)
+  }
+}
+
 /** Seeds the store for a league, once per league. */
 export function seed(
   leagueId: string,
@@ -466,7 +480,14 @@ export function seed(
     // Each league starts on its current season: the one with the most
     // recent division, else its newest.
     seasonByLeague: Object.fromEntries(
-      leagues.map(league => [league.id, currentSeason(league)])
+      leagues.map(league => [
+        league.id,
+        league.own &&
+        entry?.leagueId === league.id &&
+        league.seasons.some(season => season.id === entry?.seasonId)
+          ? entry.seasonId
+          : currentSeason(league)
+      ])
     ),
     groups: [],
     ranks: { games: {}, practices: {} },

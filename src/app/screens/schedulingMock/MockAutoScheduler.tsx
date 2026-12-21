@@ -192,6 +192,10 @@ export function MockAutoScheduler({
       </View>
       <View style={styles.section}>
         <StepHeader step={STEPS.seasons} title="Select season" />
+        <Text style={styles.meta}>
+          Your league schedules the season you opened the Auto-Scheduler from.
+          Pick the season of each league you added.
+        </Text>
         <CardThemeScope>
           <ListCard>
             {leagues.map(league => {
@@ -212,9 +216,13 @@ export function MockAutoScheduler({
                       ? 'No season'
                       : `${season.name} · ${count} ${count === 1 ? 'division' : 'divisions'}`
                   }
-                  onPress={() => {
-                    onOpenSeasons(league.id)
-                  }}
+                  onPress={
+                    league.own
+                      ? undefined
+                      : () => {
+                          onOpenSeasons(league.id)
+                        }
+                  }
                 />
               )
             })}

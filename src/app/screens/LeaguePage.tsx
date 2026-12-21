@@ -534,22 +534,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                   }}
                 />
               </Reveal>
-              {detail.canManage && props.onAutoScheduler != null && (
-                <View style={styles.autoScheduler}>
-                  <CardThemeScope>
-                    <ListCard>
-                      <ListRow
-                        title="Auto-Scheduler"
-                        subtitle="Fields, division settings and schedules"
-                        emblemIcon="event"
-                        onPress={() => {
-                          props.onAutoScheduler?.(league)
-                        }}
-                      />
-                    </ListCard>
-                  </CardThemeScope>
-                </View>
-              )}
             </View>
           )}
           {tab === 'chats' && (
@@ -786,7 +770,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   pressed: { opacity: 0.6 },
   section: { gap: theme.rem(theme.spaceMdRem) },
   // Below the divisions, apart from them: the league's own tool.
-  autoScheduler: { marginTop: theme.rem(theme.spaceLgRem) },
   // One season on the Divisions tab: its pill, then its divisions.
   season: { gap: theme.rem(theme.spaceSmRem) },
   seasonPill: { alignItems: 'flex-start' },
