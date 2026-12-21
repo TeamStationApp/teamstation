@@ -25,7 +25,7 @@ describe('the input a device searches', () => {
     const held = snap()
     const engine = {
       ...held.engine,
-      divisions: [division({ regularGames: 1, exhibitionGames: 0 })],
+      divisions: [division({ regularGames: 1 })],
       headCoaches: { tem_hawks: 'usr_coach', tem_outside: 'usr_coach' },
       bookings: [
         {
@@ -85,12 +85,7 @@ describe('the input a device searches', () => {
       teamIds: ['tem_hawks', 'team:1']
     })
     expect(sent.divisions).deep.equals(engine.divisions)
-    const own = new Set([
-      ...engine.divisions.flatMap(each => [
-        ...each.participants,
-        ...each.exhibitionTeams
-      ])
-    ])
+    const own = new Set(engine.divisions.flatMap(each => each.participants))
     const built = engineResult(await buildSchedule({ input: sent }))
     expect(built.options.length).greaterThan(0)
     for (const option of built.options)

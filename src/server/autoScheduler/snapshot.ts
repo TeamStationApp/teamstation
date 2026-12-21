@@ -425,17 +425,17 @@ export async function snapshot(
       start: Date.parse(game.startAt)
     }))
   ]
-  const engineDivisions = divisions.map(division => ({
-    id: division.id,
-    name: division.name,
-    settings: division.settings,
-    participants: division.teams
-      .filter(team => !team.exhibition)
-      .map(team => team.id),
-    exhibitionTeams: division.teams
-      .filter(team => team.exhibition)
-      .map(team => team.id)
-  }))
+  // Every active team of a division is a participant, flagged or not: the
+  // Auto-Scheduler schedules no exhibition games, so it sends none to place.
+  const engineDivisions = divisions.map(division => {
+    const { exhibitionGames: _unsent, ...settings } = division.settings
+    return {
+      id: division.id,
+      name: division.name,
+      settings,
+      participants: division.teams.map(team => team.id)
+    }
+  })
   const sharedAvailability: Record<string, Availability> = {}
   const engineFields = fields.map(field => {
     const restriction = restrictions.get(field.id) ?? null
@@ -609,10 +609,7 @@ export async function snapshot(
  */
 export function deviceInput(engine: EngineInput): EngineInput {
   const own = new Set<string>([
-    ...engine.divisions.flatMap(division => [
-      ...division.participants,
-      ...division.exhibitionTeams
-    ]),
+    ...engine.divisions.flatMap(division => division.participants),
     ...engine.fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
     ...(engine.required ?? []).flatMap(game => [
       game.homeTeamId,

@@ -35,10 +35,7 @@ it('sends field and participant holds for in-range spans and rechecks a division
     end: Date.parse('2027-03-06T18:00Z')
   })
   expect(bookings[1]).includes({ fieldId: null, holdsManager: false })
-  expect(bookings[1].teamIds).deep.equals([
-    ...division.participants,
-    ...division.exhibitionTeams
-  ])
+  expect(bookings[1].teamIds).deep.equals(division.participants)
   const engine = {
     ...input(),
     fields: [diamond],

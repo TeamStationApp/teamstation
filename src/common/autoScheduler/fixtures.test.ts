@@ -21,6 +21,10 @@ export const PARTICIPANTS = [
   'tem_lynx',
   'tem_elks'
 ]
+/**
+ * Teams the base fixture flagged as exhibition teams. The engine schedules
+ * no exhibition games, so a test that wants them adds them as participants.
+ */
 export const EXHIBITION_TEAMS = ['tem_otters', 'tem_herons']
 
 export const TEAM_NAMES: Record<string, string> = {
@@ -71,8 +75,8 @@ export function field(changes: Partial<EngineField> = {}): EngineField {
 }
 
 /**
- * The E7 division: seven participants, 4 regular and 1 exhibition game each,
- * two exhibition teams, 90-minute games with 10 minutes between, March to
+ * The E7 division: seven participants, 4 regular games each, 90-minute
+ * games with 10 minutes between, March to
  * July, with a period from June 1 of weekdays 18:00–21:00.
  */
 export function division(
@@ -83,7 +87,6 @@ export function division(
     id: DIVISION,
     name: 'Demo Spring',
     participants: PARTICIPANTS,
-    exhibitionTeams: EXHIBITION_TEAMS,
     ...changes,
     settings: {
       fieldIds: [FIELD],
@@ -91,7 +94,6 @@ export function division(
       gameMinutes: 90,
       bufferMinutes: 10,
       regularGames: 4,
-      exhibitionGames: 1,
       doubleheaders: 'ifNecessary',
       // These legacy scenarios isolate field capacity and daily rules.
       maxGamesOnWeekdays: 200,

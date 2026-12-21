@@ -80,7 +80,6 @@ struct Settings {
   int gameMinutes = 0;
   int bufferMinutes = 0;
   int regularGames = 0;
-  int exhibitionGames = 0;
   Doubleheaders doubleheaders = Doubleheaders::IfNecessary;
   std::optional<int64_t> maxGamesOnWeekdays;
   std::optional<int64_t> maxGamesOnWeekend;
@@ -95,8 +94,8 @@ struct Division {
   std::string id;
   std::string name;
   Settings settings;
+  // Every active team of the division.
   std::vector<int> participants;
-  std::vector<int> exhibitionTeams;
 };
 
 struct Booking {
@@ -252,7 +251,7 @@ struct WeeklyPoint {
 struct DivisionContext {
   int index = 0;
   const Division* division = nullptr;
-  std::vector<int> teams;  // participants, then exhibition teams
+  std::vector<int> teams;  // its participants
   std::vector<std::string> zones;
   std::vector<int> fieldZone;  // per field of the run: index into zoneNames
   Instant bufferMs = 0;
@@ -388,12 +387,12 @@ uint32_t toUint32(double value);
 
 struct Targets {
   int regular = 0;
-  int exhibition = 0;
 };
 
+// A team's fixed games that count toward its total: fixed exhibition games
+// hold their time and count toward none.
 struct TeamCounts {
   int regular = 0;
-  int exhibition = 0;
 };
 
 std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
@@ -405,16 +404,11 @@ std::vector<std::pair<int, TeamCounts>> divisionNeeds(
 std::vector<std::pair<int, int>> regularPairs(
     const std::vector<int>& order, const std::unordered_map<int, int>& needs,
     std::map<std::pair<int, int>, int>& met, int cap);
-std::vector<int> exhibitionOpponents(int index, int perTeam,
-                                     const std::vector<int>& exhibitionTeams,
-                                     const std::vector<int>& alreadyPlayed,
-                                     int need);
 std::vector<std::pair<int, int>> orient(
     const std::vector<std::pair<int, int>>& pairs,
     const std::vector<const FixedGame*>& fixed);
 std::vector<Matchup> keyMatchups(const Input& input, const std::string& divisionId,
-                                 const std::vector<std::pair<int, int>>& oriented,
-                                 size_t regularCount);
+                                 const std::vector<std::pair<int, int>>& oriented);
 std::vector<Matchup> divisionMatchups(const RunContext& context,
                                     const DivisionContext& division,
                                     const Targets& targets, uint32_t seed);
@@ -433,7 +427,7 @@ Targets startingTargets(const RunContext& context, const DivisionContext& divisi
 
 // -------------------------------------------------------------- causes
 
-enum class GameKind { Regular, Exhibition, Required };
+enum class GameKind { Regular, Required };
 
 enum class Rule {
   FieldTime,
@@ -740,8 +734,8 @@ constexpr double kCauseMinimumMs = 5'000;
 constexpr double kSoftTimeMaximumMs = 5'000;
 
 // Settles and places a run exactly: targets and placement for a full or
-// partial build (regular and exhibition games), or the most of the
-// required matchups for a recalculation. Throws Failure.
+// partial build, or the most of the required matchups for a recalculation.
+// Throws Failure.
 Settlement exactSettle(const RunContext& context, const Solver& solve,
                        const ExactOptions& options);
 

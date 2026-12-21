@@ -273,8 +273,6 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     out.index = static_cast<int>(index);
     out.division = &division;
     out.teams = division.participants;
-    out.teams.insert(out.teams.end(), division.exhibitionTeams.begin(),
-                     division.exhibitionTeams.end());
     out.zones = divisionZones(*input, division.settings);
     out.bufferMs = division.settings.bufferMinutes * kMinute;
     divisionSlots(*input, division, static_cast<int>(index), clock, out);

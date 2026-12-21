@@ -385,7 +385,7 @@ describe('a batched publication against one game at a time', function () {
         101,
         'POST',
         `/leagues/${w!.fx.f.leagueA}/schedule-previews/preparations`,
-        body
+        { supportsRunInput: true, ...(body as object) }
       )
       expect(built.status).equals(201)
       return built.body

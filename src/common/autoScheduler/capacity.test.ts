@@ -34,11 +34,6 @@ describe('causeLine', () => {
       )
     ).equals('not enough T-ball field time to give every team 1 game')
     expect(
-      causeLine(cause({ kind: 'exhibition', requested: 2 }), context)
-    ).equals(
-      'not enough 50/70 field time to give every team 2 exhibition games'
-    )
-    expect(
       causeLine(
         cause({ kind: 'required', rule: 'requiredUnplaced', requested: 1 }),
         context
@@ -72,9 +67,9 @@ describe('unmet lines', () => {
     expect(equalLine('regular', 11, 12)).equals(
       'every team gets 11 of the 12 requested regular-season games'
     )
-    expect(
-      totalsLine('exhibition', [{ name: 'Demo Hawks', total: 1 }], 1)
-    ).equals('every team gets 1 of the 1 requested exhibition game')
+    expect(totalsLine('regular', [{ name: 'Demo Hawks', total: 1 }], 1)).equals(
+      'every team gets 1 of the 1 requested regular-season game'
+    )
     expect(totalsLine('regular', [], 4)).equals(
       'every team gets 0 of the 4 requested regular-season games'
     )

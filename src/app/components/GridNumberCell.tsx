@@ -30,7 +30,6 @@ export type NumberColumn =
   | 'gameMinutes'
   | 'bufferMinutes'
   | 'regularGames'
-  | 'exhibitionGames'
   | 'maxGamesOnWeekdays'
   | 'maxGamesOnWeekend'
 
@@ -39,7 +38,6 @@ export const NUMBER_COLUMNS: NumberColumn[] = [
   'gameMinutes',
   'bufferMinutes',
   'regularGames',
-  'exhibitionGames',
   'maxGamesOnWeekdays',
   'maxGamesOnWeekend'
 ]
@@ -52,7 +50,6 @@ export const GRID_NUMBERS: Record<
   gameMinutes: { ...GAME_MINUTES, step: 5 },
   bufferMinutes: { ...BUFFER_MINUTES, step: 5 },
   regularGames: { min: 0, max: MAX_GAMES, step: 1 },
-  exhibitionGames: { min: 0, max: MAX_GAMES, step: 1 },
   maxGamesOnWeekdays: { min: 0, max: MAX_GAMES, step: 1 },
   maxGamesOnWeekend: { min: 0, max: MAX_GAMES, step: 1 }
 }
@@ -64,8 +61,7 @@ export const GRID_NUMBERS: Record<
 export const NUMBER_LABELS: Record<NumberColumn, string> = {
   gameMinutes: 'Game length in minutes',
   bufferMinutes: 'Time between games in minutes',
-  regularGames: 'Regular-season games',
-  exhibitionGames: 'Exhibition games',
+  regularGames: 'Total games',
   maxGamesOnWeekdays: 'Most games a team plays on weekdays in a week',
   maxGamesOnWeekend: 'Most games a team plays on the weekend in a week'
 }
@@ -188,9 +184,43 @@ export function selectAll(input: Input | null, length: number): void {
   else node?.setSelection?.(0, length)
 }
 
+/** The open cell, with its number as it was and as typed. */
 interface Edit extends GridCell {
   before: string
   value: string
+}
+
+/** Where an open cell's field puts what is typed in it. */
+interface NumberDraft {
+  /** What is typed so far. */
+  read: () => string
+  /** Takes a new text; false while what was typed is being saved. */
+  write: (text: string) => boolean
+}
+
+type EditingProps = React.ComponentProps<typeof TextInput> & {
+  ref: React.Ref<Input>
+}
+
+/**
+ * An open cell's field, which holds what it shows itself: a digit typed draws
+ * the field, and none of the grid it is in.
+ */
+function DraftInput({
+  draft,
+  ...props
+}: EditingProps & { draft: NumberDraft }): React.ReactElement {
+  const [text, setText] = useState(draft.read)
+  return (
+    <TextInput
+      {...props}
+      value={text}
+      onChangeText={typed => {
+        const digits = typed.replace(/\D/g, '')
+        if (draft.write(digits)) setText(digits)
+      }}
+    />
+  )
 }
 
 /**
@@ -216,10 +246,11 @@ export function GridNumberCell({
   value: number
   style: StyleProp<ViewStyle>
   textStyle: StyleProp<TextStyle>
-  /** The text field's props while this cell is open. */
-  editing?: React.ComponentProps<typeof TextInput> & {
-    ref: React.Ref<Input>
-  }
+  /**
+   * The text field's props while this cell is open. With a `draft`, the field
+   * holds its own text, and its host reads it there.
+   */
+  editing?: EditingProps & { draft?: NumberDraft }
   /** A cell that cannot be opened, as its row is off. */
   disabled?: boolean
   /**
@@ -243,6 +274,22 @@ export function GridNumberCell({
     span.current = { x, width }
   }
   const inputID = testID.replace('grid-cell-', 'grid-cell-input-')
+  const field = (
+    { draft, ...props }: EditingProps & { draft?: NumberDraft },
+    fieldStyle: StyleProp<TextStyle>
+  ): React.ReactElement => {
+    const given = {
+      accessibilityLabel: `Edit ${label}`,
+      testID: inputID,
+      ...props,
+      style: fieldStyle
+    }
+    return draft == null ? (
+      <TextInput {...given} />
+    ) : (
+      <DraftInput {...given} draft={draft} />
+    )
+  }
   const shut = (Target: typeof Hold): React.ReactElement => (
     <Target
       accessibilityRole="button"
@@ -262,12 +309,7 @@ export function GridNumberCell({
       <InPlaceFade id={open ? 'open' : String(value)}>
         {editing != null ? (
           <View style={[style, styles.open]} onLayout={place}>
-            <TextInput
-              accessibilityLabel={`Edit ${label}`}
-              testID={inputID}
-              {...editing}
-              style={[textStyle, styles.filling]}
-            />
+            {field(editing, [textStyle, styles.filling])}
           </View>
         ) : (
           shut(Hold)
@@ -282,22 +324,17 @@ export function GridNumberCell({
         style={[style, { alignSelf: 'stretch', paddingVertical: 4 }]}
         onLayout={place}
       >
-        <TextInput
-          accessibilityLabel={`Edit ${label}`}
-          testID={inputID}
-          {...editing}
-          style={[
-            textStyle,
-            {
-              width: '100%',
-              flex: 1,
-              paddingHorizontal: 4,
-              paddingVertical: 0,
-              borderWidth: 1,
-              borderColor: OPEN_BORDER
-            }
-          ]}
-        />
+        {field(editing, [
+          textStyle,
+          {
+            width: '100%',
+            flex: 1,
+            paddingHorizontal: 4,
+            paddingVertical: 0,
+            borderWidth: 1,
+            borderColor: OPEN_BORDER
+          }
+        ])}
       </View>
     )
   return shut(Pressable)
@@ -325,7 +362,9 @@ const styles = StyleSheet.create({
  * leaving the cell saves the open one first; a refused or failed save keeps
  * it open, with its text selected, and names why. `flush` saves the open
  * cell for a screen action, such as a native tap on a button, that leaves
- * the cell focused.
+ * the cell focused. What is typed is the open cell's own until then, read
+ * through a ref: its host draws as a cell opens or closes, not as one is
+ * typed in.
  */
 export function useGridNumberEditor({
   divisionIds,
@@ -361,7 +400,7 @@ export function useGridNumberEditor({
   /** Saves the open cell, if any: true once nothing is left unsaved. */
   flush: () => Promise<boolean>
 } {
-  const [edit, setEdit] = useState<Edit>()
+  const [edit, setEdit] = useState<GridCell>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // Bumped by each refusal, so the same message twice still reselects.
@@ -371,6 +410,14 @@ export function useGridNumberEditor({
   const pending = useRef<Promise<boolean> | undefined>(undefined)
   const mounted = useRef(true)
   const refocus = useRef(false)
+  // The message as last said: React draws the host once more for a state set to
+  // what it already is, and with it every row of the grid.
+  const said = useRef('')
+  const say = (message: string): void => {
+    if (message === said.current) return
+    said.current = message
+    setError(message)
+  }
   const update = (next: Edit | undefined): void => {
     active.current = next
     setEdit(next)
@@ -409,7 +456,7 @@ export function useGridNumberEditor({
     }
   }, [openCell])
   const refuse = (message: string): false => {
-    setError(message)
+    say(message)
     setRefusals(n => n + 1)
     refocus.current = true
     return false
@@ -420,13 +467,13 @@ export function useGridNumberEditor({
     if (held == null) return true
     if (held.value !== '' && Number(held.value) === Number(held.before)) {
       update(undefined)
-      setError('')
+      say('')
       return true
     }
     const refused = numberRefusal(held.column, titleOf(held.column), held.value)
     if (refused != null) return refuse(refused)
     const task = (async (): Promise<boolean> => {
-      setError('')
+      say('')
       setSaving(true)
       try {
         const failure = await onSave(
@@ -460,7 +507,7 @@ export function useGridNumberEditor({
     if (pending.current != null) return
     refocus.current = false
     update(undefined)
-    setError('')
+    say('')
   }
   const activate = (cell: GridCell): void => {
     const value = valueOf(cell.divisionId, cell.column)
@@ -482,6 +529,15 @@ export function useGridNumberEditor({
   const save = (): void => {
     finish().catch(() => undefined)
   }
+  const [draft] = useState<NumberDraft>(() => ({
+    read: () => active.current?.value ?? '',
+    write: value => {
+      if (pending.current != null || active.current == null) return false
+      active.current = { ...active.current, value }
+      say('')
+      return true
+    }
+  }))
   return {
     error,
     flush: finish,
@@ -503,7 +559,7 @@ export function useGridNumberEditor({
               ? undefined
               : {
                   ref: input,
-                  value: edit.value,
+                  draft,
                   autoFocus: true,
                   selectTextOnFocus: true,
                   maxLength: 3,
@@ -519,15 +575,6 @@ export function useGridNumberEditor({
                     : {}),
                   returnKeyType: 'done',
                   submitBehavior: 'blurAndSubmit',
-                  onChangeText: text => {
-                    if (pending.current == null && active.current != null) {
-                      update({
-                        ...active.current,
-                        value: text.replace(/\D/g, '')
-                      })
-                      setError('')
-                    }
-                  },
                   // Selected a tick later too, so typing replaces the number
                   // on every platform.
                   onFocus: () => {
