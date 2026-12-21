@@ -206,6 +206,8 @@ const tsSuites = [
   // division's date range once had.
   'src/app/theme/tokens.test.ts',
   'src/app/navigation/routes.test.ts',
+  // A venue registered from its place's own screen is still that screen.
+  'src/app/navigation/stackScene.test.ts',
   // Practice Scheduling 4: who owns a venue, and a division's practice saves
   // waited for before their count is read back.
   'src/server/venues/ownership.unit.test.ts',
@@ -239,6 +241,9 @@ const appSuites = [
   'src/app/screens/FieldManagerScreen.test.tsx',
   'src/app/screens/VenueScreen.test.tsx',
   'src/app/screens/FieldScreen.test.tsx',
+  // The setting rows those screens hold, and the umpire screen's beside them.
+  'src/app/components/settings/settingRows.test.tsx',
+  'src/app/umpires/notificationsScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
   // Practice Scheduling 4: an event's map draws nothing when Google's cannot.
@@ -313,10 +318,10 @@ const appSuites = [
   'src/app/screens/LeagueTimeWindowsList.test.tsx',
   'src/app/screens/LeagueFieldTimesScreen.test.tsx',
   // Their sections' motion, and the shell's toast.
+  'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/Reveal.test.tsx',
   'src/app/components/Moved.test.tsx',
   'src/app/components/modalPresence.test.tsx',
-  'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/SuccessToast.test.tsx'
 ]
 

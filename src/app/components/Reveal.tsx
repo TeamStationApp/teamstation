@@ -31,7 +31,13 @@ import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
-import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  fromFirstFrame,
+  SIZE_EASE
+} from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -206,6 +212,22 @@ function pin(
   box.style.height = `${height}px`
   box.style.overflow = 'hidden'
   if (opacity != null) box.style.opacity = String(opacity)
+}
+
+/**
+ * On the web, keeps the box around a view unseen until its fade in starts,
+ * with the next frame: Reanimated hides an entering view only in its first
+ * render, so another before that frame would show it whole.
+ */
+function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.opacity = '0'
+  // Asked for after Reanimated's own, which has set the fade by then.
+  requestAnimationFrame(() => {
+    box.style.opacity = ''
+  })
 }
 
 /** What hears each view's height, as the browser lays it out. */
@@ -533,13 +555,21 @@ function MovingReveal({
     },
     [height, stands, tell]
   )
-  // Eases to a height: from `from` as a change of its own starts, or else from
-  // where it is, to one its children took. Coming, or back again, it fades in
-  // with it (`shows`).
   // With `swaps`, when the old card will have faded, for it to shrink from.
   const fadedAt = useRef(0)
+  // Eases to a height: from `from` as a change of its own starts, or else from
+  // where it is, to one its children took: one they are easing to already
+  // (`following`), whose frames it does not wait for. Coming, or back again, it
+  // fades in with it (`shows`).
   const ease = useCallback(
-    (to: number, from?: number, shows = false) => {
+    (
+      to: number,
+      {
+        from,
+        shows = false,
+        following = false
+      }: { from?: number; shows?: boolean; following?: boolean } = {}
+    ) => {
       target.current = to
       standing.current = false
       // A move that still waits goes to the last height asked for.
@@ -559,12 +589,13 @@ function MovingReveal({
           'worklet'
           if (finished === true && autoAtRest) height.value = AUTO
         }
+        const first = following ? (timing: number) => timing : fromFirstFrame
         const easing = gently
           ? steadyTiming(end, GENTLE, done)
           : held
             ? byFrames(withTiming(end, SIZE, done), ONE_FRAME)
             : web || sizing.current
-              ? withTiming(end, SIZE, done)
+              ? first(withTiming(end, SIZE, done))
               : phoneSize(end, done)
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
@@ -574,7 +605,7 @@ function MovingReveal({
           : steady
             ? steadyTiming(1, SHOW)
             : web
-              ? withTiming(1, SHOW)
+              ? fromFirstFrame(withTiming(1, SHOW))
               : phoneFade(1)
       }
       if (from == null) begin()
@@ -612,10 +643,11 @@ function MovingReveal({
         const at = height.value + next - was
         pin(inner.current, at)
         height.value = at
-        ease(next)
+        ease(next, { following: true })
         return
       }
-      if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
+      if (Math.abs((target.current ?? next) - next) >= 1)
+        ease(next, { following: true })
     },
     [ease, height, autoAtRest, stands]
   )
@@ -624,7 +656,7 @@ function MovingReveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      ease(to, least, true)
+      ease(to, { from: least, shows: true })
     },
     [ease, least]
   )
@@ -688,7 +720,10 @@ function MovingReveal({
     heldBox.current = null
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
-      if (!moving) return
+      if (!moving) {
+        hideUntilFade(inner.current)
+        return
+      }
       growing.current = true
       pin(inner.current, 0, 0)
       height.value = least
@@ -717,8 +752,10 @@ function MovingReveal({
         const back = now ?? natural.current
         if (back == null) {
           height.value = AUTO
-          opacity.value = web ? withTiming(1, SHOW) : phoneFade(1)
-        } else ease(back, height.value, true)
+          opacity.value = web
+            ? fromFirstFrame(withTiming(1, SHOW))
+            : phoneFade(1)
+        } else ease(back, { from: height.value, shows: true })
         return
       }
       if (now == null) return
@@ -748,7 +785,7 @@ function MovingReveal({
       pin(inner.current, before)
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
-      ease(now, before)
+      ease(now, { from: before })
       return
     }
     if (was?.shown !== true) return
@@ -783,7 +820,7 @@ function MovingReveal({
       : held
         ? byFrames(withTiming(least, SIZE, done), ONE_FRAME)
         : web
-          ? withTiming(least, SIZE, done)
+          ? fromFirstFrame(withTiming(least, SIZE, done))
           : phoneSize(least, done)
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
@@ -792,7 +829,7 @@ function MovingReveal({
       : steady
         ? steadyTiming(0, GENTLE)
         : web
-          ? withTiming(0, HIDE)
+          ? fromFirstFrame(withTiming(0, HIDE))
           : phoneFade(0)
   })
 
