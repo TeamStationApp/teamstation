@@ -126,6 +126,9 @@ function PracticesStep({
   )
 }
 
+
+/** UI mockup: the size and exhibition steps are gone. */
+const REMOVED_STEPS = false as boolean
 /**
  * A change of the division's settings, or one worked out from the settings as
  * they are when it is written, so one that waited behind another write
@@ -343,9 +346,9 @@ export function ScheduleDivisionScreen({
   const steps = stepNumbers([
     'windows',
     'blackouts',
-    'size',
+    ...(REMOVED_STEPS ? (['size'] as const) : []),
     'fields',
-    'exhibition',
+    ...(REMOVED_STEPS ? (['exhibition'] as const) : []),
     ...(onOpenPractices != null ? (['practices'] as const) : [])
   ])
   // The fields the list draws: one with a size, or one already chosen,
@@ -474,6 +477,9 @@ export function ScheduleDivisionScreen({
             save({ blackouts }, 'Blackout days saved.')
           }}
         />
+        {/* UI mockup: size is set on the Auto-Scheduler's tables. */}
+        {REMOVED_STEPS && (
+          <>
         <StepHeader step={steps.size} title="Choose required field size" />
         {/* The scope around the card, so the card draws its dividers
             between the rows. */}
@@ -510,6 +516,8 @@ export function ScheduleDivisionScreen({
             ))}
           </ListCard>
         </CardThemeScope>
+          </>
+        )}
         <StepHeader
           step={steps.fields}
           title="Select fields to use"
@@ -629,6 +637,9 @@ export function ScheduleDivisionScreen({
             </ListCard>
           </CardThemeScope>
         )}
+        {/* UI mockup: exhibition teams leave auto scheduling. */}
+        {REMOVED_STEPS && (
+          <>
         <StepHeader
           step={steps.exhibition}
           title="Select exhibition teams"
@@ -679,6 +690,8 @@ export function ScheduleDivisionScreen({
               ))}
             </ListCard>
           </CardThemeScope>
+        )}
+          </>
         )}
         {onOpenPractices != null && (
           <PracticesStep

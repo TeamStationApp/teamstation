@@ -59,6 +59,11 @@ import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import { ScheduleSendSheet } from './ScheduleSendSheet'
+import { MockAutoScheduler } from './schedulingMock/MockAutoScheduler'
+import { type RankKind, seed } from './schedulingMock/mockStore'
+
+/** UI mockup: the screen draws the multi-league mock over its real setup. */
+const MOCKUP = true
 
 const BUILT_AT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -105,7 +110,10 @@ export function AutoSchedulerScreen({
   onOpenDivision,
   onOpenDivisionPage,
   onOpenPracticePreview,
-  onOpenPreview
+  onOpenPreview,
+  onFieldManagerFor,
+  onOpenGroups,
+  onOpenRanks
 }: {
   client: TeamStationClient
   leagueId: string
@@ -117,6 +125,10 @@ export function AutoSchedulerScreen({
   onOpenDivisionPage: (divisionId: string) => void
   onOpenPracticePreview: (previewId: string) => void
   onOpenPreview: (previewId: string) => void
+  /** Mockup: a run league's Field Manager. */
+  onFieldManagerFor?: (leagueId: string) => void
+  onOpenGroups?: () => void
+  onOpenRanks?: (kind: RankKind, leagueId: string) => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -174,6 +186,23 @@ export function AutoSchedulerScreen({
   // A division's or a field's screen, pushed over this one, saves what this
   // holds a copy of, and a save here sends back the whole of it.
   const reveals = useSceneReveals()
+  const [mockReady, setMockReady] = useState(false)
+  useEffect(() => {
+    if (setup == null || mockReady) return
+    const done = (name: string, imageUrl: string | null): void => {
+      seed(leagueId, name, imageUrl, setup)
+      setMockReady(true)
+    }
+    client.group({ kind: 'league', id: leagueId }).then(
+      detail => {
+        const group = detail.group as { name?: string; imageUrl?: string | null }
+        done(group.name ?? leagueName ?? 'Your league', group.imageUrl ?? null)
+      },
+      () => {
+        done(leagueName ?? 'Your league', null)
+      }
+    )
+  }, [client, leagueId, leagueName, setup, mockReady])
   useEffect(() => {
     const current = begin()
     setError('')
@@ -419,6 +448,25 @@ export function AutoSchedulerScreen({
             </>
           )}
         </View>
+      </Screen>
+    )
+  if (MOCKUP)
+    return (
+      <Screen scrollRef={page} wide>
+        {mockReady ? (
+          <MockAutoScheduler
+            onFieldManager={id => {
+              if (onFieldManagerFor != null) onFieldManagerFor(id)
+              else onFieldManager()
+            }}
+            onOpenGroups={() => onOpenGroups?.()}
+            onOpenRanks={(kind, id) => onOpenRanks?.(kind, id)}
+            onOpenDivision={onOpenDivision}
+            onOpenDivisionPage={onOpenDivisionPage}
+          />
+        ) : (
+          <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
+        )}
       </Screen>
     )
   const divisions = chosenDivisions(setup)

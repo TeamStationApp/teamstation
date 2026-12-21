@@ -9,6 +9,7 @@ import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { currentPosition, type Position } from '../platform/currentPosition'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { useMock } from './schedulingMock/mockStore'
 
 const GROUP_TITLES: Record<VenueSummary['group'], string> = {
   yours: 'Your leagues’ venues',
@@ -22,11 +23,14 @@ const GROUP_TITLES: Record<VenueSummary['group'], string> = {
  * Maps after those.
  */
 export function FieldManagerScreen({
+  leagueId,
   client,
   onOpenVenue,
   onOpenPlace,
   locate = currentPosition
 }: {
+  /** UI mockup: the run league whose fields these are. */
+  leagueId?: string
   client: TeamStationClient
   onOpenVenue: (venueId: string) => void
   onOpenPlace: (placeId: string) => void
@@ -35,6 +39,9 @@ export function FieldManagerScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const mock = useMock()
+  const mockLeague =
+    leagueId == null ? undefined : mock.leagues.find(l => l.id === leagueId)
   const [query, setQuery] = useState('')
   const [position, setPosition] = useState<Position | null | undefined>()
   const [items, setItems] = useState<VenueSummary[]>()
@@ -99,6 +106,9 @@ export function FieldManagerScreen({
         <Text accessibilityRole="header" style={styles.title}>
           Field Manager
         </Text>
+        {mockLeague != null && (
+          <Text style={styles.mockLeague}>{mockLeague.name}</Text>
+        )}
         <TextField
           label="Search venues"
           value={query}
@@ -210,6 +220,16 @@ export function VenueCard({
 }
 
 export const getStyles = cacheStyles((theme: Theme) => ({
+  mockLeague: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.secondaryTextColor
+  },
+  mockLeague: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.secondaryTextColor
+  },
   page: { gap: theme.rem(1) },
   title: {
     fontFamily: theme.primaryTextFont,

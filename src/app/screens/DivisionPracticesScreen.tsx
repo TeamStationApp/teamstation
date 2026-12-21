@@ -36,6 +36,7 @@ import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
+import { PreferredTimesTable } from './schedulingMock/PreferredTimesTable'
 import {
   savePracticeDraft,
   waitForPracticeSettings
@@ -121,7 +122,14 @@ function practiceRows(
 const blockTestID = (index: number): string => `practice-block-${index + 1}`
 
 /** Every step the screen shows, numbered in this order. */
-const STEPS = stepNumbers(['fields', 'settings', 'windows', 'blackouts'])
+const STEPS = stepNumbers(['fields', 'windows', 'blackouts', 'preferences'])
+
+/** UI MOCKUP ONLY: a window's own practice settings, held in memory by its first day. */
+interface WindowPractice {
+  minutes: number
+  sameSlot: boolean
+  shareTeams: number
+}
 
 /**
  * The name of what opens the registry: the first step's header action while
@@ -143,11 +151,13 @@ export function DivisionPracticesScreen({
   const handoff = useTitleHandoff('Schedule Practices')
   const [settings, setSettings] = useState<PracticeSettings>()
   const [fields, setFields] = useState<Field[]>([])
-  const [division, setDivision] = useState<{ name: string; start: string }>()
+  const [division, setDivision] = useState<{ name: string; start: string; teams: string[] }>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [picking, setPicking] = useState(false)
-  const [length, setLength] = useState(false)
+  // The window whose practice length is being chosen, by its first day.
+  const [length, setLength] = useState<string>()
+  const [perWindow, setPerWindow] = useState<Record<string, WindowPractice>>({})
   const session = useRef<
     | {
         /** The division it edits, which the screen may since have left. */
@@ -195,7 +205,8 @@ export function DivisionPracticesScreen({
           throw new Error('This division is no longer part of the league.')
         setDivision({
           name: division.name,
-          start: division.divisionDates?.startsOn ?? division.settings.startsOn
+          start: division.divisionDates?.startsOn ?? division.settings.startsOn,
+          teams: division.teams.map(team => team.name)
         })
         setFields([
           ...new Map(
@@ -369,32 +380,6 @@ export function DivisionPracticesScreen({
                 onPress={pickField}
               />
             )}
-            <StepHeader step={STEPS.settings} title="Practice settings" />
-            <CardThemeScope>
-              <ListCard>
-                <PracticeLengthRow
-                  minutes={settings.practiceMinutes}
-                  onPress={() => {
-                    setLength(true)
-                  }}
-                />
-                <SettingToggleRow
-                  label="Prefer same day each week"
-                  value={settings.sameSlot}
-                  onChange={sameSlot => {
-                    persist(before => ({ ...before, sameSlot }))
-                  }}
-                />
-                <SettingStepperRow
-                  label="Number of other teams to share practice time and field"
-                  steps={shares}
-                  value={settings.shareTeams}
-                  onChange={shareTeams => {
-                    persist(before => ({ ...before, shareTeams }))
-                  }}
-                />
-              </ListCard>
-            </CardThemeScope>
             <StepHeader
               step={STEPS.windows}
               title="Date windows"
@@ -409,7 +394,46 @@ export function DivisionPracticesScreen({
               minuteStep={30}
               make={makeBlock}
               validate={checkBlocks}
-              rows={practiceRows}
+              rows={(block, update) => {
+                const own: WindowPractice = perWindow[block.from] ?? {
+                  minutes: settings.practiceMinutes,
+                  sameSlot: settings.sameSlot,
+                  shareTeams: settings.shareTeams
+                }
+                const put = (patch: Partial<WindowPractice>): void => {
+                  setPerWindow(current => ({
+                    ...current,
+                    [block.from]: { ...own, ...patch }
+                  }))
+                }
+                return [
+                  ...practiceRows(block, update),
+                  <PracticeLengthRow
+                    key="length"
+                    minutes={own.minutes}
+                    onPress={() => {
+                      setLength(block.from)
+                    }}
+                  />,
+                  <SettingToggleRow
+                    key="sameSlot"
+                    label="Prefer same day each week"
+                    value={own.sameSlot}
+                    onChange={sameSlot => {
+                      put({ sameSlot })
+                    }}
+                  />,
+                  <SettingStepperRow
+                    key="share"
+                    label="Number of other teams to share practice time and field"
+                    steps={shares}
+                    value={own.shareTeams}
+                    onChange={shareTeams => {
+                      put({ shareTeams })
+                    }}
+                  />
+                ]
+              }}
               testID={blockTestID}
               saving={unanswered > 0}
               scrollToKeyboard={scrollToKeyboard}
@@ -435,6 +459,16 @@ export function DivisionPracticesScreen({
                 persist(before => ({ ...before, timedBlackouts }))
               }}
             />
+            <StepHeader
+              step={STEPS.preferences}
+              title="Preferred practice times"
+              note={String(division.teams.length)}
+            />
+            <Text style={styles.preferenceNote}>
+              Preferences, not promises: the scheduler uses them when it can
+              and cannot guarantee them.
+            </Text>
+            <PreferredTimesTable teams={division.teams} />
           </>
         )}
       </View>
@@ -467,19 +501,29 @@ export function DivisionPracticesScreen({
           }}
         />
       )}
-      {length && (
+      {length != null && settings != null && (
         <ChoiceSheet
           title="Practice length"
           scrollable
           choices={lengths.map(minutes => ({
             label: `${minutes} minutes`,
-            selected: settings?.practiceMinutes === minutes,
+            selected:
+              (perWindow[length]?.minutes ?? settings.practiceMinutes) ===
+              minutes,
             onPress: () => {
-              persist(before => ({ ...before, practiceMinutes: minutes }))
+              setPerWindow(current => ({
+                ...current,
+                [length]: {
+                  minutes,
+                  sameSlot: current[length]?.sameSlot ?? settings.sameSlot,
+                  shareTeams:
+                    current[length]?.shareTeams ?? settings.shareTeams
+                }
+              }))
             }
           }))}
           onClose={() => {
-            setLength(false)
+            setLength(undefined)
           }}
         />
       )}
@@ -524,5 +568,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   meta: { fontFamily: theme.regularTextFont, color: theme.secondaryTextColor },
-  error: { color: theme.dangerColor }
+  error: { color: theme.dangerColor },
+  preferenceNote: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    color: theme.secondaryTextColor
+  }
 }))
