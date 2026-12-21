@@ -94,8 +94,9 @@ export const OWNER = 'teamstation:teamstation'
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
+// An Error's message, never a thrown value's own text: anything else is an unexpected failure.
 const message = error =>
-  error instanceof Error ? error.message : String(error)
+  error instanceof Error ? error.message : 'unexpected failure'
 const fail = (status, text) => Object.assign(new Error(text), { status })
 
 /**

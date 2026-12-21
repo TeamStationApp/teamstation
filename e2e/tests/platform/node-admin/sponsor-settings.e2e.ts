@@ -161,10 +161,15 @@ async function editAndReset(ctx: HarnessContext): Promise<void> {
     expect(await shownValue(web, LANDSCAPE1_WIDTH)).equals('33⅓%')
     // The sponsor groups, from their header down.
     await scrollTo(web, byLabelStart(`${SINGLE_SIDE}: `))
+    // Where the long page stands, and so its scrollbar's thumb, follows
+    // how far the run scrolled to bring the groups up.
+    const unbarDefaults = await maskNodeWide(web, 'scrollbar')
     await ctx.checkpoint('defaults', {
       expect: [{ text: `${SINGLE_SIDE}: 5%` }],
-      golden: {}
+      // The sidebar's initials tile is tinted from the admin's id.
+      golden: await stableGolden(web, setup.world.nonce, [`#${NODE_WIDE}`])
     })
+    await unbarDefaults()
     await pick(web, SINGLE_SIDE, 'Side margin 10%')
     await pick(web, LANDSCAPE1_WIDTH, 'Largest width 25%')
     await tapButton(web, 'Save')
@@ -409,8 +414,9 @@ async function sampleUpload(ctx: HarnessContext): Promise<void> {
       readBack: async () => {
         // The preview is the uploaded sample, served whole. This page's
         // browser plays no H.264, so its playing is not asked.
+        let src: string | null = null
         await eventually(async () => {
-          const src = await nl.page.evaluate(() => {
+          src = await nl.page.evaluate(() => {
             const video = document.querySelector<HTMLVideoElement>(
               'video[aria-label="Sample game video"]'
             )
@@ -420,6 +426,11 @@ async function sampleUpload(ctx: HarnessContext): Promise<void> {
           expect(src, 'the sample video').equals(after.url)
         }, 60_000)
         const served = await fetch(after.url, { method: 'HEAD' })
+        appendFileSync(
+          ctx.artifact('sample-upload.log'),
+          `The National League's preview's video source: ${String(src)}\n` +
+            `$ curl -sSI ${after.url}\nHTTP ${served.status} content-length: ${served.headers.get('content-length')}\n\n`
+        )
         expect(served.status, 'the sample is served').equals(200)
         expect(Number(served.headers.get('content-length'))).equals(
           readFileSync(files.good).byteLength

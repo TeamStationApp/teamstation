@@ -51,8 +51,9 @@ export const HEALTH_EVERY_MS = 500
 /** One health probe's own limit. */
 export const PROBE_MS = 3000
 
+// An Error's message, never a thrown value's own text: anything else is an unexpected failure.
 const message = error =>
-  error instanceof Error ? error.message : String(error)
+  error instanceof Error ? error.message : 'unexpected failure'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /** Whether the request carries `Bearer <token>`, compared in constant time. */
@@ -323,8 +324,13 @@ export async function start({ host, port, ...options }) {
   const handle = restarter(options)
   const server = createServer((req, res) => {
     handle(req, res).catch(error => {
-      if (!res.headersSent) res.writeHead(500)
-      res.end(message(error))
+      // Headers already sent: the answer can only end.
+      if (res.headersSent) return res.end()
+      res.writeHead(500, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store'
+      })
+      res.end(JSON.stringify({ error: message(error) }))
     })
   })
   await new Promise((resolve, reject) => {

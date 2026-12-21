@@ -2904,7 +2904,10 @@ function lineup(ctx: Ctx, action: LineupAction): void {
   }
   if (action.setup == null) {
     const sideName = action.side
-    if (sideName == null) refuse('malformed', 'Say which team')
+    // A visible throw, not refuse(), so static analysis sees the side is away
+    // or home before setup.sides is indexed with it.
+    if (sideName !== 'away' && sideName !== 'home')
+      throw new Refused({ code: 'malformed', message: 'Say which team' })
     const team = setup.sides[sideName]
     if (action.kind === 'battingOrder') {
       if (action.order == null) refuse('malformed', 'Give the whole order')

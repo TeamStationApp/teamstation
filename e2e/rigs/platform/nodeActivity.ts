@@ -416,7 +416,8 @@ export const NODE_WIDE = 'e2e-node-wide-mask'
  * worlds change, marked for `worldGolden`'s mask, and returns what takes it
  * away again: `main`, the content beside a wide window's sidebar (Home's
  * recent games are every world's), or `scrollbar`, the page's scrollbar,
- * whose thumb is as long as that content. It draws nothing and moves
+ * whose thumb is as long as that content, classic or overlay (a strip
+ * inside the scroller's right edge). It draws nothing and moves
  * nothing, so the rest of the frame is compared as it is.
  */
 export async function maskNodeWide(
@@ -434,22 +435,31 @@ export async function maskNodeWide(
           width: window.innerWidth - r.right, height: window.innerHeight - r.top }
       }
     } else {
-      // The largest scroller that draws a bar: the page's own, or an
-      // element's, where the screen scrolls inside one (the document
-      // itself then draws none).
+      // The largest scroller: the page's own, or an element's, where the
+      // screen scrolls inside one (the document itself then does not scroll).
+      // A classic bar takes its own width beside the content; an overlay
+      // bar (macOS) takes none and is drawn over the scroller's right edge,
+      // so its strip is taken from inside that edge.
+      const OVERLAY_BAR = 16
+      const root = document.documentElement
+      const scrolls = (node, style) => /^(auto|scroll|overlay)$/.test(style.overflowY) &&
+        node.scrollHeight > node.clientHeight + 4
       let area = 0
-      let bar = window.innerWidth - document.documentElement.clientWidth
-      let left = document.documentElement.clientWidth
-      if (bar > 4) area = window.innerWidth * window.innerHeight
+      let bar = window.innerWidth - root.clientWidth
+      let left = root.clientWidth
+      if (bar > 4 || (root.scrollHeight > window.innerHeight + 4 &&
+          !/^(hidden|clip)$/.test(getComputedStyle(root).overflowY)))
+        area = window.innerWidth * window.innerHeight
       for (const node of document.querySelectorAll('body *')) {
         const r = node.getBoundingClientRect()
-        const width = r.width - node.clientLeft - node.clientWidth
-        if (node.scrollHeight > node.clientHeight + 4 && width > 4 &&
-            r.width * r.height > area) {
-          area = r.width * r.height
-          bar = width
-          left = r.left + node.clientLeft + node.clientWidth
-        }
+        if (r.width * r.height <= area || !scrolls(node, getComputedStyle(node))) continue
+        area = r.width * r.height
+        bar = r.width - node.clientLeft - node.clientWidth
+        left = r.left + node.clientLeft + node.clientWidth
+      }
+      if (area > 0 && bar <= 4) {
+        left = left - OVERLAY_BAR
+        bar = OVERLAY_BAR
       }
       if (area > 0) box = { left: left, top: 0, width: bar, height: window.innerHeight }
     }

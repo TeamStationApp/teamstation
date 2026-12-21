@@ -486,6 +486,7 @@ describe('dictation route', function () {
       }
       if (typeof probe.shouldUpgradeCallback !== 'function') this.skip()
       const lone = createServer((request, response) => {
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8')
         response.end(`plain ${String(request.url)}`)
       })
       const handle = attachDictation(lone, {
@@ -523,6 +524,7 @@ describe('dictation route', function () {
       })
       expect(h2c).match(/^HTTP\/1\.1 200/)
       expect(h2c).includes('plain /api/v1/health')
+      expect(h2c.toLowerCase()).includes('content-type: text/plain')
       handle.close()
       // Detached, the server is as it was before.
       expect(lone.listenerCount('upgrade')).equals(0)

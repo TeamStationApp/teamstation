@@ -7920,7 +7920,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'A node administrator replaces the sponsor sample video',
           description:
-            'The raw bytes of an MP4 the previews of a league with no footage of its own play. The server only checks it, never changes it: H.264 or HEVC, 1920 × 1080, at most 60 fps, 2 minutes and 120 MB. A refusal is a 400 with the sentence the screen shows. Nothing past 120 MB is kept: the rest of a body up to 240 MB is read and dropped before the refusal, and a longer one is cut off. The file is stored at a new key, which becomes `sponsors.sampleKey`. Node administrators only; nobody else’s body is read.',
+            'The raw bytes of an MP4 the previews of a league with no footage of its own play. The server only checks it, never changes it: H.264 or HEVC, 1920 × 1080, at most 60 fps, 2 minutes and 120 MB. A refusal is a 400 with the sentence the screen shows. Nothing past 120 MB is kept: the rest of a body up to 240 MB is read and dropped before the refusal, and a longer one is cut off. The file is stored at a new key, which becomes `sponsors.sampleKey`. Node administrators only; nobody else’s body is read. Each server process lets one account upload at most 20 times in 15 minutes; past that the upload is a 429 `rateLimited`, read no further, its `details.retryAfterSec` the wait.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,
@@ -7938,6 +7938,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             400: errorResponse,
             401: errorResponse,
             403: errorResponse,
+            429: errorResponse,
             503: errorResponse
           }
         }

@@ -995,6 +995,28 @@ describe('the builder', () => {
     assert.equal(readlinkSync(site), join(app, 'dist'))
   })
 
+  it("answers a thrown value that is not an Error as 500 'unexpected failure', never its text, and an Error with its message", async () => {
+    for (const [thrown, error] of [
+      [{ secret: 'a thrown object' }, 'unexpected failure'],
+      ['a thrown string', 'unexpected failure'],
+      [new Error('chown broke'), 'chown broke']
+    ]) {
+      const { call, said } = await builderAt({
+        fake: fakeRun(argv => {
+          if (argv[0] === 'chown') throw thrown
+        })
+      })
+      assert.deepEqual(
+        await call('POST', SERVE_ROUTE, {
+          api: 'current',
+          config: { chatHistoryRecoveryEnabled: false }
+        }),
+        { status: 500, body: { error } }
+      )
+      assert.equal(said.at(-1), `POST ${SERVE_ROUTE} failed: ${error}`)
+    }
+  })
+
   it('puts back the drop-in that was there and restarts on it when a switched API fails its health or restart, saying what it runs', async () => {
     const dropIn = join(dir, 'dropin', DROP_IN)
     // The health check fails while the drop-in serves a sick build's API (or always, once `everything` is set).

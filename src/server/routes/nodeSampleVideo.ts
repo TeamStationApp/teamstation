@@ -3,9 +3,15 @@ import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type Request, type Response, Router } from 'express'
+import { rateLimit, type RateLimitInfo } from 'express-rate-limit'
 import type { Kysely } from 'kysely'
 
-import { badRequest, unauthorized, unavailable } from '../../common/errors'
+import {
+  badRequest,
+  rateLimited,
+  unauthorized,
+  unavailable
+} from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
   SAMPLE_MAX_BYTES,
@@ -29,7 +35,16 @@ export interface NodeSampleVideoOptions {
   uploadsDir: string
   /** The clock that dates the stored object's key; the real one by default. */
   clock?: () => Date
+  /** How often one account may upload; `SAMPLE_UPLOAD_LIMIT` by default. */
+  uploadLimit?: { windowMs: number; limit: number }
 }
+
+/**
+ * How often one account may upload the sample: far more than replacing it
+ * by hand takes, and short of a script storing and probing file after file.
+ * Each server process counts on its own, so the cap holds per process.
+ */
+export const SAMPLE_UPLOAD_LIMIT = { windowMs: 15 * 60_000, limit: 20 }
 
 /** What the screen says of a file past the cap, read no further. */
 const TOO_LARGE = sampleSizeProblem(SAMPLE_MAX_BYTES + 1)!
@@ -143,7 +158,8 @@ async function firstBytes(path: string, count: number): Promise<Uint8Array> {
  *   never changed: an MP4 of H.264 or HEVC, 1920 × 1080, at most 60 fps, two minutes
  *   and 120 MB. A file that does not fit is a 400 with the screen's
  *   sentence, and one past 120 MB is not kept past the cap. The upload it
- *   replaces is deleted from the Space once the new key is saved.
+ *   replaces is deleted from the Space once the new key is saved. One
+ *   account's uploads past `SAMPLE_UPLOAD_LIMIT` are a 429 `rateLimited`.
  */
 export function nodeSampleVideoRoutes(
   db: Kysely<Database>,
@@ -152,9 +168,29 @@ export function nodeSampleVideoRoutes(
 ): Router {
   const router = Router()
   const clock = options.clock ?? (() => new Date())
+  // Per account, after the caller is known and before anything is read. An
+  // allowed upload carries no rate headers, so it answers as it did.
+  const sampleLimit = rateLimit({
+    ...(options.uploadLimit ?? SAMPLE_UPLOAD_LIMIT),
+    standardHeaders: false,
+    legacyHeaders: false,
+    keyGenerator: req => req.actor!.userId,
+    handler: (req, _res, next) => {
+      const resetTime = (req as Request & { rateLimit?: RateLimitInfo })
+        .rateLimit?.resetTime
+      const wait =
+        resetTime == null
+          ? 1
+          : Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000))
+      next(
+        rateLimited('Too many sample video uploads. Try again shortly.', wait)
+      )
+    }
+  })
   router.put(
     '/node/sponsor-sample',
     requireActor,
+    sampleLimit,
     withAsync(async (req, res) => {
       if (req.actor == null) throw unauthorized()
       // Who may first: nobody else's body is read.
