@@ -580,6 +580,179 @@ async function isAndroid(device: any): Promise<boolean> {
 /** How long a covered field's scroll into view may take. */
 const SCROLL_MS = 10000
 
+type Bounds = NonNullable<FocusNode['bounds']>
+
+/** How far above the keyboard a bar it raises may reach: the iPad's shortcut bar, Safari's form toolbar. */
+const BAR_MAX = 120
+
+/**
+ * `box` in the app's axes, and whether it was listed turned: on an iPad in
+ * landscape XCUITest lists the keyboard in the portrait axes (370 wide and
+ * 1210 tall in a 1210 by 834 app), so a node taller than the screen is read
+ * turned: its width is its height, and its x its distance up from the
+ * screen's bottom, counted from `base`'s (the keyboard's own x, 3 there).
+ */
+function inAppAxes(
+  screen: Bounds,
+  box: Bounds,
+  base: number = box.x
+): { box: Bounds; turned: boolean } {
+  if (box.height <= screen.height + 1) return { box, turned: false }
+  return {
+    box: {
+      x: screen.x,
+      y: screen.y + screen.height - (box.x - base) - box.width,
+      width: box.height,
+      height: box.width
+    },
+    turned: true
+  }
+}
+
+/** Whether `box` reaches into the screen: a parked keyboard sits wholly past one edge. */
+function reachesInto(screen: Bounds, box: Bounds): boolean {
+  return (
+    box.y < screen.y + screen.height &&
+    box.y + box.height > screen.y &&
+    box.x < screen.x + screen.width &&
+    box.x + box.width > screen.x
+  )
+}
+
+/**
+ * The on-screen keyboard's node, in the app's axes, or nothing when the
+ * tree shows none on screen. iOS 27 leaves a closed keyboard's node parked
+ * past the window (y 869 on an 852 pt phone, `keyboardOnScreen`); a node
+ * listed turned is checked in the portrait axes it is listed in, where a
+ * parked one lies past the portrait screen's edge.
+ */
+function keyboardOf(
+  screen: Bounds,
+  nodes: FocusNode[]
+): { node: FocusNode; box: Bounds; listedX: number } | undefined {
+  for (const node of nodes) {
+    if (node.type !== 'Keyboard' || node.bounds == null) continue
+    const { box, turned } = inAppAxes(screen, node.bounds)
+    const listed = turned
+      ? {
+          x: screen.x,
+          y: screen.y,
+          width: screen.height,
+          height: screen.width
+        }
+      : screen
+    if (reachesInto(listed, node.bounds))
+      return { node, box, listedX: node.bounds.x }
+  }
+  return undefined
+}
+
+/**
+ * Where the on-screen keyboard's top edge is, in the app's points, or
+ * nothing when the tree shows no keyboard on screen (`keyboardOf`).
+ */
+export function keyboardTop(
+  screen: Bounds | undefined,
+  nodes: FocusNode[]
+): number | undefined {
+  if (screen == null) return undefined
+  return keyboardOf(screen, nodes)?.box.y
+}
+
+/**
+ * The top of what the keyboard covers: the keyboard's top, or higher where
+ * a bar listed apart from it stands on it, Safari's Previous/Next/Done
+ * toolbar or the iPad's shortcut bar (58 points above the Keyboard node).
+ * A bar is a node other than `field` whose bottom meets the keyboard's top
+ * and that spans half the screen's width, no taller than BAR_MAX; Safari's
+ * toolbar is found by its buttons' ids. Nothing when no keyboard is on
+ * screen.
+ */
+export function coveredFrom(
+  screen: Bounds | undefined,
+  nodes: FocusNode[],
+  field?: FocusNode
+): number | undefined {
+  if (screen == null) return undefined
+  const keyboard = keyboardOf(screen, nodes)
+  if (keyboard == null) return undefined
+  const top = keyboard.box.y
+  let covered = top
+  for (const node of nodes) {
+    if (
+      node === keyboard.node ||
+      node === field ||
+      node === nodes[0] ||
+      node.bounds == null ||
+      node.type === 'Keyboard'
+    )
+      continue
+    const { box } = inAppAxes(screen, node.bounds, keyboard.listedX)
+    if (box.y >= top || box.y < top - BAR_MAX) continue
+    const toolbar = ['Previous', 'Next', 'Done'].includes(node.id ?? '')
+    const bar =
+      Math.abs(box.y + box.height - top) <= 4 &&
+      box.height <= BAR_MAX &&
+      box.width >= screen.width / 2
+    if (toolbar || bar) covered = Math.min(covered, box.y)
+  }
+  return covered
+}
+
+/**
+ * Drags the form up until the field `selector` names sits above what the
+ * on-screen keyboard covers (`coveredFrom`: the keyboard and any bar
+ * standing on it), at most three drags, each by what is still covered plus
+ * twice the field's height. A keyboard that rose for the e-mail field
+ * covers the password field on an iPad in landscape (L110), and Mason taps
+ * there without refusing: the tap lands on the keyboard or its bar and the
+ * password goes into the e-mail field. The drag starts two fifths of the
+ * way down to what is covered, clear of the bars; on the sign-in card,
+ * shorter than the screen, the drag puts the keyboard away (Screen's
+ * `keyboardDismissMode`). A cloud phone, where every look at the tree is a
+ * round trip to AWS, a device whose tree shows no keyboard, and one that
+ * cannot drag are left as they are.
+ */
+async function dragAboveKeyboard(
+  device: any,
+  selector: { id?: string; text?: string }
+): Promise<void> {
+  if (typeof device.swipe !== 'function' || onCloudPhone(device)) return
+  for (let drag = 0; drag < 3; drag++) {
+    const nodes = await treeOf(device)
+    if (nodes == null || nodes.length === 0) return
+    const screen = nodes[0].bounds
+    const fieldNode = nodes.find(
+      node =>
+        node.bounds != null &&
+        node.type !== 'Keyboard' &&
+        (selector.id != null
+          ? node.id === selector.id
+          : node.id === selector.text ||
+            node.accessibilityText === selector.text ||
+            node.text === selector.text)
+    )
+    const field = fieldNode?.bounds
+    const top = coveredFrom(screen, nodes, fieldNode)
+    if (screen == null || top == null || field == null) return
+    const bottom = field.y + field.height
+    if (bottom < top - 8) return
+    const x = Math.round(screen.x + screen.width / 2)
+    const from = Math.round(screen.y + (top - screen.y) * 0.4)
+    await device.swipe({
+      startX: x,
+      startY: from,
+      endX: x,
+      endY: Math.max(
+        Math.round(screen.y + 1),
+        Math.round(from - (bottom - top) - field.height * 2)
+      ),
+      duration: 1000
+    })
+    await wait(500)
+  }
+}
+
 /**
  * Taps `selector`, and when maestro-d refuses because the keyboard is over
  * the field, gets it out of the way and taps again: on Android by hiding
@@ -588,7 +761,11 @@ const SCROLL_MS = 10000
  * the form before the password is in it, so there it only scrolls. A tap
  * that is still refused fails with the first refusal.
  */
-async function tapUncovered(device: any, selector: object): Promise<void> {
+async function tapUncovered(
+  device: any,
+  selector: { id?: string; text?: string }
+): Promise<void> {
+  await dragAboveKeyboard(device, selector)
   let covered: unknown
   try {
     await device.tapOn(selector)

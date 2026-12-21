@@ -8,7 +8,9 @@ import { inRun } from './runScope'
 import { takeShortfalls } from './shortfalls'
 import {
   CLOUD_READ_BACK_MS,
+  coveredFrom,
   fieldHolds,
+  keyboardTop,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -947,6 +949,213 @@ describe('typeIntoField under the keyboard', function () {
     }
     expect(failure?.message).equals('Element not found: id login-password')
     expect(calls).deep.equals([])
+  })
+})
+
+describe('typeIntoField with the keyboard over the field, a tap not refused', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10 }
+  const APP = { x: 0, y: 0, width: 1210, height: 834 }
+
+  /**
+   * An iPad in landscape as XCUITest lists it (the keyboard in the portrait
+   * axes, 370 wide and 1210 tall): the password field sits at `fieldY` until
+   * a swipe moves it up by the swipe's length.
+   */
+  function iPad(
+    fieldY: number,
+    keyboard = true,
+    extra: Array<Record<string, unknown>> = []
+  ): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let y = fieldY
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => ({
+        bounds: APP,
+        children: [
+          {
+            id: 'login-email',
+            type: 'TextField',
+            bounds: { x: 424, y: 374, width: 362, height: 45 }
+          },
+          {
+            id: 'login-password',
+            type: 'SecureTextField',
+            bounds: { x: 423, y, width: 364, height: 47 }
+          },
+          ...(keyboard
+            ? [
+                {
+                  type: 'Keyboard',
+                  bounds: { x: 3, y: 0, width: 370, height: 1210 }
+                }
+              ]
+            : []),
+          ...extra
+        ]
+      }),
+      swipe: async (args: { startY: number; endY: number }) => {
+        calls.push(['swipe', args])
+        y -= args.startY - args.endY
+      },
+      tapOn: async (selector: unknown) => {
+        calls.push(['tap', selector])
+      },
+      eraseText: async () => undefined,
+      inputText: async (value: unknown) => {
+        calls.push(['type', value])
+      }
+    }
+    return { device, calls }
+  }
+
+  it('reads a keyboard listed in the portrait axes as standing on the bottom of a landscape app', function () {
+    expect(
+      keyboardTop(APP, [
+        { type: 'Keyboard', bounds: { x: 3, y: 0, width: 370, height: 1210 } }
+      ])
+    ).equals(464)
+    expect(
+      keyboardTop({ x: 0, y: 0, width: 393, height: 852 }, [
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } }
+      ])
+    ).equals(516)
+    expect(keyboardTop(APP, [{ type: 'Other', bounds: APP }])).equals(undefined)
+  })
+
+  it('reads no keyboard where its node is parked past the screen, as listed or in the portrait axes', function () {
+    for (const parked of [
+      { x: 834, y: 0, width: 370, height: 1210 },
+      { x: 3, y: 1210, width: 370, height: 1210 }
+    ])
+      expect(keyboardTop(APP, [{ type: 'Keyboard', bounds: parked }])).equals(
+        undefined
+      )
+    expect(
+      keyboardTop({ x: 0, y: 0, width: 393, height: 852 }, [
+        { type: 'Keyboard', bounds: { x: 0, y: 869, width: 393, height: 336 } },
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } }
+      ])
+    ).equals(516)
+  })
+
+  it("counts a bar standing on the keyboard as covered: the iPad's shortcut bar, turned or not, and Safari's form toolbar", function () {
+    const keyboard = {
+      type: 'Keyboard',
+      bounds: { x: 3, y: 0, width: 370, height: 1210 }
+    }
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Other', bounds: { x: 373, y: 0, width: 58, height: 1210 } }
+      ])
+    ).equals(406)
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Other', bounds: { x: 0, y: 406, width: 1210, height: 58 } }
+      ])
+    ).equals(406)
+    const phone = { x: 0, y: 0, width: 393, height: 852 }
+    expect(
+      coveredFrom(phone, [
+        { bounds: phone },
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } },
+        { id: 'Previous', bounds: { x: 8, y: 478, width: 30, height: 30 } },
+        { id: 'Next', bounds: { x: 48, y: 478, width: 30, height: 30 } },
+        { id: 'Done', bounds: { x: 340, y: 478, width: 45, height: 30 } }
+      ])
+    ).equals(478)
+    // A narrow node or one well above the keyboard is no bar.
+    expect(
+      coveredFrom(APP, [
+        { bounds: APP },
+        keyboard,
+        { type: 'Button', bounds: { x: 0, y: 420, width: 200, height: 44 } },
+        { type: 'Other', bounds: { x: 0, y: 100, width: 1210, height: 58 } }
+      ])
+    ).equals(464)
+    expect(coveredFrom(APP, [{ bounds: APP }])).equals(undefined)
+  })
+
+  it('drags a field clear of the keyboard but under its shortcut bar, then taps it', async function () {
+    const { device, calls } = iPad(400, true, [
+      { type: 'Other', bounds: { x: 373, y: 0, width: 58, height: 1210 } }
+    ])
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect((calls[0] as unknown[])[0]).equals('swipe')
+    expect(calls.slice(-2)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps at once where the only keyboard node is parked, or on a cloud phone', async function () {
+    const parked = iPad(466, false, [
+      { type: 'Keyboard', bounds: { x: 834, y: 0, width: 370, height: 1210 } }
+    ])
+    await typeIntoField(parked.device, PASSWORD, 'pw', TIMING)
+    expect(parked.calls).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+    const cloud = iPad(466)
+    markCloudPhone(cloud.device)
+    await typeIntoField(cloud.device, PASSWORD, 'pw', {
+      ...TIMING,
+      readBackMs: 0
+    })
+    expect(cloud.calls.some(call => (call as unknown[])[0] === 'swipe')).equals(
+      false
+    )
+  })
+
+  it('drags the form up until the password field is above the keyboard, then taps it (L110, iPad landscape)', async function () {
+    const { device, calls } = iPad(466)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls[0]).deep.equals([
+      'swipe',
+      { startX: 605, startY: 186, endX: 605, endY: 43, duration: 1000 }
+    ])
+    expect(calls.slice(1)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps at once a field already clear of the keyboard, or with no keyboard up', async function () {
+    for (const [y, keyboard] of [
+      [300, true],
+      [466, false]
+    ] as const) {
+      const { device, calls } = iPad(y, keyboard)
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+      expect(calls).deep.equals([
+        ['tap', { id: 'login-password' }],
+        ['type', { text: 'pw' }]
+      ])
+    }
+  })
+
+  it('stops after three drags that leave the field covered, and taps it', async function () {
+    const { device, calls } = iPad(466)
+    device.swipe = async (args: unknown) => {
+      calls.push(['swipe', args])
+    }
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls.filter(call => (call as unknown[])[0] === 'swipe')).has.length(
+      3
+    )
+    expect(calls.slice(3)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
   })
 })
 
