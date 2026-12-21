@@ -18,6 +18,7 @@ import {
   type MotionSamples,
   SAMPLER,
   seriesOf,
+  spreadFrames,
   stripFrames
 } from './motion'
 
@@ -579,6 +580,25 @@ describe('stripFrames', () => {
   })
 })
 
+describe('spreadFrames', () => {
+  it('spreads up to the limit from the frame before the action to the last', () => {
+    const shots = [-200, -100, 0, 50, 100, 150, 200, 250, 300, 350, 400].map(
+      t => ({ t: 1000 + t, data: String(t) })
+    )
+    expect(spreadFrames(shots, 1000, 4).map(f => f.ms)).to.deep.equal([
+      0, 150, 250, 400
+    ])
+    // fewer frames than the limit: every one from the frame before the action
+    expect(spreadFrames(shots.slice(0, 5), 1000).map(f => f.ms)).to.deep.equal([
+      0, 50, 100
+    ])
+    // nothing after the action: every frame, which is all there is
+    expect(spreadFrames(shots.slice(0, 2), 1000).map(f => f.ms)).to.deep.equal([
+      -200, -100
+    ])
+  })
+})
+
 describe('fileSafe', () => {
   it('makes a label a file name', () => {
     expect(fileSafe('Q20 remove (motion)')).to.equal('Q20-remove-motion')
@@ -828,6 +848,30 @@ describe('checkMotion', () => {
     expect(page.calls).to.not.include(
       'window.__motion && window.__motion.halt()'
     )
+  })
+
+  it('draws a clean check its strip only with stripAlways', async () => {
+    const clean = (): MotionFrame[] => [
+      { t: 990, boxes: { a: at(100) } },
+      { t: 1010, boxes: { a: at(100) } }
+    ]
+    const plain = fakePage(clean(), { cdp: true })
+    const without = await checkMotion(plain, 'open', async () => undefined, {
+      dir: dir(),
+      quietMs: 0
+    })
+    expect(without.flags).to.deep.equal([])
+    expect(without.strip).to.equal(undefined)
+    expect(plain.shots).to.deep.equal([])
+    const always = fakePage(clean(), { cdp: true })
+    const drawn = await checkMotion(always, 'open', async () => undefined, {
+      dir: dir(),
+      quietMs: 0,
+      stripAlways: true
+    })
+    expect(drawn.flags).to.deep.equal([])
+    expect(drawn.strip).to.match(/open-strip\.png$/)
+    expect(always.shots[0]).to.include('open')
   })
 
   it('says why a strip could not be drawn', async () => {
