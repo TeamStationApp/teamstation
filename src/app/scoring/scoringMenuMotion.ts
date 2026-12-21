@@ -74,3 +74,24 @@ export function useMenuPanel<T>(
   }, [drawn, going, origin, panel])
   return drawn
 }
+
+/**
+ * Where a row's top is on screen once its panel has grown in: from the
+ * panel's bottom, which its grow from 'right bottom' leaves in place, and the
+ * row's laid-out offset, which no transform changes. A row with no panel is
+ * where it is drawn.
+ */
+export function settledTop(
+  row: HTMLElement,
+  panel: HTMLElement | null
+): number {
+  if (panel == null || row.offsetParent !== panel)
+    return row.getBoundingClientRect().top
+  return (
+    panel.getBoundingClientRect().bottom -
+    panel.offsetHeight +
+    panel.clientTop +
+    row.offsetTop -
+    panel.scrollTop
+  )
+}

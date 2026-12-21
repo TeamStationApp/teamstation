@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import { MENU_IN_MS, MENU_OUT_MS, useMenuPanel } from './scoringMenuMotion'
+import {
+  MENU_IN_MS,
+  MENU_OUT_MS,
+  settledTop,
+  useMenuPanel
+} from './scoringMenuMotion'
 
 interface Played {
   frames: Keyframe[]
@@ -141,5 +146,35 @@ describe('a web scoring menu panel’s way in and out', function () {
     expect(panel()?.textContent).equals('Ball')
     await draw(undefined)
     expect(panel()).equals(null)
+  })
+})
+
+describe('a scoring menu row’s settled top', function () {
+  /** An element whose layout and drawn box read as given. */
+  const box = (
+    layout: Record<string, unknown>,
+    drawn: Partial<DOMRect>
+  ): HTMLElement => {
+    const node = document.createElement('div')
+    for (const [name, value] of Object.entries(layout))
+      Object.defineProperty(node, name, { value, configurable: true })
+    node.getBoundingClientRect = () => drawn as DOMRect
+    return node
+  }
+
+  it('reads the row where it will be once its panel has grown in', function () {
+    // A 300 px panel ending 600 px down, drawn at 0.92 of its height.
+    const panel = box(
+      { offsetHeight: 300, clientTop: 1, scrollTop: 10 },
+      { top: 324, bottom: 600 }
+    )
+    const row = box({ offsetParent: panel, offsetTop: 100 }, { top: 0 })
+    expect(settledTop(row, panel)).equals(600 - 300 + 1 + 100 - 10)
+  })
+
+  it('reads the row as drawn when it is not in that panel', function () {
+    const row = box({ offsetParent: null }, { top: 42 })
+    expect(settledTop(row, null)).equals(42)
+    expect(settledTop(row, box({}, {}))).equals(42)
   })
 })
