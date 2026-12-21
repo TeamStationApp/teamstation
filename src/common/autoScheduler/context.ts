@@ -41,7 +41,7 @@ export interface DivisionContext {
   /** Its position in the run's divisions. */
   index: number
   division: EngineDivision
-  /** Participants, then exhibition teams. */
+  /** Its participants: every active team, flagged or not. */
   teams: string[]
   clock: LocalClock
   /**

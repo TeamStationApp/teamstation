@@ -133,8 +133,6 @@ Settings readSettings(Input& input, const Value& value) {
   settings.bufferMinutes =
       static_cast<int>(whole(member(value, "bufferMinutes"), "bufferMinutes"));
   settings.regularGames = static_cast<int>(whole(member(value, "regularGames"), "regularGames"));
-  settings.exhibitionGames =
-      static_cast<int>(whole(member(value, "exhibitionGames"), "exhibitionGames"));
   if (settings.gameMinutes <= 0) bad("gameMinutes is not positive");
   // A negative buffer could leave no time between starts at all.
   if (settings.bufferMinutes < 0) bad("bufferMinutes is negative");
@@ -185,7 +183,6 @@ void readInput(Input& input, const Value& value) {
     division.id = text(member(entry, "id"), "id");
     division.name = text(member(entry, "name"), "name");
     division.participants = readTeams(input, member(entry, "participants"));
-    division.exhibitionTeams = readTeams(input, member(entry, "exhibitionTeams"));
     division.settings = readSettings(input, member(entry, "settings"));
     input.divisions.push_back(std::move(division));
   }

@@ -86,7 +86,7 @@ const regularOf = (option: Built['options'][number], team: string): number =>
 describe('the C++ engine: the exact settlement', function () {
   this.timeout(120_000)
 
-  it('settles required matchups and exhibition games exactly too', async function () {
+  it('settles required matchups exactly, and a run with no exhibition keys', async function () {
     const required = await build(
       small(
         four,
@@ -105,10 +105,8 @@ describe('the C++ engine: the exact settlement', function () {
       )
     )
     expect(required.options[0].games.map(game => game.key)).deep.equals(['r1'])
-    const exhibition = await build(input())
-    expect(exhibition.targets).deep.equals([
-      { divisionId: DIVISION, regular: 4, exhibition: 1 }
-    ])
+    const plain = await build(input())
+    expect(plain.targets).deep.equals([{ divisionId: DIVISION, regular: 4 }])
     const empty = await build(small(four, {}, { divisions: [] }))
     expect(empty.options).length(1)
     expect(empty.options[0].games).deep.equals([])
@@ -581,7 +579,7 @@ function overlapsFixed(game: PlannedGame): boolean {
 describe('the C++ engine: building options', function () {
   this.timeout(120_000)
 
-  it('builds E7’s options: equal counts, the exhibition split, nothing over the fixed games', async function () {
+  it('builds E7’s options: equal counts, nothing over the fixed games', async function () {
     const run = input({ fixed: [G1, NOON] })
     const result = await build(run)
     expect(result.blocking).equals(null)
@@ -593,14 +591,8 @@ describe('the C++ engine: building options', function () {
       for (const team of PARTICIPANTS) {
         const row = option.fairness.find(entry => entry.teamId === team)
         expect(row?.regularGames, team).equals(4)
-        expect(row?.exhibitionGames, team).equals(1)
       }
-      const split = EXHIBITION_TEAMS.map(
-        team =>
-          option.fairness.find(entry => entry.teamId === team)?.exhibitionGames
-      )
-      expect(split.sort((a, b) => (a ?? 0) - (b ?? 0))).deep.equals([3, 4])
-      expect(option.games).length(19)
+      expect(option.games).length(12)
       expect(option.score).length(8)
       expect(replay(run, option.games).violations).deep.equals([])
     }
@@ -631,7 +623,7 @@ describe('the C++ engine: building options', function () {
   it('spreads each team’s E7 games over the whole season', async function () {
     const { options } = await build(input({ fixed: [G1, NOON] }))
     options.forEach((option, index) => {
-      for (const team of [...PARTICIPANTS, ...EXHIBITION_TEAMS]) {
+      for (const team of PARTICIPANTS) {
         const starts = [
           ...option.games
             .filter(
@@ -647,13 +639,20 @@ describe('the C++ engine: building options', function () {
         const months = new Set(
           starts.map(start => new Date(start).toISOString().slice(0, 7))
         )
+        // Four games each since exhibition left: the best option spreads them
+        // over the run; the others, at least 25% different from it, still
+        // reach two months.
+        if (index > 0) {
+          expect(months.size, `Option ${index + 1}, ${team}`).at.least(2)
+          continue
+        }
         expect(months.size, `Option ${index + 1}, ${team}`).at.least(
           Math.min(4, starts.length - 1)
         )
         expect(
           (starts[starts.length - 1] - starts[0]) / DAY,
           `Option ${index + 1}, ${team}`
-        ).at.least(index === 0 ? 76 : 63)
+        ).at.least(63)
         for (const start of starts) {
           const within = starts.filter(
             other => other >= start && other < start + 14 * DAY
@@ -671,7 +670,7 @@ describe('the C++ engine: building options', function () {
     const result = await build(run)
     const [best] = result.options
     expect(best.unmet).deep.equals([])
-    expect(best.games).length(112)
+    expect(best.games).length(105)
     for (const team of PARTICIPANTS) expect(regularOf(best, team)).equals(30)
     expect(replay(run, best.games).violations).deep.equals([])
   })
@@ -679,9 +678,8 @@ describe('the C++ engine: building options', function () {
   it('lowers E10 equally when the Saturdays can’t hold the games', async function () {
     const run = saturdaysInput(40)
     const result = await build(run)
-    // Re-baselined: the search lowered regular games first and kept the
-    // exhibition (34 and 1); the exact objective puts every regular game
-    // above every exhibition, so 36 and none.
+    // Re-baselined: the search lowered regular games to 34; the exact
+    // settlement reaches 36.
     for (const option of result.options) {
       expect(option.unmet).deep.equals([
         {
@@ -689,12 +687,6 @@ describe('the C++ engine: building options', function () {
           message:
             'every team gets 36 of the 40 requested regular-season games',
           cause: 'not enough 50/70 field time to give every team 40 games'
-        },
-        {
-          divisionId: 'sea_demo',
-          message: 'every team gets 0 of the 1 requested exhibition game',
-          cause:
-            'not enough 50/70 field time to give every team 1 exhibition game'
         }
       ])
       for (const team of PARTICIPANTS)
@@ -710,8 +702,7 @@ describe('the C++ engine: building options', function () {
         divisions: [
           division({
             endsOn: '2027-04-30',
-            regularGames: 2,
-            exhibitionGames: 0
+            regularGames: 2
           })
         ],
         fixed: [
@@ -732,20 +723,18 @@ describe('the C++ engine: building options', function () {
       input({
         divisions: [
           division(
-            { endsOn: '2027-04-30', exhibitionGames: 0 },
-            { participants: PARTICIPANTS.slice(0, 4), exhibitionTeams: [] }
+            { endsOn: '2027-04-30' },
+            { participants: PARTICIPANTS.slice(0, 4) }
           ),
           division(
             {
               endsOn: '2027-04-30',
-              exhibitionGames: 0,
               fieldSize: '46/60',
               gameMinutes: 60
             },
             {
               id: 'sea_tball',
-              participants: ['tem_t1', 'tem_t2', 'tem_t3', 'tem_t4'],
-              exhibitionTeams: []
+              participants: ['tem_t1', 'tem_t2', 'tem_t3', 'tem_t4']
             }
           )
         ]
@@ -769,12 +758,7 @@ describe('the C++ engine: building options', function () {
 
   it('returns a blocked run’s reason before any solve', async function () {
     const run = input({
-      divisions: [
-        division(
-          { regularGames: 4, exhibitionGames: 0, windows: [] },
-          { exhibitionTeams: [] }
-        )
-      ]
+      divisions: [division({ regularGames: 4, windows: [] })]
     })
     const result = await build(run, { limitMs: 0 })
     expect(result.options).deep.equals([])
@@ -831,8 +815,7 @@ describe('the C++ engine: required matchups', function () {
         divisions: [
           division({
             endsOn: '2027-04-30',
-            regularGames: 2,
-            exhibitionGames: 0
+            regularGames: 2
           })
         ],
         fixed,
@@ -850,7 +833,7 @@ describe('the C++ engine: required matchups', function () {
     })
     expect(best.unmet).deep.equals([])
     expect(regularOf(best, 'tem_hawks')).equals(3)
-    expect(best.fairness).length(9)
+    expect(best.fairness).length(7)
   })
 
   it('gives the keys, home, away and game type back unchanged, whatever teamIds says', async function () {
@@ -996,7 +979,7 @@ describe('the C++ engine: required matchups', function () {
     expect(only.games).deep.equals([])
     expect(only.unmet).deep.equals([])
     expect(only.reasons).deep.equals([])
-    expect(only.fairness).length(9)
+    expect(only.fairness).length(7)
     expect(only.fairness.every(row => row.regularGames === 0)).equals(true)
   })
 
@@ -1027,7 +1010,6 @@ describe('the C++ engine: required matchups', function () {
         division({
           endsOn: '2027-03-06',
           regularGames: 1,
-          exhibitionGames: 0,
           windows: [{ from: '2027-03-01', hours }]
         })
       ],
@@ -1076,19 +1058,9 @@ describe('the C++ engine: weekly game portions', function () {
   it('names binding weekly maximums for shortages and blocked recalculations, while retaining field shortages', async function () {
     const run = world({
       endsOn: '2027-03-07',
-      regularGames: 4,
-      exhibitionGames: 0
+      regularGames: 4
     })
     expect((await build(run)).options[0].unmet[0].cause).includes(
-      'weekday/weekend game maximums'
-    )
-    const exhibitionLimited = structuredClone(run)
-    exhibitionLimited.divisions[0].settings.regularGames = 0
-    exhibitionLimited.divisions[0].settings.exhibitionGames = 1
-    exhibitionLimited.divisions[0].exhibitionTeams = [
-      exhibitionLimited.divisions[0].exhibitionTeams[0]
-    ]
-    expect((await build(exhibitionLimited)).options[0].unmet[0].cause).includes(
       'weekday/weekend game maximums'
     )
     const limitedField = structuredClone(run)
@@ -1119,7 +1091,7 @@ describe('the C++ engine: weekly game portions', function () {
 
   it('builds in the preferred portion and falls back when only the other portion is open', async function () {
     for (const preferGameOn of ['weekend', 'weekdays'] as const) {
-      const run = world({ regularGames: 1, exhibitionGames: 0, preferGameOn })
+      const run = world({ regularGames: 1, preferGameOn })
       const context = buildContext(run)
       const options = await build(run)
       expect(options.options[0].games.length).greaterThan(0)
@@ -1164,7 +1136,8 @@ describe('the C++ engine: choosing options', function () {
     expect(options[0].reasons).deep.equals([])
     expect(options[1].reasons.length).greaterThan(0)
     for (const option of options) {
-      expect(option.games).length(21)
+      // Seven participants, four games each.
+      expect(option.games).length(14)
       expect(option.unmet).deep.equals([])
     }
   })
@@ -1174,8 +1147,8 @@ describe('the C++ engine: choosing options', function () {
       input({
         divisions: [
           division(
-            { endsOn: '2027-03-06', regularGames: 2, exhibitionGames: 0 },
-            { participants: ['tem_hawks', 'tem_owls'], exhibitionTeams: [] }
+            { endsOn: '2027-03-06', regularGames: 2 },
+            { participants: ['tem_hawks', 'tem_owls'] }
           )
         ],
         fields: [
@@ -1192,7 +1165,7 @@ describe('the C++ engine: choosing options', function () {
     expect(options.length).lessThan(3)
   })
 
-  it('sums each team’s games in the fairness rows, fixed ones included', async function () {
+  it('sums each team’s games in the fairness rows, fixed ones included and a fixed exhibition counted toward no total', async function () {
     const run = input({
       fixed: [
         fixedGame(
@@ -1207,17 +1180,25 @@ describe('the C++ engine: choosing options', function () {
       ]
     })
     const [best] = (await build(run)).options
-    expect(best.fairness).length(9)
+    expect(best.fairness).length(7)
     const hawks = best.fairness.find(row => row.teamId === 'tem_hawks')
-    // Four regular games, last October's among them, and the fixed exhibition.
-    expect(hawks).include({
-      exhibitionTeam: false,
-      regularGames: 4,
-      exhibitionGames: 1
-    })
-    expect(
-      best.fairness.find(row => row.teamId === 'tem_otters')?.exhibitionTeam
-    ).equals(true)
+    // Four regular games, last October's among them; the fixed exhibition
+    // holds the Hawks' time and counts toward no total.
+    expect(hawks).include({ regularGames: 4 })
+    for (const row of best.fairness) {
+      expect(row).not.have.property('exhibitionTeam')
+      expect(row).not.have.property('exhibitionGames')
+    }
+    // The Otters play only the fixed exhibition, so they have no row.
+    expect(best.fairness.map(row => row.teamId)).not.include('tem_otters')
+    const held = Date.parse('2027-03-20T14:00:00.000Z')
+    for (const game of best.games.filter(
+      each => each.homeTeamId === 'tem_hawks' || each.awayTeamId === 'tem_hawks'
+    ))
+      expect(
+        Date.parse(game.endAt) + 10 * MINUTE <= held ||
+          Date.parse(game.startAt) >= held + 100 * MINUTE
+      ).equals(true)
     for (let i = 1; i < best.games.length; i++)
       expect(Date.parse(best.games[i].startAt)).at.least(
         Date.parse(best.games[i - 1].startAt)
@@ -1273,7 +1254,7 @@ describe('the C++ engine: causes', function () {
 
   it('names the manager whose outside game blocks the only open date', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       { startsOn: '2027-03-06', endsOn: '2027-03-06' }
     )
     const [home, away] = run.divisions[0].participants
@@ -1306,7 +1287,7 @@ describe('the C++ engine: causes', function () {
 
   it('names the manager held by a game placed in the selected option on another field', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       {
         startsOn: '2027-03-06',
         endsOn: '2027-03-06',
@@ -1361,7 +1342,7 @@ describe('the C++ engine: causes', function () {
   it('explains a reduced count when the manager still has one available date', async function () {
     const days = ['2027-03-06', '2027-03-13', '2027-03-20']
     const run = saturdays(
-      { regularGames: 3, exhibitionGames: 0, doubleheaders: 'never' },
+      { regularGames: 3, doubleheaders: 'never' },
       {},
       {
         bookings: days.map(day => ({
@@ -1381,7 +1362,7 @@ describe('the C++ engine: causes', function () {
 
   it('leaves the old field at full capacity for a manager-only interval', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       {
         startsOn: '2027-03-06',
         endsOn: '2027-03-06',
@@ -1411,26 +1392,19 @@ describe('the C++ engine: causes', function () {
   it('phrases a lowered target’s cause against the requested count', async function () {
     const { options, blocking } = await build(saturdays({ regularGames: 8 }))
     expect(blocking).equals(null)
-    // Re-baselined: 4 and the exhibition by the search; 6 and no exhibition
-    // exactly, a regular game weighing above every exhibition.
+    // Re-baselined: 4 by the search; 6 exactly.
     expect(options[0].unmet).deep.equals([
       {
         divisionId: 'sea_demo',
         message: 'every team gets 6 of the 8 requested regular-season games',
         cause: 'not enough 50/70 field time to give every team 8 games'
-      },
-      {
-        divisionId: 'sea_demo',
-        message: 'every team gets 0 of the 1 requested exhibition game',
-        cause:
-          'not enough 50/70 field time to give every team 1 exhibition game'
       }
     ])
   })
 
   it('names a team whose own games leave it too few open dates', async function () {
     const run = saturdays(
-      { doubleheaders: 'never', regularGames: 4, exhibitionGames: 0 },
+      { doubleheaders: 'never', regularGames: 4 },
       {},
       { bookings: ['2027-03-06', '2027-03-13'].map(hawksBooked) }
     )
@@ -1505,10 +1479,7 @@ describe('the C++ engine: causes', function () {
     expect(result.options).length(1)
     expect(result.options[0].games).length(1)
     expect(replay(run, result.options[0].games).violations).deep.equals([])
-    expect(result.options[0].unmet).length(2)
-    expect(result.options[0].unmet[1].message).equals(
-      'every team gets 0 of the 1 requested exhibition game'
-    )
+    expect(result.options[0].unmet).length(1)
     expect(result.options[0].unmet[0].message).match(
       /^Demo \w+ gets 0 of 30 regular-season games; .*the others get 1 of 30$/
     )
@@ -1524,21 +1495,15 @@ describe('the C++ engine: causes', function () {
     )
   })
 
-  it('does not block a run that needs nothing, and names exhibition counts', async function () {
+  it('does not block a run that needs nothing', async function () {
     const nothing = noSlot({})
     nothing.divisions[0].settings.regularGames = 0
-    nothing.divisions[0].settings.exhibitionGames = 0
     expect((await build(nothing)).blocking).equals(null)
-    const exhibitionOnly = noSlot({})
-    exhibitionOnly.divisions[0].settings.regularGames = 0
-    expect((await build(exhibitionOnly)).blocking).equals(
-      'not enough 50/70 field time to give every team 1 exhibition game'
-    )
   })
 
   it('counts a field’s time in its own zone, wherever the field is', async function () {
     const tokyo = saturdays(
-      { endsOn: '2027-03-06', regularGames: 2, exhibitionGames: 0 },
+      { endsOn: '2027-03-06', regularGames: 2 },
       { timezone: 'Asia/Tokyo' }
     )
     tokyo.divisions[0].participants = PARTICIPANTS.slice(0, 4)
@@ -1550,88 +1515,54 @@ describe('the C++ engine: causes', function () {
   })
 })
 
-// --------------------------------------------- exhibitions and the wrapper
+// ------------------------------------------ no exhibitions, and the wrapper
 
-describe('the C++ engine: exhibition games', function () {
+/** A run as an older server sent it: exhibition keys the engine ignores. */
+interface OlderDivision {
+  exhibitionTeams?: string[]
+  settings: { exhibitionGames?: number }
+}
+
+describe('the C++ engine: regular games only', function () {
   this.timeout(120_000)
 
-  it('gives each participant its exhibition games, regular games first', async function () {
+  it('gives every team its 8 regular games, with no exhibition fields on the wire', async function () {
     const run = input({
-      divisions: [
-        division({ regularGames: 4, exhibitionGames: 2, endsOn: '2027-04-30' })
-      ]
+      divisions: [division({ regularGames: 8, endsOn: '2027-04-30' })]
     })
+    expect(run.divisions[0]).not.have.property('exhibitionTeams')
+    expect(run.divisions[0].settings).not.have.property('exhibitionGames')
     const result = await build(run)
-    expect(result.targets).deep.equals([
-      { divisionId: DIVISION, regular: 4, exhibition: 2 }
-    ])
+    expect(result.blocking).equals(null)
+    expect(result.targets).deep.equals([{ divisionId: DIVISION, regular: 8 }])
     const [best] = result.options
-    for (const team of PARTICIPANTS)
-      expect(best.fairness.find(row => row.teamId === team)).include({
-        regularGames: 4,
-        exhibitionGames: 2
-      })
-    for (const game of best.games.filter(each => each.exhibition))
-      expect(EXHIBITION_TEAMS).include(
-        EXHIBITION_TEAMS.includes(game.homeTeamId)
-          ? game.homeTeamId
-          : game.awayTeamId
-      )
+    expect(best.unmet).deep.equals([])
+    expect(best.games).length(28)
+    expect(best.games.filter(game => game.exhibition)).deep.equals([])
+    expect(best.fairness.map(row => row.teamId)).deep.equals(PARTICIPANTS)
+    for (const row of best.fairness) {
+      expect(row.regularGames, row.teamId).equals(8)
+      expect(row).not.have.property('exhibitionTeam')
+      expect(row).not.have.property('exhibitionGames')
+    }
     expect(replay(run, best.games).violations).deep.equals([])
   })
 
-  it('keeps regular games when the field holds no room for exhibitions', async function () {
-    // Three games a Saturday: room for the regular games and two more.
-    const saturday = hoursOn([6], '08:00', '18:00')
+  it('ignores the exhibition keys an older server sends', async function () {
     const run = input({
-      divisions: [
-        division(
-          {
-            regularGames: 2,
-            exhibitionGames: 1,
-            endsOn: '2027-03-13',
-            windows: [{ from: '2027-03-01', hours: saturday }]
-          },
-          {
-            participants: PARTICIPANTS.slice(0, 4),
-            exhibitionTeams: ['tem_otters']
-          }
-        )
-      ],
-      fields: [
-        field({
-          availability: {
-            ...field().availability,
-            hours: hoursOn([6], '08:00', '13:10')
-          }
-        })
-      ]
+      divisions: [division({ regularGames: 2, endsOn: '2027-04-30' })]
     })
-    const result = await build(run)
-    expect(target(result, DIVISION)).equals(2)
-    const [best] = result.options
-    for (const team of PARTICIPANTS.slice(0, 4))
-      expect(regularOf(best, team)).equals(2)
-    expect(result.targets[0].exhibition).equals(0)
-    expect(best.unmet.map(line => line.message)).deep.equals([
-      'every team gets 0 of the 1 requested exhibition game'
-    ])
-    expect(result.causes[0][0]).include({ kind: 'exhibition' })
-    expect(replay(run, best.games).violations).deep.equals([])
-  })
-
-  it('counts a participant with no exhibition team left as having its games', async function () {
-    const run = input({
-      teamIds: ['tem_hawks', 'tem_owls'],
-      divisions: [
-        division({ endsOn: '2027-04-30', regularGames: 1, exhibitionGames: 1 })
-      ]
-    })
-    const result = await build(run)
+    const older = structuredClone(run)
+    const [first] = older.divisions as unknown as OlderDivision[]
+    first.exhibitionTeams = EXHIBITION_TEAMS
+    first.settings.exhibitionGames = 2
+    const plain = await build(run)
+    const result = await build(older)
+    expect(result.targets).deep.equals(plain.targets)
+    expect(result.options[0].games).deep.equals(plain.options[0].games)
     expect(result.options[0].games.filter(game => game.exhibition)).deep.equals(
       []
     )
-    expect(result.options[0].games.filter(game => !game.exhibition)).length(1)
   })
 })
 

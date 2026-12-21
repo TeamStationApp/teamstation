@@ -27,6 +27,7 @@
     // server's, in tsconfig.server.test.json.
     "src/test/chatWakeCases.ts",
     "src/test/fakeScoreboardSocket.ts",
+    "src/test/gridDraws.ts",
     "src/test/heldSheets.tsx",
     "src/test/PagedListStandIn.tsx",
     "src/test/responderDrag.ts",

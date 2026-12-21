@@ -62,16 +62,12 @@ std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
                                                 const RunContext& context) {
   std::unordered_map<int, TeamCounts> counts;
   for (const int team : division.participants) counts[team];
-  for (const int team : division.exhibitionTeams) counts[team];
   for (const FixedGame& game : context.input->fixed) {
-    if (game.divisionId != division.id) continue;
+    // A fixed exhibition game holds its time and counts toward no total.
+    if (game.divisionId != division.id || game.exhibition) continue;
     for (const int team : {game.home, game.away}) {
       const auto found = counts.find(team);
-      if (found == counts.end()) continue;
-      if (game.exhibition)
-        found->second.exhibition++;
-      else
-        found->second.regular++;
+      if (found != counts.end()) found->second.regular++;
     }
   }
   return counts;
@@ -86,10 +82,7 @@ std::vector<std::pair<int, TeamCounts>> divisionNeeds(
     const auto found = counts.find(team);
     const TeamCounts count = found == counts.end() ? TeamCounts{} : found->second;
     const bool playing = context.isActive(team);
-    needs.push_back(
-        {team,
-         {playing ? std::max(0, targets.regular - count.regular) : 0,
-          playing ? std::max(0, targets.exhibition - count.exhibition) : 0}});
+    needs.push_back({team, {playing ? std::max(0, targets.regular - count.regular) : 0}});
   }
   return needs;
 }
@@ -158,25 +151,6 @@ std::vector<std::pair<int, int>> regularPairs(
     }
   }
   return pairs;
-}
-
-std::vector<int> exhibitionOpponents(int index, int perTeam,
-                                     const std::vector<int>& exhibitionTeams,
-                                     const std::vector<int>& alreadyPlayed,
-                                     int need) {
-  if (exhibitionTeams.empty()) return {};
-  std::vector<int> assigned;
-  const int64_t count = static_cast<int64_t>(exhibitionTeams.size());
-  for (int k = 0; k < perTeam; ++k)
-    assigned.push_back(
-        exhibitionTeams[static_cast<size_t>((static_cast<int64_t>(index) * perTeam + k) % count)]);
-  for (const int team : alreadyPlayed) {
-    const auto at = std::find(assigned.begin(), assigned.end(), team);
-    if (at != assigned.end()) assigned.erase(at);
-  }
-  if (static_cast<int>(assigned.size()) > need)
-    assigned.resize(static_cast<size_t>(std::max(0, need)));
-  return assigned;
 }
 
 std::vector<std::pair<int, int>> orient(
@@ -269,8 +243,7 @@ std::vector<std::pair<int, int>> orient(
 }
 
 std::vector<Matchup> keyMatchups(const Input& input, const std::string& divisionId,
-                                 const std::vector<std::pair<int, int>>& oriented,
-                                 size_t regularCount) {
+                                 const std::vector<std::pair<int, int>>& oriented) {
   std::unordered_map<std::string, int> seen;
   std::vector<Matchup> out;
   for (size_t i = 0; i < oriented.size(); ++i) {
@@ -278,8 +251,7 @@ std::vector<Matchup> keyMatchups(const Input& input, const std::string& division
     const std::string base =
         divisionId + ":" + input.teams.name(home) + ":" + input.teams.name(away);
     const int n = ++seen[base];
-    out.push_back({base + ":" + std::to_string(n), divisionId, home, away,
-                   i >= regularCount});
+    out.push_back({base + ":" + std::to_string(n), divisionId, home, away, false});
   }
   return out;
 }
@@ -292,15 +264,8 @@ std::vector<Matchup> divisionMatchups(const RunContext& context,
   const auto needs =
       divisionNeeds(division, targets, fixedCounts(division, context), context);
   std::map<std::pair<int, int>, int> met;
-  std::unordered_map<int, std::vector<int>> played;
-  for (const FixedGame* game : own) {
-    if (!game->exhibition) {
-      met[pairKey(game->home, game->away)]++;
-      continue;
-    }
-    played[game->home].push_back(game->away);
-    played[game->away].push_back(game->home);
-  }
+  for (const FixedGame* game : own)
+    if (!game->exhibition) met[pairKey(game->home, game->away)]++;
   const Random random = mulberry32(seed ^ 0x5eedu);
   std::unordered_map<int, int> regularNeeds;
   for (const auto& [team, need] : needs) regularNeeds[team] = need.regular;
@@ -308,46 +273,27 @@ std::vector<Matchup> divisionMatchups(const RunContext& context,
   const int cap = std::max(
       1, static_cast<int>(std::ceil(static_cast<double>(targets.regular) /
                                     std::max(1, participants - 1))));
-  std::vector<std::pair<int, int>> pairs =
+  const std::vector<std::pair<int, int>> pairs =
       regularPairs(shuffled(division.participants, random), regularNeeds, met, cap);
-  const size_t regularCount = pairs.size();
-  std::vector<int> exhibitionTeams;
-  for (const int team : division.exhibitionTeams)
-    if (context.isActive(team)) exhibitionTeams.push_back(team);
-  for (size_t i = 0; i < division.participants.size(); ++i) {
-    const int team = division.participants[i];
-    const auto playedBy = played.find(team);
-    const std::vector<int> opponents = exhibitionOpponents(
-        static_cast<int>(i), targets.exhibition, division.exhibitionTeams,
-        playedBy == played.end() ? std::vector<int>{} : playedBy->second,
-        needs[i].second.exhibition);
-    for (const int opponent : opponents)
-      if (std::find(exhibitionTeams.begin(), exhibitionTeams.end(), opponent) !=
-          exhibitionTeams.end())
-        pairs.emplace_back(team, opponent);
-  }
-  return keyMatchups(*context.input, division.id, orient(pairs, own), regularCount);
+  return keyMatchups(*context.input, division.id, orient(pairs, own));
 }
 
 // ---------------------------------------------------------------- counts
 
 Targets requestedTargets(const DivisionContext& division) {
-  return {division.settings().regularGames, division.settings().exhibitionGames};
+  return {division.settings().regularGames};
 }
 
 Targets floorTargets(const RunContext& context, const DivisionContext& division) {
   const Targets requested = requestedTargets(division);
   const auto counts = fixedCounts(*division.division, context);
   int regular = 0;
-  int exhibition = 0;
   for (const int team : division.division->participants) {
     const auto found = counts.find(team);
     if (found == counts.end()) continue;
     regular = std::max(regular, found->second.regular);
-    exhibition = std::max(exhibition, found->second.exhibition);
   }
-  return {std::min(regular, requested.regular),
-          std::min(exhibition, requested.exhibition)};
+  return {std::min(regular, requested.regular)};
 }
 
 bool oddTotal(const RunContext& context, const DivisionContext& division,
@@ -370,10 +316,6 @@ bool lowerTargets(const RunContext& context, const DivisionContext& division,
         targets.regular--;
     return true;
   }
-  if (targets.exhibition > floor.exhibition) {
-    targets.exhibition--;
-    return true;
-  }
   return false;
 }
 
@@ -389,7 +331,7 @@ Targets startingTargets(const RunContext& context, const DivisionContext& divisi
     if (static_cast<int>(divisionMatchups(context, division, targets, seed).size()) > capacity)
       return false;
     for (const auto& [team, need] : divisionNeeds(*division.division, targets, counts, context))
-      if (need.regular + need.exhibition > open[team]) return false;
+      if (need.regular > open[team]) return false;
     return true;
   };
   while (!fits() && lowerTargets(context, division, targets)) {
