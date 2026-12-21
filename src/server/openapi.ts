@@ -4577,7 +4577,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'out. The five-row window is the client\u2019s. A member ' +
             'division carries `leagueId` and `leaguePictureUrl`, its ' +
             'league\u2019s signed picture (null without one), as a followed ' +
-            'division\u2019s public group does.',
+            'division\u2019s public group does, and `leagueName`, its ' +
+            'league\u2019s name (null without a league).',
           security: [{ bearer: [] }],
           responses: {
             200: {

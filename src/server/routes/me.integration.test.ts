@@ -270,7 +270,7 @@ describe('what the signed-in person may do', function () {
     expect(response.status).equals(401)
   })
 
-  it('lists a division on Home with its season and the end that applies to it, as the app reads them', async function () {
+  it("lists a division on Home with its league's name, its season and the end that applies to it, as the app reads them", async function () {
     // Made in no season, as every league division is.
     const read = async (): Promise<ReturnType<typeof asHomeLists>> => {
       const answer = await fetch(`${base}/me/home`, {
@@ -281,6 +281,7 @@ describe('what the signed-in person may do', function () {
     }
     expect((await read()).divisions[0]).deep.include({
       id: 'sea_me',
+      leagueName: 'L',
       season: null
     })
     // Its league's administrators put it in a season, named S as it is.
@@ -311,6 +312,7 @@ describe('what the signed-in person may do', function () {
       id: 'sea_me',
       direct: true,
       source: 'member',
+      leagueName: 'L',
       season: { id: season, name: 'S' },
       endsOn: '2026-05-31'
     })

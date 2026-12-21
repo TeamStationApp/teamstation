@@ -11,6 +11,7 @@ import {
 
 const collapsed = {
   teams: false,
+  seasonList: false,
   divisions: false,
   leagues: false
 }
@@ -21,18 +22,16 @@ describe('home list expanded', function () {
   })
 
   it('keeps a write for the next read, and clear removes it', async () => {
-    expect(await readHomeListExpanded()).deep.equals({
-      teams: false,
-      divisions: false,
-      leagues: false
-    })
+    expect(await readHomeListExpanded()).deep.equals(collapsed)
     await writeHomeListExpanded({
       teams: true,
+      seasonList: true,
       divisions: false,
       leagues: true
     })
     expect(await readHomeListExpanded()).deep.equals({
       teams: true,
+      seasonList: true,
       divisions: false,
       leagues: true
     })
@@ -41,20 +40,39 @@ describe('home list expanded', function () {
     expect(await readHomeListExpanded()).deep.equals(collapsed)
   })
 
-  it('reads the Divisions flag a 1.x app stored under its old name', async () => {
+  it('reads the Divisions flag a 1.x app stored under its old name, never as Seasons', async () => {
     window.localStorage.setItem(
       HOME_LIST_EXPANDED_KEY,
       '{"teams":false,"seasons":true,"leagues":true}'
     )
     expect(await readHomeListExpanded()).deep.equals({
       teams: false,
+      seasonList: false,
       divisions: true,
       leagues: true
     })
     await writeHomeListExpanded(await readHomeListExpanded())
     expect(
       JSON.parse(window.localStorage.getItem(HOME_LIST_EXPANDED_KEY) ?? '{}')
-    ).deep.equals({ teams: false, divisions: true, leagues: true })
+    ).deep.equals({
+      teams: false,
+      seasonList: false,
+      divisions: true,
+      leagues: true
+    })
+  })
+
+  it('keeps the Seasons flag apart from the Divisions one', async () => {
+    window.localStorage.setItem(
+      HOME_LIST_EXPANDED_KEY,
+      '{"seasonList":true,"divisions":false}'
+    )
+    expect(await readHomeListExpanded()).deep.equals({
+      ...collapsed,
+      seasonList: true
+    })
+    window.localStorage.setItem(HOME_LIST_EXPANDED_KEY, '{"seasonList":"yes"}')
+    expect(await readHomeListExpanded()).deep.equals(collapsed)
   })
 
   it('reads missing and unreadable storage as collapsed', async () => {
@@ -68,9 +86,8 @@ describe('home list expanded', function () {
       '{"teams":"yes","divisions":true}'
     )
     expect(await readHomeListExpanded()).deep.equals({
-      teams: false,
-      divisions: true,
-      leagues: false
+      ...collapsed,
+      divisions: true
     })
   })
 
@@ -91,6 +108,7 @@ describe('home list expanded', function () {
       expect(await readHomeListExpanded()).deep.equals(collapsed)
       await writeHomeListExpanded({
         teams: true,
+        seasonList: true,
         divisions: true,
         leagues: true
       })

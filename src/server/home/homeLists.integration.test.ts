@@ -665,12 +665,24 @@ describe('GET /me/home', function () {
     const row = (id: string): Row => home.divisions.find(one => one.id === id)!
     expect(row(bravo)).deep.include({
       source: 'member',
+      leagueName: 'Harbor League',
       season: { id: spring, name: 'Spring 2027' },
       endsOn: '2027-05-31'
     })
-    expect(row(alpha)).deep.include({ endsOn: '2026-06-30', season: null })
+    expect(row(alpha)).deep.include({
+      endsOn: '2026-06-30',
+      season: null,
+      leagueName: 'Harbor League'
+    })
     expect(row(charlie)).deep.include({ season: null })
-    expect(row(zed)).deep.include({ season: null, endsOn: '2026-04-30' })
+    // A member division with no league carries no league's name.
+    expect(row(zed)).deep.include({
+      source: 'member',
+      leagueId: null,
+      leagueName: null,
+      season: null,
+      endsOn: '2026-04-30'
+    })
     expect(row(followed)).deep.include({
       source: 'follow',
       season: null,

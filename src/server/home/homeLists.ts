@@ -86,6 +86,8 @@ interface DivisionRow {
   endsOn: string | null
   seasonId: string | null
   seasonName: string | null
+  /** Its league's name; null without a league. */
+  leagueName: string | null
 }
 
 const empty = (): HomeLists => ({ teams: [], divisions: [], leagues: [] })
@@ -170,10 +172,12 @@ async function divisionRows(
   ids: string[]
 ): Promise<DivisionRow[]> {
   if (ids.length === 0) return []
-  // Its season by a join in the same read: Home takes no transaction.
+  // Its season and its league's name by joins in the same read: Home takes
+  // no transaction.
   return await db
     .selectFrom('divisions')
     .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
+    .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
     .select([
       'divisions.id',
       'divisions.league_id',
@@ -183,7 +187,8 @@ async function divisionRows(
       'divisions.age_group',
       'divisions.logo_path',
       'seasons.id as seasonId',
-      'seasons.name as seasonName'
+      'seasons.name as seasonName',
+      'leagues.name as leagueName'
     ])
     .select(
       sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as('endsOn')
@@ -515,6 +520,7 @@ export async function homeLists(
           : {
               id: division.id,
               leagueId: division.league_id,
+              leagueName: division.leagueName,
               name: division.name,
               year: division.year,
               term: division.term,
