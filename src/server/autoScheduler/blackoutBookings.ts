@@ -61,7 +61,7 @@ export function blackoutBookings(
   // A participant may also play in another selected division on a different field.
   const zones = new Set(fields.map(field => field.availability.timezone))
   for (const division of divisions) {
-    const teamIds = [...division.participants, ...division.exhibitionTeams]
+    const teamIds = division.participants
     for (const zone of zones)
       add(
         division.settings.timedBlackouts ?? [],

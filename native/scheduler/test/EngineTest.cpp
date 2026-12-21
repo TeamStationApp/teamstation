@@ -26,7 +26,7 @@ TEST_CASE("mulberry32, shuffles and seeds give random.ts's numbers") {
   CHECK(randomIndex([] { return 0.9999999999; }, 3) == 2);
 }
 
-TEST_CASE("regularPairs, orient and exhibitionOpponents give matchups.ts's answers") {
+TEST_CASE("regularPairs and orient give matchups.ts's answers") {
   std::map<std::pair<int, int>, int> met;
   const std::unordered_map<int, int> needs{{0, 3}, {1, 3}, {2, 3}, {3, 3}};
   CHECK(regularPairs({0, 1, 2, 3}, needs, met, 1) ==
@@ -34,9 +34,6 @@ TEST_CASE("regularPairs, orient and exhibitionOpponents give matchups.ts's answe
   CHECK(orient({{0, 1}, {0, 2}, {0, 3}, {1, 2}}, {}) ==
         std::vector<std::pair<int, int>>{{0, 1}, {2, 0}, {0, 3}, {1, 2}});
   CHECK(orient({}, {}).empty());
-  CHECK(exhibitionOpponents(1, 3, {10, 11}, {11}, 5) == std::vector<int>{10, 11});
-  CHECK(exhibitionOpponents(0, 2, {}, {}, 2).empty());
-  CHECK(exhibitionOpponents(0, 2, {10}, {}, 1) == std::vector<int>{10});
   // A pair over its cap swaps with another.
   std::map<std::pair<int, int>, int> seen{{{0, 1}, 2}};
   const auto swapped = regularPairs({0, 1, 2, 3}, {{0, 1}, {1, 1}, {2, 1}, {3, 1}}, seen, 1);
@@ -399,11 +396,9 @@ TEST_CASE("the build books over a soft booking only when no free time is left, a
 
 TEST_CASE("the build: options, fairness, reasons and unmet lines in the result") {
   Run run;
-  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
-                                 "tem_wolves", "tem_lynx"};
-  run.divisions[0].exhibitionTeams = {"tem_otters"};
+  run.divisions[0].participants = {"tem_hawks", "tem_owls",  "tem_foxes", "tem_bears",
+                                 "tem_wolves", "tem_lynx", "tem_otters"};
   run.divisions[0].regularGames = 4;
-  run.divisions[0].exhibitionGames = 1;
   run.divisions[0].endsOn = "2027-05-31";
   run.divisions[0].windows = {{"2027-03-01", "2027-05-31",
                              {{{1, 2, 3, 4, 5}, "17:30", "21:00"}, {{6}, "08:00", "18:00"}}}};
@@ -422,8 +417,13 @@ TEST_CASE("the build: options, fairness, reasons and unmet lines in the result")
   CHECK(options[0].find("score")->array.size() == 8);
   const auto& fairness = options[0].find("fairness")->array;
   CHECK(fairness.size() == 7);
-  for (const auto& row : fairness)
-    if (row.find("teamId")->string == "tem_otters") CHECK(row.find("exhibitionTeam")->boolean);
+  // No exhibition line: every team is a participant.
+  for (const auto& row : fairness) {
+    CHECK(row.find("exhibitionTeam") == nullptr);
+    CHECK(row.find("exhibitionGames") == nullptr);
+  }
+  for (const auto& target : built.find("targets")->array)
+    CHECK(target.find("exhibition") == nullptr);
   for (const auto& game : fixtures::games(built))
     CHECK(fixtures::text(game.find("startAt")).size() == 24);
   CHECK(built.find("blocking")->isNull());
@@ -492,12 +492,7 @@ TEST_CASE("a blocked run answers its cause before any solve") {
   CHECK(blocked.find("options")->array.empty());
   CHECK(fixtures::text(blocked.find("blocking")->find("rule")) == "capacity");
   CHECK(calls == 0);
-  // Exhibitions only.
-  run.divisions[0].regularGames = 0;
-  run.divisions[0].exhibitionGames = 1;
-  run.divisions[0].exhibitionTeams = {"tem_otters"};
-  CHECK(fixtures::text(fixtures::build(run, &counting).find("blocking")->find("kind")) ==
-        "exhibition");
+  CHECK(fixtures::text(blocked.find("blocking")->find("kind")) == "regular");
   // A required matchup with no open slot, and the manager who blocks it.
   Run managed;
   managed.divisions[0].endsOn = "2027-03-06";
@@ -583,7 +578,7 @@ TEST_CASE("capacity heuristics: field time, team time and the weekly maximums") 
   weekly.divisions[0].maxWeekend = 0;
   const auto capped = fixtures::context(weekly);
   CHECK(weekPartCause(*capped, capped->divisions[0],
-                      divisionMatchups(*capped, capped->divisions[0], {4, 0}, 7)));
+                      divisionMatchups(*capped, capped->divisions[0], {4}, 7)));
   CHECK(capacityCause(*capped, capped->divisions[0], GameKind::Regular, 4).rule == Rule::WeekParts);
   CHECK(weekPartMaximum(Settings{}, true) == 1);
   CHECK(gameWeekPart(parseDate("2027-03-13")).key == gameWeekPart(parseDate("2027-03-14")).key);
@@ -706,4 +701,45 @@ TEST_CASE("cancel: a build asked to stop answers the canceled failure") {
   }
   CHECK(canceled());
   CHECK_THROWS_AS(throwIfCanceled(), Failure);
+}
+
+TEST_CASE("every team plays its regular games; a fixed exhibition game holds its time and counts toward no total") {
+  Run run;
+  run.divisions[0].regularGames = 8;
+  // An older server's exhibition keys are read past.
+  run.divisions[0].olderKeys = true;
+  // Hawks host Owls in an exhibition already on the field, 8:00 the first
+  // Saturday.
+  fixtures::Game exhibition;
+  exhibition.key = "exhibition";
+  exhibition.home = "tem_hawks";
+  exhibition.away = "tem_owls";
+  exhibition.exhibition = true;
+  exhibition.start = fixtures::at("2027-03-06T14:00:00Z");
+  run.fixed = {exhibition};
+  const auto built = fixtures::build(run);
+  REQUIRE(fixtures::text(built.find("kind")) == "options");
+  CHECK(fixtures::regular(built) == 8);
+  const auto& option = built.find("options")->array.front();
+  CHECK(option.find("unmet")->array.empty());
+  // Eight regular games a team, the exhibition counting toward none.
+  for (const auto& row : option.find("fairness")->array)
+    CHECK(fixtures::number(row.find("regularGames")) == 8);
+  const auto& games = fixtures::games(built);
+  CHECK(games.size() == 16);
+  const int64_t start = fixtures::at("2027-03-06T14:00:00Z");
+  const int64_t end = start + 90 * 60'000;
+  for (const auto& game : games) {
+    CHECK(!game.find("exhibition")->boolean);
+    const int64_t from = fixtures::at(fixtures::text(game.find("startAt")));
+    const int64_t to = fixtures::at(fixtures::text(game.find("endAt")));
+    if (from >= end + 10 * 60'000 || to + 10 * 60'000 <= start) continue;
+    // Over the exhibition: never on its field, never with its teams.
+    CHECK(fixtures::text(game.find("fieldId")) != "fld_one");
+    for (const char* key : {"homeTeamId", "awayTeamId"}) {
+      const std::string team = fixtures::text(game.find(key));
+      CHECK(team != "tem_hawks");
+      CHECK(team != "tem_owls");
+    }
+  }
 }

@@ -6544,7 +6544,8 @@ export class TeamStationClient {
       'POST',
       `/leagues/${encodeURIComponent(leagueId)}/schedule-previews/preparations`,
       asPreparedPreview,
-      request
+      // This app builds from the current input: no exhibition games.
+      { ...request, supportsRunInput: true }
     )
     onProgress?.({
       kind: 'phase',

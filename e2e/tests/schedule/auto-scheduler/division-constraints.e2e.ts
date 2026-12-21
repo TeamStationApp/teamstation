@@ -108,18 +108,23 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   const rowLabels = [
     'Game length in minutes',
     'Time between games in minutes',
-    'Regular-season games',
-    'Exhibition games'
+    'Total games'
   ]
   await web.m.tapOn({
     css: labelCss(`${regular} Game length in minutes: 90`),
     timeout: 15000
   })
-  for (const [index, value] of ['95', '15', '4', '1'].entries()) {
+  for (const [index, value] of ['95', '15', '4'].entries()) {
     await numberSelected(web, `${regular} ${rowLabels[index]}`)
     await web.m.inputText({ text: value })
     await web.m.pressKey({ key: 'TAB' })
   }
+  // Past # Total, Tab opens the weekly maximum: there is no exhibition
+  // column. Escape leaves it as it was.
+  await numberSelected(
+    web,
+    `${regular} Most games a team plays on weekdays in a week`
+  )
   await web.m.pressKey({ key: 'ESCAPE' })
   await ctx.checkpoint('columns-saved-with-tab', {
     readBack: async () => {
@@ -128,8 +133,8 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
         saved?.gameMinutes,
         saved?.bufferMinutes,
         saved?.regularGames,
-        saved?.exhibitionGames
-      ]).deep.equals([95, 15, 4, 1])
+        saved?.maxGamesOnWeekdays
+      ]).deep.equals([95, 15, 4, 200])
     }
   })
   await web.m.tapOn({ css: `[aria-label^="${regular} Size:"]`, timeout: 15000 })
