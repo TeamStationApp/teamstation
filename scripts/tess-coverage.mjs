@@ -122,7 +122,7 @@ const eligible = path =>
   /^src\/.+\.tsx?$/.test(path) &&
   existsSync(path) &&
   !path.endsWith('.d.ts') &&
-  !/\.(test|spec|e2e|integration|smoke)\./.test(path) &&
+  !/\.(test|spec|e2e|integration|models|smoke)\./.test(path) &&
   !path.startsWith('src/test/') &&
   hasExecutableSource(path)
 

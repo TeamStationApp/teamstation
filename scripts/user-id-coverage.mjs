@@ -56,7 +56,7 @@ for (const [file, lines] of Object.entries(changes)) {
     !existsSync(file) ||
     !/^(src|tools|mobile)\//.test(file) ||
     !/\.(tsx?|swift|kt)$/.test(file) ||
-    /\.(test|e2e|integration|smoke)\./.test(file) ||
+    /\.(test|e2e|integration|models|smoke)\./.test(file) ||
     /(^|\/)(test|tests|Tests|fixtures)\//.test(file) ||
     /Tests?\.(swift|kt)$/.test(file) ||
     /\.d\.ts$/.test(file) ||
@@ -153,6 +153,8 @@ if (!args.includes('--check-only') && !args.includes('--native-only')) {
       '**/*.e2e.ts',
       '--exclude',
       '**/*.integration.ts',
+      '--exclude',
+      '**/*.models.ts',
       '--exclude',
       'src/test/**',
       '--exclude-after-remap'

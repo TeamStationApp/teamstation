@@ -58,7 +58,7 @@ const paths = [
   if (
     !existsSync(path) ||
     (!/^src\/.+\.tsx?$/.test(path) && !runtimeConfig.test(path)) ||
-    /\.(test|e2e|integration|smoke)\./.test(path) ||
+    /\.(test|e2e|integration|models|smoke)\./.test(path) ||
     path.startsWith('src/test/') ||
     path === 'src/server/chat/chatTestFixture.ts' ||
     path === 'src/server/dev/chatSeed.ts' ||

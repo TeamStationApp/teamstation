@@ -46,7 +46,8 @@ describe('source index files', () => {
       'a.spec.tsx',
       'a.integration.test.ts',
       'a.integration.ts',
-      'a.e2e.ts'
+      'a.e2e.ts',
+      'a.models.ts'
     ])
       expect(sourceRole(`src/test/${path}`)).equals('test')
     for (const path of [

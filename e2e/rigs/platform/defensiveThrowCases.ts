@@ -2,7 +2,7 @@ import type { ScoringAction } from '../../../src/common/scoring/actions'
 
 /**
  * What the real interpreter answered for the two dictated defensive plays of
- * `src/app/scoring/dictatedDefense.integration.ts`, as that integration
+ * `src/app/scoring/dictatedDefense.models.ts`, as that eval
  * printed them once both plays matched their expected throws, outs and
  * credits (made with a dictation key, never written by hand). The fixture
  * page fetches them at `/cases` and plays each through production scoring.

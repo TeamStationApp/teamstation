@@ -50,7 +50,7 @@ const paths = [
   path =>
     existsSync(path) &&
     /^src\/.+\.tsx?$/.test(path) &&
-    !/\.(test|e2e|integration)\./.test(path) &&
+    !/\.(test|e2e|integration|models)\./.test(path) &&
     !path.startsWith('src/test/') &&
     !path.startsWith('src/server/dev/fixtures/')
 )

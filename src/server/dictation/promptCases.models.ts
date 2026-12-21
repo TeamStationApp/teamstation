@@ -21,15 +21,16 @@ import { choiceRelayPhrases } from '../../test/fieldersChoicePhrases'
 import { Interpretation, type Turn } from './interpreter'
 
 /**
- * Integration tests for dictation. Each sentence goes to Claude Haiku 5.5
+ * Real-model evals for dictation. Each sentence goes to Claude Haiku 5.5
  * with the real prompt and invented players, and the test checks the actions
  * the model returns. Nothing here launches the app: that is a `.e2e.ts`
  * file. A sentence whose reply cannot be scored is said once more, including
  * a batted ball that came back with no result. Not part of `npm test`,
- * which runs `*.test.ts` only.
+ * which runs `*.test.ts` only: `npm run test.models` runs it
+ * (scripts/testModels.mjs), or by hand:
  *
  *   node_modules/.bin/mocha -r sucrase/register --extension ts --timeout 180000 \
- *     src/server/dictation/promptCases.integration.ts
+ *     src/server/dictation/promptCases.models.ts
  *
  * The key is `dictation.anthropic` in serverConfig.json, which is not in git.
  * Without it the file skips.

@@ -62,7 +62,9 @@ const coverage = spawnSync(
     '--exclude',
     '**/*.e2e.ts',
     '--exclude',
-    '**/*.integration.ts'
+    '**/*.integration.ts',
+    '--exclude',
+    '**/*.models.ts'
   ],
   { stdio: 'inherit' }
 )

@@ -18,13 +18,16 @@ import {
   choiceRelayPhrases,
   choiceTimingPhrases
 } from '../../test/fieldersChoicePhrases'
+import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
-import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { FielderRef } from './scoringTypes'
 
-/** Explicit live Haiku run; absence of credentials is a failure, never a skip. */
+/**
+ * A real-model eval against Haiku, run by `npm run test.models`
+ * (scripts/testModels.mjs); absence of credentials is a failure, never a skip.
+ */
 describe('real dictated fielder choice animation and defensive credits', function () {
   this.timeout(180000)
   for (const example of [

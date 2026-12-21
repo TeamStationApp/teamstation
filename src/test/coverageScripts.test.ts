@@ -1,4 +1,5 @@
 import {
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -461,14 +462,15 @@ describe('the changed-line check', function () {
     expect(missing.log).to.include('  src/server/lost.ts: no coverage record')
   })
 
-  it('counts only the named extensions, and never test, integration or end-to-end files', function () {
+  it('counts only the named extensions, and never test, integration, end-to-end or real-model eval files', function () {
     const files = {
       'src/app/Screen.tsx': 5,
       'scripts/run.sh': 5,
       'maestro/flow.yaml': 5,
       'src/server/thing.test.ts': 5,
       'src/server/thing.integration.ts': 5,
-      'src/server/thing.e2e.ts': 5
+      'src/server/thing.e2e.ts': 5,
+      'src/server/thing.models.ts': 5
     }
     const run = check(
       ['--counts', countsOf({}), '--ext', '.ts', '.'],
@@ -478,6 +480,7 @@ describe('the changed-line check', function () {
     expect(run.log.at(-1)).includes('0/0')
     expect(executableFile('a/b.cjs', ['.cjs'])).equals(true)
     expect(executableFile('a/b.test.cjs', ['.cjs'])).equals(false)
+    expect(executableFile('a/b.models.ts', ['.ts'])).equals(false)
     expect(executableFile('a/b.swift', ['.ts', '.swift'])).equals(true)
   })
 
@@ -943,5 +946,23 @@ describe('the app coverage gate', function () {
   it('never times a test out at two seconds, and leaves when it ends', function () {
     const script = readFileSync('scripts/app-changed-coverage.mjs', 'utf8')
     expect(script).matches(/'--timeout',\s+'60000',\s+'--exit'/)
+  })
+
+  it('treats a real-model eval as no source wherever it treats an integration file so', function () {
+    const scripts = globSync('scripts/*.{mjs,cjs}')
+    const pkg = readFileSync('package.json', 'utf8')
+    for (const [file, text] of [
+      ...scripts.map(path => [path, readFileSync(path, 'utf8')] as const),
+      ['package.json', pkg] as const
+    ]) {
+      // A test, integration or end-to-end file pattern names models too.
+      for (const group of text.matchAll(
+        /\\\.\(((?:[\w?]+\|)*integration(?:\|[\w?]+)*)\)/g
+      ))
+        expect(group[1].split('|'), `${file}: ${group[0]}`).includes('models')
+      // A c8 run that excludes integration files excludes the evals.
+      if (/'\*\*\/\*\.integration\.(?:\*|ts)'/.test(text))
+        expect(text, file).matches(/--exclude'?,?\s+'\*\*\/\*\.models\.ts'/)
+    }
   })
 })

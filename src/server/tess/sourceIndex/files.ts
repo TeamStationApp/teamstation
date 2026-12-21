@@ -16,7 +16,8 @@ export const MAX_SOURCE_BYTES = 1024 * 1024
 export type SourceRole = 'code' | 'test' | 'fixture'
 
 export function sourceRole(path: string): SourceRole {
-  if (/\.(?:test|spec|integration|e2e)\./.test(basename(path))) return 'test'
+  if (/\.(?:test|spec|integration|e2e|models)\./.test(basename(path)))
+    return 'test'
   if (
     path.startsWith('src/test/') ||
     path

@@ -137,7 +137,7 @@ const eligible = path =>
   /^src\/.+\.tsx?$/.test(path) &&
   existsSync(path) &&
   !path.endsWith('.d.ts') &&
-  !/\.(test|spec|e2e|integration)\./.test(path) &&
+  !/\.(test|spec|e2e|integration|models)\./.test(path) &&
   !path.startsWith('src/test/') &&
   // One prop on the replay's route; people/stats/frozen-tables taps it on a phone.
   path !== 'src/app/App.tsx' &&

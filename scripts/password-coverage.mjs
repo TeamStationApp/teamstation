@@ -102,6 +102,8 @@ run('node_modules/.bin/c8', [
   '--exclude',
   '**/*.integration.*',
   '--exclude',
+  '**/*.models.ts',
+  '--exclude',
   '**/*.e2e.*',
   '--exclude',
   'src/test/**',
@@ -143,7 +145,7 @@ const changes = Object.fromEntries(
   Object.entries(changedLines(git('diff', '--unified=0', baseline))).filter(
     ([file]) =>
       /^src\/(app|common|server)\/.*\.tsx?$/.test(file) &&
-      !/\.(test|integration|e2e)\./.test(file)
+      !/\.(test|integration|models|e2e)\./.test(file)
   )
 )
 const coverage = JSON.parse(

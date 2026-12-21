@@ -113,6 +113,8 @@ run('node_modules/.bin/c8', [
   '--exclude',
   '**/*.integration.*',
   '--exclude',
+  '**/*.models.ts',
+  '--exclude',
   '**/*.e2e.*',
   '--exclude-after-remap'
 ])

@@ -64,7 +64,7 @@ const paths = [
     (!/^src\/.+\.tsx?$/.test(path) &&
       path !== 'Masonfile.ts' &&
       !runtimeConfig.test(path)) ||
-    /\.(test|e2e|integration|smoke)\./.test(path) ||
+    /\.(test|e2e|integration|models|smoke)\./.test(path) ||
     path.startsWith('src/test/') ||
     path === 'src/server/chat/chatTestFixture.ts' ||
     path === 'src/server/dev/chatSeed.ts' ||

@@ -277,7 +277,7 @@ const scope = changed.filter(
       path === 'Masonfile.ts' ||
       /^android\/app\/src\/(main|debug)\/.+\.kt$/.test(path) ||
       /^ios\/.+\.(swift|mm)$/.test(path)) &&
-    !/\.(test|e2e|integration|smoke)\./.test(path) &&
+    !/\.(test|e2e|integration|models|smoke)\./.test(path) &&
     !/\.d\.ts$/.test(path) &&
     !/(^|\/)(src\/test|[^/]*Tests?|androidTest)\//.test(path) &&
     path !== 'src/server/chat/chatTestFixture.ts' &&

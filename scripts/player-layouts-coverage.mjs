@@ -146,7 +146,7 @@ const eligible = path =>
   /^src\/.+\.tsx?$/.test(path) &&
   existsSync(path) &&
   !path.endsWith('.d.ts') &&
-  !/\.(test|spec|e2e|integration)\./.test(path) &&
+  !/\.(test|spec|e2e|integration|models)\./.test(path) &&
   !path.startsWith('src/test/') &&
   !path.startsWith('src/migrate/') &&
   !path.startsWith('src/server/dev/') &&

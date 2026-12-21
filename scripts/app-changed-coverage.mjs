@@ -79,6 +79,8 @@ const report = spawnSync(
     '--exclude',
     '**/*.integration.ts',
     '--exclude',
+    '**/*.models.ts',
+    '--exclude',
     '**/*.e2e.ts',
     '--exclude',
     'src/test/**',

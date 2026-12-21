@@ -27,9 +27,10 @@ import type { ToolUseBlock } from './messagesApi'
  * one message to a fresh conversation, through the real routes, the real API
  * and a scratch database. Not part of `npm test`, and it costs money: about
  * fifteen requests for the first eight, and up to twelve for each of the two
- * umpire cases.
+ * umpire cases. A real-model eval: `npm run test.models` runs it
+ * (scripts/testModels.mjs), or by hand:
  *
- *   TS_TESS_CONFIG=<config.json> node -r sucrase/register src/server/tess/tess.integration.ts \
+ *   TS_TESS_CONFIG=<config.json> node -r sucrase/register src/server/tess/tess.models.ts \
  *     [--case <n>] [--max-requests <n>]
  *
  * `--case <n>` runs only the nth case (from 1), for a few requests instead,
@@ -459,6 +460,18 @@ async function main(): Promise<number> {
     console.log(
       `${chosen.length - failed} of ${chosen.length} passed; ${requests} Messages requests; tokens in ${usage[0]?.input_tokens ?? 0} (cache reads ${usage[0]?.cache_read_tokens ?? 0}), out ${usage[0]?.output_tokens ?? 0}`
     )
+    // How `npm run test.models` learns the pass rate (scripts/modelReporter.cjs
+    // writes the same for the mocha evals).
+    const cases = process.env.TS_MODEL_CASES
+    if (cases != null && cases !== '')
+      writeFileSync(
+        cases,
+        JSON.stringify({
+          passed: chosen.length - failed,
+          failed,
+          skipped: 0
+        })
+      )
     return failed === 0 ? 0 : 1
   } finally {
     await h.close()
