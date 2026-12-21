@@ -34,6 +34,31 @@ const HOSTS_LEADOFF = 'Ohtani'
 /** Visitors C's leadoff, the first batter of `cVsC`. */
 const LEADOFF = 'Judge'
 
+/**
+ * On Android the tenth fielder's row can sit under the defence sheet's
+ * Create Player footer, clipped by the list above it (a Galaxy S23's 2340
+ * rows): the list is swiped up until its SF chip ends above the footer.
+ */
+async function showTenthFielder(f: SoftballField): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const chip = (await f.app.find('SF'))?.bounds
+    const footer = (await f.app.find('Create Player'))?.bounds
+    if (footer == null)
+      throw new Error('the defence sheet has no Create Player')
+    if (chip != null && chip.y + chip.height <= footer.y - 6) return
+    const x = Math.round(footer.x + footer.width / 2)
+    await f.app.m.swipe({
+      startX: x,
+      startY: Math.round(footer.y - 60),
+      endX: x,
+      endY: Math.round(footer.y - 460),
+      duration: 400
+    })
+    await new Promise(resolve => setTimeout(resolve, 600))
+  }
+  throw new Error('the SF row never came clear of the Create Player footer')
+}
+
 async function expectBoard(
   sw: SoftballWorld,
   want: Partial<Awaited<ReturnType<typeof board>>>
@@ -301,9 +326,7 @@ async function shortFielder(
   await f.shown(new RegExp(HOSTS_SF))
   await tapFielder(f, 'P')
   await f.shown('Defensive roster')
-  // On a phone the tenth fielder's row can sit below the sheet's fold (a
-  // Galaxy S23's 2340 rows): it is scrolled to before it is read.
-  if (!f.web) await f.app.reach(`Assign P #10 ${HOSTS_SF}`)
+  if (ctx.surface === 'android-app') await showTenthFielder(f)
   await ctx.checkpoint('defence-sheet', {
     expect: [
       { text: '^Fielders$' },

@@ -1,9 +1,8 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import { View } from 'react-native'
 import Animated, {
   Easing,
   FadingTransition,
-  LayoutAnimationConfig,
   LinearTransition,
   ReduceMotion
 } from 'react-native-reanimated'
@@ -16,7 +15,8 @@ import {
 } from '../../common/scoring/rules'
 import type { GameState } from '../../common/scoring/state'
 import { Badge } from '../components/Badge'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { FadeView } from '../components/FadeView'
+import { useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 
@@ -80,11 +80,23 @@ export function ruleChips(
   return ruleChipItems(state, teams).map(chip => chip.label)
 }
 
+/** A chip's own key, which stays as its count changes. */
+const chipKey = (chip: RuleChip): string => chip.key
+
+/** Whether two lists of chips say the same. */
+function sameChips(a: readonly RuleChip[], b: readonly RuleChip[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((chip, i) => chip.key === b[i].key && chip.label === b[i].label)
+  )
+}
+
 /**
  * The chips in a row: status pills, read at a glance, never pressed. Each
  * stays as its count changes, the new count cross-fading over the old. A
  * chip that comes or goes (the Runs chip as the last inning starts) fades
- * where it stands while the others slide to their new places.
+ * where it stands, and once it has gone the others slide to their new
+ * places. The row going takes its chips with it as they stand.
  */
 export function RuleChips({
   state,
@@ -97,33 +109,36 @@ export function RuleChips({
   align?: 'flex-start' | 'flex-end'
 }): React.ReactElement | null {
   const reduced = useMotionPreference(true)
-  const chips = ruleChipItems(state, teams)
-  if (chips.length === 0) return null
+  // The same list while the chips say the same, for `useLeaving`.
+  const now = ruleChipItems(state, teams)
+  const chips = useRef(now)
+  if (!sameChips(chips.current, now)) chips.current = now
+  const { entries, gone } = useLeaving(chips.current, chipKey)
+  if (entries.length === 0) return null
   return (
-    // The chips drawn with the row stand at once; one that comes later
-    // fades in, one that goes fades out, and the others slide aside.
-    <LayoutAnimationConfig skipEntering>
-      <View
-        testID="ruleChips"
-        pointerEvents="none"
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          justifyContent: align,
-          gap: 4
-        }}
-      >
-        {chips.map(chip => (
-          <Animated.View
-            key={chip.key}
-            entering={FADE_IN}
-            exiting={FADE_OUT}
-            layout={reduced ? CROSS_FADE : SLIDE}
+    <View
+      testID="ruleChips"
+      pointerEvents="none"
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: align,
+        gap: 4
+      }}
+    >
+      {entries.map(entry => (
+        <Animated.View key={entry.key} layout={reduced ? CROSS_FADE : SLIDE}>
+          <FadeView
+            shown={entry.shown}
+            from={entry.fresh ? 0 : undefined}
+            onHidden={() => {
+              gone(entry.key)
+            }}
           >
-            <Badge label={chip.label} compact fade />
-          </Animated.View>
-        ))}
-      </View>
-    </LayoutAnimationConfig>
+            <Badge label={entry.item.label} compact fade />
+          </FadeView>
+        </Animated.View>
+      ))}
+    </View>
   )
 }
