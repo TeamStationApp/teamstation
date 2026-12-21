@@ -62,7 +62,9 @@ describe('publishing a schedule preview', function () {
       user,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      body
+      // The current app's flag: its engine takes the run input without
+      // exhibition games.
+      { supportsRunInput: true, ...(body as object) }
     )
   const publish = async (
     previewId: string,
@@ -90,10 +92,19 @@ describe('publishing a schedule preview', function () {
     )
     expect(sent.status).equals(200)
   }
+  // Every active team of the division, the flagged exhibition teams too.
   const participants = (): string[] =>
-    ['Hawks', 'Owls', 'Foxes', 'Comets', 'Bears', 'Rockets', 'Visitors'].map(
-      name => w.fx.teams[name]
-    )
+    [
+      'Hawks',
+      'Owls',
+      'Foxes',
+      'Comets',
+      'Bears',
+      'Rockets',
+      'Visitors',
+      'Otters',
+      'Herons'
+    ].map(name => w.fx.teams[name])
   beforeEach(async () => {
     w = await schedulerWorld()
   })
@@ -293,7 +304,7 @@ describe('publishing a schedule preview', function () {
     const response = await f.h.request(
       'POST',
       `/leagues/${f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' },
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' },
       101
     )
     expect(response.status).equals(201)
@@ -1144,7 +1155,7 @@ describe('publishing a schedule preview', function () {
         102,
         'POST',
         `/leagues/${f.leagueB}/schedule-previews/preparations`,
-        { mode: 'full', existing: 'workAround' }
+        { supportsRunInput: true, mode: 'full', existing: 'workAround' }
       )
     ).body
     const edit = await w.call(102, 'PUT', `/schedule-previews/${second.id}`, {
@@ -1293,19 +1304,14 @@ describe('publishing a schedule preview', function () {
     })
     expect(preview.options.length).within(1, 3)
     const [best] = preview.options
-    // Everyone gets the same counts, the fixed G1 and noon game included,
-    // and the exhibition teams split 4 and 3.
+    // Everyone, the flagged Otters and Herons too, gets the same count of
+    // regular games, the fixed G1 and noon game included; none plays an
+    // exhibition game.
     for (const id of participants()) {
       const row = best.fairness.find(item => item.teamId === id)!
-      expect([row.regularGames, row.exhibitionGames], id).deep.equals([4, 1])
+      expect(row.regularGames, id).equals(4)
     }
-    expect(
-      best.fairness
-        .filter(row => row.exhibitionTeam)
-        .map(row => row.exhibitionGames)
-        .sort((a, b) => a - b)
-    ).deep.equals([3, 4])
-    expect(best.games.length).equals(12 + 7)
+    expect(best.games.length).equals(16)
     // No game overlaps the fixed ones on Field 1.
     const fixed = await w.fx.f.h.db
       .selectFrom('games')
@@ -1321,14 +1327,14 @@ describe('publishing a schedule preview', function () {
         ).equals(false)
     const published = await publish(preview.id)
     expect(published.status).equals(200)
-    expect(published.body).include({ scheduled: 19, awaiting: 0, removed: 0 })
+    expect(published.body).include({ scheduled: 16, awaiting: 0, removed: 0 })
     const requests = await w.fx.f.h.db
       .selectFrom('group_requests')
       .select('id')
       .where('status', '=', 'accepted')
       .where(sql<boolean>`terms->>'schedulePreviewId' = ${preview.id}`)
       .execute()
-    expect(requests).length(19)
+    expect(requests).length(16)
     const history = await w.call<{ items: Array<{ requestId?: string }> }>(
       101,
       'GET',
@@ -1344,7 +1350,7 @@ describe('publishing a schedule preview', function () {
       .select(['status', 'field_id', 'field_size', 'venue'])
       .where('schedule_preview_id', '=', preview.id)
       .execute()
-    expect(games.length).equals(19)
+    expect(games.length).equals(16)
     for (const game of games)
       expect(game).deep.equals({
         status: 'scheduled',
@@ -1393,7 +1399,7 @@ describe('publishing a schedule preview', function () {
     // A retry, by another league admin, publishes nothing more.
     const again = await publish(preview.id, 0, 105)
     expect(again.status).equals(200)
-    expect(again.body).include({ scheduled: 19, awaiting: 0 })
+    expect(again.body).include({ scheduled: 16, awaiting: 0 })
     expect(
       (
         await w.fx.f.h.db
@@ -1402,7 +1408,7 @@ describe('publishing a schedule preview', function () {
           .where('preview_id', '=', preview.id)
           .execute()
       ).length
-    ).equals(19)
+    ).equals(16)
     const read = await w.call<SchedulePreview>(
       101,
       'GET',
@@ -1418,9 +1424,9 @@ describe('publishing a schedule preview', function () {
     expect(built.status).equals(201)
     expect(built.body.replacing).equals(2)
     const best = built.body.options[0]
-    expect(best.games.length).equals(14 + 7)
+    expect(best.games.length).equals(18)
     const published = await publish(built.body.id)
-    expect(published.body).include({ scheduled: 21, removed: 2 })
+    expect(published.body).include({ scheduled: 18, removed: 2 })
     const g1 = await w.fx.f.h.db
       .selectFrom('games')
       .select(['status', 'cancellation_reason'])
@@ -1453,10 +1459,10 @@ describe('publishing a schedule preview', function () {
       .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
-    expect((await publish(first.body.id)).body.awaiting).equals(5)
+    expect((await publish(first.body.id)).body.awaiting).equals(4)
     const { h, clock, divisionA } = w.fx.f
     const held = await pendingSchedulerProposals(h.db, [divisionA], clock)
-    expect(held).length(5)
+    expect(held).length(4)
     const booked = await occupancy(
       h.db,
       { fieldIds: [w.fieldId], teamIds: [w.fx.teams.Visitors] },
@@ -1512,7 +1518,7 @@ describe('publishing a schedule preview', function () {
       .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
-    expect((await publish(first.body.id)).body.awaiting).equals(5)
+    expect((await publish(first.body.id)).body.awaiting).equals(4)
     await sendWaiting()
     // Replacing the scheduled games, it counts the waiting ones.
     const next = await build({ mode: 'full', existing: 'replace' })
@@ -1556,7 +1562,7 @@ describe('publishing a schedule preview', function () {
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     const published = await publish(one.body.id)
-    expect(published.body).include({ scheduled: 14, awaiting: 5 })
+    expect(published.body).include({ scheduled: 12, awaiting: 4 })
     const refused = await publish(two.body.id)
     expect(refused.status).equals(409)
     const stale = (
@@ -1568,7 +1574,7 @@ describe('publishing a schedule preview', function () {
     expect(
       stale.filter(item => item.problem.startsWith('A game was proposed'))
         .length
-    ).equals(5)
+    ).equals(4)
   })
 
   it('holds the time a pending change to a counted game proposes, and publishes', async () => {
@@ -1743,7 +1749,7 @@ describe('publishing a schedule preview', function () {
           .where('schedule_preview_id', '=', built.body.id)
           .execute()
       ).length
-    ).equals(19)
+    ).equals(16)
   })
 
   it('answers 409 when a field booking, a new game or a merged team changed things since the build', async () => {
@@ -1871,15 +1877,15 @@ describe('publishing a schedule preview', function () {
       .execute()
     const published = await publish(built.body.id)
     expect(published.status).equals(200)
-    expect(published.body.awaiting).equals(5)
-    expect(published.body.scheduled).equals(14)
+    expect(published.body.awaiting).equals(4)
+    expect(published.body.scheduled).equals(12)
     const waiting = await w.fx.f.h.db
       .selectFrom('schedule_preview_games')
       .select(['request_id', 'game_id', 'game_key'])
       .where('preview_id', '=', built.body.id)
       .where('game_id', 'is', null)
       .execute()
-    expect(waiting.length).equals(5)
+    expect(waiting.length).equals(4)
     const request = await w.fx.f.h.db
       .selectFrom('group_requests')
       .select(['terms', 'status'])
@@ -1975,7 +1981,7 @@ describe('publishing a schedule preview', function () {
       .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
-    expect((await publish(first.body.id)).body.awaiting).equals(5)
+    expect((await publish(first.body.id)).body.awaiting).equals(4)
     await sendWaiting()
     // The next build holds the waiting games' places and counts them.
     const next = await build({ mode: 'full', existing: 'workAround' })
@@ -1998,7 +2004,7 @@ describe('publishing a schedule preview', function () {
   it('recalculates a Replace build without placing the replaced games again', async () => {
     const built = await build({ mode: 'full', existing: 'replace' })
     const option = built.body.options[0]
-    expect(option.games.length).equals(14 + 7)
+    expect(option.games.length).equals(18)
     const rejected = option.games[0]
     await w.call(101, 'PUT', `/schedule-previews/${built.body.id}`, {
       option: 0,
@@ -2017,10 +2023,10 @@ describe('publishing a schedule preview', function () {
     )
     for (const id of participants()) {
       const row = next.fairness.find(item => item.teamId === id)!
-      expect([row.regularGames, row.exhibitionGames], id).deep.equals([4, 1])
+      expect(row.regularGames, id).equals(4)
     }
     const published = await publish(again.body.id)
-    expect(published.body).include({ scheduled: 21, removed: 2 })
+    expect(published.body).include({ scheduled: 18, removed: 2 })
   })
 })
 
