@@ -170,7 +170,7 @@ export function GroupDivisionsScreen(): React.ReactElement {
               {bands.map(band => (
                 <View
                   key={band.group.id}
-                  style={[styles.band, { height: row * band.rows }]}
+                  style={[styles.nameBand, { height: row * band.rows }]}
                 >
                   <EditableCell
                     label={`${band.group.name}: Division Group Name`}
@@ -211,7 +211,10 @@ export function GroupDivisionsScreen(): React.ReactElement {
                     >
                       <LeagueHeader league={league} />
                       {bands.map(band => (
-                        <View key={band.group.id} style={styles.band}>
+                        <View
+                          key={band.group.id}
+                          style={[styles.band, { height: row * band.rows }]}
+                        >
                           {Array.from({ length: band.rows }, (_, r) =>
                             cell(
                               band.byLeague[li][r],
@@ -327,9 +330,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor,
     textTransform: 'uppercase' as const
   },
+  // Every row is ROW_REM tall on both sides, its 1px line included, so the
+  // name column and the league columns stay one grid.
   band: {
     justifyContent: 'center' as const,
-    borderBottomWidth: 2,
+    overflow: 'hidden' as const
+  },
+  nameBand: {
+    justifyContent: 'center' as const,
+    borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
   cell: {
@@ -349,7 +358,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(1)
   },
   onTint: { color: '#FFFFFF' },
-  selected: { borderWidth: 3, borderColor: theme.linkTextColor },
+  selected: {
+    borderWidth: 3,
+    borderColor: theme.linkTextColor,
+    borderBottomWidth: 3,
+    borderBottomColor: theme.linkTextColor
+  },
   selectedLoose: { backgroundColor: theme.highlightRowActiveBackground },
   pressed: { opacity: 0.6 }
 }))
