@@ -6,11 +6,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   RosterCardSlot,
   rosterSlotCardStyle,
-  rosterSlotLayout
+  rosterSlotLayout,
+  rosterTapStart
 } from './RosterCardSlot'
 import { RosterContext } from './RosterDragContext'
 import { RosterGesture, type RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { type RosterTap, RosterTapContext } from './rosterTap'
 
 const card = { x: 0, y: 0, width: 160, height: 48 }
 const lifted = (
@@ -195,6 +197,50 @@ describe('roster card slot', function () {
       for (const listen of engine.listeners) listen(null)
     })
     expect(cardView('lineup').style.opacity).equals('1')
+  })
+
+  it('starts a tapped slot faded, closed or one card down, and only fades with Reduce Motion', function () {
+    expect(rosterTapStart('swap', 58, false)).deep.equals({ opacity: 0 })
+    expect(rosterTapStart('open', 58, false)).deep.equals({
+      opacity: 0,
+      height: 0
+    })
+    expect(rosterTapStart('close', 58, false)).deep.equals({
+      marginTop: 58 + ROSTER_CARD_GAP
+    })
+    expect(rosterTapStart('open', 58, true)).deep.equals({ opacity: 0 })
+    expect(rosterTapStart('close', 58, true)).deep.equals({})
+  })
+
+  it('moves only the slot a tap names, once', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const tap = (target: string): RosterTap => ({
+      kind: 'open',
+      target,
+      played: false
+    })
+    const elsewhere = tap('lineup-3')
+    const here = tap('lineup-0')
+    for (const last of [null, elsewhere, here])
+      await act(async () => {
+        root!.render(
+          <RosterContext.Provider value={engine}>
+            <RosterTapContext.Provider
+              value={{ tap: last, cardHeight: { current: 58 } }}
+            >
+              <RosterCardSlot source="a" target="lineup-0" player={1}>
+                <span>One</span>
+              </RosterCardSlot>
+            </RosterTapContext.Provider>
+          </RosterContext.Provider>
+        )
+      })
+    expect(elsewhere.played).equals(false)
+    expect(here.played).equals(true)
+    expect(host.textContent).equals('One')
   })
 
   it('opens the slot a fielder was dragged out of as a new view, so the 0 height his drag wrote is gone (N2)', async function () {

@@ -26,7 +26,7 @@ import {
   rosterToolSchema,
   type StagedRoster
 } from './rosterCommands'
-import { type GameState, POSITIONS } from './state'
+import { EMPTY_SPOT, type GameState, POSITIONS } from './state'
 
 /**
  * Ten a side, the tenth on the bench. The visitors are ids 1-10 and bat 1-9;
@@ -374,6 +374,74 @@ describe('roster commands: lineups, defenses and players (U1)', function () {
         { type: 'addPlayer', side: 'away', name: 'Ohtani', jersey: 'X' }
       ])
     ).equals('Use digits for the jersey number.')
+  })
+})
+
+describe('roster commands: an order with empty spots', function () {
+  const short = (...spots: string[]): GameState => {
+    const state = pregame()
+    state.liveData.boxscore.teams.away.battingOrder = spots.map(name =>
+      name === '' ? EMPTY_SPOT : id(name)
+    )
+    return state
+  }
+  const spoken = (state: GameState, command: RosterCommand): string[] =>
+    staged(state, [
+      command
+    ]).draft.liveData.boxscore.teams.away.battingOrder.map(player =>
+      player === EMPTY_SPOT ? '' : state.gameData.players[player].fullName
+    )
+  const lineup = (...names: string[]): RosterCommand => ({
+    type: 'setLineup',
+    side: 'away',
+    order: names.map(id)
+  })
+  const put = (name: string, slot: number | 'end'): RosterCommand => ({
+    type: 'placeInLineup',
+    side: 'away',
+    places: [{ player: id(name), slot }]
+  })
+
+  it('keeps them where they stand as the batters are read out, and fills them with more', function () {
+    const state = short('Judge', '', 'Soto', '')
+    expect(spoken(state, lineup('Soto', 'Judge'))).deep.equals([
+      'Soto',
+      '',
+      'Judge',
+      ''
+    ])
+    expect(spoken(state, lineup('Soto', 'Judge', 'Betts'))).deep.equals([
+      'Soto',
+      'Judge',
+      'Betts',
+      ''
+    ])
+    expect(
+      spoken(state, lineup('Soto', 'Judge', 'Betts', 'Lindor'))
+    ).deep.equals(['Soto', 'Judge', 'Betts', 'Lindor'])
+  })
+
+  it('gives a newcomer the spot said, or the first one at the end', function () {
+    const state = short('Judge', '', 'Soto', '')
+    expect(spoken(state, put('Betts', 4))).deep.equals([
+      'Judge',
+      '',
+      'Soto',
+      'Betts'
+    ])
+    expect(spoken(state, put('Betts', 'end'))).deep.equals([
+      'Judge',
+      'Betts',
+      'Soto',
+      ''
+    ])
+    // A batter already in the order moves, and every empty spot stays.
+    expect(spoken(state, put('Judge', 'end'))).deep.equals([
+      '',
+      'Soto',
+      '',
+      'Judge'
+    ])
   })
 })
 

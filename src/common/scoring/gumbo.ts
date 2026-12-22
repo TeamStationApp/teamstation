@@ -244,6 +244,55 @@ export interface Segment {
   startTime?: string | null
 }
 
+/** A completed play with its share of the log. */
+export interface SegmentedPlay {
+  play: GamePlay
+  segment: Segment
+}
+
+/**
+ * `completed` once an action has landed: with the plays it finished, or
+ * without the automatic outs End Game took back, whose actions go to the
+ * ending.
+ */
+export function segmentsAfter(
+  completed: readonly SegmentedPlay[],
+  before: GameState,
+  action: ScoringAction,
+  applied: Applied,
+  current: Segment
+): {
+  finished: SegmentedPlay[]
+  completed: readonly SegmentedPlay[]
+  current: Segment
+} {
+  const split = segmentAfter(before, action, applied, current)
+  const takenBack =
+    before.liveData.plays.allPlays.length -
+    applied.state.liveData.plays.allPlays.length
+  if (takenBack <= 0)
+    return {
+      ...split,
+      completed:
+        split.finished.length === 0
+          ? completed
+          : [...completed, ...split.finished]
+    }
+  const dropped = completed.slice(-takenBack)
+  return {
+    finished: [],
+    completed: completed.slice(0, -takenBack),
+    current: {
+      ...split.current,
+      setupBefore: dropped[0].segment.setupBefore,
+      actions: [
+        ...dropped.flatMap(each => each.segment.actions),
+        ...split.current.actions
+      ]
+    }
+  }
+}
+
 /**
  * Splits the log into plays as an action lands. An action belongs to the play
  * it was taken in, and a play ends with the action that completed it — except
@@ -255,7 +304,7 @@ export function segmentAfter(
   action: ScoringAction,
   applied: Applied,
   current: Segment
-): { finished: Array<{ play: GamePlay; segment: Segment }>; current: Segment } {
+): { finished: SegmentedPlay[]; current: Segment } {
   const completed = applied.state.liveData.plays.allPlays.slice(
     before.liveData.plays.allPlays.length
   )

@@ -22,6 +22,7 @@ import {
   ALL_POSITIONS,
   asSessionId,
   copyState,
+  EMPTY_SPOT,
   type GamePlayer,
   type GameState,
   isEmptySpot,
@@ -431,7 +432,17 @@ const APPLY: {
   setLineup(staging, command) {
     const order = [...new Set(command.order.map(id => member(staging, id)))]
     if (order.length === 0) refuse('Name the batters in order')
-    staging.state.liveData.boxscore.teams[staging.side].battingOrder = order
+    const team = staging.state.liveData.boxscore.teams[staging.side]
+    // The spots nobody was named for stay empty where they stand; more
+    // batters than before fill the first of them.
+    const empty = team.battingOrder.flatMap((id, index) =>
+      isEmptySpot(id) ? [index] : []
+    )
+    const left = Math.max(0, team.battingOrder.length - order.length)
+    const spots = [...order]
+    for (const index of empty.slice(Math.max(0, empty.length - left)))
+      spots.splice(Math.min(index, spots.length), 0, EMPTY_SPOT)
+    team.battingOrder = spots
     staging.lines.push(
       `Lineup: ${order.map(id => nameOf(staging.state, id)).join(', ')}`
     )
@@ -453,9 +464,22 @@ const APPLY: {
     const numbered = [...places].filter(
       (place): place is [number, number] => place[1] !== 'end'
     )
+    // A newcomer takes the empty spot he is put in, or the first one at the
+    // end; anyone else moves in between.
+    const fills = (player: number, index: number): boolean =>
+      !team.battingOrder.includes(player) && isEmptySpot(order[index])
     for (const [player, slot] of numbered.sort((a, b) => a[1] - b[1]))
-      order.splice(Math.min(slot - 1, order.length), 0, player)
-    for (const [player, slot] of places) if (slot === 'end') order.push(player)
+      order.splice(
+        Math.min(slot - 1, order.length),
+        fills(player, slot - 1) ? 1 : 0,
+        player
+      )
+    for (const [player, slot] of places) {
+      if (slot !== 'end') continue
+      const empty = order.findIndex(isEmptySpot)
+      if (empty >= 0 && fills(player, empty)) order[empty] = player
+      else order.push(player)
+    }
     team.battingOrder = order
     for (const player of places.keys())
       staging.lines.push(

@@ -51,6 +51,29 @@ describe('tiebreaker setup', () => {
     expect(tiebreakerSetupError(missing)).includes('next batter')
   })
 
+  it('pitches and hits when the leadoff spot is empty, with the picture on', () => {
+    const session = copyState(initial().session)
+    session.gameData.rules = {
+      ...session.gameData.rules,
+      rules: { ...session.gameData.rules.rules, shortLineup: 'automaticOut' }
+    }
+    const { battingOrder } = session.liveData.boxscore.teams.away
+    const [first, second] = battingOrder
+    battingOrder[0] = EMPTY_SPOT
+    session.liveData.linescore.offense.batter = null
+    session.liveData.plays.currentPlay = null
+    const start = { ...initialScoringState(session), presentationEnabled: true }
+    const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
+    expect(pitched.presentation).deep.include({ kind: 'pitch', batter: second })
+    expect(pitched.session.liveData.linescore.outs).equals(1)
+    const hit = scoringReducer(start, {
+      type: 'OUTCOME',
+      outcome: 'Home Run'
+    })
+    expect(hit.phase).equals('locateLanding')
+    expect(first).not.equals(second)
+  })
+
   it('offers no empty spot as a runner', () => {
     const state = copyState(initial().session)
     const order = state.liveData.boxscore.teams.away.battingOrder

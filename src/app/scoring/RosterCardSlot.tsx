@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react'
+import React, { useContext, useEffect, useLayoutEffect, useState } from 'react'
 import { View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
@@ -11,6 +11,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { type RosterTap, RosterTapContext } from './rosterTap'
 
 /**
  * Whether the card for `source` is lifted out of its list by a drag. The list
@@ -106,6 +107,24 @@ export function rosterSlotLayout({
   }
 }
 
+const TAP_MS = 160
+
+/**
+ * Where a slot starts from for a tap (`RosterTap`), to end where it is laid
+ * out: a card that took the place of another fades in, a new slot opens too,
+ * and the slot after one that closed takes back its room. With Reduce Motion
+ * on only the fade is left.
+ */
+export function rosterTapStart(
+  kind: RosterTap['kind'],
+  height: number,
+  reduced: boolean
+): { opacity?: number; height?: number; marginTop?: number } {
+  if (kind === 'close')
+    return reduced ? {} : { marginTop: height + ROSTER_CARD_GAP }
+  return kind === 'swap' || reduced ? { opacity: 0 } : { opacity: 0, height: 0 }
+}
+
 /** Animate layout slots while the source responder and target registrations stay mounted. */
 export function RosterCardSlot({
   source,
@@ -120,7 +139,8 @@ export function RosterCardSlot({
 }): React.ReactElement {
   const engine = useRosterGesture()
   const [preview, setPreview] = useState<RosterPreview | null>(engine.preview)
-  const [height, setHeight] = useState(48)
+  const taps = useContext(RosterTapContext)
+  const [height, setHeight] = useState(taps?.cardHeight.current ?? 48)
   const reduced = useMotionPreference()
   const layout = rosterSlotLayout({
     preview,
@@ -133,6 +153,7 @@ export function RosterCardSlot({
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
+  const fade = useSharedValue(1)
   useEffect(() => {
     engine.listeners.add(setPreview)
     return () => {
@@ -161,6 +182,29 @@ export function RosterCardSlot({
     top,
     bottom
   ])
+  // After the layout above is settled, so a tap's start stands over it.
+  const tap = taps?.tap
+  useLayoutEffect(() => {
+    if (tap == null || tap.played || tap.target !== target) return
+    tap.played = true
+    const start = rosterTapStart(tap.kind, layout.height, reduced)
+    const run = (
+      value: typeof fade,
+      from: number | undefined,
+      to: number
+    ): void => {
+      if (from == null) return
+      value.value = from
+      value.value = withTiming(to, {
+        duration: TAP_MS,
+        reduceMotion: ReduceMotion.Never
+      })
+    }
+    run(fade, start.opacity, 1)
+    run(slotHeight, start.height, layout.height)
+    run(top, start.marginTop, 0)
+  }, [tap, target, layout.height, reduced, fade, slotHeight, top])
+  const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,
     marginTop: top.value,
@@ -178,14 +222,21 @@ export function RosterCardSlot({
     >
       <View
         onLayout={event => {
-          setHeight(event.nativeEvent.layout.height)
+          const measured = event.nativeEvent.layout.height
+          setHeight(measured)
+          if (taps != null && player != null && measured > 0)
+            taps.cardHeight.current = measured
         }}
         style={{
           ...rosterSlotCardStyle(layout.animated),
           opacity: layout.opacity
         }}
       >
-        {children}
+        {taps == null ? (
+          children
+        ) : (
+          <Animated.View style={faded}>{children}</Animated.View>
+        )}
       </View>
     </Animated.View>
   )

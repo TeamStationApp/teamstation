@@ -294,6 +294,12 @@ const EMPTY_BATTER: LineupPerson = {
   empty: true
 }
 
+/** Who bats first in a lineup, past any empty spots. */
+export const firstBatterOf = (
+  lineup: Pick<Lineup, 'batters'> | null | undefined
+): LineupPerson | undefined =>
+  lineup?.batters.find(person => person.empty !== true)
+
 /** One side of the engine's lineups, naming each person as the game knows him. */
 export function lineupOf(
   lineups: Lineups,
@@ -403,6 +409,7 @@ function placeholderMarks(actions: readonly ScoringAction[]): {
         action.kind === 'position' ||
         action.kind === 'addPlayer' ||
         action.kind === 'substitute' ||
+        action.kind === 'vacate' ||
         action.kind === 'pinchRunner')
     ) {
       sides.delete(action.side)

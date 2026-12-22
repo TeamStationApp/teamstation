@@ -1095,6 +1095,27 @@ describe('scoring slide-up sheets', function () {
     await click('Cancel')
   })
 
+  it('gives a newcomer dropped at the end the first empty spot', async function () {
+    this.timeout(8000)
+    await mount(session => {
+      const held = session.gameData.rules
+      session.gameData.rules = {
+        ...held,
+        rules: { ...held.rules, shortLineup: 'automaticOut' }
+      }
+      const { away } = session.liveData.boxscore.teams
+      away.battingOrder = [1, -1, 3, 4, 5, 6, 7, 8, 9]
+    })
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    await drag(
+      '[data-roster-target="roster"] [data-roster-player="2"]',
+      'lineup-end'
+    )
+    expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    await click('Cancel')
+  })
+
   it('takes an empty spot out before the first pitch, and leaves one after it', async function () {
     this.timeout(8000)
     await mount(session => {
@@ -1139,6 +1160,12 @@ describe('scoring slide-up sheets', function () {
     // The pitcher of the side in the field leaves too: his spot is named.
     await click('Home Team')
     await click('Lineup')
+    // Due up, but in the field: he may leave too.
+    expect(
+      document.querySelector(
+        '[aria-label="Player 2 left the game with no substitute"]'
+      )
+    ).not.equals(null)
     await click('Player 1 left the game with no substitute')
     await click('Save Rosters')
     expect(

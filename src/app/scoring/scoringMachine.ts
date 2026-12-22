@@ -17,7 +17,10 @@ import {
   tiebreakerSetupError,
   undoesHitOffer
 } from '../../common/scoring/rules'
-import { applyAction } from '../../common/scoring/session'
+import {
+  applyAction,
+  withAutomaticOutsTaken
+} from '../../common/scoring/session'
 import { copyGame, setupOf } from '../../common/scoring/state'
 import {
   acceptTrajectory,
@@ -1154,7 +1157,10 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
   }
   return accepted(state, labels[event.kind], next => {
     if (state.presentationEnabled === true)
-      next.presentation = pitchPresentation(state, event.kind)
+      next.presentation = pitchPresentation(
+        { ...state, session: withAutomaticOutsTaken(state.session) },
+        event.kind
+      )
     act(next, {
       type: 'pitch',
       call: ({ ball: 'B', called: 'C', swing: 'S', foul: 'F' } as const)[

@@ -30,7 +30,7 @@ import { applyAction } from '../scoring/apply'
 import { freshGame, newSetup } from '../scoring/lineup'
 import { withReaderNames } from '../scoring/readerNames'
 import type { StoredGame } from '../scoring/session'
-import { type GameState, setupOf } from '../scoring/state'
+import { EMPTY_SPOT, type GameState, setupOf } from '../scoring/state'
 import type { Transition } from '../scoring/transitions'
 import { userIdOfGumbo } from '../userId'
 import {
@@ -70,6 +70,61 @@ const inPlay = (
   fielder,
   launchAngle,
   location
+})
+
+describe('what a game’s rules do on their own', function () {
+  const short = (
+    order: number[],
+    change: Partial<GameRules> = {}
+  ): GameState => {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        shortLineup: 'automaticOut' as const,
+        ...change
+      }
+    }
+    const state = game()
+    state.gameData.rules = rulesForGame({ homeRules: chain, awayRules: chain })
+    return after(state, {
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'away',
+      order
+    })
+  }
+  const E = EMPTY_SPOT
+  const ONE: ScoringAction[] = [
+    { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+    { type: 'result', eventType: 'single' }
+  ]
+  const OUT: ScoringAction[] = [strike, strike, strike]
+  const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
+
+  it('says an empty spot’s out before the first pitch, and after the play before it', function () {
+    expect(say(short([E, 2, 3]), ball).text).match(
+      /^An empty spot in the order is an automatic out\. One out\. .*Ball one/
+    )
+    expect(say(after(short([1, E, 3]), ...ONE), close).text).equals(
+      'An empty spot in the order is an automatic out. One out.'
+    )
+  })
+
+  it('says the third out once, as the half ends', function () {
+    const two = after(short([1, 2, E, 4]), ...OUT, ...OUT)
+    expect(say(two, close).text).match(
+      /^An empty spot in the order is an automatic out\. That's three outs\. Middle of the 1st/
+    )
+  })
+
+  it('says who starts the inning on second, then the empty spot after him', function () {
+    const state = short([1, 2, 3, E], { extraInningRunner: { fromInning: 1 } })
+    state.liveData.boxscore.teams.away.battingIndex = 3
+    expect(say(after(state, endHalf), endHalf).text).match(
+      /End of the 1st.* starts the inning on second\. An empty spot in the order is an automatic out\. One out\.$/
+    )
+  })
 })
 
 describe('a dictated hit whose words name no flight', function () {

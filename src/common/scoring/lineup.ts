@@ -3,7 +3,7 @@ import type { GameRules } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { foldsLikeBaseball } from '../servedGameRules'
 import { asGumboId } from '../userId'
-import { extraInningRunnerOf } from './gameLength'
+import { extraInningRunnerOf, SETUP_CODES } from './gameLength'
 import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame,
@@ -267,6 +267,37 @@ export function emptySpotRefusal(
       return `${teams[side].name} cannot leave a spot empty under this game's rules.`
 }
 
+/**
+ * `sides` without the empty spots `rules` take no automatic out for: a lineup
+ * saved before the game, under rules it no longer has. Whoever was due stays
+ * due.
+ */
+export function withAllowedSpots(
+  sides: GameSetup['sides'],
+  rules: GameRulesForGame
+): GameSetup['sides'] {
+  const allowed = (side: GameSetup['sides'][Side]): typeof side => {
+    const { battingOrder, battingIndex } = side
+    const order = battingOrder.filter(id => !isEmptySpot(id))
+    const ahead = battingOrder.slice(0, battingIndex).filter(isEmptySpot).length
+    return {
+      ...side,
+      battingOrder: order,
+      battingIndex: (battingIndex - ahead) % Math.max(1, order.length)
+    }
+  }
+  return rules.rules.shortLineup === 'automaticOut' ||
+    ![...sides.away.battingOrder, ...sides.home.battingOrder].some(isEmptySpot)
+    ? sides
+    : { away: allowed(sides.away), home: allowed(sides.home) }
+}
+
+/**
+ * The most empty spots an order may hold, well past any real one: each is a
+ * play every time it comes up.
+ */
+const MAX_EMPTY_SPOTS = 25
+
 /** Why a setup cannot be played, or undefined when it can. */
 export function validateRoster(
   state: {
@@ -289,6 +320,8 @@ export function validateRoster(
       (!allowIncomplete || team.battingOrder.length > 0)
     )
       return `${name} needs a lineup.`
+    if (team.battingOrder.length - batters.length > MAX_EMPTY_SPOTS)
+      return `${name} has too many empty spots in the lineup.`
     if (
       !unique(team.players) ||
       !noNewDuplicates(batters, previous?.[side].battingOrder) ||
@@ -371,6 +404,9 @@ export function applyRoster(
       takers: Record<Side, ReadonlyMap<number, number>>
     }
   | { state?: undefined; error: string; takers?: undefined } {
+  // The rules may have changed since a stored lineup was saved.
+  if (replay)
+    setup = { ...setup, sides: withAllowedSpots(setup.sides, rulesOf(state)) }
   const draft = {
     gameData: { teams: state.gameData.teams, players: setup.players },
     liveData: { boxscore: { teams: setup.sides } }
@@ -608,8 +644,7 @@ function emptySpotUp(state: GameState, opening: boolean): void {
   if (defense.P != null) play.matchup.pitcher = defense.P
   const begun = play.playEvents.some(
     event =>
-      event.isSubstitution !== true &&
-      !['placed_runner', 'ts_batting_order'].includes(event.details.code)
+      event.isSubstitution !== true && !SETUP_CODES.has(event.details.code)
   )
   if (begun) return
   offense.batter = null
@@ -1510,13 +1545,27 @@ export function applyOverride(
   const opponent: Side = draft.top ? 'home' : 'away'
   const team = next.liveData.boxscore.teams[side]
   const defense = next.liveData.boxscore.teams[opponent]
-  if (draft.batter == null || !team.battingOrder.includes(draft.batter))
+  // A batter who left his spot empty finishes his at-bat from it.
+  const leaving =
+    draft.batter != null &&
+    !team.battingOrder.includes(draft.batter) &&
+    isEmptySpot(team.battingOrder[team.battingIndex]) &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    state.liveData.plays.currentPlay?.matchup.batter.id === draft.batter
+  if (
+    draft.batter == null ||
+    (!leaving && !team.battingOrder.includes(draft.batter))
+  )
     return { error: 'Choose a batter from the batting team lineup.' }
   const batterIndex =
-    draft.batterIndex ?? team.battingOrder.indexOf(draft.batter)
+    draft.batterIndex ??
+    (leaving ? team.battingIndex : team.battingOrder.indexOf(draft.batter))
   if (
     !bounded(batterIndex, 0, team.battingOrder.length - 1) ||
-    team.battingOrder[batterIndex] !== draft.batter
+    (leaving
+      ? batterIndex !== team.battingIndex
+      : team.battingOrder[batterIndex] !== draft.batter)
   )
     return { error: 'Choose a matching batting-order slot.' }
   const runners = draft.bases.filter((id): id is number => id != null)
@@ -1686,7 +1735,12 @@ export function freshGame(
       },
       boxscore: {
         // A setup fields only the game's positions.
-        teams: copyState(defensesWithin(setup.sides, positionsFor(rules.rules)))
+        teams: copyState(
+          defensesWithin(
+            withAllowedSpots(setup.sides, rules),
+            positionsFor(rules.rules)
+          )
+        )
       },
       plays: { allPlays: [], currentPlay: null }
     },

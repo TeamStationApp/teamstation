@@ -12,17 +12,22 @@ const battingSide = (state: GameState): Side =>
   state.liveData.linescore.isTopInning ? 'away' : 'home'
 
 /** Events that set a half up without starting it. */
-const SETUP_CODES = new Set([
+export const SETUP_CODES: ReadonlySet<string> = new Set([
   'placed_runner',
   'ts_batting_order',
   'ts_courtesy_runner'
 ])
 
-/** Nothing has been played in the half now up: no play, no pitch, no runner's move. */
+/**
+ * Nothing has been played in the half now up: no play, no pitch, no runner's
+ * move. The automatic outs of empty spots due first are nobody's play.
+ */
 export function halfUnbegun(state: GameState): boolean {
   const { currentInning, isTopInning } = state.liveData.linescore
   const { allPlays, currentPlay } = state.liveData.plays
-  const last = allPlays.at(-1)
+  const last = allPlays.findLast(
+    play => play.result.eventType !== 'ts_automatic_out'
+  )
   if (
     last?.about.inning === currentInning &&
     last.about.halfInning === (isTopInning ? 'top' : 'bottom')

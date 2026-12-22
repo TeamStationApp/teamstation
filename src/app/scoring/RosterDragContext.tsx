@@ -24,6 +24,7 @@ import {
   type RosterRect
 } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { RosterTapContext, type RosterTaps } from './rosterTap'
 export const RosterContext = createContext<RosterGesture | null>(null)
 export const RosterClipContext = createContext<
   (() => Promise<RosterRect>) | undefined
@@ -49,8 +50,11 @@ export const measureRosterView = async (
       })
   })
 export function RosterDragGroup({
+  taps = null,
   children
 }: {
+  /** What taps did to its list, for the slots that move for them. */
+  taps?: RosterTaps | null
   children: React.ReactNode
 }): React.ReactElement {
   const [preview, setPreview] = useState<RosterPreview | null>(null)
@@ -146,7 +150,9 @@ export function RosterDragGroup({
             .catch(() => undefined)
         }}
       >
-        {children}
+        <RosterTapContext.Provider value={taps}>
+          {children}
+        </RosterTapContext.Provider>
         {preview != null && (
           <Animated.View
             testID="Roster dragged card"

@@ -9,6 +9,7 @@ import {
   outcomeAvailable,
   trajectoryLabel
 } from '../../common/scoring/rules'
+import { withAutomaticOutsTaken } from '../../common/scoring/session'
 import { positionsFor } from '../../common/scoring/state'
 import { fieldingLocation, isFairLocation } from '../field/fieldingLocation'
 import type { GroundPoint } from '../field/fieldModel'
@@ -53,7 +54,8 @@ export function chooseOutcome(
     state,
     contactKind === 'bunt' ? `Bunt: ${outcome}` : outcome,
     next => {
-      const play = next.session.liveData.plays.currentPlay!
+      const { currentPlay } = withAutomaticOutsTaken(next.session).liveData
+        .plays
       act(next, { type: 'ballInPlay', contact: contactKind })
       next.pendingPlay = {
         outcome,
@@ -62,7 +64,9 @@ export function chooseOutcome(
       }
       next.phase = outcome === 'Home Run' ? 'locateLanding' : 'locateFielder'
       if (outcome === 'Home Run')
-        next.pendingPlay.location = initialHitTarget(play.matchup.batSide.code)
+        next.pendingPlay.location = initialHitTarget(
+          currentPlay!.matchup.batSide.code
+        )
     }
   )
 }

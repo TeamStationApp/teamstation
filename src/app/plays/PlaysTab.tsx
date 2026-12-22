@@ -891,13 +891,18 @@ function AtBatLine(props: LineProps): React.ReactElement {
   const toggles = line.expandable && !line.inProgress
   const body = (
     <View style={styles.lineRow}>
-      <PersonEmblem
-        // A batter the rosters do not know is the theme's untinted tile.
-        userId={props.face?.userId ?? ''}
-        name={line.batter.name}
-        size={EMBLEM_REM}
-        uri={props.face?.avatarUrl}
-      />
+      {line.noBatter === true ? (
+        // Nobody batted: the words keep their place beside the tiles.
+        <View testID="plays-no-batter" style={styles.noBatter} />
+      ) : (
+        <PersonEmblem
+          // A batter the rosters do not know is the theme's untinted tile.
+          userId={props.face?.userId ?? ''}
+          name={line.batter.name}
+          size={EMBLEM_REM}
+          uri={props.face?.avatarUrl}
+        />
+      )}
       <View style={styles.lineText}>
         {line.outcome != null && (
           <PieceView
@@ -1137,6 +1142,7 @@ const getStyles = cacheStyles((theme: Theme) =>
       paddingVertical: theme.rem(theme.spaceMdRem),
       minHeight: 48
     },
+    noBatter: { width: theme.rem(EMBLEM_REM) },
     lineText: { flex: 1, minWidth: 0, gap: theme.rem(theme.spaceSmRem) },
     outcome: {
       alignSelf: 'flex-start',

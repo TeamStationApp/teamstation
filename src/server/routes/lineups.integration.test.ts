@@ -1530,7 +1530,7 @@ describe("saving a side's lineup (U8)", function () {
       battingOrder: [0, -1, 1, 2],
       defense: { P: 0 }
     })
-    expect(answer.status, JSON.stringify(answer.body)).within(400, 409)
+    expect(answer.status, JSON.stringify(answer.body)).equals(400)
     expect(JSON.stringify(answer.body)).includes('cannot leave a spot empty')
     expect(await gameRow(games.fresh)).deep.equals(before)
   })

@@ -37,6 +37,7 @@ import type { Problem, ScoringAction } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
+  firstBatterOf,
   type Lineup,
   NO_DEFAULT_LINEUP,
   placeholderSidesOf
@@ -613,7 +614,7 @@ export function lineupRoutes(
         (pregameOnly
           ? {
               side: 'away' as const,
-              gumboId: lineups.away.current?.batters[0]?.gumboId ?? null
+              gumboId: firstBatterOf(lineups.away.current)?.gumboId ?? null
             }
           : null)
       const atBatUser =

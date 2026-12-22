@@ -601,6 +601,7 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
     line.strikes !== startStrikes ||
     allPlays.some(
       play =>
+        play.result.eventType !== 'ts_automatic_out' &&
         play.about.inning === line.currentInning &&
         play.about.halfInning === (line.isTopInning ? 'top' : 'bottom')
     ) ||

@@ -140,6 +140,24 @@ describe('the scoring notice bar', function () {
     await settle()
     expect(host.textContent).equals('')
   })
+  it('cross-fades one rule notice with the next', async () => {
+    reduced = false
+    const rule = (id: string, text: string): ScoringNotice => ({
+      kind: 'rule',
+      id,
+      text
+    })
+    await draw(rule('7', 'One out.'))
+    await settle()
+    expect(host.textContent).equals('One out.Done')
+    await draw(rule('8', 'Two outs.'))
+    // What it said fades over what it says.
+    expect(host.textContent).includes('One out.')
+    expect(host.textContent).includes('Two outs.')
+    // Nothing here reports a fade's end: it goes at `FadeView`'s own limit.
+    await wait(900)
+    expect(host.textContent).equals('Two outs.Done')
+  })
   it('shows full details and the discard and retry choices from the held button', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
     expect(bar()).equals(null)

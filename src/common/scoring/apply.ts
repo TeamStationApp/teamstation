@@ -732,17 +732,23 @@ export function untouchedAutomaticRunner(state: GameState): number | null {
     : null
 }
 
-/** Takes the automatic runner off second, with his row and his event. */
+/**
+ * Takes the automatic runner off second, with his row and his event. A half
+ * whose first spot was empty placed him in that spot's play, which is filed
+ * and keeps them.
+ */
 function takeBackAutomaticRunner(ctx: Ctx, runner: number): void {
   const play = current(ctx)
   const at = play.runners.findIndex(
     row =>
       row.details.runner.id === runner && row.details.movementReason === PLACED
   )
-  const event = play.runners[at]?.details.playIndex
-  play.runners.splice(at, 1)
-  play.source.teamstation.runnerActions?.splice(at, 1)
-  if (event != null) dropEvents(ctx, new Set([event]))
+  if (at >= 0) {
+    const event = play.runners[at].details.playIndex
+    play.runners.splice(at, 1)
+    play.source.teamstation.runnerActions?.splice(at, 1)
+    if (event != null) dropEvents(ctx, new Set([event]))
+  }
   setBase(ctx, runner, 0)
   ctx.charges.delete(runner)
   delete ctx.state.automaticRunner
@@ -1101,6 +1107,63 @@ function takeAutomaticOuts(ctx: Ctx): void {
     state.recentPitch = null
     filePlay(ctx)
     nextInOrder(ctx)
+  }
+}
+
+/**
+ * The game as its next batter finds it: an empty spot that leads off is out
+ * before the first pitch. For a reader of the batter a pitch is about, before
+ * the pitch is applied; the game itself takes the out with the pitch.
+ */
+export function withAutomaticOutsTaken(state: GameState): GameState {
+  const { battingOrder, battingIndex } =
+    state.liveData.boxscore.teams[battingSide(state)]
+  if (
+    state.liveData.plays.currentPlay != null ||
+    !isEmptySpot(battingOrder[battingIndex])
+  )
+    return state
+  const copy = copyGame(state)
+  const ctx: Ctx = {
+    state: copy,
+    out: [],
+    charges: chargeBook(copy),
+    replay: false
+  }
+  takeAutomaticOuts(ctx)
+  return ctx.state
+}
+
+/**
+ * Takes back the automatic outs that came up after the last thing played, for
+ * a game that ends there: the spots never batted. Only the half now up is
+ * read, so an out that ended a half stands.
+ */
+function takeBackAutomaticOuts(ctx: Ctx): void {
+  const { state } = ctx
+  const { allPlays } = state.liveData.plays
+  const l = line(ctx)
+  const team = state.liveData.boxscore.teams[battingSide(state)]
+  const count = team.battingOrder.length
+  for (;;) {
+    const last = allPlays.at(-1)
+    if (
+      last?.result.eventType !== 'ts_automatic_out' ||
+      // A play read from its document is not this game's to take back.
+      last.lineups == null ||
+      last.about.inning !== l.currentInning ||
+      last.about.halfInning !== (l.isTopInning ? 'top' : 'bottom')
+    )
+      return
+    allPlays.pop()
+    l.outs = Math.max(0, l.outs - 1)
+    const before = (team.battingIndex - 1 + count) % Math.max(1, count)
+    if (isEmptySpot(team.battingOrder[before])) team.battingIndex = before
+    for (const row of last.runners) {
+      setBase(ctx, row.details.runner.id, 0)
+      ctx.charges.delete(row.details.runner.id)
+      delete state.automaticRunner
+    }
   }
 }
 
@@ -3705,6 +3768,7 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     if (filing.kind === 'partial') filePartialResult(ctx)
     else if (filing.kind === 'begun') closeInterruptedAtBat(ctx)
     else if (filing.kind === 'batted') omitBattedBall(ctx)
+    else takeBackAutomaticOuts(ctx)
     state.liveData.plays.currentPlay = null
     state.pending = null
     state.homeQueue = []

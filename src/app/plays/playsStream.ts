@@ -75,6 +75,8 @@ export interface PlayLine {
   key: string
   atBatIndex: number
   batter: { gumboId: number | null; name: string }
+  /** An empty spot's automatic out: nobody batted. */
+  noBatter?: true
   /**
    * The at-bat's result as the blue pill names it: `Groundout`,
    * `Grounded Into DP`. Null for the at-bat in progress and for a change.
@@ -432,7 +434,6 @@ const BATTER_DID: Record<string, string> = {
   catcher_interf: "reaches on catcher's interference",
   batter_interference: 'is out on batter interference',
   ts_batter_out: 'is out',
-  ts_automatic_out: 'is an automatic out',
   ts_manual_placement: 'is placed on base'
 }
 
@@ -808,6 +809,9 @@ function runnerLead(
 function headlineOf(play: PlayDocument): { sentence: string; lead?: string } {
   const batter = batterOf(play)
   const eventType = eventTypeOf(play)
+  // Nobody batted.
+  if (eventType === 'ts_automatic_out')
+    return { sentence: 'Empty spot — automatic out.' }
   const stories = runnerStories(play)
   const own = stories.find(story => story.batter)
   const skip = new Set<RunnerStory>()
@@ -958,6 +962,9 @@ function lineOf(
     batter: batterOf(play),
     outcome: outcomeOf(play),
     ...headlineOf(play),
+    ...(eventTypeOf(play) === 'ts_automatic_out'
+      ? { noBatter: true as const }
+      : {}),
     detail: detailOf(play),
     outs,
     newOuts: outs != null && outs > outsBefore ? outs : null,

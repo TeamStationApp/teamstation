@@ -3646,16 +3646,18 @@ function ScoringPanel(props: {
                     ? () => {
                         // An automatic out for each player missing: the order
                         // takes its empty spots, and is a full one.
-                        const draft = copyState(session)
-                        const team =
-                          draft.liveData.boxscore.teams[battingSide(session)]
-                        team.battingOrder = withEmptySpots(
-                          team.battingOrder,
+                        const side = battingSide(session)
+                        const order = withEmptySpots(
+                          session.liveData.boxscore.teams[side].battingOrder,
                           rulesOf(session).rules
                         )
-                        if (team.battingOrder.length > battingCount)
-                          dispatch({ type: 'ROSTER', draft })
-                        else setAcceptedLineup(lineupKey)
+                        if (order.length <= battingCount) {
+                          setAcceptedLineup(lineupKey)
+                          return
+                        }
+                        const draft = copyState(session)
+                        draft.liveData.boxscore.teams[side].battingOrder = order
+                        dispatch({ type: 'ROSTER', draft })
                       }
                     : undefined
               }

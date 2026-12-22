@@ -102,6 +102,7 @@ import { RosterName } from './RosterName'
 import { byJersey } from './rosterOrder'
 import { RosterRemoveButton } from './RosterRemoveButton'
 import { RosterSelector } from './RosterSelector'
+import type { RosterTap } from './rosterTap'
 import { CONTROL_COLORS } from './scoringControlStyle'
 import { copyState } from './scoringMachine'
 import { ScoringPlayerCard, scoringPlayerCardStyle } from './ScoringPlayerCard'
@@ -825,17 +826,38 @@ export function RosterEditor({
       )
     })
   }
+  // What the last tap did to the order, for the one slot that moves for it.
+  const [tap, setTap] = useState<RosterTap | null>(null)
+  const cardHeight = useRef(48)
+  const taps = useMemo(() => ({ tap, cardHeight }), [tap])
+  const tapped = (kind: RosterTap['kind'], slot: number | 'end'): void => {
+    setTap({ kind, target: `lineup-${slot}`, played: false })
+  }
   /** The first empty spot takes a player who is added; else the order's end. */
   const add = (id: number): void => {
     const empty = team.battingOrder.findIndex(isEmptySpot)
     if (empty >= 0) replace(id, empty)
     else place(id, team.battingOrder.length)
   }
+  /** `add` by a tap: a drop has made its room already. */
+  const tapAdd = (id: number): void => {
+    const empty = team.battingOrder.findIndex(isEmptySpot)
+    tapped(
+      empty >= 0 ? 'swap' : 'open',
+      empty >= 0 ? empty : team.battingOrder.length
+    )
+    add(id)
+  }
+  /** The slot after one that a tap closes takes back its room. */
+  const closed = (index: number): void => {
+    tapped('close', index < team.battingOrder.length - 1 ? index : 'end')
+  }
   /**
    * A batter leaves the game with no substitute: his slot is an out each time
    * it comes up, and his position is empty, for the field to ask for.
    */
   const leaveGame = (index: number): void => {
+    tapped('swap', index)
     edit(next => {
       const list = next.liveData.boxscore.teams[side]
       const id = list.battingOrder[index]
@@ -845,12 +867,15 @@ export function RosterEditor({
     })
   }
   const removeSpot = (index: number): void => {
+    closed(index)
     edit(next => {
       next.liveData.boxscore.teams[side].battingOrder.splice(index, 1)
     })
   }
   const emptySpots = rulesOf(draft).rules.shortLineup === 'automaticOut'
   const remove = (id: number): void => {
+    const index = team.battingOrder.indexOf(id)
+    if (index >= 0) closed(index)
     edit(next => {
       const list = next.liveData.boxscore.teams[side]
       list.battingOrder = list.battingOrder.filter(player => player !== id)
@@ -1137,7 +1162,15 @@ export function RosterEditor({
                 else place(player, at + (edge === 'after' ? 1 : 0), true)
               }}
               onReorder={(id, delta) => {
-                place(id, team.battingOrder.indexOf(id) + delta)
+                // Past any empty spots, which the plan does not show.
+                const batters = planBatters.map(batter => batter.id)
+                const to = batters.at(
+                  Math.max(
+                    0,
+                    Math.min(batters.length - 1, batters.indexOf(id) + delta)
+                  )
+                )
+                if (to != null) place(id, team.battingOrder.indexOf(to))
               }}
               locked={locked}
               onPicker={close => {
@@ -1250,7 +1283,7 @@ export function RosterEditor({
           display: mode === 'lineup' || defense ? 'flex' : 'none'
         }}
       >
-        <RosterDragGroup key={`${side}:${mode}`}>
+        <RosterDragGroup key={`${side}:${mode}`} taps={taps}>
           <View
             onLayout={event => {
               setAreaHeight(event.nativeEvent.layout.height)
@@ -1362,7 +1395,7 @@ export function RosterEditor({
                               defense
                                 ? undefined
                                 : () => {
-                                    add(id)
+                                    tapAdd(id)
                                   }
                             }
                           >
@@ -1462,7 +1495,20 @@ export function RosterEditor({
                           }}
                         >
                           <View style={row}>
+                            {/* The words line up with the names' below a grip. */}
+                            <View
+                              aria-hidden
+                              pointerEvents="none"
+                              style={{
+                                opacity: 0,
+                                marginVertical: -10,
+                                paddingRight: 2
+                              }}
+                            >
+                              <Text style={{ fontSize: 24 }}>≡</Text>
+                            </View>
                             <Text
+                              numberOfLines={2}
                               style={{
                                 ...text,
                                 flex: 1,
@@ -1521,7 +1567,8 @@ export function RosterEditor({
                                   remove(id)
                                 }}
                               />
-                            ) : index === team.battingIndex ? (
+                            ) : index === team.battingIndex &&
+                              (!emptySpots || side === battingSide(draft)) ? (
                               <BatIcon
                                 label={`${names[id].fullName} bats`}
                                 color={theme.primaryTextColor}
@@ -1547,7 +1594,9 @@ export function RosterEditor({
                       targetId="lineup-end"
                       insertion="end"
                       onDropPlayer={id => {
-                        place(id, team.battingOrder.length, true)
+                        if (team.battingOrder.includes(id))
+                          place(id, team.battingOrder.length, true)
+                        else add(id)
                       }}
                     >
                       <Text

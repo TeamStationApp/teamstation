@@ -465,6 +465,13 @@ function positionName(position: string | undefined): string {
   return position == null ? 'a new position' : (field[position] ?? position)
 }
 
+function automaticOutSentence(play: GamePlay): string {
+  const { outs } = play.count
+  const said = 'An empty spot in the order is an automatic out.'
+  // The third out is said as the half ends.
+  return outs >= 3 ? said : `${said} ${outs === 1 ? 'One out' : 'Two outs'}.`
+}
+
 function halfSentence(
   transition: Extract<Transition, { type: 'halfEnded' }>,
   after: GameState
@@ -543,6 +550,24 @@ export function narrateStep(
   const delivery = step.actions.find(
     action => action.type === 'pitch' || action.type === 'ballInPlay'
   )
+  // The outs of empty spots are filed before the pitch to the batter after
+  // them, or once the play before them is done.
+  const played = after.liveData.plays.allPlays.slice(
+    before.liveData.plays.allPlays.length
+  )
+  const half = before.liveData.linescore
+  const automaticIn = (same: boolean): string[] =>
+    played
+      .filter(
+        ({ about, result }) =>
+          result.eventType === 'ts_automatic_out' &&
+          same ===
+            (about.inning === half.currentInning &&
+              about.halfInning === (half.isTopInning ? 'top' : 'bottom'))
+      )
+      .map(automaticOutSentence)
+  const first = played.at(0)?.result.eventType === 'ts_automatic_out'
+  if (first) said.parts.push(...automaticIn(true))
   if (delivery?.type === 'pitch' && firstPitch)
     said.parts.push(`${batter} steps in.`)
   const ownPlay = (): GamePlay | undefined => batterPlay(after, batterId)
@@ -602,9 +627,16 @@ export function narrateStep(
     said.excited = true
     said.parts.push(teamSaying(after))
   }
+  if (!first) said.parts.push(...automaticIn(true))
   for (const transition of transitions)
     if (transition.type === 'halfEnded' && !after.final)
       said.parts.push(halfSentence(transition, after))
+  const placed = after.automaticRunner?.runner
+  if (placed != null && placed !== before.automaticRunner?.runner)
+    said.parts.push(
+      `${names.get(placed) ?? 'A runner'} starts the inning on second.`
+    )
+  said.parts.push(...automaticIn(false))
   if (
     transitions.some(t => t.type === 'gameEnded') ||
     (after.final && !before.final)

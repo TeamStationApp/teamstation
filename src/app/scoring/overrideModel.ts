@@ -21,7 +21,11 @@ export function overrideDraftOf(state: GameState): OverrideDraft {
         ? team.battingIndex
         : original.batter == null
           ? undefined
-          : team.battingOrder.indexOf(original.batter)
+          : !team.battingOrder.includes(original.batter) &&
+              isEmptySpot(team.battingOrder[team.battingIndex])
+            ? // He finishes his at-bat from the spot he left empty.
+              team.battingIndex
+            : team.battingOrder.indexOf(original.batter)
   }
 }
 

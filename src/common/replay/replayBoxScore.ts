@@ -116,7 +116,27 @@ function slots(state: GameState, side: Side): number[][] {
       continue
     chain.unshift(replaced)
   }
+  // Where a batter may leave his spot empty, whoever fills it later has no
+  // change that names him: the plays' own lineups say who held the spot.
+  if (rulesOf(state).rules.shortLineup === 'automaticOut')
+    for (const [slot, chain] of chains.entries())
+      chain.unshift(
+        ...heldBefore(state, side, slot).filter(
+          id => !order.includes(id) && !chains.some(item => item.includes(id))
+        )
+      )
   return chains
+}
+
+/** Everyone who held a place of the order in a play so far, first to last. */
+function heldBefore(state: GameState, side: Side, slot: number): number[] {
+  const held = playsOf(state)
+    .flatMap(({ lineups }) =>
+      lineups == null ? [] : [lineups.opened, lineups.began]
+    )
+    .map(lineups => lineups[side].battingOrder.at(slot))
+    .filter((id): id is number => id != null && !isEmptySpot(id))
+  return [...new Set(held)]
 }
 
 /**
