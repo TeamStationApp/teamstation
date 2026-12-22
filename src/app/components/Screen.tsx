@@ -24,6 +24,7 @@ import {
 import { isWorkletHandler, pageScroller } from './PageScrollView'
 import { useActiveRef, usePageSliding } from './TabPages'
 import { type Breakpoint, useBreakpoint } from './useBreakpoint'
+import { type KeyboardRoom, usePageKeyboard } from './usePageKeyboard'
 
 export interface ScreenProps {
   children: React.ReactNode
@@ -51,7 +52,9 @@ export interface ScreenProps {
    * its natural height and the screen scrolls as soon as there is more content
    * than room.
    *
-   * Verified on Android, where the window is resized under the keyboard.
+   * On Android the window does not shrink for the keyboard: the page makes
+   * room for it below the content (`usePageKeyboard`), so the card is centred
+   * in what is left, or stands at the page's top when it is taller than that.
    * **Unverified on iOS, and the earlier note here claiming it did not work
    * there should not have been written.** Every iOS run behind that claim was
    * driven through Maestro on the iPhone 17 Pro simulator, whose driver
@@ -82,6 +85,11 @@ export interface ScreenProps {
   onLayout?: (event: LayoutChangeEvent) => void
   /** A `PagedList` is somewhere on this screen, and follows this scroller. */
   pagedList?: boolean
+  /**
+   * Told of the room the page makes for Android's keyboard: a pinned head's
+   * (`usePinnedHead`), which watches the page's end.
+   */
+  keyboardRoom?: KeyboardRoom
 }
 
 /** What a page's bottom depends on. */
@@ -213,7 +221,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
     onScrollBeginDrag,
     scrollRef,
     onLayout,
-    pagedList
+    pagedList,
+    keyboardRoom
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -223,8 +232,16 @@ export function Screen(props: ScreenProps): React.ReactElement {
   // and stops feeding the shared scroll and layout handlers: a fling still
   // coasting there would move the arriving page's pinned head.
   const scroller = useActiveRef(scrollRef)
+  // The header is glass and overlays the content, so the content starts at the
+  // top of the window and is pushed down by the height the header measured.
+  // Anything else and there would be nothing behind the glass to blur.
+  const { headerHeight } = useHeaderSlot()
+  const keyboard = usePageKeyboard(scroller, {
+    centredUnder: centreContent ? headerHeight : undefined,
+    keyboardRoom
+  })
   const observeNavScroll = useNavCompactScroll()
-  const input = useNavScrollInput(observeNavScroll, scroller)
+  const input = useNavScrollInput(observeNavScroll, keyboard.scrollRef)
   const forNav = useNavAnimatedScroll(observeNavScroll)
   const plainScroll = typeof onScroll === 'function' ? onScroll : undefined
   const animatedScroll = isWorkletHandler(onScroll)
@@ -256,10 +273,6 @@ export function Screen(props: ScreenProps): React.ReactElement {
   // Clear while it slides against another layout of its screen, whose
   // content shows beside its own.
   const clear = usePageSliding()
-  // The header is glass and overlays the content, so the content starts at the
-  // top of the window and is pushed down by the height the header measured.
-  // Anything else and there would be nothing behind the glass to blur.
-  const { headerHeight } = useHeaderSlot()
   const bottom = useScreenBottom()
 
   if (!scroll && props.overlayContent === true) {
@@ -272,8 +285,10 @@ export function Screen(props: ScreenProps): React.ReactElement {
     )
   }
 
+  const { Column, column, room } = keyboard
   const inner = (
-    <View
+    <Column
+      {...(scroll ? column : undefined)}
       // `data-breakpoint` on the web: the width this screen laid out at,
       // which tests read beside Tess's chat.
       dataSet={{ breakpoint }}
@@ -283,14 +298,15 @@ export function Screen(props: ScreenProps): React.ReactElement {
         { paddingLeft: side.left, paddingRight: side.right },
         { paddingBottom: bottom },
         wide && styles.columnFull,
-        contentStyle
+        contentStyle,
+        scroll && column.style
       ]}
     >
       {/* A pill strip in here runs back out through this padding. */}
       <ContentInsetContext.Provider value={side}>
         {children}
       </ContentInsetContext.Provider>
-    </View>
+    </Column>
   )
 
   if (!scroll) {
@@ -341,10 +357,11 @@ export function Screen(props: ScreenProps): React.ReactElement {
       // the fold lost the focus as the page scrolled it into view.
       keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
       // And the keyboard insets the content rather than covering it. iOS does
-      // that for a scroll view when asked and not otherwise; Android resizes
-      // the window instead, which `adjustResize` in the manifest already asks
-      // for; and a browser has no keyboard of its own to make room for. One
-      // property, three answers, and only one of them needs saying here.
+      // that for a scroll view when asked and not otherwise. Android draws
+      // the window edge to edge, under the keyboard, and does not shrink it,
+      // whatever `adjustResize` in the manifest asks: there the page makes
+      // the room itself (`usePageKeyboard`). A browser has no keyboard of its
+      // own to make room for.
       automaticallyAdjustKeyboardInsets
       contentContainerStyle={[
         styles.scrollContent,
@@ -353,6 +370,7 @@ export function Screen(props: ScreenProps): React.ReactElement {
       ]}
     >
       {inner}
+      {room}
     </Scroller>
   )
 }

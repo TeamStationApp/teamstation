@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text, View } from 'react-native'
+import { Keyboard, Platform, Text, TextInput, View } from 'react-native'
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -310,6 +310,154 @@ describe('the native season layout', () => {
         for (const task of held) task()
       })
       expect(carried).equals(false)
+    })
+
+    describe('with Android’s keyboard', () => {
+      const os = Platform.OS
+      const real = Object.getOwnPropertyDescriptors(Keyboard)
+      const proto = window.HTMLElement.prototype
+      const rect = Object.getOwnPropertyDescriptor(
+        proto,
+        'getBoundingClientRect'
+      )
+      const state = TextInput.State as unknown as {
+        currentlyFocusedInput?: () => unknown
+      }
+      const focused = state.currentlyFocusedInput
+      afterEach(() => {
+        Platform.OS = os
+        delete (Keyboard as { metrics?: unknown }).metrics
+        Object.defineProperties(Keyboard, real)
+        state.currentlyFocusedInput = focused
+        if (rect == null)
+          delete (proto as { getBoundingClientRect?: unknown })
+            .getBoundingClientRect
+        else Object.defineProperty(proto, 'getBoundingClientRect', rect)
+      })
+
+      it('makes room for it, scrolls the field once it is laid out, stays pinned, and closes the room', async () => {
+        Platform.OS = 'android'
+        const listeners: Record<string, () => void> = {}
+        let up = false
+        Object.assign(Keyboard, {
+          metrics: () =>
+            up
+              ? { screenX: 0, screenY: 500, width: 390, height: 300 }
+              : undefined,
+          isVisible: () => up,
+          addListener: (event: string, listener: () => void) => {
+            listeners[event] = listener
+            return { remove: () => undefined }
+          }
+        })
+        state.currentlyFocusedInput = () => document.activeElement
+        // The page fills the window; the note is at its foot.
+        Object.defineProperty(proto, 'getBoundingClientRect', {
+          configurable: true,
+          value(this: HTMLElement) {
+            return this.dataset.testid === 'note'
+              ? { top: 700, left: 0, width: 80, height: 48 }
+              : { top: 0, left: 0, width: 390, height: 800 }
+          }
+        })
+        host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <HeaderSlotProvider
+                headerHeight={HEADER}
+                onHandoff={() => undefined}
+              >
+                <StickySectionLayout
+                  hero={<Text>Season identity</Text>}
+                  sections={<Text>Season sections</Text>}
+                  onScroll={() => undefined}
+                >
+                  <TextInput testID="note" />
+                </StickySectionLayout>
+              </HeaderSlotProvider>
+            </ThemeProvider>
+          )
+        })
+        await layOut(SECTION_TOP - HEADER, SECTION)
+        const room = byId('page-keyboard-room') as HTMLElement & {
+          __reactLayoutHandler?: (event: object) => void
+        }
+        const place = async (): Promise<void> => {
+          await act(async () => {
+            room.__reactLayoutHandler?.({
+              nativeEvent: {
+                layout: {
+                  x: 0,
+                  y: 1000,
+                  width: 390,
+                  height:
+                    room.style.height === '' ? 0 : parseFloat(room.style.height)
+                }
+              }
+            })
+          })
+          await frames()
+        }
+        const asked: number[] = []
+        const page = room.parentElement!.parentElement as unknown as {
+          scrollResponderScrollNativeHandleToKeyboard: (
+            input: unknown,
+            gap: number
+          ) => void
+        }
+        page.scrollResponderScrollNativeHandleToKeyboard = (_input, gap) => {
+          asked.push(gap)
+        }
+        const stuck = async (): Promise<string> => {
+          await scroll(PIN_AT + 200)
+          return byId('sticky-season-sections').style.transform
+        }
+        const resize = props(
+          byId('sticky-season-sections'),
+          'onContentSizeChange'
+        )[0] as (width: number, height: number) => void
+        await act(async () => {
+          resize(390, 1000)
+        })
+        expect(await stuck()).equals('translateY(200px)')
+        await act(async () => {
+          byId('note').focus()
+        })
+        up = true
+        await act(async () => {
+          listeners.keyboardDidShow()
+        })
+        for (
+          let turn = 0;
+          turn < 50 && parseFloat(room.style.height) !== 300;
+          turn++
+        )
+          await frames()
+        expect(room.style.height).equals('300px')
+        await place()
+        for (let turn = 0; turn < 50 && asked.length === 0; turn++)
+          await frames()
+        expect(asked).deep.equals([48])
+        await act(async () => {
+          resize(390, 1300)
+        })
+        expect(await stuck()).equals('translateY(200px)')
+        up = false
+        await act(async () => {
+          listeners.keyboardDidHide()
+        })
+        for (
+          let turn = 0;
+          turn < 50 && room.__reactLayoutHandler != null;
+          turn++
+        )
+          await place()
+        expect(parseFloat(room.style.height)).equals(0)
+        expect(room.__reactLayoutHandler).equals(undefined)
+      })
     })
   })
 })
