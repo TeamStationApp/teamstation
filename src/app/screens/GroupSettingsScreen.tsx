@@ -19,9 +19,11 @@ import {
   TextField
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { ComesIn } from '../components/ComesIn'
+import { CrossFade } from '../components/CrossFade'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { LocationRow } from '../components/LocationRow'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -35,6 +37,7 @@ import {
 } from '../umpires/UmpireSettingsCard'
 import { DivisionParticipations } from './DivisionParticipations'
 import { GroupGameSchedule } from './GroupGameSchedule'
+import { HardHitSpeedRow } from './HardHitSpeedRow'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
 import { ParentOrganizations } from './ParentOrganizations'
@@ -73,8 +76,11 @@ export function GroupSettingsScreen({
   onPromote?: ManagementCardProps['onPromote']
   onAddPlayer?: ManagementCardProps['onAddPlayer']
   onCreatePlayer?: ManagementCardProps['onCreatePlayer']
-  /** Says a save went through, over the page: `Name saved`. */
-  onNotice?: (message: string) => void
+  /**
+   * Says a save went through, over the page (`Name saved`), or in the error
+   * tone that a hard-hit speed did not, after the page has closed too.
+   */
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const { kind, id } = groupRef
@@ -96,6 +102,8 @@ export function GroupSettingsScreen({
   const lastName = useRef<string | undefined>(undefined)
   const lastGroup = useRef<string | undefined>(undefined)
   const working = useRef(false)
+  // Hard-hit speeds saved, for a read begun before one not to undo it.
+  const speeds = useRef(0)
   const begin = useLatestRequest()
   const beginSave = useLatestRequest()
   // A team promoted, or a request decided, on a screen pushed over this one.
@@ -117,10 +125,15 @@ export function GroupSettingsScreen({
     // Release its UI lock; the stale completion cannot update this visit.
     working.current = false
     setBusy(false)
+    const speedsRead = speeds.current
     client.group({ kind, id }).then(
       value => {
         if (!current()) return
-        setDetail(value)
+        setDetail(shown =>
+          shown == null || speeds.current === speedsRead
+            ? value
+            : { ...value, hardHitMph: shown.hardHitMph }
+        )
         const previousName = lastName.current
         setName(current =>
           previousName == null || current === previousName
@@ -206,6 +219,22 @@ export function GroupSettingsScreen({
     line
   )
   const inSeason = group?.season != null
+  const fromSeason = inSeason && group?.datesOverridden !== true
+  // The invitations and their error, which stand among the page's sections.
+  const [waiting, setWaiting] = useState('')
+  // With Reduce Motion on, what comes and goes only fades, and what is below
+  // it is moved in the same render. The time frame's row eases its own notes,
+  // so only the line above it moves it.
+  const movedFrame = useMovedTransition(seasonError)
+  const moved = useMovedTransition(
+    JSON.stringify([
+      seasonError,
+      fromSeason,
+      frameError,
+      ownDatesSeason,
+      waiting
+    ])
+  )
   const chooseSeason = (): void => {
     if (detail?.group.leagueId == null) return
     if (detail.group.season != null) {
@@ -235,10 +264,11 @@ export function GroupSettingsScreen({
             {title}
           </Text>
         </View>
-        {detail == null ? (
+        <Reveal still shown={detail == null} gapBefore={styles.page.gap}>
           <Text style={styles.hint}>Loading…</Text>
-        ) : !detail.canManage ? (
-          <>
+        </Reveal>
+        {detail == null ? null : !detail.canManage ? (
+          <ComesIn comes style={styles.page}>
             {/* A roster manager who is not an administrator adds and
                 creates the team's players, and nothing else here. */}
             <ManagementCard
@@ -250,9 +280,9 @@ export function GroupSettingsScreen({
             <Text style={styles.hint}>
               Only a current administrator can change these settings.
             </Text>
-          </>
+          </ComesIn>
         ) : (
-          <>
+          <ComesIn comes style={styles.page}>
             <HeroCard
               group={{
                 kind: detail.group.kind,
@@ -336,11 +366,7 @@ export function GroupSettingsScreen({
                 )}
                 {kind === 'division' && detail.canChangeSeason && (
                   // The row's words cross-fade when the division moves.
-                  <Animated.View
-                    key={inSeason ? 'remove' : 'add'}
-                    entering={FADE_IN}
-                    exiting={FADE_OUT}
-                  >
+                  <CrossFade id={inSeason ? 'remove' : 'add'}>
                     <ListRow
                       title={inSeason ? 'Remove from season' : 'Add to season'}
                       subtitle={
@@ -351,7 +377,7 @@ export function GroupSettingsScreen({
                       disabled={busy}
                       onPress={chooseSeason}
                     />
-                  </Animated.View>
+                  </CrossFade>
                 )}
                 {kind === 'division' &&
                   seasonErrors.entries.map(entry => (
@@ -373,34 +399,36 @@ export function GroupSettingsScreen({
                   ))}
                 {kind === 'division' && (
                   // The season's note grows in and collapses out in the row.
-                  <DateRangeRow
-                    title="Time frame"
-                    seasons
-                    startsOn={detail.group.startsOn}
-                    endsOn={detail.group.endsOn}
-                    emptyText="Not set"
-                    busy={busy}
-                    notes={[
-                      ...(detail.group.season != null &&
-                      detail.group.datesOverridden !== true
-                        ? [
-                            'From the season. Dates chosen here are this division’s own.'
-                          ]
-                        : []),
-                      'Editing this reference time frame does not move scheduled games.'
-                    ]}
-                    // A division of a season takes its season's dates until
-                    // dates chosen here set its own (the server marks them
-                    // overridden).
-                    onChoose={range => {
-                      update(range, setFrameError).catch(() => undefined)
-                    }}
-                  />
+                  <Animated.View layout={movedFrame}>
+                    <DateRangeRow
+                      title="Time frame"
+                      seasons
+                      startsOn={detail.group.startsOn}
+                      endsOn={detail.group.endsOn}
+                      emptyText="Not set"
+                      busy={busy}
+                      notes={[
+                        ...(fromSeason
+                          ? [
+                              'From the season. Dates chosen here are this division’s own.'
+                            ]
+                          : []),
+                        'Editing this reference time frame does not move scheduled games.'
+                      ]}
+                      // A division of a season takes its season's dates until
+                      // dates chosen here set its own (the server marks them
+                      // overridden).
+                      onChoose={range => {
+                        update(range, setFrameError).catch(() => undefined)
+                      }}
+                    />
+                  </Animated.View>
                 )}
                 {kind === 'division' &&
                   frameErrors.entries.map(entry => (
                     <Reveal
                       key="frame-error"
+                      layout={moved}
                       shown={entry.shown}
                       appear={entry.fresh}
                       onGone={() => {
@@ -418,6 +446,7 @@ export function GroupSettingsScreen({
                   takeBack.entries.map(entry => (
                     <Reveal
                       key="take-back"
+                      layout={moved}
                       shown={entry.shown}
                       appear={entry.fresh}
                       onGone={() => {
@@ -440,127 +469,162 @@ export function GroupSettingsScreen({
                       />
                     </Reveal>
                   ))}
-                <PlayerNamePrivacyRow
-                  detail={detail}
-                  disabled={busy}
-                  onChoose={playerNamePrivacy => {
-                    update({ playerNamePrivacy }).catch(() => undefined)
-                  }}
-                />
-                {detail.group.kind !== 'league' && (
-                  <ListRow
-                    title={lstrings.playing_time_title}
-                    subtitle={playingTimeRowDetail(detail)}
+                <Animated.View layout={moved}>
+                  <PlayerNamePrivacyRow
+                    detail={detail}
                     disabled={busy}
-                    onPress={() => {
-                      if (detail.group.kind !== 'league')
-                        onOpenPlayingTime?.({
-                          kind: detail.group.kind,
-                          id: detail.group.id
-                        })
+                    onChoose={playerNamePrivacy => {
+                      update({ playerNamePrivacy }).catch(() => undefined)
                     }}
                   />
+                </Animated.View>
+                {detail.group.kind !== 'league' && (
+                  <Animated.View layout={moved}>
+                    <ListRow
+                      title={lstrings.playing_time_title}
+                      subtitle={playingTimeRowDetail(detail)}
+                      disabled={busy}
+                      onPress={() => {
+                        if (detail.group.kind !== 'league')
+                          onOpenPlayingTime?.({
+                            kind: detail.group.kind,
+                            id: detail.group.id
+                          })
+                      }}
+                    />
+                  </Animated.View>
+                )}
+                {detail.group.kind === 'division' && (
+                  <Animated.View layout={moved}>
+                    <HardHitSpeedRow
+                      key={detail.group.id}
+                      client={client}
+                      divisionId={detail.group.id}
+                      stored={detail.hardHitMph}
+                      onSaved={mph => {
+                        speeds.current++
+                        setDetail(shown =>
+                          shown?.group.id === detail.group.id
+                            ? { ...shown, hardHitMph: mph }
+                            : shown
+                        )
+                        onChanged?.()
+                      }}
+                      onRefused={message => {
+                        onNotice?.(message, 'error')
+                      }}
+                    />
+                  </Animated.View>
                 )}
               </ListCard>
             </View>
-            <ManagementCard
-              detail={detail}
-              disabled={busy}
-              onPromote={onPromote}
-              onAddPeople={onAddPeople}
-              onInvites={onInvites}
-              onAddPlayer={onAddPlayer}
-              onCreatePlayer={onCreatePlayer}
-            />
+            <Animated.View layout={moved}>
+              <ManagementCard
+                detail={detail}
+                disabled={busy}
+                onPromote={onPromote}
+                onAddPeople={onAddPeople}
+                onInvites={onInvites}
+                onAddPlayer={onAddPlayer}
+                onCreatePlayer={onCreatePlayer}
+              />
+            </Animated.View>
             {!detail.group.external && (
               <InvitationsWaiting
                 client={client}
                 scopeKind={detail.group.kind}
                 scopeId={detail.group.id}
                 onChanged={onChanged}
+                onArranged={setWaiting}
+                layout={moved}
               />
             )}
-            {kind === 'league' && (
-              <SafesportRow client={client} leagueId={id} />
-            )}
-            {kind === 'league' && onUmpires != null && (
-              <UmpireSettingsCard
-                client={client}
-                league={id}
-                onOpen={onUmpires}
-                onChanged={onChanged}
-              />
-            )}
-            {kind === 'league' && onSponsors != null && (
-              <SponsorFeaturesCard onOpen={onSponsors} />
-            )}
-            {detail.group.kind === 'team' && onRequest != null && (
-              <GroupGameSchedule
-                client={client}
-                groupRef={{ kind: 'team', id: detail.group.id }}
-                onRequest={onRequest}
-                disabled={busy}
-              />
-            )}
-            {detail.group.kind === 'team' && (
-              <DivisionParticipations
-                key={detail.group.id}
-                client={client}
-                teamId={detail.group.id}
-                divisions={detail.participatingDivisions}
-                disabled={busy}
-                onLeft={() => {
-                  setRevision(value => value + 1)
-                  onChanged?.()
-                }}
-              />
-            )}
-            {detail.group.kind === 'division' && (
-              <View style={styles.section}>
-                <ParticipationList
+            <Animated.View layout={moved} style={styles.page}>
+              {kind === 'league' && (
+                <SafesportRow client={client} leagueId={id} />
+              )}
+              {kind === 'league' && onUmpires != null && (
+                <UmpireSettingsCard
                   client={client}
-                  owner={{
-                    kind: 'division',
-                    id: detail.group.id,
-                    name: detail.group.name
-                  }}
-                  groups={detail.competingTeams}
+                  league={id}
+                  onOpen={onUmpires}
+                  onChanged={onChanged}
+                />
+              )}
+              {kind === 'league' && onSponsors != null && (
+                <SponsorFeaturesCard onOpen={onSponsors} />
+              )}
+              {detail.group.kind === 'team' && onRequest != null && (
+                <GroupGameSchedule
+                  client={client}
+                  groupRef={{ kind: 'team', id: detail.group.id }}
+                  onRequest={onRequest}
+                  disabled={busy}
+                />
+              )}
+              {detail.group.kind === 'team' && (
+                <DivisionParticipations
+                  key={detail.group.id}
+                  client={client}
+                  teamId={detail.group.id}
+                  divisions={detail.participatingDivisions}
                   disabled={busy}
                   onLeft={() => {
                     setRevision(value => value + 1)
                     onChanged?.()
                   }}
                 />
-              </View>
-            )}
-            {detail.group.kind === 'team' && (
-              <ParentOrganizations
-                client={client}
-                teamId={detail.group.id}
-                teamName={detail.group.name}
-                parents={detail.parents}
-                onLeft={() => {
-                  setRevision(value => value + 1)
-                  onChanged?.()
-                }}
-              />
-            )}
-          </>
+              )}
+              {detail.group.kind === 'division' && (
+                <View style={styles.section}>
+                  <ParticipationList
+                    client={client}
+                    owner={{
+                      kind: 'division',
+                      id: detail.group.id,
+                      name: detail.group.name
+                    }}
+                    groups={detail.competingTeams}
+                    disabled={busy}
+                    onLeft={() => {
+                      setRevision(value => value + 1)
+                      onChanged?.()
+                    }}
+                  />
+                </View>
+              )}
+              {detail.group.kind === 'team' && (
+                <ParentOrganizations
+                  client={client}
+                  teamId={detail.group.id}
+                  teamName={detail.group.name}
+                  parents={detail.parents}
+                  onLeft={() => {
+                    setRevision(value => value + 1)
+                    onChanged?.()
+                  }}
+                />
+              )}
+            </Animated.View>
+          </ComesIn>
         )}
-        {error !== '' && (
-          <>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-            <Button
-              label="Retry settings"
-              kind="secondary"
-              onPress={() => {
-                setRevision(value => value + 1)
-              }}
-            />
-          </>
-        )}
+        <Reveal
+          shown={error !== ''}
+          gapBefore={styles.page.gap}
+          layout={moved}
+          style={styles.page}
+        >
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+          <Button
+            label="Retry settings"
+            kind="secondary"
+            onPress={() => {
+              setRevision(value => value + 1)
+            }}
+          />
+        </Reveal>
       </View>
       {detail?.canChangeSeason === true && (
         // Kept while hidden, so it leaves along the path it came by.
