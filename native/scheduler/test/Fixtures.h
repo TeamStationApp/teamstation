@@ -3,6 +3,7 @@
 // Requests the engine's C++ tests build: invented teams on an invented
 // field in Chicago's zone, the shapes of src/common/autoScheduler/
 // fixtures.test.ts and the exact suites, written as EngineRequest JSON.
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +65,8 @@ struct Division {
   std::string endsOn = "2027-03-31";
   std::vector<std::string> blackouts;
   std::vector<Period> windows{{"2027-03-01", "2027-03-31", {{{6}, "08:00", "18:00"}}}};
+  // Its field priorities, in tenths; empty: not sent.
+  std::map<std::string, int> fieldRanks;
 };
 
 struct Field {
@@ -231,6 +234,11 @@ inline std::string request(const Run& run) {
     out.key("settings").beginObject();
     out.key("fieldIds");
     strings(out, division.fieldIds);
+    if (!division.fieldRanks.empty()) {
+      out.key("fieldRanks").beginObject();
+      for (const auto& [field, rank] : division.fieldRanks) out.key(field.c_str()).integer(rank);
+      out.endObject();
+    }
     out.key("fieldSize").string(division.fieldSize);
     out.key("gameMinutes").integer(division.gameMinutes);
     out.key("bufferMinutes").integer(division.bufferMinutes);

@@ -119,16 +119,6 @@ std::vector<TeamView> teamViews(const Placement& placement) {
   return views;
 }
 
-struct Reason {
-  std::string term;
-  int team = -1;
-  int count = 0;
-  int games = 0;
-  int index = 0;
-  double more = 0;
-  std::optional<int> days;
-};
-
 Reason named(const char* term) {
   Reason reason;
   reason.term = term;
@@ -212,6 +202,8 @@ int scarceGames(const Placement& placement) {
   return games;
 }
 
+}  // namespace
+
 std::vector<Reason> optionReasons(const Placement& option, const Placement& best) {
   const std::vector<TeamView> views = teamViews(option);
   const std::vector<TeamView> bestViews = teamViews(best);
@@ -236,6 +228,8 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
     } else if (term == kCrossSpread) {
       reason = named("crossSpread");
       reason->more = option.score[term] - best.score[term];
+    } else if (term == kFieldRank) {
+      reason = named("fieldRank");
     } else {
       reason = named("scarcity");
       reason->more = scarceGames(option) - scarceGames(best);
@@ -246,6 +240,8 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
   if (reasons.empty()) reasons.push_back(named("balanced"));
   return reasons;
 }
+
+namespace {
 
 void writeReason(Writer& out, const Input& input, const Reason& reason) {
   out.beginObject();
@@ -779,12 +775,27 @@ void Session::emit(const std::string& event) const {
 namespace {
 
 void writeDetail(Writer& out, const PhaseDetail& detail) {
-  if (detail.columns < 0 && detail.rows < 0 && detail.divisionName.empty()) return;
+  if (detail.columns < 0 && detail.rows < 0 && detail.divisionName.empty() && !detail.unfinished)
+    return;
   out.key("detail").beginObject();
   if (detail.columns >= 0) out.key("columns").integer(detail.columns);
   if (detail.rows >= 0) out.key("rows").integer(detail.rows);
   if (!detail.divisionName.empty()) out.key("divisionName").string(detail.divisionName);
+  if (detail.unfinished) out.key("unfinished").boolean(true);
   out.endObject();
+}
+
+const char* stageName(Stage stage) {
+  switch (stage) {
+    case Stage::Targets:
+      return "targets";
+    case Stage::BookedOver:
+      return "bookedOver";
+    case Stage::FieldPriority:
+      return "fieldPriority";
+    default:
+      return "placement";
+  }
 }
 
 }  // namespace
@@ -832,11 +843,16 @@ void Session::startSolve() {
   fresh_ = false;
 }
 
-Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGames) {
+void Session::leave(double ms) {
+  if (deadline_ >= 0) deadline_ = std::max(deadline_, now() + ms);
+}
+
+Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGames,
+                        bool prioritiesWait) {
   Writer out;
   out.beginObject();
   out.key("kind").string("limit");
-  out.key("stage").string(stage == Stage::Targets ? "targets" : "placement");
+  out.key("stage").string(stageName(stage));
   out.key("bestGames");
   if (bestGames)
     out.integer(*bestGames);
@@ -844,6 +860,7 @@ Decision Session::pause(Stage stage, std::optional<int> bestGames, int boundGame
     out.null();
   out.key("boundGames").integer(bestGames ? std::max(*bestGames, boundGames) : boundGames);
   out.key("solvedMs").integer(static_cast<int64_t>(std::llround(solvedMs())));
+  if (prioritiesWait) out.key("prioritiesWait").boolean(true);
   out.endObject();
   emit(out.text());
   Decision decision = Decision::Use;
