@@ -11,7 +11,7 @@ import {
 } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
 import { leagueAvailability } from '../../common/leagueFieldWindows'
-import { namedTeamIds, OPEN_SIDE_NAME } from '../../common/openSides'
+import { namedTeamIds, sideName } from '../../common/openSides'
 import {
   asFieldSize,
   asWeeklyHours,
@@ -710,8 +710,8 @@ export async function refreshFieldWarnings(
 async function toldTeams(
   db: Kysely<Database>,
   telling: Array<{ game: GameRow }>
-): Promise<Map<string, string>> {
-  const names = new Map<string, string>()
+): Promise<Record<string, string>> {
+  const names: Record<string, string> = {}
   const seen = new Set<string>()
   let teamIds = [
     ...new Set(
@@ -737,7 +737,7 @@ async function toldTeams(
     for (const id of teamIds) {
       seen.add(id)
       const team = byId.get(id)
-      if (team != null && !names.has(id)) names.set(id, team.name)
+      if (team != null) names[id] = team.name
       await readOnce(db, `teams:${id}:facts`, async () =>
         team == null
           ? undefined
@@ -761,14 +761,4 @@ async function toldTeams(
     ].filter(id => !seen.has(id))
   }
   return names
-}
-
-/** A side's team name for a notice: TBD for an open side. */
-function sideName(
-  names: ReadonlyMap<string, string>,
-  teamId: string | null,
-  fallback: string
-): string {
-  if (teamId == null) return OPEN_SIDE_NAME
-  return names.get(teamId) ?? fallback
 }
