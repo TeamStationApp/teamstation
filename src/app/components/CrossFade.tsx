@@ -1,0 +1,355 @@
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import {
+  type LayoutChangeEvent,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewStyle
+} from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
+
+import { useTheme } from '../theme/ThemeContext'
+import { type BoxSize, useEasedSize } from './easedSize'
+import { FadesIn } from './FadesIn'
+import { EASE_OUT } from './presenceMotion'
+import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
+
+type Node = React.ComponentRef<typeof View>
+
+/** Which edge of a `pinned` box never moves; `center` moves neither way. */
+export type PinnedEdge = 'start' | 'end' | 'center'
+
+/** The height of a `center` box's room, in rem: more than a line of words. */
+const CENTER_HEIGHT = 3
+
+/** As `FADE_OUT`. */
+const LEAVE = {
+  duration: 120,
+  easing: EASE_OUT,
+  // It is the motion Reduce Motion asks for.
+  reduceMotion: ReduceMotion.Never
+}
+
+export interface CrossFadeProps {
+  /**
+   * Names what it shows. When it changes, what was shown fades out where it
+   * stands while the new children fade in. Null shows nothing.
+   */
+  id: string | null
+  /**
+   * Eases a change of height between the two, moving what is below. For
+   * children that can differ in height; not with `pinned`.
+   */
+  resizes?: boolean
+  /**
+   * For a place whose left edge moves as its width does: the edge it is held
+   * to. Its width and height then ease from one's to the other's, and what
+   * shares its row gives way. It takes no touches of its own.
+   */
+  pinned?: PinnedEdge
+  /** The width a `pinned` one has to draw in, in rem: more than it needs. */
+  room?: number
+  /** The size a `pinned` one's children always have; measured otherwise. */
+  size?: Required<BoxSize>
+  style?: StyleProp<ViewStyle>
+  testID?: string
+  children?: React.ReactNode
+}
+
+/**
+ * Changes one thing for another in one place. Its first draw stands still,
+ * and so does one whose `id` stays, whatever its children do. Until it first
+ * changes it is a view around its children and no more, so a table or a long
+ * list can hold one for each thing that may change.
+ */
+export function CrossFade(props: CrossFadeProps): React.ReactElement {
+  return props.pinned == null ? (
+    <InPlace {...props} />
+  ) : (
+    <Pinned {...props} pinned={props.pinned} />
+  )
+}
+
+/** What was shown, as it was last drawn, fading out. */
+interface Leaving {
+  key: number
+  children: React.ReactNode
+  /** The width it had. */
+  width: number | undefined
+}
+
+interface Turns {
+  id: string | null
+  /** How many times it has changed: names what is shown now. */
+  count: number
+  leaving: Leaving[]
+}
+
+function useTurns(
+  id: string | null,
+  children: React.ReactNode,
+  shown: React.RefObject<Node | null>
+): Turns & { gone: (key: number) => void } {
+  const [turns, setTurns] = useState<Turns>({ id, count: 0, leaving: [] })
+  const last = useRef(children)
+  if (turns.id !== id) {
+    const node = shown.current as unknown as HTMLElement | null
+    setTurns({
+      id,
+      count: turns.count + 1,
+      leaving:
+        turns.id == null
+          ? turns.leaving
+          : [
+              ...turns.leaving,
+              {
+                key: turns.count,
+                children: last.current,
+                width: node?.getBoundingClientRect().width
+              }
+            ]
+    })
+  }
+  useLayoutEffect(() => {
+    last.current = children
+  })
+  const gone = useCallback((key: number) => {
+    setTurns(now => ({
+      ...now,
+      leaving: now.leaving.filter(each => each.key !== key)
+    }))
+  }, [])
+  return { ...turns, gone }
+}
+
+/** What is shown now, fading in unless it was there from the first. */
+function Shown({
+  ref,
+  fresh,
+  onLayout,
+  children
+}: {
+  ref: React.RefObject<Node | null>
+  fresh: boolean
+  onLayout?: (event: LayoutChangeEvent) => void
+  children: React.ReactNode
+}): React.ReactElement {
+  return fresh ? (
+    <FadesIn ref={ref} onLayout={onLayout}>
+      {children}
+    </FadesIn>
+  ) : (
+    <View ref={ref} onLayout={onLayout}>
+      {children}
+    </View>
+  )
+}
+
+/** Fades out under the new children, out of the layout. */
+function FadingOut({
+  name,
+  place,
+  onGone,
+  children
+}: {
+  name: number
+  place: ViewStyle
+  onGone: (name: number) => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const opacity = useSharedValue(1)
+  useEffect(() => {
+    opacity.value = withTiming(0, LEAVE, done => {
+      if (done === true) scheduleOnRN(onGone, name)
+    })
+  }, [name, onGone, opacity])
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return (
+    <Animated.View aria-hidden style={[styles.leaving, place, style]}>
+      {children}
+    </Animated.View>
+  )
+}
+
+/** Held at its left edge, by the layout it is in. */
+function InPlace({
+  id,
+  resizes = false,
+  style,
+  testID,
+  children
+}: Omit<CrossFadeProps, 'pinned' | 'room' | 'size'>): React.ReactElement {
+  const shown = useRef<Node>(null)
+  const { count, leaving, gone } = useTurns(id, children, shown)
+  const drawn = (
+    <>
+      {leaving.map(each => (
+        <FadingOut
+          key={`leaving ${each.key}`}
+          name={each.key}
+          place={
+            each.width == null ? styles.across : { left: 0, width: each.width }
+          }
+          onGone={gone}
+        >
+          {each.children}
+        </FadingOut>
+      ))}
+      {id != null && (
+        <Shown key={count} ref={shown} fresh={count > 0}>
+          {children}
+        </Shown>
+      )}
+    </>
+  )
+  return resizes ? (
+    <Reveal resizes style={style} testID={testID}>
+      <View>{drawn}</View>
+    </Reveal>
+  ) : (
+    <View style={style} testID={testID}>
+      {drawn}
+    </View>
+  )
+}
+
+/**
+ * Held at another edge. Its box takes the room in the row and eases to each
+ * new size; the box inside, pinned to the same edge, never changes, so what
+ * goes fades exactly where it stood.
+ */
+function Pinned({
+  id,
+  pinned,
+  room = 0,
+  size,
+  style,
+  testID,
+  children
+}: Omit<CrossFadeProps, 'pinned' | 'resizes'> & {
+  pinned: PinnedEdge
+}): React.ReactElement {
+  const theme = useTheme()
+  const reduced = useMotionPreference(true)
+  const shown = useRef<Node>(null)
+  const { count, leaving, gone } = useTurns(id, children, shown)
+  const {
+    box,
+    style: eased,
+    resize
+  } = useEasedSize(size == null ? undefined : sizeOf(id, size))
+  // The change its box was last sized for: a size its words take later, as a
+  // font arrives, is taken at once.
+  const sized = useRef<number | undefined>(size == null ? undefined : count)
+  const fit = (next: BoxSize): void => {
+    const changed = sized.current !== undefined && sized.current !== count
+    sized.current = count
+    resize(next, changed && !reduced)
+  }
+  useLayoutEffect(() => {
+    if (sized.current === count) return
+    if (size != null || id == null) {
+      fit(sizeOf(id, size))
+      return
+    }
+    const node = shown.current as unknown as HTMLElement | null
+    if (node?.offsetParent == null) return
+    const { width, height } = node.getBoundingClientRect()
+    fit({ width, height })
+  })
+  const wide = theme.rem(room)
+  const high = theme.rem(CENTER_HEIGHT)
+  return (
+    <Animated.View ref={box} testID={testID} style={[styles.box, style, eased]}>
+      <View
+        style={[
+          styles.room,
+          styles[pinned],
+          { width: wide },
+          pinned === 'center' && {
+            height: high,
+            marginLeft: -wide / 2,
+            marginTop: -high / 2
+          }
+        ]}
+      >
+        {leaving.map(each => (
+          <FadingOut
+            key={`leaving ${each.key}`}
+            name={each.key}
+            place={leavingAt[pinned]}
+            onGone={gone}
+          >
+            {each.children}
+          </FadingOut>
+        ))}
+        {id != null && (
+          <Shown
+            key={count}
+            ref={shown}
+            fresh={count > 0}
+            onLayout={
+              size == null
+                ? event => {
+                    const { width, height } = event.nativeEvent.layout
+                    fit({ width, height })
+                  }
+                : undefined
+            }
+          >
+            {children}
+          </Shown>
+        )}
+      </View>
+    </Animated.View>
+  )
+}
+
+const NOTHING = { width: 0, height: 0 }
+
+/** Showing nothing, one whose children always have the same size keeps its height. */
+function sizeOf(id: string | null, size: BoxSize | undefined): BoxSize {
+  if (size == null) return NOTHING
+  return id == null ? { ...size, width: 0 } : size
+}
+
+const styles = StyleSheet.create({
+  leaving: { position: 'absolute', top: 0, pointerEvents: 'none' },
+  across: { left: 0, right: 0 },
+  box: { flexShrink: 0 },
+  room: { position: 'absolute', pointerEvents: 'none' },
+  start: { top: 0, left: 0, alignItems: 'flex-start' },
+  end: { top: 0, right: 0, alignItems: 'flex-end' },
+  center: {
+    top: '50%',
+    left: '50%',
+    alignItems: 'center',
+    justifyContent: 'center'
+  }
+})
+
+/** Where each edge's room holds what goes: where it held it before. */
+const leavingAt: Record<PinnedEdge, ViewStyle> = {
+  start: { left: 0 },
+  end: { right: 0 },
+  center: {
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center'
+  }
+}

@@ -255,7 +255,9 @@ export interface PagePosition {
 }
 
 /** The page under the game's pills: the scroller that holds the stream. */
-export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
+export async function pagePosition(
+  app: Pick<PlaysApp, 'web'>
+): Promise<PagePosition> {
   return await app.web.page.evaluate(() => {
     const content = document.querySelector('[data-testid="eventTabContent"]')
     let page: Element | null = content
@@ -282,7 +284,9 @@ export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
 }
 
 /** Whether the Latest play button is drawn and not faded out. */
-export async function latestShown(app: PlaysApp): Promise<boolean> {
+export async function latestShown(
+  app: Pick<PlaysApp, 'web'>
+): Promise<boolean> {
   return await app.web.page.evaluate(() => {
     const button = document.querySelector('[data-testid="plays-latest"]')
     if (button == null) return false
@@ -297,7 +301,7 @@ export async function latestShown(app: PlaysApp): Promise<boolean> {
 
 /** Scrolls the page by the mouse wheel, a few hundred points a turn. */
 export async function wheel(
-  app: PlaysApp,
+  app: Pick<PlaysApp, 'm'>,
   direction: 'up' | 'down',
   turns: number
 ): Promise<void> {
