@@ -62,6 +62,7 @@ const tsSuites = [
   'src/server/dev/userIdApiCapture.test.ts',
   // The column formats every table shares, and the fixture (M2).
   'src/app/screens/statColumns.test.ts',
+  'src/app/screens/statsView.test.ts',
   'src/server/dev/statsTablesSeed.integration.test.ts',
   // The box score's totals (M4).
   'src/app/screens/boxScoreTotals.test.ts',
@@ -110,7 +111,21 @@ const appSuites = [
   'src/app/screens/GameScreen.eventInfo.test.tsx',
   'src/app/screens/DivisionPresentation.test.tsx',
   'src/app/scoring/ScoringSidePanel.test.tsx',
-  'src/app/tv/TvPlayer.test.tsx'
+  'src/app/tv/TvPlayer.test.tsx',
+  // The advanced view, and what comes and goes on the pages that have it.
+  'src/app/components/ComesIn.test.tsx',
+  'src/app/components/HeaderPill.test.tsx',
+  'src/app/components/SectionHeader.test.tsx',
+  'src/app/components/Reveal.test.tsx',
+  'src/app/components/StatFilterModal.test.tsx',
+  'src/app/components/useFadedChange.test.tsx',
+  'src/app/screens/TeamScreen.advanced.test.tsx',
+  'src/app/screens/TeamScreen.held.test.tsx',
+  'src/app/screens/teamNonMember.test.tsx',
+  'src/app/screens/teamRoster.test.tsx',
+  'src/app/screens/PlayerScreen.advanced.test.tsx',
+  'src/app/chat/GuardianPickerModal.test.tsx',
+  'src/app/chat/PersonMessageButton.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
@@ -189,7 +204,13 @@ for (const [index, suite] of appSuites.entries()) {
         'react-native-web/dist/modules/AssetRegistry'
     },
     stdin: {
-      contents: `import './${suite}'`,
+      // In a suite of its own, as `npm test` bundles it: a hook the file
+      // declares outside its describe blocks then runs before the page is
+      // cleared (`scoringDomSetup.cjs`).
+      contents: [
+        "import { describe } from 'mocha'",
+        `describe('', () => {\n  require('./${suite}')\n})`
+      ].join('\n'),
       resolveDir: process.cwd(),
       sourcefile: `stats-tables-test-${index}.ts`
     },
