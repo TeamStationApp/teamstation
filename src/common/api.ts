@@ -6108,6 +6108,8 @@ export class TeamStationClient {
        * team follows its division's again.
        */
       playingTimeRules?: PlayingTimeRules | null
+      /** A division's own hard-hit speed, in mph; null is the default. */
+      hardHitMph?: number | null
       /**
        * Moves a division into another season of its league, for the league's
        * admins; null takes it out of its season, back to its league. Dates
