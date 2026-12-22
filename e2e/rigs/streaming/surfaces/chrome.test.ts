@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import { PNG } from 'pngjs'
+import { runInNewContext } from 'vm'
 
 import { BlockedError } from '../../../core/result'
 import { drawnPicture } from '../clockReader.test'
@@ -15,7 +16,8 @@ import {
   parsePageRead,
   PLAYBACK_SCRIPT,
   type PlaybackRead,
-  READ_SCRIPT
+  READ_SCRIPT,
+  topControlScript
 } from './chrome'
 import { type Call, fakeDevice, noSleep } from './fakes.test'
 
@@ -305,6 +307,62 @@ describe('the Chrome surface', function () {
         (e: unknown) => (e as Error).message
       )
     ).equals('Element not found')
+  })
+
+  it("taps the full-screen player's control, not the page's hidden one of the same name", async function () {
+    const { device, calls } = fakeDevice({
+      tapOn: () => {
+        throw new Error(
+          'tapOn: text="Jump to present": Element not actionable (last rejection: pointer-events-none)'
+        )
+      }
+    })
+    const surface = new ChromeSurface({
+      device,
+      page: {
+        evaluate: async (script: string) =>
+          script === topControlScript('Jump to present')
+            ? JSON.stringify({ x: 1180.4, y: 700 })
+            : JSON.stringify(read())
+      },
+      gameUrl: 'https://app.example.test/games/game_0000',
+      sleep: noSleep
+    })
+    await surface.jumpToPresent()
+    expect(calls.map(call => call[0])).deep.equals([
+      'tapOn',
+      'tapOnPoint',
+      'tapOnPoint'
+    ])
+    expect(calls[2][1]).deep.equals({ point: '1180,700' })
+  })
+
+  it('finds only a control a pointer reaches', function () {
+    const under = { name: 'under' }
+    const button = (over: unknown): unknown => ({
+      getAttribute: () => 'Jump to present',
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 20,
+        width: 40,
+        height: 20
+      }),
+      contains: (other: unknown) => other === over
+    })
+    const run = (elements: unknown[], hit: unknown): unknown =>
+      JSON.parse(
+        runInNewContext(topControlScript('Jump to present'), {
+          document: {
+            querySelectorAll: () => elements,
+            elementFromPoint: () => hit
+          },
+          JSON
+        }) as string
+      )
+    const top = { name: 'top' }
+    expect(run([button(under), button(top)], top)).deep.equals({ x: 30, y: 30 })
+    expect(run([button(under)], top)).equals(null)
+    expect(run([], null)).equals(null)
   })
 
   describe('a join whose page never plays', function () {

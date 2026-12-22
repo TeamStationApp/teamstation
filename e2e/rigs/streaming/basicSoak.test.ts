@@ -302,6 +302,42 @@ describe('the basic streaming soak', function () {
     )
   })
 
+  it('leaves out a stall inside a scrub however long the scrub takes, and counts one away from it', async function () {
+    const judge = async (stallAfterMs: number): Promise<string[]> => {
+      const fake = fakeSession()
+      const chrome = fake.session.watchers.find(w => w.role === 'chrome')!
+      const stalls: Array<[number, number]> = []
+      chrome.surface.rapidScrub = async () => {
+        const from = fake.clock.t + stallAfterMs
+        stalls.push([from, from + 1200])
+        fake.clock.t += 8000
+      }
+      let last = T0
+      chrome.evaluate = async script => {
+        if (script !== FRAME_DRAIN_SCRIPT) return 'installed'
+        const rows: unknown[] = []
+        for (; last < fake.clock.t; last += 33) {
+          if (stalls.some(([from, to]) => last > from && last < to)) continue
+          for (const angle of BASIC_ANGLES)
+            rows.push([angle, last, 0, last, last % 86_400_000])
+        }
+        return JSON.stringify(rows)
+      }
+      await basicScrub({
+        minutes: 6,
+        random: () => 0.5,
+        actions: ['rapidScrub'],
+        memory: false
+      }).run({ ...fake.session, watchers: [chrome] })
+      expect(stalls.length).greaterThan(0)
+      return fake.steps
+        .filter(s => s.step.startsWith('frames-'))
+        .map(s => s.verdict)
+    }
+    expect(new Set(await judge(1000))).deep.equals(new Set(['passed']))
+    expect(new Set(await judge(40_000))).deep.equals(new Set(['failed']))
+  })
+
   it('keeps waiting through a look whose motion is unknown, and judges the next', async function () {
     const fake = fakeSession()
     const look = fake.session.look
