@@ -10,7 +10,7 @@ import {
 } from '../common/gumbo/reference'
 import { idPrefixes, makeId } from '../common/ids'
 import { ROLE_FLAGS, ROLES } from '../common/roles'
-import { SCORING_FEATURES } from '../common/scoring/actions'
+import { OPEN_SIDES_FEATURE, SCORING_FEATURES } from '../common/scoring/actions'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
 import { SCORING_FEATURE_HEADER } from '../common/scoring/teamRecord'
 import { routesOf } from '../test/routeTable'
@@ -190,6 +190,28 @@ describe('the API document', function () {
     expect(counts.properties.practices.properties.deleted.type).equals(
       'integer'
     )
+  })
+  it('says of each write that fills an open side what an app must name, and the 503 it gets otherwise', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    for (const [path, method] of [
+      ['events', 'post'],
+      ['unroster', 'put'],
+      ['guest-players', 'post'],
+      ['guest-players/{userId}', 'put'],
+      ['guests/external', 'post'],
+      ['lineups', 'post'],
+      ['swap-sides', 'post']
+    ]) {
+      const write = paths[`/games/{gameId}/${path}`][method]
+      expect(write.description, path)
+        .includes('open-sides-v1 in x-teamstation-scoring')
+        .and.includes('503 and reason updateRequired')
+      expect(write.responses, path).to.have.property('503')
+      expect(
+        write.parameters.map((one: any) => one.name),
+        path
+      ).includes('x-teamstation-scoring')
+    }
   })
   it('lets an assessment move only to open or closed, with no reviewed definitions', () => {
     const document = openApiDocument('0.0.0')
@@ -1209,8 +1231,10 @@ describe('the API document', function () {
         required: false,
         schema: { type: 'string' }
       })
+      // A read of a game with an open side needs nothing of its app.
       for (const feature of SCORING_FEATURES.split(','))
-        expect(operation.description).includes(feature)
+        if (operation === path.post || feature !== OPEN_SIDES_FEATURE)
+          expect(operation.description).includes(feature)
       expect(operation.description).includes('betweenPitches')
       expect(operation.responses).has.property('409')
     }
