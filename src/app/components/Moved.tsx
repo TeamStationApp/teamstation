@@ -113,17 +113,51 @@ function useFadesGoOn(
 }
 
 /**
- * Words as their host gives them, drawn on the web one commit later, before
- * the page is painted. By then whatever that change moves has been put where
- * it starts from, so the old words, as they fade out (`CrossFade`), are placed
- * in what holds them where that is drawn, not where it will come to rest.
+ * On the web, keeps the old words of each `CrossFade` in `box` at the top of
+ * what holds them as they fade out. Reanimated fades a copy of them, which it
+ * places by where they last were on the page: when the same change moves what
+ * holds them (a card slides, a dialog grows), the copy would stand as far off
+ * as that has moved since, even out of a card that cuts it. Runs before the
+ * page is painted.
  */
-export function useWordsAfterMove<T extends string | undefined>(words: T): T {
-  const [drawn, setDrawn] = useState(words)
+function useOldWordsHeld(
+  box: React.RefObject<React.ComponentRef<typeof View> | null>
+): void {
   useLayoutEffect(() => {
-    if (Platform.OS === 'web') setDrawn(words)
-  }, [words])
-  return Platform.OS === 'web' ? drawn : words
+    if (Platform.OS !== 'web') return
+    const observer = new MutationObserver(changes => {
+      for (const { addedNodes } of changes)
+        for (const node of addedNodes) {
+          const copy = node as HTMLElement & { isDummy?: boolean }
+          // An old copy is hidden from screen readers, unlike a line that goes.
+          if (
+            copy.isDummy === true &&
+            copy.getAttribute('aria-hidden') === 'true'
+          )
+            copy.style.top = '0px'
+        }
+    })
+    observer.observe(box.current as unknown as HTMLElement, {
+      childList: true,
+      subtree: true
+    })
+    return () => {
+      observer.disconnect()
+    }
+  }, [box])
+}
+
+/** A `CrossFade` in what the same change may move (`useOldWordsHeld`). */
+export function WordsFade(
+  props: React.ComponentProps<typeof CrossFade>
+): React.ReactElement {
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  useOldWordsHeld(box)
+  return (
+    <View ref={box}>
+      <CrossFade {...props} />
+    </View>
+  )
 }
 
 /**
@@ -381,6 +415,7 @@ function WebCarriedFade({
   const reduced = useMotionPreference(true)
   const { arrangement } = useContext(MoveScopeContext)
   const box = useRef<React.ComponentRef<typeof View>>(null)
+  useOldWordsHeld(box)
   const width = useRef<number | undefined>(undefined)
   // What the last commit drew.
   const last = useRef(children)

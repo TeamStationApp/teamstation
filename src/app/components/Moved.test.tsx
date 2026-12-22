@@ -184,56 +184,65 @@ describe('what moves with a page', () => {
     )
   })
 
-  it('draws new words once what holds them has been moved, on the web', async () => {
+  it('keeps old words where they stood in what holds them as the same change moves it', async () => {
     undo.push(preferMotion(false))
-    // The words drawn as a change commits, in what holds them.
-    const seen = async (
-      view: (after: boolean) => React.ReactElement
-    ): Promise<string> => {
-      let committed = ''
+    // What holds the words stands 50 px further down each time it is read.
+    let top = 0
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      new window.DOMRect(0, (top += 50), 300, 20)
+    undo.push(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    })
+    const parent = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetParent'
+    )!
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.parentElement
+      }
+    })
+    undo.push(() => {
+      Object.defineProperty(HTMLElement.prototype, 'offsetParent', parent)
+    })
+    for (const view of [
+      (after: boolean) => (
+        <ActionRow fades title={after ? 'Mar 29' : 'Mar 15'} />
+      ),
+      (after: boolean) => (
+        <DateRangePicker
+          singleDay={after}
+          onChoose={() => undefined}
+          onCancel={() => undefined}
+        />
+      ),
+      (after: boolean) => (
+        <CarriedFade id={String(after)}>
+          <Text>{String(after)}</Text>
+        </CarriedFade>
+      )
+    ]) {
       let change: () => void = () => undefined
       function Holder(): React.ReactElement {
         const [after, setAfter] = React.useState(false)
         change = () => {
           setAfter(true)
         }
-        React.useLayoutEffect(() => {
-          committed = find('holder').textContent!
-        }, [after])
-        return <View testID="holder">{view(after)}</View>
+        return view(after)
       }
       await mount(<Holder />)
       await act(async () => {
         change()
       })
-      expect(find('holder').textContent).includes('Choose the day')
-      return committed
-    }
-    const title = (after: boolean): React.ReactElement => (
-      <ActionRow
-        fades
-        title={after ? 'Choose the day' : 'Mar 15'}
-        detail={after ? undefined : 'Ends Mar 20'}
-      />
-    )
-    const calendar = (after: boolean): React.ReactElement => (
-      <DateRangePicker
-        singleDay={after}
-        onChoose={() => undefined}
-        onCancel={() => undefined}
-      />
-    )
-    for (const [view, before] of [
-      [title, 'Mar 15'],
-      [calendar, 'Choose the first day']
-    ] as const) {
-      const words = await seen(view)
-      expect(words).includes(before)
-      expect(words).not.includes('Choose the day')
+      const copies = [
+        ...document.querySelectorAll<HTMLElement & { isDummy?: boolean }>(
+          '[aria-hidden="true"]'
+        )
+      ].filter(node => node.isDummy === true)
+      expect(copies.map(node => node.style.top)).deep.equals(['0px'])
       await unmount()
     }
-    undo.push(onPhone())
-    expect(await seen(title)).includes('Choose the day')
   })
 
   describe('words in a card', () => {
