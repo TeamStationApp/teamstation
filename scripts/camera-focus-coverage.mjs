@@ -163,7 +163,7 @@ export function main(argv) {
   )
   const production = file =>
     /\.(swift|kt|mm|ts|tsx)$/.test(file) &&
-    !/\/Tests\/|\/test\/|\/androidTest\/|\.(test|e2e|integration)\.|Package\.swift$/.test(
+    !/\/Tests\/|\/test\/|\/androidTest\/|\.(test|e2e|integration|models)\.|Package\.swift$/.test(
       file
     )
   const changes = Object.fromEntries(

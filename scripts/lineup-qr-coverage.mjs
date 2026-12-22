@@ -62,7 +62,7 @@ const paths = [
   if (
     !existsSync(path) ||
     !/^src\/.+\.tsx?$/.test(path) ||
-    /\.(test|e2e|integration|smoke|fixtures?)\./.test(path) ||
+    /\.(test|e2e|integration|models|smoke|fixtures?)\./.test(path) ||
     path.startsWith('src/test/') ||
     /\.d\.ts$/.test(path)
   )

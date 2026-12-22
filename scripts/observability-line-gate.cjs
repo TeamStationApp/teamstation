@@ -15,7 +15,7 @@ const git = (cwd, args) =>
   }).trim()
 const production = path =>
   /\.(ts|tsx|cjs|mjs|swift|kt)$/.test(path) &&
-  !/\.(test|spec|e2e|integration)\.|\/Tests\/|\/test\/|\/androidTest\/|Package\.swift$/.test(
+  !/\.(test|spec|e2e|integration|models)\.|\/Tests\/|\/test\/|\/androidTest\/|Package\.swift$/.test(
     path
   )
 

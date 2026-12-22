@@ -162,6 +162,8 @@ function report(tempDir, out) {
     '--exclude',
     '**/*.integration.*',
     '--exclude',
+    '**/*.models.ts',
+    '--exclude',
     '**/*.e2e.*',
     '--exclude',
     'src/test/**',

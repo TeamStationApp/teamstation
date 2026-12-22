@@ -43,7 +43,7 @@ const paths = [
   if (
     !existsSync(path) ||
     !/^src\/.+\.tsx?$/.test(path) ||
-    /\.(test|e2e|integration|smoke)\./.test(path) ||
+    /\.(test|e2e|integration|models|smoke)\./.test(path) ||
     /\.d\.ts$/.test(path)
   )
     return false

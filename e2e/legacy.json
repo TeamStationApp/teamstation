@@ -25,13 +25,7 @@
     "mobile/apps/tsDirector/e2e/sentry.e2e.ts",
     "mobile/apps/tsDirector/e2e/signInLink.e2e.ts",
     "mobile/apps/tsDirector/e2e/slotFull.e2e.ts",
-    "scripts/e2e/observability/distributor.ts",
-    "src/app/scoring/dictatedDefense.integration.ts",
-    "src/app/scoring/dictatedDistance.integration.ts",
-    "src/app/scoring/dictatedFieldersChoice.integration.ts",
-    "src/app/scoring/dictatedForcePlays.integration.ts",
-    "src/server/dictation/promptCases.integration.ts",
-    "src/server/tess/tess.integration.ts"
+    "scripts/e2e/observability/distributor.ts"
   ],
   "pendingCategories": [
     "account",

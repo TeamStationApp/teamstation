@@ -16,6 +16,7 @@
   "exclude": [
     "**/*.test.ts",
     "**/*.integration.ts",
+    "**/*.models.ts",
     "**/*.e2e.ts",
     "lib",
     "node_modules",

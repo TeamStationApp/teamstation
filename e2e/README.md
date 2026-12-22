@@ -15,6 +15,8 @@ Its flags, exit codes, secrets and goldens are in `e2e/runner/README.md`. TeamSt
 npm run e2e -- exec --secret-names anthropic -- npm run test.models
 ```
 
+`test.models` (`scripts/testModels.mjs`) runs the real-model evals, the `*.models.ts` files under `src/` (dictation's interpreter cases and Tess's), and reports each one's cases passed and the tokens and dollars it spent. They are not end-to-end scenarios and not legacy suite files: `validate` does not list them.
+
 `npm run e2e` (`core/cli.ts`) answers the authoring commands itself:
 
 ```sh

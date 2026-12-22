@@ -42,7 +42,7 @@ const paths = [
     p =>
       existsSync(p) &&
       /\.tsx?$/.test(p) &&
-      !/\.(test|e2e|integration|fixtures?)\./.test(p) &&
+      !/\.(test|e2e|integration|models|fixtures?)\./.test(p) &&
       !p.startsWith('src/test/')
   )
   .filter(

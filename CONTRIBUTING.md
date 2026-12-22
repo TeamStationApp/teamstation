@@ -146,8 +146,10 @@ Redis uses `TS_TEST_REDIS_URL` or `redis://127.0.0.1:6379/15`; reserve that
 database for one test run at a time.
 `npm test` includes source unit tests, database/API/media integration tests,
 and bundled rendered-component tests, including native navigation adapters.
-Browser/device `*.e2e.ts` and external-model `*.integration.ts` scenarios
-require their own environments and are not part of this command.
+Browser/device `*.e2e.ts` scenarios require their own environments and are
+not part of this command. The real-model evals, `*.models.ts`, ask Claude and
+cost money: `npm run test.models` runs them and reports each one's pass rate
+and spend (`scripts/testModels.mjs`).
 
 `npm run test:portable` adds the event-control, deployment, hosting and
 coverage-provenance contracts. Hosting tests need Caddy 2.11 or newer; set

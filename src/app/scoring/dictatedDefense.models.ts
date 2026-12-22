@@ -13,14 +13,15 @@ import {
   rosterToolSchema
 } from '../../common/scoring/rosterCommands'
 import { Interpretation } from '../../server/dictation/interpreter'
+import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
-import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 
 /** Real interpreter through canonical scoring, Gumbo credits and every throw.
- * Run explicitly with mocha -r sucrase/register --timeout 180000.
- * The service credential is read from the ignored local configuration.
+ * A real-model eval: `npm run test.models` runs it (scripts/testModels.mjs),
+ * or by hand `mocha -r sucrase/register --timeout 180000` with
+ * TS_DICTATION_CONFIG naming a config that holds the key.
  */
 describe('dictated defensive routes through the real interpreter', function () {
   this.timeout(180000)

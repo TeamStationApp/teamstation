@@ -19,20 +19,21 @@ import {
 import { fieldInfoOf } from '../../common/scoring/state'
 import { Interpretation, type Turn } from '../../server/dictation/interpreter'
 import { placePhrases } from '../../test/dictationPlacePhrases'
+import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 import * as geometry from './dictatedGeometry'
-import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 
 /**
  * Where a ball or a pitch went, said to the real interpreter and scored
  * through the screen: the stored distance in feet at a 200 ft fence, the
- * foul's spot, and the pitch event Gumbo gets. Run explicitly:
+ * foul's spot, and the pitch event Gumbo gets. A real-model eval:
+ * `npm run test.models` runs it (scripts/testModels.mjs), or by hand:
  *
  *   TS_DICTATION_CONFIG=… mocha --exit -r sucrase/register \
  *     -r ./src/test/scoringDomSetup.cjs --extension ts --timeout 180000 \
- *     src/app/scoring/dictatedDistance.integration.ts
+ *     src/app/scoring/dictatedDistance.models.ts
  *
  * TS_SAVE_INTERPRETED=<file> writes each sentence's actions there, for the
  * simulator acceptance. TS_DISTANCE_LOG_ONLY=1 logs what each sentence came

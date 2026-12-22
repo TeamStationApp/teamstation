@@ -170,7 +170,9 @@ run('node_modules/.bin/c8', [
   '--exclude',
   '**/*Fixture*.ts',
   '--exclude',
-  '**/*.integration.ts'
+  '**/*.integration.ts',
+  '--exclude',
+  '**/*.models.ts'
 ])
 run(process.execPath, [
   'scripts/changed-line-check.cjs',

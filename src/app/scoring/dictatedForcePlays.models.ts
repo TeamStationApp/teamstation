@@ -15,8 +15,8 @@ import {
 } from '../../common/scoring/rosterCommands'
 import { applyAction } from '../../common/scoring/session'
 import { Interpretation, type Turn } from '../../server/dictation/interpreter'
+import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
-import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { HIT_CONTACT_MS } from './scoringPresentation'
 import { playerRef } from './scoringSelectors'
@@ -27,11 +27,12 @@ import type { ScoringState } from './scoringTypes'
  * force with an overthrow, the third out — said in the unit tests' game,
  * through the live model and the scoring screen's reducer. Each prints what
  * the model called, what the play recorded, how it ended and what the field
- * drew, then checks it.
+ * drew, then checks it. A real-model eval: `npm run test.models` runs it
+ * (scripts/testModels.mjs), or by hand:
  *
  *   TS_DICTATION_CONFIG=… node_modules/.bin/mocha --exit -r sucrase/register \
  *     -r ./src/test/scoringDomSetup.cjs --extension ts --timeout 180000 \
- *     src/app/scoring/dictatedForcePlays.integration.ts
+ *     src/app/scoring/dictatedForcePlays.models.ts
  *
  * `TS_FORCE_PLAYS_LOG_ONLY=1` prints without checking, for the game as it was
  * before. `--grep library` runs only the rules' own case, which needs no key.

@@ -2,26 +2,29 @@
 
 A sentence the scorer says is read by the prompt in
 [`src/server/dictation/interpreter.ts`](../src/server/dictation/interpreter.ts)
-and checked, against Claude Haiku, by the integration tests.
+and checked, against Claude Haiku, by the real-model evals (`*.models.ts`,
+run by `npm run test.models`).
 
-## A phrase in the prompt is an integration test
+## A phrase in the prompt is a real-model eval
 
 When a sentence scores wrong and the prompt is changed because of it, add
-that sentence to the integration tests in the same change. One test per
+that sentence to the real-model evals in the same change. One test per
 sentence, in
-[`src/server/dictation/promptCases.integration.ts`](../src/server/dictation/promptCases.integration.ts),
+[`src/server/dictation/promptCases.models.ts`](../src/server/dictation/promptCases.models.ts),
 using the invented players already in that file.
 
-Then run every dictation integration test. A prompt written for one sentence
-changes how the others are read.
+Then run every real-model eval. A prompt written for one sentence changes how
+the others are read.
 
 ```sh
-node_modules/.bin/mocha -r sucrase/register --extension ts --timeout 180000 \
-  'src/server/dictation/**/*.integration.ts'
+npm run e2e -- exec --secret-names anthropic -- npm run test.models
 ```
 
-The key is `dictation.anthropic` in `serverConfig.json`, which is not in git.
-The file skips without it, so a finished run is the one whose tests passed.
+It runs each `*.models.ts` file and reports its cases passed and the tokens
+and dollars it spent (`scripts/testModels.mjs`). The key is the `anthropic`
+testing secret the end-to-end runner hands over, or `dictation.anthropic` in
+the file `TS_DICTATION_CONFIG` names. Without one every file is reported
+skipped, never passed.
 
 These tests call Haiku and check the actions it returns. `*.test.ts` is the unit
 run (`npm test`). `*.e2e.ts` launches the app. A sentence whose reply cannot

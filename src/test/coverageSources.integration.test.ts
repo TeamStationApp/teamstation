@@ -24,7 +24,8 @@ describe('coverage source enumeration', () => {
         'unchanged.ts',
         'ignored.test.ts',
         'ignored.integration.ts',
-        'ignored.e2e.ts'
+        'ignored.e2e.ts',
+        'ignored.models.ts'
       ])
         writeFileSync(join(dir, 'src/app', name), 'export const value = 1\n')
       git('add', '.')
@@ -35,7 +36,8 @@ describe('coverage source enumeration', () => {
         'new.ts',
         'ignored.test.ts',
         'ignored.integration.ts',
-        'ignored.e2e.ts'
+        'ignored.e2e.ts',
+        'ignored.models.ts'
       ])
         writeFileSync(join(dir, 'src/app', name), 'export const value = 2\n')
       const result = coverageSources('HEAD', dir)

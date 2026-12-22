@@ -1,10 +1,10 @@
-// The integration tests that ask a real model, which cost money and need an
-// Anthropic key:
+// The real-model evals, `*.models.ts`, which ask Claude, cost money and need
+// an Anthropic key:
 //
 //   npm run test.models
 //
-// runs the dictation interpreter files and Tess's cases with the commands
-// their headers give. The key comes from TS_DICTATION_CONFIG (a file holding
+// runs each one with the command its header gives. The key comes from
+// TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
 // `anthropic` testing secret the end-to-end runner hands over (run it as
 // `npm run e2e -- exec --secret-names anthropic -- npm run test.models`
@@ -12,6 +12,13 @@
 // removed after. With neither, each
 // file is reported skipped, never passed, and the run exits 2. A file that
 // fails is run once more; one that passes then is reported `passed-on-retry`.
+//
+// Each eval reports its pass rate and what it spent: its cases passed of
+// those run (the last attempt's, from scripts/modelReporter.cjs or, for Tess,
+// the script itself) and the tokens and dollars of every Messages request it
+// made, both attempts counted (scripts/modelUsage.cjs, loaded into each run).
+// Tess's cases need a scratch database (TS_TEST_DATABASE_URL), as the
+// integration tier does. TS_MODELS_REPORT=<file> also writes the results as JSON.
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -27,35 +34,39 @@ const MOCHA = [
   'node_modules/mocha/bin/mocha.js',
   '--exit',
   '-r',
-  'sucrase/register'
+  'sucrase/register',
+  '-r',
+  './scripts/modelUsage.cjs',
+  '--reporter',
+  './scripts/modelReporter.cjs'
 ]
 const DOM = ['-r', './src/test/scoringDomSetup.cjs', '--extension', 'ts']
 
-/** Each model-backed file and the command its header names. */
+/** Each real-model eval and the command its header names. */
 export const MODEL_TESTS = [
   {
-    file: 'src/app/scoring/dictatedDefense.integration.ts',
+    file: 'src/app/scoring/dictatedDefense.models.ts',
     args: [...MOCHA, '--timeout', '180000']
   },
   {
-    file: 'src/app/scoring/dictatedDistance.integration.ts',
+    file: 'src/app/scoring/dictatedDistance.models.ts',
     args: [...MOCHA, '--timeout', '180000', ...DOM]
   },
   {
-    file: 'src/app/scoring/dictatedFieldersChoice.integration.ts',
+    file: 'src/app/scoring/dictatedFieldersChoice.models.ts',
     args: [...MOCHA, '--timeout', '180000', ...DOM]
   },
   {
-    file: 'src/app/scoring/dictatedForcePlays.integration.ts',
+    file: 'src/app/scoring/dictatedForcePlays.models.ts',
     args: [...MOCHA, '--timeout', '180000', ...DOM]
   },
   {
-    file: 'src/server/dictation/promptCases.integration.ts',
+    file: 'src/server/dictation/promptCases.models.ts',
     args: [...MOCHA, '--extension', 'ts', '--timeout', '180000']
   },
   {
-    file: 'src/server/tess/tess.integration.ts',
-    args: ['-r', 'sucrase/register'],
+    file: 'src/server/tess/tess.models.ts',
+    args: ['-r', 'sucrase/register', '-r', './scripts/modelUsage.cjs'],
     config: 'TS_TESS_CONFIG'
   }
 ]
@@ -84,43 +95,123 @@ export function modelConfig(env, secret) {
   }
 }
 
-/** Runs every model test and answers a line per file and the exit code. */
+/** A JSON file a run wrote, or null when it wrote none or it does not parse. */
+function readJson(file) {
+  if (!existsSync(file)) return null
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Two spends added up; a missing one counts as nothing. */
+function addSpend(a, b) {
+  if (b == null) return a
+  return {
+    requests: a.requests + (b.requests ?? 0),
+    input: a.input + (b.input ?? 0),
+    output: a.output + (b.output ?? 0),
+    cacheWrite: a.cacheWrite + (b.cacheWrite ?? 0),
+    cacheRead: a.cacheRead + (b.cacheRead ?? 0),
+    usd: a.usd + (b.usd ?? 0),
+    unpriced: [...new Set([...a.unpriced, ...(b.unpriced ?? [])])]
+  }
+}
+
+const NO_SPEND = {
+  requests: 0,
+  input: 0,
+  output: 0,
+  cacheWrite: 0,
+  cacheRead: 0,
+  usd: 0,
+  unpriced: []
+}
+
+/** `cases 9/10`, with the skipped ones, or `cases ?` when none were told. */
+export function casesText(cases) {
+  if (cases == null) return 'cases ?'
+  const notes = [
+    cases.skipped > 0 ? `${cases.skipped} skipped` : null,
+    (cases.hooksFailed ?? 0) > 0 ? `${cases.hooksFailed} hooks failed` : null
+  ].filter(note => note != null)
+  const told = notes.length > 0 ? ` (${notes.join(', ')})` : ''
+  return `cases ${cases.passed}/${cases.passed + cases.failed}${told}`
+}
+
+/** The tokens and dollars of a spend, on one line. */
+export function spendText(spend) {
+  const usd =
+    spend.unpriced.length > 0
+      ? `$${spend.usd.toFixed(4)} + unpriced ${spend.unpriced.join(', ')}`
+      : `$${spend.usd.toFixed(4)}`
+  return `requests ${spend.requests}, tokens in ${spend.input} out ${spend.output} cache-write ${spend.cacheWrite} cache-read ${spend.cacheRead}, ${usd}`
+}
+
+/**
+ * Runs every model test and answers a line per file (outcome, file, exit,
+ * cases, spend), a total line, each file's result and the exit code.
+ */
 export function runModels(env, secret, run = spawnSync) {
   const config = modelConfig(env, secret)
   if (config == null) {
     return {
       code: 2,
+      results: [],
       lines: MODEL_TESTS.map(
         test =>
           `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG, or run under the end-to-end runner's exec with the anthropic testing secret`
       )
     }
   }
+  let out = null
   try {
-    const lines = []
+    // Made inside the try, so a failure here still removes the key's config.
+    out = mkdtempSync(join(tmpdir(), 'teamstation-model-runs-'))
+    const results = []
     let failed = false
-    for (const test of MODEL_TESTS) {
-      const once = () =>
-        run(process.execPath, [...test.args, test.file], {
+    for (const [at, test] of MODEL_TESTS.entries()) {
+      let spend = NO_SPEND
+      let cases = null
+      const once = attempt => {
+        const usage = join(out, `${at}-${attempt}-usage.json`)
+        const told = join(out, `${at}-${attempt}-cases.json`)
+        const status = run(process.execPath, [...test.args, test.file], {
           stdio: 'inherit',
           env: {
             ...env,
             TS_DICTATION_CONFIG: config.file,
-            [test.config ?? 'TS_DICTATION_CONFIG']: config.file
+            [test.config ?? 'TS_DICTATION_CONFIG']: config.file,
+            TS_MODEL_USAGE: usage,
+            TS_MODEL_CASES: told
           }
         }).status
+        spend = addSpend(spend, readJson(usage))
+        cases = readJson(told)
+        return status
+      }
       // A model answers differently from one ask to the next: a file that
       // fails is run once more, and passing then is reported as that, so a
       // case that fails now and then stays in sight.
-      const first = once()
-      const status = first === 0 ? 0 : once()
+      const first = once(1)
+      const status = first === 0 ? 0 : once(2)
       if (status !== 0) failed = true
       const outcome =
         status !== 0 ? 'failed' : first === 0 ? 'passed' : 'passed-on-retry'
-      lines.push(`${outcome}\t${test.file}\texit ${String(status)}`)
+      results.push({ file: test.file, outcome, status, cases, spend })
     }
-    return { code: failed ? 1 : 0, lines }
+    const total = results.reduce((sum, r) => addSpend(sum, r.spend), NO_SPEND)
+    const lines = [
+      ...results.map(
+        r =>
+          `${r.outcome}\t${r.file}\texit ${String(r.status)}\t${casesText(r.cases)}\t${spendText(r.spend)}`
+      ),
+      `total\t${spendText(total)}`
+    ]
+    return { code: failed ? 1 : 0, results, lines }
   } finally {
+    if (out != null) rmSync(out, { recursive: true, force: true })
     config.cleanup()
   }
 }
@@ -138,7 +229,13 @@ export function settingsSecret(env = process.env) {
 }
 
 if (process.argv[1] != null && process.argv[1].endsWith('testModels.mjs')) {
-  const { code, lines } = runModels(process.env, () => settingsSecret())
+  const { code, lines, results } = runModels(process.env, () =>
+    settingsSecret()
+  )
   process.stdout.write(`\n${lines.join('\n')}\n`)
+  // TS_MODELS_REPORT=<file> keeps each file's result as JSON (no key in it).
+  const report = process.env.TS_MODELS_REPORT
+  if (report != null && report !== '')
+    writeFileSync(report, `${JSON.stringify(results, null, 2)}\n`)
   process.exit(code)
 }

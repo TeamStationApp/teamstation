@@ -56,7 +56,7 @@ const runtime = path => {
   if (
     !path.startsWith('src/') ||
     !/\.tsx?$/.test(path) ||
-    /\.(test|integration|e2e)\./.test(path) ||
+    /\.(test|integration|models|e2e)\./.test(path) ||
     path.startsWith('src/test/') ||
     path.endsWith('.d.ts')
   )
@@ -201,6 +201,8 @@ run('node_modules/.bin/c8', [
   '**/*.e2e.*',
   '--exclude',
   '**/*.integration.*',
+  '--exclude',
+  '**/*.models.ts',
   '--exclude-after-remap'
 ])
 const counts = {}

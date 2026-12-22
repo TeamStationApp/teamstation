@@ -146,7 +146,7 @@ function hasExecutableSource(path) {
 }
 const eligible = path =>
   /^src\/.+\.tsx?$/.test(path) &&
-  !/\.(test|integration|e2e)\./.test(path) &&
+  !/\.(test|integration|models|e2e)\./.test(path) &&
   !path.startsWith('src/test/') &&
   !path.startsWith('src/migrate/') &&
   !path.startsWith('src/server/dev/') &&
@@ -260,6 +260,8 @@ run('node_modules/.bin/c8', [
   '**/*.test.*',
   '--exclude',
   '**/*.integration.*',
+  '--exclude',
+  '**/*.models.ts',
   '--exclude',
   '**/*.e2e.*',
   '--exclude',
