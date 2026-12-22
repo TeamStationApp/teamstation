@@ -34,6 +34,108 @@ import { tapPoint } from '../../../rigs/tapPoint'
  * card and the selected description carry the tag.
  */
 
+type Bounds = NonNullable<Node['bounds']>
+
+/** Whether `inner` lies wholly inside `outer`. */
+function within(inner: Bounds, outer: Bounds): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  )
+}
+
+/** The node whose id is `id` and that has bounds. */
+function byId(nodes: Node[], id: string): Node | undefined {
+  return nodes.find(node => node.id === id && node.bounds != null)
+}
+
+/**
+ * The title `Text` a history row draws (it has no testID in
+ * ScoringHistory.tsx): the topmost node with text inside the row's bounds,
+ * not the row itself nor a node bearing its label (Safari may give the
+ * label to a node inside the row's), and outside its tag pill and its
+ * description.
+ * Undefined where the tree holds no such node: iOS folds the Pressable's
+ * children into its label, and Safari exposes them as the button's
+ * presentational content.
+ */
+function historyTitle(nodes: Node[], id: string): Node | undefined {
+  const row = byId(nodes, `tag-history-${id}`)
+  if (row?.bounds == null) return undefined
+  const apart = [`history-tag-${id}`, `history-description-${id}`]
+    .map(part => byId(nodes, part)?.bounds)
+    .filter((bounds): bounds is Bounds => bounds != null)
+  return nodes
+    .filter(
+      node =>
+        node !== row &&
+        node.bounds != null &&
+        (node.text ?? '') !== '' &&
+        !node.text!.startsWith('Tag event: ') &&
+        within(node.bounds, row.bounds!) &&
+        !apart.some(part => within(node.bounds!, part))
+    )
+    .sort((a, b) => a.bounds!.y - b.bounds!.y)[0]
+}
+
+/**
+ * Checks a history row's label against what the row draws, for the rows
+ * the app words itself (a completed play, the latest event). Where the
+ * tree holds the row's title, the label is built as ScoringHistory.tsx
+ * builds it and must equal it; otherwise its known parts are stripped:
+ * the prefix, and the tag suffix exactly when the stored target has a tag
+ * (`known` are the tags the stack has seen, none of which ends a label of
+ * an untagged row), and something must be left. Never split on ", ": a
+ * play's own wording may hold one.
+ */
+function drawnLabel(
+  nodes: Node[],
+  label: string,
+  target: { id: string; tag: string | null },
+  known: string[] = []
+): void {
+  const title = historyTitle(nodes, target.id)?.text
+  const description = byId(nodes, `history-description-${target.id}`)?.text
+  if (title != null) {
+    expect(label, `Row ${target.id} reads what it draws`).to.equal(
+      [
+        `Tag event: ${title}`,
+        description == null || description === '' || description === title
+          ? null
+          : description,
+        target.tag == null ? null : `tagged ${target.tag}`
+      ]
+        .filter(part => part != null)
+        .join(', ')
+    )
+    return
+  }
+  const prefix = 'Tag event: '
+  expect(
+    label.startsWith(prefix),
+    `Row ${target.id}'s label starts ${prefix}: ${label}`
+  ).to.equal(true)
+  let rest = label.slice(prefix.length)
+  if (target.tag != null) {
+    const suffix = `, tagged ${target.tag}`
+    expect(
+      rest.endsWith(suffix),
+      `Row ${target.id}'s label ends ${suffix}: ${label}`
+    ).to.equal(true)
+    rest = rest.slice(0, -suffix.length)
+  } else {
+    const stray = known.find(tag => rest.endsWith(`, tagged ${tag}`))
+    expect(stray, `Untagged row ${target.id} reads no tag: ${label}`).to.equal(
+      undefined
+    )
+  }
+  expect(rest.trim(), `Row ${target.id}'s label names the event`).to.not.equal(
+    ''
+  )
+}
+
 async function tagHistory(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('event-tags')
   const gameIds = [world.ids.tagged, world.ids.second]
@@ -234,20 +336,26 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       ...(firstStored.currentPlay == null ? [] : [firstStored.currentPlay])
     ].flatMap(historyTargets)
     const description = await client.gameEvents(gameIds[0])
+    const choices = await client.tagChoices()
+    const known = [
+      ...choices.recent,
+      ...choices.popular.map((entry: { tag: string }) => entry.tag)
+    ]
     await hold()
     const rows = await historyRows()
+    const tree = await flat()
     // The history folds a strikeout's last pitch into its play's row, so the
     // six stored events read as five rows: one per history target, the last
     // six of them at most.
     const shown = Math.min(6, logical.length)
     expect(rows.length).to.equal(shown)
     // A pitch's row reads its title and description. A completed play, and
-    // the latest event, show the app's own wording of it, so only their
-    // prefix is known here.
+    // the latest event, show the app's own wording of it, so their label is
+    // checked against what the row draws.
     logical.slice(-shown).forEach((target, at) => {
       const text = rows[at].text ?? ''
       if (target.completed === true || at === shown - 1)
-        expect(text).to.match(/^Tag event: \S/)
+        drawnLabel(tree, text, target, known)
       else
         expect(text).to.equal(
           [
