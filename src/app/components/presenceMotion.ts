@@ -78,7 +78,9 @@ export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
 
-const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+// On the web it fades out in the first fifth of its time and in over the last
+// two: long enough for either to be seen as a fade.
+const CROSS_FADE = FadingTransition.duration(250).reduceMotion(
   ReduceMotion.Never
 )
 
