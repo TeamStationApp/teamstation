@@ -225,7 +225,7 @@ describe("the runner's settings", () => {
     })
     const config = loadConfig({ env: { HOME: dir, TS_E2E_CONFIG: stray } })
     assert.deepEqual(config, loadConfig({ env: { HOME: dir } }))
-    assert.equal(config.browserSlots, 2)
+    assert.equal(config.browserSlots, 4)
     assert.deepEqual(
       [
         config.deviceWaitMinutes,

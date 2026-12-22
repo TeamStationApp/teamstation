@@ -21,6 +21,7 @@ import { ABANDONED, HeldReleases } from './held.mjs'
 import { otherCheckout } from './load.mjs'
 import { startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
+import { browserPool } from './meshBrowsers.mjs'
 import {
   abandonable,
   ABANDONED_LATE,
@@ -50,6 +51,7 @@ import {
   hubAway,
   keepMasonProcessEnv,
   masonVariants,
+  meshBrowser,
   meshDevice
 } from './test/fakes.mjs'
 import { TESTING_SECRETS } from './testingSecrets.mjs'
@@ -178,7 +180,9 @@ describe('the runner', () => {
   const depsOf = ({
     needs = needsOf(),
     harness = harnessOf(),
-    maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] }),
+    maestro = fakeMaestro({
+      devices: [meshDevice('IPHONE1'), meshBrowser('browser-generic-1')]
+    }),
     mason = fakeMason([IOS_BUILD, ANDROID_BUILD]),
     secrets = SECRETS,
     ...extra
@@ -190,8 +194,6 @@ describe('the runner', () => {
         return { code: 0, stdout: 'paul/newFeature\n', stderr: '' }
       return { code: 0, stdout: `${COMMIT}\n`, stderr: '' }
     }
-    const browserAttaches = []
-    const browsersOpened = []
     // The stacks' Mason: the handles' machines, ready.
     const stackMason = startFakeMason({
       machines: ['tm-77', 'tm-78', 'tm-79', 'tm-80'].map(id => ({
@@ -213,8 +215,6 @@ describe('the runner', () => {
       secrets,
       exec,
       execCalls,
-      browserAttaches,
-      browsersOpened,
       now: () => new Date('2026-11-26T20:00:00Z'),
       sleep: async () => {},
       print: line => said.push(line),
@@ -247,19 +247,6 @@ describe('the runner', () => {
       spaceClient: options =>
         spaceClient({ ...options, fetchFn: space.fetchFn }),
       fetchFn: mason.fetchFn,
-      openLocalBrowser: async ({ ai, name, flowDir, profiles }) => ({
-        opened: browsersOpened.push({ name, profiles }),
-        client: {
-          attach: async options =>
-            browserAttaches.push({
-              ...options,
-              ...(ai == null ? {} : { ai }),
-              flowDir
-            })
-        },
-        browser: { daemon: name, placement: extra.placement ?? 'mac' },
-        close: async () => said.push('browser closed')
-      }),
       api: async (method, path) => {
         execCalls.push(['api', method, path])
         return {}
@@ -1911,56 +1898,112 @@ describe('the runner', () => {
     }
   })
 
-  it('hands the test only the secrets its spec declares, and the AI keys only to the browser daemon', async () => {
+  it("hands the test only the secrets its spec declares, and leases the row's browser from the mesh by its features", async () => {
     const needs = needsOf({
       apps: [],
       secrets: ['anthropic'],
       surfaces: {
         'web-chromium': {
           devices: [],
-          browser: { role: 'browser', needs: [], placement: 'droplet' }
+          browser: { role: 'browser', needs: [], placement: 'mesh' }
         }
       },
       scenarios: ['one']
     })
-    const deps = depsOf({ needs })
-    assert.equal((await runOne(options({ apps: {} }), deps)).code, 0)
+    // A generic row takes the browser with the fewest features, leaving the GPU one free.
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-gpu-1', { features: ['gpu'] }),
+        meshBrowser('browser-generic-1')
+      ]
+    })
+    const deps = depsOf({ needs, maestro })
+    const { code, result } = await runOne(options({ apps: {} }), deps)
+    assert.equal(code, 0, said.join('\n'))
     const [{ handoff, live }] = runs
     assert.deepEqual(handoff.secrets, { anthropic: SECRETS.anthropic })
     assert.deepEqual(handoff.browser, {
-      daemon: 'e2e-run-20261126-200000-' + process.pid,
-      placement: 'mac'
+      placement: 'mesh',
+      device: 'browser-generic-1@node-m',
+      features: [],
+      version: 'Chrome/158.0.8127.0'
     })
-    await live.browser.attach({ device: 'web-1' })
-    assert.deepEqual(deps.browserAttaches[0].ai, {
-      jevKey: SECRETS.jev,
-      anthropicKey: SECRETS.anthropic
+    assert.equal(handoff.target, 'https://mason.test')
+    assert.deepEqual(result.runner.browser, {
+      device: 'browser-generic-1@node-m',
+      features: []
     })
-    // The daemon writes a step's files (a screenshot's capture) inside the run directory.
-    assert.equal(deps.browserAttaches[0].flowDir, join(dir, 'run'))
-    // A spec that declares neither: the keys still go to the daemon, never to the test.
+    assert.equal(result.runner.placement, 'mesh')
+    // The harness's first lease is the one step 8 took; the next is another browser.
+    const first = await live.browser.lease()
+    assert.equal(first.id, 'browser-generic-1@node-m')
+    assert.ok(said.includes('browser: generic browser-generic-1@node-m leased'))
+    // Every browser lease went when the run ended.
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'release'),
+      [['release', 'browser-generic-1@node-m']]
+    )
+    assert.ok(said.includes('released browser-generic-1@node-m'))
+    // A GPU row takes the GPU browser; with none free it is Blocked before the scenario.
     runs = []
-    const quiet = depsOf({ needs: { ...needs, secrets: [] } })
-    await runOne(options({ apps: {}, runDir: join(dir, 'run2') }), quiet)
-    assert.deepEqual(runs[0].handoff.secrets, {})
-    await runs[0].live.browser.attach({ device: 'web-2' })
-    assert.deepEqual(quiet.browserAttaches[0].ai, {
-      jevKey: SECRETS.jev,
-      anthropicKey: SECRETS.anthropic
+    const gpu = {
+      ...needs,
+      surfaces: {
+        'web-chromium': {
+          devices: [],
+          browser: { role: 'browser', needs: ['gpu'], placement: 'mesh' }
+        }
+      }
+    }
+    const gpuDeps = depsOf({
+      needs: gpu,
+      maestro: fakeMaestro({
+        devices: [
+          meshBrowser('browser-generic-1'),
+          meshBrowser('browser-gpu-1', { features: ['gpu'] })
+        ]
+      })
     })
-    // Neither supplied: the attach carries no ai, and the run is not blocked.
-    runs = []
-    const none = { ...SECRETS }
-    delete none.jev
-    delete none.anthropic
-    const bare = depsOf({ needs: { ...needs, secrets: [] }, secrets: none })
     assert.equal(
-      (await runOne(options({ apps: {}, runDir: join(dir, 'run3') }), bare))
-        .code,
+      (
+        await runOne(
+          options({ apps: {}, runDir: join(dir, 'run2'), keepScreens: true }),
+          gpuDeps
+        )
+      ).code,
       0
     )
-    await runs[0].live.browser.attach({ device: 'web-3' })
-    assert.equal(bare.browserAttaches[0].ai, undefined)
+    // A mesh browser keeps no screens, and the run says so rather than ignoring the flag.
+    assert.ok(
+      said.includes(
+        '--keep-screens keeps nothing for a Mason mesh browser: Mason keeps no assertVisible screens for a remote caller'
+      )
+    )
+    assert.equal(runs[0].handoff.browser.device, 'browser-gpu-1@node-m')
+    assert.deepEqual(runs[0].handoff.browser.features, ['gpu'])
+    runs = []
+    // Asked before the stack: a row the mesh cannot serve brings no stack up.
+    const stacksAsked = []
+    const none = depsOf({
+      needs: { ...gpu, stack: 'isolated' },
+      maestro: fakeMaestro({ devices: [meshBrowser('browser-generic-1')] }),
+      stackUp: async () => {
+        stacksAsked.push('up')
+        throw new Error('no stack is brought up for a row no browser serves')
+      }
+    })
+    const blocked = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run3') }),
+      none
+    )
+    assert.equal(blocked.code, 2)
+    assert.equal(
+      blocked.result.reason,
+      'runner:needs-mason-browser:gpu: no free Mason browser carries gpu (the mesh lists browser-generic-1@node-m)'
+    )
+    assert.equal(runs.length, 0)
+    assert.deepEqual(stacksAsked, [])
+    assert.ok(!none.maestro.calls.some(call => call[0] === 'lease'))
   })
 
   it("hands the harness a stack fetch that a sweep's abandonment refuses, and cuts a call in flight", async () => {
@@ -3532,7 +3575,7 @@ describe('the runner', () => {
           }
         },
         apps: { k: '' },
-        browser: { daemon: 'd', placement: 'cloud' },
+        browser: { device: 'd', placement: 'mac', features: 'gpu' },
         stack: { kind: 'seat', services: 'x', control: { url: 'u' } },
         secrets: { s: 1 },
         aiBudgetUsd: -1,
@@ -3563,7 +3606,8 @@ describe('the runner', () => {
         'settings.gogEnvFile is not a string',
         'settings.webcam.url is not a string',
         'apps.k is not a string',
-        'browser.placement is neither droplet nor mac',
+        'browser.placement is not mesh',
+        'browser.features is not a list',
         'stack.kind is neither isolated nor none',
         'stack.services is not a list',
         'stack.control.token is not a string',
@@ -3753,11 +3797,30 @@ describe('the runner', () => {
         services: []
       })
     )
-    // No Mason target at all: a surface with no device role needs none.
+    // A browser row's browser is the mesh's: with no Mason target it is Blocked before anything is leased.
     delete env.MASON_API_KEY
     env.MASON_CONFIG = join(dir, 'no-config.json')
     const secrets = { testingSpace: SECRETS.testingSpace, jev: SECRETS.jev }
-    const deps = depsOf({ needs: web, secrets, placement: 'droplet' })
+    const noTarget = depsOf({ needs: web, secrets })
+    const refused = await runOne(
+      options({
+        stackHandle: handleFile,
+        runId: 'b6',
+        runDir: join(dir, 'run-b6')
+      }),
+      noTarget
+    )
+    assert.deepEqual(
+      [refused.code, refused.result.reason],
+      [
+        2,
+        'no Mason target: set MASON_API_KEY (and MASON_URL), or run mason login'
+      ]
+    )
+    assert.equal(noTarget.maestro.connected, undefined)
+    assert.equal(runs.length, 0)
+    env.MASON_API_KEY = 'mason-key-stack-31'
+    const deps = depsOf({ needs: web, secrets })
     const { code, result } = await runOne(
       options({ stackHandle: handleFile, runId: 'b7' }),
       deps
@@ -3774,7 +3837,8 @@ describe('the runner', () => {
       },
       {
         runDir: join(dir, 'run'),
-        placement: 'droplet',
+        placement: 'mesh',
+        browser: { device: 'browser-generic-1@node-m', features: [] },
         // The client and the binary the run used, by version and path.
         mason: {
           client: {
@@ -3792,46 +3856,18 @@ describe('the runner', () => {
       result.runner
     )
     const [{ handoff, live }] = runs
-    // No device role: no target in the handoff.
-    assert.equal(handoff.target, '')
-    assert.equal(handoff.browser.daemon, 'e2e-run-b7')
+    // The browser's target is in the handoff, and its lease is the harness's first.
+    assert.equal(handoff.target, 'https://mason.test')
+    assert.equal(handoff.browser.device, 'browser-generic-1@node-m')
     assert.equal(handoff.stack.origin, 'https://pool-03.stacks.example.test')
-    // No hub client: the local daemon's client is the one the harness has.
-    assert.equal(live.maestro, live.browser)
-    assert.equal(deps.maestro.connected, undefined)
+    assert.equal(live.env.MASON_API_KEY, 'mason-key-stack-31')
+    assert.equal((await live.browser.lease()).id, 'browser-generic-1@node-m')
     assert.ok(
       !deps.execCalls.some(call => call[0] === 'api'),
       'the sweep checks its own stacks'
     )
-    assert.ok(
-      said.some(line =>
-        line.includes(
-          'Mason client @edge.app/mason 2.8.0 from /mason-cli; the surface has no device role, so no Mason target is connected'
-        )
-      )
-    )
-    // The run's own Mason homes (under its run directory) and the installed binary, readied before the local browser opens.
+    // The run's own Mason homes (under its run directory) and the installed binary, readied before the client connects.
     assert.deepEqual(deps.readied, [join(dir, 'run')])
-    // With a Mason key, a run on a pool stack with no device role is handed the target: its rigs reach the stack's machine by mason ssh.
-    env.MASON_API_KEY = 'mason-key-stack-31'
-    runs.length = 0
-    assert.equal(
-      (
-        await runOne(
-          options({
-            stackHandle: handleFile,
-            runId: 'b8',
-            runDir: join(dir, 'run-b8')
-          }),
-          depsOf({ needs: web, secrets, placement: 'droplet' })
-        )
-      ).code,
-      0,
-      said.join('\n')
-    )
-    assert.equal(runs[0].handoff.target, 'https://mason.test')
-    assert.equal(runs[0].live.env.MASON_API_KEY, 'mason-key-stack-31')
-    delete env.MASON_API_KEY
     // The same spec on a stack whose handle is gone, and on one given twice.
     assert.equal(
       (
@@ -3895,6 +3931,8 @@ describe('the runner', () => {
         'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
       }
     })
+    // A browser row reaches the mesh, so it has the target.
+    env.MASON_API_KEY = MASON_KEY
     const blocked = await runOne(
       options({ stackHandle: handleFile, runDir: join(dir, 'r2') }),
       depsOf({ needs: dump, secrets: { testingSpace: SECRETS.testingSpace } })
@@ -4758,21 +4796,62 @@ describe('the runner', () => {
     assert.equal(attachedElsewhere(undefined), false)
   })
 
-  it("opens this machine's browser with its profiles folder under the run directory", async () => {
+  it("leases the harness's further browsers from the same pool, never an excluded one, and releases each when the run ends, even when the scenario throws", async () => {
     const needs = needsOf({
       apps: [],
       surfaces: {
         'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
       }
     })
-    const deps = depsOf({ needs })
-    const { code } = await runOne(options({ runDir: join(dir, 'run') }), deps)
-    assert.equal(code, 0)
-    assert.deepEqual(
-      deps.browsersOpened.map(row => row.profiles),
-      [join(dir, 'run', 'browser-profiles')]
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2'),
+        meshBrowser('browser-generic-3')
+      ]
+    })
+    const harness = harnessOf()
+    const runScenario = harness.runScenario
+    harness.runScenario = async (spec, scenario, handoff, live, extra) => {
+      // The first is step 8's; the next passes over the excluded one; none is left after that.
+      const first = await live.browser.lease()
+      const second = await live.browser.lease()
+      assert.deepEqual(
+        [first.id, second.id],
+        ['browser-generic-1@node-m', 'browser-generic-3@node-m']
+      )
+      await assert.rejects(
+        live.browser.lease(),
+        error =>
+          error.name === 'Blocked' &&
+          error.message.startsWith(
+            'runner:needs-mason-browser:generic: no free Mason browser carries generic'
+          ) &&
+          error.message.endsWith('; excluded: browser-generic-2@node-m)')
+      )
+      // Closing a session releases its own lease at once, and only once.
+      await second.release()
+      await second.release()
+      await runScenario(spec, scenario, handoff, live, extra)
+      throw new Error(`the scenario broke holding ${first.id}`)
+    }
+    const deps = depsOf({ needs, maestro, harness })
+    const { result } = await runOne(
+      options({
+        runDir: join(dir, 'run'),
+        excludeDevices: ['browser-generic-2@node-m']
+      }),
+      deps
     )
-    assert.ok(said.includes('browser closed'))
+    assert.notEqual(result.status, 'passed', said.join('\n'))
+    assert.match(
+      result.reason,
+      /the scenario broke holding browser-generic-1@node-m/
+    )
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'release').map(call => call[1]),
+      ['browser-generic-3@node-m', 'browser-generic-1@node-m']
+    )
   })
 
   describe('the handoff and the handover (U19, U20)', () => {
@@ -4910,7 +4989,7 @@ describe('the runner', () => {
       )
     })
 
-    it("sets no TS_FFMPEG, TS_FFPROBE, TS_TESSERACT or PATH of its own, and without a target hands MASON_URL and MASON_API_KEY as unset for its scenario, the process's left alone", async () => {
+    it("sets no TS_FFMPEG, TS_FFPROBE, TS_TESSERACT or PATH of its own, and hands a browser row the Mason target its browser is leased from, the process's left alone", async () => {
       const web = needsOf({
         apps: [],
         surfaces: {
@@ -4925,13 +5004,12 @@ describe('the runner', () => {
       deps = depsOf({ needs: web, harness, toolPaths: () => toolsHere })
       const { code } = await runOne(options({ runId: 'n1' }), deps)
       assert.equal(code, 0, said.join('\n'))
-      assert.equal(seen.handoff.target, '')
-      assert.equal(seen.handover.target, '')
+      assert.equal(seen.handoff.target, 'https://mason.test')
       for (const name of ['TS_FFMPEG', 'TS_FFPROBE', 'TS_TESSERACT', 'PATH'])
         assert.equal(Object.hasOwn(seen.env, name), false, name)
-      // null: unset for this run's scenario alone (the harness's runEnv()), whatever this process holds.
-      assert.equal(seen.env.MASON_URL, null)
-      assert.equal(seen.env.MASON_API_KEY, null)
+      // This run's scenario alone (the harness's runEnv()), whatever this process holds.
+      assert.equal(seen.env.MASON_URL, 'https://mason.test')
+      assert.equal(seen.env.MASON_API_KEY, MASON_KEY)
       assert.equal(seen.env.MASON_DAEMON, 'e2e-run-n1')
       assert.equal(
         seen.env.MASON_DAEMON_HOME,
@@ -5041,9 +5119,9 @@ describe('the runner', () => {
       assert.equal(seen.web.after.file, join(dir, 'c2', 'handover.json'))
       assert.equal(seen.device.handover.secrets.jev, 'jev-for-the-device-run')
       assert.equal(seen.web.handover.secrets.jev, 'jev-for-the-web-run')
-      // The device run's target key; the web run's unset, which takes nothing from the device run.
+      // Each run's own target key: the web run's browser is the mesh's too.
       assert.equal(seen.device.after.key, MASON_KEY)
-      assert.equal(seen.web.after.key, null)
+      assert.equal(seen.web.after.key, MASON_KEY)
       assert.deepEqual(
         [seen.device.after.daemon, seen.web.after.daemon],
         ['e2e-run-c1', 'e2e-run-c2']
@@ -5271,6 +5349,12 @@ describe('the runner', () => {
         harness,
         secrets,
         platform: 'darwin',
+        // A video row's browser decodes video.
+        maestro: fakeMaestro({
+          devices: [
+            meshBrowser('browser-video-1', { features: ['gpu', 'videoDecode'] })
+          ]
+        }),
         loadCheckout: () => ({
           checkout,
           spec: {
@@ -5436,7 +5520,9 @@ describe('the runner', () => {
       await new Promise(resolve => (finish = resolve))
       return await runScenario(...args)
     }
-    const maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] })
+    const maestro = fakeMaestro({
+      devices: [meshDevice('IPHONE1'), meshBrowser('browser-generic-1')]
+    })
     const needs = needsOf({
       surfaces: {
         'ios-app': {
@@ -5451,13 +5537,16 @@ describe('the runner', () => {
       await new Promise(resolve => setImmediate(resolve))
     assert.equal(held.held.size, 1)
     await held.releaseAll()
-    assert.equal(maestro.calls.filter(call => call[0] === 'release').length, 1)
-    assert.ok(said.includes('browser closed'))
+    assert.equal(maestro.calls.filter(call => call[0] === 'release').length, 2)
+    assert.ok(said.includes('released browser-generic-1@node-m'))
     assert.ok(said.includes('released IPHONE1@node-m'))
     finish()
     await running
-    assert.equal(maestro.calls.filter(call => call[0] === 'release').length, 1)
-    assert.equal(said.filter(line => line === 'browser closed').length, 1)
+    assert.equal(maestro.calls.filter(call => call[0] === 'release').length, 2)
+    assert.equal(
+      said.filter(line => line === 'released browser-generic-1@node-m').length,
+      1
+    )
     assert.equal(held.held.size, 0)
   })
   it('lets go at once of a lease the hub grants after the sweep was stopped, mid-step, and blocks', async () => {
@@ -5501,7 +5590,9 @@ describe('the runner', () => {
   })
 
   it('lets go of what it holds last first, and goes on past a release that fails, logging it', async () => {
-    const maestro = fakeMaestro({ devices: [meshDevice('IPHONE1')] })
+    const maestro = fakeMaestro({
+      devices: [meshDevice('IPHONE1'), meshBrowser('browser-generic-1')]
+    })
     const order = []
     const release = maestro.lease
     maestro.lease = async leaseOptions => {
@@ -5523,9 +5614,8 @@ describe('the runner', () => {
       }
     })
     const deps = depsOf({ maestro, needs })
-    const open = deps.openLocalBrowser
-    deps.openLocalBrowser = async options => ({
-      ...(await open(options)),
+    deps.browserPool = (...args) => ({
+      ...browserPool(...args),
       close: async () => {
         order.push('browser')
         throw new Error('the daemon did not answer')
@@ -5610,22 +5700,11 @@ describe('the runner', () => {
     const needs = needsOf({
       surfaces: {
         'ios-app': {
-          devices: [{ role: 'app', needs: ['ios-phone'], simulator: 'never' }],
-          browser: { role: 'browser', needs: [] }
+          devices: [{ role: 'app', needs: ['ios-phone'], simulator: 'never' }]
         }
       }
     })
     const deps = depsOf({ maestro, harness, needs, held })
-    const open = deps.openLocalBrowser
-    deps.openLocalBrowser = async browserOptions => ({
-      ...(await open(browserOptions)),
-      // The signal's drain closes the browser first; the scenario then fails, and the run's finally drains too.
-      close: async () => {
-        fail(new Error('the browser went away'))
-        for (let i = 0; i < 5; i++)
-          await new Promise(resolve => setImmediate(resolve))
-      }
-    })
     const running = runOne(options(), deps)
     const failNow = () => fail
     for (let i = 0; i < 50 && failNow() == null; i++)
@@ -5636,6 +5715,8 @@ describe('the runner', () => {
     for (let i = 0; i < 50 && !releasingNow(); i++)
       await new Promise(resolve => setImmediate(resolve))
     assert.equal(releasing, true)
+    // The scenario fails while the drain's release is in flight; the run's finally drains too.
+    fail(new Error('the scenario lost its device'))
     for (let i = 0; i < 20; i++)
       await new Promise(resolve => setImmediate(resolve))
     // The lease's release is still in flight: the signal's drain has not answered.
@@ -5764,8 +5845,7 @@ describe('the runner', () => {
             'ios-app': {
               devices: [
                 { role: 'app', needs: ['ios-phone'], simulator: 'never' }
-              ],
-              browser: { role: 'browser', needs: [] }
+              ]
             }
           }
         })
@@ -5794,10 +5874,6 @@ describe('the runner', () => {
       assert.equal(
         maestro.calls.filter(call => call[0] === 'release').length,
         1
-      )
-      assert.equal(
-        said.filter(line => line === 'browser closed').length,
-        event === 'unhandledRejection' ? 1 : 2
       )
       // The run's own listeners go with it.
       assert.equal(proc.listenerCount(event), 0)

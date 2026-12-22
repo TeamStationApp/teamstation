@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { excludedSet } from './mesh.mjs'
+import {
+  BROWSER_GAP,
+  browserCandidates,
+  browserGap,
+  browserPool,
+  featuresFor,
+  featureText,
+  isBrowser
+} from './meshBrowsers.mjs'
+import { fakeMaestro, meshBrowser, meshDevice } from './test/fakes.mjs'
+
+/** Timers that never fire: a lease's renewal is not this test's. */
+const timers = {
+  setInterval: () => 1,
+  clearInterval: () => undefined
+}
+
+describe('mesh browsers', () => {
+  it('asks for gpu, videoDecode and hevc by what the need names, and nothing for a generic need', () => {
+    assert.deepEqual(featuresFor(undefined), [])
+    assert.deepEqual(featuresFor({ role: 'browser', needs: [] }), [])
+    assert.deepEqual(featuresFor({ role: 'browser', needs: ['gpu'] }), ['gpu'])
+    assert.deepEqual(featuresFor({ role: 'browser', needs: ['video'] }), [
+      'videoDecode'
+    ])
+    assert.deepEqual(
+      featuresFor({ role: 'browser', needs: ['video', 'hevc', 'gpu'] }),
+      ['gpu', 'hevc', 'videoDecode']
+    )
+    assert.deepEqual(
+      featuresFor({ role: 'browser', needs: [], codecs: ['h264', 'aac'] }),
+      ['videoDecode']
+    )
+    assert.deepEqual(
+      featuresFor({ role: 'browser', needs: [], codecs: ['hevc'] }),
+      ['hevc', 'videoDecode']
+    )
+    assert.equal(featureText([]), 'generic')
+    assert.equal(featureText(['gpu', 'hevc']), 'gpu+hevc')
+  })
+
+  it('offers only free browsers with every feature, never a GPU one for a generic need, the fewest extra first, then the quieter node, then the id', () => {
+    const devices = [
+      meshDevice('IPHONE1'),
+      meshBrowser('browser-gpu-1', { features: ['gpu'] }),
+      // As Mason's hubs: every decoding browser carries gpu too.
+      meshBrowser('browser-video-1', { features: ['gpu', 'videoDecode'] }),
+      meshBrowser('browser-generic-2', { hub: 'node-k' }),
+      meshBrowser('browser-generic-1'),
+      meshBrowser('browser-generic-3', { lease: { id: 'theirs' } }),
+      meshDevice('IPHONE2', { lease: { id: 'busy' } }),
+      { ...meshBrowser('browser-generic-4'), ready: false }
+    ]
+    assert.equal(isBrowser(devices[0]), false)
+    assert.equal(isBrowser(devices[1]), true)
+    // node-m holds one lease (IPHONE2), node-k none: generic-2 first among the generic ones.
+    assert.deepEqual(
+      browserCandidates(devices, []).map(device => device.id),
+      ['browser-generic-2@node-k', 'browser-generic-1@node-m']
+    )
+    assert.deepEqual(
+      browserCandidates(devices, ['gpu']).map(device => device.id),
+      ['browser-gpu-1@node-m', 'browser-video-1@node-m']
+    )
+    assert.deepEqual(
+      browserCandidates(devices, ['videoDecode']).map(device => device.id),
+      ['browser-video-1@node-m']
+    )
+    assert.deepEqual(browserCandidates(devices, ['hevc']), [])
+    // With the plain browsers taken or excluded, a generic need still never gets the GPU one.
+    assert.deepEqual(
+      browserCandidates(devices, [], {
+        taken: new Set(['browser-generic-2@node-k']),
+        excluded: excludedSet(['browser-generic-1@node-m'])
+      }),
+      []
+    )
+    assert.equal(
+      browserGap([meshBrowser('browser-gpu-1', { features: ['gpu'] })], {
+        role: 'browser',
+        needs: []
+      }),
+      'runner:needs-mason-browser:generic: no free Mason browser carries generic (the mesh lists browser-gpu-1@node-m [gpu])'
+    )
+  })
+
+  it('leases the first browser on open, hands it to the first lease, leases the next one after, and releases each once', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2')
+      ]
+    })
+    const said = []
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 600,
+        holder: 'e2e-run r1',
+        timers,
+        say: line => said.push(line)
+      }
+    )
+    assert.deepEqual(pool.features, [])
+    const first = await pool.open()
+    assert.deepEqual(
+      {
+        id: first.id,
+        version: first.version,
+        features: first.features,
+        holder: first.holder
+      },
+      {
+        id: 'browser-generic-1@node-m',
+        version: 'Chrome/158.0.8127.0',
+        features: [],
+        holder: first.holder
+      }
+    )
+    assert.ok(first.holder != null)
+    assert.equal(await pool.lease(), first)
+    const second = await pool.lease()
+    assert.equal(second.id, 'browser-generic-2@node-m')
+    await second.release()
+    await second.release()
+    await pool.close()
+    await pool.close()
+    assert.deepEqual(
+      maestro.calls.filter(call => ['lease', 'release'].includes(call[0])),
+      [
+        ['lease', 'browser-generic-1@node-m', 600],
+        ['lease', 'browser-generic-2@node-m', 600],
+        ['release', 'browser-generic-2@node-m'],
+        ['release', 'browser-generic-1@node-m']
+      ]
+    )
+    assert.deepEqual(said, [
+      'browser: generic browser-generic-1@node-m leased',
+      'browser: generic browser-generic-2@node-m leased',
+      'released browser-generic-2@node-m',
+      'released browser-generic-1@node-m'
+    ])
+  })
+
+  it('answers no gap while a browser carries the need, free or held, else the Blocked reason naming the mesh', () => {
+    const listed = [
+      meshBrowser('browser-generic-1'),
+      meshBrowser('browser-gpu-1', {
+        features: ['gpu'],
+        lease: { holder: 'x' }
+      })
+    ]
+    assert.equal(browserGap(listed, { role: 'browser', needs: [] }), undefined)
+    // A GPU browser another holder has is waited for, not a gap.
+    assert.equal(
+      browserGap(listed, { role: 'browser', needs: ['gpu'] }),
+      undefined
+    )
+    assert.equal(
+      browserGap([meshBrowser('browser-generic-1')], {
+        role: 'browser',
+        needs: ['gpu']
+      }),
+      'runner:needs-mason-browser:gpu: no free Mason browser carries gpu (the mesh lists browser-generic-1@node-m)'
+    )
+    assert.equal(
+      browserGap(
+        listed,
+        { role: 'browser', needs: [] },
+        {
+          excluded: excludedSet([
+            'browser-generic-1@node-m',
+            'browser-gpu-1@node-m'
+          ])
+        }
+      ),
+      'runner:needs-mason-browser:generic: no free Mason browser carries generic (the mesh lists browser-generic-1@node-m, browser-gpu-1@node-m [gpu] (held); excluded: browser-generic-1@node-m, browser-gpu-1@node-m)'
+    )
+  })
+
+  it('leases a browser again once its session released it, when it is the only one that matches', async () => {
+    const maestro = fakeMaestro({ devices: [meshBrowser('browser-generic-1')] })
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      { ttlSec: 600, holder: 'e2e-run r1', timers, say: () => {} }
+    )
+    const first = await pool.lease()
+    await first.release()
+    const again = await pool.lease()
+    assert.equal(again.id, 'browser-generic-1@node-m')
+    await pool.close()
+    assert.deepEqual(
+      maestro.calls.filter(call => ['lease', 'release'].includes(call[0])),
+      [
+        ['lease', 'browser-generic-1@node-m', 600],
+        ['release', 'browser-generic-1@node-m'],
+        ['lease', 'browser-generic-1@node-m', 600],
+        ['release', 'browser-generic-1@node-m']
+      ]
+    )
+  })
+
+  it('waits for a browser another holder has, and leases it once it is free', async () => {
+    const busy = meshBrowser('browser-gpu-1', {
+      features: ['gpu'],
+      lease: { holder: 'another-lane' }
+    })
+    const maestro = fakeMaestro({ devices: [busy] })
+    let now = 0
+    const slept = []
+    const said = []
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: ['gpu'] },
+      {
+        ttlSec: 600,
+        holder: 'e2e-run r1',
+        timers,
+        waitMinutes: 20,
+        clock: () => now,
+        sleep: async ms => {
+          slept.push(ms)
+          now += ms
+          // The other holder lets go after one poll.
+          delete busy.lease
+          busy.available = true
+        },
+        say: line => said.push(line)
+      }
+    )
+    const leased = await pool.open()
+    assert.equal(leased.id, 'browser-gpu-1@node-m')
+    assert.deepEqual(leased.features, ['gpu'])
+    assert.deepEqual(slept, [15_000])
+    assert.ok(
+      said.includes(
+        'no free Mason browser carries gpu yet; waiting up to 20 min'
+      )
+    )
+    await pool.close()
+  })
+
+  it('stops waiting at the deadline, Blocked naming the mesh', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1', { lease: { holder: 'another-lane' } })
+      ]
+    })
+    let now = 0
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 600,
+        timers,
+        waitMinutes: 1,
+        clock: () => now,
+        sleep: async ms => {
+          now += ms
+        }
+      }
+    )
+    await assert.rejects(pool.open(), {
+      name: 'Blocked',
+      message:
+        'runner:needs-mason-browser:generic: no free Mason browser carries generic (the mesh lists browser-generic-1@node-m (held))'
+    })
+  })
+
+  it('leases nothing once closed, and gives back a lease granted while it closed', async () => {
+    const maestro = fakeMaestro({ devices: [meshBrowser('browser-generic-1')] })
+    const closedFirst = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      { ttlSec: 600, timers }
+    )
+    await closedFirst.close()
+    await assert.rejects(closedFirst.open(), {
+      name: 'Blocked',
+      message:
+        'runner:needs-mason-browser:generic: the run let its browsers go before this one was leased'
+    })
+    assert.ok(!maestro.calls.some(call => call[0] === 'lease'))
+    // A close that lands while the lease is being granted.
+    const racing = fakeMaestro({ devices: [meshBrowser('browser-generic-1')] })
+    const closing = {}
+    const lease = racing.lease
+    racing.lease = async options => {
+      const granted = await lease(options)
+      await closing.pool.close()
+      return granted
+    }
+    const pool = browserPool(
+      racing,
+      { role: 'browser', needs: [] },
+      { ttlSec: 600, timers }
+    )
+    closing.pool = pool
+    await assert.rejects(pool.open(), {
+      name: 'Blocked',
+      message:
+        'runner:needs-mason-browser:generic: the run let its browsers go while browser-generic-1@node-m was being leased'
+    })
+    assert.deepEqual(
+      racing.calls.filter(call => ['lease', 'release'].includes(call[0])),
+      [
+        ['lease', 'browser-generic-1@node-m', 600],
+        ['release', 'browser-generic-1@node-m']
+      ]
+    )
+  })
+
+  it('passes over a browser another holder leased since the listing, and is Blocked naming the mesh when none is left', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-gpu-1', { features: ['gpu'] }),
+        meshBrowser('browser-gpu-2', { features: ['gpu'] }),
+        meshBrowser('browser-generic-1')
+      ],
+      raced: ['browser-gpu-1@node-m']
+    })
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: ['gpu'] },
+      { ttlSec: 60, timers, excluded: excludedSet(['x@node-z']) }
+    )
+    assert.equal((await pool.open()).id, 'browser-gpu-2@node-m')
+    await assert.rejects(
+      pool.lease().then(() => pool.lease()),
+      error => {
+        assert.equal(error.name, 'Blocked')
+        assert.equal(
+          error.message,
+          `${BROWSER_GAP}:gpu: no free Mason browser carries gpu (the mesh lists browser-gpu-1@node-m [gpu] (held), browser-gpu-2@node-m [gpu] (held), browser-generic-1@node-m; excluded: x@node-z)`
+        )
+        return true
+      }
+    )
+    const empty = browserPool(fakeMaestro({ devices: [] }), undefined, {
+      timers
+    })
+    await assert.rejects(
+      empty.open(),
+      new RegExp(
+        `: ${BROWSER_GAP}:generic: no free Mason browser carries generic \\(the mesh lists no browser\\)$`
+      )
+    )
+  })
+
+  it('goes on past a release that fails, releasing the rest, and names the one that failed', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2')
+      ],
+      failures: { release: ['the hub did not answer'] }
+    })
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      { timers }
+    )
+    await pool.open()
+    await pool.lease()
+    await pool.lease()
+    await assert.rejects(
+      pool.close(),
+      /: browser release failed: browser-generic-1@node-m: the hub did not answer$/
+    )
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'release').map(call => call[1]),
+      ['browser-generic-1@node-m', 'browser-generic-2@node-m']
+    )
+  })
+})

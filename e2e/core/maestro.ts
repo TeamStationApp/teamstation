@@ -36,10 +36,14 @@ export interface HandedLive {
   maestro?: {
     attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
   }
-  /** The client of the run's local daemon, which owns this machine's browser. */
-  browser?: {
-    attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
-  }
+  /**
+   * The row's browsers: the Mason mesh's pool (`meshSession.ts`
+   * MasonBrowsers), or the client of a local daemon that owns this
+   * machine's browser.
+   */
+  browser?:
+    | { attach: (options: Record<string, unknown>) => Promise<MaestroDevice> }
+    | { features: string[]; lease: () => Promise<unknown> }
   /** The client module itself, `{ Mason }`'s class. */
   Mason?: MasonModule['Mason']
 }

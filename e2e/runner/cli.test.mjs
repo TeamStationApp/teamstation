@@ -1447,7 +1447,8 @@ exports.runScenario = async (spec, scenario, handoff) => {
         asked[1].only,
         asked[1].secretsFile
       ],
-      [2, 2, [], '-']
+      // No browser droplets unless asked: a browser row leases a Mason browser.
+      [2, 0, [], '-']
     )
     // --names alone: the sweep's stacks, plain and with services, take its names.
     await main(['sweep', '--names', 'pool-06', 'pool-07'], {
@@ -1467,7 +1468,18 @@ exports.runScenario = async (spec, scenario, handoff) => {
       await main(['sweep', '--browser-droplets', 'two'], { runSweep, print }),
       2
     )
-    // --browser-slots: this sweep's Mac browser scenarios at once; absent, the settings decide.
+    // A browser droplet's runner holds no Mason key: any droplets are refused before the sweep starts.
+    asked.length = 0
+    assert.equal(
+      await main(['sweep', '--browser-droplets', '2'], { runSweep, print }),
+      2
+    )
+    assert.equal(
+      said.at(-1),
+      "blocked: --browser-droplets: a browser row leases its browser from the Mason mesh, and a browser droplet's runner holds no Mason key; run the sweep without it"
+    )
+    assert.deepEqual(asked, [])
+    // --browser-slots: this sweep's browser rows at once; absent, the settings decide.
     asked.length = 0
     await main(['sweep', '--browser-slots', '1'], {
       runSweep,

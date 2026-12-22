@@ -82,7 +82,12 @@ describe('e2e/runner', () => {
       surface: 'web-chromium',
       devices: {},
       apps: {},
-      browser: { daemon: 'e2e-run-x', placement: 'mac' },
+      browser: {
+        placement: 'mesh',
+        device: 'browser-generic-1@node-m',
+        features: [],
+        version: 'Chrome/158.0.8127.0'
+      },
       stack: {
         ...stackOfHandle({
           origin: 'https://pool-06.stacks.example.test',
