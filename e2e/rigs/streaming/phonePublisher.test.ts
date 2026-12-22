@@ -1,7 +1,22 @@
 import { expect } from 'chai'
 
-import { flatten, PhonePublisher } from './phonePublisher'
+import { BlockedError } from '../../core/result'
+import {
+  clear,
+  shapeLink,
+  SHAPING_GAP,
+  whileShaped
+} from '../platform/phoneNetwork'
+import {
+  flatten,
+  PhonePublisher,
+  SLOW_UPLOAD,
+  UPLOAD_CUT
+} from './phonePublisher'
 import { fakeDevice } from './surfaces/fakes.test'
+
+/** The real shaping helpers, as a spec that shapes the phone hands them in. */
+const SHAPING = { shapeLink, whileShaped, clear }
 
 const noSleep = async (): Promise<void> => undefined
 
@@ -27,6 +42,14 @@ function phone(visible: string[]): ReturnType<typeof fakeDevice> {
         throw new Error('not shown')
       }
     },
+    scrollUntilVisible: (arg: unknown) => {
+      const { element } = arg as { element: { text?: string; id?: string } }
+      // The game page's Record Video is always there to scroll to.
+      if (element.text === 'Record Video') return
+      if (!visible.includes(element.text ?? element.id ?? '')) {
+        throw new Error('not found')
+      }
+    },
     hierarchy: visible.includes('Name this camera angle')
       ? { type: 'EditText', text: 'PhoneA' }
       : SLIDER
@@ -41,7 +64,8 @@ function publisher(
     appId: 'app.teamstation.develop',
     gameLink: 'teamstation://games/g1?tab=watch',
     angle: 'PhoneA',
-    sleep: noSleep
+    sleep: noSleep,
+    shaping: SHAPING
   })
 }
 
@@ -59,6 +83,15 @@ describe('a publishing phone', function () {
     expect(acts).deep.equals([
       ['launchApp', { appId: 'app.teamstation.develop', stopApp: true }],
       ['openLink', { link: 'teamstation://games/g1?tab=watch' }],
+      [
+        'scrollUntilVisible',
+        {
+          element: { text: 'Record Video' },
+          direction: 'DOWN',
+          timeout: 30_000,
+          centerElement: true
+        }
+      ],
       ['tapOn', { text: 'Record Video' }],
       ['inputText', { text: 'PhoneA' }],
       ['tapOn', { text: 'Record with this phone' }],
@@ -175,5 +208,219 @@ describe('a publishing phone', function () {
       'slide-to-stop-track'
     ])
     expect(flatten(undefined)).deep.equals([])
+  })
+
+  describe('dropping out', function () {
+    /** A publisher whose sleeps are recorded among the phone's calls. */
+    function timed(
+      device: ReturnType<typeof fakeDevice>['device'],
+      calls: Array<[string, unknown]>,
+      extra: { cameraRowId?: () => Promise<string> } = {}
+    ): PhonePublisher {
+      return new PhonePublisher({
+        device: device as never,
+        appId: 'app.teamstation.develop',
+        gameLink: 'teamstation://games/g1?tab=watch',
+        angle: 'PhoneA',
+        sleep: async ms => {
+          calls.push(['sleep', ms])
+        },
+        shaping: SHAPING,
+        ...extra
+      })
+    }
+
+    it('kills the app, relaunches it, opens the game, its Cameras row and the phone’s camera row, broadcasts and checks it live', async function () {
+      const { device, calls } = phone([
+        'angle-row-str_b',
+        'broadcast-button',
+        '^PhoneA$'
+      ])
+      await timed(device, calls, {
+        cameraRowId: async () => 'str_b'
+      }).kill(15)
+      expect(
+        calls
+          .filter(call => call[0] !== 'hierarchy')
+          .map(([name, arg]) => [name, arg])
+      ).deep.equals([
+        ['stopApp', { appId: 'app.teamstation.develop' }],
+        ['sleep', 15_000],
+        ['launchApp', { appId: 'app.teamstation.develop', stopApp: false }],
+        ['openLink', { link: 'teamstation://games/g1?tab=watch' }],
+        ['sleep', 2500],
+        [
+          'scrollUntilVisible',
+          {
+            element: { id: 'angle-row-str_b' },
+            direction: 'DOWN',
+            timeout: 30_000,
+            centerElement: true
+          }
+        ],
+        ['tapOn', { id: 'angle-row-str_b' }],
+        ['assertVisible', { id: 'broadcast-button', timeout: 20_000 }],
+        [
+          'assertVisible',
+          { id: 'camera-name', text: '^PhoneA$', timeout: 5000 }
+        ],
+        ['sleep', 1000],
+        ['tapOn', { id: 'broadcast-button' }],
+        [
+          'assertVisible',
+          { text: 'Press record to start stream', timeout: 3000 }
+        ]
+      ])
+    })
+
+    it('finds the camera row by its name without an id, through the app alone when it has a link opener', async function () {
+      const { device, calls } = phone([
+        'Cameras',
+        'broadcast-button',
+        '^PhoneA$'
+      ])
+      const opened: string[] = []
+      await new PhonePublisher({
+        device: device as never,
+        appId: 'app.teamstation.develop',
+        gameLink: 'teamstation://games/g1?tab=watch',
+        angle: 'PhoneA',
+        sleep: noSleep,
+        openIn: async link => {
+          opened.push(link)
+        }
+      }).kill(1)
+      expect(opened).deep.equals(['teamstation://games/g1?tab=watch'])
+      expect(calls).deep.include(['tapOn', { text: '^PhoneA$' }])
+      expect(calls.some(call => call[0] === 'openLink')).equals(false)
+    })
+
+    it('says where a relaunch stopped: no Cameras section, no camera screen, another angle, no stream, or no way to stop the app', async function () {
+      const failure = async (visible: string[]): Promise<string> => {
+        const { device, calls } = phone(visible)
+        return await timed(device, calls, { cameraRowId: async () => 'str_b' })
+          .kill(1)
+          .then(
+            () => 'no failure',
+            (e: unknown) => (e as Error).message
+          )
+      }
+      const row = 'angle-row-str_b'
+      expect(await failure([])).equals(
+        "PhoneA: the game's Cameras section did not show"
+      )
+      expect(await failure([row])).equals(
+        'PhoneA: the camera screen did not reopen'
+      )
+      expect(await failure([row, 'broadcast-button', '^PneA$'])).equals(
+        'PhoneA: the camera reopened on a different angle'
+      )
+      expect(
+        await failure([
+          row,
+          'broadcast-button',
+          '^PhoneA$',
+          'Press record to start stream'
+        ])
+      ).equals('PhoneA: the broadcast button did not start the stream')
+      const { device } = fakeDevice({ stopApp: undefined })
+      const stopless = new Proxy(device, {
+        get: (target, name) =>
+          name === 'stopApp'
+            ? undefined
+            : (target as unknown as Record<string | symbol, unknown>)[name]
+      })
+      expect(
+        await publisher(stopless)
+          .kill(1)
+          .catch((e: unknown) => (e as Error).message)
+      ).equals('PhoneA: this phone cannot stop its app')
+    })
+
+    it('cuts the upload for a while with the app open, and clears it before and after', async function () {
+      const { device, calls } = fakeDevice()
+      await timed(device, calls).dropNetwork(20)
+      expect(calls).deep.equals([
+        ['resetTrafficShape', undefined],
+        ['setTrafficShape', UPLOAD_CUT],
+        ['sleep', 20_000],
+        ['resetTrafficShape', undefined]
+      ])
+      expect(UPLOAD_CUT).deep.equals({ lossPct: 100, direction: 'upload' })
+    })
+
+    it('slows the upload to 1.5 Mbit/s, 150 ms and 30 ms jitter, and clears it after', async function () {
+      const { device, calls } = fakeDevice()
+      await timed(device, calls).slowLink(60)
+      expect(calls).deep.equals([
+        ['resetTrafficShape', undefined],
+        ['setTrafficShape', SLOW_UPLOAD],
+        ['sleep', 60_000],
+        ['resetTrafficShape', undefined]
+      ])
+      expect(SLOW_UPLOAD).deep.equals({
+        mbit: 1.5,
+        latencyMs: 150,
+        jitterMs: 30,
+        direction: 'upload'
+      })
+      await timed(device, calls).clearShape()
+      expect(calls.at(-1)).deep.equals(['resetTrafficShape', undefined])
+    })
+
+    it('clears the shape when the wait fails, and blocks with SHAPING_GAP on a phone Mason cannot shape', async function () {
+      const { device, calls } = fakeDevice()
+      const failing = new PhonePublisher({
+        device: device as never,
+        appId: 'app.teamstation.develop',
+        gameLink: 'teamstation://games/g1?tab=watch',
+        angle: 'PhoneA',
+        sleep: async () => {
+          throw new Error('interrupted')
+        },
+        shaping: SHAPING
+      })
+      expect(
+        await failing.slowLink(60).catch((e: unknown) => (e as Error).message)
+      ).equals('interrupted')
+      expect(calls.at(-1)).deep.equals(['resetTrafficShape', undefined])
+
+      const unshaped = fakeDevice({
+        resetTrafficShape: () => {
+          throw new Error('no traffic shaper is configured for this device')
+        }
+      })
+      const blocked = await publisher(unshaped.device)
+        .dropNetwork(20)
+        .catch((e: unknown) => e)
+      expect(blocked).instanceOf(BlockedError)
+      expect((blocked as Error).message.startsWith(SHAPING_GAP)).equals(true)
+
+      const { device: bare } = fakeDevice()
+      const commandless = new Proxy(bare, {
+        get: (target, name) =>
+          name === 'setTrafficShape'
+            ? undefined
+            : (target as unknown as Record<string | symbol, unknown>)[name]
+      })
+      expect(
+        await publisher(commandless)
+          .dropNetwork(1)
+          .catch((e: unknown) => (e as Error).message)
+      ).equals('PhoneA: this phone has no traffic shaping commands')
+      const unhelped = new PhonePublisher({
+        device: device as never,
+        appId: 'app.teamstation.develop',
+        gameLink: 'teamstation://games/g1?tab=watch',
+        angle: 'PhoneA',
+        sleep: noSleep
+      })
+      expect(
+        await unhelped.clearShape().then(
+          () => 'cleared',
+          (e: unknown) => (e as Error).message
+        )
+      ).equals('PhoneA: this publisher was given no shaping helpers')
+    })
   })
 })
