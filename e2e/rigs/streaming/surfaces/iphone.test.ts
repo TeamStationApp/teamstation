@@ -32,6 +32,7 @@ function phone(): { iphone: IphoneSurface; calls: Call[] } {
     name: 'iphone-safari',
     device,
     gameUrl: 'https://app.example.test/games/game_0000',
+    timing: { stepMs: 0, settleMs: 0 },
     sleep: noSleep
   })
   return {
