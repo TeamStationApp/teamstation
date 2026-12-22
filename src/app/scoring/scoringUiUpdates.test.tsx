@@ -10,7 +10,7 @@ import {
   type BaseballScreenProps
 } from '../field/BaseballScreen'
 import { topLift } from '../field/fieldSafeArea'
-import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
+import { changeTheme, type Theme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
 import { OutcomeControls } from './OutcomeControls'
@@ -21,6 +21,29 @@ const node = (label: string): HTMLElement | null =>
   document.querySelector(`[aria-label="${label}"]`)
 const style = (element: Element): CSSStyleDeclaration =>
   window.getComputedStyle(element)
+/** A `#rrggbb` color as the DOM writes it back. */
+const rgb = (hex: string): string => {
+  const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16))
+  return `rgb(${r}, ${g}, ${b})`
+}
+/**
+ * Runs frames until `strip`, a selected tab, draws `theme`'s fill and label.
+ * A tab's colors follow an animated style, which writes a new theme's on a
+ * later frame than the render `act` waits for. One that never arrives ends
+ * the wait at its limit, for the caller's checks to report.
+ */
+const tabInTheme = async (strip: HTMLElement, theme: Theme): Promise<void> => {
+  const arrived = (): boolean =>
+    style(strip.firstElementChild!).backgroundColor ===
+      rgb(theme.pillActiveBackground) &&
+    style(strip.querySelector('[dir="auto"]')!).color ===
+      rgb(theme.pillActiveTextColor)
+  const limit = performance.now() + 5000
+  while (!arrived() && performance.now() < limit)
+    await act(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+}
 afterEach(async () => {
   await act(async () => {
     root?.unmount()
@@ -93,6 +116,7 @@ describe('scoring UI updates', () => {
       })
       const bottom = node('Bottom Finish at-bat')!
       const schedule = node('Home Plate Camera')!
+      await tabInTheme(schedule, theme)
       for (const property of [
         'borderRadius',
         'boxShadow',
