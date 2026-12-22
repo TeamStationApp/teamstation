@@ -1365,9 +1365,6 @@ describe('a team’s people by external id', function () {
   })
 
   describe('POST /teams/:teamId/adults', function () {
-    /** People the sign-in cases at the end reach by address. */
-    const signIns: Array<{ email: string; userId: string; teamId: string }> = []
-
     const adults = async (
       teamId: string,
       rows: unknown[],
@@ -1412,17 +1409,26 @@ describe('a team’s people by external id', function () {
         .orderBy('created_at')
         .execute()
 
+    /**
+     * Ids in code-unit order. The database's collation may order mixed-case
+     * ids differently, and so may `localeCompare`, so neither side of a
+     * comparison of links is left to them.
+     */
+    const byCodeUnit = (a: string, b: string): number =>
+      a < b ? -1 : a > b ? 1 : 0
+
     const linksOf = async (
       userId: number | string
     ): Promise<
       Array<{ related_user_id: string; kind: string; can_manage: boolean }>
     > =>
-      await database()
-        .selectFrom('user_links')
-        .select(['related_user_id', 'kind', 'can_manage'])
-        .where('user_id', '=', fixtureUserId(userId))
-        .orderBy('related_user_id')
-        .execute()
+      (
+        await database()
+          .selectFrom('user_links')
+          .select(['related_user_id', 'kind', 'can_manage'])
+          .where('user_id', '=', fixtureUserId(userId))
+          .execute()
+      ).sort((a, b) => byCodeUnit(a.related_user_id, b.related_user_id))
 
     const rolesOf = async (
       userId: number | string,
@@ -1591,19 +1597,15 @@ describe('a team’s people by external id', function () {
         role: 'member'
       })
       expect(await linksOf(row.userId)).deep.equals(
-        [...players]
-          .sort((a, b) => a.localeCompare(b))
+        players
+          .map(id => fixtureUserId(id))
+          .sort(byCodeUnit)
           .map(id => ({
-            related_user_id: fixtureUserId(id),
+            related_user_id: id,
             kind: 'guardian',
             can_manage: true
           }))
       )
-      signIns.push({
-        email: 'pat.neshek@example.test',
-        userId: row.userId,
-        teamId
-      })
     })
 
     it('makes an adult without an address one who cannot sign in, with no address', async function () {
@@ -1654,11 +1656,6 @@ describe('a team’s people by external id', function () {
         .executeTakeFirstOrThrow()
       // Never changed for somebody already here.
       expect(user.login_enabled).equals(false)
-      signIns.push({
-        email: 'quin@example.test',
-        userId: fixtureUserId(known),
-        teamId
-      })
     })
 
     it('never gives an account that has an address a second one', async function () {
@@ -2358,7 +2355,39 @@ describe('a team’s people by external id', function () {
     })
 
     it('signs each attached address in by e-mail code, to an account already on the team', async function () {
-      expect(signIns).to.have.length(2)
+      // Its own team and people: a new parent with an address, and somebody
+      // already here, found by external id, who is given one.
+      const teamId = await newTeam('Sign in')
+      const known = await existingUser('sign-in-known', {}, 'member')
+      const answer = await adults(teamId, [
+        {
+          firstName: 'Sig',
+          lastName: 'Newman',
+          email: 'sig.newman@example.test',
+          externalId: ext('sign-in-new', 'member')
+        },
+        {
+          firstName: 'Kay',
+          email: 'kay.known@example.test',
+          externalId: ext('sign-in-known', 'member')
+        }
+      ])
+      expect(answer.status).equals(200)
+      const [made, matched] = answer.body.results
+      expect(made).deep.include({ result: 'created', joined: true })
+      expect(matched).deep.include({
+        result: 'matched',
+        userId: fixtureUserId(known),
+        joined: true
+      })
+      const signIns = [
+        { email: 'sig.newman@example.test', userId: made.userId, teamId },
+        {
+          email: 'kay.known@example.test',
+          userId: fixtureUserId(known),
+          teamId
+        }
+      ]
       for (const one of signIns) {
         const asked = await ask('POST', '/auth/email-code', null, {
           email: one.email
