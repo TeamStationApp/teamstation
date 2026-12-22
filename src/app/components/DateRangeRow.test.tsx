@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { useState } from 'react'
+import React, { act, useState } from 'react'
 import { Platform, Pressable } from 'react-native'
 
 import { formatDateRange } from '../../common/seasonTimeFrames'
@@ -15,6 +15,7 @@ import {
 } from '../../test/gameFormDom'
 import { getTheme } from '../theme/ThemeContext'
 import {
+  DateRangeDialog,
   DateRangeRow,
   type DateRangeRowProps,
   rangeHalves,
@@ -22,6 +23,7 @@ import {
 } from './DateRangeRow'
 import { ListCard } from './ListCard'
 import { getListRowStyles } from './ListRow'
+import { PickerDialog } from './PickerDialog'
 import { Reveal, type RevealProps } from './Reveal'
 
 /** Each range the row was given, as the host stores it. */
@@ -280,6 +282,13 @@ describe('a Dates row', function () {
       'inline-block',
       'inline-block'
     ])
+    // The spare point beside them, kept whole while they fit, gives way
+    // before they do.
+    const spare = getComputedStyle(value.previousElementSibling!)
+    expect(spare.width).equals('1px')
+    expect(Number(spare.flexShrink)).greaterThan(
+      Number(getComputedStyle(value).flexShrink) * 1000
+    )
     // The page and the row's name read the range as written.
     expect(value.textContent).equals(marchText)
     expect(row().getAttribute('aria-label')).equals(`Dates: ${marchText}`)
@@ -447,5 +456,48 @@ describe('a Dates row', function () {
     expect(row().getAttribute('aria-label')).equals(
       `Dates: ${formatDateRange('2027-03-02', '2027-03-05')}`
     )
+  })
+
+  it('is on show unless its host closes it, and gives nothing once closed', async function () {
+    const given: string[] = []
+    let close: () => void = () => undefined
+    function Kept({ hides }: { hides: boolean }): React.ReactElement {
+      const [visible, setVisible] = useState(true)
+      close = () => {
+        setVisible(false)
+      }
+      return (
+        <DateRangeDialog
+          {...MARCH}
+          {...(hides && { visible })}
+          onChoose={() => given.push('range')}
+          onNoEnd={() => given.push('no end')}
+          onClear={() => given.push('clear')}
+          onClose={() => undefined}
+        />
+      )
+    }
+    const choices = (): HTMLElement[] =>
+      ['Use this range', 'No end date', 'Clear dates'].map(label =>
+        find(label)!
+      )
+    await mount(<Kept hides={false} />)
+    expect(propsOf<{ visible: boolean }>(PickerDialog)[0].visible).equals(true)
+    for (const choice of choices())
+      await act(async () => {
+        choice.click()
+      })
+    expect(given).deep.equals(['range', 'no end', 'clear'])
+    await unmount()
+    await mount(<Kept hides />)
+    const leaving = choices()
+    await act(async () => {
+      close()
+    })
+    for (const choice of leaving)
+      await act(async () => {
+        choice.click()
+      })
+    expect(given).length(3)
   })
 })

@@ -10,7 +10,15 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import { MAIN_FIELD } from '../../common/venues'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { errorComesAndGoes, stackAround } from '../../test/revealDom'
 import {
   dividedRows,
   lineColor,
@@ -715,6 +723,37 @@ describe('division practice settings', () => {
       document.querySelectorAll('[data-testid="settings-pill-header-action"]')
     ).length(1)
   })
+  it('spaces its sections evenly, and brings and takes a refused save’s error', async () => {
+    const { client } = fixture(
+      asPracticeSettings({ blackouts: ['2027-02-20'] })
+    )
+    const save = client.savePracticeSettings.bind(client)
+    let refuse = true
+    client.savePracticeSettings = async (id, next) => {
+      if (refuse) throw new Error('Save refused')
+      return await save(id, next)
+    }
+    await show(client)
+    const page = stackAround(find('Add blackout dates')!)
+    for (const section of page.children)
+      expect(section.innerHTML).not.equals('')
+    const remove = async (): Promise<void> => {
+      await press('Remove blackout Saturday, February 20, 2027')
+      await settle(0)
+    }
+    await errorComesAndGoes(
+      'Save refused',
+      async () => {
+        await show(client)
+      },
+      remove,
+      async () => {
+        refuse = false
+        await remove()
+      }
+    )
+  })
+
   it('serializes rapid edits, recovers from a rejected write and retries loading', async () => {
     const { client, read } = fixture()
     const load = client.practiceSettings.bind(client)
@@ -1141,8 +1180,9 @@ describe('division practice settings', () => {
     await typeTime(FEB_2, 'Monday', 'ends', '8pm')
     // The tap on its Dates row leaves the typed field focused, as on a phone.
     await redate(FEB_2, '2027-02-03', '2027-02-09')
-    // The re-date first, then the week's burst as it goes, mapped onto the
-    // window's new start.
+    await leaveWeek()
+    // The re-date first, then what was typed, as the field in the same card
+    // is left, mapped onto the window's new start.
     expect(
       sent.map(([, next]) => [next.blocks[0].from, next.blocks[0].hours])
     ).deep.equals([
