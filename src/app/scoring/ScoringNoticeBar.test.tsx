@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text } from 'react-native'
 
 import { drawnFade, fadeDone } from '../../test/drawnFade'
+import { FRAME_MS, installFrameClock } from '../../test/frameClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -312,37 +313,54 @@ describe('the scoring notice bar', function () {
   it('slides a rule notice away after Done as it came, its text and Done pill where they stood, hidden and untouched', async () => {
     reduced = false
     done.splice(0)
-    await draw(rule)
-    const strip = (): HTMLElement =>
-      host.querySelector<HTMLElement>('[data-testid="scoringRuleNoticeText"]')!
-        .parentElement!.parentElement!
-    expect(offset(strip())).greaterThan(0)
-    await settle()
-    expect(offset(strip())).equals(0)
-    await draw(null)
-    // Going, it is drawn as it was: the text clear of the Done pill.
-    const text = host.querySelector<HTMLElement>(
-      '[data-testid="scoringRuleNoticeText"]'
-    )
-    expect(text?.style.width).equals('232px')
-    expect(text?.textContent).includes('Over the home-run limit')
-    const pill = host.querySelector<HTMLElement>(
-      '[data-testid="scoring-rule-notice-done"]'
-    )!
-    expect(pill.textContent).equals('Done')
-    expect(getComputedStyle(pill).pointerEvents).equals('none')
-    expect(strip().getAttribute('aria-hidden')).equals('true')
-    await act(async () => {
-      pill.click()
-    })
-    expect(done).deep.equals([])
-    // It slides down the way it came, its whole height, and then goes.
-    await wait(100)
-    const midway = offset(strip())
-    expect(midway).greaterThan(0)
-    expect(midway).lessThan(40)
-    await settle()
-    expect(host.textContent).equals('')
+    // Frames turned by hand: each 16 ms step is one frame, whatever ran in
+    // this process before, so the slide is read where it is, not raced.
+    const clock = installFrameClock()
+    const advance = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.advance(ms)
+      })
+    }
+    try {
+      await draw(rule)
+      const text = (): HTMLElement | null =>
+        host.querySelector<HTMLElement>('[data-testid="scoringRuleNoticeText"]')
+      const strip = (): HTMLElement => text()!.parentElement!.parentElement!
+      expect(offset(strip())).equals(40)
+      // It comes up through the strip, not in one jump.
+      await advance(FRAME_MS * 6)
+      expect(offset(strip())).greaterThan(0)
+      expect(offset(strip())).lessThan(40)
+      await advance(400)
+      expect(offset(strip())).equals(0)
+      await draw(null)
+      // Going, it is drawn as it was: the text clear of the Done pill.
+      expect(text()?.style.width).equals('232px')
+      expect(text()?.textContent).includes('Over the home-run limit')
+      const pill = host.querySelector<HTMLElement>(
+        '[data-testid="scoring-rule-notice-done"]'
+      )!
+      expect(pill.textContent).equals('Done')
+      expect(getComputedStyle(pill).pointerEvents).equals('none')
+      expect(strip().getAttribute('aria-hidden')).equals('true')
+      await act(async () => {
+        pill.click()
+      })
+      expect(done).deep.equals([])
+      // It slides down the way it came, its whole height, frame by frame and
+      // only ever down, and goes once it is below the strip.
+      const offsets: number[] = []
+      for (let frame = 0; frame < 30 && text() != null; frame++) {
+        offsets.push(offset(strip()))
+        await advance(FRAME_MS)
+      }
+      expect(offsets.filter(at => at > 0 && at < 40).length).greaterThan(3)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+      await advance(400)
+      expect(host.textContent).equals('')
+    } finally {
+      clock.restore()
+    }
   })
 
   it('with Reduce Motion on, fades a rule notice in and out where it stands in CSS fades, rather than sliding, and lets it go when its fade ends', async () => {
