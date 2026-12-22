@@ -125,28 +125,50 @@ describe('a cross-fade', function () {
     expect(motionAbove(node('Alpha 2')!).props.entering).equals(undefined)
   })
 
-  it('at the end, keeps the old copy’s own width out of the flow', async function () {
-    const widths: unknown[] = []
+  it('draws them in its host’s own commit, for a box that eases to their height', async function () {
+    const seen: Array<string | null> = []
     function Probe(): null {
       React.useLayoutEffect(() => {
-        const old = node('Cancel and Done')
-        if (old != null && node('Sort') != null)
-          widths.push(
-            StyleSheet.flatten(
-              motionAbove(old).props.style as StyleProp<ViewStyle>
-            )?.width
-          )
+        seen.push(host.textContent)
       })
       return null
     }
-    await render('a', 'Cancel and Done', <Probe />, false, 'end')
-    const laidOut = motionAbove(node('Cancel and Done')!).props as {
-      onLayout: (event: { nativeEvent: { layout: { width: number } } }) => void
-    }
-    await act(async () => {
-      laidOut.onLayout({ nativeEvent: { layout: { width: 120 } } })
-    })
-    await render('b', 'Sort', <Probe />, false, 'end')
-    expect(widths[0]).equals(120)
+    await render('a', 'Alpha', <Probe />)
+    await render('a', 'Alpha 2', <Probe />)
+    expect(seen).deep.equals(['Alpha', 'Alpha 2'])
   })
+
+  for (const [anchor, kept] of [
+    // A point more than was laid out, which the web rounds: a label is never
+    // left a fraction short of its line.
+    ['end', { width: 121 }],
+    // Across the box, unless that has narrowed.
+    ['stretch', { left: 0, right: 0, minWidth: 120 }]
+  ] as const)
+    it(`keeps the old copy’s own width out of the flow (${anchor})`, async function () {
+      const styles: unknown[] = []
+      function Probe(): null {
+        React.useLayoutEffect(() => {
+          const old = node('Cancel and Done')
+          if (old != null && node('Sort') != null)
+            styles.push(
+              StyleSheet.flatten(
+                motionAbove(old).props.style as StyleProp<ViewStyle>
+              )
+            )
+        })
+        return null
+      }
+      await render('a', 'Cancel and Done', <Probe />, false, anchor)
+      const laidOut = motionAbove(node('Cancel and Done')!).props as {
+        onLayout: (event: {
+          nativeEvent: { layout: { width: number } }
+        }) => void
+      }
+      await act(async () => {
+        laidOut.onLayout({ nativeEvent: { layout: { width: 120 } } })
+      })
+      await render('b', 'Sort', <Probe />, false, anchor)
+      expect(styles[0]).deep.include({ position: 'absolute', ...kept })
+    })
 })

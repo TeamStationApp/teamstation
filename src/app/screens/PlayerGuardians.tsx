@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { Button, Card, TextField } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { CrossFade } from '../components/CrossFade'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -188,31 +189,37 @@ export function GuardianRequest(
           }}
         />
       </View>
-      {error != null && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      )}
-      {asking && (
-        <ChoiceSheet
-          title={sprintf(lstrings.player_guardian_request_title, playerName)}
-          choices={[
-            {
-              label: lstrings.player_guardian_request_send,
-              detail: sprintf(
-                lstrings.player_guardian_request_detail,
-                playerName
-              ),
-              onPress: () => {
-                send().catch(() => undefined)
-              }
+      {/* Empty, it gives back the gap before it; its card eases its height. */}
+      <CrossFade
+        id={error ?? 'none'}
+        style={error == null && { marginTop: -styles.request.gap }}
+      >
+        {error != null && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+      </CrossFade>
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      <ChoiceSheet
+        visible={asking}
+        title={sprintf(lstrings.player_guardian_request_title, playerName)}
+        choices={[
+          {
+            label: lstrings.player_guardian_request_send,
+            detail: sprintf(
+              lstrings.player_guardian_request_detail,
+              playerName
+            ),
+            onPress: () => {
+              send().catch(() => undefined)
             }
-          ]}
-          onClose={() => {
-            setAsking(false)
-          }}
-        />
-      )}
+          }
+        ]}
+        onClose={() => {
+          setAsking(false)
+        }}
+      />
     </View>
   )
 }
