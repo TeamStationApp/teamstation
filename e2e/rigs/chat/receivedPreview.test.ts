@@ -226,6 +226,27 @@ describe('awayFromApp', function () {
     expect(error).to.be.instanceOf(BlockedError)
   })
 
+  it('fails naming the other URL when the last read is unreadable', async function () {
+    const error = await awayFromApp(
+      device([
+        appScreen,
+        chromeTab('elsewhere.example.test/a'),
+        chromeTab(undefined)
+      ]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'other-then-unreadable.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(Error)
+    expect(error).not.to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.include(
+      'Chrome’s URL bar showing elsewhere.example.test/a'
+    )
+  })
+
   it('fails naming the bar text when Chrome shows another URL', async function () {
     const evidence = join(dir, 'other.json')
     const tab = chromeTab('elsewhere.example.test/a')

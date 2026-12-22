@@ -134,6 +134,11 @@ export function barShows(bar: string, url: string): boolean {
   return shown === chromeBarForm(url) || shown === host
 }
 
+/** The detail `browserInFront` names when the app under test holds the screen. */
+function appScreenDetail(appId: string): string {
+  return 'the app’s own screen (' + appId + ')'
+}
+
 /**
  * Which app holds the screen in one flattened Android hierarchy, after the
  * app under test (`appId`) opened `url` in the phone's default browser. Page
@@ -148,7 +153,7 @@ export function browserInFront(
   const pattern = new RegExp(shows)
   const appPrefix = appId + ':id/'
   if (nodes.some(node => node.id?.startsWith(appPrefix) === true))
-    return { front: 'other', detail: 'the app’s own screen (' + appId + ')' }
+    return { front: 'other', detail: appScreenDetail(appId) }
   if (nodes.some(node => node.text != null && pattern.test(node.text)))
     return { front: 'in-front', detail: 'page text matching ' + shows }
   const bar = nodes.find(node => node.id === CHROME_URL_BAR)
@@ -187,8 +192,8 @@ export function browserInFront(
  * Waits until the phone's browser holds the screen with the opened page
  * (`browserInFront`), and writes the last hierarchy read to `evidence` (a
  * path in the run directory) however it ends. At the timeout, a browser whose
- * content is unreadable is Blocked on Mason not exposing it; anything else in
- * front fails, naming it.
+ * content was unreadable on every read after the app left is Blocked on Mason
+ * not exposing it; anything else seen in front fails, naming it.
  */
 export async function awayFromApp(
   m: MaestroDevice,
@@ -197,13 +202,17 @@ export async function awayFromApp(
   { evidence, timeoutMs = 12000 }: { evidence: string; timeoutMs?: number }
 ): Promise<void> {
   const until = Date.now() + timeoutMs
+  const appScreen = appScreenDetail(appId)
   let last: unknown
   let now: BrowserFront = { front: 'unreadable', detail: 'no hierarchy read' }
+  // The last read, after the app left, that showed something other than the page.
+  let elsewhere: BrowserFront | undefined
   try {
     for (;;) {
       last = await m.hierarchy()
       now = browserInFront(flattenPublicHierarchy(last), appId, opened)
       if (now.front === 'in-front') return
+      if (now.front === 'other' && now.detail !== appScreen) elsewhere = now
       if (Date.now() >= until) break
       await delay(100)
     }
@@ -211,15 +220,16 @@ export async function awayFromApp(
     if (last !== undefined)
       writeFileSync(evidence, JSON.stringify(last, null, 2) + '\n')
   }
-  if (now.front === 'unreadable')
+  if (now.front === 'unreadable' && elsewhere == null)
     throw new BlockedError(
       masonGap(
         'android-chrome-content',
         `${now.detail}, not page text or URL-bar text for ${opened.url}`
       )
     )
+  const seen = now.front === 'unreadable' && elsewhere != null ? elsewhere : now
   assert.fail(
-    `Expected the browser in front showing ${opened.url} (${opened.shows}), not ${now.detail}`
+    `Expected the browser in front showing ${opened.url} (${opened.shows}), not ${seen.detail}`
   )
 }
 
