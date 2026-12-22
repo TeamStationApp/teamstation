@@ -18,7 +18,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { errorComesAndGoes, stackAround } from '../../test/revealDom'
+import { errorComesAndGoes, onPhone, stackAround } from '../../test/revealDom'
 import {
   dividedRows,
   lineColor,
@@ -1174,26 +1174,31 @@ describe('division practice settings', () => {
     })
   })
   it('keeps hours typed before a window’s Dates row moves it, with its new dates', async () => {
-    const { client, read } = fixture(ONE_WINDOW)
-    const sent = recorded(client)
-    await show(client)
-    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
-    // The tap on its Dates row leaves the typed field focused, as on a phone.
-    await redate(FEB_2, '2027-02-03', '2027-02-09')
-    await leaveWeek()
-    // The re-date first, then what was typed, as the field in the same card
-    // is left, mapped onto the window's new start.
-    expect(
-      sent.map(([, next]) => [next.blocks[0].from, next.blocks[0].hours])
-    ).deep.equals([
-      ['2027-02-03', [{ weekday: 1, start: '17:00', end: '21:00' }]],
-      ['2027-02-03', [{ weekday: 1, start: '17:00', end: '20:00' }]]
-    ])
-    expect(read().blocks[0]).deep.include({
-      from: '2027-02-03',
-      until: '2027-02-09',
-      hours: [{ weekday: 1, start: '17:00', end: '20:00' }]
-    })
+    const undo = onPhone()
+    try {
+      const { client, read } = fixture(ONE_WINDOW)
+      const sent = recorded(client)
+      await show(client)
+      await typeTime(FEB_2, 'Monday', 'ends', '8pm')
+      // The tap on its Dates row leaves the typed field focused, as on a phone.
+      await redate(FEB_2, '2027-02-03', '2027-02-09')
+      await leaveWeek()
+      // The re-date first, then what was typed, as the field in the same card
+      // is left, mapped onto the window's new start.
+      expect(
+        sent.map(([, next]) => [next.blocks[0].from, next.blocks[0].hours])
+      ).deep.equals([
+        ['2027-02-03', [{ weekday: 1, start: '17:00', end: '21:00' }]],
+        ['2027-02-03', [{ weekday: 1, start: '17:00', end: '20:00' }]]
+      ])
+      expect(read().blocks[0]).deep.include({
+        from: '2027-02-03',
+        until: '2027-02-09',
+        hours: [{ weekday: 1, start: '17:00', end: '20:00' }]
+      })
+    } finally {
+      undo()
+    }
   })
   it('rounds a window’s practice hours to the half hour', async () => {
     const { client, read } = fixture(ONE_WINDOW)

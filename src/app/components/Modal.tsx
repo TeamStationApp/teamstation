@@ -56,64 +56,65 @@ export function Modal(props: AppModalProps): React.ReactElement {
 }
 
 /**
- * In a browser, gives the focus back to what had it before the modal, once,
- * as the modal starts to leave and without scrolling to it. react-native-web
- * does so only once the modal has gone, bringing it into view: by then it can
- * be far from what is being pressed, which it would scroll away and take the
- * focus from. Answers the modal's `ref`.
+ * In a browser, takes the focus into the modal each time it is shown, and
+ * gives it back to what had it as the modal starts to leave, without scrolling
+ * to it. react-native-web would do so only once the modal has gone, bringing
+ * it into view: by then it can be far from what is being pressed, which it
+ * would scroll away and take the focus from. Answers the modal's `ref`.
  */
 function useFocusGivenBack(
   shown: boolean
 ): React.RefObject<React.ComponentRef<typeof NativeModal> | null> {
   const dialog = useRef<React.ComponentRef<typeof NativeModal>>(null)
-  const opener = useRef<HTMLElement | null>(null)
-  const keepTheirs = useRef<(() => void) | undefined>(undefined)
-  // Before the modal's own effects, which may take the focus into it.
+  const drawn = useRef<HTMLElement | null>(null)
+  // Before the modal's own effects: what has the focus in them is what
+  // react-native-web gives it back to, if that is still on the page.
   useLayoutEffect(() => {
-    if (Platform.OS === 'web' && shown)
-      opener.current = document.activeElement as HTMLElement | null
-  }, [shown])
-  useEffect(() => {
     if (Platform.OS !== 'web' || !shown) return
-    const trap = trapOf(dialog.current)
+    // What it keeps the focus in: the element around the modal.
+    const trap = (dialog.current as unknown as HTMLElement).parentElement!
     // Shown again before it has gone, it is no longer leaving.
-    if (trap != null) trap.inert = false
-    keepTheirs.current?.()
-    // After react-native-web's effect, so this is what it will give the
-    // focus to: nothing, when a field in the modal has already taken it.
-    const theirs = document.activeElement as HTMLElement | null
+    const again = drawn.current === trap
+    drawn.current = trap
+    setInert(trap, false)
+    const opener = document.activeElement as HTMLElement | null
+    // A field in the modal may have taken the focus already.
+    const taken = trap.contains(opener)
+    // The stop react-native-web puts before the modal goes from the page with
+    // it, and hands the focus on to the modal's first control.
+    if (!taken) focusQuietly(trap.previousElementSibling as HTMLElement, again)
     return () => {
       // The trap holds the focus until the modal has gone, but not in what
-      // is inert.
-      if (trap != null) trap.inert = true
-      opener.current?.focus({ preventScroll: true })
-      opener.current = null
-      if (trap != null && theirs != null && !trap.contains(theirs))
-        keepTheirs.current = dropFocusOnceGone(theirs, trap)
+      // is inert. Nor does React then put it back where it was.
+      setInert(trap, true)
+      if (!taken) opener?.focus({ preventScroll: true })
     }
   }, [shown])
   return dialog
 }
 
-/**
- * Drops the one call of `node.focus` that react-native-web makes as `trap`
- * goes from the page. Any made before that focuses it as ever. Answers what
- * lets that call through after all.
- */
-function dropFocusOnceGone(node: HTMLElement, trap: HTMLElement): () => void {
-  const keep = (): void => {
-    Reflect.deleteProperty(node, 'focus')
-  }
-  node.focus = options => {
-    if (trap.isConnected) HTMLElement.prototype.focus.call(node, options)
-    else keep()
-  }
-  return keep
+/** Turns off, or on, what keeps the focus in a modal, and its stops around it. */
+function setInert(trap: HTMLElement, inert: boolean): void {
+  for (const node of [
+    trap.previousElementSibling,
+    trap,
+    trap.nextElementSibling
+  ])
+    (node as HTMLElement).inert = inert
 }
 
-/** What react-native-web keeps the focus in: the element around the modal. */
-function trapOf(dialog: unknown): HTMLElement | null {
-  return (dialog as HTMLElement | null)?.parentElement ?? null
+/**
+ * Focuses a new modal's stop unseen by the trap of a modal under it, which
+ * would take the focus back until the new one has opened. One shown `again`
+ * has its own trap at work, which must see it.
+ */
+function focusQuietly(stop: HTMLElement, again: boolean): void {
+  const hide = (event: Event): void => {
+    event.stopPropagation()
+  }
+  if (!again) window.addEventListener('focus', hide, true)
+  stop.focus({ preventScroll: true })
+  window.removeEventListener('focus', hide, true)
 }
 
 /**

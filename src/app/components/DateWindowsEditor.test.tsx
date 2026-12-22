@@ -920,17 +920,35 @@ describe('the date windows editor', () => {
   })
 
   it('lands hours typed before a window’s re-date on the re-dated window', async () => {
+    const undo = onPhone()
+    try {
+      await open([{ from: '2027-05-01', hours: [] }])
+      await toggleDay(MAY, 'Monday')
+      await typeTime(MAY, 'Monday', 'starts', '4pm')
+      // The tap on Dates leaves the typed field focused, as on a phone, and
+      // the week stays as it is while its window's dates change.
+      await redate(MAY, '2027-05-08', '2027-05-31')
+      await leaveWeek()
+      const dated = { from: '2027-05-08', until: '2027-05-31' }
+      expect(changes).deep.equals([
+        [{ ...dated, hours: [] }],
+        [{ ...dated, hours: [{ weekday: 1, start: '16:00', end: '24:00' }] }]
+      ])
+    } finally {
+      undo()
+    }
+  })
+
+  it('saves hours typed before a window’s re-date as its dialog takes the focus in a browser, and keeps them in it', async () => {
     await open([{ from: '2027-05-01', hours: [] }])
     await toggleDay(MAY, 'Monday')
     await typeTime(MAY, 'Monday', 'starts', '4pm')
-    // The tap on Dates leaves the typed field focused, as on a phone, and
-    // the week stays as it is while its window's dates change.
     await redate(MAY, '2027-05-08', '2027-05-31')
-    await leaveWeek()
-    const dated = { from: '2027-05-08', until: '2027-05-31' }
+    await settle(10)
+    const typed = [{ weekday: 1, start: '16:00', end: '24:00' }]
     expect(changes).deep.equals([
-      [{ ...dated, hours: [] }],
-      [{ ...dated, hours: [{ weekday: 1, start: '16:00', end: '24:00' }] }]
+      [{ from: '2027-05-01', hours: typed }],
+      [{ from: '2027-05-08', until: '2027-05-31', hours: typed }]
     ])
   })
 })

@@ -24,6 +24,7 @@ import {
   boxIn,
   errorComesAndGoes,
   layOutEach,
+  onPhone,
   stackAround,
   visibleOf
 } from '../../test/revealDom'
@@ -1178,31 +1179,36 @@ describe('a division of the next schedule', () => {
   })
 
   it('drops a time still being typed when a copy replaces the windows, then and on leaving', async () => {
-    const summer: SetupDivision = {
-      ...DIVISION,
-      id: 'sea_summer',
-      name: 'Demo Summer',
-      settings: {
-        ...DIVISION.settings,
-        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+    const undo = onPhone()
+    try {
+      const summer: SetupDivision = {
+        ...DIVISION,
+        id: 'sea_summer',
+        name: 'Demo Summer',
+        settings: {
+          ...DIVISION.settings,
+          windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+        }
       }
+      const { client, saves } = heldClient(TUESDAYS, [summer])
+      await show(client)
+      // A phone's order: the press on Copy leaves the typed field focused.
+      await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+      await tapText('Copy from another division')
+      await tapLabel('Demo Summer')
+      await tapLabel('Replace game windows')
+      expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+      expect(saves.map(save => save.body.windows)).deep.equals([
+        summer.settings.windows
+      ])
+      await saves[0].answer()
+      expect(notices).deep.equals(['Game windows copied from Demo Summer.'])
+      await unmount()
+      await settle(0)
+      expect(saves).length(1)
+    } finally {
+      undo()
     }
-    const { client, saves } = heldClient(TUESDAYS, [summer])
-    await show(client)
-    // A phone's order: the press on Copy leaves the typed field focused.
-    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
-    await tapText('Copy from another division')
-    await tapLabel('Demo Summer')
-    await tapLabel('Replace game windows')
-    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
-    expect(saves.map(save => save.body.windows)).deep.equals([
-      summer.settings.windows
-    ])
-    await saves[0].answer()
-    expect(notices).deep.equals(['Game windows copied from Demo Summer.'])
-    await unmount()
-    await settle(0)
-    expect(saves).length(1)
   })
 
   it('passes the week the screen’s scroll', async () => {
