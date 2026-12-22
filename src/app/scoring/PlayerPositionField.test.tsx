@@ -127,4 +127,27 @@ describe('the player entry sheet’s position field', function () {
     })
     expect(toggled).deep.equals(['SS'])
   })
+
+  it('reports a tap to the newest handler it was drawn with', async function () {
+    const first = await mount({ positions: ['SS'] })
+    const second: string[] = []
+    // A form redrawn on a keystroke hands the field a new handler.
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PlayerPositionField
+            positions={['SS']}
+            onToggle={position => second.push(position)}
+          />
+        </ThemeProvider>
+      )
+    })
+    await act(async () => {
+      toggle('C')!.click()
+      toggle('DH')!.click()
+    })
+    expect(first).deep.equals([])
+    expect(second).deep.equals(['C', 'DH'])
+    expect(toggle('SS')!.getAttribute('aria-pressed')).equals('true')
+  })
 })

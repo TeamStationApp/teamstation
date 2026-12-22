@@ -413,6 +413,35 @@ export function controlsAboveStyle(
   return above && os === 'web' ? { zIndex: 2 } : undefined
 }
 
+/**
+ * The limit chips' row, drawn while `up` and as it fades out after. It keeps
+ * whether it is drawn itself, so the fade's end redraws this row alone and
+ * never the screen, whose every render hands the field new props.
+ */
+function ChipsRow({
+  up,
+  children
+}: {
+  up: boolean
+  children: React.ReactNode
+}): React.ReactElement | null {
+  const [drawn, setDrawn] = useState(up)
+  if (up && !drawn) setDrawn(true)
+  if (!drawn) return null
+  return (
+    <FadeView
+      testID="ruleChipsRow"
+      shown={up}
+      from={0}
+      onHidden={() => {
+        setDrawn(false)
+      }}
+    >
+      {children}
+    </FadeView>
+  )
+}
+
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
@@ -436,14 +465,12 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
-  // The limit chips go while the instruction toast lies over the board, and
-  // stay drawn as they fade out.
+  // The limit chips go while the instruction toast lies over the board;
+  // `ChipsRow` keeps them drawn as they fade out.
   const chipsUp =
     props.instruction == null &&
     props.remainingMs == null &&
     props.onFinish == null
-  const [chipsDrawn, setChipsDrawn] = useState(chipsUp)
-  if (chipsUp && !chipsDrawn) setChipsDrawn(true)
   // The pitch buttons' names under the game's rules (a two-strike foul's).
   const pitchFaces =
     props.boxState == null ? undefined : pitchLabels(props.boxState)
@@ -657,18 +684,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
             {/* The chips fade out where they stand as the toast comes over
                 the board, and back in as it goes: the row never changes its
                 size or place. */}
-            {chipsDrawn && (
-              <FadeView
-                testID="ruleChipsRow"
-                shown={chipsUp}
-                from={0}
-                onHidden={() => {
-                  setChipsDrawn(false)
-                }}
-              >
-                {props.ruleChips}
-              </FadeView>
-            )}
+            <ChipsRow up={chipsUp}>{props.ruleChips}</ChipsRow>
           </View>
         )}
         {props.children}

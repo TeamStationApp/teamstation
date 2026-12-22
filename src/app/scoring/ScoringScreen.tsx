@@ -167,7 +167,7 @@ import {
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait } from './RotateToPortrait'
-import { RuleChips, ruleChips } from './RuleChips'
+import { hasRuleChips, RuleChips } from './RuleChips'
 import { RuleChoicesSheet } from './RuleChoicesSheet'
 import { RulesCard } from './RulesCard'
 import { chainAllowed, chainDropError } from './runnerChain'
@@ -3483,9 +3483,11 @@ function ScoringPanel(props: {
   const gameRules = rulesOf(session)
   // An answer the screen holds (a post's, or a read's) before the session
   // has taken its rules: its choices are the game's already, so nothing asks
-  // for them in between.
+  // for them in between. Once pitched nothing asks, so nothing compares.
   const takingRules =
+    !pitched &&
     rulesAnswer != null &&
+    rulesAnswer.rules !== gameRules &&
     JSON.stringify(rulesAnswer.rules) !== JSON.stringify(gameRules)
       ? rulesAnswer.rules
       : gameRules
@@ -3601,9 +3603,9 @@ function ScoringPanel(props: {
     <BaseballScreen
       boxState={session}
       ruleChips={
-        ruleChips(session, chipTeams).length === 0 ? undefined : (
+        hasRuleChips(session) ? (
           <RuleChips state={session} teams={chipTeams} />
-        )
+        ) : undefined
       }
       frame={frame}
       onRootSize={setRootSize}

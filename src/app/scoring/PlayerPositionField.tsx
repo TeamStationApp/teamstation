@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import { View } from 'react-native'
 
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
@@ -54,6 +54,36 @@ export function positionSpots(
 /** Baseball's nine, offered when the host names no rules. */
 const BASEBALL_NINE = positionsFor(BASEBALL_GAME_RULES.rules)
 
+/**
+ * One position's pill. Memoized, and handed a tap handler that stays the
+ * same, so a form redrawn on every keystroke redraws only the pills that
+ * changed.
+ */
+const PositionPill = React.memo(function PositionPill({
+  position,
+  selected,
+  disabled,
+  onToggle
+}: {
+  position: string
+  selected: boolean
+  disabled: boolean
+  onToggle: (position: string) => void
+}): React.ReactElement {
+  return (
+    <ScoringPill
+      label={position}
+      accessibilityLabel={`Player position ${position}`}
+      selected={selected}
+      disabled={disabled}
+      size={POSITION_BUTTON_SIZE}
+      onPress={() => {
+        onToggle(position)
+      }}
+    />
+  )
+})
+
 /** Fixed-size controls form a field within the form's right-hand column. */
 export function PlayerPositionField({
   positions,
@@ -70,16 +100,17 @@ export function PlayerPositionField({
   onToggle: (position: string) => void
 }): React.ReactElement {
   const [width, setWidth] = useState(156)
+  const latest = useRef(onToggle)
+  latest.current = onToggle
+  const toggle = useCallback((position: string) => {
+    latest.current(position)
+  }, [])
   const button = (position: string, disabled = false): React.ReactElement => (
-    <ScoringPill
-      label={position}
-      accessibilityLabel={`Player position ${position}`}
+    <PositionPill
+      position={position}
       selected={positions.includes(position)}
       disabled={disabled}
-      size={POSITION_BUTTON_SIZE}
-      onPress={() => {
-        onToggle(position)
-      }}
+      onToggle={toggle}
     />
   )
   return (
