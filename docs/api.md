@@ -180,6 +180,142 @@ screen refresh. They must not derive it from `status`, scoring fields or the
 device clock. Missing flags from older servers are treated as false. The existing
 `isLive` field describes a video stream, not game scoring.
 
+## Game Rules
+
+The rules a game is scored by are switches (`GameRules`): the count, home-run
+and run limits, fielders, stealing, how long a game is. Three shapes carry them:
+
+- **Stored** (`StoredGameRules`) is what one level sets for itself: a `preset` to
+  start from and `overrides` of single switches, either left out. A league, a
+  season, a division, a team and a game can each store one, or null for none.
+- **Served** (`ServedGameRules`) is what a level resolves to: every switch, the
+  `source` each came from (`level` and `kind`), and a short `summary` of what
+  differs from Baseball.
+- **For a game** (`GameRulesForGame`) is what the game folds with: the home
+  team's switches, each team's `homeRunLimit`, `runsPerHalfInning`, whether it is
+  an `exhibition`, and each side's division.
+
+**Levels.** The levels are league, season, division, team and game. The innermost
+one that names a preset sets the base, Baseball when none does, and then each
+switch a level overrides comes from the innermost level that sets it, whichever
+level named the preset. A division in no season resolves from its league and its
+own; one in no league, from its own alone. A team resolves through its active
+division that starts latest, or through its league when it is in none.
+
+**Reading.**
+
+- `GET /leagues/:id`, `/divisions/:id` and `/teams/:id` answer
+  `resolvedGameRules` to everybody who may read the group. Its administrators are
+  also sent `gameRules`, what the level stores.
+- `GET /seasons/:seasonId` answers the same two, and its administrators the
+  season's `divisionPairs`.
+- `GET /teams/:teamId/rules` answers `{ presetId, rules }`, the team's own rules
+  for its plan grid and its players' positions, to its members and its schedule
+  admins.
+- `GET /games/:gameId/rules` answers
+  `{ locked, rules, summary, divisions, mayEdit, own }` to anybody who can see the
+  game: `mayEdit` is whether the caller may set the game's own rules, and `own`
+  what the game stores. `GET /games/:gameId` carries the same `rules`.
+  Each side resolves through the division its team plays the game for. The two
+  home-run limits can differ, so read them and the run limit from the top of
+  `rules`; `summary` describes the home team's side.
+
+**Writing.** A level's rules are the field `gameRules` on the write the level
+already has, `PUT /groups/:kind/:id` or `PUT /seasons/:seasonId`. The field
+replaces all the level stores: null clears it, and leaving it out changes nothing.
+A game has paths of its own, since its writes carry other rights and stop at its
+first pitch:
+
+| Route                               | What it does                                                                       | Who may call                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `PUT /games/:gameId/rules`          | Sets or clears the game's own preset and overrides                                 | An admin of either team, or of the game's division or its league                                     |
+| `PUT /games/:gameId/rules/choices`  | Answers what the season's division pair leaves to game start                       | Those, and a scorekeeper of either team                                                              |
+| `POST /games/:gameId/rules/reapply` | Locks a started game again with what it resolves to now, and folds its plays again | An admin of the game's division, of a side's division when it was locked, or of one of their leagues |
+
+A site admin may call each. Every rules write is taken exactly: an unknown preset
+or switch, a bad value or any other field answers 400 naming it, and nothing is
+stored.
+
+**Division pairs.** A season's `divisionPairs` set, for games between two of its
+divisions, whose home-run limit applies, a run limit and whether the game is an
+exhibition. What a pair leaves to game start is named in the game's `pending`
+until `choices` answers it. A pair is kept and served only while both its
+divisions are in the season.
+
+**The lock.** The first thing scored in a game locks its rules, and from then on
+nothing a level sets reaches it: `PUT …/rules` and `…/choices` answer 409. Taking
+the first pitch back, or a reset, releases them. A post of plays folded under
+other rules than the locked ones answers 409 with
+`details: { stale: true, reason: 'rulesChanged', rules }`: the client reads the
+game again and folds with `rules`.
+
+**Positions.** A game whose rules field ten players adds `SF`, the short fielder,
+to the nine positions of a lineup's `defense`, and one that fields eleven adds
+`EF`, the extra fielder. Their Gumbo position codes are `14` and `15`.
+
+**How long a game lasts.** These switches are in a level's `rules` and in a
+game's `rules.rules`:
+
+- `runAhead` lists the leads that end a game, each `{ afterInning, lead }`. The
+  home side's inning counts once the visitors have batted, unless
+  `runAheadHomeAlwaysBats` is on. The server ends nothing: the scorer is asked, and
+  may play on.
+- `regulationAfter` is how many innings make a regulation game.
+- `scheduledInnings` ends nothing either. It says which innings a run limit with
+  `exemptLastAndExtra` spares: that one and any after it.
+- `extraInningRunner` is `{ fromInning }`: each half from that inning starts with
+  the batter before the one due up on second. Where `tiebreakerRunChargedToTeam` is
+  on, his run has `chargedToTeam: true` and no `responsiblePitcher`, and it counts
+  in the box score's `teamLines`.
+
+**Empty spots.** Where `shortLineup` is `automaticOut`, a batting order can hold
+spots nobody fills, up to `fullLineup` in the scoring app. A lineup save writes one
+as `-1` in `battingOrder`, and a lineup read answers it in `batters` with
+`empty: true` and no player. When it comes up it is a play of its own,
+`ts_automatic_out`: an out, with no batter and no plate appearance, counted in the
+batting team's `autoOuts`. Under other rules a save or a post that leaves a spot
+empty is refused. A team's default lineup never holds one.
+
+## Forfeits and official results
+
+`POST /games/:gameId/forfeit` makes a game final with an official result:
+`{ forfeitingTeamId }` for one team, `{ both: true }` for a double forfeit. The
+other team gets the rules' forfeit score; a double forfeit is 0–0 and counts as a
+loss for both teams or as nothing, as the rules say. `DELETE` on the same path
+takes it back. Both answer `{ status, officialResult }`. The game's plays and
+played score stay, and a forfeit locks its rules.
+
+- **Who may call:** an admin of the game's division or of its league, for either
+  team or both. In a game with no division, a team's schedule admin, for that team
+  only. A site admin may always.
+- **Which score:** `GET /games/:gameId` keeps the played runs in `homeScore` and
+  `awayScore`, with `officialResult` beside them. A list of games serves the
+  official score in those two fields, with `officialResult` beside it, and
+  standings and records count the official one. GraphQL's games serve the official
+  score however they are reached.
+- `officialResult` is null for every game with none.
+
+## Stats and Game Rules
+
+Statistics count each game by its locked rules, so ERA divides by that game's ERA
+innings. Answers add fields and change none:
+
+- `statFlags` says which counts the rules of the games counted keep (`stealing`,
+  `hitBatter`, `bunting`, `balk`, `wildPitch`, `illegalPitch`, `homeRunLimit`,
+  `sacrificeSlap`, `mba`). A client hides a column whose flag is off; its count is
+  0 there, not missing.
+- Batting lines carry `hrx`, home runs over the limit, and `sacSlap`, sacrifice
+  slaps; pitching lines carry `ilp`, illegal pitches. `rates.mba` is there only
+  where the games use it.
+- `byOpponentDivision` splits a batting line by the opponent's division class,
+  only when the games span more than one. A player's stats take
+  `opponentDivisionId` and `opponentDivisionClass` as filters.
+- A box score's `teamLines` is a row per side, `{ teamId, r, er, autoOuts }`: the
+  runs charged to that team while it fielded and not to a pitcher, and the
+  automatic outs its own empty spots took.
+- `GET /teams/:teamId/stats` still answers the array installed apps read.
+  `withFlags=true` answers `{ lines, statFlags }`.
+
 ## Public video previews and membership requests
 
 Game metadata and `/videos/:videoId/highlights` expose posters and signed stills

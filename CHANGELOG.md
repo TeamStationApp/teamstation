@@ -78,6 +78,7 @@
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - added: Game Rules: a league's, season's, division's or team's admins pick the rules its games are scored by (Baseball, USA Softball Slowpitch or iPride, with discipline and class) and change single rules, each showing where its value comes from; everyone else reads them. A season's settings set, for each pair of its divisions, whose home-run limit applies, a run limit per half-inning and whether their games are exhibitions.
 - added: Stats follow each game's rules: at-bats, strikeouts, illegal pitches (ILP), over-limit home runs (HRX), sacrifice slaps, MBA and the ERA basis count by the game's locked rules; stat columns and the stats key follow the rule set; a player's stats split by opponent division; the box score shows the Team line. Baseball games count as before.
+- added: Tess answers questions about a game's, team's, division's, season's or league's rules from the Game Rules set for it, and can propose changes to them.
 
 ## 1.6.2 (2026-12-18)
 

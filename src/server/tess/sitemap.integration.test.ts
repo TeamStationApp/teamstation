@@ -87,6 +87,17 @@ describe('Tess sitemap', function () {
     ])
   })
 
+  it('has the Game Rules screen of each level, at its own address', function () {
+    const rules = routeOf(sitemap, 'gameRules')
+    expect(JSON.stringify(rules)).includes('/settings/game-rules')
+    expect(routePath({ name: 'gameRules', kind: 'season', id: 's1' })).equals(
+      '/seasons/s1/settings/game-rules'
+    )
+    expect(routePath({ name: 'gameRules', kind: 'team', id: 't1' })).equals(
+      '/groups/team/t1/settings/game-rules'
+    )
+  })
+
   it('has one route for every member of Route', function () {
     // Every member has a case in routePath's exhaustive switch.
     const writer = source(ROUTES_FILE).split('export function routePath')[1]

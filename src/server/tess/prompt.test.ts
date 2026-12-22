@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { PRESET_IDS } from '../../common/gameRules/presets'
+import { GAME_RULE_KEYS } from '../../common/gameRules/types'
 import { FIXTURE_MAP, sourceIndexFixture } from '../../test/sourceIndexFixture'
 import { checkApiRequest } from './denyList'
 import {
@@ -151,6 +153,68 @@ describe("Tess's system prompt", function () {
     )
     expect(index).match(
       /PUT \/leagues\/\{leagueId\}\/me\/umpire-availability: .*Body: \{availability\*: \{levels\*/
+    )
+  })
+
+  it('has her read a game’s or a level’s rules before stating one, and send a level’s whole rules to change them', function () {
+    const [instructed, index] = instructions().split('## API index')
+    const rules = instructed.split('## Game rules')[1].split('\n## ')[0]
+    expect(rules).includes('never state a rule you did not read')
+    expect(rules).includes('`GET /games/{gameId}/rules`')
+    expect(rules).includes('`resolvedGameRules`')
+    expect(rules).includes('`homeRunLimit.home` or `homeRunLimit.away`')
+    expect(rules).includes('read its `gameRules` first')
+    expect(rules).includes('locked at its first pitch')
+    for (const route of [
+      'GET /games/{gameId}/rules',
+      'PUT /games/{gameId}/rules',
+      'PUT /games/{gameId}/rules/choices',
+      'GET /leagues/{id}',
+      'GET /divisions/{id}',
+      'GET /teams/{id}',
+      'GET /seasons/{seasonId}',
+      'PUT /seasons/{seasonId}',
+      'PUT /groups/{kind}/{id}'
+    ])
+      expect(index, route).includes(`\n${route}: `)
+    // Re-locking a game under way and a forfeit are an administrator's, from
+    // the game.
+    expect(index).not.includes('/rules/reapply')
+    expect(index).not.includes('/forfeit')
+    expect(rules).includes('`officialResult`')
+    expect(rules).includes('`statFlags`')
+    // Each switch she is told of by name is one the server serves.
+    for (const key of [
+      'runAhead',
+      'regulationAfter',
+      'scheduledInnings',
+      'extraInningRunner',
+      'tiebreakerRunChargedToTeam',
+      'shortLineup'
+    ] as const) {
+      expect(GAME_RULE_KEYS).includes(key)
+      expect(rules).includes(`\`${key}\``)
+    }
+    expect(rules).includes('`empty: true`')
+    expect(instructed).includes('you cannot forfeit a game')
+  })
+
+  it('names the presets the server takes', function () {
+    const rules = instructions().split('## Game rules')[1].split('\n## ')[0]
+    const named = [
+      'baseball',
+      ...['mens', 'womens'].flatMap(gender =>
+        ['AA', 'A', 'B', 'C', 'D', 'E'].map(
+          division => `usaSoftball.slowpitch.${gender}.${division}`
+        )
+      ),
+      ...['A', 'B', 'C', 'D', 'E', 'legendsC', 'legendsD'].map(
+        division => `ipride.${division}`
+      )
+    ]
+    expect(named).to.have.members([...PRESET_IDS])
+    expect(rules).includes(
+      'Presets are baseball, usaSoftball.slowpitch.mens.C (mens or womens; AA, A, B, C, D or E) and ipride.C (A, B, C, D, E, legendsC or legendsD).'
     )
   })
 

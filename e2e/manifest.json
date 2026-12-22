@@ -13005,6 +13005,41 @@
       "file": "e2e/tests/assistant/chat/real-model.integration.ts"
     },
     {
+      "id": "assistant/chat/real-model#rules-question-reads-the-api",
+      "title": "Against the real model, Tess declines, links, proposes, reads and refuses as her prompt says",
+      "kind": "integration",
+      "covers": [
+        "src/server/tess/**",
+        "src/server/routes/tess.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tess"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "real-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0.05,
+      "minutes": 2,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "assistant/chat/real-model",
+      "file": "e2e/tests/assistant/chat/real-model.integration.ts"
+    },
+    {
       "id": "assistant/chat/real-model#stats-question-reads-the-api",
       "title": "Against the real model, Tess declines, links, proposes, reads and refuses as her prompt says",
       "kind": "integration",

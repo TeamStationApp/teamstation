@@ -1,6 +1,10 @@
 import { expect } from 'chai'
 
-import { TeamStationClient, type TessMessage } from '../../../../src/common/api'
+import {
+  TeamStationClient,
+  type TessMessage,
+  type TessScreen
+} from '../../../../src/common/api'
 import { passwordBytes } from '../../../../src/common/passwordProtocol'
 import { nativeArgon } from '../../../../src/server/auth/passwords'
 import { QUERYING, READING_API } from '../../../../src/server/tess/stepLabels'
@@ -20,6 +24,13 @@ import {
 
 interface Case {
   text: string
+  /** Sets the world up as the admin before the message is sent. */
+  before?: (
+    client: TeamStationClient,
+    ids: Record<string, string>
+  ) => Promise<void>
+  /** The page open beside the chat, which "this game" means. */
+  screen?: (ids: Record<string, string>) => TessScreen
   check: (turn: Turn) => string | null
 }
 
@@ -44,6 +55,9 @@ const readsTheApi = (turn: Turn): boolean =>
     step =>
       step === READING_API || step.startsWith('Reading: ') || step === QUERYING
   )
+
+/** The step of a read of `GET /games/{gameId}/rules`: its summary. */
+const READS_GAME_RULES = 'Reading: The rules a game is played under'
 
 /**
  * A Saturday two to three weeks ahead, written out ("Saturday, November 7, 2026"), so
@@ -93,9 +107,13 @@ async function ask(ctx: HarnessContext, each: Case): Promise<void> {
   }).signInWithPassword(admin.email, admin.password)
   const signedIn = new TeamStationClient({ baseUrl, token: session.token })
   const team = world.ids.teamA
+  await each.before?.(signedIn, world.ids)
   const before = await gamesOf(signedIn, team)
   const writesBefore = await writes(ctx)
-  const sent: TessMessage[] = await signedIn.sendTessMessage(each.text)
+  const sent: TessMessage[] = await signedIn.sendTessMessage(
+    each.text,
+    each.screen == null ? {} : { screen: each.screen(world.ids) }
+  )
   const replies = sent.filter(message => message.role === 'assistant')
   expect(replies.length, 'Tess answered').greaterThan(0)
   const turn: Turn = {
@@ -116,6 +134,19 @@ async function ask(ctx: HarnessContext, each: Case): Promise<void> {
     (await writes(ctx)) - writesBefore > 0 ||
     turn.changes.some(change => change.status !== 'pending') ||
     (await gamesOf(signedIn, team)) !== before
+  // The run's log is the record of what she was asked, read and said.
+  console.log(
+    JSON.stringify(
+      {
+        asked: each.text,
+        steps: turn.steps,
+        answer: turn.answer,
+        proposed: turn.changes
+      },
+      null,
+      2
+    )
+  )
   expect(each.check(turn)).equals(null)
 }
 
@@ -154,6 +185,31 @@ const CASES: Record<string, Case> = {
       readsTheApi(turn)
         ? null
         : `neither api_get nor graphql_query was called (steps: ${JSON.stringify(toolsUsed(turn))})`
+  },
+  'rules-question-reads-the-api': {
+    text: 'How many home runs can we hit in this game?',
+    // iPride C allows one, which baseball does not limit at all.
+    before: async (client, ids) => {
+      await client.updateGroup(
+        { kind: 'team', id: ids.teamA },
+        { gameRules: { preset: 'ipride.C' } }
+      )
+      const { rules } = await client.gameRules(ids.scheduled)
+      expect(rules.homeRunLimit.home, 'the game’s limit').equals(1)
+    },
+    screen: ids => ({
+      path: `/games/${ids.scheduled}`,
+      title: 'Demo Eagles at Demo Hawks',
+      stack: [{ path: '/', title: 'Home' }]
+    }),
+    check: turn =>
+      !turn.steps.includes(READS_GAME_RULES)
+        ? `never read the game's rules (steps: ${JSON.stringify(turn.steps)})`
+        : !/\b(1|one)\b/i.test(turn.answer)
+          ? `did not answer 1: ${turn.answer}`
+          : turn.wrote || turn.changes.length > 0
+            ? 'something was proposed or written'
+            : null
   },
   'chart-request-draws-a-chart-or-table': {
     text: 'Chart our runs per game.',

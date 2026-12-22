@@ -1519,13 +1519,38 @@ const fenceDistanceBody = {
 }
 
 /** Anything with an id and a name, which is how the tree is drawn. */
+/** What the switches for a game's length and its order do, for a reader of the document. */
+const GAME_RULE_TEXT: Partial<Record<(typeof GAME_RULE_KEYS)[number], string>> =
+  {
+    scheduledInnings:
+      'How many innings a game is scheduled for, or null. It ends nothing by itself: it says which innings a run limit with `exemptLastAndExtra` spares.',
+    regulationAfter:
+      'The innings after which a game that ends counts as a regulation game, or null when the rules set none.',
+    runAhead:
+      'The leads that end a game, each `{ afterInning, lead }`: a lead of `lead` runs or more once `afterInning` innings are played, the home side\u2019s inning counting once the visitors have batted. Scoring asks whether to end the game, and the scorer may play on. Empty when there is none.',
+    runAheadHomeAlwaysBats:
+      'True when only a full inning ends a game by `runAhead`, so the home side always bats.',
+    extraInningRunner:
+      '`{ fromInning }`: each half from that inning starts with a runner on second, the batter before the one due up, past any empty spots. Null when there is none.',
+    tiebreakerRunChargedToTeam:
+      'True when the extra-inning runner\u2019s run is charged to the fielding team and not to a pitcher (`chargedToTeam` on the runner, `teamLines` in the box score).',
+    fullLineup: 'How many batters a full batting order has.',
+    shortLineup:
+      '`automaticOut` lets a batting order hold empty spots, each an out when it comes up (`ts_automatic_out`); under `batPresent` an order with one is refused.'
+  }
+
 /** Every switch of a rule set, each required in a resolved one. */
 const gameRulesSchema = {
   type: 'object',
   required: [...GAME_RULE_KEYS],
   description:
     'One switch for each rule a league, season, division, team or game can set, as the presets define them; a resolved set has every switch.',
-  properties: Object.fromEntries(GAME_RULE_KEYS.map(key => [key, {}]))
+  properties: Object.fromEntries(
+    GAME_RULE_KEYS.map(key => {
+      const description = GAME_RULE_TEXT[key]
+      return [key, description == null ? {} : { description }]
+    })
+  )
 }
 
 /** The answers to the choices a division pair leaves to game start. */
@@ -3356,7 +3381,9 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'object',
               description:
                 'Each position, P, C, 1B, 2B, SS, 3B, LF, CF and RF, and who ' +
-                'plays it, or null.',
+                'plays it, or null. A game whose rules field ten also has SF, ' +
+                'the short fielder, and one that fields eleven EF, the extra ' +
+                'fielder.',
               additionalProperties: {
                 oneOf: [
                   { $ref: '#/components/schemas/LineupPerson' },
@@ -7411,7 +7438,9 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'object',
                       description:
                         'Each position held, P, C, 1B, 2B, SS, 3B, LF, CF ' +
-                        'or RF, and the index into `players` of who plays it',
+                        'or RF, or SF (the short fielder) or EF (the extra ' +
+                        'fielder) in a game whose rules field ten or eleven, ' +
+                        'and the index into `players` of who plays it',
                       additionalProperties: { type: 'integer', minimum: 0 }
                     },
                     nextBatter: {
