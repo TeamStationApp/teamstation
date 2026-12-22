@@ -295,12 +295,13 @@ function planInning(
     planInningWaits(state)
   )
     return state
+  const { rules } = rulesOf(session)
   const defense = inningDefense(
-    columnPlan(event.column),
+    columnPlan(event.column, rules),
     1,
     session.liveData.boxscore.teams[event.side],
     session.gameData.players,
-    rulesOf(session).rules
+    rules
   )
   // The game takes a roster with nobody pitching, to be finished before the
   // next pitch; a column that leaves the mound empty is not applied.
@@ -683,8 +684,9 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ...(event.readOnly === true ? { readOnly: true } : {}),
       ...(event.keepHistory === true
         ? {
-            past: state.past,
-            checkpoints: state.checkpoints,
+            ...(event.rulesMoved === true
+              ? {}
+              : { past: state.past, checkpoints: state.checkpoints }),
             ...(state.dictation == null ? {} : { dictation: state.dictation }),
             ...(state.celebration == null
               ? {}

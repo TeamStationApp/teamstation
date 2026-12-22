@@ -9,6 +9,7 @@ import {
   planHasPositions,
   planPlayerKey
 } from '../../common/gamePlan'
+import type { GameRules } from '../../common/gameRules/types'
 import type { PlanSameDay } from '../../common/planWarnings'
 import type { PlayingTimeRules } from '../../common/playingTimeRules'
 import { atomic } from '../db/atomic'
@@ -32,12 +33,25 @@ type StoredPlan = Pick<
   'enabled' | 'innings' | 'rows'
 >
 
+/** The rules a plan is read by: the positions the game fields. */
+type PlanRules = Pick<GameRules, 'fielders'>
+
 /**
  * A stored row as the plan it holds, cleaned as a save is: on when it holds
- * a position, and a `-` from before the bench was blank read as blank.
+ * a position the game's `rules` field (SF in a ten-fielder game), and a `-`
+ * from before the bench was blank read as blank. With no rules, by
+ * Baseball's nine, for a read of its cells alone.
  */
-const planOf = (row: StoredPlan): GamePlan =>
-  asGamePlan({ enabled: row.enabled, innings: row.innings, rows: row.rows })
+function planOf(row: StoredPlan, rules?: PlanRules): GamePlan {
+  const plan = asGamePlan({
+    enabled: row.enabled,
+    innings: row.innings,
+    rows: row.rows
+  })
+  return rules == null
+    ? plan
+    : { ...plan, enabled: planHasPositions(plan, rules) }
+}
 
 /**
  * The Playing Time Rules a team's plan in this game is judged by: the team's
@@ -158,11 +172,13 @@ async function sameDayFor(
 /**
  * One team's side of a game's plans: its stored plan, or null before one is
  * saved, with the rules and same-day load its warnings are judged by.
+ * `gameRules` are the game's (`loadGameRules`), read once for both sides.
  */
 export async function loadSidePlan(
   db: Kysely<Database>,
   game: PlanGame,
-  teamId: string
+  teamId: string,
+  gameRules: PlanRules
 ): Promise<SidePlan> {
   // Each read is its own, so they go out together.
   const [stored, rules, sameDay] = await Promise.all([
@@ -177,7 +193,7 @@ export async function loadSidePlan(
   ])
   return {
     teamId,
-    plan: stored == null ? null : planOf(stored),
+    plan: stored == null ? null : planOf(stored, gameRules),
     rules,
     sameDay
   }
@@ -241,7 +257,7 @@ export function openInning(
 /**
  * A team's column for one inning of its stored plan: every row, with that
  * inning's cell, by jersey (`planColumn`). Empty with no plan, a plan with
- * no position, or no such inning.
+ * no position the game's rules field, or no such inning.
  */
 export async function loadPlanInning(
   db: Kysely<Database>,
@@ -249,26 +265,34 @@ export async function loadPlanInning(
   teamId: string,
   inning: number
 ): Promise<PlanColumnCell[]> {
-  const stored = await db
-    .selectFrom('game_plans')
-    .select(['enabled', 'innings', 'rows'])
-    .where('game_id', '=', gameId)
-    .where('team_id', '=', teamId)
-    .executeTakeFirst()
-  return stored == null ? [] : planColumn(planOf(stored), inning)
+  // Each read is its own, so they go out together.
+  const [stored, { rules }] = await Promise.all([
+    db
+      .selectFrom('game_plans')
+      .select(['enabled', 'innings', 'rows'])
+      .where('game_id', '=', gameId)
+      .where('team_id', '=', teamId)
+      .executeTakeFirst(),
+    loadGameRules(db, gameId)
+  ])
+  return stored == null ? [] : planColumn(planOf(stored, rules), inning, rules)
 }
 
-/** Whether two plans put any player in a different cell in `inning`. */
+/**
+ * Whether two plans put any player in a different cell in `inning`, each
+ * read by the game's `rules`.
+ */
 function inningChanged(
   before: GamePlan | null,
   after: GamePlan,
-  inning: number
+  inning: number,
+  rules: PlanRules
 ): boolean {
   const cellsOf = (plan: GamePlan | null): Map<string, string> =>
     new Map(
       plan == null
         ? []
-        : planColumn(plan, inning).map(({ player, cell }) => [
+        : planColumn(plan, inning, rules).map(({ player, cell }) => [
             planPlayerKey(player),
             cell
           ])
@@ -283,8 +307,9 @@ function inningChanged(
 /**
  * Stores a team's plan in a game in place of any it had, as `userId` saved
  * it. It is stored on when any cell holds a position the game's rules
- * field (`planHasPositions`), whatever `enabled` says. An all-blank plan is stored, off, like any
- * other: there is no delete.
+ * (`gameRules`, `loadGameRules`) field (`planHasPositions`), whatever
+ * `enabled` says. An all-blank plan is stored, off, like any other: there
+ * is no delete.
  *
  * The save is announced, when it commits, only when it changes the inning in
  * play of a game past its start time and not over (`openInning`): a scoring
@@ -296,11 +321,11 @@ export async function saveGamePlan(
   game: PlanGame,
   teamId: string,
   plan: GamePlan,
-  userId: string
+  userId: string,
+  gameRules: PlanRules
 ): Promise<void> {
-  const { rules } = await loadGameRules(db, game.id)
   const values = {
-    enabled: planHasPositions(plan, rules),
+    enabled: planHasPositions(plan, gameRules),
     innings: plan.innings,
     // jsonb from text: an array would be sent as a Postgres array.
     rows: JSON.stringify(plan.rows),
@@ -333,7 +358,12 @@ export async function saveGamePlan(
     const open = openInning(state, new Date())
     if (
       'inning' in open &&
-      inningChanged(stored == null ? null : planOf(stored), plan, open.inning)
+      inningChanged(
+        stored == null ? null : planOf(stored, gameRules),
+        plan,
+        open.inning,
+        gameRules
+      )
     )
       await notifyGameChange(trx, {
         game: game.id,

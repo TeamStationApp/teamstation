@@ -479,6 +479,12 @@ export type ScoringEvent =
        * Undo leaves, which is what the session saves, holds the read's form.
        */
       keepHistory?: boolean
+      /**
+       * The read's game has other rules than the screen's. Undo starts
+       * again here even when the history is kept: every game its steps
+       * would restore holds the old rules.
+       */
+      rulesMoved?: boolean
     }
   | { type: 'SWITCH_SIDE'; side: BatSide }
   /**

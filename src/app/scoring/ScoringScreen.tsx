@@ -2659,7 +2659,8 @@ function ScoringPanel(props: {
         following: !oldUnresolved && !keepHistory,
         session: refreshed.session,
         log: refreshed.log,
-        ...(keepHistory ? { keepHistory } : {})
+        ...(keepHistory ? { keepHistory } : {}),
+        ...(rulesMoved ? { rulesMoved } : {})
       })
     }
     // A roster-triggered read may defer behind a save or another read. The

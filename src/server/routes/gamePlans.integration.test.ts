@@ -877,4 +877,50 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     ).equals(false)
     expect((await plans(game)).home?.plan?.enabled).equals(false)
   })
+
+  it('reads a ten-fielder game’s plan holding only SF on: its side, its inning’s column, and a save that changes it announced', async function () {
+    const at = await newGame('2027-04-20T17:00:00Z')
+    // The game's own rules: iPride C, ten fielders.
+    await f.h.db
+      .updateTable('games')
+      .set({ game_rules: JSON.stringify({ preset: 'ipride.C' }) })
+      .where('id', '=', at)
+      .execute()
+    await placeGame(at, { inning: 1 })
+    await forgetHeard()
+    // The answers as sent: `asGamePlan`, on the client, reads `enabled` by
+    // Baseball's nine, with no rules to hand.
+    const saveAnswer = await put(at, f.teamA, {
+      enabled: false,
+      innings: 2,
+      rows: [{ player: SORIANO, cells: ['SF', ''] }]
+    })
+    expect(saveAnswer.status, JSON.stringify(saveAnswer.body)).equals(200)
+    expect(saveAnswer.body).nested.include({ 'plan.enabled': true })
+    expect(
+      (
+        await f.h.db
+          .selectFrom('game_plans')
+          .select('enabled')
+          .where('game_id', '=', at)
+          .executeTakeFirstOrThrow()
+      ).enabled
+    ).equals(true)
+    const read = await get(at, TEAM_COACH)
+    expect(read.status).equals(200)
+    expect(read.body).nested.include({ 'home.plan.enabled': true })
+    const column = await inningOf(at, f.teamA, 1)
+    expect(column.status, JSON.stringify(column.body)).equals(200)
+    expect(column.body.column).deep.equals([{ player: SORIANO, cell: 'SF' }])
+    // SF to the bench in the inning in play is a change, and announced.
+    await saved(at, {
+      enabled: true,
+      innings: 2,
+      rows: [{ player: SORIANO, cells: ['', 'SF'] }]
+    })
+    expect(await heardNow()).deep.equals([
+      { game: at, kind: 'plans', teamId: f.teamA, inning: 1 },
+      { game: at, kind: 'plans', teamId: f.teamA, inning: 1 }
+    ])
+  })
 })
