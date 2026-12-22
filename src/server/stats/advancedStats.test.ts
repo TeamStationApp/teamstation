@@ -1,0 +1,913 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import type {
+  AdvancedBatting,
+  AdvancedPitching
+} from '../../common/advancedStats'
+import type { HardHitRule } from '../../common/battedBall'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
+import type { GumboPlay } from '../../common/gumboPlay'
+import { type ExpandedGameLine, expandedGameStatLines } from './expandedStats'
+
+/**
+ * Made-up games, written as their plate appearances. The visitors bat first,
+ * 1 to 9 in turn, against pitcher 11 unless a line names another; the home
+ * side is 11 to 19 against pitcher 1.
+ */
+const teams = { homeTeamId: 'home', awayTeamId: 'away' }
+const known = new Set(Array.from({ length: 30 }, (_, i) => i + 1))
+const HARD: HardHitRule = { fenceDistanceFt: 300, hardHitMph: 50 }
+
+type EventType = GumboPlay['result']['eventType']
+/** Who moved, from and to where, and the event it was on when not the last. */
+type Move = [
+  runner: number,
+  from: '1B' | '2B' | '3B' | null,
+  to: '1B' | '2B' | '3B' | 'score' | 'out',
+  at?: number
+]
+interface Pa {
+  type: EventType
+  batter?: number
+  pitcher?: number
+  /**
+   * The pitch codes in order, one a letter or listed; `|` is where `pitcher`
+   * came in. Null when no pitch was recorded.
+   */
+  pitches: string | string[] | null
+  /** The strikes each pitch left, where the record has them. */
+  strikes?: number[]
+  hit?: Record<string, unknown>
+  /** Where the batter went, when his result does not say; null for no entry. */
+  to?: Move[2] | null
+  moves?: Move[]
+}
+
+const REACHES: Partial<Record<EventType, Move[2]>> = {
+  single: '1B',
+  double: '2B',
+  triple: '3B',
+  home_run: 'score',
+  walk: '1B',
+  intent_walk: '1B',
+  hit_by_pitch: '1B',
+  catcher_interf: '1B',
+  field_error: '1B',
+  fielders_choice: '1B'
+}
+
+/** The plays of a game's half-innings in order, from the top of the first. */
+function game(halves: Pa[][], firstAtBat = 0): GumboPlay[] {
+  let atBatIndex = firstAtBat
+  const next = [1, 11]
+  return halves.flatMap((half, at) => {
+    const side = at % 2
+    const first = [1, 11][side]
+    let outs = 0
+    return half.map(pa => {
+      const batter = pa.batter ?? next[side]
+      if (pa.batter == null)
+        next[side] = next[side] === first + 8 ? first : next[side] + 1
+      const pitcher = pa.pitcher ?? [11, 1][side]
+      const own = pa.to === undefined ? (REACHES[pa.type] ?? 'out') : pa.to
+      const moves: Move[] = [
+        ...(own == null ? [] : [[batter, null, own] satisfies Move]),
+        ...(pa.moves ?? [])
+      ]
+      outs += moves.filter(([, , to]) => to === 'out').length
+      const codes = pa.pitches == null ? null : Array.from(pa.pitches)
+      const playEvents = codes?.map((code, index) =>
+        code === '|'
+          ? {
+              index,
+              isPitch: false,
+              details: { eventType: 'pitching_substitution' },
+              player: { id: pitcher }
+            }
+          : {
+              index,
+              isPitch: true,
+              details: { call: { code } },
+              ...(pa.strikes == null
+                ? {}
+                : { count: { strikes: pa.strikes[index] } }),
+              ...(index === codes.length - 1 ? { hitData: pa.hit } : {})
+            }
+      )
+      const last = Math.max(0, (codes?.length ?? 0) - 1)
+      return {
+        about: {
+          atBatIndex: atBatIndex++,
+          inning: 1 + Math.floor(at / 2),
+          halfInning: side === 0 ? 'top' : 'bottom'
+        },
+        result: { eventType: pa.type },
+        count: { outs },
+        matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
+        ...(playEvents == null ? {} : { playEvents }),
+        runners: moves.map(([id, start, to, playIndex]) => ({
+          movement: {
+            start,
+            end: to === 'out' ? null : to,
+            isOut: to === 'out'
+          },
+          details: {
+            runner: { id },
+            eventType: pa.type,
+            playIndex: playIndex ?? last,
+            ...(to === 'score'
+              ? { responsiblePitcher: { id: pitcher }, earned: true, rbi: true }
+              : {})
+          }
+        }))
+      } satisfies GumboPlay
+    })
+  })
+}
+
+function linesOf(
+  plays: GumboPlay[],
+  counting: HardHitRule | undefined = HARD,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): Map<number, ExpandedGameLine> {
+  const result = expandedGameStatLines(
+    plays,
+    teams,
+    known,
+    undefined,
+    rules,
+    counting
+  )
+  if (result.kind !== 'lines') throw new Error(result.detail)
+  return new Map(result.lines.map(line => [line.gumboId, line]))
+}
+const batting = (plays: GumboPlay[], id = 1): AdvancedBatting =>
+  linesOf(plays).get(id)!.extra.advanced!.batting
+const pitching = (plays: GumboPlay[], id = 11): AdvancedPitching =>
+  linesOf(plays).get(id)!.extra.advanced!.pitching
+
+const GROUND = { trajectory: 'ground_ball', location: '6' }
+const LINE = { trajectory: 'line_drive', location: '8' }
+const FLY = { trajectory: 'fly_ball', location: '8' }
+
+/** A fly out on the first pitch. */
+const flyOut: Pa = { type: 'field_out', pitches: 'X', hit: FLY }
+const single: Pa = { type: 'single', pitches: 'D', hit: GROUND }
+const strikeout: Pa = { type: 'strikeout', pitches: 'CCS' }
+const walk: Pa = { type: 'walk', pitches: 'BBBB' }
+/** Two walks in a row: batter `first` on second, and the next on first. */
+const twoWalks = (first = 1): Pa[] => [
+  walk,
+  { ...walk, moves: [[first, '1B', '2B']] }
+]
+
+describe('LBFP, the pitch count at the last batter’s first pitch', function () {
+  const lbfp = (plays: GumboPlay[], id = 11): Array<number | null> => {
+    const { extra } = linesOf(plays).get(id)!
+    return [extra.pitches, extra.lbfp]
+  }
+
+  it('is the pitch count itself after a one-pitch last batter, and five less after a six-pitch one', function () {
+    expect(lbfp(game([[strikeout, flyOut]]))).deep.equals([4, 4])
+    expect(
+      lbfp(game([[strikeout, { ...flyOut, pitches: 'BBCFFX' }]]))
+    ).deep.equals([9, 4])
+  })
+
+  it('counts each man’s own pitches when a reliever takes over an at-bat', function () {
+    const plays = game([
+      [strikeout, { type: 'strikeout', pitcher: 12, pitches: 'BC|CS' }]
+    ])
+    expect(lbfp(plays, 11)).deep.equals([5, 4])
+    expect(lbfp(plays, 12)).deep.equals([2, 1])
+  })
+
+  it('counts an at-bat a caught stealing ended', function () {
+    expect(
+      lbfp(
+        game([
+          [
+            single,
+            {
+              type: 'caught_stealing_2b',
+              pitches: 'BC',
+              to: null,
+              moves: [[1, '1B', 'out']]
+            }
+          ]
+        ])
+      )
+    ).deep.equals([3, 2])
+  })
+
+  it('passes over a declared intentional walk, and pitches that were none', function () {
+    expect(
+      lbfp(game([[strikeout, { type: 'intent_walk', pitches: '' }]]))
+    ).deep.equals([3, 1])
+    expect(
+      lbfp(
+        game([[strikeout, { ...flyOut, pitches: ['B', 'VP', '1', 'AC', 'X'] }]])
+      )
+    ).deep.equals([5, 4])
+  })
+
+  it('is unknown without the pitches, and for a pitcher who threw none', function () {
+    expect(lbfp(game([[strikeout, { ...flyOut, pitches: null }]]))).deep.equals(
+      [null, null]
+    )
+    expect(
+      lbfp(
+        game([
+          [strikeout, { type: 'intent_walk', pitcher: 12, pitches: ['|'] }]
+        ]),
+        12
+      )
+    ).deep.equals([0, null])
+  })
+
+  it('is counted without the advanced counts, which are then not', function () {
+    const plays = game([[strikeout, flyOut]])
+    const { extra } = linesOf(plays, undefined).get(11)!
+    const result = expandedGameStatLines(plays, teams, known)
+    if (result.kind !== 'lines') throw new Error(result.detail)
+    expect(extra.lbfp).equals(4)
+    for (const line of result.lines) {
+      expect(line.extra.advanced).equals(null)
+      expect(line.extra.lbfp).equals(line.gumboId === 11 ? 4 : null)
+    }
+  })
+})
+
+describe('advanced batting', function () {
+  /** One plate appearance's own counts, with nobody on. */
+  const alone = (pa: Pa): AdvancedBatting => batting(game([[pa]]))
+
+  it('counts a quality at-bat for each criterion alone', function () {
+    const cases: Array<[string, Pa]> = [
+      ['three pitches after two strikes', { ...flyOut, pitches: 'CCFFX' }],
+      ['six pitches', { ...flyOut, pitches: 'BBBCCX' }],
+      ['an extra-base hit', { type: 'double', pitches: 'D', hit: FLY }],
+      ['a hard hit ball', { ...flyOut, hit: LINE }],
+      ['a walk', walk],
+      ['an intentional walk', { type: 'intent_walk', pitches: '' }],
+      [
+        'a sacrifice bunt',
+        {
+          type: 'sac_bunt',
+          pitches: 'X',
+          hit: { trajectory: 'bunt_grounder', location: '1' }
+        }
+      ],
+      ['a sacrifice fly', { type: 'sac_fly', pitches: 'X', hit: FLY }]
+    ]
+    for (const [name, pa] of cases) expect(alone(pa).qab, name).equals(1)
+  })
+
+  it('counts one that meets two criteria once, and one that meets none not at all', function () {
+    expect(
+      alone({ type: 'home_run', pitches: 'BBBCCFFE', hit: LINE })
+    ).deep.include({ qab: 1, pitchedQab: 1, pitchedPa: 1 })
+    for (const pa of [
+      flyOut,
+      single,
+      strikeout,
+      { type: 'hit_by_pitch', pitches: 'H' } satisfies Pa,
+      { ...flyOut, pitches: 'BBCCX' }
+    ])
+      expect(alone(pa).qab, pa.type).equals(0)
+  })
+
+  it('counts a walk without pitches as quality, but not among those with them', function () {
+    expect(alone({ ...walk, pitches: null })).deep.include({
+      qab: 1,
+      pitchedPa: 0,
+      pitchedQab: 0,
+      ps: 0
+    })
+  })
+
+  it('counts six pitches or more, not five', function () {
+    expect(alone({ ...flyOut, pitches: 'BBCCX' })).deep.include({
+      ps: 5,
+      sixPitch: 0
+    })
+    expect(alone({ ...flyOut, pitches: 'BBBCCX' })).deep.include({
+      ps: 6,
+      sixPitch: 1
+    })
+  })
+
+  it('counts three pitches after two strikes, fouls included, not two', function () {
+    expect(alone({ ...flyOut, pitches: 'CFFX' }).twoStrikeThree).equals(0)
+    expect(alone({ ...flyOut, pitches: 'CFFBX' }).twoStrikeThree).equals(1)
+    expect(alone({ ...flyOut, pitches: 'CCFFX' }).twoStrikeThree).equals(1)
+    // The count the record gives is believed: the second C was overturned.
+    expect(
+      alone({ ...flyOut, pitches: 'CCFFX', strikes: [1, 1, 2, 2, 2] })
+        .twoStrikeThree
+    ).equals(0)
+  })
+
+  it('counts runners left on by an out of his, and by nothing else', function () {
+    const lob = (pa: Pa, before = twoWalks()): number =>
+      batting(game([[...before, pa]]), before.length + 1).lob
+    expect(lob(strikeout)).equals(2)
+    // The third out leaves them too.
+    expect(lob(strikeout, [flyOut, flyOut, ...twoWalks(3)])).equals(2)
+    // On a fielder's choice he is on base himself, and is not one of them.
+    expect(
+      lob({
+        type: 'fielders_choice',
+        pitches: 'X',
+        hit: GROUND,
+        moves: [
+          [2, '1B', 'out'],
+          [1, '2B', '3B']
+        ]
+      })
+    ).equals(1)
+    expect(
+      lob({
+        ...single,
+        moves: [
+          [1, '2B', '3B'],
+          [2, '1B', '2B']
+        ]
+      })
+    ).equals(0)
+    // A runner thrown out on a hit is not the batter's out.
+    expect(
+      lob({
+        ...single,
+        moves: [
+          [1, '2B', 'out'],
+          [2, '1B', '2B']
+        ]
+      })
+    ).equals(0)
+    // Nor is one caught stealing before he walked.
+    expect(
+      lob({ type: 'walk', pitches: 'BBBB', moves: [[1, '2B', 'out', 1]] })
+    ).equals(0)
+  })
+
+  it('counts runs batted in with two out, not with one', function () {
+    const triple: Pa = { type: 'triple', pitches: 'D', hit: FLY }
+    const scored = (outs: Pa[]): number =>
+      batting(
+        game([
+          [
+            ...outs,
+            triple,
+            { ...single, moves: [[outs.length + 1, '3B', 'score']] }
+          ]
+        ]),
+        outs.length + 2
+      ).twoOutRbi
+    expect(scored([flyOut, flyOut])).equals(1)
+    expect(scored([flyOut])).equals(0)
+  })
+
+  it('counts double and triple plays he grounded into, not ones in the air', function () {
+    const into = (type: EventType, hit: Record<string, unknown>): number[] => {
+      const { gidp, gitp } = batting(
+        game([
+          [
+            ...twoWalks(),
+            {
+              type,
+              pitches: 'X',
+              hit,
+              moves: type.includes('triple')
+                ? [
+                    [1, '2B', 'out'],
+                    [2, '1B', 'out']
+                  ]
+                : [
+                    [2, '1B', 'out'],
+                    [1, '2B', '3B']
+                  ]
+            }
+          ]
+        ]),
+        3
+      )
+      return [gidp, gitp]
+    }
+    expect(into('grounded_into_double_play', GROUND)).deep.equals([1, 0])
+    expect(into('double_play', GROUND)).deep.equals([1, 0])
+    expect(into('double_play', LINE)).deep.equals([0, 0])
+    expect(into('double_play', FLY)).deep.equals([0, 0])
+    expect(into('grounded_into_triple_play', GROUND)).deep.equals([0, 1])
+    expect(into('triple_play', GROUND)).deep.equals([0, 1])
+    expect(into('triple_play', LINE)).deep.equals([0, 0])
+  })
+
+  it('counts each kind of batted ball, and the hard hit among the known', function () {
+    const plays = game([
+      [
+        { ...single, batter: 1, hit: GROUND },
+        { ...single, batter: 1, hit: LINE, moves: [[1, '1B', 'out']] },
+        { ...flyOut, batter: 1 },
+        // No fielder and no distance: how hard is unknown.
+        { ...flyOut, batter: 1, hit: { trajectory: 'ground_ball' } }
+      ],
+      [],
+      [{ ...flyOut, batter: 1, hit: {} }]
+    ])
+    expect(batting(plays)).deep.include({
+      battedBalls: 4,
+      gb: 2,
+      ld: 1,
+      fb: 1,
+      hardKnown: 3,
+      hhb: 1
+    })
+  })
+
+  it('counts interference as a plate appearance that left nobody on', function () {
+    const plays = game([
+      [
+        walk,
+        {
+          type: 'catcher_interf',
+          pitches: 'B',
+          moves: [[1, '1B', '2B']]
+        }
+      ]
+    ])
+    expect(batting(plays, 2)).deep.include({
+      pitchedPa: 1,
+      ps: 1,
+      qab: 0,
+      lob: 0
+    })
+  })
+
+  it('gives a pinch hitter’s two-strike strikeout to the man he replaced', function () {
+    const [play] = game([[{ ...strikeout, batter: 2 }]])
+    play.playEvents = [
+      { index: 0, isPitch: true, details: { call: { code: 'C' } } },
+      { index: 1, isPitch: true, details: { call: { code: 'C' } } },
+      {
+        index: 2,
+        isPitch: false,
+        details: { eventType: 'offensive_substitution' },
+        count: { strikes: 2 },
+        player: { id: 2 },
+        replacedPlayer: { id: 1 }
+      },
+      { index: 3, isPitch: true, details: { call: { code: 'S' } } }
+    ]
+    expect(batting([play], 1)).deep.include({ pitchedPa: 1, ps: 3 })
+    expect(
+      linesOf([play]).get(2)?.extra.advanced?.batting.pitchedPa ?? 0
+    ).equals(0)
+  })
+})
+
+describe('advanced pitching', function () {
+  const out = (pitches: string): Pa => ({ ...flyOut, pitches })
+
+  it('counts a half-inning of 13 pitches as short, not one of 14', function () {
+    expect(
+      pitching(game([[out('BBCCX'), out('BBCX'), out('BBCX')]]))
+    ).deep.include({
+      shortInnings: 1,
+      cleanInnings: 1,
+      noWalkInnings: 1,
+      leadoffOut: 1,
+      firstTwoOut: 1,
+      pitchedBf: 3,
+      bfPitches: 13,
+      ipPitches: 13,
+      ipOuts: 3
+    })
+    expect(
+      pitching(game([[out('BBCCX'), out('BBCCX'), out('BBCX')]]))
+    ).deep.include({ shortInnings: 0, cleanInnings: 1, ipPitches: 14 })
+  })
+
+  it('counts no whole inning for a pitcher who came in during it', function () {
+    const plays = game([
+      [flyOut, flyOut, { ...flyOut, pitcher: 12, pitches: '|X' }]
+    ])
+    const none = { shortInnings: 0, cleanInnings: 0, noWalkInnings: 0 }
+    expect(pitching(plays, 11)).deep.include({
+      ...none,
+      leadoffOut: 1,
+      firstTwoOut: 1
+    })
+    expect(pitching(plays, 12)).deep.include({
+      ...none,
+      leadoffOut: 0,
+      firstTwoOut: 0
+    })
+    // The second batter was another man's: neither had the first two.
+    const split = game([[flyOut, { ...flyOut, pitcher: 12, pitches: '|X' }]])
+    for (const id of [11, 12]) expect(pitching(split, id).firstTwoOut).equals(0)
+  })
+
+  it('counts no whole inning when it ended before three outs', function () {
+    const plays = game([
+      [flyOut],
+      [flyOut, { type: 'home_run', pitches: 'E', hit: FLY }]
+    ])
+    expect(pitching(plays, 1)).deep.include({
+      leadoffOut: 1,
+      firstTwoOut: 0,
+      shortInnings: 0,
+      cleanInnings: 0,
+      noWalkInnings: 0
+    })
+  })
+
+  it('counts an inning with a baserunner as no 1-2-3, whether or not he was put out', function () {
+    expect(
+      pitching(
+        game([
+          [
+            single,
+            {
+              type: 'grounded_into_double_play',
+              pitches: 'X',
+              hit: GROUND,
+              moves: [[1, '1B', 'out']]
+            },
+            flyOut
+          ]
+        ])
+      )
+    ).deep.include({
+      leadoffOut: 0,
+      cleanInnings: 0,
+      shortInnings: 1,
+      noWalkInnings: 1
+    })
+    expect(
+      pitching(game([[walk, strikeout, strikeout, strikeout]]))
+    ).deep.include({ shortInnings: 1, noWalkInnings: 0 })
+  })
+
+  it('leaves a half with a plate appearance of unknown pitches out of the short ones', function () {
+    expect(
+      pitching(game([[flyOut, { ...flyOut, pitches: null }, flyOut]]))
+    ).deep.include({
+      shortInnings: 0,
+      cleanInnings: 1,
+      pitchedBf: 2,
+      ipPitches: 0,
+      ipOuts: 0
+    })
+    // A declared walk throws none, so the count is still exact.
+    expect(
+      pitching(
+        game([[{ type: 'intent_walk', pitches: null }, flyOut, flyOut, flyOut]])
+      ).shortInnings
+    ).equals(1)
+  })
+
+  it('counts batters done in three pitches or fewer', function () {
+    expect(pitching(game([[strikeout, out('BBBX'), single]]))).deep.include({
+      pitchedBf: 3,
+      threePitchBf: 2,
+      bfPitches: 8
+    })
+  })
+
+  it('follows a walked batter home, by a pinch runner too, and not past a force', function () {
+    const driven = (runner: number): Pa[] => [
+      { ...single, moves: [[runner, '1B', '3B']] },
+      {
+        ...single,
+        moves: [
+          [runner, '3B', 'score'],
+          [2, '1B', '2B']
+        ]
+      }
+    ]
+    const scored = { walksScored: 1, leadoffWalks: 1, leadoffWalksScored: 1 }
+    expect(pitching(game([[walk, ...driven(1)]]))).deep.include(scored)
+    expect(pitching(game([[walk, ...driven(20)]]))).deep.include(scored)
+    expect(
+      pitching(
+        game([
+          [
+            walk,
+            {
+              type: 'fielders_choice',
+              pitches: 'X',
+              hit: GROUND,
+              moves: [[1, '1B', 'out']]
+            },
+            {
+              type: 'home_run',
+              pitches: 'E',
+              hit: FLY,
+              moves: [[2, '1B', 'score']]
+            }
+          ]
+        ])
+      )
+    ).deep.include({ walksScored: 0, leadoffWalks: 1, leadoffWalksScored: 0 })
+    // One walked later in the half did not lead it off.
+    expect(
+      pitching(
+        game([
+          [
+            flyOut,
+            walk,
+            {
+              type: 'home_run',
+              pitches: 'E',
+              hit: FLY,
+              moves: [[2, '1B', 'score']]
+            }
+          ]
+        ])
+      )
+    ).deep.include({ walksScored: 1, leadoffWalks: 0, leadoffWalksScored: 0 })
+  })
+
+  it('counts a walked batter’s run to the man who walked him', function () {
+    const plays = game([
+      [
+        walk,
+        {
+          type: 'home_run',
+          pitcher: 12,
+          pitches: '|E',
+          hit: FLY,
+          moves: [[1, '1B', 'score']]
+        }
+      ]
+    ])
+    expect(pitching(plays, 11)).deep.include({
+      walksScored: 1,
+      leadoffWalksScored: 1
+    })
+    expect(pitching(plays, 12).walksScored).equals(0)
+  })
+
+  it('splits first-pitch strikes by how the plate appearance ended', function () {
+    expect(
+      pitching(
+        game([
+          [
+            strikeout,
+            { ...walk, pitches: 'CBBBB' },
+            single,
+            { ...single, type: 'field_error' },
+            out('BX')
+          ]
+        ])
+      )
+    ).deep.include({
+      firstPitchKnown: 5,
+      fps: 4,
+      fpsOut: 1,
+      fpsWalk: 1,
+      fpsHit: 1
+    })
+  })
+
+  it('gives a first pitch, and what it led to, to the man who threw it', function () {
+    const plays = game([[flyOut, { ...flyOut, pitcher: 12, pitches: 'C|BX' }]])
+    expect(pitching(plays, 11)).deep.include({
+      firstPitchKnown: 2,
+      fps: 2,
+      fpsOut: 2
+    })
+    expect(pitching(plays, 12)).deep.include({
+      firstPitchKnown: 0,
+      fps: 0,
+      fpsOut: 0,
+      pitchedBf: 1,
+      bfPitches: 2
+    })
+  })
+
+  it('counts misses among the pitches it knows a swing of', function () {
+    expect(
+      pitching(game([[{ type: 'strikeout', pitches: 'CKBS' }]]))
+    ).deep.include({ swingKnown: 3, swingMisses: 1 })
+  })
+
+  it('counts balls in play against him, by kind and by out', function () {
+    expect(
+      pitching(
+        game([
+          [
+            { ...flyOut, hit: GROUND },
+            { ...flyOut, hit: LINE },
+            single,
+            {
+              type: 'home_run',
+              pitches: 'E',
+              hit: FLY,
+              moves: [[3, '1B', 'score']]
+            },
+            { type: 'triple', pitches: 'D', hit: LINE },
+            {
+              type: 'sac_fly',
+              pitches: 'X',
+              hit: FLY,
+              moves: [[5, '3B', 'score']]
+            }
+          ]
+        ])
+      )
+    ).deep.include({
+      battedBalls: 6,
+      gb: 2,
+      ld: 2,
+      fb: 2,
+      hardKnown: 6,
+      hhb: 2,
+      groundOuts: 1,
+      airOuts: 2,
+      // Two hits but the home run; four other at-bats, and the fly.
+      babipHits: 2,
+      babipBalls: 5
+    })
+  })
+
+  it('charges nobody unknown', function () {
+    const plays = game([[flyOut, walk]])
+    for (const play of plays) play.matchup!.pitcher = { fullName: 'Someone' }
+    expect(linesOf(plays).has(11)).equals(false)
+    expect(batting(plays, 1).pitchedPa).equals(1)
+  })
+})
+
+describe('with a runner in scoring position', function () {
+  const triple: Pa = { type: 'triple', pitches: 'D', hit: FLY }
+  const double: Pa = { type: 'double', pitches: 'D', hit: FLY }
+
+  it('is any with a man on second or third as it began, and no other', function () {
+    const risp = (before: Pa[]): number =>
+      batting(game([[...before, strikeout]]), before.length + 1).risp.pa
+    expect(risp([])).equals(0)
+    expect(risp([single])).equals(0)
+    expect(risp([double])).equals(1)
+    expect(risp([triple])).equals(1)
+    expect(risp([triple, { ...double, moves: [] }])).equals(1)
+    const forced = (runners: number): Move[] =>
+      runners === 1
+        ? [[1, '1B', '2B']]
+        : [
+            [1, '2B', '3B'],
+            [2, '1B', '2B']
+          ]
+    expect(
+      risp([walk, { ...walk, moves: forced(1) }, { ...walk, moves: forced(2) }])
+    ).equals(1)
+  })
+
+  it('is not one whose runner stole second during it', function () {
+    const plays = game([
+      [single, { ...strikeout, moves: [[1, '1B', '2B', 1]] }]
+    ])
+    expect(batting(plays, 2).risp.pa).equals(0)
+    expect(pitching(plays).risp.bf).equals(0)
+  })
+
+  it('leaves out a half whose runners are not known', function () {
+    const plays = game([[double, strikeout], [strikeout]], 4)
+    expect(batting(plays, 2).risp.pa).equals(0)
+    expect(batting(plays, 2)).deep.include({ lob: 0, pitchedPa: 1 })
+    expect(pitching(plays)).deep.include({ leadoffOut: 0 })
+    // The next half begins from its first batter.
+    expect(pitching(plays, 1).leadoffOut).equals(1)
+  })
+
+  it('counts the batter’s whole line there', function () {
+    // Batter 9 comes up each time with a new man on third.
+    const with3rd = (pa: Pa): Pa[] => [
+      { ...triple, batter: 1 },
+      { ...pa, batter: 9 }
+    ]
+    const home: Move[] = [[1, '3B', 'score']]
+    const halves = [
+      { ...single, moves: home },
+      { ...double, moves: home },
+      { ...triple, moves: home },
+      { type: 'home_run', pitches: 'E', hit: FLY, moves: home } satisfies Pa,
+      strikeout,
+      walk,
+      { type: 'hit_by_pitch', pitches: 'H' } satisfies Pa,
+      { type: 'sac_bunt', pitches: 'X', moves: home } satisfies Pa,
+      { type: 'sac_fly', pitches: 'X', hit: FLY, moves: home } satisfies Pa,
+      { type: 'field_error', pitches: 'D', hit: GROUND } satisfies Pa
+    ].flatMap(pa => [with3rd(pa), []])
+    expect(batting(game(halves), 9).risp).deep.equals({
+      pa: 10,
+      ab: 6,
+      h: 4,
+      singles: 1,
+      doubles: 1,
+      triples: 1,
+      hr: 1,
+      // The home run's own man too.
+      rbi: 7,
+      k: 1,
+      bb: 1,
+      hbp: 1,
+      sh: 1,
+      sf: 1,
+      roe: 1
+    })
+    expect(pitching(game(halves)).risp).deep.equals({
+      bf: 10,
+      pitchedBf: 10,
+      bfPitches: 15,
+      ab: 6,
+      h: 4,
+      hr: 1,
+      bb: 1,
+      k: 1,
+      hbp: 1,
+      swingKnown: 15,
+      swings: 8,
+      swingMisses: 1,
+      firstPitchKnown: 10,
+      fps: 8,
+      pitches: 15,
+      strikes: 10,
+      kl: 0
+    })
+  })
+
+  it('does not know the pitches there once one plate appearance lacks them', function () {
+    const plays = game([[double, strikeout, { ...strikeout, pitches: null }]])
+    expect(pitching(plays).risp).deep.include({
+      bf: 2,
+      pitchedBf: 1,
+      bfPitches: 3,
+      pitches: null,
+      strikes: null,
+      kl: null
+    })
+    // A declared walk throws none, and leaves them known.
+    expect(
+      pitching(game([[double, { type: 'intent_walk', pitches: null }]])).risp
+    ).deep.include({ bf: 1, pitchedBf: 0, pitches: 0, strikes: 0 })
+  })
+})
+
+describe('advanced counts by the game’s rules', function () {
+  const { rules } = PRESETS['ipride.C']
+  const SLOWPITCH = rulesForGame({
+    homeRules: { presetId: 'ipride.C', rules },
+    awayRules: { presetId: 'ipride.C', rules }
+  })
+
+  it('starts a slowpitch count at one strike', function () {
+    const plays = game([[{ ...flyOut, pitches: 'CFBX' }]])
+    const after = (rules: GameRulesForGame): number =>
+      linesOf(plays, HARD, rules).get(1)!.extra.advanced!.batting.twoStrikeThree
+    expect(after(SLOWPITCH)).equals(1)
+    expect(after(BASEBALL_GAME_RULES)).equals(0)
+  })
+
+  it('counts a foul-out as a strikeout only where the rules do', function () {
+    const plays = game([
+      [
+        { type: 'double', pitches: 'D', hit: FLY },
+        { type: 'strikeout', pitches: 'FF' }
+      ]
+    ])
+    plays[1].teamStation = { detail: { foulOut: true } }
+    const strikeouts = (rules: GameRulesForGame): number =>
+      linesOf(plays, HARD, rules).get(2)!.extra.advanced!.batting.risp.k
+    expect(strikeouts(SLOWPITCH)).equals(1)
+    expect(strikeouts(BASEBALL_GAME_RULES)).equals(0)
+  })
+
+  it('changes nothing on the simple line', function () {
+    const plays = game([
+      [
+        single,
+        { ...walk, moves: [[1, '1B', '2B']] },
+        strikeout,
+        flyOut,
+        flyOut
+      ],
+      [{ type: 'home_run', pitches: 'BE', hit: LINE }, strikeout]
+    ])
+    const simple = expandedGameStatLines(plays, teams, known)
+    if (simple.kind !== 'lines') throw new Error(simple.detail)
+    expect(
+      [...linesOf(plays).values()].map(line => ({
+        ...line,
+        extra: { ...line.extra, advanced: null }
+      }))
+    ).deep.equals(simple.lines)
+  })
+})

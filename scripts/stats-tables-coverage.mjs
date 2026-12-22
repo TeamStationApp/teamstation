@@ -40,6 +40,7 @@ import { build } from 'esbuild'
 import ts from 'typescript'
 
 import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
+import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
 
 const unitOnly = process.argv.includes('--unit')
@@ -64,7 +65,19 @@ const tsSuites = [
   // The box score's totals (M4).
   'src/app/screens/boxScoreTotals.test.ts',
   // The replay's totals (M5).
-  'src/common/replay/replayBoxScore.test.ts'
+  'src/common/replay/replayBoxScore.test.ts',
+  // The advanced counts, LBFP, and what builds and reads them.
+  'src/common/advancedStats.test.ts',
+  'src/common/battedBall.test.ts',
+  'src/common/pitchStrike.test.ts',
+  'src/common/statExtras.test.ts',
+  'src/server/stats/advancedStats.test.ts',
+  'src/server/stats/expandedStats.test.ts',
+  'src/server/stats/plateAppearances.test.ts',
+  'src/server/stats/rows.integration.test.ts',
+  'src/server/statsBuilder/builder.integration.test.ts',
+  'src/server/events/radarSpeeds.integration.test.ts',
+  'src/app/field/fieldModel.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */
@@ -188,6 +201,7 @@ for (const [index, suite] of appSuites.entries()) {
       'process.env.TS_SENTRY_DSN': JSON.stringify(''),
       'process.env.NODE_ENV': JSON.stringify('test')
     },
+    plugins: [...webSettings.plugins, pagedListStandInPlugin()],
     loader: ASSET_LOADER
   })
 }

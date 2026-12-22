@@ -59,6 +59,12 @@ export interface StatRowFilter {
   opponentDivisionId?: string
   /** Games against a team of a division of this class, as locked. */
   opponentDivisionClass?: string
+  /**
+   * Read each row's advanced counts too. They are most of what `extra`
+   * holds, so a caller that draws none leaves them in the database, and each
+   * row's `advanced` is null.
+   */
+  advanced?: boolean
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -200,7 +206,10 @@ export async function statRows(
       join.on('opponent_divisions.id', '=', opponentDivisionId)
     )
     .select([
-      'game_player_stats.extra as extra',
+      (filter.advanced === true
+        ? sql`game_player_stats.extra`
+        : sql`game_player_stats.extra - 'advanced'`
+      ).as('extra'),
       'game_player_stats.game_id as gameId',
       'game_player_stats.gumbo_id as gumboId',
       'gumbo_ids.user_id as userId',
