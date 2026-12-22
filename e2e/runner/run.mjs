@@ -165,6 +165,7 @@ import {
   hubsOf,
   isPhysical,
   leaseFirstFree,
+  unavailableReasons,
   webcamCropOf
 } from './mesh.mjs'
 import { requirePushed } from './pushed.mjs'
@@ -632,12 +633,16 @@ async function procureRole(
           role: role.role
         })
   }
-  const list = async () =>
-    candidates(await maestro.devices(), role.needs, {
+  // The last listing, for why the wait blocks.
+  let lastListed = []
+  const list = async () => {
+    lastListed = await maestro.devices()
+    return candidates(lastListed, role.needs, {
       allowCloud: config.allowCloud === true,
       taken,
       excluded
     })
+  }
   const lease = async devices =>
     await leaseFirstFree(maestro, devices, {
       ttlSec,
@@ -714,7 +719,12 @@ async function procureRole(
     sleep,
     hubs,
     say,
-    also: `${also}${shut}`
+    also: `${also}${shut}`,
+    why: async () =>
+      unavailableReasons(lastListed, role.needs, {
+        allowCloud: config.allowCloud === true,
+        excluded
+      })
   })
 }
 

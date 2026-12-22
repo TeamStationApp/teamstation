@@ -3,7 +3,7 @@
 // against each role by TeamStation's capabilities (capabilities.mjs),
 // physical first. Every id is qualified, `<id>@<node>`. Among equals, the
 // device on the node with fewer active leases wins. A held device (leased,
-// attached or busy) is skipped. A device another holder leases between the
+// attached, busy, or not listed `available`) is skipped. A device another holder leases between the
 // listing and this lease (DEVICE_IN_USE) is passed over for the next match.
 // A lease is renewed at two thirds of its window until it is released. The
 // calls and their error codes are maestro-d's, as the Mason client keeps
@@ -64,13 +64,87 @@ export function allMatchesExcluded(
   return [...new Set(matching.map(device => String(device.id)))].sort()
 }
 
-/** Whether a lease could take the device now. */
+/**
+ * Whether a lease could take the device now. Mason lists `available` only
+ * when it is true (Go `omitempty`), so a device without it is held: one
+ * preparing, failed preparation, under USB recovery or held for a
+ * CoreDevice reset.
+ */
 export const isFree = device =>
   device.ready !== false &&
   device.lease == null &&
   device.attached !== true &&
   device.busy !== true &&
-  device.available !== false
+  device.available === true
+
+/** The longest reason unavailableReason gives, in characters. */
+export const REASON_MAX = 120
+
+/** The text on one line, at most `max` characters (an ellipsis ends one cut short). */
+const clip = (text, max) => {
+  const line = String(text).replace(/\s+/g, ' ').trim()
+  return line.length <= max ? line : `${line.slice(0, max - 1)}…`
+}
+
+/**
+ * Why the listing says a lease could not take the device now, in a few
+ * words (at most REASON_MAX characters): its lease (holder and label), its
+ * preparation (`prep`: preparing, or not ready since when and why), its USB
+ * recovery and CoreDevice reset, attached or busy; `unavailable` when the
+ * listing says no more.
+ */
+export function unavailableReason(device) {
+  const parts = []
+  const { lease, prep } = device
+  if (lease != null) {
+    const { holder, label } = lease
+    if (holder != null && holder !== '')
+      parts.push(`leased by ${holder}${label ? ` (${label})` : ''}`)
+    else parts.push(label ? `leased (${label})` : 'leased')
+  }
+  if (prep?.state === 'preparing')
+    parts.push(prep.step ? `preparing (${prep.step})` : 'preparing')
+  else if (prep?.state === 'failed')
+    parts.push(
+      `not ready${prep.since ? ` since ${prep.since}` : ''}${prep.reason ? `: ${prep.reason}` : ''}`
+    )
+  const recovery = prep?.recovery
+  if (recovery?.coreDeviceReset?.state != null)
+    parts.push(`CoreDevice reset ${recovery.coreDeviceReset.state}`)
+  if (recovery?.usbAttempts > 0)
+    parts.push(
+      `USB recovery (${recovery.usbAttempts} attempt${recovery.usbAttempts === 1 ? '' : 's'})`
+    )
+  if (device.attached === true) parts.push('attached')
+  if (device.busy === true) parts.push('busy')
+  if (device.ready === false && prep?.state == null) parts.push('not ready')
+  return clip(parts.length === 0 ? 'unavailable' : parts.join(', '), REASON_MAX)
+}
+
+/**
+ * Why the listing's physical devices that meet the role's needs are not
+ * free: `<id>: <reason>` for each (unavailableReason), by id, joined with
+ * `; `, or '' when none is held. Cloud devices only when the machine allows
+ * them; one `excluded` names is left out (the block names it already).
+ */
+export function unavailableReasons(
+  devices,
+  needs,
+  { allowCloud = false, excluded } = {}
+) {
+  return devices
+    .filter(
+      device =>
+        isPhysical(device) &&
+        !isFree(device) &&
+        !isExcluded(device, excluded) &&
+        (allowCloud || device.location !== 'cloud') &&
+        matches(device, needs)
+    )
+    .map(device => `${device.id}: ${unavailableReason(device)}`)
+    .sort()
+    .join('; ')
+}
 
 /** How many devices each node has leased right now. */
 export function leasesByHub(devices) {

@@ -8,7 +8,8 @@ import { Blocked } from './secrets.mjs'
  * Asks `find` again every `pollMs` until it answers a device (the runner's
  * `find` leases it, so a device another holder takes first is only another
  * poll), or `minutes` pass. Answers what `find` answered; blocks with `no free physical <needs> (asked:
- * <hubs>)` at the end.
+ * <hubs>)` at the end, followed by ` (<why>)` when `why` answers why the
+ * matching devices are held (mesh.mjs unavailableReasons).
  */
 export async function waitForDevice(
   find,
@@ -20,6 +21,7 @@ export async function waitForDevice(
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
     hubs = async () => [],
     also = '',
+    why = async () => '',
     say = () => {}
   }
 ) {
@@ -28,10 +30,12 @@ export async function waitForDevice(
   for (;;) {
     const found = await find()
     if (found != null) return found
-    if (clock() >= until)
+    if (clock() >= until) {
+      const held = await why()
       throw new Blocked(
-        `no free physical ${describeNeed(needs)} (asked: ${(await hubs()).join(', ')})${also}`
+        `no free physical ${describeNeed(needs)} (asked: ${(await hubs()).join(', ')})${also}${held ? ` (${held})` : ''}`
       )
+    }
     if (!said)
       say(
         `no free physical ${describeNeed(needs)} yet; waiting up to ${minutes} min`

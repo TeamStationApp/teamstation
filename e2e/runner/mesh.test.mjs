@@ -31,8 +31,11 @@ import {
   leaseFirstFree,
   leasesByHub,
   nodeOf,
+  REASON_MAX,
   releaseLeasesByHolder,
   renewEvery,
+  unavailableReason,
+  unavailableReasons,
   webcamCropOf
 } from './mesh.mjs'
 import {
@@ -659,6 +662,130 @@ describe('the mesh', () => {
   })
 })
 
+describe('why a device is not free', () => {
+  // As Mason lists it: `available` only when true (Go omitempty).
+  const held = (id, extra = {}) => {
+    const device = { ...meshDevice(id), ...extra }
+    delete device.available
+    return device
+  }
+
+  it('takes only a device Mason lists as available', () => {
+    assert.equal(isFree(meshDevice('FREE')), true)
+    assert.equal(isFree(held('MISSING')), false)
+    assert.equal(isFree({ ...meshDevice('NO'), available: false }), false)
+    assert.equal(isFree({ ...meshDevice('YES'), available: true }), true)
+    // available, but the listing holds it otherwise.
+    assert.equal(isFree({ ...meshDevice('A'), attached: true }), false)
+    assert.equal(isFree({ ...meshDevice('B'), busy: true }), false)
+    assert.equal(isFree({ ...meshDevice('C'), lease: { id: 'l' } }), false)
+    assert.deepEqual(
+      candidates(
+        [held('PREP', { prep: { state: 'preparing' } }), meshDevice('OK')],
+        ['ios-phone']
+      ).map(device => device.id),
+      ['OK@node-m']
+    )
+  })
+
+  it('names the lease, the preparation, the recovery and the hold', () => {
+    const cases = [
+      [
+        { lease: { id: 'l', holder: 'alice', label: 'lane 3' } },
+        'leased by alice (lane 3)'
+      ],
+      [{ lease: { id: 'l', holder: 'alice' } }, 'leased by alice'],
+      [{ lease: { id: 'l', label: 'lane 3' } }, 'leased (lane 3)'],
+      [{ lease: { id: 'l' } }, 'leased'],
+      [
+        { prep: { state: 'preparing', step: 'install' } },
+        'preparing (install)'
+      ],
+      [{ prep: { state: 'preparing' } }, 'preparing'],
+      [
+        {
+          prep: {
+            state: 'failed',
+            since: '2026-12-21T12:00:00Z',
+            reason: 'Timed out waiting\nfor the tunnel'
+          }
+        },
+        'not ready since 2026-12-21T12:00:00Z: Timed out waiting for the tunnel'
+      ],
+      [{ prep: { state: 'failed' } }, 'not ready'],
+      [
+        { prep: { state: 'ready', recovery: { usbAttempts: 1 } } },
+        'USB recovery (1 attempt)'
+      ],
+      [
+        {
+          prep: {
+            state: 'failed',
+            reason: 'gone',
+            recovery: {
+              usbAttempts: 3,
+              coreDeviceReset: {
+                state: 'draining',
+                devices: ['X'],
+                wantedSince: '2026-12-21T12:00:00Z',
+                dueAt: '2026-12-21T12:05:00Z',
+                drainAt: '2026-12-21T12:10:00Z'
+              }
+            }
+          }
+        },
+        'not ready: gone, CoreDevice reset draining, USB recovery (3 attempts)'
+      ],
+      [{ attached: true }, 'attached'],
+      [{ busy: true }, 'busy'],
+      [{ ready: false }, 'not ready'],
+      [{}, 'unavailable']
+    ]
+    for (const [extra, reason] of cases)
+      assert.equal(unavailableReason(held('P', extra)), reason)
+  })
+
+  it('cuts a long reason short', () => {
+    const reason = unavailableReason(
+      held('P', { prep: { state: 'failed', reason: 'x'.repeat(500) } })
+    )
+    assert.equal(reason.length, REASON_MAX)
+    assert.ok(reason.startsWith('not ready: xxx'))
+    assert.ok(reason.endsWith('…'))
+  })
+
+  it('lists each held match by id, leaving out free, excluded, cloud and other-class devices', () => {
+    const devices = [
+      held('B', { lease: { id: 'l', holder: 'alice' } }),
+      held('A', {
+        prep: {
+          state: 'failed',
+          since: '2026-12-21T12:00:00Z',
+          reason: 'Timed out waiting'
+        }
+      }),
+      meshDevice('FREE'),
+      held('GONE'),
+      held('CLOUD', { location: 'cloud' }),
+      held('PAD', { capabilities: { class: 'ipad', features: [] } }),
+      held('SIM', { kind: 'simulator' })
+    ]
+    const excluded = excludedSet(['GONE@node-m'])
+    assert.equal(
+      unavailableReasons(devices, ['ios-phone'], { excluded }),
+      'A@node-m: not ready since 2026-12-21T12:00:00Z: Timed out waiting; B@node-m: leased by alice'
+    )
+    assert.equal(
+      unavailableReasons(devices, ['ios-phone'], {
+        allowCloud: true,
+        excluded
+      }),
+      'A@node-m: not ready since 2026-12-21T12:00:00Z: Timed out waiting; B@node-m: leased by alice; CLOUD@node-m: unavailable'
+    )
+    assert.equal(unavailableReasons([meshDevice('FREE')], ['ios-phone']), '')
+  })
+})
+
 describe('waiting for a device', () => {
   it('waits, then blocks with the capability set and the hubs asked', async () => {
     let now = 0
@@ -690,6 +817,34 @@ describe('waiting for a device', () => {
     assert.equal(asked, 5)
     assert.deepEqual(said, [
       'no free physical ios-phone camera yet; waiting up to 1 min'
+    ])
+  })
+
+  it('blocks naming why each matching device is held', async () => {
+    let now = 0
+    const said = []
+    await assert.rejects(
+      waitForDevice(async () => undefined, ['ios-phone'], {
+        minutes: 1,
+        clock: () => now,
+        sleep: async ms => (now += ms),
+        hubs: async () => ['milk'],
+        also: ' (excluded: C@milk)',
+        why: async () =>
+          'A@milk: not ready since 2026-12-21T12:00:00Z: Timed out waiting; B@milk: leased by alice',
+        say: line => said.push(line)
+      }),
+      error => {
+        assert.equal(
+          error.message,
+          'no free physical ios-phone (asked: milk) (excluded: C@milk) (A@milk: not ready since 2026-12-21T12:00:00Z: Timed out waiting; B@milk: leased by alice)'
+        )
+        return true
+      }
+    )
+    // Only the block says why; the wait's first line is as before.
+    assert.deepEqual(said, [
+      'no free physical ios-phone yet; waiting up to 1 min'
     ])
   })
 

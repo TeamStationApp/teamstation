@@ -44,7 +44,10 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    names, else Mason's `DEV_SPACE`: see "Stacks") and takes down after; per role a
    free physical device on a Mason node (see "Devices through Mason"), else
    a simulator where the spec allows one,
-   else it waits `deviceWaitMinutes` and blocks (a device another holder
+   else it waits `deviceWaitMinutes` and blocks, naming each matching
+   device the last listing held and why (its lease, its preparation, USB
+   recovery or a CoreDevice reset; only a device Mason lists as
+   `available: true` is free) (a device another holder
    leases between the listing and the run's lease, `DEVICE_IN_USE`, is
    passed over for the next free match, else the role
    goes on as though none had been free); the Mason build of the

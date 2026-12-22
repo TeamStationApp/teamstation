@@ -2359,7 +2359,10 @@ describe('the runner', () => {
     )
     assert.deepEqual(
       [never.code, never.result.reason],
-      [2, 'no free physical ios-phone (asked: node-m, node-k)']
+      [
+        2,
+        'no free physical ios-phone (asked: node-m, node-k) (HELD@node-m: leased)'
+      ]
     )
     assert.equal(
       maestro.calls.some(call => call[0] === 'createDevice'),
@@ -4010,7 +4013,7 @@ describe('the runner', () => {
         [
           2,
           'blocked',
-          'no free physical ios-phone (asked: node-m, node-k), and no simulator slots (simulatorSlots 0)'
+          'no free physical ios-phone (asked: node-m, node-k), and no simulator slots (simulatorSlots 0) (HELD@node-m: leased)'
         ]
       )
       assert.equal(creates(maestro), 0)
@@ -4186,7 +4189,7 @@ describe('the runner', () => {
       )
       assert.equal(
         result.reason,
-        'no free physical ios-phone (asked: node-m, node-k) (excluded: A@node-k)'
+        'no free physical ios-phone (asked: node-m, node-k) (excluded: A@node-k) (HELD@node-m: leased)'
       )
       assert.deepEqual(leases(maestro), [])
     })
@@ -4637,6 +4640,32 @@ describe('the runner', () => {
       assert.ok(said.includes('app: physical ios-phone IPHONE1@node-m leased'))
     })
 
+    it('takes no phone Mason lists without available, and blocks saying it is preparing', async () => {
+      // Mason omits available while a phone prepares (Go omitempty).
+      const iphone = meshDevice('IPHONE1')
+      delete iphone.available
+      iphone.prep = {
+        state: 'failed',
+        since: '2026-12-21T12:00:00Z',
+        reason: 'Timed out waiting for WebDriverAgent'
+      }
+      const maestro = fakeMaestro({ devices: [iphone] })
+      let now = 0
+      const { code, result } = await runOne(
+        options(),
+        depsOf({ maestro, clock: () => now, sleep: async ms => (now += ms) })
+      )
+      assert.deepEqual(
+        [code, result.status, result.reason],
+        [
+          2,
+          'blocked',
+          'no free physical ios-phone (asked: node-m, node-k) (IPHONE1@node-m: not ready since 2026-12-21T12:00:00Z: Timed out waiting for WebDriverAgent)'
+        ]
+      )
+      assert.deepEqual(leases(maestro), [])
+    })
+
     it('blocks at the deadline with the no-device reason, not a harness-error, and a simulator where allowed', async () => {
       const maestro = fakeMaestro({
         devices: [meshDevice('IPHONE1')],
@@ -4649,7 +4678,11 @@ describe('the runner', () => {
       )
       assert.deepEqual(
         [code, result.status, result.reason],
-        [2, 'blocked', 'no free physical ios-phone (asked: node-m, node-k)']
+        [
+          2,
+          'blocked',
+          'no free physical ios-phone (asked: node-m, node-k) (IPHONE1@node-m: leased)'
+        ]
       )
       assert.equal(runs.length, 0)
       const sim = needsOf({
