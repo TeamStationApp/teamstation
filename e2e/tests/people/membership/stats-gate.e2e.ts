@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { signedOutUnlessAs } from '../../../core/accountSession'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { checkMotion } from '../../../core/motion'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -9,6 +10,7 @@ import {
   type StackControl,
   type WebSession
 } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import { centreButtonScript } from '../../../rigs/people/guardianPagesLogic'
 import {
   signInCodeOf,
@@ -145,6 +147,12 @@ interface Phone {
   open: (path: string) => Promise<void>
   /** Taps the control whose text is `text`. */
   press: (text: string) => Promise<void>
+  /**
+   * Taps it as `press` does, waits for `says`, and on the desktop browser,
+   * whose page can be read frame by frame, checks that everything the tap
+   * changed eased.
+   */
+  pressAndWatch: (text: string, says: string) => Promise<void>
 }
 
 const safari = (ctx: HarnessContext): boolean =>
@@ -160,7 +168,22 @@ async function safariPhone(ctx: HarnessContext): Promise<any> {
 
 function phoneOf(ctx: HarnessContext, m: any, web?: WebSession): Phone {
   const origin = originOf(ctx)
-  return {
+  // In the phone-sized window the floating tab bar covers the foot of
+  // the page, where the request form's button sits. maestro-d's web
+  // driver does not centre an element, so the page scrolls it to the
+  // middle itself before the tap.
+  const centre = async (text: string): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text, role: 'button' },
+      timeout: 15000
+    })
+    await m.evalBrowserScript({ script: centreButtonScript(text) })
+    await m.waitForAnimationToEnd()
+  }
+  const tap = async (text: string): Promise<void> => {
+    await m.tapOn({ text, role: 'button', timeout: 15000 })
+  }
+  const phone: Phone = {
     m,
     open: async path => {
       if (web == null) {
@@ -175,19 +198,32 @@ function phoneOf(ctx: HarnessContext, m: any, web?: WebSession): Phone {
         await m.tapOn({ text })
         return
       }
-      // In the phone-sized window the floating tab bar covers the foot of
-      // the page, where the request form's button sits. maestro-d's web
-      // driver does not centre an element, so the page scrolls it to the
-      // middle itself before the tap.
-      await m.scrollUntilVisible({
-        element: { text, role: 'button' },
-        timeout: 15000
-      })
-      await m.evalBrowserScript({ script: centreButtonScript(text) })
-      await m.waitForAnimationToEnd()
-      await m.tapOn({ text, role: 'button', timeout: 15000 })
+      await centre(text)
+      await tap(text)
+    },
+    pressAndWatch: async (text, says) => {
+      const shows = async (): Promise<void> => {
+        await m.assertVisible({ text: says, timeout: 15000 })
+      }
+      if (web == null) {
+        await phone.press(text)
+        await shows()
+        return
+      }
+      await centre(text)
+      const report = await checkMotion(
+        web.page,
+        text,
+        async () => {
+          await tap(text)
+          await shows()
+        },
+        { dir: ctx.artifact('motion'), strict: true }
+      )
+      expect(report.changed, `${text}: something changed`).equals(true)
     }
   }
+  return phone
 }
 
 /** A guest: nobody signed in. */
@@ -348,14 +384,13 @@ async function requestFromStats(ctx: HarnessContext): Promise<void> {
     { expect: [{ text: REQUEST }, { text: NO_SHEET, absent: true }] },
     phone.m
   )
-  await phone.press(REQUEST)
-  await phone.m.assertVisible({ text: 'Send request', timeout: 15000 })
-  await phone.m.assertNotVisible({ text: NO_SHEET })
-  await phone.press('Send request')
-  await phone.m.assertVisible({
-    text: 'Membership request sent',
-    timeout: 15000
-  })
+  const ask = async (): Promise<void> => {
+    await phone.pressAndWatch(REQUEST, 'Send request')
+    await phone.m.assertNotVisible({ text: NO_SHEET })
+    await phone.pressAndWatch('Send request', 'Membership request sent')
+  }
+  if (safari(ctx)) await ask()
+  else await recordScreen(phone.m, ctx.runDir, 'membership-team-stats', ask)
   const asFollower = await getAs(ctx, follower)
   await ctx.checkpoint(
     'stats-request-sent',
@@ -400,6 +435,8 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/MembershipAccess.tsx',
+    'src/app/components/Button.tsx',
+    'src/app/components/CrossFade.tsx',
     'src/app/screens/PublicTeamContent.tsx',
     'src/app/screens/GameScreen.tsx',
     'src/app/screens/LoginScreen.tsx',

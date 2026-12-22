@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -6,14 +6,24 @@ import {
   StyleSheet,
   Text,
   type TextStyle,
+  View,
   type ViewStyle
 } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { CENTRE_LANE, CrossFade } from './CrossFade'
 import { useFittedText } from './fittedText'
+import { GlassLabelSizer } from './glassLabelSizer'
 import type { IconName } from './Icon'
+import { SIZE_MOTION, useEasedOpacity } from './presenceMotion'
+import { useMotionPreference } from './useMotionPreference'
 
 export type ButtonKind = 'primary' | 'secondary' | 'dark' | 'text'
 
@@ -52,6 +62,13 @@ export interface ButtonProps {
   testID?: string
   /** Points the target reaches past a shell drawn shorter than 48. */
   hitSlop?: number
+  /**
+   * Eases what it says, rather than swap it: busy, it keeps its label's
+   * width while the spinner fades in over the label's place; a new label
+   * fades in as the width eases to it; and it dims and brightens over a
+   * moment. For a label that is never shrunk (`fit`).
+   */
+  eases?: boolean
 }
 
 /**
@@ -69,26 +86,32 @@ export interface ButtonProps {
  * outdoors, sometimes by somebody holding something else.
  */
 export function Button(props: ButtonProps): React.ReactElement {
+  return props.eases === true ? (
+    <EasingButton {...props} />
+  ) : (
+    <PlainButton {...props} />
+  )
+}
+
+/** What both ways of drawing a button share: its colours, shape and size. */
+function useButtonLook(props: ButtonProps): {
+  inert: boolean
+  markColor: string
+  labelStyles: StyleProp<TextStyle>
+  shell: (pressed: boolean) => StyleProp<ViewStyle>
+} {
   const {
-    label,
     shape = 'pill',
     compact = false,
     small = false,
-    accessibilityLabel,
     color,
     textColor,
-    onPress,
     kind = 'primary',
     disabled = false,
     busy = false,
-    busyLabel,
     block = false,
-    icon,
     style,
-    labelStyle,
-    testID,
-    hitSlop,
-    fit
+    labelStyle
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -100,7 +123,6 @@ export function Button(props: ButtonProps): React.ReactElement {
       : kind === 'dark'
         ? theme.darkButtonTextColor
         : theme.primaryTextColor
-  const fitted = useFittedText(fit, (busy ? busyLabel : label) ?? '')
   const labelStyles: StyleProp<TextStyle> = [
     styles.label,
     styles[`${kind}Label`],
@@ -109,38 +131,57 @@ export function Button(props: ButtonProps): React.ReactElement {
     textColor != null && { color: textColor },
     labelStyle
   ]
+  const shell = (pressed: boolean): StyleProp<ViewStyle> => [
+    styles.base,
+    styles[kind],
+    color != null && { backgroundColor: color },
+    kind !== 'text' && styles.raised,
+    block && styles.block,
+    pressed && !inert && styles[`${kind}Pressed`],
+    pressed && !inert && kind !== 'text' && styles.lowered,
+    shape === 'rounded' && { borderRadius: theme.rem(theme.radiusRem) },
+    compact && {
+      height: 36,
+      minHeight: 36,
+      borderRadius: 18,
+      paddingHorizontal: pillPadding(36)
+    },
+    style
+  ]
+  return { inert, markColor, labelStyles, shell }
+}
+
+/** What a button is to a finger and to a screen reader. */
+function buttonTarget(
+  props: ButtonProps,
+  inert: boolean
+): React.ComponentProps<typeof Pressable> {
+  const { accessibilityLabel, busy = false, testID, hitSlop, onPress } = props
+  return {
+    accessibilityRole: 'button',
+    accessibilityLabel,
+    accessibilityState: { disabled: inert, busy },
+    testID: testID ?? 'settings-pill-button',
+    'aria-busy': busy,
+    disabled: inert,
+    hitSlop,
+    onPress
+  }
+}
+
+function PlainButton(props: ButtonProps): React.ReactElement {
+  const { label, busy = false, busyLabel, icon, fit } = props
+  const styles = getStyles(useTheme())
+  const { inert, markColor, labelStyles, shell } = useButtonLook(props)
+  const fitted = useFittedText(fit, (busy ? busyLabel : label) ?? '')
   const size = StyleSheet.flatten(labelStyles)?.fontSize
 
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: inert, busy }}
-      testID={testID ?? 'settings-pill-button'}
-      aria-busy={busy}
-      disabled={inert}
-      hitSlop={hitSlop}
-      onPress={onPress}
+      {...buttonTarget(props, inert)}
       ref={fitted.box}
       onLayout={fitted.handleLayout}
-      style={({ pressed }) => [
-        styles.base,
-        styles[kind],
-        color != null && { backgroundColor: color },
-        kind !== 'text' && styles.raised,
-        block && styles.block,
-        pressed && !inert && styles[`${kind}Pressed`],
-        pressed && !inert && kind !== 'text' && styles.lowered,
-        inert && styles.inert,
-        shape === 'rounded' && { borderRadius: theme.rem(theme.radiusRem) },
-        compact && {
-          height: 36,
-          minHeight: 36,
-          borderRadius: 18,
-          paddingHorizontal: pillPadding(36)
-        },
-        style
-      ]}
+      style={({ pressed }) => [inert && styles.inert, shell(pressed)]}
     >
       {(!busy || busyLabel != null) && (
         <>
@@ -165,6 +206,130 @@ export function Button(props: ButtonProps): React.ReactElement {
     </Pressable>
   )
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+/** `Button` with `eases`. */
+function EasingButton(props: ButtonProps): React.ReactElement {
+  const { label, busy = false, busyLabel, icon } = props
+  const styles = getStyles(useTheme())
+  const { inert, markColor, labelStyles, shell } = useButtonLook(props)
+  // An animated style cannot be one of a function's, so it holds this itself.
+  const [pressed, setPressed] = useState(false)
+  const dim = useEasedOpacity(inert ? INERT_OPACITY : 1)
+  const spinner = <ActivityIndicator color={markColor} />
+  const face = (words: React.ReactNode, busyToo: boolean): React.ReactNode => (
+    <View style={styles.face}>
+      {icon != null && (
+        <ButtonIcon name={icon} size={1.125} color={markColor} />
+      )}
+      {words}
+      {busyToo && spinner}
+    </View>
+  )
+  // Busy without words of its own, it is a spinner in its label's room.
+  const alone = busy && busyLabel == null
+  const words = (busy ? busyLabel : undefined) ?? label
+  const { room, sizer, measured } = useEasedRoom(`${words}\n${busy && !alone}`)
+  return (
+    <AnimatedPressable
+      {...buttonTarget(props, inert)}
+      // Its words are drawn twice while they change, and not at all under a
+      // spinner: it says the ones it stands for.
+      accessibilityLabel={props.accessibilityLabel ?? words}
+      onPressIn={() => {
+        setPressed(true)
+      }}
+      onPressOut={() => {
+        setPressed(false)
+      }}
+      style={[shell(pressed), dim]}
+    >
+      <Animated.View testID="button-room" style={room} />
+      <View style={styles.clip}>
+        <View style={CENTRE_LANE}>
+          {/* The words at their own width, unseen: what the room eases to. */}
+          <View
+            ref={sizer}
+            onLayout={event => {
+              measured(event.nativeEvent.layout.width)
+            }}
+            aria-hidden
+            style={styles.sizer}
+          >
+            {face(
+              <GlassLabelSizer text={words} style={labelStyles} />,
+              busy && !alone
+            )}
+          </View>
+          <CrossFade
+            change={alone ? 'spinner' : `words:${words}:${busy}`}
+            align="center"
+          >
+            {alone
+              ? spinner
+              : face(
+                  <Text numberOfLines={1} style={labelStyles}>
+                    {words}
+                  </Text>,
+                  busy
+                )}
+          </CrossFade>
+        </View>
+      </View>
+    </AnimatedPressable>
+  )
+}
+
+/** The width of a view as just laid out; none for one that is not. */
+function widthNow(
+  view: React.ComponentRef<typeof View> | null
+): number | undefined {
+  const node = view as unknown as HTMLElement | null
+  const width = node?.getBoundingClientRect().width ?? 0
+  return width > 0 ? width : undefined
+}
+
+/**
+ * The room a button keeps for its words: as wide as the `sizer`, which holds
+ * them unseen. It eases to the width of new words (`content`), from where it
+ * stands, and takes any other change of width (a font, the text size) at once,
+ * as it does every change under Reduce Motion.
+ */
+function useEasedRoom(content: string): {
+  room: ReturnType<typeof useAnimatedStyle>
+  sizer: React.RefObject<React.ComponentRef<typeof View> | null>
+  /** Told the sizer's width whenever its layout reports one. */
+  measured: (width: number) => void
+} {
+  const reduced = useMotionPreference(true)
+  const width = useSharedValue(0)
+  const ref = useRef<React.ComponentRef<typeof View>>(null)
+  /** The width it stands at or eases to. */
+  const target = useRef<number | undefined>(undefined)
+  const take = (next: number | undefined, eased: boolean): void => {
+    const before = target.current
+    // A layout is told in whole points on the web: not a change of its own.
+    if (next == null || Math.abs(next - (before ?? 0)) < 1) return
+    target.current = next
+    width.value = eased && before != null ? withTiming(next, SIZE_MOTION) : next
+  }
+  useLayoutEffect(() => {
+    take(widthNow(ref.current), !reduced)
+    // New words alone ease: `take` reads the rest as it is now.
+  }, [content])
+  const room = useAnimatedStyle(() => ({ width: width.value }))
+  return {
+    room,
+    sizer: ref,
+    measured: next => {
+      take(next, false)
+    }
+  }
+}
+
+/** How dim a button that cannot be pressed is. */
+const INERT_OPACITY = 0.5
 
 const getStyles = cacheStyles((theme: Theme) => ({
   base: {
@@ -192,8 +357,17 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignSelf: 'stretch'
   },
   inert: {
-    opacity: 0.5
+    opacity: INERT_OPACITY
   },
+  // The words, and what stands beside them, as the button's own row.
+  face: {
+    flexDirection: 'row',
+    gap: theme.rem(theme.spaceXsRem),
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  sizer: { position: 'absolute', opacity: 0 },
+  clip: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   label: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

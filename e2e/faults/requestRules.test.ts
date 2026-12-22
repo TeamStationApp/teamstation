@@ -152,6 +152,12 @@ describe('request classes', function () {
       undefined
     )
     expect(name('GET', '/api/v1/teams')).equals(undefined)
+    // A game's recap alone: neither the game nor another of its reads.
+    expect(name('GET', '/api/v1/games/gam_1/recap')).equals('recap')
+    expect(name('GET', '/api/v1/games/gam_1')).equals(undefined)
+    expect(name('GET', '/api/v1/games/gam_1/recap/x')).equals(undefined)
+    expect(name('GET', '/api/v1/games/gam_1/events')).equals(undefined)
+    expect(name('POST', '/api/v1/games/gam_1/recap')).equals(undefined)
     expect(requestClass('POST', `${C}/messages`)?.conversation).equals('cnv_1')
     expect(
       requestClass('GET', '/api/v1/chat/attachments/a')?.conversation
