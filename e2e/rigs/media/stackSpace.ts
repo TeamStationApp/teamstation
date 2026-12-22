@@ -63,6 +63,10 @@ import type { HarnessContext, StackControl } from '../../core/spec'
  *                                      app and key; `broadcast-status` and
  *                                      `broadcast-stop` take its id
  *                                      → { id, mode, label, t0, events, ... }
+ *   copy-video   { videoId, toVideoId, wait? }
+ *                                      a video's objects copied to another
+ *                                      video row's place in the stack's Space
+ *                                      → { videoId, copied }, or { job }
  *   recording    { gameId, title, startAt, seconds, wait? }
  *                                      the catalogue's 640x360 recording cut
  *                                      to `seconds` and taken in by the app's
@@ -141,6 +145,14 @@ export interface StackMedia {
   testPatternLive: (options: TestPatternLiveOptions) => Promise<Broadcast>
   /** A recording of the game taken in by the app's own ingest, as an upload is. */
   recording: (options: RecordingOptions) => Promise<RecordedVideo>
+  /**
+   * A video's objects copied within the stack's Space to another video
+   * row's place, so that row plays the same recording; polled until done.
+   */
+  copyVideo: (options: {
+    videoId: string
+    toVideoId: string
+  }) => Promise<{ videoId: string; copied: number }>
   /** A long action's progress. */
   mediaJob: (id: string) => Promise<MediaJob>
   /** A PNG of a lavfi source, on the pages stand-in. */
@@ -432,6 +444,18 @@ export function stackMedia(
         `the recording ${options.title}`,
         every
       )) as RecordedVideo
+    },
+    copyVideo: async options => {
+      const { job } = (await call('copy-video', {
+        ...options,
+        wait: false
+      })) as { job: string }
+      return (await untilMediaJob(
+        media,
+        job,
+        `the copy of ${options.videoId}`,
+        every
+      )) as { videoId: string; copied: number }
     },
     mediaJob: async id => await call('media-job', { id }),
     still: async options => await call('still', options),
