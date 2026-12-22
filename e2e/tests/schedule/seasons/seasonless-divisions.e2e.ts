@@ -1035,6 +1035,9 @@ async function seasonAddExisting(ctx: HarnessContext): Promise<void> {
   await pressNamed(web, 'Add Division')
   await pressNamed(web, 'Add existing division')
   await labelled(web, `Add ${n('Minors')}`)
+  await settle(web)
+  // The last of the league's rows, under the tab bar at a phone's height.
+  await bringIntoView(web, `Add ${n('Minors')}`)
   // Back to the Season screen is the stack's move; the list grows in as the
   // screen reads the season again.
   await pressNamed(web, `Add ${n('Minors')}`)
