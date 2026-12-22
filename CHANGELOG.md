@@ -62,6 +62,7 @@
 - fixed: Searching for people by name no longer waits about two seconds on each search
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
+- changed: Builds: `npm run -s motion-check` runs its job in a browser leased from the Mason hub, under `npm run -s e2e -- exec`, instead of a Chrome it installs and launches itself; a job's steps drive the page through Mason's commands, and the reduced-motion steps fail as unrun until Mason can set Reduce Motion on a browser
 
 ## 1.6.2 (2026-12-18)
 

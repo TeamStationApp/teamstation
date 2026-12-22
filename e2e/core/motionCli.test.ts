@@ -5,17 +5,21 @@ import { join, resolve } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { MaestroDevice } from './maestro'
 import {
+  evalBody,
+  evalValue,
   exitCode,
   type JobBrowser,
-  type JobPage,
-  launchError,
-  launchOptions,
-  needsBrowser,
+  LEASE_SEC,
+  masonBrowser,
+  masonMotionPage,
+  type Media,
+  NO_REDUCED_MOTION,
   parseArgs,
-  refusal,
   runJob,
   SETUP,
+  stripOf,
   summaryOf,
   UNCHANGED,
   unsettled
@@ -28,7 +32,8 @@ type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
 /**
  * A browser whose pages answer each `stop()` with the next of `stops` (the
  * last one repeats): by default `a` snaps (`moves`), or eases a few pixels.
- * Its contexts are numbered in the log as they are created.
+ * Its sessions are numbered in the log as they are opened; `refuse` names
+ * a mode it cannot run.
  */
 function fakeBrowser(
   moves: boolean,
@@ -38,42 +43,36 @@ function fakeBrowser(
       { t: 10, boxes: { a: [0, moves ? 100 : 496, 10, 10, 1, 1] } },
       { t: 30, boxes: { a: [0, moves ? 100 : 492, 10, 10, 1, 1] } }
     ]
-  ]
+  ],
+  refuse?: 'motion' | 'reduced'
 ): { browser: JobBrowser; log: string[] } {
   const log: string[] = []
   let stopped = 0
-  let contexts = 0
-  const newPage = async (context: number): Promise<JobPage> => {
-    const page = {
-      goto: async (url: string) => log.push(`goto ${url} in ${context}`),
-      setViewport: async (v: object) =>
-        log.push(`viewport ${JSON.stringify(v)}`),
-      emulateMediaFeatures: async (f: Array<{ value: string }>) =>
-        log.push(`media ${f[0].value}`),
-      close: async () => log.push('close page'),
-      evaluate: async (script: string) => {
-        if (script === 'performance.now()') return 0
-        if (script === 'window.__motion.quietFor()') return 1000
-        if (script === 'window.__motion.stop()')
-          return {
-            frames: stops[Math.min(stopped++, stops.length - 1)],
-            tracks: { a: { label: 'a', text: false } },
-            viewport
-          }
-        return undefined
+  let sessions = 0
+  const evaluate = async (script: string): Promise<unknown> => {
+    if (script === 'performance.now()') return 0
+    if (script === 'window.__motion.quietFor()') return 1000
+    if (script === 'window.__motion.stop()')
+      return {
+        frames: stops[Math.min(stopped++, stops.length - 1)],
+        tracks: { a: { label: 'a', text: false } },
+        viewport
       }
-    }
-    return page as unknown as JobPage
+    return undefined
   }
   const browser: JobBrowser = {
-    createBrowserContext: async () => {
-      const context = ++contexts
+    cannotRun: mode => (mode === refuse ? `no ${mode} here` : null),
+    open: async (mode, page) => {
+      const session = ++sessions
+      log.push(
+        `open ${mode} ${page.url} ${JSON.stringify(page.viewport)} as ${session}`
+      )
       return {
-        newPage: async () => await newPage(context),
-        close: async () => log.push(`close ${context}`)
+        page: { device: {} as unknown as MaestroDevice, evaluate },
+        motion: { evaluate },
+        close: async () => log.push(`close ${session}`)
       }
-    },
-    close: async () => undefined
+    }
   }
   return { browser, log }
 }
@@ -85,7 +84,7 @@ describe('motionCli', () => {
     const out = mkdtempSync(join(tmpdir(), 'motion-job-'))
     const results = await runJob(
       {
-        url: 'http://localhost/x',
+        url: 'https://example.test/x',
         quietMs: 0,
         setup: async () => log.push('setup'),
         steps: [
@@ -113,16 +112,11 @@ describe('motionCli', () => {
       'reduced remove 1',
       'reduced only reduced 1'
     ])
-    expect(log.filter(l => l.startsWith('media'))).to.deep.equal([
-      'media no-preference',
-      'media reduce'
-    ])
-    expect(log).to.include(`viewport ${JSON.stringify(viewport)}`)
-    // Each mode in a fresh browser context, closed after its steps.
-    expect(log.filter(l => /^(goto|close)/.test(l))).to.deep.equal([
-      'goto http://localhost/x in 1',
+    // Each mode in a fresh browser at the default viewport, closed after its steps.
+    expect(log.filter(l => /^(open|close)/.test(l))).to.deep.equal([
+      `open motion https://example.test/x ${JSON.stringify(viewport)} as 1`,
       'close 1',
-      'goto http://localhost/x in 2',
+      `open reduced https://example.test/x ${JSON.stringify(viewport)} as 2`,
       'close 2'
     ])
     expect(lines[0]).to.match(
@@ -341,38 +335,213 @@ describe('motionCli', () => {
     )
   })
 
-  it('refuses a Mac unless overridden', () => {
-    expect(refusal('darwin', {})).to.match(/runs on a test machine/)
-    expect(refusal('darwin', { MOTION_CHECK_LOCAL: '1' })).to.equal(null)
-    expect(refusal('linux', {})).to.equal(null)
-  })
-
-  it('launches without the sandbox only as root or when asked', () => {
-    expect(launchOptions(0, {}).args).to.deep.equal(['--no-sandbox'])
-    expect(launchOptions(501, {}).args).to.deep.equal([])
-    expect(
-      launchOptions(501, { MOTION_CHECK_NO_SANDBOX: '1' }).args
-    ).to.deep.equal(['--no-sandbox'])
-    expect(
-      launchOptions(501, { MOTION_CHECK_NO_SANDBOX: '0' }).args
-    ).to.deep.equal([])
-    expect(launchOptions(undefined, {}).headless).to.equal(true)
-  })
-
-  it('names the sandbox opt-in in a launch error about the sandbox', () => {
-    expect(launchError('No usable sandbox!')).to.equal(
-      'No usable sandbox! (MOTION_CHECK_NO_SANDBOX=1 runs Chrome without its sandbox)'
+  it('fails each step of a mode the browser cannot run, unrun and never clean', async () => {
+    const { browser, log } = fakeBrowser(false, undefined, 'reduced')
+    const lines: string[] = []
+    const results = await runJob(
+      {
+        url: 'u',
+        quietMs: 0,
+        steps: [
+          { label: 'open', act: async () => undefined },
+          {
+            label: 'only motion',
+            modes: ['motion'],
+            act: async () => undefined
+          },
+          { label: 'close', act: async () => undefined }
+        ]
+      },
+      browser,
+      mkdtempSync(join(tmpdir(), 'motion-job-')),
+      ['motion', 'reduced'],
+      line => lines.push(line)
     )
-    expect(launchError('Failed to launch')).to.equal('Failed to launch')
+    expect(
+      results.map(r => `${r.mode} ${r.label} ${r.error ?? 'ran'}`)
+    ).to.deep.equal([
+      'motion open ran',
+      'motion only motion ran',
+      'motion close ran',
+      'reduced open no reduced here',
+      'reduced close no reduced here'
+    ])
+    expect(lines.slice(3)).to.deep.equal([
+      'ERR  reduced open: no reduced here',
+      'ERR  reduced close: no reduced here'
+    ])
+    // No browser is opened for the mode that cannot run.
+    expect(log.filter(l => l.startsWith('open'))).to.have.length(1)
+    expect(exitCode(results)).to.equal(2)
   })
 
-  it('installs Chrome only when it is missing and none is named', () => {
-    expect(needsBrowser('/x/chrome', () => false, {})).to.equal(true)
-    expect(needsBrowser('/x/chrome', () => true, {})).to.equal(false)
-    expect(
-      needsBrowser('/x/chrome', () => false, {
-        PUPPETEER_EXECUTABLE_PATH: '/y'
-      })
-    ).to.equal(false)
+  it('wraps a script for evalBrowserScript and reads its value back', () => {
+    expect(evalBody(' window.__motion.stop(); ')).to.equal(
+      'return JSON.stringify({ v: await (\nwindow.__motion.stop()\n) })'
+    )
+    expect(evalValue({ data: '{"v":{"a":1}}' })).to.deep.equal({ a: 1 })
+    expect(evalValue({ data: '{}' })).to.equal(undefined)
+    expect(evalValue({ data: '' })).to.equal(undefined)
+    expect(evalValue({})).to.equal(undefined)
+  })
+
+  it('reads the frames and label of the strip checkMotion asks for', () => {
+    const jpeg = Buffer.from('jpeg').toString('base64')
+    const html = `<html><body><div style="padding:4px">a &lt; b &amp; c</div><div style="display:flex"><figure><img src="data:image/jpeg;base64,${jpeg}"><figcaption>-16 ms</figcaption></figure><figure><img src="data:image/jpeg;base64,${jpeg}"><figcaption>33 ms</figcaption></figure></div></body></html>`
+    const strip = stripOf(html)
+    expect(strip.label).to.equal('a < b & c')
+    expect(strip.frames.map(f => [f.caption, f.jpeg.toString()])).to.deep.equal(
+      [
+        ['-16 ms', 'jpeg'],
+        ['33 ms', 'jpeg']
+      ]
+    )
+    expect(stripOf('<p>none</p>')).to.deep.equal({ label: '', frames: [] })
+  })
+
+  /** A Mason device that logs its commands and answers a recording and a script. */
+  function fakeDevice(log: string[], fail?: string): MaestroDevice {
+    return {
+      evalBrowserScript: async (body: string) => {
+        log.push(`eval ${body.includes('performance.now()') ? 'now' : 'other'}`)
+        return { data: '{"v":7}' }
+      },
+      startRecording: async (name: string) => log.push(`record ${name}`),
+      stopRecording: async () => {
+        log.push('stop')
+        return { data: { path: 'recordings/motion-1.mp4', frames: 2 } }
+      },
+      artifact: async (path: string) => {
+        log.push(`fetch ${path}`)
+        return Buffer.from('mp4')
+      },
+      openLink: async (url: string) => {
+        log.push(`open ${url}`)
+        if (fail === 'open') throw new Error('page failed to load')
+      },
+      release: async () => log.push('release')
+    } as unknown as MaestroDevice
+  }
+
+  it('samples a Mason browser over evalBrowserScript, with a recording for the screencast and strips by ffmpeg', async () => {
+    const log: string[] = []
+    const scratch = mkdtempSync(join(tmpdir(), 'motion-mason-'))
+    const media: Media = {
+      frames: mp4 => {
+        log.push(`decode ${mp4 === join(scratch, 'motion-1.mp4')}`)
+        return [
+          { ms: 0, jpeg: Buffer.from('f0') },
+          { ms: 40, jpeg: Buffer.from('f1') }
+        ]
+      },
+      strip: (file, label, frames) =>
+        log.push(
+          `strip ${file} ${label} ${frames.map(f => f.caption).join(',')}`
+        )
+    }
+    const page = masonMotionPage(fakeDevice(log), media, scratch, () => 1000)
+    expect(await page.evaluate('performance.now()')).to.equal(7)
+    const cdp = await page.createCDPSession!()
+    const frames: Array<{ data: string; timestamp?: number }> = []
+    cdp.on('Page.screencastFrame', e =>
+      frames.push({ data: e.data, timestamp: e.metadata.timestamp })
+    )
+    await cdp.send('Page.stopScreencast') // nothing recording: nothing to fetch
+    await cdp.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: 70,
+      maxWidth: 480,
+      everyNthFrame: 1
+    })
+    await cdp.send('Page.screencastFrameAck', { sessionId: 0 })
+    await cdp.send('Page.stopScreencast')
+    await cdp.detach()
+    expect(frames).to.deep.equal([
+      { data: Buffer.from('f0').toString('base64'), timestamp: 1 },
+      { data: Buffer.from('f1').toString('base64'), timestamp: 1.04 }
+    ])
+    const strip = await page.browser!().newPage()
+    await strip.setContent(
+      `<div>step</div><img src="data:image/jpeg;base64,${frames[0].data}"><figcaption>0 ms</figcaption>`
+    )
+    await strip.screenshot({ path: 'out.png', fullPage: true })
+    await strip.close()
+    expect(log).to.deep.equal([
+      'eval now',
+      'record motion-1',
+      'stop',
+      'fetch recordings/motion-1.mp4',
+      'decode true',
+      'strip out.png step 0 ms'
+    ])
+  })
+
+  it('leases a hub browser per mode, opens the job there and releases it', async () => {
+    const log: string[] = []
+    const leases: Array<Record<string, unknown>> = []
+    const target = {
+      lease: async (options: Record<string, unknown>) => {
+        leases.push(options)
+        return fakeDevice(log, leases.length === 2 ? 'open' : undefined)
+      },
+      close: async () => undefined
+    }
+    const media: Media = { frames: () => [], strip: () => undefined }
+    const browser = masonBrowser(
+      target,
+      'motion-check job.ts @test',
+      media,
+      '/x'
+    )
+    expect(browser.cannotRun('motion')).to.equal(null)
+    expect(browser.cannotRun('reduced')).to.equal(NO_REDUCED_MOTION)
+    const session = await browser.open('motion', {
+      url: 'https://example.test/a',
+      viewport
+    })
+    expect(leases[0]).to.deep.equal({
+      select: { platform: 'web', kind: 'browser' },
+      ttlSec: LEASE_SEC,
+      holder: 'motion-check job.ts @test',
+      attach: {
+        platform: 'web',
+        appId: 'about:blank',
+        url: 'about:blank',
+        extra: { windowSize: '402x874' }
+      }
+    })
+    expect(await session.page.evaluate('1')).to.equal(7)
+    await session.close()
+    // A page that fails to load releases its lease before the error goes on.
+    let error: unknown
+    await browser
+      .open('motion', { url: 'https://example.test/b', viewport })
+      .catch((e: unknown) => (error = e))
+    expect((error as Error).message).to.equal('page failed to load')
+    expect(log).to.deep.equal([
+      'open https://example.test/a',
+      'eval other',
+      'release',
+      'open https://example.test/b',
+      'release'
+    ])
+  })
+
+  it('applies reduced motion in one place once Mason can', async () => {
+    const log: string[] = []
+    const target = {
+      lease: async () => fakeDevice(log),
+      close: async () => undefined
+    }
+    const browser = masonBrowser(
+      target,
+      'h',
+      { frames: () => [], strip: () => undefined },
+      '/x',
+      async () => log.push('reduce')
+    )
+    expect(browser.cannotRun('reduced')).to.equal(null)
+    await browser.open('reduced', { url: 'https://example.test/', viewport })
+    expect(log).to.deep.equal(['reduce', 'open https://example.test/'])
   })
 })

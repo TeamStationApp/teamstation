@@ -5,7 +5,7 @@ import { join } from 'node:path'
  * The motion check: samples what a web page draws on every animation frame
  * around a state change, and flags what the UI state animation rule calls a
  * defect (a snap, a jump, a one-frame swap). A spec wraps a state change in
- * `checkMotion`; `motionCli.ts` runs a job file's steps in a local Chrome.
+ * `checkMotion`; `motionCli.ts` runs a job file's steps in a browser leased from Mason.
  */
 
 /** One element's box in the viewport, its opacity and how much of it its clipping ancestors show. */
