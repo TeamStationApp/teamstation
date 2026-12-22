@@ -147,11 +147,9 @@ export const HOLD_VARIANT = 'holdInputStrip'
  * running a branch serves the well-known files the build verifies against.
  * `seat` takes a numbered seat (1–8), never a stack at a host name.
  *
- * The seat must be prepared first. A deployed seat's `appLinks.apps` names
- * `https://develop.teamstation.app` and not the seat, so its server config
- * needs a copy of that entry whose origin is `https://developN.teamstation.app`.
- * Without it the seat's host serves no link files, and its server refuses
- * the build's sign-in codes (src/MOBILE.md, "Sign-in links").
+ * The build works only with a seat whose server registers the seat's own
+ * origin as one of its apps (`appLinks.apps`). Any other seat's host serves no
+ * link files, and its server refuses the build's sign-in codes.
  *
  * Such a build cannot scan a TV's sign-in QR code from its own seat: every
  * develop server issues the code on `https://develop.teamstation.app`
