@@ -42,6 +42,12 @@ function phone(visible: string[]): ReturnType<typeof fakeDevice> {
         throw new Error('not shown')
       }
     },
+    scrollUntilVisible: (arg: unknown) => {
+      const { element } = arg as { element: { text?: string; id?: string } }
+      if (!visible.includes(element.text ?? element.id ?? '')) {
+        throw new Error('not found')
+      }
+    },
     hierarchy: visible.includes('Name this camera angle')
       ? { type: 'EditText', text: 'PhoneA' }
       : SLIDER
@@ -215,7 +221,7 @@ describe('a publishing phone', function () {
 
     it('kills the app, relaunches it, opens the game, its Cameras row and the phone’s camera row, broadcasts and checks it live', async function () {
       const { device, calls } = phone([
-        'Cameras',
+        'angle-row-str_b',
         'broadcast-button',
         '^PhoneA$'
       ])
@@ -232,7 +238,15 @@ describe('a publishing phone', function () {
         ['launchApp', { appId: 'app.teamstation.develop', stopApp: false }],
         ['openLink', { link: 'teamstation://games/g1?tab=watch' }],
         ['sleep', 2500],
-        ['assertVisible', { text: 'Cameras', timeout: 20_000 }],
+        [
+          'scrollUntilVisible',
+          {
+            element: { id: 'angle-row-str_b' },
+            direction: 'DOWN',
+            timeout: 30_000,
+            centerElement: true
+          }
+        ],
         ['tapOn', { id: 'angle-row-str_b' }],
         ['assertVisible', { id: 'broadcast-button', timeout: 20_000 }],
         [
@@ -271,25 +285,28 @@ describe('a publishing phone', function () {
     })
 
     it('says where a relaunch stopped: no Cameras section, no camera screen, another angle, no stream, or no way to stop the app', async function () {
-      const failure = async (visible: string[]): Promise<string> =>
-        await publisher(phone(visible).device)
+      const failure = async (visible: string[]): Promise<string> => {
+        const { device, calls } = phone(visible)
+        return await timed(device, calls, { cameraRowId: async () => 'str_b' })
           .kill(1)
           .then(
             () => 'no failure',
             (e: unknown) => (e as Error).message
           )
+      }
+      const row = 'angle-row-str_b'
       expect(await failure([])).equals(
         "PhoneA: the game's Cameras section did not show"
       )
-      expect(await failure(['Cameras'])).equals(
+      expect(await failure([row])).equals(
         'PhoneA: the camera screen did not reopen'
       )
-      expect(await failure(['Cameras', 'broadcast-button', '^PneA$'])).equals(
+      expect(await failure([row, 'broadcast-button', '^PneA$'])).equals(
         'PhoneA: the camera reopened on a different angle'
       )
       expect(
         await failure([
-          'Cameras',
+          row,
           'broadcast-button',
           '^PhoneA$',
           'Press record to start stream'

@@ -20,6 +20,8 @@ export interface PublisherDevice {
   hierarchy: () => Promise<HierarchyNode>
   /** For `kill`: stops the app as the system would. */
   stopApp?: (options: { appId: string }) => Promise<unknown>
+  /** For `kill`: scrolls the game page down to its Cameras section's camera row. */
+  scrollUntilVisible: (options: Record<string, unknown>) => Promise<unknown>
   /** For `dropNetwork` and `slowLink`: Mason's traffic shaping of the phone. */
   setTrafficShape?: (shape: UploadShape) => Promise<unknown>
   resetTrafficShape?: () => Promise<unknown>
@@ -186,13 +188,23 @@ export class PhonePublisher implements SoakPublisher {
     await device.launchApp({ appId, stopApp: false })
     await this.openGame()
     await this.sleep(2500)
-    if (!(await this.visible({ text: 'Cameras' }, 20_000))) {
+    // The Cameras section is the watch tab's footer, under the player and
+    // its highlights: scrolled to the phone's own row, held clear of the
+    // floating tab bar.
+    const rowId = await this.options.cameraRowId?.()
+    const row =
+      rowId == null ? { text: `^${angle}$` } : { id: `angle-row-${rowId}` }
+    try {
+      await device.scrollUntilVisible({
+        element: row,
+        direction: 'DOWN',
+        timeout: 30_000,
+        centerElement: true
+      })
+    } catch {
       throw new Error(`${angle}: the game's Cameras section did not show`)
     }
-    const rowId = await this.options.cameraRowId?.()
-    await device.tapOn(
-      rowId == null ? { text: `^${angle}$` } : { id: `angle-row-${rowId}` }
-    )
+    await device.tapOn(row)
     if (!(await this.visible({ id: 'broadcast-button' }, 20_000))) {
       throw new Error(`${angle}: the camera screen did not reopen`)
     }

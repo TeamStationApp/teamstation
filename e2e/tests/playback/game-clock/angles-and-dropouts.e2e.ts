@@ -1500,11 +1500,25 @@ async function importParity(ctx: HarnessContext): Promise<void> {
       recordings: imported.recordings
     })
     const fromMs = rec.t0 - 60_000
+    /**
+     * A read as compared: the games' and rows' own ids left out, and two
+     * things that are the posting's, not the game's: a read's `version`
+     * (when it was written) and a play's `halfOuts`, which a live post marks
+     * on the last play it sends and the import's one post only on each
+     * half's last (as `importV1.integration.test.ts` compares them).
+     */
     const strip = (value: unknown): string =>
       JSON.stringify(value, (key, item: unknown) =>
-        ['gameId', 'gamePk', 'id', 'eventId', 'videoId', 'stillUrl'].includes(
-          key
-        )
+        [
+          'gameId',
+          'gamePk',
+          'id',
+          'eventId',
+          'videoId',
+          'stillUrl',
+          'version',
+          'halfOuts'
+        ].includes(key)
           ? undefined
           : typeof item === 'string'
             ? item.replace(rec.gameId, '<game>').replace(gameI, '<game>')
@@ -1522,11 +1536,14 @@ async function importParity(ctx: HarnessContext): Promise<void> {
         a === b,
         `${what}: ${a === b ? 'identical' : 'differ'}`
       )
-      if (a !== b)
-        checks.note(`${what} differ`, {
-          live: a.slice(0, 2000),
-          imported: b.slice(0, 2000)
-        })
+      if (a === b) return
+      let first = 0
+      while (first < a.length && a[first] === b[first]) first++
+      const from = Math.max(0, first - 300)
+      checks.note(`${what} differ at ${first}`, {
+        live: a.slice(from, first + 500),
+        imported: b.slice(from, first + 500)
+      })
     }
     await same(
       'the scoreboard timelines',
