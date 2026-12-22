@@ -2,6 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 
 import { makeId } from '../../common/ids'
 import type { Database, TeamCreatedFrom } from '../db/database'
+import { isTbdPlaceholder } from '../games/namedSides'
 import { teamNameKey } from './teamNames'
 
 /** A team of the division a fixture is played in, by id and stored name. */
@@ -28,7 +29,8 @@ export interface ResolvedOpponent {
  *
  * 1. A team of the same division with that name.
  * 2. A team this run already found or made by it (`known`).
- * 3. The oldest external team, `kind = external`, with that name.
+ * 3. The oldest external team, `kind = external`, with that name; never the
+ *    TBD placeholder of another game.
  * 4. Otherwise a new external team with the raw name.
  *
  * A name written another way — a trailing number, a bracket, a coach's
@@ -65,6 +67,7 @@ export async function resolveOpponent(
     .selectFrom('teams')
     .select(['id', 'name'])
     .where('kind', '=', 'external')
+    .where(eb => eb.not(isTbdPlaceholder()))
     .orderBy('created_at')
     .orderBy('id')
     .execute()

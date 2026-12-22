@@ -541,6 +541,77 @@ describe('migrations', function () {
     await migrateUp(pool, migrations)
   })
 
+  it('makes a TBD placeholder an ordinary one of its division’s league when 156 goes down', async () => {
+    await migrateUp(pool, migrations)
+    await pool.query(
+      `insert into leagues(id, name) values ('lea_open_sides', 'Demo League')`
+    )
+    await pool.query(
+      `insert into divisions(id, name, year, starts_on, ends_on, league_id)
+      values ('sea_open_sides', 'Demo Division', 2027, '2027-03-01', '2027-05-31', 'lea_open_sides')`
+    )
+    await pool.query(
+      `insert into teams(id, name, kind, created_from, custodian_type, custodian_id)
+      values ('tem_open_sides', 'TBD', 'external', 'openSide', 'division', 'sea_open_sides')`
+    )
+    await pool.query(
+      `insert into division_team_parents(division_id, team_id)
+      values ('sea_open_sides', 'tem_open_sides')`
+    )
+    // The game it was made for, until that game is deleted.
+    await pool.query(
+      `insert into games(id, home_team_id, away_team_id, start_at)
+      values ('gam_open_sides', 'tem_open_sides', null, now())`
+    )
+    await pool.query(
+      `update teams set open_side_game_id = 'gam_open_sides' where id = 'tem_open_sides'`
+    )
+    await pool.query(`delete from games where id = 'gam_open_sides'`)
+    expect(
+      (
+        await pool.query(
+          `select open_side_game_id from teams where id = 'tem_open_sides'`
+        )
+      ).rows
+    ).deep.equals([{ open_side_game_id: null }])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '160openGameSides'
+    ])
+    expect(
+      (
+        await pool.query(
+          `select league_id, created_from, kind from teams where id = 'tem_open_sides'`
+        )
+      ).rows
+    ).deep.equals([
+      { league_id: 'lea_open_sides', created_from: 'manual', kind: 'external' }
+    ])
+    const refused = await pool
+      .query(
+        `update teams set created_from = 'openSide' where id = 'tem_open_sides'`
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      )
+    expect(refused).property('code', '23514')
+    // The league check of 050 is back for every team, a placeholder too.
+    const mismatch = await pool
+      .query(`update teams set league_id = null where id = 'tem_open_sides'`)
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      )
+    expect(mismatch).property('code', '23514')
+    await pool.query(
+      `delete from division_team_parents where team_id = 'tem_open_sides'`
+    )
+    await pool.query(`delete from teams where id = 'tem_open_sides'`)
+    await pool.query(`delete from divisions where id = 'sea_open_sides'`)
+    await pool.query(`delete from leagues where id = 'lea_open_sides'`)
+    await migrateUp(pool, migrations)
+  })
+
   it('creates the tables the app expects', async function () {
     const { rows } = await pool.query<{ tablename: string }>(
       "select tablename from pg_tables where schemaname = 'public'"

@@ -1,21 +1,21 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { conflict, forbidden, updateRequired } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import { namedTeamIds, OPEN_SIDE_NAME } from '../../common/openSides'
+import { OPEN_SIDES_FEATURE } from '../../common/scoring/actions'
 import type { Side } from '../../common/scoring/state'
-import { OPEN_SIDES_FEATURE } from '../../common/scoring/teamRecord'
 import { canScore, type RoleScopes, roleScopes } from '../access'
 import { type Actor, isHumanSession } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
-import type { Database } from '../db/database'
+import type { Database, TeamsTable } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
 import { type Clock, realClock } from '../groups/requests'
 import { supersedeGameRequests } from '../schedule/supersedeGameRequests'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures } from '../socket/syncRevision'
-import type { GameSideIds } from './namedSides'
+import { type GameSideIds, isOpenSideTeam } from './namedSides'
 
 /** The refusal of an app that cannot yet score a game with an open side. */
 export const OPEN_SIDES_UPDATE =
@@ -76,6 +76,27 @@ export const namedSideMay =
     return teamId != null && may(roles, teamId)
   }
 
+/**
+ * Who keeps the placeholder of a game with no division, whose named team is
+ * `teamId`: that team, or, when it is a placeholder itself, its own keeper.
+ */
+async function keeperOf(
+  trx: Kysely<Database>,
+  teamId: string
+): Promise<Pick<Selectable<TeamsTable>, 'custodian_type' | 'custodian_id'>> {
+  const team = await trx
+    .selectFrom('teams')
+    .select(['kind', 'custodian_type', 'custodian_id'])
+    .where('id', '=', teamId)
+    .executeTakeFirstOrThrow()
+  return team.kind === 'external'
+    ? {
+        custodian_type: team.custodian_type,
+        custodian_id: team.custodian_id
+      }
+    : { custodian_type: 'team', custodian_id: teamId }
+}
+
 /** A game's sides before and after `fillOpenSides` filled them. */
 export interface FilledSides {
   before: { home: string | null; away: string | null }
@@ -127,7 +148,10 @@ export function requireFilled(
  * Gives each open side of the game a new placeholder team named TBD, before
  * the first scoring write on it: a lineup, a guest, the players left off, a
  * play or a swap. Answers `undefined`, and changes nothing, when no side is
- * open.
+ * open. Every route fills through `withOpenSidesFilled`, which runs this only
+ * once it read the game open, in the transaction of the write that follows,
+ * so the two commit or roll back together; given the database, it fills in a
+ * transaction of its own. The game's row is read under its lock.
  *
  * A person's app that does not name `OPEN_SIDES_FEATURE` in its scoring
  * features reads the open side as a team `''`, so its write is refused as
@@ -135,16 +159,18 @@ export function requireFilled(
  * would. Then only somebody who `mayScoreOpenSide` fills it.
  *
  * Each placeholder is an `external` team kept by the game's division, or by
- * its named team when it has no division. A division's placeholder is under the
- * division (`division_team_parents`) so the division's scorekeepers score it, but
- * is no participant of it (no `division_teams` row): it is in no standings and
- * asks no consent. The game's teams' lists and screens are told, as for any
- * change of a side, and the changes of the game that still waited for approval
- * are closed, as an accepted change closes them (`supersedeGameRequests`).
- *
- * Given a transaction, it fills in it, so the write that follows commits or
- * rolls back with the fill (`withOpenSidesFilled`); given the database, in
- * one of its own.
+ * its named team when it has no division; when that team is itself a
+ * placeholder, by whoever keeps that one, as a placeholder keeps no other
+ * (`canAdminister`). A division's placeholder is under the division
+ * (`division_team_parents`) so the division's scorekeepers score it, but is no
+ * participant of it (no `division_teams` row) and names no league. It is
+ * stored as made for an open side (`created_from`), by which every list of
+ * teams leaves it out (`isOpenSideTeam`, `isTbdPlaceholder`), and with the game
+ * it was made for (`open_side_game_id`), whose teams it settles
+ * (`sideWasFilled`) and with which it moves (`movePlaceholders`). The game's
+ * teams' lists and screens are told, as for any change of a side, and the
+ * changes of the game that still waited for approval are closed, as an
+ * accepted change closes them (`supersedeGameRequests`).
  */
 export async function fillOpenSides(
   db: Kysely<Database>,
@@ -157,29 +183,6 @@ export async function fillOpenSides(
    * write to the named side's own team lets whoever may make it there
    * (`namedSideMay`).
    */
-  mayAlsoFill?: MayAlsoFill
-): Promise<FilledSides | undefined> {
-  if (!(await seenOpen(db, gameId))) return undefined
-  return await fillSeenOpenSides(
-    db,
-    gameId,
-    actor,
-    clock,
-    features,
-    mayAlsoFill
-  )
-}
-
-/**
- * `fillOpenSides` for a game `seenOpen` already read open: its row is read
- * again only under its lock (`withOpenSidesFilled`'s `fill`).
- */
-export async function fillSeenOpenSides(
-  db: Kysely<Database>,
-  gameId: string,
-  actor: Actor,
-  clock: Clock = realClock,
-  features: string | undefined = undefined,
   mayAlsoFill?: MayAlsoFill
 ): Promise<FilledSides | undefined> {
   return await atomic(db, async trx => {
@@ -209,14 +212,11 @@ export async function fillSeenOpenSides(
     if (!mayScoreOpenSide(roles, game) && mayAlsoFill?.(roles, game) !== true)
       throw forbidden(OPEN_SIDES_FORBIDDEN)
     const named = namedTeamIds(game.home_team_id, game.away_team_id)
-    const division =
-      game.division_id == null
-        ? undefined
-        : await trx
-            .selectFrom('divisions')
-            .select(['id', 'league_id'])
-            .where('id', '=', game.division_id)
-            .executeTakeFirstOrThrow()
+    const divisionId = game.division_id
+    const custodian =
+      divisionId == null
+        ? await keeperOf(trx, named[0])
+        : { custodian_type: 'division' as const, custodian_id: divisionId }
     const placeholder = async (): Promise<string> => {
       const id = makeId('team')
       await trx
@@ -225,16 +225,15 @@ export async function fillSeenOpenSides(
           id,
           name: OPEN_SIDE_NAME,
           kind: 'external',
-          created_from: 'manual',
-          league_id: division?.league_id ?? null,
-          custodian_type: division == null ? 'team' : 'division',
-          custodian_id: division?.id ?? named[0]
+          created_from: 'openSide',
+          open_side_game_id: gameId,
+          ...custodian
         })
         .execute()
-      if (division != null)
+      if (divisionId != null)
         await trx
           .insertInto('division_team_parents')
-          .values({ team_id: id, division_id: division.id })
+          .values({ team_id: id, division_id: divisionId })
           .execute()
       return id
     }
@@ -263,6 +262,64 @@ export async function fillSeenOpenSides(
       after
     }
   })
+}
+
+/**
+ * Moves the placeholders a first scoring write made for this very game
+ * (`open_side_game_id`) from one division to another, as the game moves to
+ * count there: the roles that score a placeholder come from the division its
+ * game is in. One made for another game, renamed and chosen for this one, stays
+ * with that game's division; so does one of this game's that plays another
+ * game of the division being left, whose scorekeepers score that game through
+ * it.
+ */
+export async function movePlaceholders(
+  trx: Kysely<Database>,
+  gameId: string,
+  game: GameSideIds,
+  from: string | null,
+  to: string
+): Promise<void> {
+  const sides = namedTeamIds(game.home_team_id, game.away_team_id)
+  if (from == null || sides.length === 0) return
+  const moved = await trx
+    .updateTable('teams')
+    .set({ custodian_id: to })
+    .where('id', 'in', sides)
+    .where('open_side_game_id', '=', gameId)
+    .where(isOpenSideTeam())
+    .where('custodian_type', '=', 'division')
+    .where('custodian_id', '=', from)
+    .where(eb =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('games')
+            .select('games.id')
+            .where('games.id', '!=', gameId)
+            .where('games.division_id', '=', from)
+            .where(game =>
+              game.or([
+                game('games.home_team_id', '=', game.ref('teams.id')),
+                game('games.away_team_id', '=', game.ref('teams.id'))
+              ])
+            )
+        )
+      )
+    )
+    .returning('id')
+    .execute()
+  if (moved.length === 0) return
+  await trx
+    .updateTable('division_team_parents')
+    .set({ division_id: to })
+    .where(
+      'team_id',
+      'in',
+      moved.map(row => row.id)
+    )
+    .where('division_id', '=', from)
+    .execute()
 }
 
 /** How many games `seenOpen` remembers as named, the oldest let go first. */
@@ -302,17 +359,47 @@ export async function seenOpen(
 }
 
 /**
+ * What the transaction `trx` has stored so far: the game's row, but for the
+ * time of its last write, and how many rows of every other table it has
+ * written. A request's key (`sync_idempotency`) is no part of what the
+ * request stores.
+ */
+async function storedBy(
+  trx: Kysely<Database>,
+  gameId: string
+): Promise<{ game: string; rows: number }> {
+  const { rows } = await sql<{ game: string; rows: string }>`
+    select md5((to_jsonb(games) - 'updated_at')::text) as game,
+      (
+        select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)
+        from pg_stat_xact_user_tables
+        where relid not in (
+          'games'::regclass, 'sync_idempotency'::regclass)
+      ) as rows
+    from games where id = ${gameId}`.execute(trx)
+  return { game: rows[0].game, rows: Number(rows[0].rows) }
+}
+
+/** Carries the answer of a write that stored nothing out of its rollback. */
+class NothingStored extends Error {
+  constructor(readonly answer: unknown) {
+    super('The write stored nothing')
+  }
+}
+
+/**
  * Runs a scoring write on its game with every open side filled first, the
  * fill and the write as one transaction: a write refused after the fill (an
  * incomplete lineup, a stale base) rolls the fill back with it, so the game
- * keeps its open side and no placeholder is left behind. `fill` and `write`
- * are given that transaction as the database to work in, and `write` the
- * sides `fill` filled. `fill` runs only once `seenOpen` read the game open,
- * so it is `fillSeenOpenSides`, which reads the row again only under its
- * lock. A game read with both sides named, which never has
- * an open side again, is written on `db` with nothing filled and no
- * transaction around it, as before; so is one another write filled while
- * this one waited for it, which `fill` answers `undefined`.
+ * keeps its open side and no placeholder is left behind. So does a write
+ * that goes through and stores nothing (no guest named, a player already as
+ * asked), which is still answered as it answered. `fill` and `write` are
+ * given that transaction as the database to work in, and `write` the sides
+ * `fill` filled. `fill` (`fillOpenSides`) runs only once `seenOpen` read the
+ * game open. A game read with both sides named, which never has an open side
+ * again, is written on `db` with nothing filled and no transaction around
+ * it; so is one another write filled while this one waited for it, which
+ * `fill` answers `undefined`.
  */
 export async function withOpenSidesFilled<T>(
   db: Kysely<Database>,
@@ -324,7 +411,21 @@ export async function withOpenSidesFilled<T>(
   const done = await atomic(db, async trx => {
     const filled = await fill(trx)
     if (filled == null) return undefined
-    return { answer: await write(trx, filled) }
+    const before = await storedBy(trx, gameId)
+    const answer = await write(trx, filled)
+    const after = await storedBy(trx, gameId)
+    // The fill wrote rows: a count of none means that the database counts
+    // none (`track_counts` off), and then the write is taken to have stored.
+    if (
+      before.rows > 0 &&
+      after.rows === before.rows &&
+      after.game === before.game
+    )
+      throw new NothingStored(answer)
+    return { answer }
+  }).catch((error: unknown) => {
+    if (error instanceof NothingStored) return { answer: error.answer as T }
+    throw error
   })
   return done == null ? await write(db, undefined) : done.answer
 }
@@ -350,7 +451,7 @@ export async function withVisibleOpenSidesFilled<T>(
     gameId,
     async trx => {
       await requireVisibleGame(trx, actor.userId, actor.isAdmin, gameId)
-      return await fillSeenOpenSides(
+      return await fillOpenSides(
         trx,
         gameId,
         actor,

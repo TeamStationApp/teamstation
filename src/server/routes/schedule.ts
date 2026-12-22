@@ -21,6 +21,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
+import { movePlaceholders } from '../games/openSides'
 import { maySwapSides } from '../games/swapSides'
 import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
@@ -330,6 +331,13 @@ export function scheduleRoutes(
           .set({ division_id: divisionId, updated_at: movedAt })
           .where('id', '=', gameId)
           .execute()
+        await movePlaceholders(
+          trx,
+          gameId,
+          locked,
+          locked.division_id,
+          divisionId
+        )
         // A game the Auto-Scheduler published counts in its new division on
         // the rescheduling list too, and is placed again there.
         await trx

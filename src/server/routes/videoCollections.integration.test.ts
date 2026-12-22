@@ -339,6 +339,31 @@ describe('TV video collections', function () {
       { id: 'tem_account', name: 'Demo Hawks' }
     ])
     expect(players.some(p => p.userId === userIdOfGumbo(103))).equals(false)
+    // A TBD placeholder is nobody's team: it takes no place among a player's.
+    const placeholder = async (
+      createdFrom: 'manual' | 'openSide'
+    ): Promise<unknown> => {
+      await h.db
+        .updateTable('teams')
+        .set({ name: 'TBD', kind: 'external', created_from: createdFrom })
+        .where('id', '=', 'tem_visitors')
+        .execute()
+      return (await client.videoPlayers()).find(
+        p => p.userId === userIdOfGumbo(102)
+      )?.recentVideoTeams
+    }
+    expect(await placeholder('manual')).deep.equals([
+      { id: 'tem_visitors', name: 'TBD' },
+      { id: 'tem_account', name: 'Demo Hawks' }
+    ])
+    expect(await placeholder('openSide')).deep.equals([
+      { id: 'tem_account', name: 'Demo Hawks' }
+    ])
+    await h.db
+      .updateTable('teams')
+      .set({ name: 'Demo Comets', kind: 'full', created_from: 'manual' })
+      .where('id', '=', 'tem_visitors')
+      .execute()
     const empty = await client.videoTeams({ team: 'tem_private' })
     expect(empty).deep.equals([])
     await h.db
