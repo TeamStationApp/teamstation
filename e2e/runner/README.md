@@ -840,6 +840,20 @@ another machine's run left is unknown to it, and is destroyed only as an
 orphan, after 24 hours. The reap loads no installed package, so the job
 pulls and reaps and installs nothing.
 
+`reap` (and `npm run e2e -- stack prune`, but not `up`'s own reap) also
+takes down a stack that is idle: one this machine brought up, over two
+hours old, that no run of this machine still holds (its ledger's process
+is gone), whose machine has carried no more than 0.01 Mbps, in and out
+together, for two hours. Each reap reads the machine's boot id and byte
+counters through `mason ssh` and keeps that sample in
+`~/.config/teamstation-e2e/ledgers/traffic/<id>.json`; a reboot, or two
+samples more than 45 minutes apart, counts the quiet again. A stack nobody
+uses carries about 0.001 to 0.005 Mbps. One in use passes 0.03, and one with
+a publisher streaming to it carries several Mbps. A stack kept for later
+runs is held by its traffic, not its process: a lone `stack up` exits once
+it prints the handle. Without traffic, the stack's Mason TTL still ends it
+after a day.
+
 ## Goldens
 
 On the private testing bucket (Mason's TESTING_SPACE_SITE) (site.mjs `testingSpace()`), as
