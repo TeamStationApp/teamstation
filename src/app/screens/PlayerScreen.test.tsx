@@ -31,6 +31,7 @@ import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { drawnFade } from '../../test/drawnFade'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { App } from '../App'
@@ -3423,20 +3424,29 @@ describe('a player’s stats tables', function () {
       ).not.equals(null)
       // The old ones fade out where they stood, over the page, hidden from a
       // screen reader, their key with them.
-      if (standing.isConnected) {
-        expect(standing.getAttribute('aria-hidden')).equals('true')
-        expect(getComputedStyle(standing).position).equals('absolute')
-        expect(standing.contains(keyed)).equals(true)
-        // Until the old ones have faded, the new ones have not come in full:
-        // they fade in over a little longer than the old fade out.
-        if (opacityOf(standing) > 0) expect(opacityOf(coming)).lessThan(1)
-        // The page stays as tall as the old ones until they have gone, so
-        // shorter new ones never cut them short at full opacity.
-        expect(holder.style.minHeight).equals('900px')
-      }
-      await act(async () => {
-        await delay(400)
+      expect(standing.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(standing).position).equals('absolute')
+      expect(standing.contains(keyed)).equals(true)
+      // The old fade out a little faster than the new fade in, each in CSS
+      // keyframes the platform starts with the first frame it draws.
+      expect(drawnFade(standing)).deep.include({
+        from: 1,
+        to: 0,
+        duration: 120
       })
+      expect(drawnFade(coming)).deep.include({
+        from: 0,
+        to: 1,
+        duration: 160
+      })
+      // The page stays as tall as the old ones until they have gone, so
+      // shorter new ones never cut them short at full opacity.
+      expect(holder.style.minHeight).equals('900px')
+      await act(async () => {
+        await delay(100)
+      })
+      expect(standing.isConnected).equals(true)
+      await drawnFade(standing)!.end()
       expect(standing.isConnected).equals(false)
       expect(cards()).equals(coming)
       expect(opacityOf(coming)).equals(1)
