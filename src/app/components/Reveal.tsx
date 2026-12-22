@@ -8,15 +8,21 @@ import {
 } from 'react-native'
 import Animated, {
   type BaseAnimationBuilder,
-  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import {
+  FADE_IN,
+  FADE_OUT,
+  HIDE_MOTION,
+  SHOW_MOTION,
+  SIZE_MOTION
+} from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+import { withLeaving } from './withLeaving'
 
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
@@ -27,24 +33,6 @@ const AUTO = -1
  * otherwise cut.
  */
 const ROOM = 8
-
-// The motion picks itself from the viewer's setting (`useMotionPreference`),
-// so Reanimated's own reading of it must not skip the motion as well.
-const SIZE = {
-  duration: 220,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
-const SHOW = {
-  duration: 160,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
-const HIDE = {
-  duration: 120,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
 
 /**
  * The height a view has just been laid out at, read in the commit that drew
@@ -236,7 +224,7 @@ export function Reveal({
   const ease = useCallback(
     (to: number) => {
       target.current = to
-      height.value = withTiming(to, SIZE, done => {
+      height.value = withTiming(to, SIZE_MOTION, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
     },
@@ -275,7 +263,7 @@ export function Reveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
+      opacity.value = withTiming(1, SHOW_MOTION)
       ease(to)
     },
     [ease, opacity]
@@ -334,7 +322,7 @@ export function Reveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
+        opacity.value = withTiming(1, SHOW_MOTION)
         ease(now ?? natural.current!)
         return
       }
@@ -381,10 +369,10 @@ export function Reveal({
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    height.value = withTiming(0, SIZE_MOTION, done => {
       if (done === true) scheduleOnRN(gone)
     })
-    opacity.value = withTiming(0, HIDE)
+    opacity.value = withTiming(0, HIDE_MOTION)
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -474,16 +462,23 @@ export interface LeavingEntry<T> {
 /**
  * The items to draw, each in a `Reveal`: those given, in their order, and
  * each one no longer given kept in its place, not shown, until its `Reveal`
- * has gone (`gone`).
+ * has gone (`gone`). Items of `before`, first drawn elsewhere, go too.
  */
 export function useLeaving<T>(
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  before: readonly T[] = items
 ): { entries: Array<LeavingEntry<T>>; gone: (key: string) => void } {
   const [given, setGiven] = useState(items)
-  const [drawn, setDrawn] = useState<Array<LeavingEntry<T>>>(() =>
-    items.map(item => ({ key: keyOf(item), item, shown: true, fresh: false }))
-  )
+  const [drawn, setDrawn] = useState<Array<LeavingEntry<T>>>(() => {
+    const standing = before.map(item => ({
+      key: keyOf(item),
+      item,
+      shown: true,
+      fresh: false
+    }))
+    return before === items ? standing : merged(standing, items, keyOf)
+  })
   let entries = drawn
   if (items !== given) {
     entries = merged(drawn, items, keyOf)
@@ -502,25 +497,13 @@ function merged<T>(
   items: readonly T[],
   keyOf: (item: T) => string
 ): Array<LeavingEntry<T>> {
-  const keys = new Set(items.map(keyOf))
-  const before = new Map(drawn.map(entry => [entry.key, entry]))
-  const entry = (item: T): LeavingEntry<T> => {
+  const before = new Set(drawn.map(entry => entry.key))
+  const given = items.map(item => {
     const key = keyOf(item)
-    return { key, item, shown: true, fresh: before.get(key) == null }
-  }
-  const result: Array<LeavingEntry<T>> = []
-  let next = 0
-  for (const old of drawn) {
-    if (!keys.has(old.key)) {
-      result.push({ ...old, shown: false })
-      continue
-    }
-    while (next < items.length) {
-      const item = items[next++]
-      result.push(entry(item))
-      if (keyOf(item) === old.key) break
-    }
-  }
-  for (; next < items.length; next++) result.push(entry(items[next]))
-  return result
+    return { key, item, shown: true, fresh: !before.has(key) }
+  })
+  const keys = new Set(given.map(entry => entry.key))
+  return withLeaving(drawn, given, entry => entry.key).map(entry =>
+    keys.has(entry.key) ? entry : { ...entry, shown: false }
+  )
 }

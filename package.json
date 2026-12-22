@@ -141,7 +141,7 @@
     "coverage.guardian": "node scripts/schedulerBuild.mjs node && node scripts/guardian-coverage.mjs",
     "coverage.existingPlayer": "node scripts/schedulerBuild.mjs node && node scripts/existing-player-coverage.mjs",
     "coverage.eventInfo": "node scripts/event-info-coverage.mjs",
-    "coverage.gameRecap": "node scripts/chatCryptoBuild.mjs node wasm && node scripts/game-recap-coverage.mjs",
+    "coverage.gameRecap": "node scripts/schedulerBuild.mjs node && node scripts/chatCryptoBuild.mjs node wasm && node scripts/game-recap-coverage.mjs",
     "coverage.gameForm": "node scripts/game-form-coverage.mjs",
     "coverage.scoreboardEventLog": "node scripts/schedulerBuild.mjs node && node scripts/scoreboard-coverage.mjs",
     "coverage.userIds": "node scripts/user-id-coverage.mjs",

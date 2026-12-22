@@ -4,9 +4,15 @@ import { Pressable, ScrollView, Text } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
+import { ChangingMessage } from './ChangingMessage'
 import { Sheet } from './Sheet'
 
 export interface WarningSheetProps {
+  /**
+   * Whether it is up; on by default. Hidden rather than unmounted, it slides
+   * back down, still drawn (`Sheet`).
+   */
+  visible?: boolean
   message: string
   detail?: string
   actionLabel: string
@@ -16,8 +22,12 @@ export interface WarningSheetProps {
   children?: React.ReactNode
 }
 
-/** A recoverable access warning, with one centered action at the bottom. */
+/**
+ * A recoverable access warning, with one centered action at the bottom. Its
+ * words change in place: the new ones fade in as the height eases to theirs.
+ */
 export function WarningSheet({
+  visible = true,
   message,
   detail,
   actionLabel,
@@ -30,6 +40,7 @@ export function WarningSheet({
   const styles = getStyles(theme)
   return (
     <Sheet
+      visible={visible}
       onClose={onClose}
       closeLabel="Close warning"
       closeRole="button"
@@ -47,10 +58,13 @@ export function WarningSheet({
         </ButtonIcon>
       </Pressable>
       <ScrollView style={styles.content}>
-        <Text accessibilityRole="alert" style={styles.message}>
-          {message}
-        </Text>
-        {detail != null && <Text style={styles.detail}>{detail}</Text>}
+        <ChangingMessage
+          message={message}
+          detail={detail}
+          gap={theme.rem(0.75)}
+          messageStyle={styles.message}
+          detailStyle={styles.detail}
+        />
         {children}
       </ScrollView>
       <Button
@@ -60,6 +74,7 @@ export function WarningSheet({
         color="#1565C0"
         textColor="#FFFFFF"
         style={styles.action}
+        eases
       />
     </Sheet>
   )
@@ -96,8 +111,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: '#211B00',
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1),
-    textAlign: 'center',
-    marginTop: theme.rem(0.75)
+    textAlign: 'center'
   },
   action: { alignSelf: 'center' }
 }))
