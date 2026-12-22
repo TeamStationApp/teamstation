@@ -926,8 +926,10 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
 /** The size of the proving screenshots. */
 const PROOF_SIZE = { width: 1280, height: 900 }
 
-/** How long a week of the limited builds may be solved. */
-/** Short enough that the league's twelve weeks, some six seconds, stop twice. */
+/**
+ * The limited builds' time limit: short enough that the league's twelve
+ * weeks, some six seconds of solving, stop twice.
+ */
 const LIMIT_MS = 1500
 
 /**
@@ -1174,19 +1176,26 @@ async function pauseAndUse(world: NpllWorld): Promise<{
   reached: Reached[]
 }> {
   const { web } = world
+  // The window's own motion is checked with motion on, as the games' limit is.
+  const watched = async (
+    label: string,
+    act: () => Promise<void>,
+    settleMs: number
+  ): Promise<void> => {
+    if (world.reduced) await act()
+    // The log's clock ticks, and its lines count weeks and scroll.
+    else await motion(world, label, act, [/\d+:\d\d\s/], { settleMs })
+  }
   await world.open()
   await tapText(web, 'Build practices')
   const reached: Reached[] = []
-  await motion(
-    world,
+  await watched(
     'the practice question comes',
     async () => {
       reached.push(await limitShown(web))
     },
-    // The log's clock ticks, and its lines count weeks and scroll.
-    [/\d+:\d\d\s/],
     // Never still while it builds, and the limit is soon there.
-    { settleMs: 300 }
+    300
   )
   while (reached.length < 2 || reached.at(-1)!.week === reached[0].week) {
     // A week may stop more than once; each time it goes on from its best.
@@ -1196,9 +1205,7 @@ async function pauseAndUse(world: NpllWorld): Promise<{
       await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
     }
     if (reached.length === 1)
-      await motion(world, 'the practice question goes', go, [/\d+:\d\d\s/], {
-        settleMs: 700
-      })
+      await watched('the practice question goes', go, 700)
     else await go()
     reached.push(await limitShown(web))
   }
