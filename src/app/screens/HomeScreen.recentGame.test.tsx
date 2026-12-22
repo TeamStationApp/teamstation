@@ -11,11 +11,13 @@ import {
   asTeamSummary,
   TeamStationClient
 } from '../../common/api'
+import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HomeScreen } from './HomeScreen'
 import { RECENT_GAME_WINDOW_MS } from './recentGameWindow'
 
+const notices = new ScreenNotices()
 let root: Root | undefined
 let host: HTMLElement | undefined
 
@@ -77,6 +79,8 @@ interface Opened {
 /** An hour after `recent` started: inside its three days. */
 const STARTED = Date.parse('2026-10-04T19:30:00Z')
 const HOUR = 60 * 60 * 1000
+/** The room the star keeps, in the name's font's line, and the star itself. */
+const STAR = '\u00a0★\u00a0★'
 
 async function renderHome(
   setup: (client: TeamStationClient) => void = () => undefined,
@@ -98,17 +102,19 @@ async function renderHome(
   await act(async () => {
     root?.render(
       <ThemeProvider>
-        <GestureHandlerRootView>
-          <HomeScreen
-            client={client}
-            now={() => at}
-            onOpenTeam={opened_ => opened.teams.push(opened_.id)}
-            onOpenSeason={opened_ => opened.seasons.push(opened_.id)}
-            onOpenGame={(id, _title, options) =>
-              opened.games.push({ id, options })
-            }
-          />
-        </GestureHandlerRootView>
+        <NoticesProvider notices={notices}>
+          <GestureHandlerRootView>
+            <HomeScreen
+              client={client}
+              now={() => at}
+              onOpenTeam={opened_ => opened.teams.push(opened_.id)}
+              onOpenSeason={opened_ => opened.seasons.push(opened_.id)}
+              onOpenGame={(id, _title, options) =>
+                opened.games.push({ id, options })
+              }
+            />
+          </GestureHandlerRootView>
+        </NoticesProvider>
       </ThemeProvider>
     )
   })
@@ -158,6 +164,44 @@ describe('HomeScreen', function () {
     const { container } = await renderHome(undefined, STARTED + 4 * 24 * HOUR)
     expect(container.textContent).includes('Badgers (Ripken)')
     expect(container.textContent).includes('QPLL Fall 2026')
+  })
+
+  it('follows its recent game through a reopen and an End Game, on the one card', async function () {
+    const final = {
+      ...recent,
+      status: 'final' as const,
+      homeScore: 14,
+      awayScore: 5
+    }
+    let game: typeof recent = final
+    const { container } = await renderHome(client => {
+      client.recentGame = async () => game
+    })
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      })
+    }
+    const name = leaf(container, 'Amber Gardens')!
+    const star = (): string =>
+      [...container.querySelectorAll('[data-testid="game-hero-star"]')]
+        .map(node => node.textContent)
+        .join('')
+    expect(leaf(container, 'FINAL')).not.equals(undefined)
+    expect(star()).equals(STAR)
+    game = { ...final, status: 'inProgress', isGameLive: true }
+    await notices.notify()
+    await settle()
+    expect(leaf(container, 'FINAL')).equals(undefined)
+    expect(container.querySelector('[aria-label="Live now"]')).not.equals(null)
+    expect(star()).equals('')
+    game = final
+    await notices.notify()
+    await settle()
+    expect(leaf(container, 'FINAL')).not.equals(undefined)
+    expect(star()).equals(STAR)
+    // The same card throughout, so what changed eased in its place.
+    expect(leaf(container, 'Amber Gardens')).equals(name)
   })
 
   it('leaves out a recent game with no start', async function () {

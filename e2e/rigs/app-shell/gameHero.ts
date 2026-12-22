@@ -59,7 +59,12 @@ export async function windowAs(
   ctx: HarnessContext,
   role: string | undefined,
   window: HeroWindow,
-  emulation: { h264?: boolean; observeNetwork?: boolean } = {}
+  emulation: {
+    h264?: boolean
+    observeNetwork?: boolean
+    reducedMotion?: boolean
+    timeZone?: string
+  } = {}
 ): Promise<WebSession> {
   const session = await ctx.browser(window.size, {
     timeZone: 'UTC',
@@ -185,7 +190,7 @@ export async function readHeroCard(
       .filter(node => node.children.length === 0 && node.textContent !== null && node.textContent !== '')
       .map(node => {
         const rect = node.getBoundingClientRect();
-        return { text: String(node.textContent), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+        return { text: String(node.textContent).trim(), x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
       });
     return {
       box: { x: box.x, y: box.y, width: box.width, height: box.height },

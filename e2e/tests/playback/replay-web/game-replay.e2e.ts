@@ -407,6 +407,9 @@ async function heroButton(m: Device): Promise<HeroRead | null> {
       const label = [...face.querySelectorAll('*')].find(node => node.children.length === 0 && node.textContent.trim() !== '');
       const card = document.querySelector('[data-testid="event-hero"]');
       const row = document.querySelector('[data-testid="game-hero-replay-row"]');
+      // A box may hold the row to move it: nothing comes after either.
+      const last = node => node === card ||
+        (node.parentElement.lastElementChild === node && last(node.parentElement));
       return {
         label: button.textContent.trim(),
         background: getComputedStyle(face).backgroundColor,
@@ -416,7 +419,7 @@ async function heroButton(m: Device): Promise<HeroRead | null> {
         actions: box(card && card.querySelector('[data-testid="game-hero-actions"]')),
         pill: box(document.querySelector('[aria-label="Game sections"] [data-testid="glass-tab-pill"]')),
         inHero: card != null && card.contains(button),
-        lastRow: card != null && row != null && card.lastElementChild === row,
+        lastRow: card != null && row != null && card.contains(row) && last(row),
         liveNow: card != null && card.querySelector('[aria-label="Live now"]') != null
       };
     `
