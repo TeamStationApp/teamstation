@@ -36,8 +36,13 @@ function divisionSelection(raw: unknown): string[] {
 
 export function practicePreviewRoutes(
   db: Kysely<Database>,
-  clock: Clock = realClock
+  options: {
+    clock?: Clock
+    /** A test server: a league's own solver limit is honoured. */
+    testSettings?: boolean
+  } = {}
 ): Router {
+  const { clock = realClock, testSettings } = options
   const router = Router()
   router.post(
     '/leagues/:leagueId/practice-previews/preparations',
@@ -56,7 +61,8 @@ export function practicePreviewRoutes(
             req.actor!,
             String(req.params.leagueId),
             divisionSelection(req.body),
-            clock
+            clock,
+            { testSettings }
           )
         )
     })

@@ -197,7 +197,7 @@ export function schedulePreviewPaths(
         responses: {
           201: {
             description:
-              'Prepared preview id, authorized EngineInput, and solverLimitMs: how long the device’s solver may run before it asks the admin whether to go on (120 000, or a test server’s limit for the league); no schedule options are computed.'
+              'Prepared preview id, authorized EngineInput, and solverLimitMs: how long the device’s solver may run before it asks the admin whether to go on (30 s and half a second for each game to place, from 60 000 to 600 000, or a test server’s limit for the league); no schedule options are computed.'
           },
           410: {
             description:

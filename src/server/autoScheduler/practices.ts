@@ -2,6 +2,10 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { Kysely, Selectable } from 'kysely'
 
+import {
+  practiceSolverLimitMs,
+  practicesToPlace
+} from '../../common/autoScheduler/solverLimit'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
@@ -32,7 +36,7 @@ import {
   practiceInput,
   type PracticeSnapshot
 } from './practiceInput'
-import { lockScheduleForWrite } from './previews'
+import { lockScheduleForWrite, solverLimitFor } from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
@@ -211,7 +215,9 @@ export async function preparePracticePreview(
   actor: Actor,
   leagueId: string,
   divisionIds: string[],
-  clock: Clock = realClock
+  clock: Clock = realClock,
+  /** A test server, whose per-league solver limit is honoured. */
+  options: { testSettings?: boolean } = {}
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
@@ -223,7 +229,15 @@ export async function preparePracticePreview(
       clock,
       'prepare'
     )
-    const input = practiceDeviceInput(snapshot.input)
+    const input = practiceDeviceInput(
+      snapshot.input,
+      await solverLimitFor(
+        trx,
+        leagueId,
+        practiceSolverLimitMs(practicesToPlace(snapshot.input)),
+        options.testSettings === true
+      )
+    )
     await trx
       .deleteFrom('practice_previews')
       .where('status', '=', 'building')
