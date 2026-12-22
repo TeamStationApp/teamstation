@@ -4,7 +4,11 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  APP_ISSUES,
+  defineHarness,
+  type HarnessContext
+} from '../../../core/spec'
 import { controlOf } from '../../../rigs/people/namePrivacyApi'
 import { withPrivacyPhone } from '../../../rigs/people/namePrivacyApp'
 import {
@@ -152,11 +156,13 @@ export default defineHarness({
   faults: ['api-500', 'socket-drop', 'wrong-data', 'app-crash'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
-    since: '2026-12-04',
-    scenarios: ['dictation']
+  disabled: {
+    dictation: {
+      issue: APP_ISSUES + '565',
+      reason:
+        "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
+      surfaces: ['ios-app']
+    }
   },
   scenarios: { dictation }
 })
