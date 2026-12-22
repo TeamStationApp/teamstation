@@ -5,7 +5,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Keyboard, Platform, View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
+import { EasedHolds } from './EasedHolds'
 import {
+  GridNumberCell,
   KEYBOARD_GAP,
   nextGridCell,
   NUMBER_COLUMNS,
@@ -199,6 +201,65 @@ describe('the grid’s spreadsheet number cells', () => {
     }
     return found!
   }
+
+  it('draws a cell not asked to be steady as it always has, in one step, inside eased buttons or out of them', async () => {
+    const draw = async (open: boolean): Promise<HTMLElement[]> => {
+      const cell = (
+        <GridNumberCell
+          label="Games"
+          testID="grid-cell-plain"
+          value={4}
+          style={{ width: 80 }}
+          textStyle={{ fontSize: 15 }}
+          editing={
+            open
+              ? { ref: React.createRef(), value: '4', onChangeText: () => {} }
+              : undefined
+          }
+          onOpen={() => undefined}
+        />
+      )
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <p>{cell}</p>
+            <EasedHolds>
+              <p>{cell}</p>
+            </EasedHolds>
+          </ThemeProvider>
+        )
+      })
+      return [...document.querySelectorAll('p')]
+    }
+    await mount()
+    for (const host of await draw(false)) {
+      // The button itself, in no box of its own.
+      expect(host.children).length(1)
+      const button = host.children[0] as HTMLElement
+      expect(button.dataset.testid).equals('grid-cell-plain')
+      expect(getComputedStyle(button).width).equals('80px')
+      expect(button.style.opacity).equals('')
+      expect(host.textContent).equals('4')
+    }
+    for (const host of await draw(true)) {
+      expect(host.children).length(1)
+      const box = getComputedStyle(host.children[0])
+      expect([box.width, box.alignSelf, box.paddingTop]).deep.equals([
+        '80px',
+        'stretch',
+        '4px'
+      ])
+      expect(host.children[0].children).length(1)
+      const field = host.querySelector('input')!
+      const style = getComputedStyle(field)
+      expect([
+        style.position,
+        style.width,
+        style.borderTopWidth,
+        style.paddingLeft
+      ]).deep.equals(['static', '100%', '1px', '4px'])
+    }
+  })
 
   it('moves row by row through the number cells, and stops at the ends', () => {
     const ids = ['a', 'b']

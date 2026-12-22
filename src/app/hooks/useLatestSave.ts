@@ -22,8 +22,16 @@ export interface LatestSaveOptions<Item extends object, Change extends object> {
   onSend?: () => void
   /** A request answered: the host shows the notice it carried. */
   onAnswer?: (notice: string) => void
-  /** A request failed: the host shows the one error a failed save shows. */
-  onFailure?: (failure: unknown) => void
+  /**
+   * A request failed: the host shows the one error a failed save shows. The
+   * change it carried was `refused`, and one waiting behind it, never sent,
+   * is `dropped` with it.
+   */
+  onFailure?: (
+    failure: unknown,
+    refused: Change,
+    dropped: Change | null
+  ) => void
 }
 
 export interface LatestSave<Item, Change> {
@@ -117,13 +125,18 @@ export function useLatestSave<Item extends object, Change extends object>(
         },
         (failure: unknown) => {
           // What waited was built on the failed change: it goes too.
-          const dropped = now.waiting?.waiters ?? []
+          const dropped = now.waiting
           now.sending = null
           now.waiting = null
           now.settled++
-          for (const waiter of [...asked.waiters, ...dropped])
+          for (const waiter of [...asked.waiters, ...(dropped?.waiters ?? [])])
             waiter.reject(failure)
-          if (mounted.current) host.current.onFailure?.(failure)
+          if (mounted.current)
+            host.current.onFailure?.(
+              failure,
+              asked.change,
+              dropped?.change ?? null
+            )
           shown()
         }
       )

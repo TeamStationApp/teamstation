@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
 import type { ApiKey } from '../../common/apiKeys'
+import { endLeavingDialogs } from '../../test/gameFormDom'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ApiKeysSection } from './ApiKeysSection'
@@ -244,6 +245,7 @@ describe('Account’s API keys', () => {
     expect(text()).includes('Delete Agent?')
     expect(text()).includes('Anything using this key stops working.')
     await press('Cancel')
+    await endLeavingDialogs()
     expect(text()).not.includes('Delete Agent?')
     expect(keys).has.length(1)
     expect(calls.filter(call => call.method === 'DELETE')).deep.equals([])
@@ -255,6 +257,7 @@ describe('Account’s API keys', () => {
       sheetDelete[sheetDelete.length - 1].click()
       await delay()
     })
+    await endLeavingDialogs()
     expect(keys).deep.equals([])
     expect(text()).not.includes('Agent')
     expect(text()).not.includes('Copied')

@@ -1,6 +1,18 @@
+import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  checkMotion,
+  type MotionReport,
+  type MotionSamples
+} from '../../../core/motion'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import type { HTTPRequest } from '../../../core/web'
 import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   type CapturedPush,
@@ -155,6 +167,237 @@ async function notifications(
     async () => (await pageText(web)).includes(words),
     60000
   )
+}
+
+/** What a save this spec refuses says. */
+const REFUSED = 'The server is busy. Try again.'
+/** What a number of days outside 1 to 30 is told. */
+const RANGE = 'Choose 1 to 30 days'
+
+/** Refuses the page's saves of its umpire notifications while `act` runs. */
+async function refusingSaves(
+  web: WebSession,
+  act: () => Promise<void>
+): Promise<void> {
+  const intercept = (request: HTTPRequest): void => {
+    if (request.isInterceptResolutionHandled()) return
+    const save =
+      request.method() === 'PUT' &&
+      new URL(request.url()).pathname.endsWith('/umpire-notifications')
+    const taken = save
+      ? request.respond({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'unavailable', message: REFUSED })
+        })
+      : request.continue()
+    // A request the page gave up is nobody's to answer.
+    taken.catch(() => undefined)
+  }
+  await web.page.setRequestInterception(true)
+  web.page.on('request', intercept)
+  try {
+    await act()
+  } finally {
+    web.page.off('request', intercept)
+    await web.page.setRequestInterception(false)
+  }
+}
+
+/** Waits until the page does, or does not, say this as an error. */
+async function alerts(
+  web: WebSession,
+  words: string,
+  there: boolean
+): Promise<void> {
+  await web.page.waitForFunction(
+    (said: string, wanted: boolean) =>
+      [...document.querySelectorAll('[role="alert"]')].some(
+        node => node.textContent === said
+      ) === wanted,
+    { timeout: 15000 },
+    words,
+    there
+  )
+}
+
+const DAYS_NAME = 'Number of days prior to send notification'
+/** The sizes Days is opened at: the smallest phone, where it had least room. */
+const DAYS_SIZES = [
+  { size: PHONE, at: '' },
+  { size: { width: 320, height: 640 }, at: '-narrow' },
+  { size: { width: 1280, height: 800 }, at: '-desktop' }
+]
+
+/** What moved or changed size in a report's frames, of the Days row and those under it. */
+function moved(report: MotionReport): string[] {
+  const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+    samples: MotionSamples
+  }
+  return [
+    'umpire-notifications-days',
+    DAYS_NAME,
+    DAYS_CELL,
+    DAYS_INPUT,
+    'umpire-notifications-signUps',
+    'umpire-notifications-withdrawals'
+  ].flatMap(label => {
+    const ids = Object.keys(samples.tracks).filter(
+      id => samples.tracks[id].label === label
+    )
+    const boxes = samples.frames.flatMap(frame =>
+      ids.flatMap(id => {
+        const box = frame.boxes?.[id]
+        return box === undefined ? [] : [box]
+      })
+    )
+    if (boxes.length === 0) return [`${report.label}: ${label} never drawn`]
+    return [0, 1, 2, 3].flatMap(side => {
+      const values = boxes.map(box => box[side])
+      const by = Math.max(...values) - Math.min(...values)
+      return by < 1 ? [] : [`${report.label}: ${label} changed by ${by}`]
+    })
+  })
+}
+
+/**
+ * What the umpire notifications screen refuses, under the motion check, with
+ * motion on and with Reduce Motion: a save's line under the card, and the
+ * words in the Days row, each come and gone. Days itself opens and shuts in
+ * its place, moving nothing, at each size.
+ */
+async function refusalMotion(
+  ctx: HarnessContext,
+  path: string,
+  ready: () => Promise<unknown>
+): Promise<void> {
+  const reports: MotionReport[] = []
+  const shifted: string[] = []
+  const settings = DAYS_SIZES.flatMap(each =>
+    [false, true].map(reduced => ({ ...each, reduced }))
+  )
+  for (const { size, at, reduced } of settings) {
+    await ready()
+    const web = await ctx.browser(size, {
+      reducedMotion: reduced,
+      // Without it none of the page's requests are the spec's to answer.
+      observeNetwork: true
+    })
+    await web.m.openLink({ link: ctx.stack.origin + '/' })
+    await ctx.signIn('admin', web.m)
+    await open(ctx, web, path)
+    await until('the settings held', async () => await checked(web, SIGN_UPS))
+    await web.m.waitForAnimationToEnd()
+    const change = async (
+      name: string,
+      act: () => Promise<void>,
+      still = false
+    ): Promise<void> => {
+      const report = await checkMotion(
+        web.page,
+        `${name}${at}${reduced ? '-reduced' : ''}`,
+        act,
+        {
+          dir: ctx.artifact('motion'),
+          reducedMotion: reduced,
+          ignore: [
+            // The shell's mark, for a notification that comes meanwhile.
+            'notification-pending-dot',
+            'Notifications',
+            /^Account, /,
+            /notifications waiting$/i,
+            // With Reduce Motion the row's own box, which draws nothing, is
+            // at its new height at once; what is in it fades.
+            ...(reduced && !still ? ['umpire-notifications-days'] : [])
+          ]
+        }
+      )
+      reports.push(report)
+      if (still) shifted.push(...moved(report))
+    }
+    if (size === PHONE) {
+      await refusingSaves(web, async () => {
+        await change('umpire-save-refused', async () => {
+          await flip(web, SIGN_UPS)
+          await alerts(web, REFUSED, true)
+        })
+      })
+      await change('umpire-save-refusal-gone', async () => {
+        await flip(web, SIGN_UPS)
+        await alerts(web, REFUSED, false)
+      })
+    }
+    const fieldGone = async (): Promise<void> => {
+      await web.page.waitForFunction(
+        (id: string) =>
+          document.querySelector(`[data-testid="${id}"]`) === null,
+        { timeout: 15000 },
+        DAYS_INPUT
+      )
+    }
+    await change(
+      'umpire-days-opened',
+      async () => {
+        await web.m.tapOn({ id: DAYS_CELL })
+        await web.page.waitForSelector(`[data-testid="${DAYS_INPUT}"]`)
+      },
+      true
+    )
+    await change(
+      'umpire-days-shut',
+      async () => {
+        await web.m.inputText({ text: '12' })
+        await web.m.pressKey({ key: 'Escape' })
+        await fieldGone()
+      },
+      true
+    )
+    await web.m.tapOn({ id: DAYS_CELL })
+    await web.m.tapOn({ id: DAYS_INPUT, timeout: 10000 })
+    await web.page.evaluate((id: string) => {
+      const input = document.querySelector(`[data-testid="${id}"]`)
+      if (input instanceof HTMLInputElement) input.select()
+    }, DAYS_INPUT)
+    await web.m.inputText({ text: '31' })
+    await web.m.waitForAnimationToEnd()
+    await change('umpire-days-refused', async () => {
+      await web.m.pressKey({ key: 'Enter' })
+      await alerts(web, RANGE, true)
+    })
+    // Its name keeps the least width a setting's name does.
+    expect(
+      await web.page.evaluate((words: string) => {
+        const name = [...document.querySelectorAll('div')].find(
+          node => node.childElementCount === 0 && node.textContent === words
+        )
+        return name === undefined ? 0 : name.getBoundingClientRect().width
+      }, DAYS_NAME),
+      `the name of Days${at}`
+    ).greaterThanOrEqual(120)
+    await web.m.takeScreenshot(
+      ctx.artifact(`umpire-days-refused${at}${reduced ? '-reduced' : ''}.png`)
+    )
+    await change('umpire-days-refusal-gone', async () => {
+      await web.m.inputText({ text: '3' })
+      await alerts(web, RANGE, false)
+    })
+    await web.m.pressKey({ key: 'Escape' })
+  }
+  await ctx.checkpoint('umpire-refusal-motion', {
+    readBack: async () => {
+      expect(
+        reports.flatMap(report =>
+          report.flags.map(flag => `${report.label}: ${flag.detail}`)
+        ),
+        'motion flags'
+      ).deep.equals([])
+      expect(shifted, 'moved by Days opening or shutting').deep.equals([])
+      expect(
+        reports.filter(report => !report.changed).map(report => report.label),
+        'changes never seen'
+      ).deep.equals([])
+    }
+  })
 }
 
 export default defineHarness({
@@ -353,6 +596,12 @@ export default defineHarness({
         },
         golden: await stableGolden(web, world.nonce)
       })
+      await refusalMotion(
+        ctx,
+        `/groups/league/${league}/umpire-notifications`,
+        async () =>
+          await lClient.setUmpireNotifications(league, { signUps: true })
+      )
     },
 
     /**

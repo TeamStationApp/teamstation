@@ -1,7 +1,8 @@
 import React from 'react'
-import { Pressable, type StyleProp, Text, type ViewStyle } from 'react-native'
+import { type StyleProp, Text, type ViewStyle } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { useHoldPressable } from './EasedHolds'
 
 export function DangerText({
   label,
@@ -20,8 +21,9 @@ export function DangerText({
   style?: StyleProp<ViewStyle>
 }): React.ReactElement {
   const styles = getStyles(useTheme())
+  const Target = useHoldPressable()
   return (
-    <Pressable
+    <Target
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled }}
@@ -36,7 +38,7 @@ export function DangerText({
       ]}
     >
       <Text style={[styles.label, bold && styles.bold]}>{label}</Text>
-    </Pressable>
+    </Target>
   )
 }
 const getStyles = cacheStyles((theme: Theme) => ({

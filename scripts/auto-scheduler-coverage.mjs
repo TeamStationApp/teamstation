@@ -244,6 +244,14 @@ const appSuites = [
   // The setting rows those screens hold, and the umpire screen's beside them.
   'src/app/components/settings/settingRows.test.tsx',
   'src/app/umpires/notificationsScreen.test.tsx',
+  // Their buttons, eased as a write holds them.
+  'src/app/components/EasedHolds.test.tsx',
+  // The confirmation those screens ask.
+  'src/app/components/relationshipLists.test.tsx',
+  // Those whose rows go with the write they ask for, and the setting all read.
+  'src/app/screens/DivisionParticipations.test.tsx',
+  'src/app/screens/relationshipAccess.test.tsx',
+  'src/app/components/useMotionPreference.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
   // Practice Scheduling 4: an event's map draws nothing when Google's cannot.

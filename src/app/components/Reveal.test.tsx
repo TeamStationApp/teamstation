@@ -7,6 +7,7 @@ import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
+  FadeIn,
   LinearTransition,
   ReduceMotion,
   withTiming
@@ -854,17 +855,21 @@ describe('fromFirstFrame', () => {
     const late = given(1003)
     for (const [now, value] of [
       [1001.5, 0],
-      // Four slow frames, each worth one at 60 a second, then real time.
-      [1041.5, 17],
-      [1081.5, 34],
-      [1121.5, 51],
-      [1161.5, 68],
-      [1191.5, 98]
+      // Five slow frames, the first worth a part of one at 60 a second and
+      // the others one each, then real time.
+      [1041.5, 6],
+      [1081.5, 23],
+      [1121.5, 40],
+      [1161.5, 57],
+      [1201.5, 74],
+      [1221.5, 94]
     ]) {
       expect([early.step(now), late.step(now)]).deep.equals([false, false])
-      expect([...values.values()]).deep.equals([value, value])
+      // To rounding: the clock is a sum of frames.
+      for (const drawn of values.values()) expect(drawn).closeTo(value, 1e-9)
     }
-    expect([early.step(1201.5), late.step(1201.5)]).deep.equals([true, true])
+    expect(values.size).equals(2)
+    expect([early.step(1231.5), late.step(1231.5)]).deep.equals([true, true])
     expect([...values.values()]).deep.equals([100, 100])
     expect(ended).deep.equals([1000, 1003])
   })
@@ -972,9 +977,10 @@ describe('Reveal, with Reduce Motion on', () => {
       )
       await render(view(true))
       let gone = false
-      Object.defineProperty(host, 'scrollTop', {
+      const box = outer()!
+      Object.defineProperty(box, 'getBoundingClientRect', {
         configurable: true,
-        get: () => (gone || collapsed() ? 40 : 100)
+        value: () => ({ top: gone || collapsed() ? 60 : 0 })
       })
       HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
         // Reanimated's copy, which fades out, is made of the view as drawn.
@@ -1015,6 +1021,49 @@ describe('Reveal, with Reduce Motion on', () => {
     }
   })
 
+  it('fades out where it stood, though what holds it moves as it goes', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 20 })
+    try {
+      const ends: string[] = []
+      let shown = true
+      const view = (): React.ReactElement => (
+        <Reveal
+          testID="r"
+          shown={shown}
+          onGone={() => {
+            ends.push(outer()!.style.top)
+          }}
+        >
+          <Text>Try again.</Text>
+        </Reveal>
+      )
+      // A centered dialog closes up around it by half its height.
+      const by = async (moved: number): Promise<void> => {
+        shown = true
+        await render(view())
+        const box = outer()!
+        Object.defineProperty(box, 'getBoundingClientRect', {
+          configurable: true,
+          value: () => ({
+            top:
+              box.style.position === 'absolute'
+                ? 100 + moved + parseFloat(box.style.top)
+                : 100
+          })
+        })
+        shown = false
+        await render(view())
+        expect(outer()).equals(null)
+      }
+      await by(17.5)
+      await by(0)
+      expect(ends).deep.equals(['-17.5px', '0px'])
+    } finally {
+      restore()
+    }
+  })
+
   it('is not seen before its fade starts, drawn again or not, and is gone with what held it, fading nothing over the page', async () => {
     await prefer(true)
     const restore = laidOutAsDrawn({ r: 20 })
@@ -1044,6 +1093,27 @@ describe('Reveal, with Reduce Motion on', () => {
     } finally {
       restore()
     }
+  })
+
+  it('takes its fade in off once over, so a move in the page plays none again', async () => {
+    await prefer(true)
+    await render(
+      <Reveal testID="r" appear>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    const box = outer()!
+    const ends = (animationName: string): string => {
+      box.style.animationName = animationName
+      box.dispatchEvent(
+        Object.assign(new window.Event('animationend', { bubbles: true }), {
+          animationName
+        })
+      )
+      return box.style.animationName
+    }
+    expect(ends(FadeIn.presetName)).equals('')
+    expect(ends('another')).equals('another')
   })
 
   it('tells an item drawn first already gone that it has gone', async () => {

@@ -66,6 +66,8 @@ export function PickerDialog(props: {
   visible?: boolean
   /** The panel's own look while it changes, over the dimmed screen. */
   panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
+  /** The dialog's own scroll view, for a host that scrolls it to a place. */
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
   children: React.ReactNode
 }): React.ReactElement {
   const {
@@ -74,6 +76,7 @@ export function PickerDialog(props: {
     scrollable = true,
     visible = true,
     panelStyle,
+    scrollRef,
     children
   } = props
   const theme = useTheme()
@@ -109,6 +112,7 @@ export function PickerDialog(props: {
         >
           {scrollable ? (
             <ScrollView
+              ref={scrollRef}
               style={styles.scroll}
               keyboardShouldPersistTaps="handled"
             >

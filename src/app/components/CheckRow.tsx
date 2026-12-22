@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -6,9 +6,73 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { EASE_OUT } from './presenceMotion'
+
+/** A check or uncheck: colour and opacity only, so Reduce Motion keeps it. */
+const CHECK = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The box both draw. Its first draw stands; a check fades its fill, border
+ * and mark in, an uncheck out. Drawn again only as it is checked or not, so
+ * a list of them draws the one that changed.
+ */
+const CheckMark = React.memo(function CheckMark({
+  checked
+}: {
+  checked: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const progress = useSharedValue(checked ? 1 : 0)
+  // The mark is drawn while checked and while it fades out.
+  const [marked, setMarked] = useState(checked)
+  if (checked && !marked) setMarked(true)
+  const headed = useRef(checked)
+  useEffect(() => {
+    if (headed.current === checked) return
+    headed.current = checked
+    progress.value = withTiming(checked ? 1 : 0, CHECK, finished => {
+      if (finished === true && !checked) scheduleOnRN(setMarked, false)
+    })
+  }, [checked, progress])
+  const off = theme.secondaryTextColor
+  const on = theme.primaryButtonColor
+  const boxStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      progress.value,
+      [0, 1],
+      ['transparent', on]
+    ),
+    borderColor: interpolateColor(progress.value, [0, 1], [off, on])
+  }))
+  const markStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
+  return (
+    <Animated.View testID="check-box" style={[styles.box, boxStyle]}>
+      {marked && (
+        <Animated.View style={markStyle}>
+          <ButtonIcon name="check">
+            <Text style={styles.mark}>✓</Text>
+          </ButtonIcon>
+        </Animated.View>
+      )}
+    </Animated.View>
+  )
+})
 
 /**
  * A row that is checked or not: one of several that may each be chosen, or,
@@ -60,13 +124,7 @@ export function CheckRow({
         : {})}
       style={styles.row}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <CheckMark checked={checked} />
       <View style={styles.text}>
         <Text style={styles.label}>{label}</Text>
         {detail != null && <Text style={styles.detail}>{detail}</Text>}
@@ -101,13 +159,7 @@ export function CheckBox({
       hitSlop={8}
       style={styles.boxTarget}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <CheckMark checked={checked} />
     </Pressable>
   )
 }
@@ -129,13 +181,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.375),
     borderWidth: 2,
-    borderColor: theme.secondaryTextColor,
     alignItems: 'center' as const,
     justifyContent: 'center' as const
-  },
-  boxOn: {
-    borderColor: theme.primaryButtonColor,
-    backgroundColor: theme.primaryButtonColor
   },
   mark: {
     fontFamily: theme.boldTextFont,
