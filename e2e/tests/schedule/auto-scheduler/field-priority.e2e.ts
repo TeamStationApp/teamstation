@@ -248,10 +248,10 @@ async function typing(ctx: HarnessContext): Promise<void> {
   const after = (id: string, { divisions }: World = world): string =>
     divisions[divisions.findIndex(division => division.id === id) + 1].id
   await world.visit(schedulerPath(world))
-  await pageHolds(web, 'Step 5: Rank fields for games (optional)')
-  await pageHolds(web, 'Step 6: Rank fields for practices (optional)')
-  await pageHolds(web, 'Step 7: Other constraints')
-  await tapUncovered(web.m, '[data-testid="rank-games"]')
+  await pageHolds(web, 'Step 7: Rank fields for games (optional)')
+  await pageHolds(web, 'Step 8: Rank fields for practices (optional)')
+  await pageHolds(web, 'Step 9: Other constraints')
+  await tapUncovered(web.m, '[data-testid^="rank-games-"] [role="button"]')
   await pageHolds(
     web,
     'Tap on the cell for a division or field to edit its priority ranking. The higher the number, the higher priority a division has to get scheduled for a field. Tap on a field header or a division to see its fields or divisions in ranked order'

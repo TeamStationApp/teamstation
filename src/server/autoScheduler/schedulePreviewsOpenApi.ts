@@ -1,5 +1,39 @@
-import { MAX_SETUP_DIVISIONS } from '../../common/divisionScheduling'
+import {
+  MAX_RUN_LEAGUES,
+  MAX_SETUP_DIVISIONS
+} from '../../common/divisionScheduling'
 import { FIELD_SIZES } from '../../common/venues'
+import { crossSchedule } from '../scheduler/schedulingSetupOpenApi'
+
+/** The leagues a build schedules together: `PreviewRun`. */
+const run = {
+  type: 'object',
+  required: ['leagues'],
+  description:
+    'What to schedule, the path’s league first. Left out, the divisions that league has chosen, in any season; and a recalculation keeps its preview’s.',
+  properties: {
+    leagues: {
+      type: 'array',
+      minItems: 1,
+      maxItems: MAX_RUN_LEAGUES,
+      items: {
+        type: 'object',
+        required: ['leagueId', 'seasonId', 'divisionIds'],
+        properties: {
+          leagueId: { type: 'string' },
+          seasonId: { type: 'string' },
+          divisionIds: {
+            type: 'array',
+            maxItems: MAX_SETUP_DIVISIONS,
+            items: { type: 'string' }
+          }
+        }
+      }
+    },
+    groups: crossSchedule.properties.groups,
+    countInBoth: crossSchedule.properties.countInBoth
+  }
+}
 
 /** The Auto-Scheduler preview paths, merged into `openApiDocument`. */
 export function schedulePreviewPaths(
@@ -175,7 +209,7 @@ export function schedulePreviewPaths(
       post: {
         summary: 'Prepare an authorized schedule input for the device',
         security: [{ bearer: [] }],
-        description: `For a league admin, from the league’s chosen divisions and fields. A full build of divisions that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search. The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s engine requires exhibition input the preparation no longer has, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”`,
+        description: `For a league admin, from the league’s chosen divisions and fields, or, with run, from the divisions of every league in it, each in its season and on its own fields, with the division groups whose teams play each other. A run needs an admin of every league in it (403 names the first the caller does not administer) and a season of each league (400 otherwise); divisions outside their league’s season are left out, as is a group those leave with fewer than two; a run too large for the device’s engine answers 409 before it is built. A full build of divisions that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, its run stays as it was (a different run answers 400), and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search. The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s engine requires exhibition input the preparation no longer has, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”`,
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
@@ -191,7 +225,8 @@ export function schedulePreviewPaths(
             existing: { type: 'string', enum: ['replace', 'workAround'] },
             teamIds: { type: 'array', items: { type: 'string' } },
             fromPreviewId: { type: 'string' },
-            option: { type: 'integer', minimum: 0, maximum: 2 }
+            option: { type: 'integer', minimum: 0, maximum: 2 },
+            run
           }
         }),
         responses: {
@@ -249,7 +284,11 @@ export function schedulePreviewPaths(
                       required: [...addedGame.required, 'key'],
                       properties: {
                         ...addedGame.properties,
-                        key: { type: 'string', maxLength: 300 }
+                        key: { type: 'string', maxLength: 300 },
+                        groupId: {
+                          type: 'string',
+                          description: 'The division group of a crossover.'
+                        }
                       }
                     }
                   }

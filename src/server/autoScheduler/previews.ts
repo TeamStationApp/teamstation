@@ -4,6 +4,11 @@ import { isDeepStrictEqual } from 'node:util'
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import {
+  columnSpecsSteps,
+  MAX_RUN_COLUMNS,
+  totalColumns
+} from '../../common/autoScheduler/groups'
+import {
   gameSolverLimitMs,
   gamesToPlace
 } from '../../common/autoScheduler/solverLimit'
@@ -15,7 +20,7 @@ import type {
   ScheduleOption
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
-import { badRequest, conflict, notFound } from '../../common/errors'
+import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
   type AddedGame,
@@ -24,14 +29,17 @@ import {
   type PreparedPreview,
   type PreviewEdits,
   type PreviewRequest,
+  type PreviewRun,
   type SchedulePreview
 } from '../../common/schedulePreviews'
+import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import { runCooperatively } from '../location/places'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { datesOf } from '../venues/venues'
@@ -124,6 +132,107 @@ export async function latestPreview(
     divisionIds: row.division_ids,
     publishedAt: row.published_at?.toISOString() ?? null
   }
+}
+
+/**
+ * Requires the person to administer every league of a run, from one read of
+ * what they administer. The refusal names the first league they do not.
+ */
+export async function requireRunAdmin(
+  db: Db,
+  actor: Actor,
+  leagueIds: readonly string[]
+): Promise<void> {
+  const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
+  if (scopes.isAdmin) return
+  const refused = leagueIds.find(id => !scopes.leagueIds.has(id))
+  if (refused == null) return
+  const league = await db
+    .selectFrom('leagues')
+    .select('name')
+    .where('id', '=', refused)
+    .executeTakeFirst()
+  if (league == null) throw notFound()
+  throw forbidden(`Only an administrator of ${league.name} can schedule it`)
+}
+
+/**
+ * A run as it can be built for `leagueId`: each league in a season of its
+ * own, with the divisions asked for that are in it.
+ */
+async function runOf(
+  db: Db,
+  leagueId: string,
+  run: PreviewRun
+): Promise<PreviewRun> {
+  if (run.leagues[0].leagueId !== leagueId)
+    throw badRequest('Build this schedule from its first league')
+  const seasons = await db
+    .selectFrom('seasons')
+    .select(['id', 'league_id'])
+    .where(
+      'id',
+      'in',
+      run.leagues.map(league => league.seasonId)
+    )
+    .execute()
+  const leagueOf = new Map(seasons.map(row => [row.id, row.league_id]))
+  if (run.leagues.some(each => leagueOf.get(each.seasonId) !== each.leagueId))
+    throw badRequest('Every league in a schedule needs a season of its own')
+  const asked = run.leagues.flatMap(league => league.divisionIds)
+  const divisions =
+    asked.length === 0
+      ? []
+      : await db
+          .selectFrom('divisions')
+          .select(['id', 'season_id'])
+          .where('id', 'in', asked)
+          .execute()
+  const seasonOf = new Map(divisions.map(row => [row.id, row.season_id]))
+  return {
+    ...run,
+    leagues: run.leagues.map(league => ({
+      ...league,
+      divisionIds: league.divisionIds.filter(
+        id => seasonOf.get(id) === league.seasonId
+      )
+    }))
+  }
+}
+
+/**
+ * Refuses a run of several leagues, or with groups, whose model would be
+ * larger than the engine takes, before a device builds it. The games a
+ * recalculation places again are few, whatever the run's size. The count
+ * lets other requests be answered while it runs, and a run whose on-grid
+ * starts alone are too many is refused with their number.
+ */
+async function requireFits({ run, engine }: Snapshot): Promise<void> {
+  if (
+    run == null ||
+    (run.leagues.length === 1 && engine.groups == null) ||
+    engine.required != null
+  )
+    return
+  const specs = await runCooperatively(
+    columnSpecsSteps(engine, MAX_RUN_COLUMNS)
+  )
+  const columns = totalColumns(specs)
+  if (columns <= MAX_RUN_COLUMNS) return
+  const count = (value: number): string => value.toLocaleString('en-US')
+  const largest = (['group', 'division'] as const).flatMap(kind => {
+    const [most] = specs
+      .filter(spec => spec.kind === kind)
+      .sort((a, b) => b.columns - a.columns)
+    if (most == null) return []
+    const { name } = [...(engine.groups ?? []), ...engine.divisions].find(
+      each => each.id === most.id
+    )!
+    return [`${kind} ${name} (${count(most.columns)})`]
+  })
+  throw conflict(
+    `This run is too large to build at once (${count(columns)} columns, limit ${count(MAX_RUN_COLUMNS)}). Remove a league, split a group, or narrow the fields. The largest: ${largest.join(', ')}.`
+  )
 }
 
 /** Serialize calendar writes, then check the authority that still holds under the lock. */
@@ -270,8 +379,19 @@ export async function preparePreview(
   /** A test server, whose per-league solver limit is honoured. */
   options: { testSettings?: boolean } = {}
 ): Promise<PreparedPreview> {
-  await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
+  if (request.run == null)
+    await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
+  else
+    await requireRunAdmin(
+      db,
+      actor,
+      request.run.leagues.map(league => league.leagueId)
+    )
   const plan = await atomic(db, async trx => {
+    let run =
+      request.run == null || request.fromPreviewId != null
+        ? undefined
+        : await runOf(trx, leagueId, request.run)
     let existing = request.existing
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
@@ -287,6 +407,16 @@ export async function preparePreview(
       if (option == null)
         throw badRequest('Choose one of the preview’s options')
       const earlierSnap = snapshotOf(earlier)
+      // It places its games again in the run it was built for.
+      run = earlierSnap.run
+      if (request.run != null && !isDeepStrictEqual(request.run, run))
+        throw badRequest('A recalculation keeps the leagues of its preview')
+      if (run != null && run.leagues.length > 1)
+        await requireRunAdmin(
+          trx,
+          actor,
+          run.leagues.map(league => league.leagueId)
+        )
       existing = earlierSnap.existing
       teamIds = earlierSnap.teamIds
       const edits = editsOf(earlier)
@@ -333,7 +463,9 @@ export async function preparePreview(
     if (request.mode === 'partial' && existing == null) existing = 'replace'
     if (existing == null) {
       const now = clock.now()
-      const divisionIds = await chosenDivisionIds(trx, leagueId)
+      const divisionIds =
+        run?.leagues.flatMap(league => league.divisionIds) ??
+        (await chosenDivisionIds(trx, leagueId))
       const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
@@ -386,6 +518,7 @@ export async function preparePreview(
       trx,
       {
         leagueId,
+        run,
         avoidHeadCoachConflicts:
           earlier == null
             ? undefined
@@ -403,6 +536,7 @@ export async function preparePreview(
     return { snap, keep, earlier }
   })
   const { snap, keep, earlier } = plan
+  await requireFits(snap)
   // A build whose device never sent its result expires after a day (and
   // completing one is refused then); its row and snapshot are swept here,
   // any league's, so one that never builds again leaves none behind.

@@ -262,6 +262,26 @@ describe('schedulingChecks', () => {
     expect(kinds([division({ windows: [] })])).deep.equals(['noWindows'])
   })
 
+  it('counts the games a grouped division plays among its own teams alone', () => {
+    // Three teams of 5 games: 2 across the group leave 3 each in the division.
+    const own = (interleagueGames?: number): string[] =>
+      schedulingChecks(
+        [
+          {
+            ...division({ regularGames: 5 }, { participants: 3 }),
+            interleagueGames
+          }
+        ],
+        [FIELD]
+      ).map(check => check.message)
+    expect(own(2)).deep.equals([
+      'Demo Regular: 3 teams × 3 games is 9 team games, an odd number, so one team plays one regular-season game fewer.'
+    ])
+    expect(own(1)).deep.equals([])
+    // All of them across the group: none in the division to pair.
+    expect(own(5)).deep.equals([])
+  })
+
   it('says a single team and game plainly', () => {
     expect(
       schedulingChecks(

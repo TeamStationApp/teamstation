@@ -321,6 +321,9 @@ struct DivisionContext {
   Supply supply;
   int firstDay = 0;
   int lastDay = 0;
+  // Per day from the first of its settings: 1 where its teams play, at home or
+  // on a visit.
+  std::vector<uint8_t> playDays;
   // Its own fixed games; crossovers are the run's (`RunContext::crossovers`).
   std::vector<FixedPoint> fixed;
   // Per slot: 1 where its field is free of hard holds.
@@ -334,6 +337,11 @@ struct DivisionContext {
   std::vector<std::vector<uint8_t>> teamFree;
 
   const Settings& settings() const { return division->settings; }
+  bool playsOn(int day) const {
+    const int64_t at = static_cast<int64_t>(day) - settings().startsOn;
+    return at >= 0 && at < static_cast<int64_t>(playDays.size()) &&
+           playDays[static_cast<size_t>(at)] == 1;
+  }
   const std::vector<uint8_t>* freeOf(int team) const {
     return team >= 0 && team < static_cast<int>(teamFree.size()) &&
                    !teamFree[team].empty()
