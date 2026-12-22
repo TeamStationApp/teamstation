@@ -67,6 +67,13 @@ import { RemuxError } from './remux'
  *                as an upload is: remuxed, put in the Space, verified, its
  *                row written and the game's sponsor logos assigned
  *                → { videoId, durationSec, bytes }
+ *   copy-video   { videoId, toVideoId, wait? }
+ *                a video's objects copied within the stack's Space to
+ *                another video's place (its own id and secret), pieces
+ *                first, then the playlists that list them, with the access
+ *                headers an upload's have: a second game's row of the same
+ *                recording (`rigs/scoring/importV1.ts`) then plays it
+ *                → { videoId, copied }
  *   media-job    { id }   a long action asked for with `wait: false`
  *                → { id, action, state, done, total, result?, error?,
  *                    startedAt, updatedAt }
@@ -682,7 +689,66 @@ export function stackMediaActions(
     }
   }
 
+  /** One video's objects to another's place, as `copy-video` asks. */
+  const copyVideo = async (
+    body: Record<string, unknown>,
+    progress: Progress
+  ): Promise<unknown> => {
+    const from = text(body, 'videoId')
+    const to = text(body, 'toVideoId')
+    if (from === to) bad('toVideoId is another video')
+    const target = space()
+    const db = database()
+    const { rows } = await db.query(
+      'SELECT id, space_secret FROM videos WHERE id = ANY($1)',
+      [[from, to]]
+    )
+    const pathOf = (id: string): { id: string; spaceSecret: string | null } => {
+      const row = rows.find(one => one.id === id)
+      if (row == null) throw new RemuxError(404, `no video ${id}`)
+      return {
+        id,
+        spaceSecret: (row.space_secret as string | null) ?? null
+      }
+    }
+    const source = pathOf(from)
+    const copy = pathOf(to)
+    const prefix = videoPrefix(source)
+    const listed = await deps.retry(async () => await deps.list(target, prefix))
+    progress.add(listed.length)
+    const one = async (entry: SpaceObjectEntry): Promise<void> => {
+      const name = entry.key.slice(prefix.length)
+      await deps.retry(async () => {
+        await deps.copyWithin({
+          space: target,
+          sourceKey: entry.key,
+          key: `${videoPrefix(copy)}${name}`,
+          contentType: contentTypeFor(name),
+          size: entry.size,
+          ...uploadHeadersFor(copy.spaceSecret, name)
+        })
+      })
+      progress.step()
+    }
+    const playlist = (entry: SpaceObjectEntry): boolean =>
+      entry.key.endsWith('.m3u8')
+    await eachInFlight(
+      listed.filter(entry => !playlist(entry)),
+      COPIES_IN_FLIGHT,
+      one
+    )
+    await eachInFlight(listed.filter(playlist), COPIES_IN_FLIGHT, one)
+    return { videoId: to, copied: listed.length }
+  }
+
   return {
+    'copy-video': async body =>
+      await asJob(
+        'copy-video',
+        wanted(body),
+        async progress => await copyVideo(body, progress)
+      ),
+
     'test-pattern': async body =>
       await asJob(
         'test-pattern',

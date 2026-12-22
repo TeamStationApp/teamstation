@@ -1048,7 +1048,7 @@ async function runScoped(options, deps, containment) {
     // The chosen scenario's needs: its own features on every device role. An older checkout's one-argument normalizedNeeds ignores the scenario.
     needs = harness.normalizedNeeds(spec, scenario)
     surfaceNeeds = needs.surfaces[surface]
-    // A spec's scenarioOn keeps a scenario to some of the spec's surfaces.
+    // A spec's ownSurfaces or scenarioOn keeps a scenario to some of the spec's surfaces.
     if (surfaceNeeds == null)
       throw new HarnessFault(
         `${scenarioId} runs on ${Object.keys(needs.surfaces).join(', ')}, not ${surface}; name one of those with --surface`
