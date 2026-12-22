@@ -158,14 +158,19 @@ export interface ScoreboardHubOptions {
    * Called when a socket has been admitted and joined its game's room, from
    * which point it is sent what the room is sent. A timeline socket is sent
    * nothing on joining, so a test waits on this before writing what it
-   * should hear about.
+   * should hear about. Production never sets it. A throw does not undo the
+   * admission: the hub keeps the first one and `close()` rethrows it, so the
+   * test that set it fails.
    */
   onAdmitted?: (gameId: string, kind: string, timeline: boolean) => void
 }
 
 export interface ScoreboardHub {
   handleUpgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => void
-  /** Closes every socket with 1001 and quits both Redis connections. */
+  /**
+   * Closes every socket with 1001 and quits both Redis connections, then
+   * rethrows, once, the first error an `onAdmitted` threw.
+   */
   close: () => Promise<void>
 }
 
@@ -223,10 +228,14 @@ export function makeScoreboardHub(
   /** One hold per game, armed only by a publisher's own pitch speed. */
   const speedHolds = new Map<string, unknown>()
   let closing = false
+  /** The first error `options.onAdmitted` threw, until `close()` rethrows it. */
+  let admittedError: { error: unknown } | undefined
 
+  // Asked by presence: a test's `holdTimer` may hand back any handle,
+  // `undefined` included, and that hold is cleared like any other.
   function clearSpeedHold(gameId: string): void {
+    if (!speedHolds.has(gameId)) return
     const timer = speedHolds.get(gameId)
-    if (timer == null) return
     holdTimer.clear(timer)
     speedHolds.delete(gameId)
   }
@@ -593,6 +602,7 @@ export function makeScoreboardHub(
       shut(socket, SCOREBOARD_CLOSE.closed, 'The scoreboard is closed')
       return undefined
     }
+    let room: Room
     try {
       if (!store.reachable()) throw new ScoreboardUnavailable()
       let runner: Actor | undefined
@@ -668,8 +678,7 @@ export function makeScoreboardHub(
       if (socket.readyState !== WebSocket.OPEN) {
         return { gameId, record, members: new Set(), chain: Promise.resolve() }
       }
-      const room = join(gameId, record, member)
-      options.onAdmitted?.(gameId, kind, member.timeline)
+      room = join(gameId, record, member)
       if (kind !== 'publisher' && !member.timeline) {
         enqueue(room, async () => {
           try {
@@ -682,7 +691,6 @@ export function makeScoreboardHub(
           }
         })
       }
-      return room
     } catch (error) {
       if (!(error instanceof ScoreboardUnavailable)) {
         log(`scoreboard ${gameId}: admitting a socket: ${describe(error)}`)
@@ -690,6 +698,15 @@ export function makeScoreboardHub(
       shut(socket, UNAVAILABLE, 'The scoreboard is unavailable')
       return undefined
     }
+    // Outside the admission's try: the socket is admitted whatever a test's
+    // hook does, and its throw is kept for `close()` rather than rejecting
+    // the socket's message chain.
+    try {
+      options.onAdmitted?.(gameId, kind, member.timeline)
+    } catch (error) {
+      admittedError ??= { error }
+    }
+    return room
   }
 
   /**
@@ -975,6 +992,9 @@ export function makeScoreboardHub(
       wss.close()
       await quit(subscriber)
       await store.close()
+      const kept = admittedError
+      admittedError = undefined
+      if (kept != null) throw kept.error
     }
   }
 }
