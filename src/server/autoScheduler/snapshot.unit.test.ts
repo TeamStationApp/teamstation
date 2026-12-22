@@ -7,14 +7,19 @@ import {
   division as makeDivision,
   field
 } from '../../common/autoScheduler/fixtures.test'
-import type { EngineBooking } from '../../common/autoScheduler/types'
+import type {
+  EngineBooking,
+  PlannedGame
+} from '../../common/autoScheduler/types'
+import type { PreviewRun } from '../../common/schedulePreviews'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as setup from '../scheduler/setup'
 import * as facts from '../venues/fieldWarnings'
 import * as leagueWindows from '../venues/leagueFieldWindows'
 import * as calendar from '../venues/occupancy'
 import * as ownership from '../venues/ownership'
-import { deviceInput, snapshot } from './snapshot'
+import { deviceInput, runGroups, type Snapshot, snapshot } from './snapshot'
 
 const clock = { now: () => new Date('2027-01-01') }
 const venue = field()
@@ -368,5 +373,301 @@ describe('the scheduler input’s divisions', () => {
           ).deep.equals(wanted)
       }
     )
+  })
+})
+
+describe('the scheduler input of several leagues', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  const shared = field({ id: 'fld_shared' })
+  const eastern = field({ id: 'fld_east' })
+  const WEST = ['tem_hawks', 'tem_owls']
+  const EAST = ['tem_rays', 'tem_jays']
+  /** A league's division, on the fields it chose. */
+  const divisionOf = (
+    id: string,
+    teams: string[],
+    fieldIds: string[]
+  ): Record<string, unknown> => ({
+    ...makeDivision({ fieldIds }, { id, name: id }),
+    teams: teams.map(team => ({ id: team, name: team, exhibition: false }))
+  })
+  const SETUPS: Record<string, unknown> = {
+    lea_west: {
+      divisionIds: [],
+      divisions: [
+        divisionOf('sea_west', WEST, ['fld_shared']),
+        divisionOf('sea_unchosen', ['tem_foxes'], ['fld_shared'])
+      ]
+    },
+    lea_east: {
+      divisionIds: [],
+      avoidHeadCoachConflicts: true,
+      divisions: [divisionOf('sea_east', EAST, ['fld_shared', 'fld_east'])]
+    }
+  }
+  const RUN: PreviewRun = {
+    leagues: [
+      { leagueId: 'lea_west', seasonId: 'szn_w', divisionIds: ['sea_west'] },
+      { leagueId: 'lea_east', seasonId: 'szn_e', divisionIds: ['sea_east'] }
+    ],
+    groups: [
+      {
+        id: 'grp_majors',
+        name: 'Majors',
+        tint: TEAM_TINTS[0],
+        // Westside's other division is not in this run.
+        divisionIds: ['sea_west', 'sea_east', 'sea_unchosen'],
+        interleagueGames: 2,
+        exhibition: true
+      },
+      {
+        id: 'grp_alone',
+        name: 'Alone',
+        tint: TEAM_TINTS[1],
+        divisionIds: ['sea_east', 'sea_unchosen'],
+        interleagueGames: 1,
+        exhibition: false
+      }
+    ],
+    countInBoth: true
+  }
+  /** Saturdays only: the hours Eastside keeps on the shared field. */
+  const saturdays = {
+    fieldId: 'fld_shared',
+    windows: [
+      {
+        from: '2026-10-01',
+        hours: [{ weekday: 6, start: '09:00', end: '12:00' }]
+      }
+    ],
+    blackouts: [],
+    timedBlackouts: [{ date: '2027-03-13', start: '09:00', end: '10:00' }]
+  }
+  const gameOf = (
+    id: string,
+    divisionId: string,
+    teams: [string, string],
+    exhibition = false
+  ): Record<string, unknown> => ({
+    id,
+    home_team_id: teams[0],
+    away_team_id: teams[1],
+    division_id: divisionId,
+    start_at: new Date(start),
+    end_at: new Date(end),
+    status: 'scheduled',
+    exhibition,
+    field_id: 'fld_shared',
+    field_size: '50/70'
+  })
+  async function multi(
+    changes: Partial<Parameters<typeof snapshot>[1]> = {},
+    games: Array<Record<string, unknown>> = [],
+    bookings: calendar.Booking[] = []
+  ): Promise<{ snap: Snapshot; asked: unknown[]; sql: string[] }> {
+    const asked: unknown[] = []
+    const sql: string[] = []
+    mock.method(
+      setup,
+      'scheduleSetup',
+      async (
+        _db: unknown,
+        leagueId: string,
+        { seasonId }: { seasonId?: string }
+      ) => {
+        asked.push([leagueId, seasonId])
+        return SETUPS[leagueId]
+      }
+    )
+    mock.method(
+      facts,
+      'fieldFacts',
+      async () =>
+        new Map(
+          [shared, eastern].map(each => [
+            each.id,
+            { ...each, venueId: 'ven', switchMs: 0 }
+          ])
+        )
+    )
+    mock.method(
+      leagueWindows,
+      'leagueRowsOf',
+      async () =>
+        new Map([[leagueWindows.rowKey('lea_east', 'fld_shared'), saturdays]])
+    )
+    mock.method(
+      ownership,
+      'venueRoles',
+      async () =>
+        new Map([['ven', { owners: ['lea_west'], keepers: new Set() }]])
+    )
+    mock.method(calendar, 'occupancy', async () => bookings)
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: []
+    }))
+    let snap: Snapshot | undefined
+    await withQueryReplies(
+      query => {
+        sql.push(query.sql)
+        if (query.sql.includes('from "games"')) return games
+        if (query.sql.includes('from "leagues"'))
+          return [{ name: 'Westside League' }]
+        if (query.sql.includes('from "division_team_parents"')) return []
+        if (
+          query.sql.includes('from "teams"') &&
+          query.sql.includes('league_id')
+        )
+          return [...WEST, ...EAST].map(id => ({ id }))
+        return []
+      },
+      async db => {
+        snap = await snapshot(
+          db,
+          {
+            leagueId: 'lea_west',
+            run: RUN,
+            existing: 'workAround',
+            teamIds: null,
+            reschedules: [],
+            ...changes
+          },
+          clock
+        )
+      }
+    )
+    return { snap: snap!, asked, sql }
+  }
+
+  it('has every league’s divisions, each on its own field times, and the groups that are left', async () => {
+    const { snap, asked } = await multi()
+    const { engine } = snap
+    expect(asked).deep.equals([
+      ['lea_west', 'szn_w'],
+      ['lea_east', 'szn_e']
+    ])
+    expect(engine.leagues).deep.equals(['lea_west', 'lea_east'])
+    expect(engine.divisions.map(({ id, league }) => [id, league])).deep.equals([
+      ['sea_west', 0],
+      ['sea_east', 1]
+    ])
+    // The group without Westside's other division, and not the one it leaves
+    // with a single division.
+    expect(engine.groups).deep.equals([
+      {
+        id: 'grp_majors',
+        name: 'Majors',
+        divisionIds: ['sea_west', 'sea_east'],
+        interleagueGames: 2
+      }
+    ])
+    expect(snap.run?.groups.map(group => group.id)).deep.equals(['grp_majors'])
+    const [ours, theirs] = engine.fields
+    expect([ours.id, theirs.id]).deep.equals(['fld_shared', 'fld_east'])
+    // Westside plays the field's whole hours, and Eastside its Saturdays.
+    const [west, east] = ours.availabilityByLeague!
+    expect(west).deep.equals(ours.availability)
+    expect(east).not.deep.equals(west)
+    expect(theirs.availabilityByLeague![0]).equals(null)
+    expect(theirs.availabilityByLeague![1]).not.equals(null)
+    // Eastside's own closure holds the field.
+    expect(
+      engine.bookings.filter(({ key }) => key.startsWith('blackout:'))
+    ).length(1)
+  })
+
+  it('tells the device nothing of the leagues but how many there are', async () => {
+    const { snap } = await multi()
+    const device = deviceInput(snap.engine)
+    expect(device.leagues).deep.equals(['league:1', 'league:2'])
+    expect(JSON.stringify(device)).not.includes('lea_')
+    expect(JSON.stringify(device.fields)).not.includes('timedBlackouts')
+    expect(device.groups).deep.equals(snap.engine.groups)
+    expect(device.fields[1].availabilityByLeague![0]).equals(null)
+  })
+
+  it('keeps a published crossover as a fixed game that counts, though its group makes it an exhibition, and books none of the run’s own', async () => {
+    const games = [
+      gameOf('gam_cross', 'sea_west', ['tem_hawks', 'tem_rays'], true),
+      gameOf('gam_friendly', 'sea_west', ['tem_hawks', 'tem_owls'], true)
+    ]
+    const { snap } = await multi({}, games, [
+      { ...booked('gam_cross', 'lea_west'), fieldId: 'fld_shared' },
+      { ...booked('gam_other', 'lea_x'), fieldId: 'fld_shared' }
+    ])
+    expect(
+      snap.engine.fixed.map(({ key, exhibition }) => [key, exhibition])
+    ).deep.equals([
+      ['gam_cross', false],
+      ['gam_friendly', true]
+    ])
+    const other = snap.engine.bookings.filter(
+      ({ key }) => !key.startsWith('blackout:')
+    )
+    expect(other.map(({ key }) => key)).deep.equals(['gam_other'])
+    // Westside owns the venue and would pass over it; Eastside, which also
+    // plays there, may only book over it.
+    expect(other[0]).deep.include({ fieldId: 'fld_shared', soft: true })
+    // Replaced, both leagues' games are the run's to place again.
+    mock.restoreAll()
+    const replaced = await multi({ existing: 'replace' }, games)
+    expect(replaced.snap.replaceGameIds).deep.equals([
+      'gam_cross',
+      'gam_friendly'
+    ])
+    expect(replaced.snap.engine.fixed).deep.equals([])
+  })
+
+  it('holds each kept game to its own league’s times on the field', async () => {
+    const kept = (
+      divisionId: string,
+      teams: [string, string]
+    ): PlannedGame => ({
+      key: `kept_${divisionId}`,
+      divisionId,
+      homeTeamId: teams[0],
+      awayTeamId: teams[1],
+      exhibition: false,
+      fieldId: 'fld_shared',
+      size: '50/70' as const,
+      // A Monday evening: outside Eastside's Saturdays.
+      startAt: '2027-03-09T00:00:00.000Z',
+      endAt: '2027-03-09T01:30:00.000Z'
+    })
+    await multi({ keep: [kept('sea_west', ['tem_hawks', 'tem_owls'])] })
+    mock.restoreAll()
+    let refused: unknown
+    await multi({
+      keep: [kept('sea_east', ['tem_rays', 'tem_jays'])]
+    }).catch((error: unknown) => {
+      refused = error
+    })
+    expect(String(refused)).includes('is not open for all of this game')
+  })
+
+  it('refuses a group with more interleague games than one of its divisions plays', async () => {
+    let refused: unknown
+    await multi({
+      run: {
+        ...RUN,
+        groups: [{ ...RUN.groups[0], interleagueGames: 5 }]
+      }
+    }).catch((error: unknown) => {
+      refused = error
+    })
+    expect(refused).includes({ status: 400 })
+    expect(String(refused)).includes(
+      'sea_west · Westside League plays 4 games in all, fewer than the 5 interleague games of Majors.'
+    )
+  })
+
+  it('drops from the groups what its league does not schedule', () => {
+    expect(
+      runGroups(RUN).map(({ id, divisionIds }) => [id, divisionIds])
+    ).deep.equals([['grp_majors', ['sea_west', 'sea_east']]])
   })
 })

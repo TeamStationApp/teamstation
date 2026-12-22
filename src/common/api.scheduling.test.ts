@@ -161,6 +161,15 @@ describe('api client scheduling setup', () => {
     ])
   })
 
+  it('reads a division’s settings as they are stored', async () => {
+    const stored = { divisionId: 'sea/a', saved: true, settings: SETTINGS }
+    const { api, calls } = client([stored])
+    expect(await api.scheduleSettings('sea/a')).deep.equals(stored)
+    expect(calls).deep.equals([
+      ['GET', '/api/v1/divisions/sea%2Fa/schedule-settings', undefined]
+    ])
+  })
+
   it('sends the selected divisions and reads the team and released approval counts', async () => {
     const counts = { teams: 4, released: 2 }
     const { api, calls } = client([counts])

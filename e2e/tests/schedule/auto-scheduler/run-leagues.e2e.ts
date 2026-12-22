@@ -20,6 +20,7 @@ import {
   labelled,
   pageHolds
 } from '../../../rigs/schedule/divisionStages'
+import { behindLoaded } from '../../../rigs/schedule/runWorld'
 import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /**
@@ -29,7 +30,7 @@ import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
  * - `season-entry`: a season's page opens the Auto-Scheduler on that season,
  *   which its address keeps; the League page has no row for it, and with no
  *   season in the address it opens on the current one. A league with no season
- *   opens none.
+ *   opens none, and says so as the spinner fades.
  * - `search-and-remove`: the league search finds the administered leagues
  *   alone; the arrows and Enter, or a tap, add one, and Remove takes it out.
  *   One with no season is listed, and neither adds it. One taken out while its
@@ -171,6 +172,66 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('needs-a-season', {
     expect: [{ text: 'Step 1: .*', absent: true }]
   })
+
+  // The spinner fades out as what it waited for fades in.
+  for (const reduced of [false, true]) {
+    const each = reduced
+      ? await session(ctx, 'admin', SIZE, true, false, true)
+      : s
+    for (const [label, path, words] of [
+      ['needs a season', schedulerOf(league), 'needs a season first.'],
+      [
+        'a screen needs a season',
+        `${schedulerOf(league)}/fields`,
+        'needs a season first.'
+      ],
+      ['a screen opened', `${schedulerOf(west)}/leagues`, 'Only leagues you']
+    ])
+      await spinnerGaveWay(each, label, path, words)
+    motionClean(each)
+  }
+}
+
+/**
+ * Opens a page of the Auto-Scheduler by its address with its league's seasons
+ * held back, and checks the page as they are let through, until it `says` so.
+ */
+async function spinnerGaveWay(
+  s: Session,
+  label: string,
+  path: string,
+  says: string
+): Promise<void> {
+  const { page } = s.web
+  const held: HTTPRequest[] = []
+  const intercept = (request: HTTPRequest): void => {
+    const { pathname } = new URL(request.url())
+    if (request.method() === 'GET' && pathname.endsWith('/api/v1/seasons'))
+      held.push(request)
+    else request.continue().catch(() => undefined)
+  }
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
+  try {
+    await visit(s, path)
+    await labelled(s.web, 'Loading the Auto-Scheduler')
+    await behindLoaded(s)
+    await motion(
+      s,
+      label,
+      async () => {
+        for (const request of held.splice(0)) await request.continue()
+        await pageHolds(s.web, says)
+      },
+      // The header's place for the title, empty while the title is on the page.
+      [{ name: 'headerHandoff' }],
+      // The spinner turns until it goes.
+      { settleMs: 1500 }
+    )
+  } finally {
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
+  }
 }
 
 /** Makes the signed-in person a league with no season. */
@@ -575,6 +636,7 @@ export default defineHarness({
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/FieldManagerScreen.tsx',
     'src/app/screens/LeagueSearchScreen.tsx',
+    'src/app/screens/NeedsSeason.tsx',
     'src/app/screens/SeasonPickScreen.tsx',
     'src/app/screens/SeasonScreen.tsx',
     'src/app/components/GroupSearchCard.tsx',
