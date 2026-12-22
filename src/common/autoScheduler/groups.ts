@@ -6,6 +6,9 @@ import type { EngineDivision, EngineGroup, EngineInput } from './types'
  * a group's counts work out, and how large the engine's model gets.
  */
 
+/** The most columns the engine takes in a model (`maxColumns`, Engine.h). */
+export const MAX_RUN_COLUMNS = 400_000
+
 /** How a group's crossovers add up. */
 export interface GroupBalance {
   /**
@@ -49,7 +52,7 @@ export function groupBalance(
 }
 
 /** The run as one league's divisions read it: its own times on each field. */
-function leagueInput(input: EngineInput, league: number): EngineInput {
+export function leagueInput(input: EngineInput, league: number): EngineInput {
   return {
     ...input,
     fields: input.fields.flatMap(field => {
@@ -77,6 +80,18 @@ interface Candidates {
  * bookings builds a smaller model.
  */
 export function runColumns(input: EngineInput): number {
+  return columnSpecs(input).reduce((sum, { columns }) => sum + columns, 0)
+}
+
+/** The columns one division's own games, or one group's crossovers, can have. */
+export interface ColumnSpec {
+  kind: 'division' | 'group'
+  id: string
+  columns: number
+}
+
+/** `runColumns`, for each division and group of the run. */
+export function columnSpecs(input: EngineInput): ColumnSpec[] {
   const clock = new LocalClock()
   const active = input.teamIds == null ? null : new Set(input.teamIds)
   const run = input.divisions.map((division): Candidates => {
@@ -92,21 +107,25 @@ export function runColumns(input: EngineInput): number {
       grid: slots.filter(slot => slot.onGrid)
     }
   })
-  let columns = 0
-  for (const each of run)
-    columns +=
+  const specs = run.map((each): ColumnSpec => ({
+    kind: 'division',
+    id: each.division.id,
+    columns:
       ((each.teams.length * (each.teams.length - 1)) / 2) *
       candidateCount(each, run, input)
+  }))
   for (const group of input.groups ?? []) {
     if (group.interleagueGames === 0) continue
+    let columns = 0
     const members = run.filter(each =>
       group.divisionIds.includes(each.division.id)
     )
     for (const home of members)
       for (const away of members)
         if (away !== home) columns += home.teams.length * visits(home, away)
+    specs.push({ kind: 'group', id: group.id, columns })
   }
-  return columns
+  return specs
 }
 
 const at = (fieldId: string, start: number): string => `${fieldId} ${start}`

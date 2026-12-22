@@ -9,9 +9,9 @@ export function gridDraws(): { drawn: string[]; stop: () => void } {
   const [column] = GRID_COLUMNS
   const { value } = column
   const drawn: string[] = []
-  column.value = division => {
+  column.value = (division, group) => {
     drawn.push(division.id)
-    return value(division)
+    return value(division, group)
   }
   return {
     drawn,

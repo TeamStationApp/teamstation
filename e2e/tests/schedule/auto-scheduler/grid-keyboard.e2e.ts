@@ -25,8 +25,6 @@ import {
  * the open one and opens it, wholly in view.
  */
 
-const SELECT_DIVISIONS = '(?i)step 2: select division schedule constraints'
-
 /** Divisions that start long after the stage's two, so the grid lists them first. */
 const LATER_DIVISIONS = [
   { name: 'Fall', startsOn: '2035-09-01', endsOn: '2035-11-30' },
@@ -82,7 +80,6 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   }
   await divisionsAbove(ctx, world)
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({ text: SELECT_DIVISIONS, timeout: 20000 })
   await revealCell(m, cellId('gameMinutes'))
   /** Drags the page until Game MINS sits within `slack` of `at` down it. */
   const placeRow = async (

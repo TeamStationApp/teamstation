@@ -2,10 +2,13 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
+import { propsAbove } from '../../test/fiberProps'
 import { layOutAll, mount, settle, unmount } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { FADE_IN } from './presenceMotion'
 import { SectionHeader } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
@@ -141,6 +144,27 @@ describe('a section header’s pills', function () {
 
 describe('the count beside a section’s title', function () {
   afterEach(unmount)
+
+  it('stands as the header is first drawn, and fades in when it joins later', async function () {
+    let show: (note?: string) => void = () => undefined
+    function Header({ first }: { first?: string }): React.ReactElement {
+      const [note, setNote] = React.useState(first)
+      show = setNote
+      return <SectionHeader title="Owners" note={note} />
+    }
+    const entering = (note: string): unknown =>
+      propsAbove<{ entering?: unknown }>(title(note), Animated.View)
+        .map(props => props.entering)
+        .find(value => value === FADE_IN)
+    await mount(<Header first="3" />)
+    expect(entering('3')).equals(undefined)
+    await unmount()
+    await mount(<Header />)
+    await act(async () => {
+      show('4')
+    })
+    expect(entering('4')).equals(FADE_IN)
+  })
 
   for (const [before, after] of [
     ['10', '9'],
