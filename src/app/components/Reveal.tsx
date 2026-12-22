@@ -29,14 +29,15 @@ import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
-import { ONE_FRAME, paced, standStill } from './pacedMotion'
+import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
 import {
   FADE_EASE,
   FADE_IN,
   FADE_OUT,
-  fromFirstFrame,
   settleFades,
-  SIZE_EASE
+  SIZE_EASE,
+  withFirstFrameTiming,
+  withPacedTiming
 } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
@@ -357,6 +358,16 @@ export interface RevealProps {
    * shrinks, rather than jumping as the shorter one is laid out.
    */
   swaps?: boolean
+  /**
+   * One of many a heavy render moves at once, as a table's rows: on the web,
+   * its ease waits for the page to draw it (`withPacedTiming`).
+   */
+  paced?: boolean
+  /**
+   * Off for one that goes only with what holds it, which fades out whole: a
+   * fade of its own, with Reduce Motion on, would take it out of that.
+   */
+  fadesOut?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
@@ -415,6 +426,8 @@ function MovingReveal({
   waits = false,
   leavesAtOnce = false,
   swaps = false,
+  paced = false,
+  fadesOut = true,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -428,6 +441,10 @@ function MovingReveal({
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
   const moving = (!reduced || eases) && !still
+  // On the web. Its callbacks say 'worklet' themselves: the worklets plugin
+  // prepares only those given to `withTiming` by name, and the phones run them
+  // on the UI thread.
+  const timing = paced ? withPacedTiming : withFirstFrameTiming
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -596,25 +613,24 @@ function MovingReveal({
           'worklet'
           if (finished === true && autoAtRest) height.value = AUTO
         }
+        const timed = (following || wait > 0) && !paced ? withTiming : timing
         const sized = gently
           ? steadyTiming(end, GENTLE, done)
-          : following || wait > 0
-            ? withTiming(end, SIZE, done)
-            : fromFirstFrame(withTiming(end, SIZE, done))
-        const easing = held ? paced(sized, ONE_FRAME) : sized
+          : timed(end, SIZE, done)
+        const easing = held ? byFrames(sized, ONE_FRAME) : sized
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
         if (!shows) return
-        if (held) opacity.value = paced(withTiming(1, SIZE), ONE_FRAME)
+        if (held) opacity.value = byFrames(withTiming(1, SIZE), ONE_FRAME)
         else
           opacity.value = steady
             ? steadyTiming(1, SHOW)
-            : fromFirstFrame(withTiming(1, SHOW))
+            : timing(1, SHOW)
       }
       if (from == null) begin()
       else move(begin)
     },
-    [height, opacity, autoAtRest, held, move, steady, tell]
+    [height, opacity, autoAtRest, held, move, paced, steady, tell, timing]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -779,7 +795,7 @@ function MovingReveal({
         const back = now ?? natural.current
         if (back == null) {
           height.value = AUTO
-          opacity.value = fromFirstFrame(withTiming(1, SHOW))
+          opacity.value = timing(1, SHOW)
         } else ease(back, height.value, true)
         return
       }
@@ -844,15 +860,12 @@ function MovingReveal({
     }
     const sized = steady
       ? steadyTiming(least, GENTLE, done)
-      : fromFirstFrame(withTiming(least, SIZE, done))
-    height.value = held ? paced(sized, ONE_FRAME) : sized
+      : timing(least, SIZE, done)
+    height.value = held ? byFrames(sized, ONE_FRAME) : sized
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
-    if (held) opacity.value = paced(withTiming(0, SIZE), ONE_FRAME)
-    else
-      opacity.value = steady
-        ? steadyTiming(0, GENTLE)
-        : fromFirstFrame(withTiming(0, HIDE))
+    if (held) opacity.value = byFrames(withTiming(0, SIZE), ONE_FRAME)
+    else opacity.value = steady ? steadyTiming(0, GENTLE) : timing(0, HIDE)
   })
 
   // Its children's height as they are laid out: on the web as each frame lays
@@ -892,7 +905,8 @@ function MovingReveal({
   // copy over the page once that has shrunk away.
   // One that leaves at once has none anywhere: the fade would keep what it
   // drew on the screen after it was removed.
-  const fadesOut = !moving && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
+  const exits =
+    !moving && fadesOut && !leavesAtOnce && (Platform.OS !== 'web' || !shown)
   return (
     <Animated.View
       {...outOfReach}
@@ -902,7 +916,7 @@ function MovingReveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={fadesOut ? FADE_OUT : undefined}
+      exiting={exits ? FADE_OUT : undefined}
       layout={layout}
       aria-hidden={!shown}
       style={[
