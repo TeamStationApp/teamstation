@@ -207,6 +207,8 @@ Order hero actions Score, Record, Coach, DJ, filtering each by its capability
 and assigned scorekeeper, videographer, coach, or songkeeper role respectively.
 Inherited season/league assignments count; admin privileges and roles implied
 by another role do not. This presentation rule does not change authorization.
+A final game shows none of the four, whoever looks: its hero offers only
+Replay, and a reopen brings them back.
 Coach and DJ use Score's existing scoring availability; DJ also needs device
 support. Divide the card's full inner width into four equal slots with the
 usual gaps and card margins. Reserve unused slots so fewer actions keep the
