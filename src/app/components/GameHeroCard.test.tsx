@@ -1,10 +1,18 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import * as dom from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  fadesOut,
+  shrinksAway,
+  wentOut
+} from '../../test/motionDom'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { GameHeroCard } from './GameHeroCard'
+import { GameHeroCard, type GameHeroCardProps } from './GameHeroCard'
 import { teamTint } from './teamTile'
 
 let root: Root | undefined
@@ -364,5 +372,282 @@ describe('GameHeroCard', function () {
       )
       expect(leaf(container, 'FINAL')).not.equals(undefined)
     })
+  })
+})
+
+describe('GameHeroCard as its game changes', function () {
+  let still: (() => void) | undefined
+  let width: number | undefined
+  afterEach(async function () {
+    await dom.unmount()
+    still?.()
+    still = undefined
+    if (width != null) await resize(width)
+    width = undefined
+  })
+  async function resize(to: number): Promise<void> {
+    width ??= window.innerWidth
+    Object.defineProperty(document.documentElement, 'clientWidth', {
+      configurable: true,
+      value: to
+    })
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: to
+    })
+    await act(async () => {
+      window.dispatchEvent(new window.Event('resize'))
+    })
+  }
+  const stats = { h: 7, bb: 2, k: 5, hr: 1, e: 0, kDef: 4 }
+  const base: GameHeroCardProps = {
+    awayName: 'TBD',
+    homeName: 'Amber Gardens',
+    awayScore: null,
+    homeScore: null,
+    status: '',
+    compact: true,
+    awayTeamId: null,
+    homeTeamId: 'tem_vShybFtE3zX82D8W',
+    fadesSides: true,
+    testID: 'card'
+  }
+  /** Draws the card; the function returned then changes what it is given. */
+  async function drawn(
+    first: Partial<GameHeroCardProps> = {}
+  ): Promise<(next: Partial<GameHeroCardProps>) => Promise<void>> {
+    let change!: (next: Partial<GameHeroCardProps>) => void
+    function Card(): React.ReactElement {
+      const [props, setProps] = useState<GameHeroCardProps>({
+        ...base,
+        ...first
+      })
+      change = next => {
+        setProps(held => ({ ...held, ...next }))
+      }
+      return <GameHeroCard {...props} />
+    }
+    await dom.mount(<Card />)
+    return async next => {
+      await act(async () => {
+        change(next)
+      })
+    }
+  }
+  const said = (words: string): HTMLElement =>
+    leaf(byId('card')!, words) ??
+    [...byId('card')!.querySelectorAll<HTMLElement>('[dir]')].find(
+      node => node.textContent === words
+    )!
+
+  for (const layout of ['stacked', 'side by side'])
+    it(`swaps a TBD side for its team in place, ${layout}`, async function () {
+      await resize(layout === 'stacked' ? 390 : 1200)
+      const give = await drawn({ dateLines: ['SAT, MAY 1', '6:00 PM'] })
+      const tile = said('TB')
+      const press = tile.closest<HTMLElement>('[tabindex], [aria-disabled]')!
+      expect(press.getAttribute('role')).equals(null)
+      const home = said('AG')
+      const note = said('Away')
+      await fadesOut(tile, async () => {
+        await fadesOut(said('TBD'), async () => {
+          await give({
+            awayName: 'Badgers',
+            awayTeamId: 'tem_badgers',
+            awayRecord: '3–1'
+          })
+        })
+      })
+      expect(wentOut(note)).equals(true)
+      for (const words of ['Badgers', 'Away · 3–1', 'BA'])
+        expect(cameIn(said(words)), words).equals(true)
+      expect(said('AG')).equals(home)
+      // Its page, known later, links the same tile.
+      const letters = said('BA')
+      const opened: string[] = []
+      await give({ onOpenAwayTeam: () => opened.push('away') })
+      expect(said('BA')).equals(letters)
+      const link = byId('card')!.querySelector<HTMLElement>(
+        '[aria-label="Badgers"]'
+      )!
+      expect(link).equals(press)
+      expect(link.getAttribute('role')).equals('link')
+      await act(async () => {
+        link.click()
+      })
+      expect(opened).deep.equals(['away'])
+    })
+
+  it('changes the score, the stats and the Live row after a play, its tiles kept', async function () {
+    still = dom.preferMotion(false)
+    const give = await drawn({
+      awayTeamId: 'tem_badgers',
+      awayName: 'Badgers',
+      awayScore: 0,
+      homeScore: 1
+    })
+    const tiles = [said('BA'), said('AG')]
+    expect(byId('game-hero-stats')).equals(null)
+    expect(byId('game-hero-replay-place')).equals(null)
+    await fadesOut(said('0'), async () => {
+      await give({
+        awayScore: 2,
+        teamStats: { away: null, home: stats },
+        replay: { kind: 'live', label: 'Live', onPress: () => undefined }
+      })
+    })
+    expect(cameIn(said('2'))).equals(true)
+    expect([said('BA'), said('AG')]).deep.equals(tiles)
+    const block = byId('game-hero-stats')!
+    expect(byId('game-hero-replay-place')).not.equals(null)
+    // Away's line comes above Home's: the block gives way as a whole.
+    await fadesOut(block.firstElementChild!.children[0], async () => {
+      await give({ teamStats: { away: stats, home: stats } })
+    })
+    expect(byId('game-hero-stats')).equals(block)
+    const numbers = [...block.querySelectorAll('[dir]')].find(node =>
+      (node.textContent ?? '').startsWith('7 H')
+    )!
+    await fadesOut(numbers, async () => {
+      await give({ teamStats: { away: { ...stats, h: 8 }, home: stats } })
+    })
+    expect(block.textContent).includes('8 H')
+    await dom.settle(300)
+    await shrinksAway('game-hero-stats', async () => {
+      await give({ teamStats: null })
+    })
+    await shrinksAway('game-hero-replay-place', async () => {
+      await give({ replay: undefined })
+    })
+  })
+
+  it('ends the game with fades: Replay, FINAL, the winner and the records', async function () {
+    const onPress = (): void => undefined
+    const give = await drawn({
+      dateLines: ['SAT, MAY 1', '6:00 PM'],
+      awayTeamId: 'tem_badgers',
+      awayName: 'Badgers',
+      awayScore: 4,
+      homeScore: 1,
+      live: true,
+      liveLabel: false,
+      replay: { kind: 'live', label: 'Live', onPress }
+    })
+    expect(byId('game-hero-status')).equals(null)
+    const [name, score, note] = [said('Badgers'), said('4'), said('Away')]
+    await fadesOut(byId('game-hero-replay')!.parentElement, async () => {
+      await give({
+        live: false,
+        status: 'FINAL',
+        winner: 'away',
+        awayRecord: '1–0',
+        replay: { kind: 'replay', label: 'Replay', onPress }
+      })
+    })
+    for (const node of [name, score, note])
+      expect(wentOut(node), node.textContent!).equals(true)
+    for (const words of ['Badgers ★', '4', 'Away · 1–0'])
+      expect(cameIn(said(words)), words).equals(true)
+    expect(cameIn(byId('game-hero-status'))).equals(true)
+    expect(byId('game-hero-status')!.textContent).equals('FINAL')
+    expect(cameIn(byId('game-hero-replay')!.parentElement)).equals(true)
+    expect(said('1').style.animationName).equals('')
+  })
+
+  it('swaps the live pill and the chip, and draws the chip anew beside a gear', async function () {
+    const give = await drawn({
+      dateLines: ['SAT, MAY 1', '6:00 PM'],
+      live: true
+    })
+    const status = (): HTMLElement => byId('game-hero-status')!
+    expect(cameIn(status())).equals(false)
+    await fadesOut(status(), async () => {
+      await give({ live: false, status: 'FINAL' })
+    })
+    const row = byId('game-hero-meta')
+    await fadesOut(status(), async () => {
+      await give({ onSettings: () => undefined })
+    })
+    expect(cameIn(status())).equals(true)
+    const gear = (): HTMLElement | null =>
+      byId('card')!.querySelector('[aria-label="Event settings"]')
+    expect(cameIn(gear())).equals(true)
+    await fadesOut(gear(), async () => {
+      await give({ onSettings: undefined })
+    })
+    expect(gear()).equals(null)
+    expect(byId('game-hero-meta')).equals(row)
+  })
+
+  it('fades a changed date and time', async function () {
+    const give = await drawn({ dateLines: ['SAT, MAY 1', '6:00 PM'] })
+    const time = byId('event-hero-time')!
+    await fadesOut(byId('event-hero-date'), async () => {
+      await give({ dateLines: ['SUN, MAY 2', '7:00 PM'] })
+    })
+    expect(wentOut(time)).equals(true)
+    expect(cameIn(byId('event-hero-date'))).equals(true)
+    expect(byId('event-hero-time')!.textContent).equals('7:00 PM')
+  })
+
+  for (const layout of ['stacked', 'side by side'])
+    it(`moves the status from between the sides to the top row with a first date, ${layout}`, async function () {
+      still = dom.preferMotion(false)
+      await resize(layout === 'stacked' ? 390 : 1200)
+      const give = await drawn({ status: 'SCHEDULED' })
+      const between = byId('game-hero-side-status')!
+      expect(between.textContent).equals('SCHEDULED')
+      expect(byId('game-hero-meta')).equals(null)
+      await dom.layOutAll()
+      await give({ dateLines: ['SAT, MAY 1', '6:00 PM'] })
+      expect(byId('game-hero-meta')!.textContent).includes('SCHEDULED')
+      if (layout === 'side by side') expect(wentOut(between)).equals(true)
+      else expect(between.getAttribute('aria-hidden')).equals('true')
+      await dom.settle(500)
+      expect(byId('game-hero-side-status')).equals(null)
+      await shrinksAway('game-hero-meta', async () => {
+        await give({ dateLines: undefined })
+      })
+    })
+
+  const full: Partial<GameHeroCardProps> = {
+    dateLines: ['SAT, MAY 1', '6:00 PM'],
+    awayTeamId: 'tem_badgers',
+    awayName: 'Badgers',
+    awayScore: 4,
+    homeScore: 1,
+    status: 'FINAL',
+    winner: 'away',
+    teamStats: { away: stats, home: stats },
+    onSettings: () => undefined,
+    replay: { kind: 'replay', label: 'Replay', onPress: () => undefined }
+  }
+  const fading = (): HTMLElement[] =>
+    [...byId('card')!.querySelectorAll<HTMLElement>('*')].filter(
+      node => node.style.animationName !== ''
+    )
+
+  it('fades and grows nothing when it is first drawn', async function () {
+    await drawn(full)
+    expect(fading()).deep.equals([])
+  })
+
+  it('changes at once, with no Reveal, unless its page asks for the fades', async function () {
+    const give = await drawn({ ...full, fadesSides: false })
+    const old = [said('Badgers ★'), said('BA'), byId('event-hero-date')!]
+    await give({
+      awayName: 'Comets',
+      awayTeamId: 'tem_comets',
+      awayScore: 7,
+      dateLines: ['SUN, MAY 2', '7:00 PM'],
+      teamStats: { away: null, home: stats },
+      replay: undefined
+    })
+    await dom.settle(40)
+    expect(fading()).deep.equals([])
+    for (const node of old) expect(wentOut(node)).equals(false)
+    for (const place of ['meta', 'stats', 'replay-place', 'side-status'])
+      expect(byId(`game-hero-${place}`), place).equals(null)
   })
 })

@@ -4,6 +4,8 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
+import { mount, unmount } from '../../test/gameFormDom'
+import { byId, endModalMotion, modalUp } from '../../test/motionDom'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { PickerDialog } from './PickerDialog'
 
@@ -140,5 +142,41 @@ describe('the picker dialog', function () {
     const fibers = drawn()
     expect(widest(fibers)).equals(getTheme().rem(28))
     await close(fibers)
+  })
+})
+
+describe('the picker dialog kept while it leaves', function () {
+  afterEach(unmount)
+
+  it('fades out hidden, and says when it has gone', async function () {
+    let gone = 0
+    let hide!: () => void
+    function Kept(): React.ReactElement {
+      const [visible, setVisible] = useState(true)
+      hide = () => {
+        setVisible(false)
+      }
+      return (
+        <PickerDialog
+          visible={visible}
+          onDismiss={() => {
+            gone++
+          }}
+          onClose={hide}
+        >
+          <Text testID="picked">A calendar</Text>
+        </PickerDialog>
+      )
+    }
+    await mount(<Kept />)
+    expect(modalUp(byId('picked'))).equals(true)
+    await act(async () => {
+      hide()
+    })
+    expect(modalUp(byId('picked'))).equals(false)
+    expect(gone).equals(0)
+    await endModalMotion()
+    expect(byId('picked')).equals(null)
+    expect(gone).equals(1)
   })
 })
