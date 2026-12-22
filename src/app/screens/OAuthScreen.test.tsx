@@ -7,6 +7,7 @@ import { Linking, NativeModules, Platform } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { filledButtons } from '../../test/filledButtons'
 import { App } from '../App'
 import { AppHeader } from '../components/AppHeader'
 import { BuildInfoModal } from '../components/BuildInfoModal'
@@ -430,6 +431,8 @@ describe('OAuth consent and loaded build information', () => {
           />
         )
         await press('Approve in the TeamStation app')
+        // Quiet beside the request's own answer.
+        expect(filledButtons()).deep.equals(['Sign in to continue'])
         await press('Open TeamStation')
         expect(document.body.textContent).includes('Waiting for your decision')
         await act(async () => {

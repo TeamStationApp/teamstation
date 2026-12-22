@@ -268,7 +268,11 @@ truncate gets smaller type, a shorter label or its own row; its padding and
 touch target stay large enough. Dense tab strips reduce gaps and scroll.
 
 - **One filled button per form.** The primary action (Save, Create) is the
-  only filled button.
+  only filled button of its form. More than one filled pill may appear on one
+  screen only when they are in different sections and not back to back. A
+  filled pill is a `Button` of kind `primary` (the default) or `dark`, a
+  `Button` with a fill `color`, or a `BluePillButton`; the buttons beside it
+  are `kind="secondary"` or text.
 - **Cancel is centered beneath a primary action.** Use `CancelAction`: blue text
   beneath a red destructive primary, red text otherwise. Header and toolbar Cancels
   retain their header alignment; the team picker places its visible text on the
