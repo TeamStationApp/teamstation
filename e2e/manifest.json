@@ -16033,13 +16033,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "Go to latest covers the newest message’s actions in a narrow window: TeamStationApp/teamstation#439",
-        "since": "2026-11-29",
-        "scenarios": [
-          "send"
-        ]
-      },
       "spec": "messaging/chat/link-previews",
       "file": "e2e/tests/messaging/chat/link-previews.e2e.ts"
     },
@@ -16063,13 +16056,6 @@
         "messaging"
       ],
       "exclusive": true,
-      "quarantine": {
-        "reason": "A web reader who wheels up from the newest message keeps following it, so a new mention is marked seen: TeamStationApp/teamstation#455",
-        "since": "2026-11-30",
-        "scenarios": [
-          "open"
-        ]
-      },
       "surfaces": {
         "web-chromium": {
           "devices": [],
