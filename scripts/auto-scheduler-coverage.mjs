@@ -154,6 +154,8 @@ const tsSuites = [
   'src/server/autoScheduler/deviceValidation.unit.test.ts',
   'src/server/auth/apiKeyFamilies.test.ts',
   'src/server/autoScheduler/devicePreview.unit.test.ts',
+  'src/server/autoScheduler/previews.unit.test.ts',
+  'src/common/schedulePreviews.test.ts',
   'src/server/scheduler/deviceSettings.unit.test.ts',
   'src/server/scheduler/managerSetup.unit.test.ts',
   'src/server/routes/devicePreviews.unit.test.ts',
@@ -360,7 +362,10 @@ const appSuites = [
   'src/app/screens/NeedsSeason.test.tsx',
   'src/app/screens/SeasonPickScreen.test.tsx',
   'src/app/screens/SeasonScreen.test.tsx',
-  'src/app/components/GroupSearchCard.test.tsx'
+  'src/app/components/GroupSearchCard.test.tsx',
+  // The division groups of a run, and their table.
+  'src/app/screens/GroupDivisionsScreen.test.tsx',
+  'src/app/screens/GroupScheduleTable.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

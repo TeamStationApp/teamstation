@@ -4,8 +4,17 @@ import { Platform, ScrollView, View } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface WideTableProps {
+  /**
+   * Its last column takes up the strip at the table's end itself, whose
+   * colour and rules then run to the edge.
+   */
+  flush?: boolean
   children: React.ReactNode
 }
+
+/** The strip after a table's last column, clear of the card's corner. */
+export const wideTableStrip = (theme: Theme): number =>
+  theme.rem(theme.spaceSmRem)
 
 /** A cell's place along the table: its left edge and width, in the rows. */
 export interface WideTableSpan {
@@ -118,7 +127,10 @@ export function WideTable(props: WideTableProps): React.ReactElement {
       }}
       // The rows size themselves; the scroll view must not stretch them to its
       // own width, or there would be nothing to scroll.
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        props.flush !== true && styles.strip
+      ]}
     >
       {/*
         Grows into a window wider than the table and stays at its own width in
@@ -136,9 +148,9 @@ export function WideTable(props: WideTableProps): React.ReactElement {
 
 const getStyles = cacheStyles((theme: Theme) => ({
   content: {
-    flexGrow: 1,
-    paddingRight: theme.rem(theme.spaceSmRem)
+    flexGrow: 1
   },
+  strip: { paddingRight: wideTableStrip(theme) },
   body: {
     flexGrow: 1
   }

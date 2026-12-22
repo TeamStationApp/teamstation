@@ -71,9 +71,9 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     crosses = false
   } = props
   const styles = getStyles(useTheme())
-  // The pills on the header's first draw stand there at once, so a screen
-  // looks and measures as it loads; one that joins later fades in, and one
-  // that leaves fades out where it stood.
+  // The pills and the note on the header's first draw stand there at once, so
+  // a screen looks and measures as it loads; one that joins later fades in,
+  // and one that leaves fades out where it stood.
   const drawn = useRef(false)
   useEffect(() => {
     drawn.current = true
@@ -172,9 +172,14 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         {note != null && (
           // Each count in a pill of its own width, the old one leaving from
           // the same right edge: one pill would change its width in a frame.
-          <CarriedFade id={note} anchor="end" hold>
-            {count}
-          </CarriedFade>
+          <Animated.View
+            entering={drawn.current ? FADE_IN : undefined}
+            exiting={FADE_OUT}
+          >
+            <CarriedFade id={note} anchor="end" hold>
+              {count}
+            </CarriedFade>
+          </Animated.View>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable
