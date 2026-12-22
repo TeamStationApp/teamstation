@@ -44,6 +44,8 @@ declare const TS_SCHEDULER_WASM_INTEGRITY: string | undefined
 export type UnavailableReason =
   'noWebAssembly' | 'noModule' | 'fetchFailed' | 'integrity' | 'worker'
 
+type EngineFailed = Extract<EngineBuild, { kind: 'failure' }>
+
 /** What the page says to a person, for each reason. */
 const REASONS: Record<UnavailableReason, string> = {
   noWebAssembly: 'This browser has no WebAssembly',
@@ -83,6 +85,8 @@ export interface WebEngine {
     session?: EngineSession
   ) => Promise<EngineBuild>
   status: () => EngineStatus
+  /** The module's bytes, for a worker of the caller's own. */
+  module: () => Promise<ArrayBuffer | EngineFailed>
 }
 
 /** The base64 of a digest, as an integrity string carries it. */
@@ -180,6 +184,18 @@ export function webEngine(options: WebEngineOptions = {}): WebEngine {
     return bytes
   }
 
+  const loadedBytes = async (): Promise<ArrayBuffer | UnavailableReason> => {
+    fetched ??= moduleBytes()
+    const bytes = await fetched
+    // A module that did not arrive is fetched again next time.
+    if (bytes === 'fetchFailed') fetched = undefined
+    return bytes
+  }
+
+  /** The failure of a build this page has no module or worker for. */
+  const failed = (reason: UnavailableReason): EngineFailed =>
+    failure(reason === 'fetchFailed' ? 'broken' : 'noSolver', REASONS[reason])
+
   /** Ends a worker: every build it owes answers `result`. */
   const end = (running: Running, result: string | null): void => {
     running.worker.onmessage = null
@@ -207,10 +223,7 @@ export function webEngine(options: WebEngineOptions = {}): WebEngine {
   let current: Running | undefined
   let starting: Promise<Running | UnavailableReason> | undefined
   const start = async (): Promise<Running | UnavailableReason> => {
-    fetched ??= moduleBytes()
-    const bytes = await fetched
-    // A module that did not arrive is fetched again next time.
-    if (bytes === 'fetchFailed') fetched = undefined
+    const bytes = await loadedBytes()
     if (typeof bytes === 'string') return bytes
     let worker: WorkerLike
     try {
@@ -358,11 +371,7 @@ export function webEngine(options: WebEngineOptions = {}): WebEngine {
     // A build whose worker was ended for another's cancel starts again.
     for (;;) {
       const running = await worker()
-      if (typeof running === 'string')
-        return failure(
-          running === 'fetchFailed' ? 'broken' : 'noSolver',
-          REASONS[running]
-        )
+      if (typeof running === 'string') return failed(running)
       // Ended while this build waited for it to load: start another.
       if (running !== current) continue
       if (aborted()) {
@@ -376,7 +385,12 @@ export function webEngine(options: WebEngineOptions = {}): WebEngine {
     }
   }
 
-  return { build, status: () => status }
+  const module = async (): Promise<ArrayBuffer | EngineFailed> => {
+    const bytes = refused ?? (await loadedBytes())
+    return typeof bytes === 'string' ? failed(bytes) : bytes
+  }
+
+  return { build, status: () => status, module }
 }
 
 const page = webEngine()
@@ -391,6 +405,11 @@ export async function buildSchedule(
   session?: EngineSession
 ): Promise<EngineBuild> {
   return await page.build(request, session)
+}
+
+/** This page's scheduler module, fetched once, for a practice build's worker. */
+export async function schedulerModule(): Promise<ArrayBuffer | EngineFailed> {
+  return await page.module()
 }
 
 export function engineStatus(): EngineStatus {

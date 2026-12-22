@@ -1,62 +1,134 @@
 import { asPracticeResult, type PracticeResult } from '../practicePreviews'
 import type { BuildSession } from '../schedulePreviews'
-import type { WorkerLike } from '../scheduler/engine.web'
-import type { PracticeInput } from './buildPractices'
+import { schedulerModule, type WorkerLike } from '../scheduler/engine.web'
+import { type EngineFailure, EngineFailureError } from '../scheduler/wire'
+import { answerPracticeLimit, type PracticeInput } from './buildPractices'
 
 declare const TS_SCHEDULER_WORKER_URL: string | undefined
 
-/** Each practice build uses the same scheduler bundle in its own cancelable worker. */
+export interface WebPracticeOptions {
+  createWorker?: () => WorkerLike
+  module?: typeof schedulerModule
+}
+
+/** What the worker says of a practice build (`schedulerWorker.ts`). */
+type Reply =
+  | { type: 'ready' }
+  | { type: 'failed'; reason?: unknown }
+  | { type: 'practice-week'; week: number; weeks: number }
+  | {
+      type: 'practice-limit'
+      limit: Parameters<typeof answerPracticeLimit>[0]
+    }
+  | { type: 'practice-failed'; reason?: unknown; failure?: EngineFailure }
+  | { type: 'practices'; result: unknown }
+
+const canceled = (): EngineFailureError =>
+  new EngineFailureError('canceled', 'Practice build canceled')
+
+function pageWorker(): WorkerLike {
+  if (typeof TS_SCHEDULER_WORKER_URL !== 'string')
+    throw new Error('The practice scheduler could not load.')
+  const WorkerConstructor = (
+    globalThis as unknown as { Worker: new (url: string) => WorkerLike }
+  ).Worker
+  return new WorkerConstructor(TS_SCHEDULER_WORKER_URL)
+}
+
+/**
+ * Practices in the browser: each build has a scheduler worker of its own,
+ * given the page's module first, which places them week by week, tells each
+ * week as it comes to it and waits at the time limit for the session's
+ * answer. Canceling ends the worker.
+ */
 export async function buildDevicePractices(
   input: PracticeInput,
-  { signal }: BuildSession = {},
-  createWorker: () => WorkerLike = () => {
-    if (typeof TS_SCHEDULER_WORKER_URL !== 'string')
-      throw new Error('The practice scheduler could not load.')
-    const WorkerConstructor = (
-      globalThis as unknown as { Worker: new (url: string) => WorkerLike }
-    ).Worker
-    return new WorkerConstructor(TS_SCHEDULER_WORKER_URL)
-  }
+  session: BuildSession = {},
+  {
+    createWorker = pageWorker,
+    module = schedulerModule
+  }: WebPracticeOptions = {}
 ): Promise<PracticeResult> {
-  if (signal?.aborted === true) throw new Error('Practice build canceled')
+  const { signal, onProgress } = session
+  // Read afresh: the abort may come while the module loads.
+  const checkAbort = (): void => {
+    if (signal?.aborted === true) throw canceled()
+  }
+  checkAbort()
+  const bytes = await module()
+  checkAbort()
+  if ('kind' in bytes)
+    throw new EngineFailureError(bytes.failure, bytes.message)
   const worker = createWorker()
-  let stop: () => void
+  let stop = (): void => undefined
   try {
     return await new Promise<PracticeResult>((resolve, reject) => {
       stop = () => {
-        reject(new Error('Practice build canceled'))
+        reject(canceled())
+      }
+      let ready = false
+      const broken = (reason: unknown): void => {
+        reject(
+          new EngineFailureError(
+            ready ? 'broken' : 'noSolver',
+            typeof reason === 'string' && reason !== ''
+              ? reason
+              : 'The practice scheduler stopped working.'
+          )
+        )
       }
       worker.onerror = () => {
-        reject(new Error('The practice scheduler stopped working.'))
+        broken(undefined)
       }
       worker.onmessage = ({ data }) => {
-        const message = data as {
-          type?: unknown
-          result?: unknown
-          reason?: unknown
-        } | null
-        if (message?.type === 'practice-failed') {
-          reject(
-            new Error(
-              typeof message.reason === 'string'
-                ? message.reason
-                : 'Could not build the practices.'
+        const message = data as Reply
+        switch (message.type) {
+          case 'ready':
+            ready = true
+            worker.postMessage({ type: 'build-practices', input })
+            break
+          case 'failed':
+            broken(message.reason)
+            break
+          case 'practice-week':
+            onProgress?.({
+              kind: 'phase-start',
+              phase: 'practices',
+              detail: { week: message.week, weeks: message.weeks }
+            })
+            break
+          case 'practice-limit':
+            answerPracticeLimit(message.limit, session)
+              .then(choice => {
+                if (choice === 'cancel') stop()
+                else worker.postMessage({ type: 'practice-decide', choice })
+              })
+              .catch(reject)
+            break
+          case 'practice-failed':
+            reject(
+              new EngineFailureError(
+                message.failure ?? 'broken',
+                typeof message.reason === 'string'
+                  ? message.reason
+                  : 'Could not build the practices.'
+              )
             )
-          )
-        } else if (message?.type === 'practices') {
-          try {
-            resolve(asPracticeResult(message.result))
-          } catch (error) {
-            reject(error)
-          }
+            break
+          case 'practices':
+            try {
+              resolve(asPracticeResult(message.result))
+            } catch (error) {
+              reject(error)
+            }
         }
       }
       signal?.addEventListener('abort', stop, { once: true })
-      if (signal?.aborted === true) stop()
-      else worker.postMessage({ type: 'build-practices', input })
+      // The page keeps its bytes for the next worker.
+      worker.postMessage({ type: 'init', bytes: bytes.slice(0) })
     })
   } finally {
-    signal?.removeEventListener('abort', stop!)
+    signal?.removeEventListener('abort', stop)
     worker.terminate()
   }
 }
