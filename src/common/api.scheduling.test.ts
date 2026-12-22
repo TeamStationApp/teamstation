@@ -1,13 +1,18 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
 import { TeamStationClient } from './api'
 import { division, input } from './autoScheduler/fixtures.test'
 import type { ScheduleSettings, ScheduleSetup } from './divisionScheduling'
 import { HttpError } from './errors'
+import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
 import type {
   BuildEvent,
+  BuildLimit,
+  BuildSession,
   GameToReschedule,
+  PracticeLimit,
   SchedulePreview
 } from './schedulePreviews'
 import {
@@ -811,7 +816,7 @@ describe('api client schedule builds', () => {
 
   it('times the preparation and the upload, forwards the engine’s events, passes the limit and answers it', async () => {
     const heard: BuildEvent[] = []
-    const asked: EngineLimit[] = []
+    const asked: BuildLimit[] = []
     let sentRequest: EngineRequest | undefined
     let decision: string | undefined
     await withEngine(
@@ -1246,6 +1251,134 @@ describe('api client schedule builds', () => {
           'PUT',
           'DELETE'
         ])
+      }
+    )
+  })
+})
+
+describe('api client practice builds', () => {
+  const input = practiceDeviceFixture()
+  const preview = {
+    id: 'ppv/1',
+    leagueId: 'lea',
+    status: 'open',
+    teamNames: { hawks: 'Hawks' },
+    divisionNames: { spring: 'Spring' },
+    fieldNames: { north: 'North field' },
+    timezones: { spring: 'UTC' },
+    practices: [],
+    shortfalls: []
+  }
+  /** Runs `work` with the device's practice build replaced by `fake`. */
+  async function withDevice(
+    fake: (
+      input: PracticeInput,
+      session: BuildSession
+    ) => Promise<PracticeResult>,
+    work: () => Promise<void>
+  ): Promise<void> {
+    const path = require.resolve('./practiceScheduler/device')
+    const real = require.cache[path]
+    require.cache[path] = {
+      ...real,
+      exports: { buildDevicePractices: fake }
+    } as unknown as NodeJS.Module
+    try {
+      await work()
+    } finally {
+      if (real == null) Reflect.deleteProperty(require.cache, path)
+      else require.cache[path] = real
+    }
+  }
+
+  it('hands the device the session, and reports its practices between the preparation and the upload', async () => {
+    const heard: string[] = []
+    const limit: PracticeLimit = {
+      kind: 'limit',
+      stage: 'practices',
+      placed: 40,
+      week: 2,
+      weeks: 9,
+      solvedMs: 60_000
+    }
+    const asked: BuildLimit[] = []
+    const session: BuildSession = {
+      onProgress: event => {
+        heard.push(
+          event.kind === 'phase' || event.kind === 'phase-start'
+            ? `${event.kind} ${event.phase}`
+            : event.kind
+        )
+      },
+      onLimit: async state => {
+        asked.push(state)
+        return 'use'
+      },
+      signal: new AbortController().signal
+    }
+    let given: BuildSession | undefined
+    let answer: string | undefined
+    let limitMs: number | undefined
+    await withDevice(
+      async (sent, own) => {
+        given = own
+        limitMs = sent.solverLimitMs
+        own.onProgress?.({
+          kind: 'phase-start',
+          phase: 'practices',
+          detail: { week: 1, weeks: 9 }
+        })
+        answer = await own.onLimit?.(limit)
+        return { practices: [], shortfalls: [] }
+      },
+      async () => {
+        const { api } = client([
+          { id: 'ppv/1', input: { ...input, solverLimitMs: 130_000 } },
+          preview
+        ])
+        await api.buildPracticePreview('lea', ['spring'], session)
+      }
+    )
+    expect(given).equals(session)
+    expect(limitMs).equals(130_000)
+    expect(answer).equals('use')
+    expect(asked).deep.equals([limit])
+    expect(heard).deep.equals([
+      'phase-start preparing',
+      'phase preparing',
+      'phase-start practices',
+      'phase-start practices',
+      'phase practices',
+      'phase-start upload',
+      'phase upload'
+    ])
+  })
+
+  it('cancels on abort while the device places: nothing is sent, and the preparation is discarded', async () => {
+    const abort = new AbortController()
+    const heard: string[] = []
+    await withDevice(
+      async (_input, { signal }) => {
+        abort.abort()
+        expect(signal?.aborted).equals(true)
+        throw new Error('Practice build canceled')
+      },
+      async () => {
+        const { api, calls } = client([{ id: 'ppv/1', input }, {}])
+        const failure = await api
+          .buildPracticePreview('lea', ['spring'], {
+            signal: abort.signal,
+            onProgress: event => heard.push(event.kind)
+          })
+          .catch((error: unknown) => error)
+        expect(failure).instanceOf(EngineFailureError)
+        expect(failure).include({ failure: 'canceled' })
+        expect(calls.map(([method, url]) => `${method} ${url}`)).deep.equals([
+          'POST /api/v1/leagues/lea/practice-previews/preparations',
+          'DELETE /api/v1/practice-previews/ppv%2F1/preparation'
+        ])
+        // The practices never ended, and no upload began.
+        expect(heard).deep.equals(['phase-start', 'phase', 'phase-start'])
       }
     )
   })

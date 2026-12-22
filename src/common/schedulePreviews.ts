@@ -419,31 +419,56 @@ export const asPreparedPreview = asObject({
   id: asString,
   input: (raw: unknown): EngineInput => asUnknown(raw) as EngineInput,
   /**
-   * How long the device's solver may run before it asks whether to go on:
-   * two minutes, or a test server's limit for the league.
+   * How long the device's solver may run before it asks whether to go on,
+   * sized to the games it has to place, or a test server's limit for the
+   * league. A server that sends none means two minutes.
    */
   solverLimitMs: asOptional(asNumber, 120_000)
 })
 export type PreparedPreview = ReturnType<typeof asPreparedPreview>
 
 /**
- * A step of a build the client times around the engine: the server's
- * preparation before it, and the upload of the result after.
+ * A step of a build the client times: the server's preparation before the
+ * engine, a practice build's placing, and the upload of the result after.
  */
 export interface ClientPhase {
   kind: 'phase'
-  phase: 'preparing' | 'upload'
+  phase: 'preparing' | 'practices' | 'upload'
   ms: number
 }
 
-/** One of the client's steps has started; its `phase` event follows. */
-export interface ClientPhaseStart {
-  kind: 'phase-start'
-  phase: 'preparing' | 'upload'
+/**
+ * One of the client's steps has started; its `phase` event follows.
+ * `practices` starts again with each week it comes to, the `week`th of
+ * `weeks`.
+ */
+export type ClientPhaseStart =
+  | { kind: 'phase-start'; phase: 'preparing' | 'upload' }
+  | {
+      kind: 'phase-start'
+      phase: 'practices'
+      detail?: { week: number; weeks: number }
+    }
+
+/**
+ * A practice build reached its time limit in the `week`th of its `weeks`,
+ * with `placed` practices so far, and waits for the session's answer.
+ */
+export interface PracticeLimit {
+  kind: 'limit'
+  stage: 'practices'
+  placed: number
+  week: number
+  weeks: number
+  solvedMs: number
 }
 
+/** A build paused at its time limit: a game build's or a practice build's. */
+export type BuildLimit = EngineLimit | PracticeLimit
+
 /** What a build reports while it runs: the client's steps and the engine's events. */
-export type BuildEvent = ClientPhaseStart | ClientPhase | EngineEvent
+export type BuildEvent =
+  ClientPhaseStart | ClientPhase | EngineEvent | PracticeLimit
 
 /**
  * How the device's build of a preview is followed and steered: each event
@@ -452,7 +477,7 @@ export type BuildEvent = ClientPhaseStart | ClientPhase | EngineEvent
  */
 export interface BuildSession {
   onProgress?: (event: BuildEvent) => void
-  onLimit?: (limit: EngineLimit) => Promise<EngineDecision>
+  onLimit?: (limit: BuildLimit) => Promise<EngineDecision>
   signal?: AbortSignal
 }
 

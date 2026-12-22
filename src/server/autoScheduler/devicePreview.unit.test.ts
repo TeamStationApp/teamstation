@@ -3,7 +3,11 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { input } from '../../common/autoScheduler/fixtures.test'
+import {
+  division,
+  input,
+  PARTICIPANTS
+} from '../../common/autoScheduler/fixtures.test'
 import type {
   EngineResult,
   PlannedGame
@@ -16,8 +20,7 @@ import {
   editPreview,
   latestPreview,
   preparePreview,
-  type PreviewRow,
-  SOLVER_LIMIT_MS
+  type PreviewRow
 } from './previews'
 import * as reschedules from './reschedule'
 import type { Snapshot } from './snapshot'
@@ -224,10 +227,23 @@ describe('device preview state transitions without a database', () => {
       expect(refused).instanceOf(Error)
     })
   })
-  it('gives the device two minutes, or a test server the league’s own limit, and discards a build still waiting', async () => {
+  it('gives the device a time limit sized to its games, or a test server the league’s own limit, and discards a build still waiting', async () => {
     authorize()
     mock.method(reschedules, 'gamesToReschedule', async () => [])
-    mock.method(snapshotModule, 'snapshot', async () => snapshot())
+    // Seven teams of 40 games and seven of 60: 140 + 210 = 350.
+    mock.method(snapshotModule, 'snapshot', async () => ({
+      ...snapshot(),
+      engine: input({
+        divisions: [
+          division({ regularGames: 40 }),
+          division(
+            { regularGames: 60 },
+            { id: 'sea_other', participants: PARTICIPANTS }
+          )
+        ]
+      })
+    }))
+    const workload = 30_000 + 500 * 350
     const rows = new Map<string, PreviewRow>([
       ['built', { ...pending('built'), status: 'open' }]
     ])
@@ -255,15 +271,14 @@ describe('device preview state transitions without a database', () => {
       return prepared!
     }
     const own = new Map([['league', 3000]])
-    expect(SOLVER_LIMIT_MS).equals(120000)
-    expect((await limit(own)).solverLimitMs).equals(SOLVER_LIMIT_MS)
-    expect((await limit(own, false)).solverLimitMs).equals(SOLVER_LIMIT_MS)
+    expect((await limit(own)).solverLimitMs).equals(workload)
+    expect((await limit(own, false)).solverLimitMs).equals(workload)
     expect((await limit(own, true)).solverLimitMs).equals(3000)
     expect(
       (await limit(new Map([['league', null]]), true)).solverLimitMs
-    ).equals(SOLVER_LIMIT_MS)
+    ).equals(workload)
     const waiting = await limit(new Map(), true)
-    expect(waiting.solverLimitMs).equals(SOLVER_LIMIT_MS)
+    expect(waiting.solverLimitMs).equals(workload)
     await stored(rows, async db => {
       await discardPreparation(db, actor, waiting.id)
       expect(rows.has(waiting.id)).equals(false)
