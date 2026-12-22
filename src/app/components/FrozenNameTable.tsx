@@ -16,6 +16,7 @@ import {
   statColumnWidths
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ComesIn } from './ComesIn'
 import type { RowMotion } from './presenceMotion'
 import { usePaneWidth } from './useBreakpoint'
 
@@ -52,7 +53,8 @@ export function FrozenNameTable<T>({
   nameMaxWidth,
   columnWidth,
   sideways,
-  motion
+  motion,
+  later
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -99,6 +101,12 @@ export function FrozenNameTable<T>({
    * leave (`useRowMotion`). A table given none draws each change at once.
    */
   motion?: RowMotion
+  /**
+   * For a long table drawn anew: its rows from the one at `from` on are held
+   * back until `drawn`. The table is as tall and its columns as wide without
+   * them, so they fade in where they belong and move nothing.
+   */
+  later?: { from: number; drawn: boolean }
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -164,6 +172,27 @@ export function FrozenNameTable<T>({
         {column.value(row)}
       </Text>
     ))
+  const first = later?.from ?? rows.length
+  /** One half's rows, those held back in a box of their own height. */
+  const half = (
+    draw: (row: T, index: number) => React.ReactElement
+  ): React.ReactNode => (
+    <>
+      {rows.slice(0, first).map(draw)}
+      {rows.length > first && (
+        <View
+          testID="later-rows"
+          style={{ height: height.height * (rows.length - first) }}
+        >
+          {later?.drawn === true && (
+            <ComesIn comes>
+              {rows.slice(first).map((row, index) => draw(row, first + index))}
+            </ComesIn>
+          )}
+        </View>
+      )}
+    </>
+  )
   return (
     <View style={styles.table}>
       <View
@@ -189,7 +218,7 @@ export function FrozenNameTable<T>({
         <Row motion={motion} style={[nameRow, ...head]}>
           <Text style={headingStyle}>{heading}</Text>
         </Row>
-        {rows.map((row, index) => (
+        {half((row, index) => (
           <Row
             key={rowKey(row, index)}
             motion={motion}
@@ -246,7 +275,7 @@ export function FrozenNameTable<T>({
               </Text>
             ))}
           </Row>
-          {rows.map((row, index) => (
+          {half((row, index) => (
             <Row
               key={rowKey(row, index)}
               motion={motion}
