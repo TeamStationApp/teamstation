@@ -4,6 +4,7 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { GoldenOptions } from '../../../core/visual'
+import { navTab } from '../../../rigs/app/navTab'
 import {
   apiAs,
   APP_CARET,
@@ -11,7 +12,6 @@ import {
   home,
   keyboardAwayForChoice,
   labels,
-  navTab,
   onScreen,
   openFalcons,
   openFalconsSettings,
@@ -368,7 +368,7 @@ export default defineHarness({
       )
       const { m, appId } = await signedInPhone(ctx, 'guardian')
       await home(m, appId)
-      await navTab(ctx, m, 'home')
+      await navTab(m, 'home', ctx.surface)
       await tap(m, 'Account, .*')
       await tap(m, '^Notifications$')
       await m.assertVisible({ text: 'Reject .*', timeout: 15000 })

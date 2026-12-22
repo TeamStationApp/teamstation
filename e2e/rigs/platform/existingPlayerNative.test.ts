@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { headerBottom } from './existingPlayerNative'
+import type { FixtureManifest } from '../../core/fixtures'
+import type { HarnessContext } from '../../core/spec'
+import { headerBottom, openFalcons, openRosters } from './existingPlayerNative'
 
 const SCREEN = { width: 1080, height: 2340 }
 interface Bounds {
@@ -45,5 +47,85 @@ describe('the existing-player rig', function () {
       const nodes = [{ accessibilityText: 'Back', bounds: at(2196, 144) }]
       expect(headerBottom(nodes, [/^(?:Back)$/s], SCREEN)).equals(0)
     })
+  })
+
+  describe('the tab steps', function () {
+    const nonce: Pick<FixtureManifest, 'nonce'> = { nonce: 'n1' }
+    const world = nonce as FixtureManifest
+    const falcons = 'Ridgeview Falcons n1'
+
+    /** A device that records each command; its screen shows the Falcons. */
+    function device(): { m: any; steps: unknown[] } {
+      const steps: unknown[] = []
+      const record =
+        (name: string) =>
+        async (arg: unknown): Promise<void> => {
+          steps.push([name, arg])
+        }
+      return {
+        steps,
+        m: {
+          tapOn: record('tapOn'),
+          assertVisible: record('assertVisible'),
+          waitForAnimationToEnd: record('waitForAnimationToEnd'),
+          launchApp: record('launchApp'),
+          hierarchy: async () => {
+            steps.push(['hierarchy'])
+            return { children: [{ text: falcons }] }
+          }
+        }
+      }
+    }
+    const ctx = (surface: 'ios-app' | 'android-app'): HarnessContext => {
+      const given: Pick<HarnessContext, 'surface'> = { surface }
+      return given as HarnessContext
+    }
+    const tapText = (text: string): unknown[] => [
+      ['tapOn', { text, retryTapIfNoChange: false }],
+      ['waitForAnimationToEnd', { timeout: 1500 }]
+    ]
+    const opened = {
+      'ios-app': (_id: string, text: string) => ({
+        text: `^${text}$`,
+        timeout: 15000
+      }),
+      'android-app': (id: string) => ({
+        id: `tab-${id}`,
+        selected: true,
+        timeout: 15000
+      })
+    }
+
+    for (const surface of ['ios-app', 'android-app'] as const) {
+      it(`opens the schedule for the rosters sheet on ${surface}`, async function () {
+        const { m, steps } = device()
+        await openRosters(ctx(surface), m, world)
+        expect(steps).deep.equals([
+          ['tapOn', { id: 'tab-schedule' }],
+          ['assertVisible', opened[surface]('schedule', 'Upcoming')],
+          ...tapText(`Lakeside Herons n1 @ ${falcons}.*`),
+          ...tapText('Score'),
+          ...tapText('Full game scoring'),
+          ['waitForAnimationToEnd', { timeout: 3000 }],
+          ...tapText('Open scoring menu'),
+          ...tapText('Set Team Rosters')
+        ])
+      })
+
+      it(`opens Home for a Falcons page on ${surface}`, async function () {
+        const { m, steps } = device()
+        await openFalcons(ctx(surface), m, 'app.id', world, 'Manage')
+        expect(steps).deep.equals([
+          ['launchApp', { appId: 'app.id', stopApp: true }],
+          ['waitForAnimationToEnd', { timeout: 3000 }],
+          ['tapOn', { id: 'tab-home' }],
+          ['assertVisible', opened[surface]('home', 'Your Home')],
+          ['hierarchy'],
+          ...tapText(falcons),
+          ['waitForAnimationToEnd', { timeout: 3000 }],
+          ...tapText('Manage')
+        ])
+      })
+    }
   })
 })
