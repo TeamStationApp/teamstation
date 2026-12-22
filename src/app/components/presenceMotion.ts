@@ -37,7 +37,11 @@ export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
 
-const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+/**
+ * With Reduce Motion on, what another change moves fades out where it was and
+ * in where it goes: a `layout`.
+ */
+export const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )
 

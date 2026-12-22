@@ -296,10 +296,11 @@ describe('pill label clearance', () => {
         ]}
       />
     )
-    const count = [...container.querySelectorAll('div')].find(
-      node => node.textContent === '7' && node.children.length === 0
+    const count = container.querySelector(
+      '[data-testid="settings-pill-count"]'
     )!
-    clearsArcs(count.parentElement!)
+    expect(count.textContent).equals('7')
+    clearsArcs(count)
     for (const target of container.querySelectorAll<HTMLElement>(
       '[role="button"]'
     )) {
