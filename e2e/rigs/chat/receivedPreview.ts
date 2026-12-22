@@ -139,16 +139,32 @@ function appScreenDetail(appId: string): string {
   return 'the app’s own screen (' + appId + ')'
 }
 
+/** The detail `browserInFront` names for a read with no other app's ids. */
+const NO_APP_IDS = 'a screen with no app’s ids'
+
+/** The packages whose ids a flattened hierarchy carries. */
+function packagesIn(nodes: readonly PublicNode[]): Set<string> {
+  const packages = new Set<string>()
+  for (const node of nodes) {
+    const pkg = /^([\w.]+):id\//.exec(node.id ?? '')?.[1]
+    if (pkg != null) packages.add(pkg)
+  }
+  return packages
+}
+
 /**
  * Which app holds the screen in one flattened Android hierarchy, after the
  * app under test (`appId`) opened `url` in the phone's default browser. Page
  * text matching `shows` with none of the app's ids wins first, whichever
- * browser shows it; else Chrome's URL bar is compared with `url`.
+ * browser shows it; else Chrome's URL bar is compared with `url`. Packages
+ * in `baseline` (those seen on the app's own screen, such as a Samsung
+ * launcher's Edge panel handle) never name the app in front.
  */
 export function browserInFront(
   nodes: readonly PublicNode[],
   appId: string,
-  { url, shows }: { url: string; shows: string }
+  { url, shows }: { url: string; shows: string },
+  baseline: ReadonlySet<string> = new Set()
 ): BrowserFront {
   const pattern = new RegExp(shows)
   const appPrefix = appId + ':id/'
@@ -178,13 +194,13 @@ export function browserInFront(
   const counts = new Map<string, number>()
   for (const node of nodes) {
     const pkg = /^([\w.]+):id\//.exec(node.id ?? '')?.[1]
-    if (pkg != null && !SYSTEM_PACKAGES.has(pkg))
+    if (pkg != null && !SYSTEM_PACKAGES.has(pkg) && !baseline.has(pkg))
       counts.set(pkg, (counts.get(pkg) ?? 0) + 1)
   }
   const [top] = [...counts].sort((a, b) => b[1] - a[1])
   if (top != null) return { front: 'other', detail: 'another app, ' + top[0] }
   if (nodes.some(node => node.id != null || node.text != null))
-    return { front: 'other', detail: 'a screen with no app’s ids' }
+    return { front: 'other', detail: NO_APP_IDS }
   return { front: 'unreadable', detail: 'a hierarchy with no ids or text' }
 }
 
@@ -193,7 +209,9 @@ export function browserInFront(
  * (`browserInFront`), and writes the last hierarchy read to `evidence` (a
  * path in the run directory) however it ends. At the timeout, a browser whose
  * content was unreadable on every read after the app left is Blocked on Mason
- * not exposing it; anything else seen in front fails, naming it.
+ * not exposing it; anything else seen in front fails, naming it. A read with
+ * only the packages the app's own screen carried (on a Samsung phone, the
+ * launcher's Edge panel handle) is a transition frame, not another app.
  */
 export async function awayFromApp(
   m: MaestroDevice,
@@ -205,14 +223,20 @@ export async function awayFromApp(
   const appScreen = appScreenDetail(appId)
   let last: unknown
   let now: BrowserFront = { front: 'unreadable', detail: 'no hierarchy read' }
+  // The packages on every read where the app held the screen.
+  const baseline = new Set<string>()
   // The last read, after the app left, that showed something other than the page.
   let elsewhere: BrowserFront | undefined
   try {
     for (;;) {
       last = await m.hierarchy()
-      now = browserInFront(flattenPublicHierarchy(last), appId, opened)
+      const nodes = flattenPublicHierarchy(last)
+      now = browserInFront(nodes, appId, opened, baseline)
       if (now.front === 'in-front') return
-      if (now.front === 'other' && now.detail !== appScreen) elsewhere = now
+      if (now.detail === appScreen)
+        for (const pkg of packagesIn(nodes)) baseline.add(pkg)
+      else if (now.front === 'other' && now.detail !== NO_APP_IDS)
+        elsewhere = now
       if (Date.now() >= until) break
       await delay(100)
     }

@@ -92,6 +92,45 @@ export function otherBrowser(page: FixtureNode[] = []): FixtureNode {
   }
 }
 
+/**
+ * The Samsung launcher's Edge panels handle, a window of its own over every
+ * screen on the S23 (as in `android-browser-hierarchy-preview.json`).
+ */
+export function edgePanelHandle(): FixtureNode {
+  const launcher = 'com.sec.android.app.launcher:id/'
+  return {
+    id: 'android:id/content',
+    children: [
+      {
+        id: launcher + 'root_container',
+        children: [
+          { id: launcher + 'out_touch_region_view' },
+          { id: launcher + 'trigger_anim_container' },
+          {
+            id: launcher + 'trigger_container',
+            text: 'Edge panels',
+            children: [
+              {
+                id: launcher + 'trigger_view',
+                text: 'Edge panels',
+                children: [
+                  { id: launcher + 'default_trigger' },
+                  { id: launcher + 'default_trigger_stroke' }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** `tree` with the S23's Edge panels handle window beside it. */
+export function withEdgePanel(tree: FixtureNode): FixtureNode {
+  return { children: [tree, edgePanelHandle()] }
+}
+
 /** A hierarchy that names nothing: no ids and no text. */
 export const blank: FixtureNode = { children: [{}, { children: [{}] }] }
 

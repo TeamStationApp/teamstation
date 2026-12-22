@@ -21,8 +21,10 @@ import {
   blank,
   chromeFirstRun,
   chromeTab,
+  edgePanelHandle,
   type FixtureNode,
-  otherBrowser
+  otherBrowser,
+  withEdgePanel
 } from './receivedPreviewFixtures'
 
 const exact = (s: string): string =>
@@ -157,6 +159,18 @@ describe('browserInFront', function () {
     expect(front(chromeTab('  ')).front).to.equal('unreadable')
   })
 
+  it('a baseline package never names the app in front', function () {
+    const nodes = flattenPublicHierarchy(withEdgePanel(otherBrowser()))
+    const opened = { url, shows: title }
+    expect(browserInFront(nodes, appId, opened).detail).to.equal(
+      'another app, com.sec.android.app.launcher'
+    )
+    const baseline = new Set(['com.sec.android.app.launcher'])
+    expect(browserInFront(nodes, appId, opened, baseline).detail).to.equal(
+      'another app, org.mozilla.firefox'
+    )
+  })
+
   it('a hierarchy with no ids and no text is unreadable', function () {
     expect(front(blank).front).to.equal('unreadable')
     expect(front({ children: [{ text: 'Loading' }] }).front).to.equal('other')
@@ -225,6 +239,57 @@ describe('awayFromApp', function () {
       (e: unknown) => e
     )
     expect(error).to.be.instanceOf(BlockedError)
+  })
+
+  it('is Blocked when an Edge panel transition frame precedes an unreadable Chrome', async function () {
+    const error = await awayFromApp(
+      device([
+        withEdgePanel(appScreen),
+        edgePanelHandle(),
+        withEdgePanel(chromeTab(undefined))
+      ]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'edge-panel.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(BlockedError)
+  })
+
+  it('is Blocked when a frame with no app’s ids precedes an unreadable Chrome', async function () {
+    const error = await awayFromApp(
+      device([
+        appScreen,
+        { children: [{ text: 'Loading' }] },
+        chromeTab(undefined)
+      ]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'no-ids.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(BlockedError)
+  })
+
+  it('fails naming the other browser, not the Edge panel launcher', async function () {
+    const error = await awayFromApp(
+      device([withEdgePanel(appScreen), withEdgePanel(otherBrowser())]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'firefox-edge-panel.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(Error)
+    expect(error).not.to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.include(
+      'another app, org.mozilla.firefox'
+    )
   })
 
   it('fails naming the other URL when the last read is unreadable', async function () {
