@@ -394,13 +394,18 @@ describe('the Recap pill', function () {
     expect(guest.reads).deep.equals([])
   })
 
-  it('turns to the next section, with its address, when the server has no recap after all', async () => {
-    const { render, tabs } = pageOf(FINAL, {
-      recap: { status: 'absent', document: null, clips: {} }
-    })
-    await render()
-    expect(selected()).equals('Box score')
-    expect(tabs).deep.equals(['boxScore'])
+  it('turns to the next section when the server has no recap after all, and puts right an address that named Recap', async () => {
+    for (const asked of [false, true]) {
+      const { render, tabs } = pageOf(FINAL, {
+        recap: { status: 'absent', document: null, clips: {} }
+      })
+      await render(asked ? { initialTab: 'recap' } : {})
+      expect(selected()).equals('Box score')
+      expect(tabs).deep.equals(asked ? ['boxScore'] : [])
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
   })
 
   it('goes when the game is reopened: the article slides out as the next section slides in, with no empty frame', async () => {

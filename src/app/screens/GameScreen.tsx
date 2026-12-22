@@ -1082,9 +1082,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   }, [followPlays, stopPlays])
   useEffect(() => {
     if (!sectionGone) return
+    const named = explicitSelection.current
     explicitSelection.current = false
-    fallbackTab.current = { gameId, tab }
     setTab(tab)
+    // An address that named the section is put right. A page that opened on
+    // its default section named none, and its address stands.
+    if (!named) return
+    fallbackTab.current = { gameId, tab }
     onTab?.(tab)
   }, [gameId, sectionGone, tab, onTab])
   const headerScore = useMemo(
