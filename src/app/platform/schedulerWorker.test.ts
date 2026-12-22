@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { practiceDeviceFixture } from '../../test/practiceDeviceFixture'
+import { solvePracticeWeek } from '../../test/practiceSolver'
 import {
   type SchedulerLoader,
   type SchedulerModule,
@@ -23,7 +24,8 @@ function fakeLoader(
     request: string,
     module: SchedulerModule
   ) => string | null | 'trap' | Promise<string | null | 'trap'>,
-  freed: number[] = []
+  freed: number[] = [],
+  week: (request: string) => string | null = solvePracticeWeek
 ): SchedulerLoader {
   return async options => {
     const { instantiateWasm, locateFile } = options as {
@@ -59,6 +61,12 @@ function fakeLoader(
         const answer = respond(memory.get(pointer) ?? '', module)
         return answer instanceof Promise ? answer.then(finish) : finish(answer)
       },
+      _scheduler_solve_practice_week: pointer => {
+        const answer = week(memory.get(pointer) ?? '')
+        if (answer == null) return 0
+        memory.set(next, answer)
+        return next++
+      },
       _scheduler_free: pointer => {
         freed.push(pointer)
         memory.delete(pointer)
@@ -83,12 +91,20 @@ async function ask(
 }
 
 describe('the scheduler worker', function () {
-  it('places practices without initializing a game solver and reports a bad practice input', async () => {
-    const { answer } = schedulerWorker()
-    const [reply] = await ask(answer, {
+  it('places practices with the module, telling each week and its solves, and reports a bad practice input', async () => {
+    const freed: number[] = []
+    const { answer } = schedulerWorker(fakeLoader(() => null, freed))
+    await ask(answer, { type: 'init', bytes: EMPTY_MODULE() })
+    const replies = await ask(answer, {
       type: 'build-practices',
       input: practiceDeviceFixture()
     })
+    expect(replies.slice(0, -1)).deep.equals([
+      { type: 'practice-week', week: 1, weeks: 1 },
+      { type: 'practice-solved', week: 1, solves: 0 }
+    ])
+    expect(freed).deep.equals([1, 2])
+    const reply = replies.at(-1)!
     if (reply.type !== 'practices')
       throw new Error('The worker did not return practice placements')
     expect(reply.result.shortfalls).deep.equals([])
@@ -101,6 +117,93 @@ describe('the scheduler worker', function () {
     })
     const failed = await ask(answer, { type: 'build-practices', input: {} })
     expect(failed[0].type).equals('practice-failed')
+  })
+
+  it('waits at a practice limit for the page’s answer, and goes on from where it stopped', async () => {
+    const asked: Array<{ stage?: number; start?: number[][] }> = []
+    const { answer } = schedulerWorker(
+      fakeLoader(
+        () => null,
+        [],
+        request => {
+          asked.push(JSON.parse(request))
+          return JSON.stringify({
+            kind: 'practices',
+            chosen: [[0]],
+            stage: asked.length === 1 ? 3 : 4,
+            limited: asked.length === 1,
+            solves: 1
+          })
+        }
+      )
+    )
+    await ask(answer, { type: 'init', bytes: EMPTY_MODULE() })
+    const replies: SchedulerReply[] = []
+    const post = (reply: SchedulerReply): void => {
+      replies.push(reply)
+      if (reply.type !== 'practice-limit') return
+      expect(reply.limit).includes({ placed: 1, week: 1, weeks: 1 })
+      setTimeout(() => {
+        for (const choice of ['sideways', 'continue'])
+          answer({ type: 'practice-decide', choice }, post).catch(
+            (error: unknown) => {
+              throw error
+            }
+          )
+      }, 0)
+    }
+    await answer(
+      { type: 'build-practices', input: practiceDeviceFixture() },
+      post
+    )
+    expect(replies.map(reply => reply.type)).deep.equals([
+      'practice-week',
+      'practice-limit',
+      'practice-solved',
+      'practices'
+    ])
+    expect(replies[2]).includes({ solves: 2 })
+    expect(asked[0].start).equals(undefined)
+    expect(asked[1]).deep.includes({ stage: 3, start: [[0]] })
+  })
+
+  it('has no practice solver before its module, and none after the module traps', async () => {
+    const build = { type: 'build-practices', input: practiceDeviceFixture() }
+    expect(await ask(schedulerWorker().answer, build)).deep.equals([
+      {
+        type: 'practice-failed',
+        failure: 'noSolver',
+        reason: 'The scheduler module is not loaded'
+      }
+    ])
+    const { answer } = schedulerWorker(
+      fakeLoader(
+        () => null,
+        [],
+        () => {
+          throw new Error('RuntimeError: unreachable')
+        }
+      )
+    )
+    await ask(answer, { type: 'init', bytes: EMPTY_MODULE() })
+    expect((await ask(answer, build)).at(-1)).deep.equals({
+      type: 'practice-failed',
+      failure: 'broken',
+      reason: 'RuntimeError: unreachable'
+    })
+    expect((await ask(answer, build)).at(-1)).includes({ failure: 'noSolver' })
+    const empty = schedulerWorker(
+      fakeLoader(
+        () => null,
+        [],
+        () => null
+      )
+    )
+    await ask(empty.answer, { type: 'init', bytes: EMPTY_MODULE() })
+    expect((await ask(empty.answer, build)).at(-1)).includes({
+      failure: 'broken',
+      reason: 'The scheduler ran out of memory'
+    })
   })
 
   it('loads the posted module, builds each request, and frees what it used', async function () {
