@@ -7505,7 +7505,11 @@ export class TeamStationClient {
     )
   }
 
-  /** Saves one team's game plan in a game, and answers that side's plan. */
+  /**
+   * Saves one team's game plan in a game, and answers that side's plan. With
+   * no answer by the request deadline it gives up as `offline`: the plan it
+   * sent may be stored all the same, and sent again it stores the same one.
+   */
   async saveGamePlan(
     gameId: string,
     teamId: string,
@@ -7515,7 +7519,8 @@ export class TeamStationClient {
       'PUT',
       `/games/${encodeURIComponent(gameId)}/plans/${encodeURIComponent(teamId)}`,
       asSidePlan,
-      plan
+      plan,
+      { deadline: true }
     )
   }
 

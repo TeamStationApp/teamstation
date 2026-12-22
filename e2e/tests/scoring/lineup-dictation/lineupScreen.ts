@@ -23,11 +23,13 @@ import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { toWire } from '../../../faults/standIns'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
-import {
-  type DocumentNetwork,
-  watchDocumentNetwork
-} from '../../../rigs/documentNetworkIdle'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
+import { withReader } from '../../../rigs/readerSession'
+import {
+  installRequestWatch,
+  openLines,
+  requestsNow
+} from '../../../rigs/requestWatch'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
 import { micAtRest } from '../../../rigs/scoring/rosterFooter'
@@ -79,10 +81,11 @@ interface Box {
 }
 
 /**
- * Before the page's own scripts: a silent microphone, and every dictation
- * frame both ways kept on `window.__dictation`.
+ * For the open page, before it listens: a silent microphone, and every
+ * dictation frame both ways kept on `window.__dictation`. The app opens the
+ * microphone and the dictation socket only when it is asked to listen.
  */
-const BEFORE_LOAD = `(${fakeMicrophone.toString()})('');
+const STAND_INS = `(${fakeMicrophone.toString()})('');
 (() => {
   const heard = { sent: [], received: [] }
   window.__dictation = heard
@@ -246,7 +249,6 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     ).dictationModels
   let session: WebSession
   let page: Page
-  let network: DocumentNetwork
   let token: string
   /** The world `before` seeded, and its scorekeeper, who is signed in. */
   let first: FixtureManifest | undefined
@@ -295,21 +297,11 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       await import('../../../../src/test/passwordFixtures')
     token = await signInTestAccount(API, scorekeeper)
     await clearSignInLimits(ctx)
-    // A silent microphone the R scenarios play their clips into, and every
-    // dictation frame both ways, for what the API was asked and answered.
-    session = await ctx.browser(
-      { width: WIDTH, height: HEIGHT },
-      { beforeLoad: BEFORE_LOAD }
-    )
+    session = withReader(await ctx.browser({ width: WIDTH, height: HEIGHT }))
     page = maestroPage(session.page, session.m)
     page.setDefaultTimeout(30000)
-    network = await watchDocumentNetwork(page)
     await session.m.openLink({ link: `${APP}/` })
     await ctx.signIn('scorekeeper', session.m)
-  })
-
-  after(async function () {
-    await network.close()
   })
 
   const box = async (selector: string): Promise<Box> => {
@@ -374,9 +366,14 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await page.goto(`${APP}/games/${gameId}/score`, {
       waitUntil: 'domcontentloaded'
     })
+    // A silent microphone the R scenarios play their clips into, and every
+    // dictation frame both ways, for what the API was asked and answered.
+    await page.evaluate(`(() => { ${STAND_INS}; return true })()`)
     await page.waitForSelector('[aria-label="Open scoring menu"]', {
       timeout: 60000
     })
+    // For `waitSaved`: every save it waits for is made on the page now up.
+    await page.evaluate(installRequestWatch)
     for (const label of ['OK', 'Close'])
       if ((await page.$(`[aria-label="${label}"]`)) != null) await tap(label)
   }
@@ -752,23 +749,20 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     await tap('Create Player')
     await page.waitForSelector('[aria-label="First Name"]')
     await new Promise(resolve => setTimeout(resolve, 500))
-    const sheets = await page.$$('[data-testid="Scoring sheet"]')
-    const entry = await sheets.at(-1)!.evaluate(node => {
-      const r = node.getBoundingClientRect()
-      return {
-        x: r.x,
-        y: r.y,
-        width: r.width,
-        height: r.height,
-        right: r.right,
-        bottom: r.bottom
-      }
-    })
-    inside(entry)
-    const controls = await sheets
-      .at(-1)!
-      .$$eval('[aria-label="Create Player"], [aria-label="Cancel"]', nodes =>
-        nodes.map(node => {
+    // The sheet on top: the last drawn, and what is in it.
+    const { entry, controls, close } = await page.$$eval(
+      '[data-testid="Scoring sheet"]',
+      sheets => {
+        const boxOf = (
+          node: Element
+        ): {
+          x: number
+          y: number
+          width: number
+          height: number
+          right: number
+          bottom: number
+        } => {
           const r = node.getBoundingClientRect()
           return {
             x: r.x,
@@ -778,17 +772,30 @@ export function lineupScreen(ctx: HarnessContext): Suite {
             right: r.right,
             bottom: r.bottom
           }
-        })
-      )
+        }
+        const top = sheets[sheets.length - 1]
+        const cancel = top.querySelector('[aria-label="Cancel"]')!
+        return {
+          entry: boxOf(top),
+          controls: Array.from(
+            top.querySelectorAll(
+              '[aria-label="Create Player"], [aria-label="Cancel"]'
+            )
+          ).map(boxOf),
+          close: boxOf(cancel)
+        }
+      }
+    )
+    inside(entry)
     expect(controls.length).at.least(2)
     for (const control of controls) inside(control)
     inside(await box('[data-testid="Roster footer"]'))
-    const close = await sheets.at(-1)!.$('[aria-label="Cancel"]')
-    const at = await close!.evaluate(node => {
-      const r = node.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    })
-    await session.m.tapOnPoint(tapPoint(at))
+    await session.m.tapOnPoint(
+      tapPoint({
+        x: close.x + close.width / 2,
+        y: close.y + close.height / 2
+      })
+    )
     await page.waitForSelector('[aria-label="First Name"]', { hidden: true })
     expect(await page.$('[data-testid="Roster back"]')).not.equals(null)
     await tap('Back')
@@ -976,11 +983,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       selector,
       minimum
     )
-    try {
-      return (await snapshot.jsonValue())!
-    } finally {
-      await snapshot.dispose()
-    }
+    return (await snapshot.jsonValue())!
   }
   const slot = async (position: string): Promise<string> => {
     await session.m.waitForAnimationToEnd()
@@ -1292,7 +1295,25 @@ export function lineupScreen(ctx: HarnessContext): Suite {
   }
   /** Every save has gone out and come back. */
   const waitSaved = async (): Promise<void> => {
-    await network.wait(300, [new URL(APP).origin, new URL(API).origin])
+    // No request of the page open, and none begun, for 300 ms.
+    const end = Date.now() + 30000
+    let last = await requestsNow(session.web)
+    let since = Date.now()
+    while (last.open.length > 0 || Date.now() - since < 300) {
+      if (Date.now() > end)
+        throw new Error(
+          `Requests outstanding after 30 s: ${[true, false].flatMap(writes => openLines(last, writes)).join(', ')}`
+        )
+      await new Promise(resolve => setTimeout(resolve, 100))
+      const next = await requestsNow(session.web)
+      if (next.open.length > 0 || next.started !== last.started)
+        since = Date.now()
+      last = next
+    }
+    if (last.unseen.length > 0)
+      throw new HarnessError(
+        `The page's request watch missed ${last.unseen.join(', ')}`
+      )
     await page.waitForFunction(
       () => document.querySelector('[data-testid="scoringSaveStatus"]') == null,
       { timeout: 30000 }
@@ -1609,6 +1630,123 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       )
     ).has.length(4)
   })
+
+  it('S6: says why again when a Save asked over a player’s Settings is refused', async function () {
+    const control = ctx.stack.control
+    if (control == null)
+      throw new BlockedError(
+        'this stack has no control routes to script the recogniser and the model'
+      )
+    await control.call('PUT', 'speech', { heard: 'Freeman runs for Judge.' })
+    await control.call(
+      'PUT',
+      'model/script',
+      toWire([
+        {
+          match: /Freeman runs for Judge/i,
+          rounds: [
+            tool('pinchRunner', { player: { name: 'Freeman' }, base: '1B' })
+          ]
+        }
+      ])
+    )
+    const question = '[data-testid="Unsaved changes"]'
+    const asked = (label: string): string =>
+      `${question} [aria-label="${label}"]:not([aria-disabled="true"])`
+    const says = async (selector: string, text: string): Promise<void> => {
+      await page.waitForFunction(
+        (selector, text) =>
+          Array.from(document.querySelectorAll(selector)).some(node =>
+            String(
+              node.getAttribute('aria-label') + ' ' + node.textContent
+            ).includes(text)
+          ),
+        { timeout: 30000 },
+        selector,
+        text
+      )
+    }
+    const scores = '[aria-label*=" balls "]'
+    const fixture = await lineupFixture()
+    await scoreGame(fixture.gameId)
+    // A walk: Judge on first, Altuve up.
+    for (let i = 0; i < 4; i++) await tapEnabled('Ball')
+    await batterUp('Altuve')
+    await scoringMicOn()
+    expect((await dictate('freemanRunsSecond', SCORING_MIC)).kind).equals(
+      'actions'
+    )
+    await sheetOpened()
+    expect(await texts('Roster chat line')).deep.equals([
+      'Freeman runs for Judge'
+    ])
+    await waitSave(false)
+    // Another scorekeeper ends the half: nobody is on first any more. Only
+    // the Save itself finds that out.
+    await clearSignInLimits(ctx)
+    const other = withReader(
+      await ctx.browser({ width: WIDTH, height: HEIGHT })
+    )
+    await other.m.openLink({ link: `${APP}/` })
+    await ctx.signIn('scorekeeper', other.m)
+    await other.m.openLink({ link: `${APP}/games/${fixture.gameId}/score` })
+    const press = async (label: string): Promise<void> => {
+      const css = `[aria-label="${label}"]:not([aria-disabled="true"])`
+      await other.page.waitForSelector(css, { timeout: 60000 })
+      await other.m.tapOn({ css, timeout: 15000 })
+    }
+    await other.page.waitForSelector('[aria-label="Open scoring menu"]', {
+      timeout: 60000
+    })
+    for (const label of ['OK', 'Close'])
+      if ((await other.page.$(`[aria-label="${label}"]`)) != null)
+        await press(label)
+    for (const label of [
+      'Open scoring menu',
+      'End Half Inning',
+      'Confirm End Half Inning'
+    ])
+      await press(label)
+    await says(scores, 'Bottom 1st')
+    await other.close()
+    await waitSave(false)
+    // A player's Settings, over the sheet and what it holds.
+    await tap('Roster', 'tab')
+    const player =
+      '[aria-label*="edit settings"]:not([aria-hidden="true"], [aria-hidden="true"] *)'
+    await page.waitForSelector(player)
+    await session.m.waitForAnimationToEnd()
+    await session.m.tapOn({ css: player, timeout: 15000 })
+    await page.waitForFunction(
+      () => document.body.innerText.toUpperCase().includes('JERSEY NUMBER'),
+      { timeout: 30000 }
+    )
+    expect(await page.$(question), 'on the way there').equals(null)
+    await tap('Home')
+    await page.waitForSelector(asked('Save'), { timeout: 15000 })
+    const before = await page.$eval(question, node => String(node.textContent))
+    expect(before).not.includes('Nobody is on')
+    await session.m.waitForAnimationToEnd()
+    await session.m.tapOn({ css: asked('Save'), timeout: 15000 })
+    await says(question, 'Nobody is on')
+    // Lit again, to be tried again; and the game is still not left.
+    await page.waitForSelector(asked('Save'))
+    await shot('leave-save-refused.png')
+    expect(new URL(await session.web.url()).pathname).not.equals('/')
+    await session.m.tapOn({ css: asked('Discard'), timeout: 15000 })
+    await page.waitForSelector(question, { hidden: true })
+    await page.waitForFunction(
+      () =>
+        !document.body.innerText.toUpperCase().includes('JERSEY NUMBER') &&
+        document.querySelector('[aria-label="Save Rosters"]') == null,
+      { timeout: 15000 }
+    )
+    expect(
+      (await storedEvents(fixture.gameId)).filter(
+        event => event.details?.eventType === 'ts_courtesy_runner'
+      )
+    ).has.length(0)
+  })
   return suite
 }
 
@@ -1650,5 +1788,9 @@ export const LINEUP_SCENARIOS = {
   /** On the stand-ins, which hear and answer as scripted. */
   misheard: [
     'S3m: takes a misheard pinch hitter said on the scoring screen as the one player he nearly names, and he bats'
+  ],
+  /** On the stand-ins too, with a second scorekeeper. */
+  refused: [
+    'S6: says why again when a Save asked over a player’s Settings is refused'
   ]
 }

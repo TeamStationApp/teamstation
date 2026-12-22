@@ -11,7 +11,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { untilGone } from '../../test/easedIn'
 import { candidate } from '../../test/fakeCandidateClient'
 import { preferMotion } from '../../test/gameFormDom'
-import { onPlatform } from '../../test/heldSheets'
+import { endModalAnimations, onPlatform } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { leaveRosters } from '../../test/rosterSheet'
@@ -22,6 +22,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { showRoute, useBrowserBack } from '../navigation/useAddressBar'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { draftOfLocalPlayer, rosterPlayerBody } from './playerDraft'
@@ -1610,5 +1611,507 @@ describe('the scoring screen’s sheets on their way out', function () {
     )
     expect(panels()).has.length(1)
     expect(panels()[0].style.transform).equals('translateY(0px)')
+  })
+})
+
+describe('leaving the scorekeeper’s roster sheet with changes not saved', function () {
+  onSteadyClock()
+  let restore: () => void = () => undefined
+  afterEach(async () => {
+    await unmountSheet()
+    restore()
+  })
+  /** In steps, since React draws what a step changed only as it ends. */
+  const wait = async (ms: number): Promise<void> => {
+    for (let left = ms; left > 0; left -= 50)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, Math.min(left, 50)))
+      })
+  }
+  /** Longer than the question, and then the sheet, take to go. */
+  const GONE_MS = 1000
+  const shown = (label: string): boolean =>
+    [...document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)].some(
+      node =>
+        getComputedStyle(node).pointerEvents !== 'none' &&
+        node.closest('[aria-hidden="true"]') == null
+    )
+  const drawn = (label: string): boolean =>
+    document.querySelector(`[aria-label="${label}"]`) != null
+  const batters = (): number =>
+    openedGame.state.liveData.boxscore.teams.away.battingOrder.length
+
+  interface Screen {
+    draw: (active: boolean) => Promise<void>
+    leave: () => Promise<boolean>
+    guards: () => number
+    exits: () => number
+    /** The away batters stored at each hand-off. */
+    handedOff: number[]
+  }
+  /** The screen over a game kept on the server, its roster sheet open. */
+  async function opened(
+    prepare: (session: ScoringSession) => void = () => undefined
+  ): Promise<Screen> {
+    restore = preferMotion(false)
+    HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
+    const client = testCachingClient()
+    client.game = async () => gameFixture
+    client.roster = async () => []
+    const handedOff: number[] = []
+    const source: ScoringSource = {
+      persistent: true,
+      open: async () => {
+        openedGame = ScoringSession.start(
+          memoryStore(),
+          'g1',
+          scoringSession(gameFixture)
+        )
+        const handOff = openedGame.handedOff.bind(openedGame)
+        openedGame.handedOff = async () => {
+          handedOff.push(batters())
+          await handOff()
+        }
+        prepare(openedGame)
+        return openedGame
+      }
+    }
+    let leave: () => Promise<boolean> = async () => true
+    let guards = 0
+    let exits = 0
+    const onBeforeLeave = (check: () => Promise<boolean>): (() => void) => {
+      leave = check
+      guards++
+      return () => undefined
+    }
+    const presence = createModalPresence(50)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (active: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <ModalPresenceProvider presence={presence}>
+              <ScoringScreen
+                client={client}
+                gameId="g1"
+                source={source}
+                active={active}
+                onExit={() => {
+                  exits++
+                }}
+                onBeforeLeave={onBeforeLeave}
+              />
+            </ModalPresenceProvider>
+          </ThemeProvider>
+        )
+      })
+    }
+    await draw(true)
+    await wait(50)
+    if (drawn('OK')) await click('OK')
+    await menu('Set Team Rosters')
+    await wait(500)
+    return {
+      draw,
+      leave: async () => await leave(),
+      guards: () => guards,
+      exits: () => exits,
+      handedOff
+    }
+  }
+  /** Takes the last away batter out of the order. */
+  async function edit(): Promise<void> {
+    await click('Away Team')
+    await click('Lineup')
+    await wait(300)
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[aria-label^="Remove "]')]
+        .at(-1)!
+        .click()
+    })
+    await wait(300)
+    expect(shown('Cancel'), 'edited').equals(true)
+  }
+  /** Escape, once the modal in front has finished coming. */
+  async function escape(): Promise<void> {
+    await act(async () => {
+      endModalAnimations()
+    })
+    await act(async () => {
+      document.dispatchEvent(
+        new window.KeyboardEvent('keyup', { key: 'Escape', bubbles: true })
+      )
+    })
+    await wait(50)
+  }
+  /** Asks to leave, without waiting for the answer. */
+  async function askToLeave(screen: Screen): Promise<{ answer?: boolean }> {
+    const asked: { answer?: boolean } = {}
+    await act(async () => {
+      screen
+        .leave()
+        .then(answer => {
+          asked.answer = answer
+        })
+        .catch(() => undefined)
+    })
+    await wait(50)
+    return asked
+  }
+
+  it('closes on Escape with nothing changed, and leaves without asking', async function () {
+    const screen = await opened()
+    expect(await askToLeave(screen)).deep.equals({ answer: true })
+    expect(drawn('Discard')).equals(false)
+    await escape()
+    expect(drawn('Discard')).equals(false)
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+  })
+
+  it('asks on Escape over a change: Keep editing keeps it, Discard drops it, the question going before the sheet', async function () {
+    await opened()
+    await edit()
+    await escape()
+    expect(shown('Discard')).equals(true)
+    await escape()
+    await wait(GONE_MS)
+    expect(drawn('Discard'), 'kept by Escape').equals(false)
+    expect(shown('Cancel')).equals(true)
+    await escape()
+    await click('Keep editing')
+    await wait(GONE_MS)
+    expect(shown('Cancel')).equals(true)
+    await escape()
+    await click('Discard')
+    await wait(20)
+    expect(shown('Discard'), 'going').equals(false)
+    expect(shown('Save Rosters') || drawn('Save Rosters')).equals(true)
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+    expect(batters()).equals(9)
+    // Opened again, nothing of it is left.
+    await menu('Set Team Rosters')
+    await wait(500)
+    await escape()
+    expect(drawn('Discard')).equals(false)
+  })
+
+  it('saves from the question, and the sheet then goes', async function () {
+    await opened()
+    await edit()
+    await escape()
+    await click('Save')
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+    expect(batters()).equals(8)
+  })
+
+  it('hands off what is scored before it asks and again after Save, and leaves once the sheet has gone', async function () {
+    const screen = await opened()
+    await edit()
+    const guards = screen.guards()
+    const asked = await askToLeave(screen)
+    expect(shown('Discard')).equals(true)
+    expect(screen.handedOff).deep.equals([9])
+    await click('Save')
+    await wait(220)
+    // Saved, and the draft clean, with the sheet still sliding.
+    expect(batters()).equals(8)
+    expect(asked).deep.equals({})
+    expect(screen.guards(), 'the same guard').equals(guards)
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+    expect(asked).deep.equals({ answer: true })
+    expect(screen.handedOff).deep.equals([9, 8])
+  })
+
+  it('leaves with nothing saved on Discard, and stays on Keep editing', async function () {
+    const screen = await opened()
+    await edit()
+    const kept = await askToLeave(screen)
+    await click('Keep editing')
+    await wait(GONE_MS)
+    expect(kept).deep.equals({ answer: false })
+    expect(shown('Cancel')).equals(true)
+    const left = await askToLeave(screen)
+    await click('Discard')
+    await wait(GONE_MS)
+    expect(left).deep.equals({ answer: true })
+    expect(batters()).equals(9)
+    expect(drawn('Save Rosters')).equals(false)
+  })
+
+  it('answers a leave with the question Escape already asked', async function () {
+    const screen = await opened()
+    await edit()
+    await escape()
+    const asked = await askToLeave(screen)
+    expect(asked).deep.equals({})
+    await click('Discard')
+    await wait(GONE_MS)
+    expect(asked).deep.equals({ answer: true })
+  })
+
+  it('follows browser Back once it is saved, though the draft turns clean under the question', async function () {
+    const routes: string[] = []
+    function Observer(): null {
+      useBrowserBack(route => {
+        routes.push(route.name)
+      })
+      return null
+    }
+    showRoute({ name: 'scoreOptions', gameId: 'g1' }, true)
+    showRoute({ name: 'scoreGame', gameId: 'g1' })
+    await opened()
+    await edit()
+    const observer = createRoot(document.createElement('div'))
+    await act(async () => {
+      observer.render(<Observer />)
+    })
+    try {
+      await act(async () => {
+        const heard = new Promise(resolve => {
+          window.addEventListener('popstate', resolve, { once: true })
+        })
+        window.history.back()
+        await heard
+      })
+      await wait(50)
+      expect(shown('Discard')).equals(true)
+      expect(routes).deep.equals([])
+      await click('Save')
+      await wait(GONE_MS)
+      expect(batters()).equals(8)
+      // The page walks its history on a clock of its own.
+      await act(async () => {
+        for (let turn = 0; turn < 5000 && routes.length === 0; turn++)
+          await new Promise(resolve => setImmediate(resolve))
+      })
+      expect(routes).deep.equals(['scoreOptions'])
+    } finally {
+      await act(async () => {
+        observer.unmount()
+      })
+    }
+  })
+
+  it('shows the sheet over a player’s Settings to ask, and on Keep editing sends the question away, then the sheet', async function () {
+    const screen = await opened()
+    await edit()
+    await screen.draw(false)
+    await wait(GONE_MS)
+    expect(shown('Save Rosters')).equals(false)
+    const asked = await askToLeave(screen)
+    expect(shown('Save Rosters'), 'the sheet first').equals(true)
+    expect(drawn('Discard')).equals(false)
+    await act(async () => {
+      endModalAnimations()
+    })
+    await wait(20)
+    expect(shown('Discard'), 'then the question').equals(true)
+    await click('Keep editing')
+    await wait(20)
+    expect(asked).deep.equals({})
+    expect(drawn('Save Rosters')).equals(true)
+    await wait(GONE_MS)
+    expect(asked).deep.equals({ answer: false })
+    expect(shown('Save Rosters')).equals(false)
+    // Back from Settings, the draft is there.
+    await screen.draw(true)
+    await wait(500)
+    expect(shown('Cancel')).equals(true)
+    // And from there again, saved.
+    await screen.draw(false)
+    await wait(GONE_MS)
+    const left = await askToLeave(screen)
+    // No `onShow` comes: the question does not wait for ever.
+    await wait(300)
+    await click('Save')
+    await wait(GONE_MS)
+    expect(left).deep.equals({ answer: true })
+    expect(batters()).equals(8)
+  })
+
+  for (const when of [
+    'is open',
+    'has its Save out',
+    'has gone and the sheet is closing'
+  ])
+    it(`does not leave when the screen is replaced while the question ${when}`, async function () {
+      const screen = await opened()
+      await edit()
+      const asked = await askToLeave(screen)
+      if (when !== 'is open')
+        await click(when.includes('Save') ? 'Save' : 'Discard')
+      if (when.includes('closing')) await wait(210)
+      expect(asked).deep.equals({})
+      await unmountSheet()
+      await wait(GONE_MS)
+      expect(asked).deep.equals({ answer: false })
+    })
+
+  /** The read behind the opening sheet, held until it finds the game read-only. */
+  function heldRead(): {
+    prepare: (session: ScoringSession) => void
+    land: (readOnly: boolean) => Promise<void>
+  } {
+    let land: () => void = () => undefined
+    let readOnly = false
+    return {
+      prepare: session => {
+        const own = session.reload.bind(session)
+        session.reload = async canAdopt => {
+          await new Promise<void>(resolve => {
+            land = resolve
+          })
+          session.reload = own
+          return false
+        }
+        Object.defineProperty(session, 'readOnly', { get: () => readOnly })
+      },
+      land: async refused => {
+        readOnly = refused
+        await act(async () => {
+          land()
+        })
+        readOnly = false
+        await wait(20)
+      }
+    }
+  }
+
+  it('hides the question and stays when a read closes the sheet under it, and asks again the next time', async function () {
+    const read = heldRead()
+    const screen = await opened(read.prepare)
+    await edit()
+    const asked = await askToLeave(screen)
+    expect(shown('Discard')).equals(true)
+    await read.land(true)
+    expect(shown('Discard')).equals(false)
+    expect(asked).deep.equals({ answer: false })
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+    // Nothing is left to ask about.
+    expect(await askToLeave(screen)).deep.equals({ answer: true })
+    await menu('Set Team Rosters')
+    await wait(500)
+    await edit()
+    const again = await askToLeave(screen)
+    await click('Discard')
+    await wait(GONE_MS)
+    expect(again).deep.equals({ answer: true })
+    await menu('Exit Current Game')
+    await wait(GONE_MS)
+    expect(screen.exits()).equals(1)
+  })
+
+  /** The game as the open roster sheet was given it. */
+  function gameOnScreen(): ScoringSession['state'] {
+    interface Fiber {
+      return: Fiber | null
+      memoizedProps: { state?: { session?: ScoringSession['state'] } } | null
+    }
+    const footer = document.querySelector('[data-testid="Roster footer"]')!
+    const key = Object.keys(footer).find(name =>
+      name.startsWith('__reactFiber')
+    )!
+    let at: Fiber | null = (footer as unknown as Record<string, Fiber>)[key]
+    while (at != null && at.memoizedProps?.state?.session == null)
+      at = at.return
+    return at!.memoizedProps!.state!.session!
+  }
+
+  /**
+   * Has the rules refuse the order the editor accepted: the batter due is
+   * found on base, as a play still landing could leave him. The function
+   * returned takes him off it.
+   */
+  function refuseOrder(): () => void {
+    const { gameData, liveData } = gameOnScreen()
+    const { offense } = liveData.linescore
+    const due = liveData.boxscore.teams.away.battingOrder[0]
+    const { first } = offense
+    offense.first = { id: due, fullName: gameData.players[due].fullName }
+    return () => {
+      offense.first = first
+    }
+  }
+  const REFUSED = 'who is not already on base'
+  const question = (): string =>
+    document.querySelector('[data-testid="Unsaved changes"]')?.textContent ?? ''
+
+  it('stays on a refused Save, the footer saying why, and asks again', async function () {
+    const screen = await opened()
+    await edit()
+    const asked = await askToLeave(screen)
+    const accept = refuseOrder()
+    await click('Save')
+    await wait(GONE_MS)
+    expect(asked).deep.equals({ answer: false })
+    expect(drawn('Discard')).equals(false)
+    expect(shown('Cancel'), 'still edited').equals(true)
+    expect(batters()).equals(9)
+    expect(
+      document.querySelector('[data-testid="Roster footer"]')!.textContent
+    ).includes(REFUSED)
+    accept()
+    const again = await askToLeave(screen)
+    expect(shown('Discard')).equals(true)
+    expect(question(), 'why it was refused').includes(REFUSED)
+    await click('Save')
+    await wait(GONE_MS)
+    expect(again).deep.equals({ answer: true })
+    expect(batters()).equals(8)
+  })
+
+  it('asks again, saying why, when a Save asked over a player’s Settings is refused', async function () {
+    const screen = await opened()
+    await edit()
+    await screen.draw(false)
+    await wait(GONE_MS)
+    const asked = await askToLeave(screen)
+    await wait(300)
+    expect(question()).includes('Discard').and.not.includes(REFUSED)
+    const accept = refuseOrder()
+    await click('Save')
+    await wait(GONE_MS)
+    expect(asked, 'not answered').deep.equals({})
+    expect(shown('Discard'), 'asked again').equals(true)
+    expect(drawn('Save Rosters'), 'over the sheet').equals(true)
+    expect(question()).includes(REFUSED)
+    expect(batters()).equals(9)
+    accept()
+    await screen.draw(false)
+    await wait(300)
+    // Still why the last one was refused, and Save may be tried again.
+    expect(question()).includes(REFUSED)
+    expect(
+      document
+        .querySelector('[aria-label="Save"]')!
+        .getAttribute('aria-disabled')
+    ).not.equals('true')
+    await click('Save')
+    await wait(GONE_MS)
+    expect(asked).deep.equals({ answer: true })
+    expect(batters()).equals(8)
+    expect(drawn('Save Rosters')).equals(false)
+  })
+
+  it('leaves the next sheet free to open when a read closes one hidden under a player’s Settings', async function () {
+    const read = heldRead()
+    const screen = await opened(read.prepare)
+    await edit()
+    await screen.draw(false)
+    await wait(GONE_MS)
+    await read.land(true)
+    await screen.draw(true)
+    await wait(GONE_MS)
+    expect(drawn('Save Rosters')).equals(false)
+    await menu('Settings')
+    await wait(500)
+    expect(shown('Done')).equals(true)
   })
 })

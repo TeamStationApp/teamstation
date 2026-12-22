@@ -59,6 +59,7 @@ import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { WalkUpSong } from '../../common/walkUpSong'
+import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
@@ -151,7 +152,9 @@ import { sameValue } from './rosterDirty'
 import {
   RosterEditor,
   type RosterEditorDraft,
-  type RosterMode
+  type RosterEditorHandle,
+  type RosterMode,
+  useRosterEditorState
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait } from './RotateToPortrait'
@@ -221,7 +224,7 @@ import {
 import { TagBaseLabels } from './TagBaseLabels'
 import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { dictationUrl } from './useDictation'
-import { HeldSheet, HeldSheets } from './useHeldSheet'
+import { HeldSheet, HeldSheets, useDismissalWait } from './useHeldSheet'
 import { useHomeRunCelebration } from './useHomeRunCelebration'
 import { useMenuEscape } from './useMenuEscape'
 import { useScoringClock } from './useScoringClock'
@@ -2489,18 +2492,157 @@ function ScoringPanel(props: {
   // The walk-up song stops the moment the scorer leaves, not once the save
   // the exit waits on has finished.
   const stopWalkUp = useRef<() => void>(() => undefined)
+  // What is staged on the roster sheet, as its editor says it. It outlasts
+  // the editor while a player's Settings hide the sheet with its draft kept.
+  const rosterEditor = useRef<RosterEditorHandle>(null)
+  /**
+   * The question over the roster sheet; `coming`, the sheet shows first, or
+   * stays while the question's Save is out; `again`, that Save was refused.
+   */
+  const [rosterAsking, setRosterAsking] = useState<
+    'coming' | 'again' | 'shown'
+  >()
+  const {
+    now: rosterNow,
+    onState: onRosterState,
+    question: rosterQuestion
+  } = useRosterEditorState(rosterAsking != null)
+  // Asked again only once it is drawn gone: its first answer goes with it.
+  useEffect(() => {
+    if (rosterAsking === 'again') setRosterAsking('shown')
+  }, [rosterAsking])
+  /**
+   * That question until it is answered: whom it answers, where the game is
+   * being left and not only the sheet closed, and whether its own answer is
+   * what closes the sheet.
+   */
+  const rosterAsked = useRef<{
+    settle?: (leave: boolean) => void
+    closing?: boolean
+  }>(undefined)
+  // The roster sheet is drawn, its slide out included.
+  const [rosterDrawn, setRosterDrawn] = useState(false)
+  /** Told once the roster sheet has gone. */
+  const rosterGone = useRef<(() => void) | undefined>(undefined)
+  const onRosterDrawn = useCallback((drawn: boolean): void => {
+    setRosterDrawn(drawn)
+    if (drawn) return
+    const gone = rosterGone.current
+    rosterGone.current = undefined
+    gone?.()
+  }, [])
+  const answerRosters = useCallback((leave: boolean): void => {
+    const question = rosterAsked.current
+    rosterAsked.current = undefined
+    rosterGone.current = undefined
+    setRosterAsking(undefined)
+    question?.settle?.(leave)
+  }, [])
+  // The panel replaced under the question, a save it started, or the sheet
+  // it is closing: it does not leave. A layout effect's, so that it runs
+  // before the sheet says it has gone.
+  useLayoutEffect(
+    () => () => {
+      rosterAsked.current?.settle?.(false)
+      rosterAsked.current = undefined
+      rosterGone.current = undefined
+    },
+    []
+  )
+  const activeNow = useRef(props.active)
+  activeNow.current = props.active
+  // The sheet's `onShow`, or the time a modal takes should none come.
+  const { wait: waitForRosters, dismissed: onRostersShown } = useDismissalWait()
+  /** Whether the game may be left: asked over the roster sheet when edited. */
+  const askOverRosters = useCallback(async (): Promise<boolean> => {
+    if (
+      currentSheet.current !== 'rosters' ||
+      rosterNow.current?.edited !== true
+    )
+      return true
+    return await new Promise<boolean>(resolve => {
+      // Asked already, on the way out of the sheet alone.
+      if (rosterAsked.current != null) {
+        rosterAsked.current.settle = resolve
+        return
+      }
+      rosterAsked.current = { settle: resolve }
+      if (activeNow.current) {
+        setRosterAsking('shown')
+        return
+      }
+      setRosterAsking('coming')
+      waitForRosters(() => {
+        setRosterAsking(now => (now === 'coming' ? 'shown' : now))
+      })
+    })
+  }, [waitForRosters])
+  /** The sheet's every way out but Save: asks first over a staged change. */
+  const closeRosters = (): void => {
+    if (rosterAsked.current != null) return
+    if (rosterNow.current?.edited !== true) {
+      closeSheet()
+      return
+    }
+    rosterAsked.current = {}
+    setRosterAsking('shown')
+  }
+  /** Closes the sheet, saved or discarded, and then leaves if it was asked to. */
+  const rostersDone = (): void => {
+    const question = rosterAsked.current
+    if (question?.settle == null) rosterAsked.current = undefined
+    else {
+      question.closing = true
+      rosterGone.current = () => {
+        answerRosters(true)
+      }
+    }
+    setRosterAsking(undefined)
+    closeSheet()
+  }
+  const saveRosters = (): void => {
+    const question = rosterAsked.current
+    if (question == null) return
+    const refusedSave = (): void => {
+      if (rosterAsked.current !== question || question.closing === true) return
+      // Over a player's Settings the sheet goes with its question, its footer
+      // saying why unseen: the question says it instead.
+      if (activeNow.current) answerRosters(false)
+      else setRosterAsking('again')
+    }
+    setRosterAsking(activeNow.current ? undefined : 'coming')
+    const saving = rosterEditor.current?.save()
+    if (saving == null) answerRosters(false)
+    else
+      saving.then(saved => {
+        if (!saved) refusedSave()
+      }, refusedSave)
+  }
   // Leaving never waits on the server: the game's last change goes on the
   // queue, a write to the device's own store, which sends it from there.
-  // Only changes the server refused for good, or a game that keeps nothing
-  // (the field preview), ask first.
+  // Only a roster being edited, changes the server refused for good, or a
+  // game that keeps nothing (the field preview), ask first. It stays the same
+  // function whatever is edited: the browser drops the answer of a guard
+  // replaced while its question was open.
   const leaving = useRef<Promise<boolean> | null>(null)
   const leave = useCallback(async (): Promise<boolean> => {
     if (leaving.current != null) return await leaving.current
     const decision = (async (): Promise<boolean> => {
       stopWalkUp.current()
+      const game = props.game
+      const handOff = async (): Promise<void> => {
+        if (props.persistent) await game.handedOff().catch(() => undefined)
+      }
+      await handOff()
+      if (
+        currentSheet.current === 'rosters' &&
+        rosterNow.current?.edited === true
+      ) {
+        if (!(await askOverRosters())) return false
+        // What it saved goes too.
+        await handOff()
+      }
       if (props.persistent) {
-        const game = props.game
-        await game.handedOff().catch(() => undefined)
         // Changes the server will never take are the only ones to ask about.
         return !(game.readOnly || game.stopped) || (await requestConfirmation())
       } else if (scoredHere.current === 0) return true
@@ -2512,7 +2654,7 @@ function ScoringPanel(props: {
     } finally {
       if (leaving.current === decision) leaving.current = null
     }
-  }, [props.game, props.persistent, requestConfirmation])
+  }, [props.game, props.persistent, requestConfirmation, askOverRosters])
   const exit = useScoringExit(
     session.gamePk,
     props.persistent ? status.pending > 0 : state.past.length > 0,
@@ -2531,8 +2673,6 @@ function ScoringPanel(props: {
   // from what it shows to `rosterInitial`.
   const [rosterOpening, setRosterOpening] = useState(0)
   const [rosterRedraws, setRosterRedraws] = useState(0)
-  // The roster sheet is drawn, its slide out included.
-  const [rosterDrawn, setRosterDrawn] = useState(false)
   const shownLog = useRef(state.log)
   const resumedAppearance = useRef(
     awaitingResult(props.game.state)
@@ -2953,7 +3093,11 @@ function ScoringPanel(props: {
     setRosterChanged(false)
     rosterHeld.current = false
     heldRedraw.current = undefined
-  }, [sheet, stopRosterLive])
+    onRosterState(undefined)
+    // Closed under the question by anything but its own answer (a play under
+    // way elsewhere, a read-only game), it answers no.
+    if (rosterAsked.current?.closing !== true) answerRosters(false)
+  }, [sheet, stopRosterLive, onRosterState, answerRosters])
   /** Which opening of the rosters a dictated change is for: none after Cancel. */
   const dictatedFor = useRef(0)
   const openRosters = (
@@ -4252,12 +4396,15 @@ function ScoringPanel(props: {
           />
         )}
       </HeldSheet>
-      <HeldSheet shown={props.active || sheet === 'exit'}>
+      <HeldSheet
+        shown={props.active || sheet === 'exit' || rosterAsking != null}
+      >
         {sheet != null && sheet !== 'overrides' && (
           <PanelSheet
             key={sheet}
             notice={sheet === 'rosters' ? noticeBar(true) : undefined}
-            onDrawnChange={sheet === 'rosters' ? setRosterDrawn : undefined}
+            onDrawnChange={sheet === 'rosters' ? onRosterDrawn : undefined}
+            onShow={sheet === 'rosters' ? onRostersShown : undefined}
             vanishing={props.vanishing}
             game={props.game}
             headerless={sheet === 'rosters'}
@@ -4277,7 +4424,7 @@ function ScoringPanel(props: {
                 game: 'End Game'
               }[sheet]
             }
-            onClose={closeSheet}
+            onClose={sheet === 'rosters' ? closeRosters : closeSheet}
           >
             {sheet === 'exit' && (
               <>
@@ -4314,6 +4461,7 @@ function ScoringPanel(props: {
             {sheet === 'rosters' && (
               <RosterEditor
                 key={rosterOpening}
+                handle={rosterEditor}
                 redraws={rosterRedraws}
                 hiddenTeams={hiddenTeams}
                 initialDraft={rosterInitial}
@@ -4324,6 +4472,7 @@ function ScoringPanel(props: {
                 guests={[...props.guests, ...createdGuests.current]}
                 onDraftChange={setRosterInitial}
                 onDirtyChange={onRosterDirty}
+                onStateChange={onRosterState}
                 onHeldChange={onRosterHeld}
                 onEditPlayer={props.onEditPlayer}
                 onCreateGuest={async (side, player) => {
@@ -4378,7 +4527,7 @@ function ScoringPanel(props: {
                   log: state.log,
                   startEnabled: rosterMicOn
                 }}
-                onClose={closeSheet}
+                onClose={closeRosters}
                 onReload={rosterCancelled}
                 onSave={async (draft, nextBatter, runners, openedOver) => {
                   const problem = rosterRefusal(
@@ -4396,7 +4545,7 @@ function ScoringPanel(props: {
                   // one followed from another device since may name a
                   // guest anew, which the draft does not undo.
                   dispatch({ type: 'ROSTER', draft, nextBatter, runners })
-                  closeSheet()
+                  rostersDone()
                   if (props.persistent)
                     sendGuestRenames(
                       props.client,
@@ -4412,6 +4561,19 @@ function ScoringPanel(props: {
                           : 'A corrected name could not be saved.'
                       )
                     })
+                }}
+              />
+            )}
+            {/* Inside the sheet: iOS shows a second modal only from the
+                one already up. */}
+            {sheet === 'rosters' && (
+              <UnsavedChangesModal
+                visible={rosterAsking === 'shown'}
+                {...rosterQuestion}
+                onSave={saveRosters}
+                onDiscard={rostersDone}
+                onKeepEditing={() => {
+                  answerRosters(false)
                 }}
               />
             )}

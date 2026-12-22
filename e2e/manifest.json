@@ -57772,7 +57772,159 @@
       "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
     },
     {
+      "id": "scoring/coach-game/coach-lineup#c11-clean-footer-with-reduced-motion",
+      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/coach-lineup",
+      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
+    },
+    {
       "id": "scoring/coach-game/coach-lineup#c12-own-default-can-be-saved",
+      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/coach-lineup",
+      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/coach-lineup#c13-refused-from-the-leave-question",
+      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/coach-lineup",
+      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/coach-lineup#c13-refused-with-reduced-motion",
+      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/coach-lineup",
+      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/coach-lineup#c13-save-from-the-leave-question",
       "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
       "kind": "e2e",
       "covers": [
@@ -65202,6 +65354,49 @@
       "file": "e2e/tests/scoring/game-plan/coaching-screen.e2e.ts"
     },
     {
+      "id": "scoring/game-plan/coaching-screen#p29-plan-changes-with-reduced-motion",
+      "title": "Coach Game's tabs, roster bar, Defense field and game plan, and the scorekeeper's screens that follow the plan, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/PlanSyncNotice.tsx",
+        "src/app/scoring/plan/**",
+        "src/common/gamePlan.ts",
+        "src/common/playingTimeRules.ts",
+        "src/server/routes/gamePlans.ts",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 60,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/game-plan/coaching-screen",
+      "file": "e2e/tests/scoring/game-plan/coaching-screen.e2e.ts"
+    },
+    {
       "id": "scoring/game-plan/coaching-screen#p3-defense-field-six-rows",
       "title": "Coach Game's tabs, roster bar, Defense field and game plan, and the scorekeeper's screens that follow the plan, on the web",
       "kind": "e2e",
@@ -65984,6 +66179,47 @@
       "sendsNoMail": true,
       "spec": "scoring/game-plan/coaching-screen-phone",
       "file": "e2e/tests/scoring/game-plan/coaching-screen-phone.e2e.ts"
+    },
+    {
+      "id": "scoring/game-plan/inning-columns#at-each-window",
+      "title": "The game plan's inning columns grow with the window, up to 1206 points",
+      "covers": [
+        "src/app/scoring/plan/planColumns.ts",
+        "src/app/scoring/plan/planLayout.ts",
+        "src/app/scoring/plan/PlanTab.tsx"
+      ],
+      "minutes": 4,
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "manual": false,
+      "spec": "scoring/game-plan/inning-columns",
+      "file": "e2e/tests/scoring/game-plan/inning-columns.e2e.ts"
     },
     {
       "id": "scoring/game-plan/inning-columns#grow-with-window",
@@ -69183,6 +69419,48 @@
     },
     {
       "id": "scoring/modals/decision-options#slides-both-ways",
+      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringDecisionSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/ErrorCreditSheet.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/app/components/Swapped.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/modals/decision-options",
+      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
+    },
+    {
+      "id": "scoring/modals/decision-options#slides-with-reduced-motion",
       "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
       "kind": "e2e",
       "covers": [
@@ -74340,6 +74618,42 @@
       "file": "e2e/tests/scoring/return-outs/tag-up-reasons.e2e.ts"
     },
     {
+      "id": "scoring/return-outs/tag-up-reasons#caught-fly-doubled-off-by-finger",
+      "title": "A runner put out returning to his base after a caught fly did not tag up, and no other runner out asks it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/return-outs/tag-up-reasons",
+      "file": "e2e/tests/scoring/return-outs/tag-up-reasons.e2e.ts"
+    },
+    {
       "id": "scoring/return-outs/tag-up-reasons#no-reason-after-single",
       "title": "A runner put out returning to his base after a caught fly did not tag up, and no other runner out asks it",
       "kind": "e2e",
@@ -75561,6 +75875,42 @@
       "file": "e2e/tests/scoring/roster-feedback/drag-ready-pulse.e2e.ts"
     },
     {
+      "id": "scoring/roster-feedback/drag-ready-pulse#phone-window-reduced-motion",
+      "title": "A drag-ready roster row pulses once and light haptics mark only valid entries",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-feedback/drag-ready-pulse",
+      "file": "e2e/tests/scoring/roster-feedback/drag-ready-pulse.e2e.ts"
+    },
+    {
       "id": "scoring/roster-field/defense-and-player-entry#defense-and-player-entry",
       "title": "Held drags fill the defense and the player form takes the keyboard",
       "kind": "e2e",
@@ -76158,7 +76508,167 @@
       "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
     },
     {
+      "id": "scoring/roster-sheet/back-and-cancel#back-when-clean-posts-nothing",
+      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/components/DisabledFade.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/back-and-cancel",
+      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/back-and-cancel#back-when-clean-reduced-motion",
+      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/components/DisabledFade.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/back-and-cancel",
+      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
+    },
+    {
       "id": "scoring/roster-sheet/back-and-cancel#cancel-discards-and-stays",
+      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/components/DisabledFade.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/back-and-cancel",
+      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/back-and-cancel#cancel-discards-and-stays-no-stray-request",
+      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/components/DisabledFade.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/back-and-cancel",
+      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/back-and-cancel#cancel-discards-and-stays-reduced-motion",
       "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
       "kind": "e2e",
       "covers": [
@@ -76238,7 +76748,82 @@
       "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
     },
     {
+      "id": "scoring/roster-sheet/back-and-cancel#crowded-tab-reduced-motion",
+      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/ScoringSheet.tsx",
+        "src/app/scoring/useHeldSheet.tsx",
+        "src/app/components/DisabledFade.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/back-and-cancel",
+      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
+    },
+    {
       "id": "scoring/roster-sheet/compact-flow#cards-move-between-columns",
+      "title": "The roster sheet keeps compact selectors and its footer in view while full cards animate between columns",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/compact-flow",
+      "file": "e2e/tests/scoring/roster-sheet/compact-flow.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/compact-flow#layout-at-each-window",
       "title": "The roster sheet keeps compact selectors and its footer in view while full cards animate between columns",
       "kind": "e2e",
       "covers": [
@@ -76306,6 +76891,271 @@
       "sendsNoMail": true,
       "spec": "scoring/roster-sheet/jersey-order",
       "file": "e2e/tests/scoring/roster-sheet/jersey-order.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-refused#s6-says-why-again-when-a-save-asked",
+      "title": "A roster Save refused while leaving from a player’s Settings asks again and says why",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/RosterEditor.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "lineup-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "dictation-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-refused",
+      "file": "e2e/tests/scoring/roster-sheet/leave-refused.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-with-edits#escape-and-browser-back",
+      "title": "Leaving the roster sheet with changes not saved asks to save or discard them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/useHeldSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-with-edits",
+      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-with-edits#escape-and-browser-back-no-stray-request",
+      "title": "Leaving the roster sheet with changes not saved asks to save or discard them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/useHeldSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-with-edits",
+      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-with-edits#escape-and-browser-back-reduced-motion",
+      "title": "Leaving the roster sheet with changes not saved asks to save or discard them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/useHeldSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-with-edits",
+      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-with-edits-phone#android-back",
+      "title": "In the phone apps, leaving a roster with changes not saved asks to save or discard them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/hooks/useHardwareBack.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-with-edits-phone",
+      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits-phone.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-sheet/leave-with-edits-phone#ios-modal-over-sheet",
+      "title": "In the phone apps, leaving a roster with changes not saved asks to save or discard them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/UnsavedChangesModal.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/hooks/useHardwareBack.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-sheet/leave-with-edits-phone",
+      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits-phone.e2e.ts"
     },
     {
       "id": "scoring/roster-sheet/team-pill#landscape-844x390",

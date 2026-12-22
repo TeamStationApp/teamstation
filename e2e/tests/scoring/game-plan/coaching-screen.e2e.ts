@@ -10,8 +10,10 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { appFetchThroughWindow } from '../../../rigs/appFetch'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { withReader } from '../../../rigs/readerSession'
 import {
   filmed,
   rest,
@@ -32,8 +34,8 @@ import { tapPoint } from '../../../rigs/tapPoint'
  *
  * Everything that acts goes through maestro-d; the page is read. What the
  * page does with hardware a test browser lacks, or with the network a
- * scenario holds or breaks, is a stand-in installed before the page's own
- * script (`INSTRUMENTS`): the share sheet and printer, a download kept in
+ * scenario holds or breaks, is a stand-in put in each page it opens
+ * (`INSTRUMENTS`): the share sheet and printer, a download kept in
  * memory, the API's answers to inning downloads (passed, held or failed),
  * every response's status, and the game socket's `plans` frames. A copy or
  * a paste is a clipboard event maestro-d dispatches on the focused grid,
@@ -245,7 +247,8 @@ const ERROR_PLAN: PlanCell[][] = [
 const POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF']
 
 /**
- * The page's stand-ins, installed before its own script on every document:
+ * The page's stand-ins, put in each document `go` opens, which looks for what
+ * they stand in for only as it is used:
  *
  * - `__planShares` and `__planPrints`: a share sheet that keeps the files
  *   it is handed, offered only while `__planCanShare` is true, and a frame
@@ -259,7 +262,8 @@ const POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF']
  *   many requests are in flight;
  * - `__planFrames`: the game socket's frames that carry `"plans"`.
  */
-const INSTRUMENTS = `
+const INSTRUMENTS = `(() => {
+  if (window.__planShares != null) return false;
   window.__planShares = [];
   window.__planPrints = { count: 0 };
   window.__planCanShare = false;
@@ -356,18 +360,23 @@ const INSTRUMENTS = `
       }
     );
   };
-  const NativeSocket = window.WebSocket;
-  class WatchedSocket extends NativeSocket {
-    constructor(url, protocols) {
-      super(url, protocols);
-      this.addEventListener('message', event => {
-        const data = String(event.data);
-        if (data.indexOf('"plans"') >= 0) window.__planFrames.push(data);
-      });
+  // The game's socket may be open already: its frames are taken as the page
+  // reads them, each once.
+  const frame = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+  const heard = new WeakSet();
+  Object.defineProperty(MessageEvent.prototype, 'data', {
+    configurable: true,
+    get() {
+      const data = frame.get.call(this);
+      if (this.target instanceof WebSocket && !heard.has(this)) {
+        heard.add(this);
+        if (String(data).indexOf('"plans"') >= 0) window.__planFrames.push(String(data));
+      }
+      return data;
     }
-  }
-  window.WebSocket = WatchedSocket;
-`
+  });
+  return true;
+})()`
 
 /** The world's lineup game, its people and its players. */
 async function lineupWorld(ctx: HarnessContext): Promise<Lineup> {
@@ -741,6 +750,8 @@ class Web {
 
   async go(path: string): Promise<void> {
     await this.m.openLink({ link: `${this.ctx.stack.origin}${path}` })
+    await this.page.evaluate(INSTRUMENTS)
+    await appFetchThroughWindow(this.page)
   }
 
   async tapCss(css: string): Promise<void> {
@@ -1220,28 +1231,24 @@ class Web {
   }
 
   /**
-   * The whole of a screen that scrolls, in one frame: the window, as wide as
-   * ever, is made as tall as `scroller`'s content needs for the shot, then
-   * put back.
+   * The whole of a screen that scrolls, a window's worth at a time: the first
+   * kept as `name`, and each after it with its number.
    */
   async tallShot(name: string, scroller: string): Promise<void> {
-    let height = this.size.height
-    try {
-      for (let pass = 0; pass < 3; pass++) {
-        const extra = await this.page.$eval(scroller, node => {
-          node.scrollTop = 0
-          return node.scrollHeight - node.clientHeight
-        })
-        if (extra <= 0) break
-        height += extra
-        await this.session.resize({ width: this.size.width, height })
-        await sleep(600)
-      }
-      await this.shot(name)
-    } finally {
-      await this.session.resize(this.size)
-      await sleep(600)
+    for (let part = 0; part < 10; part++) {
+      const more = await this.page.$eval(
+        scroller,
+        (node, at: number) => {
+          node.scrollTop = at * node.clientHeight
+          return node.scrollTop + node.clientHeight < node.scrollHeight - 1
+        },
+        part
+      )
+      await sleep(300)
+      await this.shot(part === 0 ? name : name.replace('.', `-${part + 1}.`))
+      if (!more) break
     }
+    await this.scrollTop(scroller)
   }
 
   /** Drags the plan's row `from` (1-based) above row `to`, by the name. */
@@ -1314,10 +1321,9 @@ async function open(
   size = PHONE,
   reducedMotion = false
 ): Promise<Web> {
-  const session = await ctx.browser(size, {
-    beforeLoad: INSTRUMENTS,
-    reducedMotion
-  })
+  const session = withReader(
+    await ctx.browser(size, reducedMotion ? { reducedMotion } : {})
+  )
   session.page.setDefaultTimeout(30000)
   return new Web(ctx, session, fixture, size)
 }
@@ -1627,6 +1633,38 @@ async function planWalk(
   )
   await atRest()
   expect(await coach.cells()).deep.equals(planned)
+}
+
+/** The Lineup tab of Coach Game, at rest, over a plan with no errors. */
+async function planBegun(
+  ctx: HarnessContext,
+  reducedMotion: boolean
+): Promise<Web> {
+  const fixture = await lineupWorld(ctx)
+  await savePlan(ctx, fixture, STEADY_PLAN)
+  const coach = await open(ctx, fixture, PHONE, reducedMotion)
+  await coach.as('headCoach')
+  await coach.coachGame()
+  await coach.tap('Lineup', 'tab')
+  await coach.m.waitForAnimationToEnd()
+  return coach
+}
+
+/** P29's walk, each change judged frame by frame, in a browser of its own. */
+async function planEases(
+  ctx: HarnessContext,
+  reducedMotion: boolean
+): Promise<void> {
+  const coach = await planBegun(ctx, reducedMotion)
+  await slowMotion(coach.page)
+  await planWalk(
+    coach,
+    async (label, act, ignore) => {
+      await sampleStep(ctx, coach.page, label, act, { reducedMotion, ignore })
+    },
+    !reducedMotion
+  )
+  await coach.session.close()
 }
 
 export default defineHarness({
@@ -3081,7 +3119,7 @@ export default defineHarness({
       )
       expect(
         await coach.page.evaluate(() => String(document.body.textContent))
-      ).not.includes('Discard unsaved roster changes?')
+      ).not.includes('Save or Discard Changes')
     },
 
     'p14-saved-plan-sets-opening-defense': async ctx => {
@@ -3460,37 +3498,18 @@ export default defineHarness({
 
     // P29 (E14): every change of the Plan tab eases, and eases back.
     'p29-plan-changes-ease-both-ways': async ctx => {
-      const begun = async (reducedMotion: boolean): Promise<Web> => {
-        const fixture = await lineupWorld(ctx)
-        await savePlan(ctx, fixture, STEADY_PLAN)
-        const coach = await open(ctx, fixture, PHONE, reducedMotion)
-        await coach.as('headCoach')
-        await coach.coachGame()
-        await coach.tap('Lineup', 'tab')
-        await coach.m.waitForAnimationToEnd()
-        return coach
-      }
-      for (const reducedMotion of [false, true]) {
-        const coach = await begun(reducedMotion)
-        await slowMotion(coach.page)
-        await planWalk(
-          coach,
-          async (label, act, ignore) => {
-            await sampleStep(ctx, coach.page, label, act, {
-              reducedMotion,
-              ignore
-            })
-          },
-          !reducedMotion
-        )
-      }
-      const seen = await begun(false)
+      await planEases(ctx, false)
+      const seen = await planBegun(ctx, false)
       await filmed(ctx, seen.m, 'plan-tab-motion.mp4', async () => {
         await planWalk(seen, async (_, act) => {
           await act()
           await rest()
         })
       })
+    },
+    // Apart, so that a browser without Reduce Motion still judges the ease.
+    'p29-plan-changes-with-reduced-motion': async ctx => {
+      await planEases(ctx, true)
     }
   }
 })
