@@ -128,4 +128,21 @@ describe('box score totals arithmetic', function () {
     })
     expect(pitchingTotals([])).includes({ pitches: 0, strikes: 0 })
   })
+  it('adds the game’s rule counts, an older line’s as none', function () {
+    const total = battingTotals([
+      { ...batter(1, { ab: 3, h: 1 }), hrx: 1, sacSlap: 2 },
+      { ...batter(2, { ab: 2, h: 0 }), hrx: undefined, sacSlap: undefined }
+    ])
+    expect(total).deep.include({ hrx: 1, sacSlap: 2 })
+    const one = { ...pitcher(10, 4, '1.1'), ilp: 2 }
+    const two = { ...pitcher(11, 5, '1.2'), ilp: 1 }
+    expect(pitchingTotals([one, two]).ilp).equals(3)
+    expect(pitchingTotals([one, { ...two, ilp: null }]).ilp).equals(null)
+  })
+  it('adds the Team line’s runs and earned runs, and nothing else of it', function () {
+    const pitchers = [pitcher(10, 4, '1.1'), pitcher(11, 5, '1.2')]
+    const total = pitchingTotals(pitchers, { r: 2, er: 1 })
+    expect(total).deep.include({ r: 4, er: 2, outs: 9, ip: '3.0', h: 2 })
+    expect(pitchingTotals(pitchers)).deep.include({ r: 2, er: 1 })
+  })
 })

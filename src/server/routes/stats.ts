@@ -28,12 +28,16 @@ import {
 import {
   battingLines,
   battingRates,
+  mbaCounts,
+  opponentSplits,
+  opponentSplitsByUser,
   pitchingLines,
-  pitchingRates
+  pitchingRates,
+  withGameRules
 } from '../stats'
 import { divisionParticipants, divisionResults } from '../stats/divisionTeams'
 import { playerSplits } from '../stats/playerSplits'
-import { playerFilterOf, statRows } from '../stats/rows'
+import { gameStatRules, playerFilterOf, statRows } from '../stats/rows'
 import { readerOf } from '../users/readerNames'
 
 /**
@@ -72,7 +76,13 @@ export function statsRoutes(
       const userId = userIdParam(req.params.userId)
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
-      const { divisionId, teamId, year } = playerFilterOf(req.query)
+      const {
+        divisionId,
+        teamId,
+        year,
+        opponentDivisionId,
+        opponentDivisionClass
+      } = playerFilterOf(req.query)
 
       // Every row that is this person, not every row under this id: one child
       // on five teams is five ids, and four of them are closed into the fifth.
@@ -84,12 +94,19 @@ export function statsRoutes(
       // The rows come back under whichever id was current when each game was
       // written, and a total grouped by that id would be one line per team
       // again. They are one person here, so they carry one id.
-      const all = (await statRows(db, { userIds: person.userIds })).map(
+      const read = (await statRows(db, { userIds: person.userIds })).map(
         row => ({
           ...row,
           userId: person.userId
         })
       )
+      // Each game's locked rules, read once: the ERA basis, MBA, whether it
+      // splits by opponent class, and the columns.
+      const rules = await gameStatRules(
+        db,
+        read.map(row => row.gameId)
+      )
+      const all = withGameRules(read, rules.byGame)
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
@@ -120,8 +137,14 @@ export function statsRoutes(
             row.divisionId === divisionId ||
             (teamId != null && row.gameDivisionId === divisionId)) &&
           (teamId == null || row.teamId === teamId) &&
-          (year == null || yearOf(row.startAt) === year)
+          (year == null || yearOf(row.startAt) === year) &&
+          (opponentDivisionId == null ||
+            row.opponentDivisionId === opponentDivisionId) &&
+          (opponentDivisionClass == null ||
+            row.opponentDivisionClass === opponentDivisionClass)
       )
+      const statFlags = rules.flagsOf(chosen.map(row => row.gameId))
+      const byOpponentDivision = opponentSplits(chosen)
 
       const [batting] = battingLines(chosen)
       const [pitching] = pitchingLines(chosen)
@@ -130,7 +153,8 @@ export function statsRoutes(
       const splits = await playerSplits(
         db,
         chosen,
-        divisionId == null && teamId == null && year == null ? 'team' : 'game'
+        divisionId == null && teamId == null && year == null ? 'team' : 'game',
+        statFlags
       )
 
       const divisions = new Map<string, { name: string; year: number | null }>()
@@ -158,7 +182,16 @@ export function statsRoutes(
         },
         games: new Set(chosen.map(row => row.gameId)).size,
         batting:
-          batting == null ? null : { ...batting, rates: battingRates(batting) },
+          batting == null
+            ? null
+            : {
+                ...batting,
+                rates: battingRates(
+                  batting,
+                  statFlags,
+                  mbaCounts(chosen).get(batting.userId)
+                )
+              },
         pitching:
           pitching == null
             ? null
@@ -186,6 +219,10 @@ export function statsRoutes(
             .sort((a, b) => a.name.localeCompare(b.name)),
           years: [...years].sort((a, b) => b - a)
         },
+        // The columns the games call for, and the split by the opponent's
+        // division class, before the splits so a short read keeps them.
+        statFlags,
+        ...(byOpponentDivision == null ? {} : { byOpponentDivision }),
         // Last, after everything the page cannot do without: a reader that
         // cuts a long answer short, as Tess's does, loses rows from the end of
         // this, the pitching before the batting's oldest, and keeps the totals
@@ -268,7 +305,14 @@ export function statsRoutes(
         .where('id', '=', divisionId)
         .executeTakeFirst()
       if (division == null) throw notFound()
-      const rows = await statRows(db, { divisionId, visibleGames: scopes })
+      const read = await statRows(db, { divisionId, visibleGames: scopes })
+      const rules = await gameStatRules(
+        db,
+        read.map(row => row.gameId)
+      )
+      const rows = withGameRules(read, rules.byGame)
+      const mba = mbaCounts(rows)
+      const split = opponentSplitsByUser(rows)
       const opens = await openablePeople(
         db,
         scopes,
@@ -290,12 +334,16 @@ export function statsRoutes(
       )
       res.json({
         divisionId,
+        statFlags: rules.statFlags,
         batting: battingLines(rows).map(line => ({
           ...line,
           userId: publicUserId(line.userId),
           openable: opens.has(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line)
+          rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
+          ...(split.has(line.userId)
+            ? { byOpponentDivision: split.get(line.userId) }
+            : {})
         })),
         pitching: pitchingLines(rows).map(line => ({
           ...line,

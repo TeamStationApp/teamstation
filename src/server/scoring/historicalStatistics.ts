@@ -1,3 +1,4 @@
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { StatisticsStep } from '../../common/gameStatistics'
 import { asGumboPlay, type GumboPlay } from '../../common/gumboPlay'
 import {
@@ -45,7 +46,9 @@ export function importedStatistics(
       awayTeamId: game.awayTeamId,
       homeTeamId: game.homeTeamId
     },
-    new Set([...scoringIdsIn({ plays, currentPlay: null }), ...names.keys()])
+    new Set([...scoringIdsIn({ plays, currentPlay: null }), ...names.keys()]),
+    undefined,
+    game.rules ?? BASEBALL_GAME_RULES
   )
   if (result.kind === 'incomplete') return { box: null, message: INCOMPLETE }
   const moundOrder = pitchersInOrder(plays)

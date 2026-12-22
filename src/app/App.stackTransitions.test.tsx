@@ -16,6 +16,7 @@ import {
   TeamStationClient
 } from '../common/api'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { pageOf, pageOfGames } from '../test/pageOf'
@@ -121,8 +122,14 @@ describe('stack transitions in the actual app', () => {
         avatarUrl: null
       })
     ]
-    proto.teamStats = async () => []
-    proto.teamPitchingStats = async () => []
+    proto.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    proto.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     proto.standings = async () => []
     proto.divisionTeams = async () => [team]
     proto.player = async () =>

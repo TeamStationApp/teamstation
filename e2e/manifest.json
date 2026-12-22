@@ -78031,6 +78031,46 @@
       "file": "e2e/tests/scoring/side-swap/before-first-pitch.e2e.ts"
     },
     {
+      "id": "scoring/softball-rules/stats-columns#ipride-box-and-team",
+      "title": "Box score, team, player and division stats follow each game's locked rules: ILP, HRX, MBA, the ERA basis, the Team line and the opponent-division split",
+      "kind": "e2e",
+      "covers": [
+        "src/server/stats/**",
+        "src/server/stats.ts",
+        "src/server/statsBuilder/builder.ts",
+        "src/common/statFlags.ts",
+        "src/app/screens/statColumns.ts",
+        "src/app/screens/StatsKey.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/PlayerStatsTable.tsx",
+        "src/app/screens/DivisionPresentation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "api-500"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/stats-columns",
+      "file": "e2e/tests/scoring/softball-rules/stats-columns.e2e.ts"
+    },
+    {
       "id": "scoring/swing-menu/one-drag-outs#ball-caught",
       "title": "An out opens under one drag through Swing in Play's menu and returns right without Back",
       "kind": "e2e",

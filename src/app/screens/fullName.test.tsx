@@ -13,6 +13,7 @@ import {
   type PlayerStats,
   type TeamStationClient
 } from '../../common/api'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
@@ -298,8 +299,14 @@ describe('a player’s whole name is never shown', function () {
           inheritedFrom: null
         })
       ],
-      teamStats: async () => [batting],
-      teamPitchingStats: async () => [],
+      teamStatsTable: async () => ({
+        lines: [batting],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
+      teamPitchingStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
       standings: async () => [
         {
           teamId: 'tem_hawks',

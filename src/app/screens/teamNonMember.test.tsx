@@ -17,6 +17,7 @@ import { asEventInfo } from '../../common/eventInfo'
 import { asGameScheduling } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
@@ -190,6 +191,8 @@ function nonMemberClient(follows = true): {
     roster: async () => roster,
     teamStats: refused('teamStats'),
     teamPitchingStats: refused('teamPitchingStats'),
+    teamStatsTable: refused('teamStatsTable'),
+    teamPitchingStatsTable: refused('teamPitchingStatsTable'),
     standings: async () => [
       {
         teamId: 'tem_hawks',
@@ -421,8 +424,14 @@ describe('the team card’s right-hand column', function () {
   }> {
     const { client } = nonMemberClient()
     Object.assign(client, {
-      teamStats: async () => [],
-      teamPitchingStats: async () => [],
+      teamStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
+      teamPitchingStatsTable: async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      }),
       invites: async () => ({ canInvite: true, invites: [] })
     })
     await render(

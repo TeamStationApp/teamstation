@@ -2,10 +2,16 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { render, unmount } from '../../test/tessTestKit'
 import { replayBoxLabels } from './boxScoreLabels'
-import { battingColumns, pitchingColumns } from './statColumns'
-import { StatsKey } from './StatsKey'
+import {
+  battingColumns,
+  battingColumnsFor,
+  pitchingColumns,
+  pitchingColumnsFor
+} from './statColumns'
+import { meaningOf, StatsKey } from './StatsKey'
 
 describe('stats keys', function () {
   afterEach(unmount)
@@ -85,5 +91,104 @@ describe('stats keys', function () {
       for (const row of [...column.children])
         for (const cell of [...row.children])
           expect(getComputedStyle(cell).fontSize).equals('28px')
+  })
+})
+
+describe('stats keys by the games’ rules', function () {
+  afterEach(unmount)
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const OVER_LIMIT =
+    'AVG - Batting average; a home run over the limit is an at-bat and an out'
+  /** The key's lines, `label - meaning`, in order. */
+  const lines = (kind: string): string[] =>
+    [
+      ...document.querySelector(`[data-testid="${kind}-stats-key"]`)!.children
+    ].flatMap(column => [...column.children].map(row => row.textContent ?? ''))
+
+  it('lists MBA and HRX, not SB, and AVG’s over-limit clause, for iPride batting', async function () {
+    await render(<StatsKey kind="batting" flags={IPRIDE} />)
+    const key = lines('batting')
+    expect(key).includes(
+      'MBA - Modified batting average: hits plus times reached on error, per at-bat'
+    )
+    expect(key).includes(
+      'HRX - Home runs over the limit (each an at-bat and an out)'
+    )
+    expect(key).includes('SAC-SL - Sacrifice slaps')
+    expect(key).includes(OVER_LIMIT)
+    expect(key.some(line => line.startsWith('SB - '))).equals(false)
+  })
+
+  it('lists ILP, not BK, for iPride pitching', async function () {
+    await render(<StatsKey kind="pitching" flags={IPRIDE} />)
+    const key = lines('pitching')
+    expect(key).includes('ILP - Illegal pitches')
+    expect(key.some(line => line.startsWith('BK - '))).equals(false)
+  })
+
+  it('gives AVG its plain meaning under Baseball, and the clause on a flagged box score', async function () {
+    await render(<StatsKey kind="batting" />)
+    expect(lines('batting')).includes('AVG - Batting average')
+    await unmount()
+    await render(<StatsKey kind="box" columns={['AB', 'AVG']} flags={IPRIDE} />)
+    expect(lines('box')).deep.equals(['AB - At bats', OVER_LIMIT])
+    await unmount()
+    await render(<StatsKey kind="box" columns={['AB', 'AVG']} />)
+    expect(lines('box')).deep.equals(['AB - At bats', 'AVG - Batting average'])
+  })
+
+  it('keeps today’s keys without flags', async function () {
+    for (const kind of ['batting', 'pitching'] as const) {
+      await render(<StatsKey kind={kind} />)
+      expect(lines(kind).map(line => line.split(' - ')[0])).deep.equals(
+        (kind === 'batting' ? battingColumns : pitchingColumns).map(
+          column => column.label
+        )
+      )
+      for (const line of lines(kind)) {
+        const [label, meaning] = line.split(' - ')
+        expect(meaning).equals(meaningOf(label, BASEBALL_STAT_FLAGS))
+      }
+      await unmount()
+    }
+  })
+
+  it('draws the TV and replay key as it always has', async function () {
+    await render(<StatsKey kind="box" columns={replayBoxLabels} />)
+    expect(lines('box')).deep.equals([
+      'AB - At bats',
+      'R - Runs scored',
+      'H - Hits',
+      'RBI - Runs batted in',
+      'BB - Base on balls (walks)',
+      'SO - Strikeouts',
+      'IP - Innings pitched',
+      'ER - Earned runs',
+      'HBP - Hit by pitch',
+      '#P - Number of pitches',
+      'S - Strikes',
+      'E - Errors'
+    ])
+  })
+
+  it('gives every label of both flagged lists a meaning', function () {
+    for (const flags of [IPRIDE, BASEBALL_STAT_FLAGS])
+      for (const column of [
+        ...battingColumnsFor(flags),
+        ...pitchingColumnsFor(flags)
+      ])
+        expect(meaningOf(column.label, flags), column.label).not.equals(
+          undefined
+        )
   })
 })
