@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import type { RecapDocument } from '../../../../src/common/gameRecap'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
@@ -13,6 +14,9 @@ import {
   WIDE
 } from '../../../rigs/plays/playsApp'
 import {
+  articleTexts,
+  BOXES,
+  GAME_CARD,
   pillFrames,
   recapGames,
   type RecapInput,
@@ -41,8 +45,10 @@ const WAITING = 'Waiting for recap'
 const MEMBERS_ONLY =
   'You need to be a member of one of these teams to read the game recap.'
 
-/** Spinners turn for as long as they show: no page with one goes still. */
-const SPINNING = [/progressbar/i, /^svg$|^circle$/i]
+/** Spinners turn for as long as they show, and a box around it draws nothing. */
+const SECTION = [/progressbar/i, /^svg$|^circle$/i, BOXES]
+/** The same where the game itself changes, and the card over the pills with it. */
+const GAME = [...SECTION, ...GAME_CARD]
 
 /** Everything the scorer does to end the live game on its last strike. */
 const LAST_OUT = [
@@ -93,7 +99,7 @@ async function recapOf(
   ctx: HarnessContext,
   world: FixtureManifest,
   gameId: string
-): Promise<{ status: string; document: { headline: string } | null }> {
+): Promise<{ status: string; document: RecapDocument | null }> {
   const { body } = await getJson(
     ctx,
     `/games/${gameId}/recap`,
@@ -191,7 +197,7 @@ async function writesAndShows(ctx: HarnessContext): Promise<void> {
               (await app.pills())[0] === 'Recap' ? true : undefined
             )
           },
-          { ignore: SPINNING }
+          { ignore: GAME }
         )
       }
     )
@@ -282,7 +288,7 @@ async function correctedScore(ctx: HarnessContext): Promise<void> {
       async page => {
         await shows(page, 'recap-pending')
       },
-      { ignore: SPINNING }
+      { ignore: GAME }
     )
     for (const page of [app, still]) {
       expect(await page.text()).not.includes(old)
@@ -300,7 +306,7 @@ async function correctedScore(ctx: HarnessContext): Promise<void> {
       async page => {
         await shows(page, 'recap-article')
       },
-      { ignore: SPINNING }
+      { ignore: SECTION }
     )
   })
   await expectSamePage(app)
@@ -572,7 +578,7 @@ async function membersOnly(ctx: HarnessContext): Promise<void> {
                 : undefined
           )
         },
-        { ignore: SPINNING }
+        { ignore: SECTION }
       )
   }
   await recordScreen(outsider.m, ctx.runDir, 'membership-request', async () => {
@@ -611,7 +617,17 @@ async function reopened(ctx: HarnessContext): Promise<void> {
   ] as const) {
     await openGame(app, game)
     await openGame(still, game, '?tab=recap')
-    for (const page of [app, still]) await shows(page, 'recap-article')
+    for (const page of [app, still]) {
+      await shows(page, 'recap-article')
+      // What it goes to has been read: what comes is drawn whole.
+      if (next !== 'Box score') continue
+      await page.choose(next)
+      await page.m.waitForAnimationToEnd()
+      await page.choose('Recap')
+      await shows(page, 'recap-article')
+      await page.m.waitForAnimationToEnd()
+    }
+    const { document } = await recapOf(ctx, world, game)
     // The end of the game, taken back.
     const reopening = await score(ctx, world, game, 1, [])
     await recordScreen(app.m, ctx.runDir, film, async () => {
@@ -621,7 +637,12 @@ async function reopened(ctx: HarnessContext): Promise<void> {
         `reopened to ${next}`,
         [
           { app, reduced: false },
-          { app: still, reduced: true }
+          // One section takes another's place at once there, and fades in.
+          {
+            app: still,
+            reduced: true,
+            ignore: [/^recap-article$/, ...articleTexts(document!)]
+          }
         ],
         reopening.post,
         async page => {
@@ -632,7 +653,7 @@ async function reopened(ctx: HarnessContext): Promise<void> {
               : undefined
           )
         },
-        { ignore: SPINNING }
+        { ignore: GAME }
       )
     })
     for (const page of [app, still]) {
@@ -654,7 +675,10 @@ async function reopened(ctx: HarnessContext): Promise<void> {
           }
           // An address that named Recap names what took its place; one that
           // named nothing stands.
-          expect(await app.address()).equals(`/games/${game}`)
+          // (The first page chose its pills, so its address named Recap.)
+          expect(await app.address()).equals(
+            tab === 'watch' ? `/games/${game}` : `/games/${game}?tab=${tab}`
+          )
           await still.until('the address', async () =>
             (await still.address()) === `/games/${game}?tab=${tab}`
               ? true
@@ -797,7 +821,7 @@ async function readFails(ctx: HarnessContext): Promise<void> {
         async () => {
           await shows(page, 'recap-article')
         },
-        { ignore: SPINNING }
+        { ignore: SECTION }
       )
   })
   await ctx.checkpoint(

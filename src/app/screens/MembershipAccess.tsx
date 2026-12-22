@@ -152,6 +152,8 @@ export function MembershipAccess({
       accessibilityRole="radio"
       accessibilityLabel={team.name}
       accessibilityState={{ checked: selected === team.id }}
+      // react-native-web draws no `aria-checked` from the state above.
+      aria-checked={selected === team.id}
       disabled={busy}
       onPress={() => {
         setSelected(team.id)

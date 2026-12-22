@@ -1,5 +1,11 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -23,6 +29,11 @@ export interface CrossFadeProps {
    * clips what reaches past it.
    */
   align?: 'stretch' | 'center'
+  /**
+   * Stands as tall as it was until the old children have gone, for a parent
+   * that would otherwise cut them off where shorter ones end.
+   */
+  holds?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }
@@ -36,24 +47,29 @@ interface Layer {
  * Children that change their words in place. When `change` does, the ones
  * last drawn are laid over the new, out of the layout and hidden from a
  * screen reader, and fade out from where they stand as the new fade in. It
- * never sizes anything: a `Reveal resizes` around it eases a new height. A
- * fade alone, so Reduce Motion keeps it.
+ * eases no height: a `Reveal resizes` around it does that. A fade alone, so
+ * Reduce Motion keeps it.
  */
 export function CrossFade(props: CrossFadeProps): React.ReactElement {
-  const { change, steady = false, align = 'stretch', style, children } = props
+  const { change, steady = false, align = 'stretch', holds = false } = props
+  const { style, children } = props
   const [held, setHeld] = useState<{
     change: string | number
     id: number
     leaving: Layer[]
+    /** The height it had when `change` last did. */
+    height?: number
   }>({ change, id: 0, leaving: [] })
   // What was drawn at the last commit, which goes when `change` does.
   const drawn = useRef(children)
+  const height = useRef<number | undefined>(undefined)
   let now = held
   if (held.change !== change) {
     now = {
       change,
       id: held.id + 1,
-      leaving: [{ id: held.id, node: drawn.current }, ...held.leaving]
+      leaving: [{ id: held.id, node: drawn.current }, ...held.leaving],
+      height: height.current
     }
     setHeld(now)
   }
@@ -67,7 +83,19 @@ export function CrossFade(props: CrossFadeProps): React.ReactElement {
     }))
   }, [])
   return (
-    <View style={style}>
+    <View
+      onLayout={
+        holds
+          ? (event: LayoutChangeEvent) => {
+              height.current = event.nativeEvent.layout.height
+            }
+          : undefined
+      }
+      style={[
+        style,
+        holds && now.leaving.length > 0 && { minHeight: now.height }
+      ]}
+    >
       {[{ id: now.id, node: children }, ...now.leaving].map((layer, at) => (
         <FadingLayer
           key={layer.id}

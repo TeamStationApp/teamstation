@@ -1,10 +1,10 @@
-import React, { useMemo } from 'react'
+import React from 'react'
 import { ActivityIndicator, Text, View } from 'react-native'
 
 import type { GameDetail, TeamStationClient } from '../../common/api'
 import type { RecapDocument } from '../../common/gameRecap'
 import { Button } from '../components/Button'
-import { Reveal, useLeaving } from '../components/Reveal'
+import { CrossFade } from '../components/CrossFade'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { MembershipAccess } from './MembershipAccess'
@@ -61,23 +61,11 @@ export function GameRecapSection({
   ...props
 }: GameRecapSectionProps): React.ReactElement {
   const now = shownOf(props.game, props.signedIn, read)
-  const shown = useMemo(() => [now], [now.key])
-  const { entries, gone } = useLeaving(shown, item => item.key)
   return (
     <View testID="game-recap">
-      {entries.map(({ key, item, shown, fresh }) => (
-        <Reveal
-          key={key}
-          shown={shown}
-          appear={fresh}
-          still
-          onGone={() => {
-            gone(key)
-          }}
-        >
-          <RecapState shown={item} {...props} />
-        </Reveal>
-      ))}
+      <CrossFade change={now.key} holds>
+        <RecapState shown={now} {...props} />
+      </CrossFade>
     </View>
   )
 }

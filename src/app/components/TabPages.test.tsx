@@ -25,6 +25,10 @@ import {
   usePageSliding
 } from './TabPages'
 
+/** Whether it is drawn short of whole: fading in. */
+const fading = (node: HTMLElement): boolean =>
+  Number(node.style.opacity === '' ? 1 : node.style.opacity) < 1
+
 describe('tab pages', function () {
   const query = AccessibilityInfo.isReduceMotionEnabled
   const subscribe = AccessibilityInfo.addEventListener
@@ -415,8 +419,6 @@ describe('tab pages', function () {
     })
 
     it('fades in what takes another page’s place at once under reduced motion, when asked to', async function () {
-      const fading = (node: HTMLElement): boolean =>
-        node.style.visibility === 'hidden' || node.style.animationName !== ''
       const page = (name: string, fades: boolean): React.ReactElement => (
         <TabPages page={name} index={name === 'recap' ? 0 : 1} fades={fades}>
           <Page key={name} name={name} />
@@ -559,8 +561,6 @@ describe('tab pages', function () {
     })
 
     it('fades in only what is under the pills under reduced motion, when asked to', async function () {
-      const fading = (node: HTMLElement): boolean =>
-        node.style.visibility === 'hidden' || node.style.animationName !== ''
       const swapped = (page: 'watch' | 'sections'): React.ReactElement =>
         React.cloneElement(
           screen(page) as React.ReactElement<{ fades?: boolean }>,

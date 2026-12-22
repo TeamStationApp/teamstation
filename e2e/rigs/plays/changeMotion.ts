@@ -12,6 +12,8 @@ import type { PlaysApp } from './playsApp'
 export interface Watched {
   app: PlaysApp
   reduced: boolean
+  /** What this page changes at once by design, beside the check's own. */
+  ignore?: RegExp[]
 }
 
 /**
@@ -37,7 +39,7 @@ export async function checkChange(
   })
   made.catch(() => undefined)
   const checks = await Promise.allSettled(
-    pages.map(async ({ app, reduced }) => {
+    pages.map(async ({ app, reduced, ignore = [] }) => {
       try {
         const report = await checkMotion(
           app.web.page,
@@ -55,7 +57,8 @@ export async function checkChange(
             dir: ctx.artifact('motion'),
             reducedMotion: reduced,
             strict: true,
-            ...options
+            ...options,
+            ignore: [...(options.ignore ?? []), ...ignore]
           }
         )
         expect(report.changed, `${report.label}: something changed`).equals(

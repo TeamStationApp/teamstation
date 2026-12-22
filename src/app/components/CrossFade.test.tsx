@@ -124,6 +124,25 @@ describe('CrossFade', () => {
     expect(layers()[1].opacity).lessThan(1)
   })
 
+  it('asked to hold, stands as tall as it was until the old have gone', async () => {
+    const box = (): HTMLElement => host.firstElementChild as HTMLElement
+    await draw('an article', { holds: true })
+    expect(box().style.minHeight).equals('')
+    // jsdom lays nothing out: the box is told its height as a browser would.
+    await act(async () => {
+      ;(
+        box() as unknown as { __reactLayoutHandler: (event: unknown) => void }
+      ).__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 400 } }
+      })
+    })
+    await draw('a wait', { holds: true })
+    expect(box().style.minHeight).equals('400px')
+    await wait(300)
+    expect(layers()).length(1)
+    expect(box().style.minHeight).equals('')
+  })
+
   it('with Reduce Motion on, fades all the same, and moves nothing', async () => {
     restore()
     restore = preferMotion(true)

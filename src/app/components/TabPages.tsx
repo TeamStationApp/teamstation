@@ -23,6 +23,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
+  useSharedValue,
   withDelay,
   withTiming
 } from 'react-native-reanimated'
@@ -30,7 +31,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { useContentInset } from './contentInset'
 import { REVERSE_HOLD_MS, useMountOrder } from './mountOrder'
-import { FADE_IN } from './presenceMotion'
+import { SHOW_MOTION } from './presenceMotion'
 import { readNow } from './readNow'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -89,6 +90,21 @@ function useSlideStyle(): ReturnType<typeof useAnimatedStyle> {
 }
 
 /**
+ * The opacity of what takes another's place at once: from nothing in its
+ * first frame where it `fades`, whole otherwise. A value of its own rather
+ * than an `entering`, which a browser draws whole for one frame before it
+ * starts when what enters is drawn again meanwhile.
+ */
+function useSwapFade(fades: boolean): ReturnType<typeof useAnimatedStyle> {
+  const opacity = useSharedValue(fades ? 0 : 1)
+  useLayoutEffect(() => {
+    if (fades) opacity.value = withTiming(1, SHOW_MOTION)
+    // Only as it is first drawn.
+  }, [])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
+
+/**
  * Whether this is inside a `fill` page that is sliding. Its own background
  * would hide the other page's content, which is sliding beside its own.
  */
@@ -118,10 +134,9 @@ export function SlidingContent(
   const swapped = useContext(PageSwappedContext)
   return (
     <Animated.View
-      entering={swapped ? FADE_IN : undefined}
       {...rest}
       dataSet={role == null ? undefined : { pageContent: '', pageRole: role }}
-      style={[style, useSlideStyle()]}
+      style={[style, useSlideStyle(), useSwapFade(swapped)]}
     />
   )
 }
@@ -571,10 +586,10 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
   const carried = useSlideStyle()
   const carrier = useContext(PageSlideContext)?.role
   const swapped = useContext(PageSwappedContext)
+  const fade = useSwapFade(!fill && swapped)
 
   return (
     <Animated.View
-      entering={!fill && swapped ? FADE_IN : undefined}
       onLayout={onLayout}
       dataSet={
         fill || carrier == null
@@ -591,6 +606,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
           paddingRight: inset.right
         },
         !fill && carried,
+        fade,
         leavingHeight != null && { minHeight: leavingHeight }
       ]}
     >
@@ -699,6 +715,7 @@ function PageFrame(props: {
       ]
     }
   })
+  const fade = useSwapFade(fades && !keepHead)
   // A kept page is out of the way as a leaving one is, and hidden.
   const leaving = role === 'outgoing' || role === 'kept'
   // A page inside a page that is leaving is leaving too.
@@ -717,7 +734,6 @@ function PageFrame(props: {
       <PageSlideContext.Provider value={slide}>
         <PageSwappedContext.Provider value={keepHead && fades}>
           <Animated.View
-            entering={fades && !keepHead ? FADE_IN : undefined}
             dataSet={{ page: pageKey, pageRole: role }}
             aria-hidden={leaving}
             importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
@@ -731,6 +747,7 @@ function PageFrame(props: {
                   right: inset.right
                 },
               { pointerEvents: leaving ? 'none' : 'auto' },
+              fade,
               role === 'kept' && styles.kept,
               // Swapped at once, a page put by in the commit that shows the
               // next is hidden in it too, not a frame later by its move.

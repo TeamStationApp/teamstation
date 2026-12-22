@@ -153,6 +153,38 @@ export interface PillFrame {
 }
 
 /**
+ * What changes with a game's score or its end beside the recap, at once as it
+ * always has: the card over the pills (its state, its names, records, totals
+ * and button).
+ */
+export const GAME_CARD = [
+  /^(FINAL|Live|live|Live now|Replay)$/,
+  /^(game-hero-replay|settings-pill-tab)$/,
+  /^\d+$/,
+  /^(Home|Away) · /,
+  /^\d+ H · \d+ BB · /,
+  /^(Cedar Creek Foxes|Pine Hollow Herons)( ★)?$/
+]
+
+/** Boxes that draw nothing of their own: the section's, and the room under it. */
+export const BOXES = /^(eventTabContent|game-recap|pinnedSpacer)$/
+
+/** Every text of an article, as a motion report names them. */
+export const articleTexts = (document: {
+  headline: string
+  dateLine: string
+  paragraphs: Array<Array<{ text: string }>>
+}): RegExp[] =>
+  [
+    document.headline,
+    document.dateLine,
+    ...document.paragraphs.map(said => said.map(({ text }) => text).join(' '))
+  ].map(
+    text =>
+      new RegExp(`^${text.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+  )
+
+/**
  * The pills whose label the page does not draw where it lies: cut off, or
  * under something else. For a strip wide enough for all of them.
  */

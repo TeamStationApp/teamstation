@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react'
 import type { ScrollView } from 'react-native'
 import {
   type AnimatedRef,
+  Easing,
   ReduceMotion,
   scrollTo,
   type SharedValue,
@@ -138,6 +139,12 @@ function towards(
   }
 }
 
+/**
+ * A fade as short as half of `fade` eases at both ends: easing out alone, it
+ * would be all but over in its first frame.
+ */
+const FADE_EASING = Easing.inOut(Easing.quad)
+
 const EMPTY: StripPlaces = {
   ready: false,
   tabs: {},
@@ -214,7 +221,7 @@ export function useStripMotion(options: {
           }
           if (fade != null) {
             // Out where it stands, across unseen, in where it goes.
-            const half = { ...timing, duration: fade / 2 }
+            const half = { ...timing, duration: fade / 2, easing: FADE_EASING }
             veil.value = withTiming(0, half, done => {
               if (done !== true) return
               places.value = resting(layout)

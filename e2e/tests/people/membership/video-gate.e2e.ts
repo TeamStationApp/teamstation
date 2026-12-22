@@ -167,7 +167,8 @@ async function nonmemberRequest(ctx: HarnessContext): Promise<void> {
         await tap()
         await done()
       },
-      { dir: ctx.artifact('motion'), strict: true }
+      // The sheet's outer box is named a dialog once it has slid up.
+      { dir: ctx.artifact('motion'), strict: true, ignore: ['[dialog]'] }
     )
     expect(report.changed, `${what}: something changed`).equals(true)
   }

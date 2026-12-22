@@ -375,6 +375,7 @@ describe('the membership wall’s motion', function () {
         .and.lessThan(1)
       await settle(250)
       expect(Number(getComputedStyle(mark).opacity)).equals(1)
+      expect(choice.getAttribute('aria-checked')).equals('true')
 
       await press('Send request')
       // The words change in place: the old ones over the new, unread.

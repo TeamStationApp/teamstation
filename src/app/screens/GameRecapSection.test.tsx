@@ -75,23 +75,20 @@ async function wait(ms: number): Promise<void> {
   })
 }
 
-/**
- * What the section draws, by test id. What gives way is no longer the
- * section's: Reanimated fades a copy of it, over what took its place.
- */
+/** What the section shows, by test id, without what is on its way out. */
 const shown = (): string[] =>
   [
     ...document
       .querySelector('[data-testid="game-recap"]')!
       .querySelectorAll<HTMLElement>('[data-testid^="recap-"]')
-  ].map(node => node.dataset.testid!)
-/** Whether the state of that test id is fading in, from the next frame. */
-async function fadesIn(testId: string): Promise<boolean> {
-  await wait(40)
+  ]
+    .filter(node => node.closest('[aria-hidden="true"]') == null)
+    .map(node => node.dataset.testid!)
+/** Whether the state of that test id is short of whole, on its way in. */
+function fadesIn(testId: string): boolean {
   let node = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
   while (node != null) {
-    if (node.style.visibility === 'hidden' || node.style.animationName !== '')
-      return true
+    if (node.style.opacity !== '' && Number(node.style.opacity) < 1) return true
     node = node.parentElement
   }
   return false
@@ -164,11 +161,11 @@ describe('the Recap section', function () {
     await wait(300)
     await draw({ read: ready() })
     expect(shown()).deep.equals(['recap-article'])
-    expect(await fadesIn('recap-article')).equals(true)
+    expect(fadesIn('recap-article')).equals(true)
     // The scorer corrects the game: the old text goes at once.
     await draw({ read: { state: 'pending' } })
     expect(shown()).deep.equals(['recap-pending'])
-    expect(await fadesIn('recap-pending')).equals(true)
+    expect(fadesIn('recap-pending')).equals(true)
     await wait(300)
     expect(text()).not.includes('Herons hold off')
     // Another text is another article.
@@ -176,7 +173,7 @@ describe('the Recap section', function () {
     await wait(300)
     await draw({ read: ready({ ...DOCUMENT, headline: 'Herons win it' }) })
     expect(shown()).deep.equals(['recap-article'])
-    expect(await fadesIn('recap-article')).equals(true)
+    expect(fadesIn('recap-article')).equals(true)
     await wait(300)
     expect(text()).includes('Herons win it')
     expect(text()).not.includes('Herons hold off')
@@ -224,7 +221,7 @@ describe('the Recap section', function () {
     expect(signIns).equals(1)
     // Let in: the wall fades out as the article fades in.
     await draw({ read: ready() })
-    expect(await fadesIn('recap-article')).equals(true)
+    expect(fadesIn('recap-article')).equals(true)
     expect(shown()).deep.equals(['recap-article'])
   })
 
@@ -235,6 +232,6 @@ describe('the Recap section', function () {
     await wait(300)
     await draw({ read: ready() })
     expect(shown()).deep.equals(['recap-article'])
-    expect(await fadesIn('recap-article')).equals(true)
+    expect(fadesIn('recap-article')).equals(true)
   })
 })
