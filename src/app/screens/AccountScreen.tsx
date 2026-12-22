@@ -158,7 +158,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   const working = useRef(false)
   const [notice, setNotice] = useState<{ section: string; message: string }>()
   const [passwordOpen, setPasswordOpen] = useState(false)
-  const { scrollRef, handleScroll, handleFieldFocus } = useFieldAboveKeyboard()
+  const { scrollRef, handleFieldFocus } = useFieldAboveKeyboard()
   const [photoOpen, setPhotoOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const preparation = useRef<Promise<ClientPasswordCosts> | undefined>(
@@ -491,7 +491,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
     )
 
   return (
-    <Screen scrollRef={scrollRef} onScroll={handleScroll}>
+    <Screen scrollRef={scrollRef}>
       {target != null && (
         <Text accessibilityRole="header" style={styles.targetTitle}>
           {`Account · ${user.displayName}`}
@@ -559,7 +559,12 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
           <View style={styles.section}>
             <SectionHeader title="Name" />
             <Card style={styles.setting}>
-              <TextField label="Name" value={name} onChangeText={setName} />
+              <TextField
+                label="Name"
+                value={name}
+                onChangeText={setName}
+                onFocus={handleFieldFocus}
+              />
               <Button
                 label="Save name"
                 style={{ alignSelf: 'flex-start' }}
@@ -836,6 +841,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                           onChangeText={setEmail}
                           keyboardType="email-address"
                           autoComplete="email"
+                          onFocus={handleFieldFocus}
                         />
                         <Button
                           label="Send confirmation code"
@@ -855,6 +861,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                           onChangeText={setCode}
                           keyboardType="number-pad"
                           autoComplete="one-time-code"
+                          onFocus={handleFieldFocus}
                         />
                         <View style={styles.actions}>
                           <Button
