@@ -182,6 +182,7 @@ void divisionSlots(const Input& input, const Division& division, int divisionInd
           slot.start = at;
           slot.end = at + gameMs;
           slot.scarcity = scarcity;
+          slot.rank = settings.fieldRank[field->id];
           slot.onGrid = (at - first) % stride == 0;
           out.slots.push_back(slot);
         }
@@ -223,6 +224,34 @@ std::vector<const Field*> divisionFields(const Input& input,
         contains(field.sizes, settings.fieldSize))
       out.push_back(&field);
   return out;
+}
+
+std::vector<int> priorityLevels(const Input& input) {
+  // Only numbers that compete count: those that differ from another of the
+  // same division, or from another division's on the same field.
+  std::vector<std::set<int>> rows;
+  std::map<int, std::set<int>> columns;
+  for (const Division& division : input.divisions) {
+    std::set<int>& row = rows.emplace_back();
+    for (const Field* field : divisionFields(input, division.settings)) {
+      const int rank = division.settings.fieldRank[field->id];
+      row.insert(rank);
+      columns[field->id].insert(rank);
+    }
+  }
+  std::set<int, std::greater<>> competing;
+  auto compete = [&competing](const std::set<int>& numbers) {
+    if (numbers.size() > 1) competing.insert(numbers.begin(), numbers.end());
+  };
+  for (const std::set<int>& row : rows) compete(row);
+  for (const auto& [field, column] : columns) compete(column);
+  std::vector<int> levels(competing.begin(), competing.end());
+  // The lower ones share the last level.
+  if (levels.size() > kMaxLevels) {
+    levels[kMaxLevels - 1] = levels.back();
+    levels.resize(kMaxLevels);
+  }
+  return levels;
 }
 
 int LocalClock::timeOfDay(int day, Instant instant, const ZoneOffsets& zone) {
@@ -379,6 +408,7 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     context->active.assign(input->teams.size(), false);
     for (const int team : input->teamIds) context->active[team] = true;
   }
+  context->levels = priorityLevels(*input);
   context->hasRequired = input->hasRequired;
   for (const Matchup& matchup : input->required)
     if (context->divisionById.count(matchup.divisionId) > 0) {
