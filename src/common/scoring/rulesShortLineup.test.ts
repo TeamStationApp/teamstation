@@ -54,6 +54,7 @@ import {
   reconcileShownLineup,
   sameArrangement
 } from './lineupHistory'
+import { priorRunners, returnPriorRunner } from './priorRunner'
 import {
   battingLineupKey,
   currentSetupError,
@@ -760,6 +761,15 @@ describe('a game that ends where an empty spot came up', function () {
       bottom(0, { scheduledInnings: null })
     ])
       expect(half(after(state, ...homer, close))).deep.equals([2, true, 0])
+    // A run counted wrongly is taken back with nobody up, and the spot's out
+    // comes then.
+    const corrected = after(won, {
+      type: 'gameFlow',
+      kind: 'override',
+      homeScore: 0
+    })
+    expect(types(corrected)).deep.equals(['home_run', 'ts_automatic_out'])
+    expect(half(corrected)).deep.equals([2, true, 0])
     const ahead = { runAhead: [{ afterInning: 1, lead: 1 }] }
     const mercy = after(bottom(0, ahead), ...homer, close)
     expect(half(mercy)).deep.equals([1, false, 2])
@@ -1023,6 +1033,27 @@ describe('an empty spot at the edges', function () {
         })
       )
     ).deep.equals([null, 2, null])
+  })
+
+  it('lets the last runner be moved back past an empty spot’s out', function () {
+    const double: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'double' },
+      close
+    ]
+    const opening = withOrder([1, E, 3])
+    const state = after(opening, ...double)
+    expect(types(state)).deep.equals(['double', 'ts_automatic_out'])
+    expect(priorRunners(state)).deep.equals([{ runner: 1, from: 2, to: 1 }])
+    const back = returnPriorRunner(opening, double, state, 1, 1)
+    expect(bases(back!.state)).deep.equals([1, null, null])
+    // As it is with nobody missing from the order.
+    const full = withOrder([1, 2, 3])
+    const plain = returnPriorRunner(full, double, after(full, ...double), 1, 1)
+    expect(types(back!.state)).deep.equals([
+      ...types(plain!.state),
+      'ts_automatic_out'
+    ])
   })
 
   it('leaves out of the box score whoever left before the first pitch', function () {

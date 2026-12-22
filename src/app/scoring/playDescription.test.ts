@@ -14,7 +14,8 @@ import type {
 } from '../../common/scoring/actions'
 import { overrideOf } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { copyState, setupOf } from '../../common/scoring/state'
+import { copyState, EMPTY_SPOT, setupOf } from '../../common/scoring/state'
+import { game as scoringGame } from '../../test/scoringGames'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -616,6 +617,43 @@ function tapHit(
 }
 
 describe('the last play, however it was tapped', function () {
+  it('describes a play under its own row when an empty spot follows it', () => {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        shortLineup: 'automaticOut' as const
+      }
+    }
+    const opening = scoringGame()
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const log: ScoringAction[] = [
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, EMPTY_SPOT, 3]
+      },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const states = [opening]
+    for (const action of log)
+      states.push(applyAction(states.at(-1)!, action).state)
+    expect(states.at(-1)!.liveData.plays.allPlays).to.have.length(2)
+    const described = describeCompletedPlays(
+      log,
+      new Set([0, 1]),
+      length => states[length]
+    )
+    expect([...described.keys()]).deep.equals([0])
+  })
+
   it('keeps the full description for an older completed play after another pitch', () => {
     const opening = game().session
     const batter = opening.gameData.players[1]

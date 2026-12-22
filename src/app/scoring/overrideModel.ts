@@ -1,5 +1,5 @@
 import type { ScoringAction } from '../../common/scoring/actions'
-import { overrideOf } from '../../common/scoring/rules'
+import { emptySpotWaits, overrideOf } from '../../common/scoring/rules'
 import { type Applied, applyAction } from '../../common/scoring/session'
 import {
   ALL_POSITIONS,
@@ -87,8 +87,14 @@ export function overrideActions(
       ...(draft.pitcher == null ? { clearPitcher: true } : {})
     }
   ]
-  // A missing draft batter must not fall back to the live game's batter.
-  if (draft.batter == null)
+  // A missing draft batter must not fall back to the live game's batter. An
+  // empty spot that waits has none, and stays due.
+  const waiting =
+    pinchHitter == null &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    emptySpotWaits(state)
+  if (draft.batter == null && !waiting)
     return { error: 'Choose a batter from the batting team lineup.' }
   const apply =
     execute ??
@@ -96,7 +102,7 @@ export function overrideActions(
       applyAction(owned, action, { inPlace: true }))
   const first = apply(execute == null ? copyGame(state) : state, actions[0])
   if (first.problems.length > 0) return { error: first.problems[0].message }
-  if (pinchHitter != null) {
+  if (pinchHitter != null && draft.batter != null) {
     const side = draft.top ? 'away' : 'home'
     const setup = setupOf(first.state)
     const team = setup.sides[side]

@@ -1,6 +1,6 @@
 import type { RunAheadStep } from '../gameRules/types'
 import { rulesOf } from './gameRules'
-import { type GameState, isEmptySpot, type Side } from './state'
+import { type GameState, isEmptySpot, lastPlayed, type Side } from './state'
 
 /**
  * How long a game lasts under its rules: when a lead ends it, when it is a
@@ -25,9 +25,7 @@ export const SETUP_CODES: ReadonlySet<string> = new Set([
 export function halfUnbegun(state: GameState): boolean {
   const { currentInning, isTopInning } = state.liveData.linescore
   const { allPlays, currentPlay } = state.liveData.plays
-  const last = allPlays.findLast(
-    play => play.result.eventType !== 'ts_automatic_out'
-  )
+  const last = lastPlayed(allPlays)
   if (
     last?.about.inning === currentInning &&
     last.about.halfInning === (isTopInning ? 'top' : 'bottom')

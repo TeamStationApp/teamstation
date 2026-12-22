@@ -1538,9 +1538,20 @@ export function overrideOf(state: GameState): Override {
   }
 }
 
+/** Nobody is up: the spot due is empty, and its out waits for the next play. */
+export function emptySpotWaits(state: GameState): boolean {
+  const { battingOrder, battingIndex } =
+    state.liveData.boxscore.teams[battingSide(state)]
+  return (
+    state.liveData.plays.currentPlay == null &&
+    isEmptySpot(battingOrder[battingIndex])
+  )
+}
+
 /**
  * Sets the inning, the score, the count, the batter, the pitcher and the
- * bases. The count stays short of the game's walk and strikeout.
+ * bases. The count stays short of the game's walk and strikeout. With no
+ * batter named while an empty spot waits, that spot stays due.
  */
 export function applyOverride(
   state: GameState,
@@ -1576,17 +1587,25 @@ export function applyOverride(
     draft.top === state.liveData.linescore.isTopInning &&
     draft.inning === state.liveData.linescore.currentInning &&
     state.liveData.plays.currentPlay?.matchup.batter.id === draft.batter
+  const waiting =
+    draft.batter == null &&
+    draft.top === state.liveData.linescore.isTopInning &&
+    draft.inning === state.liveData.linescore.currentInning &&
+    emptySpotWaits(state)
   if (
-    draft.batter == null ||
-    (!leaving && !team.battingOrder.includes(draft.batter))
+    !waiting &&
+    (draft.batter == null ||
+      (!leaving && !team.battingOrder.includes(draft.batter)))
   )
     return { error: 'Choose a batter from the batting team lineup.' }
   const batterIndex =
     draft.batterIndex ??
-    (leaving ? team.battingIndex : team.battingOrder.indexOf(draft.batter))
+    (leaving || draft.batter == null
+      ? team.battingIndex
+      : team.battingOrder.indexOf(draft.batter))
   if (
     !bounded(batterIndex, 0, team.battingOrder.length - 1) ||
-    (leaving
+    (leaving || waiting
       ? batterIndex !== team.battingIndex
       : team.battingOrder[batterIndex] !== draft.batter)
   )
@@ -1595,7 +1614,7 @@ export function applyOverride(
   if (
     draft.bases.length !== 3 ||
     !unique(runners) ||
-    runners.includes(draft.batter) ||
+    (draft.batter != null && runners.includes(draft.batter)) ||
     !runners.every(id => team.players.includes(id))
   )
     return {
@@ -1638,7 +1657,7 @@ export function applyOverride(
   }
   updateDefense(next)
   const play = next.liveData.plays.currentPlay
-  if (play == null || changedHalf) {
+  if (play == null || changedHalf || draft.batter == null) {
     // A new appearance: the count is the override's, with no courtesy foul used.
     resetCourtesyFouls(next)
     startAppearance(next)

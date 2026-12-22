@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { rulesOf } from '../../common/scoring/gameRules'
-import type { GameState } from '../../common/scoring/state'
+import { type GameState, lastPlayed } from '../../common/scoring/state'
 import { lstrings, sprintf } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 
@@ -78,7 +78,8 @@ export function ruleNoticesOf(state: GameState): RuleNotice[] {
 }
 
 function playNoticeOf(state: GameState): RuleNotice | undefined {
-  const play = state.liveData.plays.allPlays.at(-1)
+  // An empty spot's out filed with the play has a notice of its own.
+  const play = lastPlayed(state.liveData.plays.allPlays)
   if (play == null) return undefined
   const { atBatIndex } = play.about
   // A play ends after the runner its half started with was placed.

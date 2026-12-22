@@ -17,14 +17,7 @@ import {
   shortName
 } from './actions'
 import { type GameRulesForGame, rulesOf } from './gameRules'
-import {
-  addPlayer,
-  baseIds,
-  battingSide,
-  begun,
-  ordinal,
-  withNewcomer
-} from './lineup'
+import { addPlayer, baseIds, battingSide, begun, ordinal } from './lineup'
 import {
   ALL_POSITIONS,
   asSessionId,
@@ -467,7 +460,7 @@ const APPLY: {
     // as 3, 4 and 5" puts them there whatever places they held; then each
     // takes his place in turn from the top, and a place past the end, or
     // `end`, is the end.
-    let order = team.battingOrder.filter(id => !places.has(id))
+    const order = team.battingOrder.filter(id => !places.has(id))
     const numbered = [...places].filter(
       (place): place is [number, number] => place[1] !== 'end'
     )
@@ -481,8 +474,17 @@ const APPLY: {
     for (const [player, slot] of numbered.sort((a, b) => a[1] - b[1])) {
       const index = Math.min(slot - 1, order.length)
       if (fills(player, index)) order[index] = player
-      else if (isNew(player)) order = withNewcomer(order, player, index).order
-      else order.splice(index, 0, player)
+      else {
+        if (isNew(player)) {
+          // Taken out first, so he bats at the number said.
+          const next = order.findIndex(
+            (id, at) => at > index && isEmptySpot(id)
+          )
+          const spot = next >= 0 ? next : order.findLastIndex(isEmptySpot)
+          if (spot >= 0) order.splice(spot, 1)
+        }
+        order.splice(Math.min(index, order.length), 0, player)
+      }
     }
     for (const [player, slot] of places) {
       if (slot !== 'end') continue

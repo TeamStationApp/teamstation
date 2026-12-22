@@ -90,6 +90,10 @@ export function asSessionId(raw: unknown): number {
 export const EMPTY_SPOT = -1
 export const isEmptySpot = (id: number | null | undefined): boolean =>
   id === EMPTY_SPOT
+/** The last play somebody made: an empty spot's automatic out is nobody's. */
+export function lastPlayed(plays: readonly GamePlay[]): GamePlay | undefined {
+  return plays.findLast(play => play.result.eventType !== 'ts_automatic_out')
+}
 /** A place in a batting order: a player, or an empty spot. */
 export function asBattingSpot(raw: unknown): number {
   return raw === EMPTY_SPOT ? EMPTY_SPOT : asSessionId(raw)

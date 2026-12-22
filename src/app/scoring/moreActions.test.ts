@@ -65,6 +65,10 @@ describe('More local scoring actions', function () {
     away.battingOrder = [EMPTY_SPOT, ...away.battingOrder.slice(1)]
     state.session.liveData.plays.currentPlay = null
     expect(moreEligibility(state, 'Hit by Pitch')).equals(undefined)
+    // Placing a runner is no play: it would be refused.
+    expect(moreEligibility(state, 'Place a Runner (Tiebreaker)')).equals(
+      'Choose the next batter first'
+    )
     const hit = more(state, { action: 'Hit by Pitch' })
     const { allPlays } = hit.session.liveData.plays
     expect(allPlays[0].result.eventType).equals('ts_automatic_out')

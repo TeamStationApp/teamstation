@@ -21,6 +21,7 @@ import {
   type FielderRef,
   type GameState,
   isPosition,
+  lastPlayed,
   type Position
 } from '../../common/scoring/state'
 import { lstrings } from '../locales/strings'
@@ -971,12 +972,14 @@ export function describeCompletedPlays(
     const endedHalf = keepsAtBat(action)
     if (!closesPlay(action) && !endedHalf) continue
     const after = gameAt(index + 1)
-    const play = after.liveData.plays.allPlays.at(-1)
+    // The outs of empty spots filed with it are plays of their own.
+    const play = lastPlayed(after.liveData.plays.allPlays)
     if (
       play == null ||
       (endedHalf &&
-        after.liveData.plays.allPlays.length ===
-          gameAt(index).liveData.plays.allPlays.length) ||
+        play.about.atBatIndex ===
+          lastPlayed(gameAt(index).liveData.plays.allPlays)?.about
+            .atBatIndex) ||
       !indexes.has(play.about.atBatIndex) ||
       out.has(play.about.atBatIndex)
     )

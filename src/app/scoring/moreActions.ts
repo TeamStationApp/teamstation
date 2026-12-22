@@ -66,8 +66,12 @@ export function moreEligibility(
   )
     return RULED_OUT
   if (!playSettled(state)) return 'Finish the current play first'
-  // An empty spot that leads off is out before the play.
-  const session = withAutomaticOutsTaken(state.session)
+  // An empty spot that leads off is out before the play. A runner is placed
+  // ahead of any play, so his row waits for the game itself to have a batter.
+  const session =
+    action === 'Place a Runner (Tiebreaker)'
+      ? state.session
+      : withAutomaticOutsTaken(state.session)
   if (action === OWN_BALL)
     return session.liveData.plays.currentPlay == null
       ? 'Choose the next batter first'

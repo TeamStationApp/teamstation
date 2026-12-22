@@ -6,7 +6,12 @@ import {
 } from './actions'
 import { type Applied, applyAction } from './apply'
 import { baseIds } from './lineup'
-import { copyGameState, type GamePlay, type GameState } from './state'
+import {
+  copyGameState,
+  type GamePlay,
+  type GameState,
+  lastPlayed
+} from './state'
 
 export interface PriorRunner {
   runner: number
@@ -14,10 +19,13 @@ export interface PriorRunner {
   to: number
 }
 
-/** Only the immediately preceding play can be corrected from the field. */
+/**
+ * Only the immediately preceding play can be corrected from the field, past
+ * the outs of any empty spots that came up after it.
+ */
 export function priorRunners(state: GameState): PriorRunner[] {
   const { allPlays, currentPlay } = state.liveData.plays
-  const previous = allPlays.at(-1)
+  const previous = lastPlayed(allPlays)
   if (
     state.pending != null ||
     state.final ||
@@ -79,7 +87,7 @@ export function returnPriorRunner(
   const starts: number[] = []
   const errorSources = new Map<number, string>()
   const pitchSources = new Map<number, string>()
-  const priorIndex = state.liveData.plays.allPlays.at(-1)!.about.atBatIndex
+  const priorIndex = lastPlayed(state.liveData.plays.allPlays)!.about.atBatIndex
   const priorPlay = (game: GameState): GamePlay | null =>
     game.liveData.plays.allPlays.find(
       play => play.about.atBatIndex === priorIndex

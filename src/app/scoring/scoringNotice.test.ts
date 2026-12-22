@@ -3,7 +3,8 @@ import { describe, it } from 'mocha'
 
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
-import type { GamePlay } from '../../common/scoring/state'
+import { EMPTY_SPOT, type GamePlay } from '../../common/scoring/state'
+import { after, F, game } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
@@ -89,6 +90,36 @@ const ruleNoticeOf = (
 ): RuleNotice | undefined => ruleNoticesOf(state).at(-1)
 
 describe('a rule’s notice', function () {
+  it('says what a play did before the empty spot after it', function () {
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: {
+        ...PRESETS.baseball.rules,
+        shortLineup: 'automaticOut' as const,
+        homeRunLimit: 0,
+        homeRunOverLimit: 'out' as const
+      }
+    }
+    const state = game()
+    state.gameData.rules = rulesForGame({ homeRules: chain, awayRules: chain })
+    const hit = after(
+      state,
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, EMPTY_SPOT, 3, 4]
+      },
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'home_run' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    )
+    expect(ruleNoticesOf(hit).map(notice => notice.text)).deep.equals([
+      lstrings.scoring_rule_notice_hr_out,
+      'Empty spot — automatic out. 2 outs.'
+    ])
+  })
+
   it('is shown after an earlier one of the same action is done', function () {
     const first = { id: 'runner-8-top', at: 14, text: 'On second.' }
     const second = { id: '7', at: 15, text: 'Automatic out.' }
