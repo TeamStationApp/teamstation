@@ -142,18 +142,25 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
 
 /**
  * On the web, before `box` goes by `FADE_OUT`: Reanimated then moves what it
- * holds into a stand-in, where each `FADE_IN` that has played in it would
- * play over again, so those are taken off first. (Reanimated takes off only
- * animations made with values of their own, and one of those, once over,
- * leaves its view out of the page's flow.)
+ * holds into a stand-in, where each `FADE_IN` or cross-fade to a new place
+ * (`useMovedTransition`) that has played in it would play over again, so
+ * those are taken off first. (Reanimated takes off only animations made with
+ * values of their own, and one of those, once over, leaves its view out of
+ * the page's flow.)
  */
 export function settleFades(box: unknown): void {
   if (Platform.OS !== 'web' || box == null) return
-  const faded = (box as HTMLElement).querySelectorAll<HTMLElement>(
-    '[style*="FadeIn"]'
+  const played = (box as HTMLElement).querySelectorAll<HTMLElement>(
+    '[style*="animation-name"]'
   )
-  for (const node of faded)
-    if (node.style.animationName === 'FadeIn') node.style.animationName = ''
+  // One still playing is Reanimated's to end: cut off, it would put its view
+  // out of the flow.
+  for (const node of played)
+    if (
+      node.style.animationName === 'FadeIn' ||
+      node.getAnimations?.().length === 0
+    )
+      node.style.animationName = ''
 }
 
 /**
