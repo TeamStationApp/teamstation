@@ -198,11 +198,20 @@ const refused = (step: MotionStep): MotionStep => ({
   }
 })
 
-/** The first step of a screen opens it. */
-const opening = (host: Host, step: MotionStep): MotionStep => ({
+// Tall, so what is below a card is in view as the card comes or goes.
+const TALL = { width: 402, height: 1800 }
+
+/** The first step of a screen opens it, with `query` added to its address. */
+const opening = (
+  host: Host,
+  step: MotionStep,
+  viewport = TALL,
+  query = ''
+): MotionStep => ({
   ...step,
   prepare: async page => {
-    await page.goto(`${url}?screen=${host}`)
+    await page.setViewport(viewport)
+    await page.goto(`${url}?screen=${host}${query}`)
     await control(page, ADD_BLACKOUT)
     // The pin map, which has no key here, has given up loading.
     if (host === 'venue' || host === 'field')
@@ -210,6 +219,52 @@ const opening = (host: Host, step: MotionStep): MotionStep => ({
     await step.prepare?.(page)
   }
 })
+
+/** Clicks a control where it is, in view or not, waiting for nothing. */
+async function click(page: JobPage, name: string): Promise<void> {
+  const node = await control(page, name, true)
+  await node.evaluate(element => {
+    element.click()
+  })
+}
+
+const wait = async (page: JobPage, ms: number): Promise<void> => {
+  await page.evaluate(
+    async (time: number) =>
+      await new Promise(resolve => setTimeout(resolve, time)),
+    ms
+  )
+}
+
+/**
+ * A control pressed on a phone's page as long as it is in the app, scrolled to
+ * its end, which the change then brings up.
+ */
+const atPageEnd = (
+  host: Host,
+  label: string,
+  name: string,
+  ignore?: MotionStep['ignore']
+): MotionStep =>
+  opening(
+    host,
+    {
+      label: `${host}: ${label} at the page’s end`,
+      ignore,
+      prepare: async page => {
+        await page.evaluate(() => {
+          for (const node of Array.from(document.querySelectorAll('div')))
+            if (/auto|scroll/.test(getComputedStyle(node).overflowY))
+              node.scrollTop = node.scrollHeight
+        })
+      },
+      act: async page => {
+        await click(page, name)
+      }
+    },
+    { width: 402, height: 874 },
+    '&end'
+  )
 
 // A practice window's test id is its card's place, so a card that moves up or
 // down a place takes another; the card itself does not change.
@@ -272,7 +327,36 @@ const REDATED = [/^Dates of /, /^Remove /, / from \w+, \w+ \d+, \d{4}/]
 // drawn; what these steps judge is the date controls beside it.
 const PILL = ['segmented-pill-fill']
 
-const STEPS: Record<Host, MotionStep[]> = {
+// Where a range takes two lines and one date takes one: a phone at its largest
+// display size, and a narrow one.
+const NARROW = [320, 360].map(width => ({ width, height: 1800 }))
+
+/** The first step of the page of rows opens it. */
+const openingRows = (step: MotionStep): MotionStep => ({
+  ...step,
+  prepare: async page => {
+    await page.setViewport(TALL)
+    await page.goto(`${url}?screen=rows`)
+    await control(page, 'Dates of ', true)
+    await step.prepare?.(page)
+  }
+})
+
+const toNoEnd = (label: string): MotionStep => ({
+  label,
+  ignore: [...REDATED, ...NOTED, ...TITLE],
+  prepare: async page => {
+    const opener = `Dates of ${windowName('venue', 1)}`
+    await show(page, opener, true)
+    await tap(page, opener, true)
+    await tap(page, march(2))
+  },
+  act: async page => {
+    await tap(page, 'No end date')
+  }
+})
+
+const STEPS: Record<Host | 'rows', MotionStep[]> = {
   division: [
     ...rows('division'),
     // March 15 and 22 are left.
@@ -328,24 +412,36 @@ const STEPS: Record<Host, MotionStep[]> = {
       }
     }
   ],
-  practices: rows('practices'),
+  practices: [
+    ...rows('practices'),
+    atPageEnd(
+      'practices',
+      'remove the last blackout',
+      `Remove blackout ${long(march(12))}`
+    ),
+    atPageEnd(
+      'practices',
+      'remove a date window',
+      `Remove ${windowName('practices', 15)}`,
+      [...WEEK, PLACES]
+    ),
+    opening('practices', {
+      label: 'practices: remove a blackout date as it comes',
+      prepare: async page => {
+        await picked(page, ADD_BLACKOUT, 26, 27)
+      },
+      act: async page => {
+        await tap(page, USE)
+        await wait(page, 120)
+        await click(page, `Remove blackout ${long(march(26))}`)
+      }
+    })
+  ],
   venue: [
     // March 15 has no end: the window added after it says where it stops.
     ...rows('venue'),
     choose('venue: add a window before one', ADD_WINDOW, 1, 6),
-    {
-      label: 'venue: re-date a window to no end',
-      ignore: [...REDATED, ...NOTED, ...TITLE],
-      prepare: async page => {
-        const opener = `Dates of ${windowName('venue', 1)}`
-        await show(page, opener, true)
-        await tap(page, opener, true)
-        await tap(page, march(2))
-      },
-      act: async page => {
-        await tap(page, 'No end date')
-      }
-    },
+    toNoEnd('venue: re-date a window to no end'),
     refused(
       press(
         'venue: a refused blackout removal',
@@ -389,7 +485,25 @@ const STEPS: Record<Host, MotionStep[]> = {
       act: async page => {
         await tap(page, 'All day')
       }
-    }
+    },
+    opening('venue', {
+      label: 'venue: remove a blackout date as another comes',
+      prepare: async page => {
+        await picked(page, ADD_BLACKOUT, 26, 27)
+      },
+      act: async page => {
+        await tap(page, USE)
+        await wait(page, 80)
+        await click(page, `Remove blackout ${long(march(8))}`)
+      }
+    }),
+    ...NARROW.map(size =>
+      opening(
+        'venue',
+        toNoEnd(`venue: re-date a window to no end, ${size.width} wide`),
+        size
+      )
+    )
   ],
   field: [
     ...rows('field'),
@@ -398,7 +512,34 @@ const STEPS: Record<Host, MotionStep[]> = {
     }),
     press('field: back to its own hours', 'Its own hours', {
       ignore: [...PILL, ...WEEK]
-    })
+    }),
+    choose('field: choose its own dates again', 'Dates: ', 3, 9, {
+      prepare: async page => {
+        for (let time = 0; time < 2; time++) {
+          if (time > 0) {
+            await tap(page, USE)
+            await wait(page, 1200)
+          }
+          await picked(page, 'Dates: ', 3, 9)
+        }
+      }
+    }),
+    ...NARROW.flatMap(size => [
+      opening(
+        'field',
+        press(
+          `field: its own hours to the venue’s, ${size.width} wide`,
+          'Venue hours',
+          { ignore: [...PILL, ...WEEK] }
+        ),
+        size
+      ),
+      press(
+        `field: back to its own hours, ${size.width} wide`,
+        'Its own hours',
+        { ignore: [...PILL, ...WEEK] }
+      )
+    ])
   ],
   league: [
     ...rows('league'),
@@ -414,7 +555,27 @@ const STEPS: Record<Host, MotionStep[]> = {
     }),
     press('league: Use league hours on', 'Use league hours', {
       ignore: [...WEEK, ...PILL_UNDER]
-    })
+    }),
+    atPageEnd(
+      'league',
+      'remove the last blackout',
+      `Remove blackout ${long(march(12))}`
+    )
+  ],
+  rows: [
+    openingRows(
+      choose('rows: choose the first dates', 'Dates of ', 3, 9, {
+        ignore: TITLE
+      })
+    ),
+    {
+      label: 'rows: a count of another length',
+      act: async page => {
+        await page.evaluate(() => {
+          window.setCount('2 · 1 pending')
+        })
+      }
+    }
   ]
 }
 
@@ -422,8 +583,7 @@ const asked = process.env.DATE_EDITOR_SCREENS?.split(',')
 
 const job: MotionJob = {
   url: `${url}?screen=division`,
-  // Tall, so what is below a card is in view as the card comes or goes.
-  viewport: { width: 402, height: 1800 },
+  viewport: TALL,
   // Past the wait for a save's answer, which can lock and unlock the page.
   quietMs: 450,
   stripAlways: true,

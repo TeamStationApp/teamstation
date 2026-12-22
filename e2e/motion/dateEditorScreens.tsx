@@ -1,6 +1,13 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { AppRegistry } from 'react-native'
 
+import {
+  DateRangeRow,
+  type StoredDateRange
+} from '../../src/app/components/DateRangeRow'
+import { ListCard } from '../../src/app/components/ListCard'
+import { Screen } from '../../src/app/components/Screen'
+import { SectionHeader } from '../../src/app/components/SectionHeader'
 import { DivisionPracticesScreen } from '../../src/app/screens/DivisionPracticesScreen'
 import { FieldScreen } from '../../src/app/screens/FieldScreen'
 import { LeagueFieldTimesScreen } from '../../src/app/screens/LeagueFieldTimesScreen'
@@ -26,7 +33,9 @@ import type { WindowPeriod } from '../../src/common/windowPeriods'
  * and blackout dates, each over a client that holds one invented record,
  * chosen by the page's query (`?screen=venue`). A save answers after
  * `ANSWER_MS`; with `window.refuseNext = true` the next one waits instead for
- * `window.refuse()`, which refuses it.
+ * `window.refuse()`, which refuses it. `?screen=rows` is a Dates row with a
+ * calendar of its own under a count, as the settings pages draw them, and
+ * `&end` ends the page where the app does (`bundle.mjs`).
  */
 const ANSWER_MS = 400
 
@@ -34,6 +43,7 @@ declare global {
   interface Window {
     refuseNext?: boolean
     refuse: () => void
+    setCount: (count: string) => void
   }
 }
 
@@ -278,6 +288,35 @@ const asClient = (methods: Partial<TeamStationClient>): TeamStationClient =>
   methods as TeamStationClient
 const ignore = (): void => undefined
 
+const NO_DATES: StoredDateRange = { startsOn: null, endsOn: null }
+
+function Rows(): React.ReactElement {
+  const [range, setRange] = useState<StoredDateRange>(NO_DATES)
+  const [count, setCount] = useState('10')
+  window.setCount = setCount
+  return (
+    <Screen>
+      <SectionHeader title="Owners" note={count} />
+      <ListCard>
+        <DateRangeRow
+          title="Dates"
+          emptyText="Not set"
+          accessibilityLabel="Dates of the owners"
+          {...range}
+          onChoose={setRange}
+          onClear={
+            range.startsOn == null
+              ? undefined
+              : () => {
+                  setRange(NO_DATES)
+                }
+          }
+        />
+      </ListCard>
+    </Screen>
+  )
+}
+
 const SCREENS: Record<string, () => React.ReactElement> = {
   division: () => (
     <ScheduleDivisionScreen
@@ -320,10 +359,13 @@ const SCREENS: Record<string, () => React.ReactElement> = {
       fieldId="field"
       leagueId="league"
     />
-  )
+  ),
+  rows: () => <Rows />
 }
 
-const name = new URLSearchParams(window.location.search).get('screen') ?? ''
+const query = new URLSearchParams(window.location.search)
+if (query.has('end')) document.documentElement.dataset.pageEnd = ''
+const name = query.get('screen') ?? ''
 const screen = SCREENS[name] ?? SCREENS.division
 // Made once, so its client keeps what its saves answered.
 const element = screen()

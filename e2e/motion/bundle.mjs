@@ -10,7 +10,9 @@ import { ASSET_LOADER } from '../../src/esbuildLoaders.mjs'
 /**
  * `node e2e/motion/bundle.mjs <screens.tsx> <directory>`: bundles a motion
  * job's page as the web build bundles the app, and writes it to the directory
- * as `index.html`, which opens from the disk with no server.
+ * as `index.html`, which opens from the disk with no server. The page scrolls
+ * on past its content, unless its root element has `data-page-end`: then it
+ * ends as it does in the app.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const FONTS = join(ROOT, 'src/app/assets/fonts')
@@ -64,7 +66,7 @@ html,body,#root{margin:0;height:100%}
 body{overflow:hidden}
 #root{display:flex}
 *:focus{outline:none}
-[data-breakpoint]{padding-bottom:1800px!important}
+html:not([data-page-end]) [data-breakpoint]{padding-bottom:1800px!important}
 </style>
 </head>
 <body><div id="root"></div><script src="app.js"></script></body>
