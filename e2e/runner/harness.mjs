@@ -226,7 +226,10 @@ export function runnerArgs(
 /**
  * One runner call in this process: the item on the stack whose handle is at
  * `stackHandle`, with the devices the scheduler set aside (`assigned`, role
- * to device id, or `simulator`), leaving alone those other runs hold
+ * to device id, or `simulator`), and the mesh browser it claimed for a
+ * browser row (`preferBrowser`, tried first; `onBrowser(id)` hears the
+ * browser the run's first lease took; `claimedElsewhere()` names the
+ * browsers other rows claimed, which its fallback leaves alone), leaving alone those other runs hold
  * (`avoid`), never leasing one the sweep excludes (`excludeDevices`), and
  * within the sweep's per-class caps (`maxDevices`), with the sweep's
  * `fault` and `acceptGoldens` as `run --fault` and `--accept-goldens` take
@@ -256,6 +259,9 @@ export async function runItem(
     stackHandle,
     masonScratch,
     assigned,
+    preferBrowser,
+    onBrowser,
+    claimedElsewhere,
     avoid,
     maxDevices,
     excludeDevices,
@@ -305,6 +311,9 @@ export async function runItem(
       ...(fault == null ? {} : { fault }),
       ...(acceptGoldens.length === 0 ? {} : { acceptGoldens }),
       ...(assigned == null ? {} : { assigned }),
+      ...(preferBrowser == null ? {} : { preferBrowser }),
+      ...(onBrowser == null ? {} : { onBrowser }),
+      ...(claimedElsewhere == null ? {} : { claimedElsewhere }),
       ...(avoid == null || avoid.length === 0 ? {} : { avoid }),
       ...(maxDevices == null || Object.keys(maxDevices).length === 0
         ? {}

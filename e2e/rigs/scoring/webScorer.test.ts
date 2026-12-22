@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { WebSession } from '../../core/spec'
 import {
   enabled,
   openWebScorer,
@@ -93,6 +94,8 @@ describe('webScorer', function () {
       {
         m,
         page,
+        // Never read: the scorer reads the puppeteer page.
+        web: {} as unknown as WebSession['web'],
         deviceClass: 'web',
         resize: async () => {},
         close: async () => {}

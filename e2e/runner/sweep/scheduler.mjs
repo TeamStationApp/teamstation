@@ -56,7 +56,7 @@ import {
   needOf
 } from '../capabilities.mjs'
 import { CLOUD_CLASSES, CLOUD_LACKS_FEATURES } from '../cloud.mjs'
-import { candidates, isExcluded, isFree, isPhysical, nodeOf } from '../mesh.mjs'
+import { candidates, isExcluded, isPhysical, nodeOf } from '../mesh.mjs'
 import {
   browserCandidates,
   browserGap,
@@ -466,9 +466,13 @@ export function outageRetry(item, row, tries = 0) {
 
 /**
  * Runs the Mac pass: every item, longest first, each as soon as it can
- * start. `start(item, { stack, assigned })` makes the runner call and
- * answers the item's row; `listDevices()` is the mesh's listing. Answers
- * every item's row.
+ * start. `start(item, { stack, assigned, browser, onBrowser })` makes the
+ * runner call and answers the item's row (`browser` is the mesh browser the
+ * pass claimed for a browser row, which the run tries first; its
+ * `onBrowser(id)` moves the claim onto the browser the run leased, and
+ * `claimedElsewhere()` names the browsers other rows have claimed, which
+ * its fallback leaves alone);
+ * `listDevices()` is the mesh's listing. Answers every item's row.
  */
 export async function runMacPass(
   items,
@@ -519,7 +523,14 @@ export async function runMacPass(
   }
   const launch = (
     item,
-    { slot, assigned = {}, simulatorsUsed = 0, cloudsUsed = 0, browser = false }
+    {
+      slot,
+      assigned = {},
+      simulatorsUsed = 0,
+      cloudsUsed = 0,
+      browser = false,
+      browserId
+    }
   ) => {
     // What the other runs hold, which this one must leave alone.
     const avoid = [...reserved]
@@ -536,13 +547,41 @@ export async function runMacPass(
     say(
       `start ${keyOf(item)} on ${slot.stack.name}${Object.keys(assigned).length === 0 ? '' : ` with ${Object.values(assigned).join(', ')}`}`
     )
+    const key = keyOf(item)
+    let ended = false
+    // A browser row waits for its browser until its run reports one, even one started without a claim (the wait fallback).
+    if (browser) awaiting.set(key, browserNeedOf(item))
+    // The row's run names the browser its first lease took: the claim moves onto it, off any other.
+    const onBrowser = id => {
+      if (ended) return
+      awaiting.delete(key)
+      for (const [kept, owner] of keptFor)
+        if (owner === key) keptFor.delete(kept)
+      for (const [claim, owner] of claimed)
+        if (owner === key && claim !== id) claimed.delete(claim)
+      claimed.set(id, key)
+      nudge()
+    }
+    // The browsers other rows of the pass have claimed, read when the run leases: its fallback leaves them alone.
+    // A browser kept for another starved row counts as that row's too.
+    const claimedElsewhere = () =>
+      [...claimed, ...keptFor]
+        .filter(([, owner]) => owner !== key)
+        .map(([id]) => id)
     const run = (async () => {
       try {
         const row = await start(item, {
           stack: slot.stack,
           assigned,
           avoid,
-          quarantined: quarantine.ids()
+          quarantined: quarantine.ids(),
+          ...(browser
+            ? {
+                ...(browserId == null ? {} : { browser: browserId }),
+                onBrowser,
+                claimedElsewhere
+              }
+            : {})
         })
         // A run past its ceiling whose stack's fault stayed set: the stack is retired before its slot is freed.
         if (row?.stackTainted === true) {
@@ -579,8 +618,10 @@ export async function runMacPass(
         simulators -= simulatorsUsed
         clouds -= cloudsUsed
         if (browser) browsers--
-        for (const [id, key] of claimed)
-          if (key === keyOf(item)) claimed.delete(id)
+        ended = true
+        awaiting.delete(key)
+        for (const [id, owner] of keptFor) if (owner === key) keptFor.delete(id)
+        for (const [id, owner] of claimed) if (owner === key) claimed.delete(id)
         running.delete(run)
         nudge()
       }
@@ -589,7 +630,12 @@ export async function runMacPass(
   }
   // The mesh browsers the pass has started a row for, by id, each naming its row: a row leases its browser
   // only after its stack setup, so the claim lasts until the listing shows the browser leased or the row ends.
+  // A browser briefly not ready, attached or busy keeps its claim; the row's run moves it (onBrowser).
   const claimed = new Map()
+  // The browser rows started that have not yet said which browser they leased (onBrowser), each with its need.
+  const awaiting = new Map()
+  // The free browser kept for each starved row, by id, naming the row (refreshed by each listing): other rows' runs pass over it.
+  const keptFor = new Map()
   // A stack the droplet pass retires wakes the loop at once, not after pollMs. (A pass that throws leaves a listener that only wakes nothing.)
   const offRetire = stacks.onRetire?.(nudge)
   while (pending.length > 0 || running.size > 0) {
@@ -616,7 +662,22 @@ export async function runMacPass(
     for (const device of devices) seen.set(device.id, device)
     // A claimed browser the listing shows leased is now held by its holder: the listing guards it.
     for (const device of devices)
-      if (isBrowser(device) && !isFree(device)) claimed.delete(device.id)
+      if (isBrowser(device) && device.lease != null) claimed.delete(device.id)
+    // A started row that lost its claimed browser (another holder leased it) and has leased none yet waits for one:
+    // the free browser it would lease is kept for it, and other rows start on the rest.
+    const owners = new Set(claimed.values())
+    const kept = new Set(claimed.keys())
+    keptFor.clear()
+    for (const [key, need] of awaiting) {
+      if (owners.has(key)) continue
+      const best = browserCandidates(devices, featuresFor(need), {
+        taken: kept,
+        excluded
+      })[0]
+      if (best == null) continue
+      kept.add(best.id)
+      keptFor.set(best.id, key)
+    }
     for (const item of [...pending]) {
       const drop = () => pending.splice(pending.indexOf(item), 1)
       if (item.manual) {
@@ -711,7 +772,7 @@ export async function runMacPass(
           devices,
           featuresFor(browserNeedOf(item)),
           {
-            taken: claimed,
+            taken: kept,
             excluded
           }
         )[0]?.id
@@ -719,14 +780,18 @@ export async function runMacPass(
       }
       const slot = stacks.tryTake(item)
       if (slot == null) continue
-      if (browserId != null) claimed.set(browserId, keyOf(item))
+      if (browserId != null) {
+        claimed.set(browserId, keyOf(item))
+        kept.add(browserId)
+      }
       drop()
       launch(item, {
         slot,
         assigned: need.assigned,
         simulatorsUsed: need.simulators,
         cloudsUsed: need.clouds ?? 0,
-        browser
+        browser,
+        browserId
       })
       started++
     }

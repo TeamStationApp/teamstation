@@ -1078,7 +1078,18 @@ export async function runSweep(options, deps = {}) {
     const maxDevices = options.maxDevices ?? config.maxDevices ?? {}
     const macPass = async () =>
       await runMacPass(toMac, {
-        start: async (item, { stack, assigned, avoid, quarantined = [] }) => {
+        start: async (
+          item,
+          {
+            stack,
+            assigned,
+            avoid,
+            quarantined = [],
+            browser,
+            onBrowser,
+            claimedElsewhere
+          }
+        ) => {
           // A stopped sweep starts no run: a lease taken now would outlive it.
           if (stopping)
             return {
@@ -1115,6 +1126,10 @@ export async function runSweep(options, deps = {}) {
             stackHandle: stack.file,
             masonScratch: dir,
             assigned,
+            // The mesh browser the pass claimed for a browser row, which the run tries first and reports back on.
+            preferBrowser: browser,
+            onBrowser,
+            claimedElsewhere,
             avoid,
             maxDevices,
             excludeDevices: [...new Set([...excludeDevices, ...quarantined])],

@@ -2002,6 +2002,44 @@ describe('the harness entry', function () {
     })
   })
 
+  it("U14 gives the local daemon's browser session web, read through its m", async function () {
+    const calls: string[] = []
+    const connectPage = (async () => ({
+      browser: {
+        version: async () => 'HeadlessChrome/158.0.8127.0',
+        disconnect: async () => undefined
+      },
+      page: { createCDPSession: async () => ({ send: async () => undefined }) }
+    })) as any
+    const browserClient = fakeClient(calls, {
+      evalBrowserScript: async ({ script }: { script: string }) => {
+        calls.push(`evalBrowserScript ${script.includes('location.href')}`)
+        return { data: JSON.stringify({ value: 'about:blank#web' }) }
+      }
+    })
+    let href: string | undefined
+    const result = await runScenario(
+      specWith(
+        async ctx => {
+          const session = await ctx.browser({ width: 1280, height: 900 })
+          href = await session.web.url()
+        },
+        { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+      ),
+      'go',
+      handoff({
+        surface: 'web-chromium',
+        devices: {},
+        browser: { daemon: 'local', placement: 'droplet' }
+      }),
+      { maestro: fakeClient(['hub']), browser: browserClient },
+      { ...deps, connectPage }
+    )
+    expect(result.status).equals('passed', result.reason)
+    expect(href).equals('about:blank#web')
+    expect(calls).contains('evalBrowserScript true')
+  })
+
   describe('a browser leased from the Mason mesh', function () {
     const SIZE = { width: 1280, height: 800 }
     const meshHandoff = (): Handoff =>
@@ -2055,6 +2093,55 @@ describe('the harness entry', function () {
         calls.push(`attach ${String(options.device)}`)
         return fakeDevice(String(options.device), calls, overrides)
       }
+    })
+
+    it("U13 reads the mesh session's page through web on the leased device, while page still says Blocked", async function () {
+      const calls: string[] = []
+      const scripts: string[] = []
+      let href: string | undefined
+      const result = await runScenario(
+        webSpec(async ctx => {
+          const session = await ctx.browser(SIZE)
+          href = await session.web.url()
+          expect(() => session.page).throws(
+            /^runner:needs-mason-browser: platform\/harness\/fake reads the puppeteer page, and a Mason browser has none/
+          )
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], {
+            evalBrowserScript: async ({ script }: { script: string }) => {
+              scripts.push(script)
+              calls.push('evalBrowserScript browser-generic-1@node-m')
+              // The attach's own read of the drawn size, then web's.
+              return script.includes('innerWidth')
+                ? { data: '[1280,800]' }
+                : {
+                    data: JSON.stringify({
+                      value: 'https://stack.example.test/players/1'
+                    })
+                  }
+            }
+          }),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(href).equals('https://stack.example.test/players/1')
+      expect(
+        scripts.filter(script => script.includes('location.href'))
+      ).to.have.length(1)
+      expect(calls.slice(0, 2)).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m'
+      ])
+      expect(calls).contains('evalBrowserScript browser-generic-1@node-m')
+      expect(calls.slice(-2)).deep.equals([
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
     })
 
     it('attaches each lease by its id with only the window size, drives it by Mason steps, and releases each lease once', async function () {

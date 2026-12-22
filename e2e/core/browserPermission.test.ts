@@ -27,6 +27,8 @@ function fakeSession(name: string): WebSession {
   return {
     m: { name },
     page,
+    // Never read either: no page is read here.
+    web: {} as unknown as WebSession['web'],
     deviceClass: 'chromium-390x844-153',
     resize: async () => undefined,
     close: async () => undefined

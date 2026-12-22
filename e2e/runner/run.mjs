@@ -1738,6 +1738,14 @@ async function runScoped(options, deps, containment) {
           taken,
           // A browser another holder has frees up: waited for as long as a device role waits.
           waitMinutes: config.deviceWaitMinutes,
+          // The browser a sweep claimed for this row, tried first.
+          ...(options.preferBrowser == null
+            ? {}
+            : { prefer: options.preferBrowser }),
+          // The browsers the sweep claimed for its other rows: no lease of the run takes one.
+          ...(options.claimedElsewhere == null
+            ? {}
+            : { claimedElsewhere: options.claimedElsewhere }),
           clock,
           sleep,
           say
@@ -1746,6 +1754,8 @@ async function runScoped(options, deps, containment) {
       // A pool closed by a stop refuses to lease, and gives back a lease it was granted while closing.
       releases.push(async () => await pool.close())
       const first = await pool.open()
+      // The sweep moves the row's claim onto the browser it actually leased.
+      options.onBrowser?.(first.id)
       if (stopped()) {
         await pool.close()
         throw new Blocked(

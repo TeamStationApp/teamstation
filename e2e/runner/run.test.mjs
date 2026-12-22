@@ -1898,6 +1898,67 @@ describe('the runner', () => {
     }
   })
 
+  it("U4 prefer: hands the sweep's preferBrowser to the browser pool and reports the browser pool.open() leased through onBrowser, once", async () => {
+    const needs = needsOf({
+      apps: [],
+      surfaces: {
+        'web-chromium': {
+          devices: [],
+          browser: { role: 'browser', needs: [], placement: 'mesh' }
+        }
+      },
+      scenarios: ['one']
+    })
+    const devices = [
+      meshBrowser('browser-generic-1'),
+      meshBrowser('browser-generic-2')
+    ]
+    let others
+    const spied = deps => {
+      const prefers = []
+      deps.browserPool = (maestro, need, poolOptions) => {
+        prefers.push('prefer' in poolOptions ? poolOptions.prefer : 'no prefer')
+        others = poolOptions.claimedElsewhere?.()
+        return browserPool(maestro, need, poolOptions)
+      }
+      return prefers
+    }
+    // With a preference the pool leases it, and the run reports it once.
+    const maestro = fakeMaestro({ devices })
+    const deps = depsOf({ needs, maestro })
+    const prefers = spied(deps)
+    const reported = []
+    const { code, result } = await runOne(
+      options({
+        apps: {},
+        preferBrowser: 'browser-generic-2@node-m',
+        onBrowser: id => reported.push(id),
+        claimedElsewhere: () => ['browser-generic-1@node-m']
+      }),
+      deps
+    )
+    assert.equal(code, 0, said.join('\n'))
+    assert.deepEqual(prefers, ['browser-generic-2@node-m'])
+    // The sweep's other claims reach the pool.
+    assert.deepEqual(others, ['browser-generic-1@node-m'])
+    assert.deepEqual(reported, ['browser-generic-2@node-m'])
+    assert.equal(result.runner.browser.device, 'browser-generic-2@node-m')
+    // Without them, the pool gets no preference and nothing is called.
+    runs = []
+    const plain = depsOf({ needs, maestro: fakeMaestro({ devices }) })
+    const plainPrefers = spied(plain)
+    const second = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run2') }),
+      plain
+    )
+    assert.equal(second.code, 0, said.join('\n'))
+    assert.deepEqual(plainPrefers, ['no prefer'])
+    assert.equal(
+      second.result.runner.browser.device,
+      'browser-generic-1@node-m'
+    )
+  })
+
   it("hands the test only the secrets its spec declares, and leases the row's browser from the mesh by its features", async () => {
     const needs = needsOf({
       apps: [],

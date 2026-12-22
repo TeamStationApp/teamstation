@@ -934,7 +934,19 @@ here.
   first, each as soon as all its roles can be met by free physical
   devices on Mason's nodes (or simulators where the spec allows them, `simulatorSlots` at
   once), and, for a browser row, a free browser slot (`browserSlots`, 4: the
-  browser rows it runs at once, each leasing its browser from the Mason mesh). `--max-devices
+  browser rows it runs at once, each leasing its browser from the Mason mesh).
+  The pass claims a free mesh browser that serves the row's needs and hands
+  it to the row's run, which tries it first and falls back to its usual
+  ranking when another holder took it, and no lease of the run (its
+  first or a later one) takes a browser the pass claimed for another row:
+  it waits instead, naming that claim in its wait line and in a Blocked
+  reason; the run reports the browser
+  its first lease took, and the claim moves onto that one. A claim lasts
+  until the mesh lists that browser leased or the row ends, never dropped
+  because the browser was briefly not ready, attached or busy. While a
+  started row whose claimed browser another holder leased has leased none,
+  the free browser it would lease is kept for it, and other rows start on
+  the rest. `--max-devices
 ios-phone=1,android-phone=1` caps how
   many physical devices of each class the sweep holds at once: a role whose
   class is at its cap takes a simulator where the spec allows one, or waits,
