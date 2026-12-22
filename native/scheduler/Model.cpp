@@ -1936,12 +1936,16 @@ namespace {
 // check, which pauses, and a presolve ends the run, and the pause comes after
 // it. A step stopped there is lost. When it was most of the run, going on
 // starts the solve again from its best schedule, with the lost time given
-// back beside the new limit, so each time it gets further.
+// back beside the new limit, so each time it gets further. HiGHS always has
+// `cutLeastMs` from the start and from an answer, which the steps of all but
+// the largest runs end within: under a limit however short the pause comes
+// between them and nothing is lost.
 constexpr double kCutAfter = 0.05;  // of the limit
 struct Watch {
   Session* session = nullptr;
   const Limits* limits = nullptr;
   Highs* highs = nullptr;
+  double cutLeastMs = 0;
   // When the run began and HiGHS's limit, in the session's time.
   double started = 0;
   double cutAt = 0;
@@ -1988,9 +1992,9 @@ struct Watch {
 
   // Gives HiGHS until just after the deadline, or the fallback after a use.
   void allow() {
-    const double deadline =
-        useWanted ? fallback : session->now() + session->remainingMs();
-    cutAt = deadline + session->limitMs() * kCutAfter;
+    const double now = session->now();
+    const double deadline = useWanted ? fallback : now + session->remainingMs();
+    cutAt = std::max(now + cutLeastMs, deadline + session->limitMs() * kCutAfter);
     highs->setOptionValue("time_limit", std::max(0.001, (cutAt - started) / 1000));
   }
 
@@ -2064,8 +2068,8 @@ void onCallback(int type, const std::string&, const HighsCallbackOutput* out,
 
 }  // namespace
 
-Solver highsSolver(double seed, Session* session) {
-  return [seed, session](const Model& model, const Limits& limits) -> SolveResult {
+Solver highsSolver(double seed, Session* session, double cutLeastMs) {
+  return [seed, session, cutLeastMs](const Model& model, const Limits& limits) -> SolveResult {
     try {
       const HighsInt cols = static_cast<HighsInt>(model.colCost.size());
       const HighsInt rows = static_cast<HighsInt>(model.rowLower.size());
@@ -2113,6 +2117,7 @@ Solver highsSolver(double seed, Session* session) {
       if (pausable) {
         session->startSolve();
         watch.highs = &highs;
+        watch.cutLeastMs = cutLeastMs;
         watch.begin();
         const auto games = std::min(model.start.size(), static_cast<size_t>(limits.gameColumns));
         const auto placed = std::count_if(model.start.begin(),
@@ -2127,6 +2132,7 @@ Solver highsSolver(double seed, Session* session) {
            {kCallbackMipInterrupt, kCallbackSimplexInterrupt, kCallbackIpmInterrupt})
         highs.startCallback(type);
       if (pausable) highs.startCallback(kCallbackMipImprovingSolution);
+      int runs = 1;
       highs.run();
       // Stopped at HiGHS's limit with no check to pause at, in its presolve, it
       // is asked now.
@@ -2138,29 +2144,28 @@ Solver highsSolver(double seed, Session* session) {
         if (!start.col_value.empty() && highs.setSolution(start) == HighsStatus::kError)
           return {SolveStatus::Error, 0, {}};
         watch.begin();
+        ++runs;
         highs.run();
       }
+      auto placed = [&runs](double objective, std::vector<double> columns, bool proven) {
+        return SolveResult{SolveStatus::Optimal, objective, std::move(columns), proven, runs};
+      };
       const HighsModelStatus status = highs.getModelStatus();
       if (status == HighsModelStatus::kOptimal)
-        return {SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                highs.getSolution().col_value};
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      true);
       // Stopped at the time limit with its incumbent: a schedule, not
       // proven the best. A solve with a start has one from its first moment.
       const bool started = !model.start.empty() && status == HighsModelStatus::kTimeLimit;
       // One stopped in its presolve answers with the start itself.
       if (watch.used && !highs.getSolution().value_valid && !start.col_value.empty()) {
-        SolveResult result{SolveStatus::Optimal, 0, start.col_value};
-        for (HighsInt j = 0; j < cols; ++j)
-          result.objective += model.colCost[j] * start.col_value[j];
-        result.proven = false;
-        return result;
+        double objective = 0;
+        for (HighsInt j = 0; j < cols; ++j) objective += model.colCost[j] * start.col_value[j];
+        return placed(objective, start.col_value, false);
       }
-      if ((watch.used || started) && highs.getSolution().value_valid) {
-        SolveResult result{SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                           highs.getSolution().col_value};
-        result.proven = false;
-        return result;
-      }
+      if ((watch.used || started) && highs.getSolution().value_valid)
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      false);
       // The targets bound the objective, so these models are never
       // unbounded: presolve's "unbounded or infeasible" is infeasible.
       if (status == HighsModelStatus::kInfeasible ||

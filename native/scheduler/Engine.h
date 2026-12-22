@@ -748,6 +748,8 @@ struct SolveResult {
   // admin took it, or the model had a start): the answer is a schedule, not
   // proven the best.
   bool proven = true;
+  // How often HiGHS ran: more than once when it started again.
+  int runs = 1;
 };
 
 // ------------------------------------------------------------- the session
@@ -855,8 +857,11 @@ struct Limits {
 using Solver = std::function<SolveResult(const Model&, const Limits&)>;
 // HiGHS on this thread. With a session, the targets and placement solves
 // report their progress and pause at its deadline instead of HiGHS's time
-// limit.
-Solver highsSolver(double seed, Session* session = nullptr);
+// limit. HiGHS calls nothing back during some steps, so it stops itself just
+// after that deadline, what the step had done lost, but never sooner than
+// `cutLeastMs` after it starts or goes on.
+constexpr double kCutLeastMs = 6000;
+Solver highsSolver(double seed, Session* session = nullptr, double cutLeastMs = kCutLeastMs);
 
 // A typed failure: the engine answers it instead of options.
 class Failure : public std::runtime_error {
