@@ -163,6 +163,11 @@ export interface PitchingLine {
   hbp: number
   strikes: number | null
   pitches: number
+  /**
+   * Of those, the ones to the last batter he threw to. Null once a plate
+   * appearance against him has no pitch recorded.
+   */
+  toLastBatter: number | null
   outs: number
   h: number
   r: number
@@ -174,7 +179,17 @@ function blankBatting(): BattingLine {
   return { pa: 0, ab: 0, r: 0, h: 0, rbi: 0, bb: 0, k: 0, hbp: 0 }
 }
 function blankPitching(): PitchingLine {
-  return { pitches: 0, outs: 0, h: 0, r: 0, bb: 0, k: 0, hbp: 0, strikes: 0 }
+  return {
+    pitches: 0,
+    toLastBatter: 0,
+    outs: 0,
+    h: 0,
+    r: 0,
+    bb: 0,
+    k: 0,
+    hbp: 0,
+    strikes: 0
+  }
 }
 
 /**
@@ -286,6 +301,8 @@ export function statLines(
   const pitching: Record<number, PitchingLine> = Object.create(null)
   const bat = (id: number): BattingLine => (batting[id] ??= blankBatting())
   const pitch = (id: number): PitchingLine => (pitching[id] ??= blankPitching())
+  /** The play each pitcher last threw a pitch in. */
+  const lastThrownIn = new Map<PitchingLine, GamePlay>()
   for (const play of plays) {
     const type = storedEventType(
       play.result.eventType,
@@ -293,10 +310,16 @@ export function statLines(
     )
     const batter = play.matchup.batter.id
     const pitcher = pitch(play.matchup.pitcher.id)
+    let thrown = false
     for (const event of play.playEvents) {
       if (!event.isPitch || !isRecordedPitch(event.details)) continue
+      thrown = true
       const owner = pitch(event.player?.id ?? play.matchup.pitcher.id)
       owner.pitches++
+      if (owner.toLastBatter != null)
+        owner.toLastBatter =
+          lastThrownIn.get(owner) === play ? owner.toLastBatter + 1 : 1
+      lastThrownIn.set(owner, play)
       owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
     }
     const automaticOut = type === 'ts_automatic_out'
@@ -309,6 +332,8 @@ export function statLines(
     }
     const counts = battingCounts(type)
     if (!play.about.isComplete || !counts.pa) continue
+    // A declared intentional walk throws no pitch, so it hides none.
+    if (type !== 'intent_walk' && !thrown) pitcher.toLastBatter = null
     // Only a play the rules count as a strikeout goes to the man a pinch
     // hitter replaced; a foul-out that is no K stays the pinch hitter's.
     const isK =
