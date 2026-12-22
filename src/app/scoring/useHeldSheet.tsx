@@ -4,12 +4,14 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore
 } from 'react'
 import { Platform } from 'react-native'
 
+import { ModalHoldContext } from '../components/Modal'
 import { useModalPresence } from '../components/modalPresence'
 
 /** The sheets of one screen that are on their way out. */
@@ -117,16 +119,86 @@ export function useDismissalWait(): {
   return { wait, dismissed }
 }
 
-export interface HeldSheet<T> {
+/** The held sheets drawn inside another's content. */
+export interface InnerSheets {
+  /** One more on show; the return says it has gone, however often called. */
+  enter: () => () => void
+  /** Whether any is on show, or still going. */
+  any: () => boolean
+  /** Tells them to go (their outer sheet is leaving), or that they may come. */
+  tell: (leave: boolean) => void
+  told: () => boolean
+  subscribe: (listener: () => void) => () => void
+}
+
+export function createInnerSheets(): InnerSheets {
+  const { leave, any, subscribe } = createLeavingSheets()
+  const listeners = new Set<() => void>()
+  let told = false
+  return {
+    enter: leave,
+    any,
+    tell: leaving => {
+      if (told === leaving) return
+      told = leaving
+      for (const listener of [...listeners]) listener()
+    },
+    told: () => told,
+    subscribe: listener => {
+      const stop = subscribe(listener)
+      listeners.add(listener)
+      return () => {
+        stop()
+        listeners.delete(listener)
+      }
+    }
+  }
+}
+
+/** Outside any held sheet: nothing tells a sheet to go but its own owner. */
+const outermost: InnerSheets = {
+  enter: () => () => undefined,
+  any: () => false,
+  tell: () => undefined,
+  told: () => false,
+  subscribe: () => () => undefined
+}
+
+const InnerSheetsContext = createContext<InnerSheets>(outermost)
+
+export interface HeldContent<T> {
   /** What to draw: the content given, or, while it leaves, the last one. */
   content: T | null
   /**
    * The modal's own `visible`. Content drawn while this is off takes no taps
-   * and answers nothing.
+   * and answers nothing. It stays on while a sheet inside this one goes.
    */
   visible: boolean
   /** The modal's `onDismiss`. */
   onDismiss: () => void
+  /**
+   * Counts the contents that have gone: the content's React `key`, so that
+   * what is asked for again after it went, or while it was going, starts
+   * afresh rather than as it was left.
+   */
+  opening: number
+  /** For `InsideHeldSheet`, around a content that opens sheets of its own. */
+  inside: InnerSheets
+}
+
+/**
+ * Around the content of a held sheet: the held sheets inside it go before it
+ * does (`useHeldSheet`).
+ */
+export function InsideHeldSheet(props: {
+  inside: InnerSheets
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <InnerSheetsContext.Provider value={props.inside}>
+      {props.children}
+    </InnerSheetsContext.Provider>
+  )
 }
 
 /**
@@ -137,52 +209,127 @@ export interface HeldSheet<T> {
  * once that dismissal is over. Content taken away while its sheet is not on
  * show (`shown` off) goes at once, and holds nothing back.
  *
+ * The held sheets inside its content (`InsideHeldSheet`) go first, the
+ * innermost before the rest, and it stays until they have.
+ *
  * With `apart`, content of another `key` does not take the place of the last
  * in the open modal: the last leaves first, and the new one then comes.
  */
 export function useHeldSheet<T extends { key: string }>(
   given: T | null,
   { shown = true, apart = false }: { shown?: boolean; apart?: boolean } = {}
-): HeldSheet<T> {
+): HeldContent<T> {
   const sheets = useContext(LeavingSheetsContext)
   const waits = useSyncExternalStore(sheets.subscribe, sheets.any)
+  const outer = useContext(InnerSheetsContext)
+  const told = useSyncExternalStore(outer.subscribe, outer.told)
+  const [inside] = useState(createInnerSheets)
+  const covered = useSyncExternalStore(inside.subscribe, inside.any)
   const { wait, dismissed } = useDismissalWait()
-  /** On show, leaving (still being dismissed), or neither. */
+  /** On show, leaving (its inner sheets first, then itself), or neither. */
   const [state, setState] = useState<'down' | 'up' | 'leaving'>('down')
+  const [opening, setOpening] = useState(0)
   // The content on show, and what a leaving sheet goes on drawing.
   const last = useRef<T | null>(null)
-  const wanted = given != null && shown
+  const wanted = given != null && shown && !told
   const same = !apart || last.current == null || last.current.key === given?.key
-  const visible = state === 'up' && wanted && same
+  const stays = state === 'up' && wanted && same
   // Leaving because it is hidden, not taken away, it draws what it is given.
   const taken = useRef(false)
   if (state === 'down') taken.current = false
   else if (given == null || !same) taken.current = true
   if (state === 'down' || !taken.current) last.current = given
+  // Its own dismissal starts once the sheets inside it have gone.
+  const going = useRef(false)
+  if (state !== 'leaving') going.current = false
+  else if (!covered) going.current = true
+  const visible = stays || (state !== 'down' && covered && !going.current)
 
   const gone = useRef<(() => void) | undefined>(undefined)
+  const left = useRef<(() => void) | undefined>(undefined)
   // Before any sheet opens (below), whichever of them is drawn first.
   useLayoutEffect(() => {
-    if (state !== 'up' || visible) return
-    const release = sheets.leave()
-    gone.current = release
+    if (state !== 'up' || stays) return
+    gone.current = sheets.leave()
+    inside.tell(true)
     setState('leaving')
+  }, [state, stays, sheets, inside])
+  useLayoutEffect(() => {
+    if (state !== 'leaving' || visible) return
     wait(() => {
-      gone.current = undefined
+      if (taken.current) setOpening(count => count + 1)
       setState('down')
-      release()
+      left.current?.()
+      gone.current?.()
+      left.current = gone.current = undefined
     })
-  }, [state, visible, sheets, wait])
+  }, [state, visible, wait])
   useEffect(() => {
     // Asked again of the store: another sheet may have left in this commit.
-    if (state === 'down' && wanted && !waits && !sheets.any()) setState('up')
-  }, [state, wanted, waits, sheets])
-  // Unmounted while leaving, it holds back no other.
+    if (state !== 'down' || !wanted || waits || sheets.any()) return
+    inside.tell(false)
+    left.current = outer.enter()
+    setState('up')
+  }, [state, wanted, waits, sheets, inside, outer])
+  // Unmounted while on show or leaving, it holds back no other.
   useEffect(
     () => () => {
+      left.current?.()
       gone.current?.()
     },
     []
   )
-  return { content: last.current, visible, onDismiss: dismissed }
+  return {
+    content: last.current,
+    visible,
+    onDismiss: dismissed,
+    opening,
+    inside
+  }
+}
+
+/**
+ * Holds the sheet, dialog or confirmation it is given, so that it leaves as
+ * it came: `{open && <SomeSheet />}` inside it slides back down where, by
+ * itself, it would go in one frame. The first `Modal` inside takes its
+ * `visible` and `onDismiss` from it, so the sheet needs no such props. A
+ * child of another `key` comes after the last has gone.
+ */
+export function HeldSheet({
+  shown = true,
+  onDrawnChange,
+  children
+}: {
+  /**
+   * Off while something else covers the screen: the sheet goes, and comes
+   * back with the content it is given then.
+   */
+  shown?: boolean
+  /** Whether it draws anything, its slide out included, as that changes. */
+  onDrawnChange?: (drawn: boolean) => void
+  children: React.ReactElement | false | null | undefined
+}): React.ReactElement | null {
+  const { content, visible, onDismiss, opening, inside } = useHeldSheet(
+    children == null || children === false
+      ? null
+      : { key: children.key ?? '', sheet: children },
+    { shown, apart: true }
+  )
+  const drawn = content != null
+  const report = useRef(onDrawnChange)
+  report.current = onDrawnChange
+  useLayoutEffect(() => {
+    if (!drawn) return
+    report.current?.(true)
+    return () => report.current?.(false)
+  }, [drawn])
+  const hold = useMemo(() => ({ visible, onDismiss }), [visible, onDismiss])
+  if (content == null) return null
+  return (
+    <InsideHeldSheet inside={inside}>
+      <ModalHoldContext.Provider value={hold} key={opening}>
+        {content.sheet}
+      </ModalHoldContext.Provider>
+    </InsideHeldSheet>
+  )
 }

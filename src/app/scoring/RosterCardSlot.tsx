@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { View, type ViewStyle } from 'react-native'
+import { Platform, View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -11,6 +11,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { useSettledCards } from './useSettledCards'
 
 /**
  * Targets the card under the pointer opens room beside, pushing the cards
@@ -155,16 +156,41 @@ export function rosterSlotLayoutFor(
   }
 }
 
-/** Animate layout slots while the source responder and target registrations stay mounted. */
+/**
+ * A card's height where it cannot be measured as it is drawn, as in a list not
+ * on show: a lineup row's button makes it taller than a roster card.
+ */
+const CARD_HEIGHT = 48
+const LINEUP_ROW_HEIGHT = 54
+
+/** A card's own height as its commit lays it out, as `onLayout` will tell it. */
+function heightOf(
+  view: React.ComponentRef<typeof View> | null
+): number | undefined {
+  const node = view as unknown as HTMLElement | null
+  return Platform.OS === 'web'
+    ? node?.offsetHeight
+    : node?.getBoundingClientRect?.().height
+}
+
+/**
+ * Animate layout slots while the source responder and target registrations
+ * stay mounted. In a list whose cards settle (`SettledListContext`) the card
+ * eases to its place when a change other than a drop moves it, inside its
+ * slot, so its drop target and its tap are at its place throughout.
+ */
 export function RosterCardSlot({
   source,
   target,
   player,
+  fixed = false,
   children
 }: {
   source: string
   target?: string
   player?: number
+  /** Its card moves only with what holds it: a square, a Plan tab's name. */
+  fixed?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const engine = useRosterGesture()
@@ -172,9 +198,38 @@ export function RosterCardSlot({
     rosterSlotDrag(engine.preview, source, target)
   )
   const shown = useRef(drag)
-  const [height, setHeight] = useState(48)
+  const [height, setHeight] = useState(
+    player != null && target?.startsWith('lineup') === true
+      ? LINEUP_ROW_HEIGHT
+      : CARD_HEIGHT
+  )
   const reduced = useMotionPreference()
   const layout = rosterSlotLayoutFor(drag, { target, player, height, reduced })
+  const {
+    measured,
+    style: settling,
+    end
+  } = useSettledCards({
+    still: fixed || player == null || drag.live
+  })
+  const dragging = drag.live
+  useLayoutEffect(() => {
+    if (dragging) end()
+  }, [dragging, end])
+  // What a drag does to the slot is Reanimated's alone.
+  const atRest = useRef(height)
+  if (!dragging) atRest.current = height
+  const card = useRef<React.ComponentRef<typeof View>>(null)
+  // `onLayout` comes a frame after the card is drawn: until then its slot, and
+  // the button around it, would be as tall as the last card or a guess. So the
+  // height is read in the commit too, and drawn with it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (dragging) return
+    const now = heightOf(card.current) ?? 0
+    // Not laid out, it has none, and its slot stays as it was.
+    if (now > 0) setHeight(now)
+  })
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
@@ -228,9 +283,13 @@ export function RosterCardSlot({
     // only a sliver along its top would take a drop.
     <Animated.View
       key={layout.animated ? 'animated' : 'still'}
-      style={layout.animated ? style : undefined}
+      // The height at rest is plain style as well, last, as what Reanimated
+      // gives React stays the first height it drew: a phone's UI thread hears
+      // of the shared value only after it has drawn the commit that set it.
+      style={layout.animated ? [style, { height: atRest.current }] : undefined}
     >
       <View
+        ref={card}
         onLayout={event => {
           setHeight(event.nativeEvent.layout.height)
         }}
@@ -239,7 +298,9 @@ export function RosterCardSlot({
           opacity: layout.opacity
         }}
       >
-        {children}
+        <Animated.View ref={measured} style={settling}>
+          {children}
+        </Animated.View>
       </View>
     </Animated.View>
   )

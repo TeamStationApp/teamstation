@@ -114,6 +114,27 @@ const bundle = async entry =>
       {
         name: 'native-initials-measurement-unit',
         setup(build) {
+          // `phoneDefensiveField` is the field with the phones' drag card: a
+          // second copy of it beside the web's.
+          build.onResolve({ filter: /\/DefensiveField$/ }, args =>
+            args.importer.endsWith('/test/phoneDefensiveField.tsx')
+              ? {
+                  path: resolve('src/app/scoring/DefensiveField.tsx'),
+                  suffix: '?phone'
+                }
+              : undefined
+          )
+          build.onLoad({ filter: /\/DefensiveField\.tsx$/ }, args =>
+            args.suffix === '?phone'
+              ? {
+                  contents: readFileSync(args.path, 'utf8').replace(
+                    "from './RosterDrag'",
+                    "from './RosterDrag.native'"
+                  ),
+                  loader: 'tsx'
+                }
+              : undefined
+          )
           build.onLoad({ filter: /app\/tv\/remote\.ts$/ }, args => ({
             contents: readFileSync(args.path, 'utf8').replace(
               "import * as ReactNative from 'react-native'",

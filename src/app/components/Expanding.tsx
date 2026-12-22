@@ -275,7 +275,12 @@ const web = Platform.OS === 'web'
  * from nothing would learn its padding's height alone, ease to that, and
  * jump to its full height at the end.
  */
-export const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
+export const clippingOn = (
+  os: typeof Platform.OS
+): { overflow: 'hidden' | 'scroll' } => ({
+  overflow: os === 'web' ? 'hidden' : 'scroll'
+})
+export const clipping = clippingOn(Platform.OS)
 
 /**
  * The least height it is drawn at. On a phone, Yoga gives what is inside a
@@ -283,7 +288,9 @@ export const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
  * one would never learn how high its content is: it keeps a sliver, less
  * than a pixel.
  */
-export const LEAST_HEIGHT = web ? 0 : 0.1
+export const leastHeightOn = (os: typeof Platform.OS): number =>
+  os === 'web' ? 0 : 0.1
+export const LEAST_HEIGHT = leastHeightOn(Platform.OS)
 
 /** One item of `useKept`: shut while it collapses after it was taken away. */
 export interface Kept<T> {

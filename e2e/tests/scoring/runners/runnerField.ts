@@ -7,7 +7,7 @@ import type { GameState } from '../../../../src/common/scoring/state'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
-import { installSceneProbe } from '../../../rigs/fieldPointer'
+import type { Page } from '../../../core/web'
 import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import {
   nativeRunnerGeometry,
@@ -36,6 +36,8 @@ export interface ScoringField {
   readOffense: () => Promise<GameState['liveData']['linescore']['offense']>
   m: any
   web: boolean
+  /** The page, to read, on the web alone. */
+  page?: Page
   /** Taps the control the screen labels `label`, once it is enabled. */
   tap: (label: string) => Promise<void>
   /** Waits until something on screen reads or is labelled `label`. */
@@ -64,11 +66,13 @@ export interface ScoringField {
 
 /**
  * Seeds the game with `seed` (walks and outs, through the scorer's API
- * session), signs the scorekeeper in and opens the game's Score screen.
+ * session), signs the scorekeeper in and opens the game's Score screen, in a
+ * browser in a window of `size`.
  */
 export async function openScoringField(
   ctx: HarnessContext,
-  seed: ScoringAction[]
+  seed: ScoringAction[],
+  size = PHONE_PORTRAIT
 ): Promise<ScoringField> {
   const world = await ctx.fixture('coach-game')
   const { TeamStationClient } = await import('../../../../src/common/api')
@@ -94,9 +98,8 @@ export async function openScoringField(
   }
   if (seed.length > 0) await scoreSeed(seed)
 
-  const app = await openScorer(ctx, 'scorekeeper', PHONE_PORTRAIT)
+  const app = await openScorer(ctx, 'scorekeeper', size)
   const { m, web } = app
-  if (web != null) await installSceneProbe(web.page)
   const labels = async (pattern: RegExp): Promise<string[]> => {
     if (web != null)
       return await web.page.evaluate((source: string) => {
@@ -252,6 +255,7 @@ export async function openScoringField(
     readOffense,
     m,
     web: web != null,
+    page: web?.page,
     tap:
       web == null
         ? app.tap

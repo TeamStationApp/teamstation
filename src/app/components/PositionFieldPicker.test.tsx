@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { View } from 'react-native'
 
 import type { PlayerPosition } from '../../common/playerSettings'
+import { expectCrosses } from '../../test/easedIn'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   FIELD_HEIGHT,
@@ -93,4 +95,43 @@ describe('PositionFieldPicker', function () {
     expect(toggle('CF').getAttribute('aria-selected')).equals('true')
     expect(toggle('C').getAttribute('aria-selected')).equals('false')
   })
+
+  it(
+    'eases a position’s colours as it is chosen, and dims the field’s as it is disabled',
+    steadily(async () => {
+      await show(200)
+      const draw = async (
+        positions: PlayerPosition[],
+        disabled: boolean
+      ): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <View style={{ width: 200 }}>
+                <PositionFieldPicker
+                  positions={positions}
+                  disabled={disabled}
+                  onToggle={() => undefined}
+                />
+              </View>
+            </ThemeProvider>
+          )
+        })
+      }
+      await expectCrosses(
+        () => getComputedStyle(toggle('SS')).backgroundColor,
+        async () => {
+          await draw(['SS'], false)
+        }
+      )
+      expect(toggle('SS').style.opacity).equals('1')
+      await expectCrosses(
+        () => toggle('SS').style.opacity,
+        async () => {
+          await draw(['SS'], true)
+        }
+      )
+      expect(toggle('SS').style.opacity).equals('0.5')
+    })
+  )
 })

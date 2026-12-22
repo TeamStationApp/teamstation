@@ -1957,6 +1957,14 @@ export class ScoringSession {
     this.mutationPending = false
     this.context = fresh.context
     this.readSwap = fresh.readSwap
+    // A roster a read brought in is stored under the pitch scored on top of
+    // it, and reads back like a lineup somebody saved: it is still nobody's,
+    // so no Undo comes to offer it.
+    for (const [index, action] of fresh.log.entries()) {
+      const held = this.log[index]
+      if (held == null || !samePlayAction(held, action)) break
+      if (this.readActions.has(held)) fresh.readActions.add(action)
+    }
     this.readActions = fresh.readActions
     this.passedOver = undefined
     this.lineupsBase = fresh.lineupsBase

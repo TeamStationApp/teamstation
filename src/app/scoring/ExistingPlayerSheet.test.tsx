@@ -6,17 +6,26 @@ import { KeyboardAvoidingView, Platform } from 'react-native'
 
 import { ROSTER_CANDIDATE_MAX, type RosterCandidate } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { pass } from '../../test/easedIn'
 import {
   candidate,
   FakeCandidateClient,
   page
 } from '../../test/fakeCandidateClient'
 import { heldTimers } from '../../test/fakeScreenScope'
+import {
+  endModalAnimations,
+  preferMotion,
+  restoreMotion
+} from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
+import { takeTime } from '../../test/realTimings'
 import { eventually } from '../../test/testTime'
+import { ModalPresenceProvider } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ExistingPlayerSheet } from './ExistingPlayerSheet'
 import { ScoringCandidateCard } from './ScoringCandidateCard'
+import { ScoringSheet } from './ScoringSheet'
 
 let root: Root | undefined
 let timers: ReturnType<typeof heldTimers> | undefined
@@ -43,7 +52,7 @@ interface Fiber {
 }
 /** The props the sheet gives its KeyboardAvoidingView, read off React's tree. */
 function avoidingProps(): Record<string, unknown> | undefined {
-  const host = document.querySelector('[data-testid="Candidate list"]')!
+  const host = document.querySelector('[data-testid="Player search field"]')!
   const key = Object.keys(host).find(one => one.startsWith('__reactFiber'))!
   for (
     let fiber: Fiber | null | undefined = (
@@ -54,6 +63,34 @@ function avoidingProps(): Record<string, unknown> | undefined {
   )
     if (fiber.type === KeyboardAvoidingView) return fiber.memoizedProps
   return undefined
+}
+/** The box the search field stands in, and a layout of it at a height. */
+function fieldBox(): {
+  box: HTMLElement
+  lay: (height: number) => Promise<void>
+} {
+  const host = document.querySelector('[data-testid="Player search field"]')!
+  const key = Object.keys(host).find(one => one.startsWith('__reactFiber'))!
+  let fiber: Fiber | null | undefined = (
+    host as unknown as Record<string, Fiber>
+  )[key]
+  while (
+    fiber != null &&
+    (fiber.memoizedProps?.pointerEvents !== 'box-none' ||
+      fiber.memoizedProps.onLayout == null)
+  )
+    fiber = fiber.return
+  const laidOut = fiber!.memoizedProps!.onLayout as (event: unknown) => void
+  let box = host.parentElement!
+  while (window.getComputedStyle(box).bottom !== '0px') box = box.parentElement!
+  return {
+    box,
+    lay: async height => {
+      await act(async () => {
+        laidOut({ nativeEvent: { layout: { height } } })
+      })
+    }
+  }
 }
 /** The props the sheet hands LegendList, read off React's tree. */
 function listProps(): {
@@ -294,6 +331,7 @@ describe('ExistingPlayerSheet', function () {
     )
     // Typing narrows the phone's people at once.
     await type('aar')
+    await pass(200)
     expect(node('Choose Shohei O')).equals(null)
   })
 
@@ -311,8 +349,157 @@ describe('ExistingPlayerSheet', function () {
     expect(field.readOnly || field.disabled).equals(false)
     expect(fake.asks).has.length(0)
     await type('zz')
+    await pass(200)
     expect(node('Choose Mookie B')).equals(null)
     expect(fake.asks).has.length(0)
+  })
+
+  it('leaves its list the room the field takes, also while the field is away', async () => {
+    const fake = await mount()
+    await answer(fake, [candidate('Mookie Betts')])
+    // What the list is drawn with, its content's room under the last row.
+    const leaves = (px: number): boolean =>
+      [...document.querySelectorAll('[data-testid="Candidate list"] *')].some(
+        part => window.getComputedStyle(part).paddingBottom === `${px}px`
+      )
+    const { lay } = fieldBox()
+    expect(leaves(60)).equals(true)
+    await lay(60)
+    expect(leaves(72)).equals(true)
+    await lay(0)
+    expect(leaves(72)).equals(true)
+  })
+})
+
+describe('ExistingPlayerSheet motion', function () {
+  let atOnce: (() => void) | undefined
+  afterEach(async () => {
+    atOnce?.()
+    atOnce = undefined
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    timers?.restore()
+    timers = undefined
+    restoreRects?.()
+    restoreRects = undefined
+    restoreMotion()
+    document.body.innerHTML = ''
+  })
+  const spinner = (): Element | null =>
+    document.querySelector('[data-testid="Candidates loading"]')
+  /** The layer of the box a node is drawn in. */
+  const layerOf = (one: Element): HTMLElement =>
+    one.closest<HTMLElement>('[style*="opacity"][style*="absolute"]')!
+
+  for (const reduced of [false, true])
+    it(`cross-fades its spinner, list and message in one box, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      preferMotion(reduced)
+      const fake = await mount()
+      const waiting = spinner()!
+      // The box in the commit that begins the fade, before any frame of it:
+      // on a busy machine the fade can be over by the test's next line.
+      const old = layerOf(waiting)
+      const crossing = old.parentElement!
+      let began: { waits: boolean; next: Element; opacity: number } | undefined
+      const watch = new window.MutationObserver(() => {
+        if (began != null || old.getAttribute('aria-hidden') !== 'true') return
+        const next = crossing.lastElementChild as HTMLElement
+        began = {
+          waits: waiting.isConnected && crossing.contains(old),
+          next,
+          opacity: Number(next.style.opacity)
+        }
+      })
+      watch.observe(document.body, {
+        attributes: true,
+        childList: true,
+        subtree: true
+      })
+      await answer(fake, [candidate('Mookie Betts')])
+      watch.disconnect()
+      expect(began?.waits, 'fading out').equals(true)
+      const row = node('Choose Mookie B')!
+      expect(layerOf(row)).equals(began!.next).and.not.equals(old)
+      expect(began!.opacity).lessThan(1)
+      await pass(200)
+      expect(waiting.isConnected).equals(false)
+      expect(layerOf(row).style.opacity).equals('1')
+      const list = document.querySelector('[data-testid="Candidate list"]')!
+      // More rows join the same list.
+      await type('Moo')
+      expect(document.querySelector('[data-testid="Candidate list"]')).equals(
+        list
+      )
+      await act(async () => {
+        timers!.fire()
+      })
+      await answer(fake, [])
+      expect(text()).includes('No players match “Moo”.')
+      if (row.isConnected)
+        expect(window.getComputedStyle(layerOf(row)).pointerEvents).equals(
+          'none'
+        )
+      await pass(200)
+      expect(node('Choose Mookie B')).equals(null)
+    })
+
+  it('hides its field while a sheet over it is drawn, its slide out included', async () => {
+    preferMotion(false)
+    atOnce = takeTime()
+    timers = heldTimers(500)
+    restoreRects = measureBoxes()
+    const fake = new FakeCandidateClient()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (over: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <ModalPresenceProvider>
+              <ExistingPlayerSheet
+                client={fake.client}
+                teamId="tem_falcons"
+                onChoose={() => undefined}
+                onClose={() => undefined}
+              >
+                {over && (
+                  <ScoringSheet title="Over" onClose={() => undefined}>
+                    {null}
+                  </ScoringSheet>
+                )}
+              </ExistingPlayerSheet>
+            </ModalPresenceProvider>
+          </ThemeProvider>
+        )
+      })
+    }
+    await draw(false)
+    expect(node('Search players')).not.equals(null)
+    // Its box keeps its height for as long as the field is away: the field
+    // fades out of the page's flow, and would drop with an empty box's top.
+    const { box, lay } = fieldBox()
+    const kept = (): string => window.getComputedStyle(box).minHeight
+    await lay(60)
+    expect(kept(), 'free to change size on show').not.equals('60px')
+    await draw(true)
+    expect(kept(), 'as the field begins to go').equals('60px')
+    await pass(200)
+    expect(node('Search players')).equals(null)
+    expect(kept(), 'while it is away').equals('60px')
+    expect(window.getComputedStyle(box).pointerEvents).equals('none')
+    await draw(false)
+    await pass(200)
+    expect(text()).includes('Over')
+    expect(node('Search players'), 'the sheet is still leaving').equals(null)
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(text()).not.includes('Over')
+    expect(node('Search players')).not.equals(null)
+    expect(kept(), 'back on show').not.equals('60px')
   })
 })
 
@@ -379,8 +566,15 @@ describe('ScoringCandidateCard', function () {
       await mount()
       expect(avoidingProps()?.behavior).equals('height')
       // The view holding the list and field: the avoiding view's parent.
-      const list = document.querySelector('[data-testid="Candidate list"]')!
-      const holder = list.parentElement!.parentElement! as HTMLElement & {
+      let shell: Element | null = document.querySelector(
+        '[data-testid="Player search field"]'
+      )
+      while (
+        shell != null &&
+        shell.parentElement?.dataset.testid !== 'Scoring sheet content'
+      )
+        shell = shell.parentElement
+      const holder = shell as HTMLElement & {
         __reactLayoutHandler: (event: object) => void
       }
       // Laid out 240 points down the window, under the sheet's title.

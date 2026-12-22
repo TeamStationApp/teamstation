@@ -19,6 +19,9 @@ import {
 } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { expectEases, layOutAll, pass, untilGone } from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
+import { leaveRosters } from '../../test/rosterSheet'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { CachingClient } from '../sync/cachingClient'
@@ -147,7 +150,8 @@ describe('local scoring controls', function () {
       expect(document.body.textContent).includes('Drag hitter to other box')
       expect((await scoringPreferences.read('scorer')).shown).equals(appearance)
       await click('OK')
-      expect(document.querySelector('[aria-label="OK"]')).equals(null)
+      expect((await scoringPreferences.read('scorer')).shown).equals(appearance)
+      await untilGone('OK')
     }
     await mount(client)
     expect(document.querySelector('[aria-label="OK"]')).equals(null)
@@ -158,7 +162,33 @@ describe('local scoring controls', function () {
     await mount(client)
     expect(document.querySelector('[aria-label="OK"]')).not.equals(null)
     await click('Ball')
-    expect(document.querySelector('[aria-label="OK"]')).equals(null)
+    expect(document.body.textContent).includes(
+      '1 balls 0 strikes 0 outs · Pitches 1'
+    )
+    await untilGone('OK')
+  })
+  it('takes one press on the help, and none while it fades out', async function () {
+    await mount(clientForSwitchHitter())
+    // Faded in, so that it has a way out.
+    await pass(200)
+    const shown = async (): Promise<number> =>
+      (await scoringPreferences.read('scorer')).shown
+    const score = (): string | null => document.body.textContent
+    const before = score()
+    await click('OK')
+    const leaving = document.querySelector('[aria-label="OK"]')!
+    const fading = leaving.closest('[aria-hidden="true"]')
+    expect(fading, 'fading').not.equals(null)
+    // A finger passes through it; `click` here would reach it all the same.
+    expect(window.getComputedStyle(fading!).pointerEvents).equals('none')
+    await click('OK')
+    expect(await shown()).equals(1)
+    expect(score()).equals(before)
+    await untilGone('OK')
+    expect(await shown()).equals(1)
+    expect(document.body.textContent).includes(
+      '0 balls 0 strikes 0 outs · Pitches 0'
+    )
   })
   it('reserves the limited batting-side tutorial for switch profiles', async function () {
     for (const side of ['left', 'right'] as const) {
@@ -430,7 +460,7 @@ describe('saving from the scoring screen', function () {
     expect(document.querySelector('[aria-label="Save Rosters"]')).not.equals(
       null
     )
-    await click('Cancel')
+    await leaveRosters()
     expect(document.body.textContent).includes('2 balls')
   })
 
@@ -467,7 +497,7 @@ describe('saving from the scoring screen', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
-    await click('Cancel')
+    await leaveRosters()
     await settle()
     await click('Undo Called Strike')
     expect(document.body.textContent).includes('1 balls 0 strikes')
@@ -1389,22 +1419,59 @@ describe('swapping from the scoring menu', function () {
   })
 
   it('on a phone, opens the sheet again to say why a swap could not be queued', async function () {
+    const restoreMotion = preferMotion(false)
     const queued = await swappable({ phone: { chains: {}, games: {} } })
     const client = queued.client()
-    client.queueSwap = async () => {
-      throw new Error(
-        'This game is not on the phone yet. Try again in a moment.'
-      )
-    }
+    let refuse: () => void = () => undefined
+    client.queueSwap = async () =>
+      await new Promise<never>((_resolve, reject) => {
+        refuse = () => {
+          reject(
+            new Error(
+              'This game is not on the phone yet. Try again in a moment.'
+            )
+          )
+        }
+      })
     await click(MENU)
     await click(SWAP)
-    await click('Confirm Swap')
-    await settle()
+    const putLayoutBack = layOutAll()
+    try {
+      await click('Confirm Swap')
+      await settle()
+      const reason = (): Element | null =>
+        [...document.querySelectorAll('[role="alert"]')].find(
+          node =>
+            node.textContent ===
+            'This game is not on the phone yet. Try again in a moment.'
+        ) ?? null
+      // The reason grows in under the question, and shrinks out as the swap
+      // is confirmed again.
+      await expectEases({
+        find: reason,
+        side: 'marginTop',
+        gap: 12,
+        reduced: false,
+        show: async () => {
+          await act(async () => {
+            refuse()
+          })
+        },
+        hide: async () => {
+          await click('Confirm Swap')
+        }
+      })
+      await act(async () => {
+        refuse()
+      })
+      await settle()
+      expect(reason()).not.equals(null)
+    } finally {
+      putLayoutBack()
+      restoreMotion()
+    }
     expect(document.querySelector('[aria-label="Confirm Swap"]')).not.equals(
       null
-    )
-    expect(document.body.textContent).includes(
-      'This game is not on the phone yet. Try again in a moment.'
     )
     expect(queued.opens()).equals(1)
   })

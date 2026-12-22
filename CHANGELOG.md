@@ -172,6 +172,10 @@
 - changed: The scoring sheets that ask about a play (why a runner moved, who made the error, who put a runner out, the tiebreaker) and dictation's questions show their options as gray pills with space between them, in a sheet no taller than 80% of the screen
 - changed: Those sheets slide away as they came and ease from one question to the next, and with Reduce Motion on every scoring sheet fades instead of sliding
 - changed: End Game is only in the scoring menu, no longer on each question about a play
+- changed: Set Team Rosters shows Back until something is changed, and then a red Cancel that discards the changes and stays on the screen; on a coach's game screen Cancel shows only while there are changes
+- changed: Save Rosters lights only once something is changed, also on a lineup nobody has saved yet; a coach shown their own default lineup in place of the roster order can still save it as it stands
+- changed: A roster that could not be saved says why above Save Rosters
+- changed: On the roster screens, lineups, messages, tabs, the game plan and dictation's chat ease from one state to the next, and every scoring sheet, dialog and notice leaves as it came; so do the microphone and the words and questions over it, player cards, a player's hands and positions, and the guardians dialog
 - fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
@@ -181,6 +185,13 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+- fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
+- fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
+- fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored
+- fixed: On a coach's game screen, Save Rosters keeps the saved lineup in view; the order it replaced no longer comes back for a moment, or stays, as if the save had been lost
+- fixed: On a coach's game screen, a lineup the server refuses stays in view until the coach chooses Try Again or Use Server's Copy; the server's order no longer replaces it
+- fixed: On phones, the Roster tab of Set Team Rosters stays where it was scrolled after a look at another tab, and no longer jumps back later to where it was before
+- fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 
 ## 1.6.2 (2026-12-18)
 

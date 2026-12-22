@@ -1,8 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, Profiler } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { preferMotion, settle } from '../../test/gameFormDom'
+import { onPlatform } from '../../test/heldSheets'
+import { steadily } from '../../test/steadyClock'
 import {
   RosterCardSlot,
   rosterSlotCardStyle,
@@ -174,6 +178,151 @@ describe('roster card slot', function () {
     })
     expect(cardView('lineup').style.opacity).equals('1')
   })
+
+  it('opens at a height of its own where none can be measured: a lineup row taller than a roster card', async function () {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={new RosterGesture(() => undefined)}>
+          <RosterCardSlot source="a" target="lineup-0" player={1}>
+            <span>One</span>
+          </RosterCardSlot>
+          <RosterCardSlot source="b" player={2}>
+            <span>Two</span>
+          </RosterCardSlot>
+        </RosterContext.Provider>
+      )
+    })
+    const [row, card] = [...host.children] as HTMLElement[]
+    expect(row.style.height).equals('54px')
+    expect(card.style.height).equals('48px')
+  })
+
+  for (const system of ['web', 'ios'] as const)
+    it(`is as tall as its card from the first draw, before any layout is told, on ${system}`, async function () {
+      const platform = system === 'web' ? () => undefined : onPlatform(system)
+      const proto = window.HTMLElement.prototype
+      const offset = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+      // The card's box is what is laid out, not the slot's own guess.
+      let tall = 28
+      Object.defineProperty(proto, 'offsetHeight', {
+        configurable: true,
+        get: () => tall
+      })
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ x: 0, y: 0, width: 100, height: tall })
+      })
+      const engine = new RosterGesture(() => undefined)
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      /** The slot as React alone commits it, before Reanimated hears of it. */
+      const draw = async (): Promise<string> => {
+        let drawn = ''
+        await act(async () => {
+          flushSync(() => {
+            root!.render(
+              <RosterContext.Provider value={engine}>
+                <RosterCardSlot source="p" target="defense-P" player={1} fixed>
+                  <span>{`P ${tall}`}</span>
+                </RosterCardSlot>
+              </RosterContext.Provider>
+            )
+          })
+          drawn = slot().style.height
+        })
+        return drawn
+      }
+      const slot = (): HTMLElement => host.firstElementChild as HTMLElement
+      const lift = async (preview: RosterPreview | null): Promise<void> => {
+        await act(async () => {
+          engine.preview = preview
+          for (const listen of engine.listeners) listen(preview)
+        })
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 300))
+        })
+      }
+      try {
+        expect(await draw()).equals('28px')
+        expect(slot().style.height, 'once Reanimated has drawn').equals('28px')
+        // The card is drawn taller: so is its slot, in that same draw.
+        tall = 40
+        expect(await draw()).equals('40px')
+        expect(slot().style.height).equals('40px')
+        // In a tab not on show it has no height, and keeps the one it had.
+        tall = 0
+        expect(await draw()).equals('40px')
+        // Lifted it closes, whatever is drawn meanwhile, and opens again.
+        tall = 40
+        await lift(lifted({ source: 'p' }))
+        expect(slot().style.height).equals('0px')
+        tall = 44
+        await draw()
+        expect(slot().style.height, 'still closed').equals('0px')
+        await lift(null)
+        expect(slot().style.height).equals('44px')
+      } finally {
+        Object.defineProperty(proto, 'offsetHeight', offset)
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+        platform()
+      }
+    })
+
+  it(
+    'eases closed as its card is lifted, and eases the gap for a card open and shut',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const engine = new RosterGesture(() => undefined)
+        const host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <RosterContext.Provider value={engine}>
+              <RosterCardSlot source="a" player={1}>
+                <span>One</span>
+              </RosterCardSlot>
+              <RosterCardSlot source="b" target="lineup-0" player={2}>
+                <span>Two</span>
+              </RosterCardSlot>
+            </RosterContext.Provider>
+          )
+        })
+        const [held, under] = [...host.children] as HTMLElement[]
+        const say = async (preview: RosterPreview): Promise<void> => {
+          await act(async () => {
+            engine.preview = preview
+            for (const listen of engine.listeners) listen(preview)
+          })
+        }
+        const gap = card.height + ROSTER_CARD_GAP
+        const over = lifted({ source: 'a', target: 'lineup-0', edge: 'before' })
+        await say(over)
+        await settle(50)
+        expect(parseFloat(held.style.height)).greaterThan(0).and.lessThan(48)
+        expect(parseFloat(under.style.marginTop))
+          .greaterThan(0)
+          .and.lessThan(gap)
+        await settle(200)
+        expect(held.style.height).equals('0px')
+        expect(under.style.marginTop).equals(`${gap}px`)
+        await say(lifted({ source: 'a' }))
+        await settle(50)
+        expect(parseFloat(under.style.marginTop))
+          .greaterThan(0)
+          .and.lessThan(gap)
+        await settle(200)
+        expect(under.style.marginTop).equals('0px')
+      } finally {
+        restore()
+      }
+    })
+  )
 
   it('opens the slot a fielder was dragged out of as a new view, so the 0 height his drag wrote is gone (N2)', async function () {
     const engine = new RosterGesture(() => undefined)

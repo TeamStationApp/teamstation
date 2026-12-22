@@ -19,6 +19,7 @@ import {
   until,
   waitForBook
 } from '../../../rigs/scoring/scorerSheets'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 
 /**
  * The scoring screen's sheets as a scorekeeper of both teams drives them,
@@ -187,7 +188,7 @@ export async function behavior(run: Sheets): Promise<void> {
   await s.menu('Set Team Rosters')
   await s.reach(gerrit)
   await s.shown(`${gerrit}, jersey 12, bats right, throws right, edit settings`)
-  await s.tap('Cancel')
+  await s.tap('Back')
   await s.shown('Undo ')
   await s.tapStarts('Undo ')
   await waitForBook(run, book => !savedRoster(book), 'the undone game roster')
@@ -195,7 +196,7 @@ export async function behavior(run: Sheets): Promise<void> {
   // Undo reverses the game edit. The created team account still exists.
   await s.reach(gerrit)
   await s.shown(`${gerrit}, jersey 12, bats right, throws right, edit settings`)
-  await s.tap('Cancel')
+  await s.tap('Back')
   for (const [label, undo] of [
     ['End Half Inning', 'Undo End half inning'],
     ['End Game', 'Undo End game']
@@ -217,9 +218,9 @@ export async function openErrorDecision(run: Sheets): Promise<void> {
   await s.tap('Swing in Play')
   await s.tap('Error')
   if (s.web != null) {
-    const { maestroDriver, setTrajectory, tapFielder } =
+    const { setTrajectory, tapFielder } =
       await import('../../../rigs/fieldPointer')
-    const pointer = maestroDriver(s.m)
+    const pointer = fieldDriver(s.m)
     await tapFielder(pointer, 'P')
     await setTrajectory(pointer)
   } else {
@@ -319,7 +320,7 @@ export async function endGameBehavior(run: Sheets): Promise<void> {
   await open(run)
   await s.menu('Set Team Rosters')
   await s.shown('Roster')
-  await s.tap('Cancel')
+  await s.tap('Back')
   await s.menu('End Game')
   if (s.native) await s.shown('End the game at Owls 0, Hawks 0')
   else {
@@ -451,8 +452,8 @@ async function placeholderCount(run: Sheets, count: number): Promise<void> {
   }
   await s.tap('Create')
   await s.shown('Create Player')
-  // Creating them closes the player form (a Cancel now would close the roster
-  // sheet); the new players' Add … to Lineup rows are on the Lineup tab.
+  // Creating them closes the player form (a Cancel now would drop them from
+  // the draft); the new players' Add … to Lineup rows are on the Lineup tab.
   await s.tap('Lineup')
   await s.reach(count === 1 ? 'Add OWLS A to Lineup' : 'Add OWLS P to Lineup', {
     top: 200,
@@ -507,7 +508,7 @@ async function shells(run: Sheets, section: string): Promise<void> {
     await s.tap('Done')
   }
   await s.menu('Set Team Rosters')
-  await s.shown('^Save Rosters$')
+  await s.shown('^Defense$')
   await s.tap('Lineup')
   await capture(run, 'roster-lineup')
   await s.tap('Defense')
@@ -528,7 +529,7 @@ async function shells(run: Sheets, section: string): Promise<void> {
   await capture(run, 'placeholders')
   await s.tap('Cancel')
   await s.tap('Cancel')
-  await s.tap('Cancel')
+  await s.tap('Back')
 }
 
 /** The tiebreaker, Overrides, End Half Inning, End Game and Exit, captured. */
@@ -739,7 +740,8 @@ function section(name: string): HarnessScenario {
         await run.s.tap('Create Placeholder Player')
         await run.s.shown('Select number of players to create')
         await capture(run, 'placeholders')
-        for (let i = 0; i < 3; i++) await run.s.tap('Cancel')
+        for (let i = 0; i < 2; i++) await run.s.tap('Cancel')
+        await run.s.tap('Back')
         return
       case 'basic':
       case 'player':

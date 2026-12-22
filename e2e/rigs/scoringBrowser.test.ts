@@ -517,6 +517,17 @@ describe('scoringBrowser', function () {
       expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { point: '5,40' }])
     })
 
+    it('waits for a sheet that has yet to rise into the window', async function () {
+      this.timeout(10000)
+      const { ctx } = fakeContext()
+      const below = { x: 5, y: 1762, inside: false }
+      const risen = { x: 5, y: 700, inside: true }
+      const fake = fakeSession([], [below, below, below, risen, risen])
+      const browser = new Browser(ctx, fake.session, fake.session.page)
+      await browser.tap('Confirm Swap')
+      expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { point: '5,700' }])
+    })
+
     it('reads the page', async function () {
       const { ctx } = fakeContext()
       const fake = fakeSession([

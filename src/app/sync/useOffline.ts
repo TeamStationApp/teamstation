@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -238,6 +238,72 @@ export function useOutboxNotice(
   return notice == null
     ? undefined
     : { text: notice.message, reread: notice.reread === true, dismiss }
+}
+
+/**
+ * Waits until none of `gameId`'s queued writes is on its way: each was
+ * answered by the server, or the server stopped them. A read of the game
+ * asked before that answers without them. False once the screen has gone or
+ * shows another game: nothing is left to read for. A plain client queues
+ * nothing, so nothing is waited for.
+ */
+export function useGameSent(
+  client: TeamStationClient,
+  gameId: string
+): () => Promise<boolean> {
+  const waiting = useRef(new Set<(live: boolean) => void>())
+  useEffect(() => {
+    if (!(client instanceof CachingClient)) return
+    const waits = waiting.current
+    const wake = (live: boolean): void => {
+      for (const settle of waits) settle(live)
+      waits.clear()
+    }
+    // The queue is handed over with each change. Only one that holds nothing
+    // of the game to send is worth another look: it may have been read before
+    // a write queued since.
+    const unsubscribe = client.subscribeOutbox(summary => {
+      if (!sending(summary, gameId)) wake(true)
+    })
+    return () => {
+      unsubscribe()
+      wake(false)
+    }
+  }, [client, gameId])
+  return useCallback(async () => {
+    if (!(client instanceof CachingClient)) return true
+    for (;;) {
+      // Heard from before the queue is looked at, so no change is missed.
+      let settle: (live: boolean) => void = () => undefined
+      const changed = new Promise<boolean>(resolve => {
+        settle = resolve
+      })
+      waiting.current.add(settle)
+      if (!sending(await client.outboxSummary(), gameId)) {
+        waiting.current.delete(settle)
+        return true
+      }
+      if (!(await changed)) return false
+    }
+  }, [client, gameId])
+}
+
+/** Whether `summary` holds a write of `gameId`'s that is still to be sent. */
+function sending(summary: OutboxSummary, gameId: string): boolean {
+  return (
+    (summary.chains[`game:${gameId}`] ?? 0) > 0 && summary.games[gameId] == null
+  )
+}
+
+/** `CachingClient.heldLineup`; a plain client queues nothing. */
+export async function heldLineup(
+  client: TeamStationClient,
+  gameId: string,
+  side: 'away' | 'home'
+): Promise<ReadonlyMap<number, number | null> | undefined> {
+  return client instanceof CachingClient
+    ? await client.heldLineup(gameId, side)
+    : undefined
 }
 
 /** Why `gameId`'s queued writes are held on the phone, if they are. */

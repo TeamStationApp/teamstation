@@ -1,6 +1,5 @@
 import { strict as assert } from 'node:assert'
 
-import { checkMotion } from '../../../core/motion'
 import type { HarnessContext } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import {
@@ -13,11 +12,16 @@ import {
   whoPutOut
 } from '../../../rigs/scoring/decisionSheets'
 import {
+  rest,
+  sampleStep,
+  slowMotion,
+  startFilm
+} from '../../../rigs/scoring/motionSteps'
+import {
   basesOf,
   gone,
   labelled,
   overrideBases,
-  resize,
   type Scoring,
   shot,
   shown,
@@ -181,31 +185,6 @@ async function eachStep(
   })
 }
 
-/** How many times slower the page's motion plays while it is measured. */
-const SLOWER = 3
-
-/**
- * Slows the page's animations alike: the clock Reanimated reads, and the
- * browser's own slide of a modal, which takes 250 ms. Every move keeps its
- * path and has more frames to be judged by, on a machine that draws a page
- * only some fifteen times a second. (DevTools' playback rate would not do:
- * it slows the time a frame is given, not `performance.now`, and Reanimated
- * then stands still.)
- */
-async function slowMotion(s: Scoring): Promise<void> {
-  await s.page.evaluate(`(() => {
-    const now = performance.now.bind(performance)
-    const frame = window.requestAnimationFrame.bind(window)
-    const start = now()
-    const slowed = t => start + (t - start) / ${SLOWER}
-    performance.now = () => slowed(now())
-    window.requestAnimationFrame = run => frame(t => run(slowed(t)))
-    const style = document.createElement('style')
-    style.textContent = '* { animation-duration: ${250 * SLOWER}ms !important }'
-    document.head.append(style)
-  })()`)
-}
-
 /**
  * Those steps measured frame by frame. Nothing films them meanwhile, the
  * check's own strip included, so the page keeps the frames it can draw.
@@ -215,52 +194,43 @@ async function sampled(
   reducedMotion: boolean
 ): Promise<void> {
   await withScoring(ctx, { size: PHONE, reducedMotion }, async s => {
-    await slowMotion(s)
+    await slowMotion(s.page)
     await eachStep(s, async (label, act) => {
-      const check = await checkMotion(s.page, label, act, {
-        dir: ctx.artifact(`motion-${reducedMotion ? 'reduced' : 'normal'}`),
-        reducedMotion,
-        strict: !reducedMotion,
-        strip: false,
-        maxMs: 6000 * SLOWER,
-        ignore: [
-          // The field's own: the runner under the scorer's finger, the
-          // players' nameplates and the targets he is dropped on.
-          /^(Player|#)\s?\d/,
-          /^(Safe|Out)( drag target)?$/,
-          // React Native for Web names a modal's own box only once it is up;
-          // the sheet in it is what is drawn.
-          '[dialog]'
-        ]
-      })
-      assert(check.changed, `${label} was sampled`)
-      // With Reduce Motion the sheet takes the next question's height at once,
-      // and only the fades play: nothing slides.
-      if (reducedMotion)
-        assert.deepEqual(
-          check.flags.filter(flag => flag.kind === 'reduced-slide'),
-          [],
-          `${label} only fades`
-        )
+      await sampleStep(ctx, s.page, label, act, { reducedMotion })
     })
   })
 }
 
 /** The same steps again, on film, as slow. */
 async function filmed(ctx: HarnessContext): Promise<void> {
-  const path = ctx.artifact('decision-sheet-motion.mp4')
   await withScoring(ctx, { size: PHONE }, async s => {
-    await slowMotion(s)
-    let rolling = false
+    await slowMotion(s.page)
+    let stop: (() => Promise<void>) | undefined
     await eachStep(s, async (_, act) => {
-      if (!rolling) await s.m.startRecording({ path })
-      rolling = true
+      stop ??= await startFilm(ctx, s.m, 'decision-sheet-motion.mp4')
       await act()
-      // Long enough to see each at rest.
-      await new Promise(resolve => setTimeout(resolve, 900))
+      await rest()
     })
-    await s.m.stopRecording({ path })
+    await stop?.()
   })
+}
+
+/**
+ * The same screen, each control it presses first scrolled into its sheet's
+ * view: in a window this short Overrides opens with the bases behind the
+ * sheet's fixed footer, and a control there reads as covered, which `press`
+ * waits out, not as scrolled out of its list, which it would scroll to.
+ */
+function scrolledTo(s: Scoring): Scoring {
+  const press: Scoring['scorer']['press'] = async (css, what) => {
+    await shown(s, css)
+    await s.page.evaluate(
+      `Array.from(document.querySelectorAll(${JSON.stringify(css)})).filter(node => node.checkVisibility()).slice(-1).forEach(node => node.scrollIntoView({ block: 'center' }))`
+    )
+    await s.scorer.press(css, what)
+  }
+  // Over the scorer, not a copy: a copy would read what this row never asked for.
+  return { ...s, scorer: Object.create(s.scorer, { press: { value: press } }) }
 }
 
 export default defineHarness({
@@ -306,14 +276,13 @@ export default defineHarness({
       })
     },
     'long-list-scrolls-at-80': async ctx => {
-      const size = { width: 844, height: 844 }
+      // A phone on its side.
+      const size = { width: 844, height: 390 }
       await withScoring(ctx, { size }, async s => {
-        await overrideBases(s, basesOf(1))
+        await overrideBases(scrolledTo(s), basesOf(1))
         await shown(s, `${labelled('Ball')}:not([aria-disabled="true"])`, 30000)
         await tap(s, 'Ball')
         const steal = await openReasons(s, 'Safe')
-        // A phone on its side.
-        await resize(s, { width: 844, height: 390 })
         const now = await drawn(s)
         const height = now.sheet.bottom - now.sheet.top
         assert(height <= 390 * 0.8 + 1, `the sheet is ${height} px tall`)
@@ -356,8 +325,11 @@ export default defineHarness({
     },
     'slides-both-ways': async ctx => {
       await sampled(ctx, false)
-      await sampled(ctx, true)
       await filmed(ctx)
+    },
+    // Apart, so that a browser without Reduce Motion still judges the slide.
+    'slides-with-reduced-motion': async ctx => {
+      await sampled(ctx, true)
     }
   }
 })

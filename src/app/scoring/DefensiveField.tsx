@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { PixelRatio, Platform, Pressable, Text, View } from 'react-native'
 
+import { FadingOver } from '../components/FadeLayers'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { DefensiveFieldArt } from './DefensiveFieldArt'
@@ -26,6 +27,15 @@ export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
 
 /** How far above its centre a card's top sits, in percent of the field. */
 export const CARD_TOP_OFFSET = 7
+/** The field's height, where its room leaves it that. */
+export const FIELD_HEIGHT = 330
+/** Longer than the time between two heights told while its room eases. */
+const SETTLED_MS = 100
+/** A height as `onLayout` tells it: whole in a browser, on a phone in its pixels. */
+const asTold = (height: number): number =>
+  Platform.OS === 'web'
+    ? Math.round(height)
+    : PixelRatio.roundToNearestPixel(height)
 /** A card is this share of the field's height, at most `MAX_CARD_HEIGHT`. */
 const CARD_HEIGHT_RATIO = 0.14
 const MAX_CARD_HEIGHT = 46
@@ -146,8 +156,10 @@ export function defenseControlsPlacement(
 export function DefensiveField({
   defense,
   compact = false,
+  roomToCome,
   display,
   spoken = display,
+  atOnce = false,
   onPlace,
   onClear,
   onHelp,
@@ -155,12 +167,20 @@ export function DefensiveField({
 }: {
   defense: Partial<Record<Position, number | null>>
   compact?: boolean
+  /**
+   * How much taller its room is still easing to be: its cards and controls
+   * are laid out for that height at once, and do not change on the way.
+   * None for a field on its way out, which keeps the layout it had.
+   */
+  roomToCome?: () => number | undefined
   display: (id: number) => string
   /**
    * What a screen reader says for a fielder; the drawn name by default. A
    * short drawn name can be said in full.
    */
   spoken?: (id: number) => string
+  /** This change of the defense is a drop's, which settles at once. */
+  atOnce?: boolean
   onPlace: (id: number, position: Position) => void
   onClear: (position: Position) => void
   /** Help, at the field's top left, which opens the tab's help. */
@@ -170,6 +190,50 @@ export function DefensiveField({
 }): React.ReactElement {
   const { scoringSurface: surface } = useScoringSheetTheme()
   const [viewportHeight, setViewportHeight] = useState(0)
+  const viewport = useRef<React.ComponentRef<typeof View>>(null)
+  const laidOut = useRef(false)
+  const held = useRef(0)
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const heightNow = (): number =>
+    (
+      viewport.current as unknown as HTMLElement | null
+    )?.getBoundingClientRect?.().height ?? 0
+  // Hidden, as in a kept tab, it has no height, and stays as it was. A height
+  // is told rounded and the room to come is not, so while room is to come, a
+  // sum within a point of the height held keeps it. Once none is, or its height
+  // has stood for a while (`settled`), it takes the height it has. That is read
+  // with the room to come: a busy phone can tell a height after both changed.
+  const fitTo = (height: number, settled = false): void => {
+    clearTimeout(settling.current)
+    if (height <= 0) return
+    const toCome = roomToCome == null ? 0 : roomToCome()
+    if (toCome == null) return
+    const next = Math.min(FIELD_HEIGHT, asTold(height + toCome))
+    if (toCome !== 0 && !settled) {
+      settling.current = setTimeout(() => {
+        const now = heightNow()
+        latestFit.current(now, asTold(now) === asTold(height))
+      }, SETTLED_MS)
+      if (Math.abs(next - held.current) <= 1) return
+    }
+    held.current = next
+    setViewportHeight(next)
+  }
+  const latestFit = useRef(fitTo)
+  latestFit.current = fitTo
+  useEffect(
+    () => () => {
+      clearTimeout(settling.current)
+    },
+    []
+  )
+  // `onLayout` can come a frame after the field is drawn, and its cards would
+  // be seen to change size as its tab fades in. Until it does, the height is
+  // read in the commit itself, on the web and the phones alike.
+  useLayoutEffect(() => {
+    if (laidOut.current) return
+    fitTo(heightNow())
+  })
   const { cardHeight, singleLine, positionOnly, fontSize, lineHeight } =
     fieldCardMetrics(viewportHeight, compact)
   // Unmeasured, the field is taken to be tall enough for its corners.
@@ -214,10 +278,18 @@ export function DefensiveField({
         </View>
       )}
       <View
+        ref={viewport}
         testID="Defensive field viewport"
-        style={{ flexBasis: 330, flexGrow: 0, flexShrink: 1, minHeight: 60 }}
+        style={{
+          flexBasis: FIELD_HEIGHT,
+          flexGrow: 0,
+          flexShrink: 1,
+          minHeight: 60
+        }}
         onLayout={event => {
-          setViewportHeight(event.nativeEvent.layout.height)
+          const { height } = event.nativeEvent.layout
+          if (height > 0) laidOut.current = true
+          fitTo(height)
         }}
       >
         <View
@@ -239,6 +311,82 @@ export function DefensiveField({
             const textColor = assigned
               ? surface.activeText
               : surface.badges.red.text
+            const card = (
+              <View
+                testID={`Defense ${position} card`}
+                style={{
+                  height: cardHeight,
+                  paddingHorizontal: singleLine ? 1 : 3,
+                  paddingVertical: positionOnly ? 0 : CARD_PADDING,
+                  borderWidth: CARD_BORDER,
+                  borderStyle: assigned ? 'solid' : 'dashed',
+                  borderColor: assigned
+                    ? surface.accent
+                    : surface.badges.red.border,
+                  borderRadius: 5,
+                  backgroundColor: assigned
+                    ? surface.active
+                    : surface.badges.red.background,
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                {positionOnly ? (
+                  <Text
+                    numberOfLines={1}
+                    accessibilityLabel={`${position} · ${said}`}
+                    style={{
+                      color: textColor,
+                      fontSize,
+                      lineHeight,
+                      fontWeight: '700',
+                      width: '100%',
+                      textAlign: 'center'
+                    }}
+                  >
+                    {position}
+                  </Text>
+                ) : singleLine ? (
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: textColor,
+                      fontSize,
+                      lineHeight,
+                      width: '100%',
+                      textAlign: 'center'
+                    }}
+                  >
+                    {`${position} · ${name}`}
+                  </Text>
+                ) : (
+                  <>
+                    <Text
+                      style={{
+                        color: textColor,
+                        fontSize,
+                        lineHeight,
+                        fontWeight: '700'
+                      }}
+                    >
+                      {position}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: textColor,
+                        fontSize,
+                        lineHeight,
+                        width: '100%',
+                        textAlign: 'center'
+                      }}
+                    >
+                      {name}
+                    </Text>
+                  </>
+                )}
+              </View>
+            )
             return (
               <View
                 key={position}
@@ -267,81 +415,13 @@ export function DefensiveField({
                     onPlace(player, position)
                   }}
                 >
-                  <View
-                    testID={`Defense ${position} card`}
-                    style={{
-                      height: cardHeight,
-                      paddingHorizontal: singleLine ? 1 : 3,
-                      paddingVertical: positionOnly ? 0 : CARD_PADDING,
-                      borderWidth: CARD_BORDER,
-                      borderStyle: assigned ? 'solid' : 'dashed',
-                      borderColor: assigned
-                        ? surface.accent
-                        : surface.badges.red.border,
-                      borderRadius: 5,
-                      backgroundColor: assigned
-                        ? surface.active
-                        : surface.badges.red.background,
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    {positionOnly ? (
-                      <Text
-                        numberOfLines={1}
-                        accessibilityLabel={`${position} · ${said}`}
-                        style={{
-                          color: textColor,
-                          fontSize,
-                          lineHeight,
-                          fontWeight: '700',
-                          width: '100%',
-                          textAlign: 'center'
-                        }}
-                      >
-                        {position}
-                      </Text>
-                    ) : singleLine ? (
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: textColor,
-                          fontSize,
-                          lineHeight,
-                          width: '100%',
-                          textAlign: 'center'
-                        }}
-                      >
-                        {`${position} · ${name}`}
-                      </Text>
-                    ) : (
-                      <>
-                        <Text
-                          style={{
-                            color: textColor,
-                            fontSize,
-                            lineHeight,
-                            fontWeight: '700'
-                          }}
-                        >
-                          {position}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: textColor,
-                            fontSize,
-                            lineHeight,
-                            width: '100%',
-                            textAlign: 'center'
-                          }}
-                        >
-                          {name}
-                        </Text>
-                      </>
-                    )}
-                  </View>
+                  {card}
                 </RosterDrag>
+                {/* Another player here, or none: the old card fades out over
+                    the new one. */}
+                <FadingOver layerKey={String(id ?? '')} atOnce={atOnce}>
+                  {card}
+                </FadingOver>
               </View>
             )
           })}

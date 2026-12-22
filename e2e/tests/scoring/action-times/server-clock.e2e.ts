@@ -2,7 +2,9 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
+import { signInByCookie } from '../../../rigs/cookieSignIn'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * E1: every scoring action carries the time it was taken, on the server's
@@ -87,16 +89,9 @@ async function stampsEveryAction(ctx: HarnessContext): Promise<void> {
   const gameId = world.ids.game
   const api = `${ctx.stack.origin}/api/v1`
   await clearSignInLimits(ctx)
-  const { signInTestAccount } =
-    await import('../../../../src/test/passwordFixtures')
-  const token = await signInTestAccount(api, world.accounts.scorer)
-  // The password form's signed-in check reads the phone layout's menu, so
-  // the browser signs in at a phone's width and then widens.
-  const session = await ctx.browser({ width: 390, height: 844 })
+  const session = await ctx.browser({ width: 1280, height: 720 })
   const browser = session.m
-  await browser.openLink({ link: `${ctx.stack.origin}/` })
-  await ctx.signIn('scorer', browser)
-  await session.resize({ width: 1280, height: 720 })
+  const token = await signInByCookie(ctx, browser, world.accounts.scorer)
   /** The field's presentation and gestures, read off its React props. */
   const FIELD_STATE = `(() => {
     const host = document.querySelector('[aria-label="Baseball field"]')
@@ -204,9 +199,14 @@ async function stampsEveryAction(ctx: HarnessContext): Promise<void> {
     await tap('OK')
 
   console.log(`game ${gameId}`)
-  // The lineups are the first action.
+  // The lineups are the first action, saved with an edit: the hosts' last two
+  // batters trade places, and neither comes up here.
   await tap('Open scoring menu')
   await tap('Set Team Rosters')
+  await tap('Home Team')
+  await swapLastBatters({ evaluate: probe }, async label => {
+    await tap(label)
+  })
   const rosters = await tap('Save Rosters')
   await pause(1000)
 

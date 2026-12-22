@@ -29,7 +29,8 @@ const COME = {
 }
 const GO = { duration: 120, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
 
-const SwappedOut = createContext(false)
+/** On around what has given way to the next (`useSwappedOut`). */
+export const SwappedOut = createContext(false)
 
 /** Whether what draws this has given way to the next: it does nothing more. */
 export function useSwappedOut(): boolean {
@@ -42,23 +43,34 @@ interface Content {
   children: React.ReactNode
 }
 
+interface SwappedProps {
+  /** Names the content: a new one swaps it, the same one redraws it. */
+  swapKey: string
+  /** The content's own look: its gaps. */
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}
+
 /**
  * One content that gives way to the next: with a new `swapKey` the old fades
  * out where it stood, over the new as it fades in, and the height eases from
  * the old one's to the new one's. The first content stands at once: it comes
  * with what it is drawn in. With Reduce Motion on, only the fades play.
  */
-export function Swapped({
+export function Swapped(props: SwappedProps): React.ReactElement {
+  return (
+    <Reveal resizes>
+      <CrossFade {...props} />
+    </Reveal>
+  )
+}
+
+/** `Swapped`'s fades alone, its height left to what holds it. */
+export function CrossFade({
   swapKey,
   style,
   children
-}: {
-  /** Names the content: a new one swaps it, the same one redraws it. */
-  swapKey: string
-  /** The content's own look: its gaps. */
-  style?: StyleProp<ViewStyle>
-  children: React.ReactNode
-}): React.ReactElement {
+}: SwappedProps): React.ReactElement {
   const [{ key, id, leaving }, setDrawn] = useState<{
     key: string
     id: number
@@ -80,21 +92,19 @@ export function Swapped({
     }))
   }, [])
   return (
-    <Reveal resizes>
-      <View>
-        {[...leaving, { id, children }].map(content => (
-          <Layer
-            key={content.id}
-            id={content.id}
-            leaving={content.id !== id}
-            style={style}
-            onGone={gone}
-          >
-            {content.children}
-          </Layer>
-        ))}
-      </View>
-    </Reveal>
+    <View>
+      {[...leaving, { id, children }].map(content => (
+        <Layer
+          key={content.id}
+          id={content.id}
+          leaving={content.id !== id}
+          style={style}
+          onGone={gone}
+        >
+          {content.children}
+        </Layer>
+      ))}
+    </View>
   )
 }
 

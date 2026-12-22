@@ -140,29 +140,30 @@ async function footer(run: Roster): Promise<void> {
   await tapRosterTab(run)
   await shownNode(run, SHARE)
   const save = (await shownButton(run, 'Save Rosters')).bounds!
-  const cancel = (await shownButton(run, 'Cancel')).bounds!
+  // Nothing is edited yet, so Back stands where Cancel would.
+  const back = (await shownButton(run, 'Back')).bounds!
   assert(
     !(await s.texts()).includes('Share Lineup'),
     'Share Lineup has left the footer'
   )
   assert(
-    Math.abs(cancel.y + cancel.height / 2 - (save.y + save.height / 2)) < 4,
-    'Cancel is on Save Rosters’ row'
+    Math.abs(back.y + back.height / 2 - (save.y + save.height / 2)) < 4,
+    'Back is on Save Rosters’ row'
   )
   // The Away/Home slider spans the sheet, so its ends give the middle, where
-  // the microphone sits: Cancel is left of it, Save right of it.
+  // the microphone sits: Back is left of it, Save right of it.
   const away = (await shownNode(run, 'Away Team')).bounds!
   const home = (await shownNode(run, 'Home Team')).bounds!
   const middle = (away.x + home.x + home.width) / 2
   assert(
-    cancel.x + cancel.width <= middle && cancel.x < save.x,
-    'Cancel is left of the middle'
+    back.x + back.width <= middle && back.x < save.x,
+    'Back is left of the middle'
   )
   assert(save.x + save.width / 2 > middle + 20, 'Save is right of it')
   assert(
-    Math.abs(cancel.width - save.width) < 2 &&
-      Math.abs(cancel.height - save.height) < 2,
-    `Cancel is as large as Save Rosters (${cancel.width}×${cancel.height}, ${save.width}×${save.height})`
+    Math.abs(back.width - save.width) < 2 &&
+      Math.abs(back.height - save.height) < 2,
+    `Back is as large as Save Rosters (${back.width}×${back.height}, ${save.width}×${save.height})`
   )
   await s.capture('share-row')
 }
@@ -246,7 +247,7 @@ async function imports(run: Roster): Promise<void> {
     saves.length > 0 && saves.every(node => node.enabled === false),
     `Save Rosters stays off: the draft is the saved lineup (${JSON.stringify(saves.map(node => node.enabled))})`
   )
-  await s.tap('Cancel')
+  await s.tap('Back')
   await s.gone('Save Rosters')
 
   // N4: a roster player in the code is reused; Cancel keeps the saved order.
@@ -270,13 +271,9 @@ async function imports(run: Roster): Promise<void> {
     !lines.some(text => /^\d+\. #11 José Ramírez$/.test(text)),
     'José Ramírez is out of the order'
   )
+  // Cancel drops the import and leaves the sheet open on the order saved in N2.
   await s.tap('Cancel')
-  await s.gone('Save Rosters')
-  await openRosters(run)
-  assert(
-    (await s.texts()).some(text => /^1\. #5 Corey Seager$/.test(text)),
-    'The order saved in N2 is back'
-  )
+  await s.shown('^1\\. #5 Corey Seager$')
 
   // N5: codes that are not lineups raise the yellow sheet.
   const { deflateSync } = await import('fflate')

@@ -12,6 +12,14 @@ import {
 } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import {
+  filmed,
+  rest,
+  sampleStep,
+  slowMotion
+} from '../../../rigs/scoring/motionSteps'
+import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
+import { settled } from '../../../rigs/scoring/settledCards'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -100,12 +108,20 @@ interface FieldCard {
 }
 interface Footer {
   bar: Box
-  /** Cancel's word and Save Rosters' word, inside their buttons. */
+  /**
+   * What stands left of the microphone: Cancel once something is edited, the
+   * scorekeeper's Back while nothing is, and nothing on the coach's screen.
+   */
+  left: 'Cancel' | 'Back' | 'nothing'
+  /** Its word and Save Rosters' word, inside their buttons. */
   cancel: Box
   mic: Box
   save: Box
   cancelInBar: boolean
-  /** The two buttons themselves, and Cancel's fill and word colours. */
+  /**
+   * The two buttons themselves (the empty box where there is none), and the
+   * left one's fill and word colours.
+   */
   cancelButton: Box
   saveButton: Box
   cancelFill: string
@@ -1026,18 +1042,22 @@ class Web {
     })
   }
 
-  /** Where the roster footer bar draws Cancel, the microphone and Save. */
+  /** Where the roster footer bar draws Back or Cancel, the microphone and Save. */
   async footer(): Promise<Footer> {
     await this.page.waitForSelector('[data-testid="Roster mic"]', {
       visible: true,
       timeout: 15000
     })
-    // The scorekeeper's sheet slides up as it opens: read once it is still.
+    // The scorekeeper's sheet slides up as it opens, and the microphone eases
+    // in once the server says it dictates: read once both are still.
     let last = ''
     for (let read = 0; read < 20; read++) {
       const now = await this.page.$eval(
         '[data-testid="Roster footer bar"]',
-        node => String(node.getBoundingClientRect().bottom)
+        node => {
+          const mic = node.querySelector('[data-testid="Roster mic"]')!
+          return `${node.getBoundingClientRect().bottom} ${mic.getBoundingClientRect().width}`
+        }
       )
       if (now === last) break
       last = now
@@ -1055,11 +1075,28 @@ class Web {
         return box(label == null ? node : label)
       }
       const bar = document.querySelector('[data-testid="Roster footer bar"]')!
-      const cancel = document.querySelector('[data-testid="Roster cancel"]')!
+      const drawn = ['cancel', 'back']
+        .map(name =>
+          document.querySelector(
+            `[data-testid="Roster ${name}"]:not([aria-hidden="true"], [aria-hidden="true"] *)`
+          )
+        )
+        .find(node => node != null)
+      const cancel =
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+        drawn == null
+          ? document.querySelector('[data-testid="Roster cancel box"]')!
+          : drawn
       const save = bar.querySelector('[aria-label="Save Rosters"]')!
       const label = cancel.querySelector('[dir="auto"]')
       return {
         bar: box(bar),
+        left:
+          drawn == null
+            ? ('nothing' as const)
+            : drawn.getAttribute('data-testid') === 'Roster back'
+              ? ('Back' as const)
+              : ('Cancel' as const),
         cancel: word(cancel),
         mic: box(bar.querySelector('[data-testid="Roster mic"]')!),
         save: word(save),
@@ -1090,7 +1127,13 @@ class Web {
   async cell(row: number, inning: number): Promise<string> {
     return await this.page.$eval(
       `[data-testid="Plan cell ${row}-${inning}"]`,
-      node => String(node.textContent)
+      node => {
+        // Without the letters on their way out, which fade over the new.
+        const drawn = node.cloneNode(true) as Element
+        for (const gone of drawn.querySelectorAll('[aria-hidden="true"]'))
+          gone.remove()
+        return String(drawn.textContent)
+      }
     )
   }
 
@@ -1136,7 +1179,10 @@ class Web {
         if (match == null) continue
         const row = Number(match[1]) - 1
         while (rows.length <= row) rows.push([])
-        rows[row][Number(match[2]) - 1] = String(node.textContent)
+        const drawn = node.cloneNode(true) as Element
+        for (const gone of drawn.querySelectorAll('[aria-hidden="true"]'))
+          gone.remove()
+        rows[row][Number(match[2]) - 1] = String(drawn.textContent)
       }
       return rows
     })
@@ -1225,16 +1271,32 @@ class Web {
   }
 }
 
-/** Cancel in the bar, left of the microphone, level with Save Rosters. */
-function expectFooterRow(footer: Footer, height = HEIGHT): void {
+/**
+ * `left` in the bar, left of the microphone, level with Save Rosters; where
+ * nothing is, its room kept.
+ */
+function expectFooterRow(
+  footer: Footer,
+  left: Footer['left'],
+  height = HEIGHT
+): void {
   const { bar, cancel, mic, save } = footer
+  expect(footer.left).equals(left)
   expect(footer.cancelInBar).equals(true)
-  // Cancel is a red button with a white word, Save Rosters' size.
-  expect(footer.cancelFill).equals('rgb(168, 53, 53)')
-  expect(footer.cancelText).equals('rgb(255, 255, 255)')
   expect(footer.cancelButton.width).closeTo(footer.saveButton.width, 1)
-  expect(footer.cancelButton.height).closeTo(footer.saveButton.height, 1)
   expect(footer.cancelButton.x + footer.cancelButton.width).lessThan(mic.x)
+  if (left === 'nothing') {
+    expect(mic.x + mic.width).lessThan(save.x + 1)
+    expect(bar.y + bar.height).at.most(height)
+    return
+  }
+  // Cancel is a red button with a white word, Back a hollow one, each Save
+  // Rosters' size.
+  expect(footer.cancelFill).equals(
+    left === 'Cancel' ? 'rgb(168, 53, 53)' : 'rgba(0, 0, 0, 0)'
+  )
+  expect(footer.cancelText).equals('rgb(255, 255, 255)')
+  expect(footer.cancelButton.height).closeTo(footer.saveButton.height, 1)
   expect(cancel.x + cancel.width).lessThan(mic.x)
   expect(mic.x + mic.width).lessThan(save.x + 1)
   expect(Math.abs(cancel.y - save.y)).lessThan(4)
@@ -1249,9 +1311,13 @@ function expectFooterRow(footer: Footer, height = HEIGHT): void {
 async function open(
   ctx: HarnessContext,
   fixture: Lineup,
-  size = PHONE
+  size = PHONE,
+  reducedMotion = false
 ): Promise<Web> {
-  const session = await ctx.browser(size, { beforeLoad: INSTRUMENTS })
+  const session = await ctx.browser(size, {
+    beforeLoad: INSTRUMENTS,
+    reducedMotion
+  })
   session.page.setDefaultTimeout(30000)
   return new Web(ctx, session, fixture, size)
 }
@@ -1269,39 +1335,299 @@ function log(ctx: HarnessContext, name: string, lines: string[]): void {
   writeFileSync(ctx.artifact(name), lines.join('\n') + '\n')
 }
 
-/** Cancel and Save Rosters fit on one row, labels uncut, at `size`. */
-async function fits(web: Web, where: string, lines: string[]): Promise<void> {
+/** `left` and Save Rosters fit on one row, labels uncut, at `size`. */
+async function fits(
+  web: Web,
+  where: string,
+  left: 'Cancel' | 'Back',
+  lines: string[]
+): Promise<void> {
   const { width, height } = web.size
   const footer = await web.footer()
-  expectFooterRow(footer, height)
+  expectFooterRow(footer, left, height)
   for (const each of [footer.bar, footer.cancel, footer.mic, footer.save]) {
     expect(each.x, where).at.least(0)
     expect(each.x + each.width, where).at.most(width)
   }
-  const labels = await web.page.evaluate(() =>
-    ['[data-testid="Roster cancel"]', '[aria-label="Save Rosters"]'].map(
-      css => {
-        const label = document
+  const labels = await web.page.evaluate(
+    (name: string) =>
+      [
+        `[data-testid="Roster footer bar"] [aria-label="${name}"]`,
+        '[aria-label="Save Rosters"]'
+      ].map(css => {
+        // The word itself: Back has a chevron before it.
+        const texts = document
           .querySelector(css)!
-          .querySelector<HTMLElement>('[dir="auto"]')!
+          .querySelectorAll<HTMLElement>('[dir="auto"]')
+        const label = texts[texts.length - 1]
         return {
           text: String(label.textContent),
           scroll: label.scrollWidth,
           client: label.clientWidth,
           size: getComputedStyle(label).fontSize
         }
-      }
-    )
+      }),
+    left
   )
   lines.push(`${where} at ${width} wide: ${JSON.stringify(labels)}`)
   for (const label of labels)
     expect(label.scroll, `${where}: ${label.text}`).at.most(label.client)
-  // Cancel is drawn at Save Rosters' size, not left larger.
-  expect(labels[0].size, `${where}: Cancel's size`).equals(labels[1].size)
+  // It is drawn at Save Rosters' size, not left larger.
+  expect(labels[0].size, `${where}: ${left}'s size`).equals(labels[1].size)
 }
 
 const ROSTER_CHAT_FIXTURE =
   "needs the roster chat overlay fixture page (src/test/rosterChatOverlay.fixture.tsx, bundled beside the web build), which no stack serves: a stack serves only the ref's own web app"
+
+/**
+ * Reads, on every frame of `act`, how far each batter's name on the Plan tab
+ * stands off the middle of his own row of innings, and answers the furthest
+ * any strayed from where he stands at rest.
+ */
+async function namesStray(
+  web: Web,
+  who: string,
+  act: () => Promise<void>
+): Promise<{ stray: number; between: number }> {
+  await web.page.evaluate(
+    (batter: string) => {
+      const middle = (id: string): number | null => {
+        const node = document.querySelector('[data-testid="' + id + '"]')
+        if (node == null) return null
+        const box = node.getBoundingClientRect()
+        return box.y + box.height / 2
+      }
+      const read = (): Array<number | null> =>
+        [1, 2, 3, 4, 5, 6, 7, 8, 9].map(row => {
+          const name = middle('Plan player ' + row)
+          const inning = middle('Plan cell ' + row + '-1')
+          return name == null || inning == null ? null : name - inning
+        })
+      const rested = read()
+      // His row answers to its place in the order, so he is found by his name.
+      const place = (): number | null => {
+        for (let row = 1; row <= 9; row++) {
+          const id = 'Plan player ' + row
+          const node = document.querySelector('[data-testid="' + id + '"]')
+          if (
+            node != null &&
+            String(node.textContent).replace(/^\d+\. /, '') === batter
+          )
+            return middle(id)
+        }
+        return null
+      }
+      const seen = {
+        on: true,
+        frames: 0,
+        furthest: 0,
+        places: [place()] as Array<number | null>
+      }
+      ;(window as any).__names = seen
+      const look = (): void => {
+        if (!seen.on) return
+        read().forEach((off, row) => {
+          const still = rested[row]
+          if (off != null && still != null)
+            seen.furthest = Math.max(seen.furthest, Math.abs(off - still))
+        })
+        seen.frames += 1
+        seen.places.push(place())
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    },
+    who.replace(/^\d+\. /, '')
+  )
+  await act()
+  await web.m.waitForAnimationToEnd()
+  const seen = await web.page.evaluate(() => {
+    const names = (window as any).__names
+    names.on = false
+    return {
+      frames: names.frames as number,
+      furthest: names.furthest as number,
+      places: names.places as Array<number | null>
+    }
+  })
+  expect(seen.frames, 'frames read').greaterThan(5)
+  const places = seen.places.filter(place => place != null)
+  const [from, to] = [places[0], places[places.length - 1]]
+  expect(Math.abs(to - from), 'the batter moved').greaterThan(20)
+  return {
+    stray: seen.furthest,
+    between: places.filter(
+      place => place > Math.min(from, to) + 1 && place < Math.max(from, to) - 1
+    ).length
+  }
+}
+
+/**
+ * A plan row's parts are named for its place in the order, so a batter who
+ * moves reads to the sampler as a jump: `namesStray` follows him instead.
+ */
+const PLAN_ROWS = [/^Plan (player|cell) /, /^\d$/]
+/** An inning gives up its parts' test ids as it starts out, too. */
+const INNING_GOING = [/^Plan inning 6$/, /^Delete inning 6$/, /, inning 6$/]
+/**
+ * The field picker gives up its parts' test ids as it starts out, so the
+ * sampler takes each for another, and one square's letters for the cell's.
+ */
+const PICKER_GOING = [
+  /^Plan (pick|picker|field picker)\b/,
+  /^(P|C|1B|2B|SS|3B|LF|CF|RF|DH|EH|Bench)$/,
+  /^Close the field$/
+]
+
+/** Each position held all game by one batter: nothing to say of the plan. */
+const STEADY_PLAN: PlanCell[][] = [
+  'P',
+  'C',
+  '1B',
+  '2B',
+  '3B',
+  'SS',
+  'LF',
+  'CF',
+  'RF'
+].map(position => Array.from({ length: 5 }, () => position))
+
+/** The Plan tab's changes, one at a time, all put back by Cancel. */
+async function planWalk(
+  coach: Web,
+  step: (
+    label: string,
+    act: () => Promise<void>,
+    ignore?: RegExp[]
+  ) => Promise<void>,
+  /** Whether a batter's row slides to its place, where frames are judged. */
+  slides?: boolean
+): Promise<void> {
+  const follow = async (act: () => Promise<void>): Promise<void> => {
+    const { stray, between } = await namesStray(coach, order[0], act)
+    expect(stray, 'each name level with its innings').at.most(1.5)
+    if (slides === true) expect(between, 'frames on his way').greaterThan(1)
+    if (slides === false) expect(between, 'frames on his way').equals(0)
+  }
+  const top = async (css: string): Promise<number> =>
+    await coach.page.$eval(css, node => node.getBoundingClientRect().y)
+  const row = '[data-testid="Plan document row"]'
+  await step('Lineup gives way to Box Score', async () => {
+    await coach.tap('Box Score')
+    await coach.page.waitForSelector('[data-testid="Roster box score"]', {
+      visible: true
+    })
+  })
+  await step('Box Score gives way to Plan', async () => {
+    await coach.plan()
+  })
+  const planned = await coach.cells()
+  const order = await coach.page.$$eval(
+    '[data-testid^="Plan player "]',
+    nodes => nodes.map(node => String(node.textContent))
+  )
+  const named = async (names: string[]): Promise<void> => {
+    await coach.page.waitForFunction(
+      (wanted: string[]) =>
+        wanted.every((name, at) => {
+          const node = document.querySelector(
+            '[data-testid="Plan player ' + (at + 1) + '"]'
+          )
+          return (node === null ? '' : node.textContent) === name
+        }),
+      { timeout: 15000 },
+      names
+    )
+  }
+  // The leadoff batter's row, focused, goes down two places from the keyboard.
+  await step(
+    'the leadoff batter goes down two',
+    async () => {
+      await follow(async () => {
+        await coach.m.evalBrowserScript({
+          script: `document.querySelector('[data-testid="Plan tab"] [aria-label^="Reorder "]').focus()`
+        })
+        for (const key of ['Space', 'ArrowDown', 'ArrowDown', 'Enter'])
+          await coach.key(key)
+        await coach.page.waitForFunction(
+          (name: string) => {
+            const node = document.querySelector('[data-testid="Plan player 3"]')
+            return (
+              node != null &&
+              String(node.textContent).replace(/^\d+\. /, '') ===
+                name.replace(/^\d+\. /, '')
+            )
+          },
+          { timeout: 15000 },
+          order[0]
+        )
+      })
+    },
+    PLAN_ROWS
+  )
+  /** No name and no row of innings keeps an offset or a translation. */
+  const atRest = async (): Promise<void> => {
+    await settled(coach.page, [
+      '[data-testid^="Plan player "]',
+      '[data-testid^="Plan cell "][data-testid$="-1"]'
+    ])
+  }
+  await atRest()
+  // His innings went with him.
+  const moved = await coach.cells()
+  expect(moved.slice(0, 3)).deep.equals([planned[1], planned[2], planned[0]])
+  await step('an inning widens in', async () => {
+    await coach.tapCss('[data-testid="Plan add inning"]')
+    await coach.page.waitForSelector('[data-testid="Plan inning 6"]')
+  })
+  await coach.scrollToElement(row)
+  const before = await top(row)
+  await step('the picker grows from the cell', async () => {
+    await coach.click('[data-testid="Plan cell 1-1"]')
+    await coach.page.waitForSelector('[data-testid="Plan field picker"]', {
+      visible: true
+    })
+  })
+  await step(
+    'a pick goes in and its error comes',
+    async () => {
+      await coach.tapCss('[data-testid="Plan pick 1B"]')
+      await coach.page.waitForSelector('[data-testid="Plan position errors"]')
+      await coach.page.waitForSelector('[data-testid="Plan field picker"]', {
+        hidden: true
+      })
+    },
+    PICKER_GOING
+  )
+  expect(await coach.cell(1, 1)).equals('1B')
+  expect(await top(row), 'Share and Print go down').greaterThan(before + 5)
+  await step(
+    'Cancel puts it all back',
+    async () => {
+      await follow(async () => {
+        await coach.tap('Cancel')
+        await named(order)
+        await coach.page.waitForSelector('[data-testid="Plan inning 6"]', {
+          hidden: true
+        })
+        await coach.page.waitForSelector(
+          '[data-testid="Plan position errors"]',
+          {
+            hidden: true
+          }
+        )
+      })
+    },
+    [
+      ...PLAN_ROWS,
+      ...INNING_GOING,
+      // The lower of two lines, whose room closes over it from below.
+      /^Plan position duplicate 1$/
+    ]
+  )
+  await atRest()
+  expect(await coach.cells()).deep.equals(planned)
+}
 
 export default defineHarness({
   id: 'scoring/game-plan/coaching-screen',
@@ -1474,7 +1800,10 @@ export default defineHarness({
           'Tap and drag players into positions.'
         )
         await coach.closeHelpSheet()
-        expectFooterRow(await coach.footer())
+        expectFooterRow(
+          await coach.footer(),
+          who === 'coach' ? 'nothing' : 'Back'
+        )
       }
       try {
         await coach.as('headCoach')
@@ -1604,7 +1933,14 @@ export default defineHarness({
         '[aria-label="Lineup"][role="tab"][aria-selected="true"]',
         { timeout: 15000 }
       )
-      expectFooterRow(await coach.footer())
+      // Nothing to cancel yet; its room is kept.
+      expectFooterRow(await coach.footer(), 'nothing')
+      await swapLastBatters(coach.page, async label => {
+        await coach.tap(label)
+      })
+      await coach.page.waitForSelector('[data-testid="Roster cancel"]')
+      await coach.m.waitForAnimationToEnd()
+      expectFooterRow(await coach.footer(), 'Cancel')
     },
 
     'p3-defense-field-six-rows': async ctx => {
@@ -1775,12 +2111,13 @@ export default defineHarness({
       expect(await coach.cell(1, 1)).equals('SS')
       // A paste of SSS, read whole and refused in red, not cut to SS.
       await coach.clipboard('paste', 'SSS')
-      expect(
-        await coach.page.$eval(
-          first,
-          node => getComputedStyle(node).borderTopColor
-        )
-      ).equals(RED)
+      await coach.page.waitForFunction(
+        (css: string, red: string) =>
+          getComputedStyle(document.querySelector(css)!).borderTopColor === red,
+        { timeout: 5000 },
+        first,
+        RED
+      )
       expect(await coach.cell(1, 1)).equals('SS')
       expect(
         await coach.page.$eval(
@@ -2662,9 +2999,9 @@ export default defineHarness({
       await coach.page.waitForSelector('[aria-label="Save Rosters"]', {
         timeout: 30000
       })
-      expectFooterRow(await coach.footer())
+      expectFooterRow(await coach.footer(), 'Back')
       await coach.defense()
-      expectFooterRow(await coach.footer())
+      expectFooterRow(await coach.footer(), 'Back')
       const cards = await coach.fieldCards()
       expect(Object.keys(cards)).has.length(9)
       expect(Math.max(...cardRows(cards).map(row => row.length))).lessThan(3)
@@ -2677,8 +3014,14 @@ export default defineHarness({
       try {
         await narrow.as('headCoach')
         await narrow.coachGame()
+        // Cancel comes with an edit.
+        await swapLastBatters(narrow.page, async label => {
+          await narrow.tap(label)
+        })
         await narrow.plan()
-        await fits(narrow, 'coach Plan', lines)
+        await fits(narrow, 'coach Plan', 'Cancel', lines)
+        // Left unsaved, the page would ask before it goes.
+        await narrow.tap('Cancel')
         await narrow.as('scorekeeper')
         await narrow.scoreGame()
         await narrow.tap('Open scoring menu')
@@ -2687,7 +3030,7 @@ export default defineHarness({
           timeout: 30000
         })
         await narrow.defense()
-        await fits(narrow, 'scorekeeper Defense', lines)
+        await fits(narrow, 'scorekeeper Defense', 'Back', lines)
       } finally {
         log(ctx, 'footer-320.log', lines)
       }
@@ -2703,6 +3046,10 @@ export default defineHarness({
       // The head coach saves his lineup, so the game holds it.
       await coach.as('headCoach')
       await coach.coachGame()
+      // An edit first, or there is nothing to save.
+      await swapLastBatters(coach.page, async label => {
+        await coach.tap(label)
+      })
       await coach.tap('Save Rosters')
       await coach.page.waitForSelector(
         '[aria-label="Save Rosters"][aria-disabled="true"]',
@@ -2920,6 +3267,7 @@ export default defineHarness({
       await coach.page.waitForSelector('[data-testid="Plan field picker"]', {
         visible: true
       })
+      await coach.m.waitForAnimationToEnd()
       const drawn = await coach.page.evaluate(() => {
         const box = (node: Element): Box => {
           const r = node.getBoundingClientRect()
@@ -3107,6 +3455,41 @@ export default defineHarness({
       expect((await coach.planFocus()).lit).deep.equals([])
       await coach.key('p')
       expect(await coach.cell(3, 1)).equals('C')
+    },
+
+    // P29 (E14): every change of the Plan tab eases, and eases back.
+    'p29-plan-changes-ease-both-ways': async ctx => {
+      const begun = async (reducedMotion: boolean): Promise<Web> => {
+        const fixture = await lineupWorld(ctx)
+        await savePlan(ctx, fixture, STEADY_PLAN)
+        const coach = await open(ctx, fixture, PHONE, reducedMotion)
+        await coach.as('headCoach')
+        await coach.coachGame()
+        await coach.tap('Lineup', 'tab')
+        await coach.m.waitForAnimationToEnd()
+        return coach
+      }
+      for (const reducedMotion of [false, true]) {
+        const coach = await begun(reducedMotion)
+        await slowMotion(coach.page)
+        await planWalk(
+          coach,
+          async (label, act, ignore) => {
+            await sampleStep(ctx, coach.page, label, act, {
+              reducedMotion,
+              ignore
+            })
+          },
+          !reducedMotion
+        )
+      }
+      const seen = await begun(false)
+      await filmed(ctx, seen.m, 'plan-tab-motion.mp4', async () => {
+        await planWalk(seen, async (_, act) => {
+          await act()
+          await rest()
+        })
+      })
     }
   }
 })

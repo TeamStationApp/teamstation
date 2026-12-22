@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform } from 'react-native'
 
+import { steadily } from '../../test/steadyClock'
 import { RosterSelector } from '../scoring/RosterSelector'
 import { SwitchHitterHint } from '../scoring/SwitchHitterHint'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -94,6 +95,44 @@ describe('Reanimated UI components', () => {
     })
     expect(dismissed).equals(1)
   })
+  it(
+    'fades the switch hitter’s hint in and out where it stands, taking no taps as it goes',
+    steadily(async () => {
+      let dismissed = 0
+      const draw = async (shown: boolean): Promise<void> => {
+        await render(
+          <SwitchHitterHint
+            shown={shown}
+            onDismiss={() => {
+              dismissed++
+            }}
+          />
+        )
+      }
+      const box = (): HTMLElement | null =>
+        host.querySelector<HTMLElement>('[aria-label="OK"]')?.parentElement
+          ?.parentElement ?? null
+      const wait = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await delay(ms)
+        })
+      }
+      await draw(false)
+      expect(box()).equals(null)
+      await draw(true)
+      await wait(40)
+      expect(Number(box()!.style.opacity)).greaterThan(0).and.lessThan(1)
+      await wait(200)
+      expect(Number(box()!.style.opacity)).equals(1)
+      await draw(false)
+      await wait(40)
+      expect(Number(box()!.style.opacity)).greaterThan(0).and.lessThan(1)
+      expect(getComputedStyle(box()!).pointerEvents).equals('none')
+      await wait(200)
+      expect(box()).equals(null)
+      expect(dismissed).equals(0)
+    })
+  )
   it('holds the Live pill still in a browser, where a pulse over the picture costs it frames', async function () {
     await render(<LivePill />)
     await act(async () => {
@@ -220,14 +259,19 @@ describe('Reanimated UI components', () => {
     await act(async () => {
       await delay(80)
     })
-    expect(thumb.style.left).equals('200px')
+    // Its place is a share of the pill, whatever the pill's width.
+    const left = (): number => {
+      expect(thumb.style.left).match(/%$/)
+      return parseFloat(thumb.style.left)
+    }
+    expect(left()).closeTo(200 / 3, 0.01)
     await layout(240)
-    expect(thumb.style.left).equals('160px')
+    expect(left()).closeTo(200 / 3, 0.01)
     await draw(1)
     await act(async () => {
       await delay(80)
     })
-    expect(thumb.style.left).equals('80px')
+    expect(left()).closeTo(100 / 3, 0.01)
     await act(async () => {
       listeners.forEach(fn => {
         fn(false)
@@ -237,6 +281,6 @@ describe('Reanimated UI components', () => {
     await act(async () => {
       await delay(220)
     })
-    expect(thumb.style.left).equals('0px')
+    expect(left()).equals(0)
   })
 })

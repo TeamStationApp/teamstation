@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import { preferMotion, restoreMotion } from '../../test/heldSheets'
+import { onSteadyClock } from '../../test/steadyClock'
 import { DialogCard } from './DialogCard'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -46,6 +47,7 @@ function scale(): number {
 }
 
 describe('the dialog card', function () {
+  onSteadyClock()
   afterEach(async function () {
     await act(async () => root?.unmount())
     root = undefined

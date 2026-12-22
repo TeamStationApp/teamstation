@@ -196,8 +196,8 @@ export function shownWithDefault(
 
 /**
  * Whether `side` is still the roster order a save left because it could not
- * see the team, and `lineup` is the default shown in its place. That lineup
- * is not accepted until the reader saves it.
+ * see the team, and `lineup`, the default shown in its place, differs from
+ * it. The game does not hold that lineup until the reader saves it.
  */
 export function defaultPending(
   state: GameState,
@@ -205,7 +205,10 @@ export function defaultPending(
   side: Side,
   lineup: Lineup | null
 ): boolean {
-  return shownWithDefault(state, actions, side, lineup) !== state
+  const shown = shownWithDefault(state, actions, side, lineup)
+  const arranged = (game: GameState): Lineup =>
+    lineupOf(lineupsOf(game), side, game.gameData.players)
+  return shown !== state && !sameArrangement(arranged(shown), arranged(state))
 }
 
 /**
@@ -225,21 +228,6 @@ export function withVisibleDefaults(
   for (const side of ['away', 'home'] as const)
     next = shownWithDefault(next, actions, side, defaults[side] ?? null)
   return next
-}
-
-/**
- * Whether a default he can read stands in for a side that is still the
- * roster order a save left. That lineup is not accepted until he saves it
- * or scores from it.
- */
-export function defaultsUnaccepted(
-  actions: readonly ScoringAction[],
-  defaults: DefaultLineups
-): boolean {
-  return (['away', 'home'] as const).some(
-    side =>
-      (defaults[side] ?? null) != null && unseenLineup(actions, side) != null
-  )
 }
 
 // Public read projection shared by roster editors and the scoring source.

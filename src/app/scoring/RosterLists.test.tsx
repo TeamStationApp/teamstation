@@ -1,0 +1,300 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+
+import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
+import { mount, preferMotion, unmount } from '../../test/gameFormDom'
+import { scoringSession } from '../../test/scoringSession'
+import { drawnFrom, raised, stackCards } from '../../test/stackedCards'
+import { onSteadyClock } from '../../test/steadyClock'
+import {
+  DEFENSE_CONTROL_ROW,
+  FIELD_HEIGHT,
+  fieldCardMetrics
+} from './DefensiveField'
+import { gameFixture } from './isUnscoredGame.test'
+import { RosterEditor } from './RosterEditor'
+import { ROSTER_CARD_GAP } from './rosterLayout'
+import { defenseRosterMinimum, RosterLists } from './RosterLists'
+import { initialScoringState } from './scoringMachine'
+
+const node = (label: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+const tap = async (label: string): Promise<void> => {
+  expect(node(label), label).not.equals(null)
+  await act(async () => {
+    node(label)!.click()
+  })
+}
+const cards = (id: number): HTMLElement[] => [
+  ...document.querySelectorAll<HTMLElement>(`[data-roster-player="${id}"]`)
+]
+const targets = (): string[] =>
+  [...document.querySelectorAll('[data-roster-target^="lineup-"]')].map(
+    each => each.getAttribute('data-roster-target') ?? ''
+  )
+
+describe('the roster lists', function () {
+  onSteadyClock()
+  let restores: Array<() => void> = []
+  const state = initialScoringState(scoringSession(gameFixture))
+  const team = state.session.liveData.boxscore.teams.away
+  const names = state.session.gameData.players
+  const draw = async (reduced: boolean): Promise<void> => {
+    restores = [preferMotion(reduced), layOutAll(48)]
+    await mount(
+      <RosterEditor state={state} defaultSide="away" onSave={() => undefined} />
+    )
+  }
+  afterEach(async function () {
+    await unmount()
+    // Last first: each puts back what it found.
+    for (const restore of restores.reverse()) restore()
+    restores = []
+  })
+
+  for (const reduced of [false, true])
+    it(`moves a batter to the roster and back, each list's row ${
+      reduced ? 'only fading with Reduce Motion' : 'closing as the other opens'
+    }`, async function () {
+      await draw(reduced)
+      await tap('Lineup')
+      await pass(350)
+      const id = team.battingOrder[2]
+      const name = names[id].fullName
+      const slots = targets().length
+      const slot = node(`Remove ${name}`)!
+      await tap(`Remove ${name}`)
+      // At once one target fewer, and one card of his: where he has come.
+      expect(targets()).has.length(slots - 1)
+      expect(new Set(targets()).size).equals(slots - 1)
+      expect(cards(id)).has.length(1)
+      const coming = revealOf(cards(id)[0], 'marginBottom', ROSTER_CARD_GAP)
+      if (reduced) expect(coming.style.height).equals('')
+      else {
+        expect(parseFloat(coming.style.height)).lessThan(48)
+        // The one he left is still drawn, taking no taps and unread.
+        expect(slot.isConnected).equals(true)
+        const going = revealOf(slot, 'marginBottom', ROSTER_CARD_GAP)
+        expect(going.getAttribute('aria-hidden')).equals('true')
+        expect(getComputedStyle(going).pointerEvents).equals('none')
+      }
+      await pass(400)
+      if (reduced) endFades(slot)
+      expect(slot.isConnected).equals(false)
+      await tap(`Add ${name} to Lineup`)
+      await pass(400)
+      expect(cards(id)).has.length(1)
+      expect(targets()).has.length(slots)
+      expect(
+        document
+          .querySelector(
+            `[data-roster-target="lineup-${team.battingOrder.length - 1}"]`
+          )!
+          .getAttribute('data-roster-player')
+      ).equals(String(id))
+    })
+
+  for (const reduced of [false, true])
+    it(`${
+      reduced
+        ? 'fades cards in at their places'
+        : 'starts each card at its old place and moves it once, the moved one above the rest,'
+    } on a keyboard move${reduced ? ' with Reduce Motion' : ''}`, async function () {
+      const height = 48
+      const batters = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-roster-target^="lineup-"][data-roster-player]'
+        )
+      ]
+      await draw(reduced)
+      await tap('Lineup')
+      await pass(350)
+      restores.push(stackCards(batters, height))
+      const [first, second, third] = team.battingOrder
+      const card = (id: number): HTMLElement =>
+        batters().find(each => each.dataset.rosterPlayer === String(id))!
+      const press = (key: string): void => {
+        act(() => {
+          card(third).dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true })
+          )
+        })
+      }
+      for (const key of ['Enter', 'ArrowUp', 'ArrowUp', 'Enter']) press(key)
+      expect(
+        batters()
+          .slice(0, 3)
+          .map(each => each.dataset.rosterPlayer)
+      ).deep.equals([third, first, second].map(String))
+      const places = (): number[] =>
+        [third, first, second].map(id => drawnFrom(card(id)))
+      const from = reduced ? [0, 0, 0] : [2 * height, -height, -height]
+      expect(places(), 'as the change is drawn').deep.equals(from)
+      let last = from
+      let rose = false
+      for (let frame = 0; frame < 30; frame++) {
+        await pass(16)
+        const now = places()
+        // Nearer its place on every frame, and never past it.
+        now.forEach((by, at) => {
+          expect(Math.abs(by)).at.most(Math.abs(last[at]))
+          if (by !== 0) expect(Math.sign(by)).equals(Math.sign(from[at]))
+        })
+        last = now
+        rose ||= raised(card(third))
+        expect(raised(card(first)) || raised(card(second))).equals(false)
+      }
+      expect(last.map(Math.abs)).deep.equals([0, 0, 0])
+      expect(rose).equals(!reduced)
+      expect(raised(card(third)), 'at rest it stacks as before').equals(false)
+    })
+
+  it('leaves one gap where a lifted card was: his own takes back the gap beside him', async function () {
+    await draw(false)
+    await tap('Lineup')
+    await pass(350)
+    const [card] = cards(team.battingOrder[2])
+    const row = card.parentElement!
+    // Lifted, a card of no height takes one gap back: the row must hold that
+    // gap as a view for it to take, since its padding would stay.
+    expect(row.style.paddingBottom).equals('0px')
+    expect(row.lastElementChild).not.equals(card)
+    expect((row.lastElementChild as HTMLElement).style.height).equals(
+      `${ROSTER_CARD_GAP}px`
+    )
+  })
+
+  it('cross-fades the Lineup and the Defense tab, the old list dead and no target at once', async function () {
+    await draw(false)
+    await tap('Lineup')
+    await pass(350)
+    expect(targets()).not.has.length(0)
+    const list = node('Batting lineup')!
+    await tap('Defense')
+    expect(list.isConnected).equals(true)
+    expect(list.closest('[aria-hidden="true"]')).not.equals(null)
+    expect(targets()).has.length(0)
+    expect(
+      document.querySelectorAll('[data-roster-target^="defense-"]')
+    ).has.length(9)
+    await pass(350)
+    expect(list.isConnected).equals(false)
+  })
+
+  const at = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+  const roster = (): number =>
+    parseFloat(
+      (at('Roster lists').lastElementChild as HTMLElement).style.minHeight
+    )
+  const controls = (): number =>
+    at('Defense controls row') == null ? 0 : DEFENSE_CONTROL_ROW
+  /** The Defense tab's lists as they open `now` points tall, `toCome` more to come. */
+  const openDefense = async (now: number, toCome: number): Promise<void> => {
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const id = this.dataset.testid
+        // As the browser lays them out: the field has what the list, the
+        // 2-point gap and the controls' row leave, and no less than 60.
+        const height =
+          id === 'Roster lists'
+            ? now
+            : id === 'Defensive field viewport'
+              ? Math.min(
+                  FIELD_HEIGHT,
+                  Math.max(60, now - 2 - roster() - controls())
+                )
+              : 0
+        return { x: 0, y: 0, top: 0, left: 0, width: 300, height }
+      }
+    })
+    restores.push(preferMotion(false), () => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    })
+    const still = (): void => undefined
+    await mount(
+      <RosterLists
+        defense
+        team={team}
+        names={names}
+        fieldName={String}
+        locked={false}
+        dense
+        compact
+        roomToCome={() => toCome}
+        atOnce={false}
+        moves={{
+          place: still,
+          replace: still,
+          remove: still,
+          clearLineup: still,
+          field: still,
+          unfield: still,
+          clearDefense: still
+        }}
+        onHelp={still}
+      />
+    )
+  }
+
+  it('opens the Defense tab of a very short window at its sizes, before any layout is told', async function () {
+    // The lists have 120 points as the tab opens, and 105 more to come.
+    const now = 120
+    const toCome = 105
+    await openDefense(now, toCome)
+    expect(roster()).equals(defenseRosterMinimum(now, true)).and.equals(34)
+    expect(controls(), 'a row from the start').equals(DEFENSE_CONTROL_ROW)
+    // The field it ends as: of the 225 points, the list takes its 64.
+    const field = now + toCome - 2 - 64 - DEFENSE_CONTROL_ROW
+    expect(parseFloat(at('Defense P card').style.height)).closeTo(
+      fieldCardMetrics(field, true).cardHeight,
+      0.01
+    )
+  })
+
+  it('opens the Defense tab of a tall window with the field its list leaves as a notice grows', async function () {
+    // The list under the field has 104 points over its least, and gives the
+    // notice its 20 from those.
+    await openDefense(500, -20)
+    expect(roster()).equals(64)
+    expect(parseFloat(at('Defense P card').style.height)).closeTo(
+      fieldCardMetrics(FIELD_HEIGHT, true).cardHeight,
+      0.01
+    )
+    await unmount()
+    // With 4 points over, the field gives the other 16.
+    await openDefense(400, -20)
+    expect(parseFloat(at('Defense P card').style.height)).closeTo(
+      fieldCardMetrics(FIELD_HEIGHT - 16, true).cardHeight,
+      0.01
+    )
+  })
+
+  it('fades a cleared fielder out of his square and into the grid, whole', async function () {
+    await draw(false)
+    await tap('Defense')
+    await pass(350)
+    const id = team.defense.SS!
+    await tap('Clear SS')
+    const [card] = cards(id)
+    expect(card).not.equals(undefined)
+    expect(card.closest('[data-testid="Defense roster grid"]')).not.equals(null)
+    expect(
+      document
+        .querySelector('[data-roster-target="defense-SS"]')!
+        .getAttribute('data-roster-player')
+    ).equals(null)
+    await pass(400)
+    await tap('Cancel')
+    await pass(400)
+    expect(
+      document
+        .querySelector('[data-roster-target="defense-SS"]')!
+        .getAttribute('data-roster-player')
+    ).equals(String(id))
+    expect(cards(id)).has.length(1)
+  })
+})

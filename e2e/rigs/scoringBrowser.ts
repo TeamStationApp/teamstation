@@ -505,12 +505,15 @@ export class Browser {
       })
       point = await find()
     }
-    // A sheet sliding in moves its buttons: tap once the target holds still.
+    // A sheet sliding in moves its buttons: tap once the target holds still
+    // in the window, as a sheet yet to start holds still below it.
     for (let tries = 0; tries < 20; tries++) {
       await pause(150)
       const next = await find()
       const still =
-        Math.abs(next.x - point.x) < 1 && Math.abs(next.y - point.y) < 1
+        next.inside &&
+        Math.abs(next.x - point.x) < 1 &&
+        Math.abs(next.y - point.y) < 1
       point = next
       if (still) break
     }

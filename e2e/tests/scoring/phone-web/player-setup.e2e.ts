@@ -8,6 +8,7 @@ import {
   tapInSheet,
   withPhoneScorer
 } from '../../../rigs/scoring/phoneWebScorer'
+import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /** Taps the text field labelled `label`. */
 async function field(s: PhoneScorer, label: string): Promise<void> {
@@ -141,7 +142,9 @@ export default defineHarness({
         })
         await s.visible('^Add Alex S(afari)? to Lineup$')
         await s.shot('added-player-roster')
+        // Cancel drops the added player from the draft and stays; Back closes.
         await s.tap('Cancel')
+        await backFromRosters(s.m)
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await s.tap('Lineup')
@@ -149,7 +152,7 @@ export default defineHarness({
         // cancelling the roster sheet keeps him (as it keeps a cancelled
         // batch's placeholders; Paul to confirm, 2026-11-30).
         await s.visible('^Add Alex S(afari)? to Lineup$')
-        await s.tap('Cancel')
+        await backFromRosters(s.m)
         // Placeholders come from the Roster's Create Player form; their
         // count sheet's Create closes the form, its Cancel may leave it open.
         // A tab tap that lands as the sheet slides in leaves it where it
@@ -175,7 +178,11 @@ export default defineHarness({
           await tapInSheet(s, 'Create Placeholder Player')
           await s.visible('^Number of placeholder players$')
         }
+        // The form still sliding down is no form to cancel: that Cancel is
+        // the roster's, which drops what was added.
         const closeForm = async (): Promise<void> => {
+          await s.absent('^Number of placeholder players$')
+          await m.waitForAnimationToEnd()
           if ((await s.nodes()).some(n => n.text === 'First Name'))
             await s.tap('Cancel')
         }
@@ -234,9 +241,7 @@ export default defineHarness({
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await rotateNotice(s, 'full-screen-landscape')
-        // Save Rosters waits, disabled, for a change: Cancel shows the sheet.
-        await s.visible('^Cancel$')
-        await s.touch(center(await s.find(/^Cancel$/)))
+        await backFromRosters(s.m)
         s.log(
           'PASS full-screen roster, focused player form, preferences, repeated entry and Cancel'
         )

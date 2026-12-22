@@ -6,6 +6,7 @@ import {
   tapInRosterSheet,
   withPhoneScorer
 } from '../../../rigs/scoring/phoneWebScorer'
+import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /** A finger slid from one segment of a selector onto another, at once. */
 async function swipeTabs(s: PhoneScorer, a: string, b: string): Promise<void> {
@@ -106,7 +107,8 @@ export default defineHarness({
         await s.tap('Bats S')
         await s.shot('handedness-selectors')
         await s.tap('Cancel')
-        await s.tap('Cancel')
+        await s.absent('^First Name$')
+        await backFromRosters(s.m)
         s.log(
           'PASS Safari hint dismissal, team and mode tap/swipe, player handedness tap/swipe and cancellation'
         )

@@ -225,4 +225,20 @@ describe('scoring instruction and completion toast', function () {
     expect(z(toast)).equals(1)
     expect(z(hint)).at.least(z(toast))
   })
+  it("lets a press through a switch hitter's hint to the buttons behind it, but not through its card", async function () {
+    const draw = async (shown: boolean): Promise<HTMLElement> => {
+      await render(
+        <SwitchHitterHint shown={shown} onDismiss={() => undefined} />
+      )
+      return host.firstElementChild as HTMLElement
+    }
+    const box = await draw(true)
+    const card = box.firstElementChild!
+    expect(getComputedStyle(box).pointerEvents).equals('none')
+    expect(getComputedStyle(card).pointerEvents).equals('auto')
+    // Fading out, the card takes none either.
+    await draw(false)
+    expect(getComputedStyle(box).pointerEvents).equals('none')
+    expect(getComputedStyle(card).pointerEvents).not.equals('auto')
+  })
 })

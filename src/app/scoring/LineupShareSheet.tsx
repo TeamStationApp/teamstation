@@ -7,6 +7,10 @@ import { setupOf } from '../../common/scoring/state'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CancelAction } from '../components/CancelAction'
+import { DisabledFade } from '../components/DisabledFade'
+import { useHoldVisible } from '../components/Modal'
+import { Reveal } from '../components/Reveal'
+import { CrossFade, Swapped, useSwappedOut } from '../components/Swapped'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings, sprintf } from '../locales/strings'
 import { captureException } from '../sentrySdk'
@@ -37,6 +41,7 @@ import { ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { ScoringTextInput } from './ScoringTextInput'
 import type { ScoringSessionState, Side } from './scoringTypes'
+import { HeldSheet } from './useHeldSheet'
 
 type Step = 'choose' | 'share' | 'scan' | 'unsupported'
 type Warning =
@@ -47,6 +52,8 @@ type Warning =
 /** About two inches on a phone: the camera's square on the scan step. */
 export const SCANNER_SIZE = 280
 const QR_MAX_SIZE = 320
+/** Between the card's parts. */
+const GAP = 12
 
 /**
  * The Share Lineup QR's size in a window: as large as fits the card, up to
@@ -146,6 +153,8 @@ export function LineupShareSheet({
   // A code is read once at a time; the camera keeps reporting it meanwhile.
   const reading = useRef(false)
   const guests = useRef(new Map<string, RosterEntry>())
+  // On its way out the sheet reads no code.
+  const held = useHoldVisible()
   const teamName = draft.gameData.teams[side].name
   const qrText = useMemo(
     () => (step === 'share' ? encodeLineupQr(lineupQrOf(draft, side)) : ''),
@@ -185,7 +194,7 @@ export function LineupShareSheet({
     return rulesRefusal(current, setupOf(candidate), next)
   }
   const read = async (code: string): Promise<void> => {
-    if (warning != null || imported.current || reading.current) return
+    if (!held || warning != null || imported.current || reading.current) return
     reading.current = true
     let result: LineupQrResult
     try {
@@ -227,49 +236,60 @@ export function LineupShareSheet({
     disabled = false,
     note?: string
   ): React.ReactElement => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        minHeight: 48,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 10,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.scoringSurface.divider,
-        opacity: disabled ? 0.5 : 1
-      }}
-    >
-      <ButtonIcon>
-        <LineupQrGlyph kind={kind} color={theme.primaryTextColor} />
-      </ButtonIcon>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={text}>{label}</Text>
-        {note != null && (
-          <Text
-            style={{
-              ...text,
-              fontSize: 13,
-              color: theme.secondaryTextColor
-            }}
-          >
-            {note}
+    <DisabledFade disabled={disabled}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={onPress}
+        style={{
+          minHeight: 48,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.scoringSurface.divider
+        }}
+      >
+        <ButtonIcon>
+          <LineupQrGlyph kind={kind} color={theme.primaryTextColor} />
+        </ButtonIcon>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={text}>{label}</Text>
+          {/* The step's own height eases as the note comes or goes. */}
+          <CrossFade swapKey={note ?? ''}>
+            {note != null && (
+              <Text
+                style={{
+                  ...text,
+                  fontSize: 13,
+                  color: theme.secondaryTextColor
+                }}
+              >
+                {note}
+              </Text>
+            )}
+          </CrossFade>
+        </View>
+        <ButtonIcon name="chevron_right">
+          <Text style={{ ...text, color: theme.scoringSurface.chevronActive }}>
+            ›
           </Text>
-        )}
-      </View>
-      <ButtonIcon name="chevron_right">
-        <Text style={{ ...text, color: theme.scoringSurface.chevronActive }}>
-          ›
-        </Text>
-      </ButtonIcon>
-    </Pressable>
+        </ButtonIcon>
+      </Pressable>
+    </DisabledFade>
   )
-  const showPayload = devBuild || status === 'unavailable'
   const scanHeld = rosterLoading || rosterError != null
+  const scanning = step === 'scan' && !scanHeld
+  const showPayload = scanning && (devBuild || status === 'unavailable')
+  const line = {
+    ...text,
+    fontSize: 14,
+    color: theme.secondaryTextColor,
+    textAlign: 'center' as const
+  }
 
   return (
     <ScoringSheet
@@ -279,7 +299,7 @@ export function LineupShareSheet({
       scroll={false}
       onClose={onClose}
     >
-      <View style={{ padding: 16, gap: 12 }}>
+      <View style={{ padding: 16, gap: GAP }}>
         <View style={{ alignItems: 'center', gap: 2 }}>
           <Text
             accessibilityRole="header"
@@ -294,151 +314,162 @@ export function LineupShareSheet({
           >
             {teamName}
           </Text>
-          <Text
-            style={{
-              ...text,
-              fontSize: 14,
-              color: theme.secondaryTextColor,
-              textAlign: 'center'
-            }}
-          >
-            {subtitle}
-          </Text>
+          <View style={{ alignSelf: 'stretch' }}>
+            <Swapped swapKey={subtitle}>
+              <Text style={line}>{subtitle}</Text>
+            </Swapped>
+          </View>
         </View>
-        {step === 'choose' && (
-          <View>
-            {row('qr', lstrings.lineupQr_generate, () => {
-              setStep('share')
-            })}
-            {row(
-              'scan',
-              lstrings.lineupQr_scan,
-              () => {
-                setStep(scannerSupported ? 'scan' : 'unsupported')
-              },
-              rosterLoading || rosterError != null,
-              rosterLoading ? lstrings.lineupQr_rosterLoading : rosterError
-            )}
-          </View>
-        )}
-        {step === 'share' && (
-          <View style={{ alignItems: 'center' }}>
-            <QrCode
-              text={qrText}
-              size={shareQrSize(width, height)}
-              accessibilityLabel={lstrings.lineupQr_qrLabel}
-            />
-          </View>
-        )}
-        {step === 'scan' && scanHeld && (
-          <Text
-            accessibilityRole="text"
-            style={{
-              ...text,
-              fontSize: 14,
-              color: theme.secondaryTextColor,
-              textAlign: 'center'
-            }}
-          >
-            {rosterLoading ? lstrings.lineupQr_rosterLoading : rosterError}
-          </Text>
-        )}
-        {step === 'scan' && !scanHeld && (
-          <View style={{ alignItems: 'center', gap: 12 }}>
-            <View
-              testID="lineupQrScanner"
-              accessible
-              accessibilityLabel={sprintf(lstrings.lineupQr_camera, status)}
-              style={{
-                width: SCANNER_SIZE,
-                height: SCANNER_SIZE,
-                backgroundColor: '#000000',
-                overflow: 'hidden'
-              }}
-            >
-              <Scanner
-                active={warning == null}
-                onCode={code => {
-                  read(code).catch(captureException)
-                }}
-                onStatus={next => {
-                  setStatus(next)
-                  if (next === 'denied') setWarning({ reason: 'denied' })
-                }}
-              />
-              <View
-                pointerEvents="none"
-                style={{ position: 'absolute', left: 0, top: 0 }}
-              >
-                <LineupQrGlyph
-                  kind="scan"
-                  color={theme.successColor}
-                  size={SCANNER_SIZE}
-                  strokeWidth={1}
-                />
-              </View>
+        {/* One step gives way to the next, and the card's height eases. */}
+        <Swapped swapKey={step === 'scan' && scanHeld ? 'waiting' : step}>
+          {step === 'choose' && (
+            <View>
+              {row('qr', lstrings.lineupQr_generate, () => {
+                setStep('share')
+              })}
+              {row(
+                'scan',
+                lstrings.lineupQr_scan,
+                () => {
+                  setStep(scannerSupported ? 'scan' : 'unsupported')
+                },
+                scanHeld,
+                rosterLoading ? lstrings.lineupQr_rosterLoading : rosterError
+              )}
             </View>
-            {status === 'unavailable' && (
-              <Text
-                accessibilityRole="text"
+          )}
+          {step === 'share' && (
+            <View style={{ alignItems: 'center' }}>
+              <QrCode
+                text={qrText}
+                size={shareQrSize(width, height)}
+                accessibilityLabel={lstrings.lineupQr_qrLabel}
+              />
+            </View>
+          )}
+          {step === 'scan' && scanHeld && (
+            <Text accessibilityRole="text" style={line}>
+              {rosterLoading ? lstrings.lineupQr_rosterLoading : rosterError}
+            </Text>
+          )}
+          {scanning && (
+            <View style={{ alignItems: 'center' }}>
+              <View
+                testID="lineupQrScanner"
+                accessible
+                accessibilityLabel={sprintf(lstrings.lineupQr_camera, status)}
                 style={{
-                  ...text,
-                  fontSize: 14,
-                  color: theme.secondaryTextColor,
-                  textAlign: 'center'
+                  width: SCANNER_SIZE,
+                  height: SCANNER_SIZE,
+                  backgroundColor: '#000000',
+                  overflow: 'hidden'
                 }}
               >
-                {lstrings.lineupQr_cameraUnavailable}
-              </Text>
-            )}
-            {showPayload && (
-              <View style={{ alignSelf: 'stretch', gap: 8 }}>
-                <ScoringTextInput
-                  testID="lineupQrPayload"
-                  accessibilityLabel={lstrings.lineupQr_payload}
-                  placeholder={lstrings.lineupQr_payload}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  value={payload}
-                  onChangeText={setPayload}
-                />
-                <Button
-                  compact
-                  color={theme.scoringMenuActiveBackground}
-                  textColor={theme.scoringMenuActiveText}
-                  accessibilityLabel={lstrings.lineupQr_inject}
-                  label={lstrings.lineupQr_inject}
-                  disabled={payload.trim() === ''}
-                  onPress={() => {
-                    read(payload).catch(captureException)
+                <StepScanner
+                  scanner={Scanner}
+                  active={held && warning == null}
+                  onCode={code => {
+                    read(code).catch(captureException)
+                  }}
+                  onStatus={next => {
+                    setStatus(next)
+                    if (next === 'denied') setWarning({ reason: 'denied' })
                   }}
                 />
+                <View
+                  pointerEvents="none"
+                  style={{ position: 'absolute', left: 0, top: 0 }}
+                >
+                  <LineupQrGlyph
+                    kind="scan"
+                    color={theme.successColor}
+                    size={SCANNER_SIZE}
+                    strokeWidth={1}
+                  />
+                </View>
               </View>
-            )}
-          </View>
-        )}
-        {step === 'unsupported' && (
-          <Text
-            accessibilityRole="alert"
-            style={{ ...text, textAlign: 'center' }}
-          >
-            {lstrings.lineupQr_unsupportedWeb}
+            </View>
+          )}
+          {step === 'unsupported' && (
+            <Text
+              accessibilityRole="alert"
+              style={{ ...text, textAlign: 'center' }}
+            >
+              {lstrings.lineupQr_unsupportedWeb}
+            </Text>
+          )}
+        </Swapped>
+        <Reveal shown={scanning && status === 'unavailable'} gapBefore={GAP}>
+          <Text accessibilityRole="text" style={line}>
+            {lstrings.lineupQr_cameraUnavailable}
           </Text>
-        )}
+        </Reveal>
+        <Reveal shown={showPayload} gapBefore={GAP}>
+          <View style={{ gap: 8 }}>
+            <ScoringTextInput
+              testID="lineupQrPayload"
+              accessibilityLabel={lstrings.lineupQr_payload}
+              placeholder={lstrings.lineupQr_payload}
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={payload}
+              onChangeText={setPayload}
+            />
+            <DisabledFade disabled={payload.trim() === ''}>
+              <Button
+                compact
+                style={{ opacity: 1 }}
+                color={theme.scoringMenuActiveBackground}
+                textColor={theme.scoringMenuActiveText}
+                accessibilityLabel={lstrings.lineupQr_inject}
+                label={lstrings.lineupQr_inject}
+                disabled={payload.trim() === ''}
+                onPress={() => {
+                  read(payload).catch(captureException)
+                }}
+              />
+            </DisabledFade>
+          </View>
+        </Reveal>
         <CancelAction accessibilityLabel="Cancel" onPress={onClose} />
       </View>
-      {warning != null && (
-        <WarningSheet
-          message={warningText(warning)}
-          actionLabel={lstrings.lineupQr_scanAgain}
-          onAction={() => {
-            setWarning(undefined)
-          }}
-          onClose={() => {
-            setWarning(undefined)
-          }}
-        />
-      )}
+      <HeldSheet>
+        {warning != null && (
+          <WarningSheet
+            message={warningText(warning)}
+            actionLabel={lstrings.lineupQr_scanAgain}
+            onAction={() => {
+              setWarning(undefined)
+            }}
+            onClose={() => {
+              setWarning(undefined)
+            }}
+          />
+        )}
+      </HeldSheet>
     </ScoringSheet>
+  )
+}
+
+/** The camera, which reads nothing once its step has given way. */
+function StepScanner({
+  scanner: Scanner,
+  active,
+  onCode,
+  onStatus
+}: QrScannerProps & {
+  scanner: React.ComponentType<QrScannerProps>
+}): React.ReactElement {
+  const out = useSwappedOut()
+  return (
+    <Scanner
+      active={active && !out}
+      onCode={code => {
+        if (!out) onCode(code)
+      }}
+      onStatus={status => {
+        if (!out) onStatus(status)
+      }}
+    />
   )
 }

@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useContext,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState
@@ -24,7 +25,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
-import { clipping, LEAST_HEIGHT } from './Expanding'
+import { clippingOn, leastHeightOn } from './Expanding'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
@@ -153,6 +154,12 @@ function watchHeight(
   }
 }
 
+/**
+ * How much taller a box that eases stands now than it will once it has:
+ * negative while it grows, nothing at rest.
+ */
+export type ToLose = () => number
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -212,8 +219,12 @@ export interface RevealProps {
    * would.
    */
   leavesAtOnce?: boolean
+  /** On the web, going still, it fades out under its neighbours. */
+  under?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
+  /** Given a function that answers how much of its height it has still to lose. */
+  toLose?: React.Ref<ToLose>
   /** The children's own look: padding and gaps. */
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -264,7 +275,9 @@ function MovingReveal({
   gapBefore = 0,
   gapAfter = 0,
   layout,
+  under = false,
   onGone,
+  toLose,
   style,
   testID,
   children
@@ -320,6 +333,15 @@ function MovingReveal({
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
   const height = useSharedValue(appear && moving ? least : AUTO)
+  useImperativeHandle(
+    toLose,
+    () => () => {
+      const at = height.value
+      if (at === AUTO || !movingNow.current) return 0
+      return at - (showing.current ? (natural.current ?? at) : least)
+    },
+    [height, least]
+  )
   const opacity = useSharedValue(appear && moving ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
@@ -333,6 +355,8 @@ function MovingReveal({
   // At a height in pixels it clips as `Expanding` does, never quite at none, so
   // that on the phones what grows from nothing has its own height from the
   // first, a text's too.
+  const { overflow } = clippingOn(Platform.OS)
+  const thinnest = leastHeightOn(Platform.OS)
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
@@ -340,8 +364,8 @@ function MovingReveal({
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
         : {
             opacity: opacity.value,
-            height: Math.max(height.value, LEAST_HEIGHT),
-            ...clipping
+            height: Math.max(height.value, thinnest),
+            overflow
           }
   )
   const gone = useCallback(() => {
@@ -434,7 +458,9 @@ function MovingReveal({
         !showing.current ||
         !movingNow.current ||
         growing.current ||
-        height.value === AUTO
+        // One that never stands at auto goes by what it was last given: on
+        // the phones a height just given may not read back yet.
+        (autoAtRest ? height.value === AUTO : target.current == null)
       )
         return
       if (sizing.current && was != null) {
@@ -447,7 +473,7 @@ function MovingReveal({
       }
       if (Math.abs((target.current ?? next) - next) >= 1) ease(next)
     },
-    [ease, height]
+    [ease, height, autoAtRest]
   )
   const grow = useCallback(
     (to: number) => {
@@ -479,6 +505,14 @@ function MovingReveal({
         })
     }
     if (!drawn) {
+      // On the phones the render that brings it is drawn as these stand by
+      // then: from nothing, rather than whole for a frame.
+      if (moving && Platform.OS !== 'web') {
+        start.drop()
+        waiting.current = false
+        height.value = least
+        opacity.value = 0
+      }
       // Gone at once, it has gone.
       if (was?.drawn === true && !out) gone()
       return
@@ -512,7 +546,11 @@ function MovingReveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        ease(now ?? natural.current!, height.value, true)
+        const back = now ?? natural.current
+        if (back == null) {
+          height.value = AUTO
+          opacity.value = withTiming(1, SHOW)
+        } else ease(back, height.value, true)
         return
       }
       if (now == null) return
@@ -594,7 +632,12 @@ function MovingReveal({
   useLayoutEffect(() => {
     const node = inner.current as unknown as HTMLElement | null
     if (still || !watches || node == null) return
-    return watchHeight(node, hear)
+    return watchHeight(node, next => {
+      // Hidden with what holds it (a kept tab), it has no height to ease from
+      // when it is on show again.
+      if (next === 0 && node.offsetParent == null) natural.current = undefined
+      else hear(next)
+    })
   }, [drawn, hear, still, watches])
   const onLayout = (event: LayoutChangeEvent): void => {
     hear(event.nativeEvent.layout.height)
@@ -628,6 +671,7 @@ function MovingReveal({
         room > 0 && through,
         !shown && { pointerEvents: 'none' },
         leaving,
+        leaving != null && under && { zIndex: -1 },
         (moving || Platform.OS !== 'web') && animated,
         // Reanimated draws a new view from the first style it ever had here:
         // for one that first came growing, unseen. Where it only fades, its
@@ -671,11 +715,14 @@ export interface LeavingEntry<T> {
 /**
  * The items to draw, each in a `Reveal`: those given, in their order, and
  * each one no longer given kept in its place, not shown, until its `Reveal`
- * has gone (`gone`).
+ * has gone (`gone`). Items given `atOnce` stand there with none leaving: a
+ * drop has already made room for them. The items are a list whose identity
+ * changes only with what is in it.
  */
 export function useLeaving<T>(
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  atOnce = false
 ): { entries: Array<LeavingEntry<T>>; gone: (key: string) => void } {
   const [given, setGiven] = useState(items)
   const [drawn, setDrawn] = useState<Array<LeavingEntry<T>>>(() =>
@@ -683,7 +730,14 @@ export function useLeaving<T>(
   )
   let entries = drawn
   if (items !== given) {
-    entries = merged(drawn, items, keyOf)
+    entries = atOnce
+      ? items.map(item => ({
+          key: keyOf(item),
+          item,
+          shown: true,
+          fresh: false
+        }))
+      : merged(drawn, items, keyOf)
     setGiven(items)
     setDrawn(entries)
   }

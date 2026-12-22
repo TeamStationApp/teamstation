@@ -3,7 +3,9 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -167,6 +169,7 @@ describe('tiebreaker selection lifecycle', () => {
     let canceled = false
     await mount(
       <TiebreakerBases
+        shown
         projection={{
           width: 390,
           height: 844,
@@ -220,6 +223,7 @@ describe('tiebreaker selection lifecycle', () => {
   it('draws the bases and their Cancel above the controls the field draws after them', async () => {
     await mount(
       <TiebreakerBases
+        shown
         projection={{
           width: 390,
           height: 844,
@@ -238,13 +242,16 @@ describe('tiebreaker selection lifecycle', () => {
     const cancel = document.querySelector<HTMLElement>(
       '[aria-label="Cancel runner placement"]'
     )!
-    // The overlay is the cancel button's parent: above the controls, and
-    // passing every other touch through to them and the field.
-    const overlay = cancel.parentElement!
+    // Above the controls is the overlay's outermost view, which they are
+    // drawn beside: one inside it is only above what the overlay holds.
+    const layer = cancel.parentElement!
+    const overlay = layer.parentElement!
+    expect(overlay.parentElement!.children.length).equals(1)
     expect(window.getComputedStyle(overlay).zIndex).equals('1')
     // box-none, as React Native for Web draws it: the overlay takes no
     // touch, its buttons do.
     expect(window.getComputedStyle(overlay).pointerEvents).equals('none')
+    expect(window.getComputedStyle(layer).pointerEvents).equals('none')
     expect(window.getComputedStyle(cancel).pointerEvents).equals('auto')
     expect(window.getComputedStyle(cancel).backgroundColor).not.equals('')
     expect(window.getComputedStyle(cancel).backgroundColor).not.equals(
@@ -281,6 +288,66 @@ describe('tiebreaker selection lifecycle', () => {
   }
   const node = (label: string): HTMLElement | null =>
     document.querySelector(`[aria-label="${label}"]`)
+
+  for (const reduced of [false, true])
+    it(
+      `only fades the bases in and out, where they stand, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        preferMotion(reduced)
+        try {
+          const bases = (shown: boolean): React.ReactElement => (
+            <TiebreakerBases
+              shown={shown}
+              projection={{
+                width: 390,
+                height: 844,
+                bases: [
+                  { x: 0, y: 0 },
+                  { x: 280, y: 400 },
+                  { x: 195, y: 350 },
+                  { x: 110, y: 400 }
+                ]
+              }}
+              occupied={[null, null, null]}
+              onChoose={() => undefined}
+              onCancel={() => undefined}
+            />
+          )
+          const first = (): HTMLElement | null => node('Place runner on 1B')
+          /** How it is drawn: where, how strong, and whether anything moves it. */
+          const drawn = (): { opacity: number; moved: string[] } => {
+            let opacity = 1
+            const moved: string[] = []
+            expect(first()!.style.left).equals('252px')
+            for (let at = first(); at != null; at = at.parentElement) {
+              const look = getComputedStyle(at)
+              if (look.opacity !== '') opacity *= Number(look.opacity)
+              if (!['', 'none'].includes(look.transform))
+                moved.push(look.transform)
+            }
+            return { opacity, moved }
+          }
+          await mount(bases(false))
+          await settle()
+          expect(first()).equals(null)
+          await redraw(bases(true))
+          expect(drawn().opacity).lessThan(0.5)
+          await settle(60)
+          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+          expect(drawn().moved).deep.equals([])
+          await settle(300)
+          expect(drawn()).deep.equals({ opacity: 1, moved: [] })
+          await redraw(bases(false))
+          await settle(48)
+          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+          expect(drawn().moved).deep.equals([])
+          await settle(300)
+          expect(first()).equals(null)
+        } finally {
+          restoreMotion()
+        }
+      })
+    )
 
   it('shows an empty runner roster and actionable setup errors without fabricating a player', async () => {
     const session = scoringSession(gameFixture)

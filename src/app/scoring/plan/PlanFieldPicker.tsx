@@ -1,8 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef
+} from 'react'
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { PlanCell } from '../../../common/gamePlan'
 import { ButtonIcon } from '../../components/ButtonIcon'
+import { EASE_OUT } from '../../components/presenceMotion'
+import { useEased } from '../../components/useEased'
+import { useMotionPreference } from '../../components/useMotionPreference'
 import { lstrings } from '../../locales/strings'
 import { DEFENSE_LOCATIONS } from '../DefensiveField'
 import { DefensiveFieldArt } from '../DefensiveFieldArt'
@@ -16,6 +33,21 @@ import {
   type PlanRect
 } from './planGesture'
 import { PLAN_PICKER_HEIGHT, PLAN_PICKER_WIDTH } from './planLayout'
+import { CrossFade, useIsLeaving } from './planMotion'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+const AnimatedText = Animated.createAnimatedComponent(Text)
+
+/** How small the card is as it leaves its cell, and as it goes back to it. */
+const SMALL = 0.9
+// The card picks its motion from the viewer's setting itself
+// (`useMotionPreference`), so Reanimated must not skip it as well.
+const COME = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const GO = { ...COME, duration: 120 }
 
 /** The card's border, padding, title row, field and row of DH, EH and Bench. */
 const BORDER = 1
@@ -105,7 +137,7 @@ const OTHERS: ReadonlyArray<{ value: PlanCell; label: string }> = [
  * the card's border: a position at its place on the field, DH and EH at the
  * left of the row under it and Bench at its right.
  */
-function targetRect(
+export function targetRect(
   target: PlanCell,
   fieldWidth: number,
   locations: Record<Position, readonly [number, number]>
@@ -146,14 +178,23 @@ const pointOf = (event: GestureResponderEvent): PlanPoint => ({
  * enlarged box, drawn above it, shows clear of the finger. A tap writes a
  * target; a hold on one shows its enlarged box (`onHold`), and letting go
  * writes it. The targets report where they are in the window, for a
- * phone's hold-and-drag, as they are laid out and whenever `measureRef`
+ * phone's hold-and-drag, as the card is laid out and whenever `measureRef`
  * asks.
+ *
+ * The card fades in as it grows the last tenth of its size from `origin`, its
+ * cell, and goes back the same way once it is no longer `shown`, taking no
+ * taps. Its targets are told from its place at rest, so a drag that starts
+ * while it grows lands on the one it is over. With Reduce Motion on it only
+ * fades.
  */
 export function PlanFieldPicker({
   title,
   value,
-  over,
+  over: overNow,
   width = PLAN_PICKER_WIDTH,
+  shown = true,
+  origin,
+  onGone,
   onPick,
   onClose,
   onHold,
@@ -165,6 +206,11 @@ export function PlanFieldPicker({
   value: PlanCell
   over?: PlanCell | null
   width?: number
+  /** Off once it is closed: it then leaves, and says when it has gone. */
+  shown?: boolean
+  /** Its cell, from the card's own top left. */
+  origin?: PlanPoint
+  onGone?: () => void
   onPick: (value: PlanCell) => void
   onClose: () => void
   /** A finger held on a target, where it is in the window. */
@@ -176,30 +222,40 @@ export function PlanFieldPicker({
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
   const surface = theme.scoringSurface
-  const views = useRef(
-    new Map<PlanCell, React.ComponentRef<typeof View> | null>()
+  const reduced = useMotionPreference(true)
+  const over = shown ? overNow : undefined
+  const card = useRef<React.ComponentRef<typeof View>>(null)
+  const fieldWidth = pickerFieldWidth(width)
+  const locations = useMemo(
+    () => pickerLocations(fieldWidth, PICKER_FIELD_HEIGHT),
+    [fieldWidth]
   )
   const reported = useRef(onTargets)
   reported.current = onTargets
-  const targets = useCallback(
-    async (): Promise<PickerTarget[]> =>
-      await Promise.all(
-        [...views.current].map(async ([target, view]) => ({
-          value: target,
-          rect: await measureRosterView(view)
-        }))
-      ),
-    []
-  )
+  const ended = useRef(onGone)
+  ended.current = onGone
+  const targets = useCallback(async (): Promise<PickerTarget[]> => {
+    const at = await measureRosterView(card.current)
+    return [...POSITIONS, ...OTHERS.map(({ value }) => value)].map(target => {
+      const rect = targetRect(target, fieldWidth, locations)
+      return {
+        value: target,
+        rect: {
+          ...rect,
+          x: at.x + BORDER + rect.x,
+          y: at.y + BORDER + rect.y
+        }
+      }
+    })
+  }, [fieldWidth, locations])
   useEffect(() => {
-    if (measureRef == null) return
+    if (measureRef == null || !shown) return
     measureRef.current = targets
     return () => {
-      measureRef.current = null
+      // The next cell's card may have taken its place already.
+      if (measureRef.current === targets) measureRef.current = null
     }
-  }, [measureRef, targets])
-  // Every target again whenever any of them, or the card, moves: a target's
-  // own layout does not change when the card does.
+  }, [measureRef, targets, shown])
   const measure = useCallback((): void => {
     const report = reported.current
     if (report == null) return
@@ -207,81 +263,49 @@ export function PlanFieldPicker({
       .then(report)
       .catch(() => undefined)
   }, [targets])
-  const fieldWidth = pickerFieldWidth(width)
-  const locations = useMemo(
-    () => pickerLocations(fieldWidth, PICKER_FIELD_HEIGHT),
-    [fieldWidth]
+  const gone = useCallback(() => {
+    ended.current?.()
+  }, [])
+  const open = useSharedValue(0)
+  useLayoutEffect(() => {
+    open.value = shown
+      ? withTiming(1, COME)
+      : withTiming(0, GO, done => {
+          if (done === true) scheduleOnRN(gone)
+        })
+  }, [shown, open, gone])
+  const grown = useAnimatedStyle(
+    () => ({
+      opacity: open.value,
+      transform: [{ scale: reduced ? 1 : SMALL + (1 - SMALL) * open.value }]
+    }),
+    [reduced, open]
   )
   const chip = (
     target: PlanCell,
     label: string,
-    style: { width: number; height: number }
-  ): React.ReactElement => {
-    const lit = over === target
-    const chosen = value === target
-    const bench = target === ''
-    return (
-      <Pressable
-        ref={view => {
-          views.current.set(target, view)
-        }}
-        testID={`Plan pick ${bench ? 'bench' : target}`}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ selected: chosen }}
-        aria-selected={chosen}
-        hitSlop={{ top: 2, bottom: 2, left: 4, right: 4 }}
-        onLayout={measure}
-        delayLongPress={PICKER_HOLD_MS}
-        onPress={() => {
-          onPick(target)
-        }}
-        onLongPress={event => {
-          onHold?.(target, pointOf(event))
-        }}
-        onPressOut={() => {
-          onHoldEnd?.()
-        }}
-        style={{
-          ...style,
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: 6,
-          borderWidth: lit ? 2 : 1,
-          borderColor: lit
-            ? surface.accent
-            : chosen
-              ? surface.accent
-              : bench
-                ? surface.badges.red.border
-                : surface.inputBorder,
-          backgroundColor:
-            lit || chosen
-              ? surface.active
-              : bench
-                ? surface.badges.red.background
-                : surface.input
-        }}
-      >
-        <Text
-          selectable={false}
-          numberOfLines={1}
-          style={{
-            color:
-              lit || chosen
-                ? surface.activeText
-                : bench
-                  ? surface.badges.red.text
-                  : surface.text,
-            fontFamily: theme.semiBoldTextFont,
-            fontSize: 13
-          }}
-        >
-          {label}
-        </Text>
-      </Pressable>
-    )
-  }
+    size: { width: number; height: number }
+  ): React.ReactElement => (
+    <Chip
+      testID={
+        shown ? `Plan pick ${target === '' ? 'bench' : target}` : undefined
+      }
+      target={target}
+      label={label}
+      size={size}
+      lit={over === target}
+      chosen={value === target}
+      onPress={() => {
+        if (shown) onPick(target)
+      }}
+      onLongPress={event => {
+        if (shown) onHold?.(target, pointOf(event))
+      }}
+      onPressOut={() => {
+        if (shown) onHoldEnd?.()
+      }}
+    />
+  )
   // The held or hovered target, half as large again, above it: only drawn,
   // so it never takes a touch from the targets it covers.
   const enlarged =
@@ -293,25 +317,30 @@ export function PlanFieldPicker({
           width: width - 2 * BORDER,
           height: PLAN_PICKER_HEIGHT - 2 * BORDER
         })
-  return (
-    <View
-      testID="Plan field picker"
-      onLayout={measure}
-      style={{
-        width,
-        height: PLAN_PICKER_HEIGHT,
-        padding: PADDING,
-        gap: GAP,
-        borderRadius: 12,
-        borderWidth: BORDER,
-        borderColor: surface.border,
-        backgroundColor: surface.canvas,
-        shadowColor: '#000000',
-        shadowOpacity: 0.45,
-        shadowRadius: 14,
-        shadowOffset: { width: 0, height: 6 },
-        elevation: 8
-      }}
+  const look = (
+    <Animated.View
+      // One on its way out has given its names to the next.
+      testID={shown ? 'Plan field picker' : undefined}
+      style={[
+        {
+          width,
+          height: PLAN_PICKER_HEIGHT,
+          transformOrigin:
+            origin == null ? undefined : `${origin.x}px ${origin.y}px`,
+          padding: PADDING,
+          gap: GAP,
+          borderRadius: 12,
+          borderWidth: BORDER,
+          borderColor: surface.border,
+          backgroundColor: surface.canvas,
+          shadowColor: '#000000',
+          shadowOpacity: 0.45,
+          shadowRadius: 14,
+          shadowOffset: { width: 0, height: 6 },
+          elevation: 8
+        },
+        grown
+      ]}
     >
       <View
         style={{
@@ -342,11 +371,13 @@ export function PlanFieldPicker({
           {title}
         </Text>
         <Pressable
-          testID="Plan picker close"
+          testID={shown ? 'Plan picker close' : undefined}
           accessibilityRole="button"
           accessibilityLabel={lstrings.plan_close_picker}
           hitSlop={8}
-          onPress={onClose}
+          onPress={() => {
+            if (shown) onClose()
+          }}
           style={{
             width: TITLE_HEIGHT,
             height: TITLE_HEIGHT,
@@ -404,42 +435,169 @@ export function PlanFieldPicker({
           </React.Fragment>
         ))}
       </View>
-      {over != null && enlarged != null && (
-        <View
-          testID="Plan pick enlarged"
-          style={{
-            position: 'absolute',
-            left: enlarged.x,
-            top: enlarged.y,
-            width: enlarged.width,
-            height: enlarged.height,
-            pointerEvents: 'none',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 9,
-            borderWidth: 2,
-            borderColor: surface.accent,
-            backgroundColor: surface.active,
-            shadowColor: '#000000',
-            shadowOpacity: 0.45,
-            shadowRadius: 8,
-            shadowOffset: { width: 0, height: 4 },
-            elevation: 10
-          }}
-        >
-          <Text
-            selectable={false}
-            numberOfLines={1}
-            style={{
-              color: surface.activeText,
-              fontFamily: theme.semiBoldTextFont,
-              fontSize: 20
-            }}
-          >
+      <CrossFade
+        swapKey={over == null ? 'none' : `target ${over}`}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          pointerEvents: 'none'
+        }}
+      >
+        {over != null && enlarged != null && (
+          <Enlarged at={enlarged}>
             {over === '' ? lstrings.plan_bench : over}
-          </Text>
-        </View>
-      )}
+          </Enlarged>
+        )}
+      </CrossFade>
+    </Animated.View>
+  )
+  return (
+    <View
+      ref={card}
+      collapsable={false}
+      aria-hidden={!shown}
+      onLayout={measure}
+      style={{
+        width,
+        height: PLAN_PICKER_HEIGHT,
+        pointerEvents: shown ? undefined : 'none'
+      }}
+    >
+      {look}
+    </View>
+  )
+}
+
+/**
+ * One target: its colours ease as a finger lights it, or it is chosen, and
+ * its border as a finger does.
+ */
+function Chip({
+  testID,
+  target,
+  label,
+  size,
+  lit,
+  chosen,
+  onPress,
+  onLongPress,
+  onPressOut
+}: {
+  testID?: string
+  target: PlanCell
+  label: string
+  size: { width: number; height: number }
+  lit: boolean
+  chosen: boolean
+  onPress: () => void
+  onLongPress: (event: GestureResponderEvent) => void
+  onPressOut: () => void
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  const surface = theme.scoringSurface
+  const bench = target === ''
+  const red = surface.badges.red
+  const border = bench ? red.border : surface.inputBorder
+  const fill = bench ? red.background : surface.input
+  const words = bench ? red.text : surface.text
+  const { accent, active, activeText } = surface
+  const on = useEased(lit || chosen)
+  const under = useEased(lit)
+  const box = useAnimatedStyle(
+    () => ({
+      borderWidth: 1 + under.value,
+      borderColor: interpolateColor(on.value, [0, 1], [border, accent]),
+      backgroundColor: interpolateColor(on.value, [0, 1], [fill, active])
+    }),
+    [on, under, border, accent, fill, active]
+  )
+  const text = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(on.value, [0, 1], [words, activeText])
+    }),
+    [on, words, activeText]
+  )
+  return (
+    <AnimatedPressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: chosen }}
+      aria-selected={chosen}
+      hitSlop={{ top: 2, bottom: 2, left: 4, right: 4 }}
+      delayLongPress={PICKER_HOLD_MS}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onPressOut={onPressOut}
+      style={[
+        {
+          ...size,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: 6
+        },
+        box
+      ]}
+    >
+      <AnimatedText
+        selectable={false}
+        numberOfLines={1}
+        style={[{ fontFamily: theme.semiBoldTextFont, fontSize: 13 }, text]}
+      >
+        {label}
+      </AnimatedText>
+    </AnimatedPressable>
+  )
+}
+
+/** The larger copy of the target under the finger, drawn clear above it. */
+function Enlarged({
+  at,
+  children
+}: {
+  at: PlanRect
+  children: string
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  const surface = theme.scoringSurface
+  const leaving = useIsLeaving()
+  return (
+    <View
+      testID={leaving ? undefined : 'Plan pick enlarged'}
+      style={{
+        position: 'absolute',
+        left: at.x,
+        top: at.y,
+        width: at.width,
+        height: at.height,
+        pointerEvents: 'none',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 9,
+        borderWidth: 2,
+        borderColor: surface.accent,
+        backgroundColor: surface.active,
+        shadowColor: '#000000',
+        shadowOpacity: 0.45,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 10
+      }}
+    >
+      <Text
+        selectable={false}
+        numberOfLines={1}
+        style={{
+          color: surface.activeText,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: 20
+        }}
+      >
+        {children}
+      </Text>
     </View>
   )
 }

@@ -42,6 +42,7 @@ import {
 } from '../../../rigs/fieldPointer'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
 import { setOfflineMode } from '../../../rigs/scoring/offlineMode'
+import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 import { uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import {
   enabled,
@@ -287,6 +288,19 @@ async function openAs(
   // A page holding its game's connection open may never fire load.
   await scorerPage.go(path)
   return new Page(scorerPage)
+}
+
+/**
+ * Saves the rosters the game opened on, one edit made first (with none there
+ * is nothing to save): the hosts' last two batters trade places, and neither
+ * bats in these games.
+ */
+async function saveTheLineups(page: Page): Promise<void> {
+  await click(page, 'Home Team')
+  await swapLastBatters(page, async label => {
+    await click(page, label)
+  })
+  await click(page, 'Save Rosters')
 }
 
 /**
@@ -563,7 +577,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await click(page, 'Save Rosters')
+        await saveTheLineups(page)
         for (let i = 0; i < 4; i++) await pitch(page, 'Ball')
         await waitReady(page)
         await pitch(page, 'Ball')
@@ -884,7 +898,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await click(page, 'Save Rosters')
+        await saveTheLineups(page)
         await pitch(page, 'Ball')
         await pitch(page, 'Ball')
         await waitReady(page)
@@ -1142,7 +1156,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await click(page, 'Save Rosters')
+        await saveTheLineups(page)
         // A single.
         await pitch(page, 'Ball')
         await hitTo(page, 'Single', 'CF', 15)
@@ -1262,7 +1276,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await click(page, 'Save Rosters')
+        await saveTheLineups(page)
         // A dropped third strike, and the batter makes first.
         await pitch(page, 'Called Strike')
         await pitch(page, 'Swing and Miss')
@@ -1441,7 +1455,7 @@ export default defineHarness({
         await openScoring(page)
         await click(page, 'Open scoring menu')
         await click(page, 'Set Team Rosters')
-        await click(page, 'Save Rosters')
+        await saveTheLineups(page)
         // One pitch to the leadoff man.
         await pitch(page, 'Ball')
         await waitReady(page)

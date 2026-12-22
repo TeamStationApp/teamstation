@@ -16,14 +16,17 @@ import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { pass } from '../../test/easedIn'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import {
   priorRunnerFixture,
   priorRunnerRoster
 } from '../../test/priorRunnerFixture'
+import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import { topLift } from '../field/fieldSafeArea'
@@ -1202,8 +1205,11 @@ describe('scoring screen field wiring', function () {
         null
       )
       expect(fullNamesShown()).deep.equals([])
+      // The picker's Cancel, and once that has gone the sheet's.
       await click('Cancel')
+      await pass(50)
       await click('Cancel')
+      await pass(50)
       await step(() => field().onPlayerTap?.('empty-P'))
       expect(
         document.querySelector(
@@ -1299,6 +1305,7 @@ describe('scoring screen field wiring', function () {
           if (route === 'menu') {
             await click('Open scoring menu')
             await click('Set Team Rosters')
+            await click('Lineup')
           } else
             await step(() => {
               props().setupToast?.onSetLineup?.()
@@ -1309,15 +1316,14 @@ describe('scoring screen field wiring', function () {
           jersey == null ? '1. Mike T' : '1. #99 Mike T'
         )
         expect(live.state.gameData.players[id]).deep.equals(savedPlayer)
-        // The game has recorded nothing, so Save Rosters is lit to accept
-        // its lineups. The roster's current labels are shown, not saved:
-        // Cancel logs no roster.
+        // The roster's current labels are shown, not saved: they change
+        // nothing, so Save Rosters is dark, and Back logs no roster.
         expect(
           document
             .querySelector('[aria-label="Save Rosters"]')!
             .getAttribute('aria-disabled')
-        ).equals(null)
-        await click('Cancel')
+        ).equals('true')
+        await leaveRosters()
         expect(
           live.actions.some(
             action => action.type === 'lineup' && action.kind === 'roster'
@@ -1774,6 +1780,14 @@ describe('scoring screen field wiring', function () {
         await step(() => field().onPlayerTap?.('empty-RF'))
       if (route === 'lineup') {
         await step(() => props().setupToast?.onSetLineup?.())
+        // An edit: an unchanged roster has nothing to save.
+        await step(() => {
+          document
+            .querySelector<HTMLElement>(
+              '[aria-label="Add Player 9 to Lineup"]'
+            )!
+            .click()
+        })
         await step(() => {
           document
             .querySelector<HTMLElement>('[aria-label="Save Rosters"]')!
@@ -1815,6 +1829,10 @@ describe('scoring screen field wiring', function () {
       await first.flush()
       const saved = await ScoringSession.open(store, 'g1', context)
       expect(saved.state.liveData.linescore.balls).equals(2)
+      if (route === 'lineup')
+        expect(
+          saved.state.liveData.boxscore.teams.away.battingOrder
+        ).has.length(9)
       if (route === 'defender')
         expect(saved.state.liveData.linescore.defense.P?.id).equals(
           prepared.liveData.boxscore.teams.home.defense.C
@@ -3249,219 +3267,228 @@ describe('scoring screen field wiring', function () {
       'shows the walk-up songs notice once a new scorer’s panel replaces one with a sheet up'
     ]
   ] as const)
-    it(title, async function () {
-      // Each case waits out the notice's settle twice; on a loaded machine
-      // that is slow, not wrong.
-      this.timeout(30000)
-      const session = scoringSession(gameFixture)
-      if (cover !== 'runner error reuse')
-        for (const slot of POSITIONS)
-          session.liveData.boxscore.teams.home.defense[slot] = null
-      const prepared = freshGame(
-        session.gamePk,
-        session.gameData.teams,
-        setupOf(session)
-      )
-      const phone: WalkUpMusic = {
-        ...webMusic,
-        available: true,
-        djSupported: true,
-        prepareOffline: async ids => ({
-          authorized: true,
-          subscribed: true,
-          syncLibrary: true,
-          songs: ids.map(providerId => ({ providerId, state: 'pending' }))
-        })
-      }
-      const live = ScoringSession.start(
-        memoryStore(),
-        'g1',
-        cover === 'runner error reuse' ? session : prepared
-      )
-      if (cover === 'runner error reuse') {
-        live.apply({
-          type: 'gameFlow',
-          kind: 'placeRunner',
-          runner: 2,
-          base: '1B'
-        })
-        live.apply({ type: 'pitch', call: 'B' })
-        expect(
-          live.apply({
-            type: 'runnerMovement',
-            runner: 2,
-            to: '2B',
-            reason: 'Throwing Error',
-            error: session.liveData.linescore.defense.P!.id,
-            fielders: [session.liveData.linescore.defense.P!.id]
-          }).problems
-        ).deep.equals([])
-      }
-      // The tag history needs a source that saves tags, and a pitch to show.
-      const tagging = new DevelopmentScoringSource()
-      if (cover === 'tag history') {
-        const game = await tagging.open(
-          gameFixture,
-          scoringRoster(1),
-          scoringRoster(10)
+    it(
+      title,
+      steadily(async function (this: Mocha.Context) {
+        // Each case waits out the notice's settle twice; on a loaded machine
+        // that is slow, not wrong. On a steady clock, so that the notice cannot
+        // come up between two of the case's own presses.
+        this.timeout(30000)
+        const session = scoringSession(gameFixture)
+        if (cover !== 'runner error reuse')
+          for (const slot of POSITIONS)
+            session.liveData.boxscore.teams.home.defense[slot] = null
+        const prepared = freshGame(
+          session.gamePk,
+          session.gameData.teams,
+          setupOf(session)
         )
-        game.apply({ type: 'pitch', call: 'B' })
-        await game.flush()
-      }
-      const rerender = await mount(
-        cover === 'tag history' ||
+        const phone: WalkUpMusic = {
+          ...webMusic,
+          available: true,
+          djSupported: true,
+          prepareOffline: async ids => ({
+            authorized: true,
+            subscribed: true,
+            syncLibrary: true,
+            songs: ids.map(providerId => ({ providerId, state: 'pending' }))
+          })
+        }
+        const live = ScoringSession.start(
+          memoryStore(),
+          'g1',
+          cover === 'runner error reuse' ? session : prepared
+        )
+        if (cover === 'runner error reuse') {
+          live.apply({
+            type: 'gameFlow',
+            kind: 'placeRunner',
+            runner: 2,
+            base: '1B'
+          })
+          live.apply({ type: 'pitch', call: 'B' })
+          expect(
+            live.apply({
+              type: 'runnerMovement',
+              runner: 2,
+              to: '2B',
+              reason: 'Throwing Error',
+              error: session.liveData.linescore.defense.P!.id,
+              fielders: [session.liveData.linescore.defense.P!.id]
+            }).problems
+          ).deep.equals([])
+        }
+        // The tag history needs a source that saves tags, and a pitch to show.
+        const tagging = new DevelopmentScoringSource()
+        if (cover === 'tag history') {
+          const game = await tagging.open(
+            gameFixture,
+            scoringRoster(1),
+            scoringRoster(10)
+          )
+          game.apply({ type: 'pitch', call: 'B' })
+          await game.flush()
+        }
+        const rerender = await mount(
+          cover === 'tag history' ||
+            cover === 'tiebreaker setup' ||
+            cover === 'tiebreaker runner'
+            ? tagging
+            : {
+                open: async () => live
+              },
+          {
+            [gameFixture.awayTeamId]: [
+              asRosterEntry({
+                userId: userIdOfGumbo(1),
+                gumboId: 1,
+                shortName: 'Mike T',
+                jersey: '7',
+                positions: [],
+                isPlayer: true,
+                role: 'member',
+                section: 'player',
+                staffRoles: [],
+                inheritedFrom: null,
+                walkUpSong: {
+                  provider: 'appleMusic',
+                  providerId: '111',
+                  isrc: null,
+                  title: 'Centerfield',
+                  artist: 'Band',
+                  album: null,
+                  artworkUrl: null,
+                  durationMs: 90000,
+                  startMs: 10000,
+                  endMs: 25000
+                }
+              }),
+              ...scoringRoster(1).slice(1)
+            ],
+            [gameFixture.homeTeamId]: scoringRoster(10)
+          },
+          {
+            music: phone,
+            readiness: {
+              read: async () => ({ onboarded: true, promptShown: false }),
+              write: async () => undefined
+            }
+          }
+        )
+        const notice = 'Some walk-up songs still need to be downloaded.'
+        const settle = async (): Promise<void> => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 700))
+          })
+        }
+        // The sheet before it leaves the page first.
+        const says = async (words: string): Promise<void> => {
+          const there = (): boolean =>
+            document.body.textContent?.includes(words) === true
+          for (let turn = 0; turn < 20 && !there(); turn++) await pass(16)
+          expect(document.body.textContent, props().instruction).includes(words)
+        }
+        const press = async (label: string): Promise<void> => {
+          await step(() => {
+            document
+              .querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+              .item(
+                document.querySelectorAll(`[aria-label="${label}"]`).length - 1
+              )
+              .click()
+          })
+        }
+        if (cover === 'runner error reuse') {
+          await step(() =>
+            field().onRunnerDrop?.(
+              'offense-2',
+              3,
+              'safe',
+              field().interaction!.generation
+            )
+          )
+          await press('Throwing Error')
+          const pitcher = players().find(
+            player =>
+              player.playerId === session.liveData.linescore.defense.P!.id &&
+              player.team === 'defense'
+          )!
+          await step(() =>
+            field().onFieldPlacement?.({
+              ...placement(pitcher.id),
+              generation: field().interaction!.generation
+            })
+          )
+          await says('Was this the same error?')
+          await settle()
+          expect(document.body.textContent).not.includes(notice)
+          await press('Cancel')
+          await settle()
+          expect(document.body.textContent).includes(notice)
+          return
+        }
+        if (cover === 'hidden scorer') {
+          await rerender({ active: false })
+          await settle()
+          expect(document.body.textContent).not.includes(notice)
+          await rerender({ active: true })
+          await settle()
+          expect(document.body.textContent).includes(notice)
+          expect(field().presentationPaused).equals(true)
+          return
+        }
+        if (cover === 'tiebreaker setup' || cover === 'tiebreaker runner') {
+          await press('More')
+          await press('Place a Runner (Tiebreaker)')
+          expect(document.body.textContent).includes('Place runner on base')
+        }
+        if (cover === 'tiebreaker runner') {
+          // The bases on the field are no Modal; the runner roster is.
+          await press('Place runner on base')
+          await step(() =>
+            field().onBaseProjection?.({
+              width: 390,
+              height: 844,
+              bases: [
+                { x: 195, y: 580 },
+                { x: 280, y: 450 },
+                { x: 195, y: 360 },
+                { x: 110, y: 450 }
+              ]
+            })
+          )
+          await press('Place runner on 2B')
+          await says('Select Runner for 2B')
+        } else if (cover === 'tiebreaker setup') {
+          // Opened above.
+        } else if (cover !== 'tag history') {
+          await step(() => field().onPlayerTap?.('empty-P'))
+          expect(document.body.textContent).includes('Create Player')
+        } else {
+          expect(props().onHistoryOpen).not.equals(undefined)
+          await step(() => props().onHistoryOpen?.())
+        }
+        await settle()
+        expect(document.body.textContent).not.includes(notice)
+        if (
+          cover === 'defensive roster' ||
           cover === 'tiebreaker setup' ||
           cover === 'tiebreaker runner'
-          ? tagging
-          : {
-              open: async () => live
-            },
-        {
-          [gameFixture.awayTeamId]: [
-            asRosterEntry({
-              userId: userIdOfGumbo(1),
-              gumboId: 1,
-              shortName: 'Mike T',
-              jersey: '7',
-              positions: [],
-              isPlayer: true,
-              role: 'member',
-              section: 'player',
-              staffRoles: [],
-              inheritedFrom: null,
-              walkUpSong: {
-                provider: 'appleMusic',
-                providerId: '111',
-                isrc: null,
-                title: 'Centerfield',
-                artist: 'Band',
-                album: null,
-                artworkUrl: null,
-                durationMs: 90000,
-                startMs: 10000,
-                endMs: 25000
-              }
-            }),
-            ...scoringRoster(1).slice(1)
-          ],
-          [gameFixture.homeTeamId]: scoringRoster(10)
-        },
-        {
-          music: phone,
-          readiness: {
-            read: async () => ({ onboarded: true, promptShown: false }),
-            write: async () => undefined
-          }
+        ) {
+          await press('Cancel')
+        } else if (cover === 'scorer change') {
+          // A new scorer is a new panel: the old one goes with its sheet up.
+          await rerender({ userId: userIdOfGumbo(22) })
+          expect(document.body.textContent).not.includes('Create Player')
+        } else {
+          await step(() => props().onHistoryClose?.())
         }
-      )
-      const notice = 'Some walk-up songs still need to be downloaded.'
-      const settle = async (): Promise<void> => {
-        await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 700))
-        })
-      }
-      const press = async (label: string): Promise<void> => {
-        await step(() => {
-          document
-            .querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
-            .item(
-              document.querySelectorAll(`[aria-label="${label}"]`).length - 1
-            )
-            .click()
-        })
-      }
-      if (cover === 'runner error reuse') {
-        await step(() =>
-          field().onRunnerDrop?.(
-            'offense-2',
-            3,
-            'safe',
-            field().interaction!.generation
-          )
-        )
-        await press('Throwing Error')
-        const pitcher = players().find(
-          player =>
-            player.playerId === session.liveData.linescore.defense.P!.id &&
-            player.team === 'defense'
-        )!
-        await step(() =>
-          field().onFieldPlacement?.({
-            ...placement(pitcher.id),
-            generation: field().interaction!.generation
-          })
-        )
-        expect(document.body.textContent, props().instruction).includes(
-          'Was this the same error?'
-        )
-        await settle()
-        expect(document.body.textContent).not.includes(notice)
-        await press('Cancel')
         await settle()
         expect(document.body.textContent).includes(notice)
-        return
-      }
-      if (cover === 'hidden scorer') {
-        await rerender({ active: false })
-        await settle()
-        expect(document.body.textContent).not.includes(notice)
-        await rerender({ active: true })
-        await settle()
-        expect(document.body.textContent).includes(notice)
+        // A replay waits under the notice, as the clock does.
         expect(field().presentationPaused).equals(true)
-        return
-      }
-      if (cover === 'tiebreaker setup' || cover === 'tiebreaker runner') {
-        await press('More')
-        await press('Place a Runner (Tiebreaker)')
-        expect(document.body.textContent).includes('Place runner on base')
-      }
-      if (cover === 'tiebreaker runner') {
-        // The bases on the field are no Modal; the runner roster is.
-        await press('Place runner on base')
-        await step(() =>
-          field().onBaseProjection?.({
-            width: 390,
-            height: 844,
-            bases: [
-              { x: 195, y: 580 },
-              { x: 280, y: 450 },
-              { x: 195, y: 360 },
-              { x: 110, y: 450 }
-            ]
-          })
-        )
-        await press('Place runner on 2B')
-        expect(document.body.textContent).includes('Select Runner for 2B')
-      } else if (cover === 'tiebreaker setup') {
-        // Opened above.
-      } else if (cover !== 'tag history') {
-        await step(() => field().onPlayerTap?.('empty-P'))
-        expect(document.body.textContent).includes('Create Player')
-      } else {
-        expect(props().onHistoryOpen).not.equals(undefined)
-        await step(() => props().onHistoryOpen?.())
-      }
-      await settle()
-      expect(document.body.textContent).not.includes(notice)
-      if (
-        cover === 'defensive roster' ||
-        cover === 'tiebreaker setup' ||
-        cover === 'tiebreaker runner'
-      ) {
-        await press('Cancel')
-      } else if (cover === 'scorer change') {
-        // A new scorer is a new panel: the old one goes with its sheet up.
-        await rerender({ userId: userIdOfGumbo(22) })
-        expect(document.body.textContent).not.includes('Create Player')
-      } else {
-        await step(() => props().onHistoryClose?.())
-      }
-      await settle()
-      expect(document.body.textContent).includes(notice)
-      // A replay waits under the notice, as the clock does.
-      expect(field().presentationPaused).equals(true)
-    })
+      })
+    )
   for (const persistent of [false, true])
     it(`creates named and placeholder bench players through the same picker and persists them (${persistent})`, async function () {
       this.timeout(10000)

@@ -10,6 +10,7 @@ import { TeamStationClient } from '../common/api'
 import { forbidden, unavailable } from '../common/errors'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { endFades } from '../test/easedIn'
 import { watchOverscroll } from '../test/overscrollStyle'
 import { App } from './App'
 import {
@@ -39,6 +40,27 @@ const press = async (label: string): Promise<void> => {
     element!.click()
   })
   await settle()
+}
+/**
+ * Waits for the roster sheet to be on show. Back from Settings it is still
+ * hidden for a moment: drawn, but out of reach of a press.
+ */
+const rosterShown = async (): Promise<void> => {
+  await waitFor(() => {
+    const bar = document.querySelector('[data-testid="Roster footer bar"]')
+    return bar != null && getComputedStyle(bar).pointerEvents !== 'none'
+  })
+}
+/** Back in the roster sheet's footer, and the sheet's slide out. */
+const closeRoster = async (): Promise<void> => {
+  const back = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[data-testid="Roster back"]')
+  await waitFor(() => back() != null)
+  await rosterShown()
+  await act(async () => {
+    back()!.click()
+  })
+  await waitFor(() => back() == null)
 }
 /** The lineup slot a batter's row stands in, as its drop target names it. */
 const slotOf = (name: string): string | null =>
@@ -472,6 +494,7 @@ describe('actual App scoring player Settings return', function () {
         async () => {
           await press('Open scoring menu')
           await press('Set Team Rosters')
+          await press('Lineup')
           await waitFor(
             () =>
               document.querySelector('[aria-label="Remove Mookie B"]') != null
@@ -480,11 +503,13 @@ describe('actual App scoring player Settings return', function () {
             document.querySelector('[aria-label="Remove Mookie B"]')
           ).not.equals(null)
           await press('Roster')
-          await waitFor(
-            () =>
-              document.querySelector('[aria-label="Loading team roster"]') ==
-              null
-          )
+          await waitFor(() => {
+            const line = document.querySelector(
+              '[aria-label="Loading team roster"]'
+            )
+            endFades(line)
+            return line == null
+          })
           expect(document.body.textContent).not.includes('Mookie Betts')
           expect(document.body.textContent).includes(
             'Player settings are unavailable for this team.'
@@ -594,7 +619,7 @@ describe('actual App scoring player Settings return', function () {
         () =>
           document.querySelector('[aria-label="Loading team roster"]') == null
       )
-      await press('Cancel')
+      await closeRoster()
       await press('Open scoring menu')
       await press('Exit Current Game')
       await waitFor(() => currentRoute().name === 'game')
@@ -626,7 +651,7 @@ describe('actual App scoring player Settings return', function () {
       async fixture => {
         await openEditor()
         await fixture.roles(['scorekeeper'])
-        await press('Cancel')
+        await closeRoster()
         await openEditor()
         await press('Home')
         // The sheet reads the roles again behind the rosters it shows, with
@@ -1145,6 +1170,7 @@ describe('actual App scoring player Settings return', function () {
       fixture.pauseRoleReads(true)
       await press('Back')
       await waitFor(() => fixture.trace.includes('Captured roles GET'))
+      await rosterShown()
       await press('Lineup')
       expect(document.body.textContent)
         .not.includes('Aaron Judge')
@@ -1197,6 +1223,7 @@ describe('actual App scoring player Settings return', function () {
                   '[aria-label^="Mookie Betts, jersey 14"]'
                 ) != null
             )
+            await rosterShown()
           } else {
             await press('Stats')
             await press('Player settings')
@@ -1531,7 +1558,7 @@ describe('actual App scoring player Settings return', function () {
       await fixture.close()
     }
   })
-  it('drops a scorekeeper’s draft on Cancel, and Save Rosters applies it as one Undo step and closes', async function () {
+  it('drops a scorekeeper’s draft on Cancel and stays, closes on Back, and Save Rosters applies it as one Undo step and closes', async function () {
     await withScoringApp(async () => {
       const saveDisabled = (): string | null | undefined =>
         document
@@ -1539,24 +1566,31 @@ describe('actual App scoring player Settings return', function () {
           ?.getAttribute('aria-disabled')
       await openEditor()
       await press('Lineup')
-      // The game has recorded nothing: its lineups wait to be accepted, so
-      // Save is lit before any change.
-      expect(saveDisabled()).equals(null)
+      // Nobody has saved these lineups, and nothing is changed: dark.
+      expect(saveDisabled()).equals('true')
       await press('Remove Aaron Judge')
-      expect(saveDisabled()).equals(null)
+      await waitFor(() => saveDisabled() == null)
+      // Cancel drops the draft and stays: Judge bats again.
       await press('Cancel')
+      await waitFor(
+        () =>
+          document.querySelector('[aria-label="Remove Aaron Judge"]') != null
+      )
+      expect(saveDisabled()).equals('true')
+      await closeRoster()
       expect(document.querySelector('[aria-label="Save Rosters"]')).equals(null)
-      // The draft went with the sheet: Judge bats again.
       await press('Open scoring menu')
       await press('Set Team Rosters')
       await press('Lineup')
       expect(
         document.querySelector('[aria-label="Remove Aaron Judge"]')
       ).not.equals(null)
-      expect(saveDisabled()).equals(null)
+      expect(saveDisabled()).equals('true')
       await press('Remove Aaron Judge')
       await press('Save Rosters')
-      expect(document.querySelector('[aria-label="Save Rosters"]')).equals(null)
+      await waitFor(
+        () => document.querySelector('[aria-label="Save Rosters"]') == null
+      )
       expect(
         document.querySelector('[aria-label^="Undo Set team roster"]')
       ).not.equals(null)
@@ -1566,11 +1600,12 @@ describe('actual App scoring player Settings return', function () {
       expect(
         document.querySelector('[aria-label="Remove Aaron Judge"]')
       ).equals(null)
-      // Saved, the lineup is the game's: Save waits for a change.
       expect(saveDisabled()).equals('true')
       await press('Add Aaron Judge to Lineup')
-      expect(saveDisabled()).equals(null)
+      await waitFor(() => saveDisabled() == null)
       await press('Cancel')
+      await waitFor(() => saveDisabled() === 'true')
+      await closeRoster()
     })
   })
 })

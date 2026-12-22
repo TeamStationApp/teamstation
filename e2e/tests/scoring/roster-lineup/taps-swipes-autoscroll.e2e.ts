@@ -176,7 +176,18 @@ export default defineHarness({
         [jordan]
       )
       await r.shot('roster-slider-drag')
+      // Cancel puts him back on top in the sheet it leaves open.
       await r.tap('Cancel')
+      await r.until(
+        'Jordan K. first again',
+        (id: string) =>
+          document
+            .querySelector('[data-roster-target="lineup-0"]')!
+            .getAttribute('data-roster-player') === id,
+        [jordan]
+      )
+      await r.tap('Back')
+      await r.gone('[aria-label="Save Rosters"]')
       await r.rosters('Lineup')
       await r.check('cancel-restores-order', async () => {
         expect(

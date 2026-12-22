@@ -4,8 +4,11 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
+import { layOutAll, pass } from '../../test/easedIn'
 import { guestCreator } from '../../test/guestPlayers'
+import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -24,6 +27,8 @@ async function click(label: string): Promise<void> {
   await act(async () => {
     node(label).click()
   })
+  // A held sheet closed by this has gone.
+  await pass(20)
 }
 async function mount(child: React.ReactNode): Promise<void> {
   const host = document.createElement('div')
@@ -70,7 +75,13 @@ describe('placeholder count sheet and platform adapters', function () {
     await click('Create Player')
     expect(document.activeElement).not.equals(node('First Name'))
     await click('Create Placeholder Player')
-    await click('Cancel')
+    // The count's own, the last of the sheets open.
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[aria-label="Cancel"]')]
+        .at(-1)!
+        .click()
+    })
+    await pass(20)
     expect(node('First Name')).not.equals(null)
     await click('Create Placeholder Player')
     await click('Player count 3')
@@ -210,6 +221,7 @@ describe('placeholder count sheet and platform adapters', function () {
         release()
         await pending
       })
+      await pass(20)
       expect(node('Number of placeholder players')).equals(null)
       await open()
       await click('Create')
@@ -275,6 +287,7 @@ describe('placeholder count sheet and platform adapters', function () {
       )
       cancels[cancels.length - 1].click()
     })
+    await pass(20)
     expect(node('Number of placeholder players')).equals(null)
     await click('Create Player')
     await click('Player count 2')
@@ -376,6 +389,36 @@ describe('placeholder count sheet and platform adapters', function () {
     expect(added).equals(0)
     expect(closed).equals(1)
   })
+  it(
+    'has the error shrink away, saying nothing more, on the next try',
+    steadily(async () => {
+      preferMotion(false)
+      const putBack = layOutAll()
+      let tries = 0
+      try {
+        await mount(
+          <PlaceholderPlayersSheet
+            onClose={() => undefined}
+            onAdd={async () => {
+              if (++tries === 1) throw new Error('Offline')
+            }}
+          />
+        )
+        const alert = (): Element | null =>
+          document.querySelector('[role="alert"]')
+        await click('Create')
+        expect(alert()!.closest('[aria-hidden="true"]')).equals(null)
+        await pass(350)
+        await click('Create')
+        expect(alert()!.closest('[aria-hidden="true"]')).not.equals(null)
+        await pass(350)
+        expect(alert()).equals(null)
+      } finally {
+        putBack()
+        restoreMotion()
+      }
+    })
+  )
   it('uses the iOS Picker adapter and the Android snapping scroll adapter', async function () {
     let selected = 0
     Platform.OS = 'ios'

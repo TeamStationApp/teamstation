@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { type EventWeb, openEventWeb } from '../../../rigs/eventWeb'
+import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
 import {
   apiOf,
   type Boards,
@@ -318,6 +319,11 @@ async function scorerPath(ctx: HarnessContext): Promise<void> {
   if ((await page.$('[aria-label="OK"]')) != null) await tap(runner, 'OK')
   await tap(runner, 'Open scoring menu')
   await tap(runner, 'Set Team Rosters')
+  // An edit first, or there is nothing to save.
+  await tap(runner, 'Home Team')
+  await swapLastBatters(page, async label => {
+    await tap(runner, label)
+  })
   await tap(runner, 'Save Rosters')
   const saved = page.waitForResponse(
     response =>

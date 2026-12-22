@@ -144,13 +144,12 @@ class Scorer {
   }
 
   /**
-   * Cancel, and the roster sheet gone. The sheet opens over the screen's own
+   * Back, and the roster sheet gone, with no change staged. The sheet opens over the screen's own
    * game and reads the server's behind it; a read that differs redraws the
-   * editor (`key={rosterRead}` in ScoringScreen.tsx), and a tap that lands
-   * while it is replaced does nothing. Once the network is quiet, a sheet
-   * that outlasts its Cancel has Cancel tapped once more.
+   * editor in place, and a tap that lands as it does can do nothing. Once the network is quiet, a sheet
+   * that outlasts its Back has Back tapped once more.
    */
-  async cancel(): Promise<void> {
+  async back(): Promise<void> {
     const gone = async (timeout: number): Promise<boolean> =>
       await this.page
         .waitForSelector('[aria-label="Save Rosters"]', {
@@ -162,17 +161,16 @@ class Scorer {
           () => false
         )
     await this.settled()
-    await this.tap('Cancel')
+    await this.tap('Back')
     if (await gone(5000)) return
     await this.settled()
-    await this.tap('Cancel')
-    expect(await gone(10000), 'The roster sheet stayed after Cancel').equals(
-      true
-    )
+    await this.tap('Back')
+    expect(await gone(10000), 'The roster sheet stayed after Back').equals(true)
   }
 
-  /** The batting order shown, by name. */
+  /** The batting order shown, by name, once its fades are over. */
   async lineup(): Promise<string[]> {
+    await this.m.waitForAnimationToEnd()
     return await this.page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes =>
@@ -435,7 +433,7 @@ export default defineHarness({
       await a.waitLineup(theirs)
       expect(await a.banner()).equals(null)
       expect(await a.saveDisabled()).equals(true)
-      await a.tap('Cancel')
+      await a.tap('Back')
     }),
     'warns-over-staged-changes': logged(
       'warns-over-staged-changes',
@@ -478,10 +476,14 @@ export default defineHarness({
         expect(bar.width).equals(WIDTH)
         expect(bar.fill).equals('rgb(255, 211, 77)')
         await a.shot('roster-conflict-banner.png')
+        // Cancel drops his change and leaves the sheet open, on theirs.
         await a.tap('Cancel')
-        await a.page.waitForSelector('[aria-label="Save Rosters"]', {
+        await a.waitLineup(theirs)
+        await a.page.waitForSelector('[data-testid="scoringNotice"]', {
           hidden: true
         })
+        expect(await a.saveDisabled()).equals(true)
+        await a.back()
         // The scoring screen behind took theirs up, with no page reload: their
         // change is the one step it can take back.
         await a.page.waitForSelector('[aria-label="Undo Last play"]', {
@@ -490,7 +492,7 @@ export default defineHarness({
         await a.openRosters()
         expect(await a.lineup()).deep.equals(theirs)
         expect(await a.banner()).equals(null)
-        await a.tap('Cancel')
+        await a.tap('Back')
       }
     ),
     'other-pitch-within-3s': logged('other-pitch-within-3s', async ctx => {
@@ -582,7 +584,7 @@ export default defineHarness({
         await b.scoreGame(fixture.gameId)
         await b.openRosters()
         await b.waitLineup(removed)
-        await b.tap('Cancel')
+        await b.tap('Back')
       } finally {
         await a.m.openLink({ link: 'about:blank' })
       }
@@ -609,7 +611,7 @@ export default defineHarness({
         await a.tap('Away Team', 'tab')
         await a.tap('Lineup', 'tab')
         expect(await a.lineup()).deep.equals([...before, 'Maldonado'])
-        await a.tap('Cancel')
+        await a.tap('Back')
       } finally {
         await a.offline(false)
         // A request made offline can hang there rather than fail: the offline
@@ -660,7 +662,7 @@ export default defineHarness({
       })
       await a.openRosters()
       await a.waitLineup(later)
-      await a.cancel()
+      await a.back()
       const stored = (await readJson(
         ctx.stack.origin,
         `/api/v1/games/${fixture.gameId}/lineups`,
@@ -677,7 +679,7 @@ export default defineHarness({
       expect(names.some(name => name.includes('Maldonado'))).equals(true)
       await b.openRosters()
       await b.waitLineup(later)
-      await b.cancel()
+      await b.back()
       // Made later and saved later: A's change stands over B's.
       await a.openRosters()
       await a.tap('Remove Maldonado')
@@ -686,7 +688,7 @@ export default defineHarness({
       await a.waitSaved()
       await b.openRosters()
       await b.waitLineup(latest)
-      await b.cancel()
+      await b.back()
       log('      the later change stood on both screens, whichever saved first')
     })
   })

@@ -21,10 +21,12 @@ import {
   steadyTiming,
   useStateMotion
 } from '../components/stateMotion'
+import { useSwappedOut } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import {
   RosterClipContext,
+  RosterGoingContext,
   type RosterHover,
   useRosterGesture,
   useRosterHover
@@ -33,6 +35,7 @@ import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import type { RosterPoint, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { MOVE, useListEasesCards } from './useSettledCards'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
 
 const easeOutCubic = Easing.out(Easing.cubic)
@@ -150,7 +153,9 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   // A keyboard drop moves no card before it, unlike a pointer drag, which
   // has made room by then. So each card of the list remembers where it was
   // drawn at the drop, and once the new order is laid out the cards that
-  // moved slide from there to their new places (`ui-state-animation`).
+  // moved slide from there to their new places (`ui-state-animation`). In a
+  // list that eases its own cards the list moves them, and nothing slides here.
+  const listEases = useListEasesCards()
   const motion = useStateMotion()
   const slide = useSharedValue(0)
   const slideFrom = useRef<{ top: number; until: number; dropped: boolean }>(
@@ -335,10 +340,22 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     slideFrom.current = undefined
     const slideNumber = ++slides.current
     lower()
-    if (from.dropped) {
+    // Only the card itself can rise: one that is `fixed` moves with a row it is
+    // a part of. With Reduce Motion the list's cards fade in where they stand,
+    // past no other.
+    if (
+      from.dropped &&
+      (!listEases || (props.fixed !== true && !motion.reducedMotion))
+    ) {
       const place = placeOf(node.current, engine)
       raised.current = { place, zIndex: place.style.zIndex }
       place.style.zIndex = '1'
+    }
+    if (listEases) {
+      setTimeout(() => {
+        settle(slideNumber)
+      }, MOVE.duration)
+      return
     }
     slide.value = shift
     // On a steady clock: a slow frame ends the slide later, rather than the
@@ -355,7 +372,9 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       }
     )
   })
-  const token = props.targetId
+  const swappedOut = useSwappedOut()
+  const going = useContext(RosterGoingContext) || swappedOut
+  const token = going ? undefined : props.targetId
   // Whether the card takes drops, not which callback: a drop reads the
   // latest one, so a parent's new arrow each render registers nothing again.
   const drops = props.onDropPlayer != null
@@ -414,8 +433,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   return (
     <div
       ref={node}
-      data-roster-player={props.playerId}
-      data-roster-target={props.targetId}
+      data-roster-player={going ? undefined : props.playerId}
+      data-roster-target={token}
       role={
         props.onTap != null
           ? 'button'
@@ -616,6 +635,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             source={source}
             target={props.targetId}
             player={props.playerId}
+            fixed={props.fixed}
           >
             {props.children}
           </RosterCardSlot>
@@ -625,6 +645,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           source={source}
           target={props.targetId}
           player={props.playerId}
+          fixed={props.fixed}
         >
           {props.children}
         </RosterCardSlot>

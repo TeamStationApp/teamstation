@@ -103,7 +103,7 @@ describe('roster draft dirty check', function () {
     // A clean draft of an accepted lineup waits for a change.
     expect(rosterSavable(false, false, undefined)).equals(false)
     expect(rosterSavable(true, false, undefined)).equals(true)
-    // A lineup the game does not hold yet is saved as it stands to accept it.
+    // A default a coach is shown is applied by saving it as it stands.
     expect(rosterSavable(false, true, undefined)).equals(true)
     expect(rosterSavable(true, true, undefined)).equals(true)
     // A draft that does not validate is never saved.

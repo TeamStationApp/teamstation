@@ -2,8 +2,14 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Animated, Platform, Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
+import { endModalAnimations } from '../../test/heldSheets'
+import { onSteadyClock } from '../../test/steadyClock'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -22,9 +28,12 @@ const luminance = (hex: string): number => {
 }
 
 describe('the scoring notice bar', function () {
+  onSteadyClock()
   let host: HTMLDivElement
   let root: Root
   let reduced: boolean
+  let stands: boolean
+  let presence: ReturnType<typeof createModalPresence>
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
@@ -32,38 +41,56 @@ describe('the scoring notice bar', function () {
   ): Promise<void> => {
     await act(async () => {
       root.render(
-        <ThemeProvider>
-          <ScoringNoticeBar
-            reducedMotion={reduced}
-            frame={{
-              stripTop: 568 - 40 - bottom,
-              stripHeight: 40 + bottom,
-              fieldWidth: 320
-            }}
-            notice={notice}
-            compact={compact}
-            held={
-              notice?.kind === 'held'
-                ? {
-                    state: 'dead',
-                    text: notice.text,
-                    retry: async () => undefined,
-                    discard: async () => true
-                  }
-                : undefined
-            }
-            onSettled={() => undefined}
-          />
-        </ThemeProvider>
+        <ModalPresenceProvider presence={presence}>
+          <ThemeProvider>
+            <ScoringNoticeBar
+              stands={stands}
+              reducedMotion={reduced}
+              frame={{
+                stripTop: 568 - 40 - bottom,
+                stripHeight: 40 + bottom,
+                fieldWidth: 320
+              }}
+              notice={notice}
+              compact={compact}
+              held={
+                notice?.kind === 'held'
+                  ? {
+                      state: 'dead',
+                      text: notice.text,
+                      retry: async () => undefined,
+                      discard: async () => true
+                    }
+                  : undefined
+              }
+              onSettled={() => undefined}
+            />
+          </ThemeProvider>
+        </ModalPresenceProvider>
       )
     })
   }
   const bar = (): HTMLElement | null =>
     host.querySelector('[data-testid="scoringNotice"]')
+  /** The words on show, not those they took the place of. */
   const label = (): HTMLElement =>
-    host.querySelector('[aria-label]:not([role="button"])')!
+    [
+      ...host.querySelectorAll<HTMLElement>('[aria-label]:not([role="button"])')
+    ].find(node => node.closest('[aria-hidden="true"]') == null)!
+  const settle = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  /** The bar itself, whatever its notice and on its way out too. */
+  const strip = (): HTMLElement => host.firstElementChild as HTMLElement
+  /** How far below its place the bar is drawn. */
+  const below = (): number =>
+    Number(/translateY\(([\d.e-]+)px\)/.exec(strip().style.transform)?.[1])
   beforeEach(() => {
     reduced = true
+    stands = false
+    presence = createModalPresence(1000)
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -92,6 +119,7 @@ describe('the scoring notice bar', function () {
       expect(label().dataset.testid).equals('scoringSaveStatus')
       expect(box.querySelector('[role="button"]')).equals(null)
       await draw(null)
+      await settle(200)
       expect(host.textContent).equals('')
     })
   it('has AA contrast in both themes', () => {
@@ -101,36 +129,110 @@ describe('the scoring notice bar', function () {
           (luminance(theme.scoringNoticeText) + 0.05)
       ).at.least(4.5)
   })
-  it('keeps the report still when the text changes and slides only on entry and exit', async () => {
+  it('slides up from the strip’s bottom edge and back down, taking no taps', async () => {
     reduced = false
-    const timing = Animated.timing
-    const moves: number[] = []
-    const observedTiming: typeof Animated.timing = (value, config) => {
-      moves.push(Number(config.toValue))
-      expect(config.duration).equals(200)
-      return timing(value, { ...config, duration: 1 })
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      value: observedTiming
+    await draw(null)
+    expect(strip()).equals(null)
+    await draw(report('First report'))
+    expect(below()).greaterThan(20)
+    await settle(50)
+    expect(below()).greaterThan(0).and.lessThan(40)
+    await settle(250)
+    expect(below()).equals(0)
+    await draw(null)
+    expect(bar(), 'no longer the notice on show').equals(null)
+    expect(strip().getAttribute('aria-hidden')).equals('true')
+    expect(strip().textContent).equals('First report')
+    expect(getComputedStyle(strip()).pointerEvents).equals('none')
+    await settle(40)
+    expect(below()).greaterThan(0).and.lessThan(40)
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+  it('slides in a notice there from the first draw, unless it stands with its sheet', async () => {
+    reduced = false
+    await draw(report('Swapped'))
+    expect(below()).greaterThan(20)
+    await act(async () => {
+      root.unmount()
     })
-    try {
-      await draw(null)
-      await draw(report('First report'))
-      await draw(report('Second report'))
-      expect(label().textContent).equals('Second report')
-      await draw(null)
-      expect(moves).deep.equals([0, 1])
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
-      })
-      expect(host.textContent).equals('')
-    } finally {
-      Object.defineProperty(Animated, 'timing', {
-        configurable: true,
-        value: timing
-      })
-    }
+    root = createRoot(host)
+    stands = true
+    await draw(report('Swapped'))
+    expect(below()).equals(0)
+    await settle(50)
+    expect(below()).equals(0)
+  })
+  it('turns back from where it is when a notice returns as it leaves', async () => {
+    reduced = false
+    await draw(report('First report'))
+    await settle(300)
+    await draw(null)
+    await settle(40)
+    const low = below()
+    expect(low).greaterThan(0).and.lessThan(40)
+    await draw(report('Second report'))
+    expect(below()).lessThan(40)
+    await settle(350)
+    expect(below()).equals(0)
+    expect(label().textContent).equals('Second report')
+    expect(bar()).not.equals(null)
+  })
+  it('stays still as its words cross-fade', async () => {
+    reduced = false
+    await draw(report('First report'))
+    await settle(300)
+    await draw(report('Second report'))
+    expect(below()).equals(0)
+    expect(label().textContent).equals('Second report')
+    expect(host.textContent, 'the old over the new').includes('First report')
+    await settle(60)
+    expect(below()).equals(0)
+    await settle(250)
+    expect(host.textContent).equals('Second report')
+  })
+  it('only fades in its place with Reduce Motion on', async () => {
+    await draw(report('First report'))
+    await settle(40)
+    const opacity = Number(strip().style.opacity)
+    expect(opacity).greaterThan(0).and.lessThan(1)
+    expect(below()).equals(0)
+    await settle(250)
+    expect(strip().style.opacity).equals('1')
+    await draw(null)
+    await settle(30)
+    expect(Number(strip().style.opacity)).lessThan(1)
+    expect(below()).equals(0)
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+  it('keeps an open sheet through new words, and the notice until its sheet has gone', async () => {
+    await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
+    const button = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="heldGameMessage"]')!
+    await act(async () => {
+      button().click()
+    })
+    const modal = (): Element | null =>
+      document.querySelector('[aria-modal="true"]')
+    expect(modal()).not.equals(null)
+    await draw({ kind: 'held', text: 'Not sent: Refused play' })
+    expect(modal()?.textContent).includes('Not sent: Refused play')
+    // The hold ends under the open sheet: neither goes in one frame.
+    await draw(null)
+    await settle(300)
+    expect(modal()).not.equals(null)
+    expect(label().textContent).equals('Not sent: Refused play')
+    await act(async () => {
+      document.querySelector<HTMLElement>('[aria-label="Cancel"]')!.click()
+    })
+    expect(host.textContent).includes('Refused play')
+    await act(async () => {
+      endModalAnimations()
+    })
+    await settle(250)
+    expect(modal()).equals(null)
+    expect(host.textContent).equals('')
   })
   it('shows full details and the discard and retry choices from the held button', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })

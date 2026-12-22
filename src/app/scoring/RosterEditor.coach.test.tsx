@@ -8,15 +8,26 @@ import { asRosterEntry } from '../../common/api'
 import { applyAction } from '../../common/scoring/session'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { expectEases, layOutAll } from '../../test/easedIn'
+import { preferMotion, settle } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
+import { fakeWindowSize } from '../../test/windowSize'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { guestRenames } from './guestRenames'
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor, type RosterEditorDraft } from './RosterEditor'
 import { initialScoringState } from './scoringMachine'
 import { ScoringSheetHeight } from './ScoringSheet'
-import type { ScoringState } from './scoringTypes'
+import type { ScoringSessionState, ScoringState } from './scoringTypes'
+import { HeldSheets } from './useHeldSheet'
 
+/** Longer than a sheet takes to leave. */
+const SHEET_MS = 700
 let root: Root | undefined
 let host: HTMLDivElement
 const node = (label: string): HTMLElement | null =>
@@ -27,6 +38,7 @@ const click = async (label: string): Promise<void> => {
   await act(async () => {
     found!.click()
   })
+  await settle()
 }
 const saveDisabled = (): string | null =>
   node('Save Rosters')!.getAttribute('aria-disabled')
@@ -48,7 +60,7 @@ describe('the roster screen for a coach', function () {
       initialDraft?: RosterEditorDraft
       onReload?: () => void
       onSave?: () => void
-      onCancel?: () => void
+      onClose?: () => void
       state?: ScoringState
       sheetHeight?: number
       hiddenTeams?: readonly string[]
@@ -69,7 +81,7 @@ describe('the roster screen for a coach', function () {
               hiddenTeams={props.hiddenTeams}
               initialDraft={props.initialDraft}
               onReload={props.onReload}
-              onCancel={props.onCancel}
+              onClose={props.onClose}
               onSave={props.onSave ?? (() => undefined)}
             />
           </ScoringSheetHeight.Provider>
@@ -90,7 +102,7 @@ describe('the roster screen for a coach', function () {
     expect(node('Home Team')).equals(null)
     expect(node('Box Score')!.getAttribute('aria-selected')).equals('true')
     expect(host.textContent).includes('Line score here')
-    expect(host.querySelector('[aria-label="Batting lineup"]')).not.equals(null)
+    expect(host.querySelector('[aria-label="Batting lineup"]')).equals(null)
     // The box score has no instruction and no lineup of its own on show.
     expect(host.textContent).not.includes('Tap to add to lineup.')
     // The footer is on every tab.
@@ -202,13 +214,13 @@ describe('the roster screen for a coach', function () {
 
   it('discards a tapped change on Cancel, reloads and is clean again', async function () {
     let reloads = 0
-    let cancels = 0
+    let closes = 0
     await mount({
       onReload: () => {
         reloads++
       },
-      onCancel: () => {
-        cancels++
+      onClose: () => {
+        closes++
       }
     })
     const last = name(home.battingOrder.at(-1)!)
@@ -226,7 +238,7 @@ describe('the roster screen for a coach', function () {
     ).equals(true)
     await click('Cancel')
     expect(reloads).equals(1)
-    expect(cancels).equals(0)
+    expect(closes).equals(0)
     expect(node(`Remove ${last}`)).not.equals(null)
     expect(saveDisabled()).equals('true')
     // Still on the screen: a coach leaves by the screen's own back chevron.
@@ -273,6 +285,7 @@ describe('the roster screen for a coach', function () {
     await act(async () => {
       document.querySelector<HTMLElement>('[aria-label="Done"]')!.click()
     })
+    await settle(SHEET_MS)
     expect(document.body.textContent).not.includes('Toggle a player off')
   })
 
@@ -288,8 +301,12 @@ describe('the roster screen for a coach', function () {
       card.click()
     })
     expect(document.body.textContent).includes('Edit Player')
-    // His Cancel closes the sheet with the rest of the discarded edits.
-    await click('Cancel')
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[aria-label="Cancel"]')]
+        .at(-1)!
+        .click()
+    })
+    await settle(SHEET_MS)
     expect(document.querySelector('[aria-label="Save Player"]')).equals(null)
   })
 
@@ -369,6 +386,7 @@ describe('the roster screen for a coach', function () {
       [[], 'Shohei Ohtani', undefined]
     ] as const) {
       await mount({ state: initialScoringState(named), hiddenTeams: hidden })
+      await click('Lineup')
       expect(node(`Remove ${shown}`), shown).not.equals(null)
       if (gone != null) expect(host.textContent).not.includes(gone)
       await act(async () => {
@@ -646,12 +664,14 @@ describe('the roster screen for a coach', function () {
         .querySelector<HTMLElement>('[aria-label="Dismiss sheet"]')!
         .click()
     })
+    await settle(SHEET_MS)
     expect(sheetText()).equals(null)
     // Done closes it too.
     await click('Defense help')
     await act(async () => {
       document.querySelector<HTMLElement>('[aria-label="Done"]')!.click()
     })
+    await settle(SHEET_MS)
     expect(sheetText()).equals(null)
   })
 
@@ -680,4 +700,338 @@ describe('the roster screen for a coach', function () {
     for (const card of cards) expect(card.style.width).equals('177px')
     expect(grid.style.columnGap).equals('16px')
   })
+
+  /** His side as roster players, so a switch leaves each on or off. */
+  const rosteredHome = (): {
+    ids: number[]
+    session: ScoringSessionState
+    rosters: Record<string, Array<ReturnType<typeof asRosterEntry>>>
+  } => {
+    const session = copyState(state.session)
+    const ids = [...session.liveData.boxscore.teams.home.players]
+    for (const id of ids) session.gameData.players[id].local = false
+    return {
+      ids,
+      session,
+      rosters: {
+        [session.gameData.teams.home.id]: ids.map(id =>
+          asRosterEntry({
+            userId: userIdOfGumbo(id),
+            gumboId: id,
+            shortName: session.gameData.players[id].fullName,
+            jersey: session.gameData.players[id].jersey,
+            positions: [],
+            isPlayer: true,
+            role: 'member',
+            section: 'player',
+            staffRoles: [],
+            inheritedFrom: null
+          })
+        )
+      }
+    }
+  }
+
+  for (const answer of ['a refusal', 'a yes'] as const)
+    it(`takes ${answer} to an availability change sent before a redraw as about a draft that has gone`, async function () {
+      const { ids, session, rosters } = rosteredHome()
+      const opened = initialScoringState(session)
+      const none = { away: [], home: [] }
+      let settleChange: { yes: () => void; no: () => void } | undefined
+      let latest: RosterEditorDraft | undefined
+      let redraw: () => void = () => undefined
+      function Page(): React.ReactElement {
+        const [redraws, setRedraws] = React.useState(0)
+        redraw = () => {
+          setRedraws(count => count + 1)
+        }
+        return (
+          <RosterEditor
+            state={opened}
+            audience="coach"
+            fixedSide="home"
+            renderBoxScore={() => <Text>Line score here</Text>}
+            rosters={rosters}
+            unrostered={none}
+            redraws={redraws}
+            onRosteredChange={async () =>
+              await new Promise((resolve, reject) => {
+                settleChange = {
+                  yes: () => {
+                    resolve({ away: [], home: [ids[0]] })
+                  },
+                  no: () => {
+                    reject(new Error('No longer yours to change'))
+                  }
+                }
+              })
+            }
+            onDraftChange={draft => {
+              latest = draft
+            }}
+            onSave={() => undefined}
+          />
+        )
+      }
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <Page />
+          </ThemeProvider>
+        )
+      })
+      await click('Roster')
+      const switches = (): HTMLInputElement[] => [
+        ...host.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"][aria-label="Rostered for this game"]'
+        )
+      ]
+      const players = (): number[] =>
+        latest!.draft.liveData.boxscore.teams.home.players
+      const on = (): number => switches().filter(each => each.checked).length
+      const whole = on()
+      await act(async () => {
+        switches()[0].click()
+      })
+      expect(on()).equals(whole - 1)
+      expect(players()).has.length(ids.length - 1)
+      await act(async () => {
+        redraw()
+      })
+      await settle()
+      // As the screen reads it: everybody rostered, whatever was sent.
+      expect(on()).equals(whole)
+      expect(players()).deep.equals(ids)
+      await act(async () => {
+        if (answer === 'a yes') settleChange!.yes()
+        else settleChange!.no()
+      })
+      await settle()
+      expect(on()).equals(whole)
+      expect(players()).deep.equals(ids)
+      expect(host.textContent).not.includes('No longer yours to change')
+    })
+
+  for (const reduced of [false, true])
+    it(
+      `${reduced ? 'only fades' : 'eases'} a refused availability change in, and out as it is tried again, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        const restore = preferMotion(reduced)
+        const putBack = layOutAll()
+        try {
+          const { session, rosters } = rosteredHome()
+          let refuse = true
+          host = document.createElement('div')
+          document.body.appendChild(host)
+          root = createRoot(host)
+          await act(async () => {
+            root!.render(
+              <ThemeProvider>
+                <RosterEditor
+                  state={initialScoringState(session)}
+                  audience="coach"
+                  fixedSide="home"
+                  renderBoxScore={() => <Text>Line score here</Text>}
+                  rosters={rosters}
+                  unrostered={{ away: [], home: [] }}
+                  onRosteredChange={async () => {
+                    if (refuse) throw new Error('No longer yours to change')
+                    return { away: [], home: [] }
+                  }}
+                  onSave={() => undefined}
+                />
+              </ThemeProvider>
+            )
+          })
+          await click('Roster')
+          const change = async (): Promise<void> => {
+            await act(async () => {
+              host
+                .querySelector<HTMLElement>(
+                  'input[type="checkbox"][aria-label="Rostered for this game"]'
+                )!
+                .click()
+            })
+          }
+          await expectEases({
+            find: () =>
+              [...document.querySelectorAll('*')].find(
+                one =>
+                  one.children.length === 0 &&
+                  one.textContent === 'No longer yours to change'
+              ) ?? null,
+            side: 'marginBottom',
+            gap: 8,
+            reduced,
+            show: change,
+            hide: async () => {
+              refuse = false
+              await change()
+            }
+          })
+        } finally {
+          putBack()
+          restore()
+        }
+      })
+    )
+
+  it(
+    'closes its open sheet as it is redrawn, which leaves as it came, and starts afresh when opened again on its way out',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        let redraw: () => void = () => undefined
+        const opened = state
+        function Page(): React.ReactElement {
+          const [redraws, setRedraws] = React.useState(0)
+          redraw = () => {
+            setRedraws(count => count + 1)
+          }
+          return (
+            <RosterEditor
+              state={opened}
+              audience="coach"
+              fixedSide="home"
+              renderBoxScore={() => <Text>Line score here</Text>}
+              redraws={redraws}
+              onSave={() => undefined}
+            />
+          )
+        }
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <ModalPresenceProvider presence={createModalPresence(50)}>
+                <HeldSheets>
+                  <Page />
+                </HeldSheets>
+              </ModalPresenceProvider>
+            </ThemeProvider>
+          )
+        })
+        await click('Create Player')
+        await settle(SHEET_MS)
+        const first = (): HTMLInputElement | null =>
+          document.querySelector<HTMLInputElement>('[aria-label="First Name"]')
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            'value'
+          )!.set!.call(first()!, 'Mookie')
+          first()!.dispatchEvent(new window.Event('input', { bubbles: true }))
+        })
+        expect(first()!.value).equals('Mookie')
+        await act(async () => {
+          redraw()
+        })
+        await settle(40)
+        // Still drawn, as it was, on its way out.
+        expect(first()!.value).equals('Mookie')
+        // Asked for again before it has gone: it goes, and comes back empty.
+        await act(async () => {
+          node('Create Player')!.click()
+        })
+        await settle(SHEET_MS * 2)
+        expect(first()!.value).equals('')
+        await act(async () => {
+          redraw()
+        })
+        await settle(SHEET_MS)
+        expect(first()).equals(null)
+        // The Game roster sheet leaves the same way on its Done.
+        const help = (): boolean =>
+          document.body.textContent!.includes('Toggle a player off')
+        await act(async () => {
+          node('Game roster information')!.click()
+        })
+        await settle(SHEET_MS)
+        expect(help()).equals(true)
+        await act(async () => {
+          document.querySelector<HTMLElement>('[aria-label="Done"]')!.click()
+        })
+        await settle(20)
+        expect(help(), 'on its way out').equals(true)
+        await settle(SHEET_MS)
+        expect(help()).equals(false)
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  it(
+    'cross-fades the box score and a tab in one box, and eases its pill',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        await mount({
+          initialDraft: {
+            draft: copyState(state.session),
+            side: 'home',
+            mode: 'boxScore'
+          }
+        })
+        await settle()
+        const fill = (): string =>
+          getComputedStyle(
+            host.querySelector('[data-testid="Box Score pill fill"]')!
+          ).backgroundColor
+        const chosen = fill()
+        await act(async () => {
+          node('Lineup')!.click()
+        })
+        expect(host.textContent).includes('Line score here')
+        expect(node('Batting lineup')).not.equals(null)
+        const drawn = new Set([fill()])
+        for (let turn = 0; turn < 20; turn++) {
+          await settle(5)
+          drawn.add(fill())
+        }
+        await settle()
+        expect(host.textContent).not.includes('Line score here')
+        expect(fill()).not.equals(chosen)
+        drawn.delete(chosen)
+        drawn.delete(fill())
+        expect([...drawn], 'colors between the two').not.deep.equals([])
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  it(
+    'keeps the Box Score pill’s padding at half its height as a crowded tab eases it',
+    steadily(async () => {
+      const restoreMotion = preferMotion(false)
+      const restoreWindow = fakeWindowSize({ width: 500, height: 400 })
+      try {
+        await mount({ sheetHeight: 380 })
+        await settle()
+        const pill = (): number[] => {
+          const { minHeight, paddingLeft, paddingRight } =
+            host.querySelector<HTMLElement>(
+              '[data-testid="Box Score pill fill"]'
+            )!.style
+          return [minHeight, paddingLeft, paddingRight].map(parseFloat)
+        }
+        expect(pill()).deep.equals([36, 18, 18])
+        await click('Defense')
+        await settle(400)
+        expect(pill()).deep.equals([40, 20, 20])
+        await click('Lineup')
+        await settle(400)
+        expect(pill()).deep.equals([36, 18, 18])
+      } finally {
+        restoreWindow()
+        restoreMotion()
+      }
+    })
+  )
 })

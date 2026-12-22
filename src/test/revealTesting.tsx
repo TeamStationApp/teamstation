@@ -11,9 +11,15 @@ export const growing = (node: HTMLElement | null | undefined): boolean =>
   ((node.style.overflow === 'hidden' && node.style.height.endsWith('px')) ||
     growing(node.parentElement))
 
-/** Whether each view that says exactly this is leaving, in page order. */
-export const leaving = (said: string): boolean[] =>
-  [...document.querySelectorAll<HTMLElement>('div')]
+/**
+ * Whether each view that says exactly this is leaving, in page order: on the
+ * whole page, or in one part of it.
+ */
+export const leaving = (
+  said: string,
+  within: ParentNode = document
+): boolean[] =>
+  [...within.querySelectorAll<HTMLElement>('div')]
     .filter(node => node.childElementCount === 0 && node.textContent === said)
     .map(node => node.closest('[aria-hidden="true"]') != null)
 

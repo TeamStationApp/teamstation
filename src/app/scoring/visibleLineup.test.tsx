@@ -157,19 +157,23 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
 }
 
 describe('a scorekeeper shown a default left unseen', function () {
-  it('offers Save on that default and does not write it by opening', async function () {
+  it('keeps Save dark on that default until an edit, and does not write it by opening', async function () {
     const { session } = await openBlind()
     expect(session().actions).length(1)
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await click('Lineup')
     const names = order()
     expect(names[0]).includes('Owl 109')
     expect(names[names.length - 1]).includes('Owl 101')
-    expect(
+    // Shown, and saved only by an edit: nobody accepting it is no change.
+    const disabled = (): string | null | undefined =>
       document
         .querySelector('[aria-label="Save Rosters"]')
         ?.getAttribute('aria-disabled')
-    ).equals(null)
+    expect(disabled()).equals('true')
+    await click('Remove Owl 101')
+    expect(disabled()).equals(null)
     await click('Save Rosters')
     const saved = session().actions
     expect(saved).length(2)
@@ -182,7 +186,7 @@ describe('a scorekeeper shown a default left unseen', function () {
       id => roster.setup!.players[id].id
     )
     expect(ids[0]).equals(109)
-    expect(ids[ids.length - 1]).equals(101)
+    expect(ids[ids.length - 1]).equals(102)
   })
 
   it('scores the first pitch from that default', async function () {

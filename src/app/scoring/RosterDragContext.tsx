@@ -49,6 +49,11 @@ export const RosterClipContext = createContext<
   (() => Promise<RosterRect>) | undefined
 >(undefined)
 /**
+ * On around a card that has left its list and is still drawn as it goes: it
+ * is no drop target, and nothing picks it up.
+ */
+export const RosterGoingContext = createContext(false)
+/**
  * Told by a phone's RosterGrip that a touch has started on it, just before
  * the touch reaches the grip's card, which then picks the card up at once.
  */

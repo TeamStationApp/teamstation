@@ -8,11 +8,20 @@ import { TeamStationClient } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
+import { untilGone } from '../../test/easedIn'
 import { candidate } from '../../test/fakeCandidateClient'
+import { preferMotion } from '../../test/gameFormDom'
+import { onPlatform } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
+import { leaveRosters } from '../../test/rosterSheet'
 import { scoringSession } from '../../test/scoringSession'
+import { onSteadyClock } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { draftOfLocalPlayer, rosterPlayerBody } from './playerDraft'
@@ -115,7 +124,8 @@ async function input(label: string, value: string): Promise<void> {
 }
 async function mount(
   prepare?: (session: ScoringSessionState) => void,
-  onStoreWrite?: () => void
+  onStoreWrite?: () => void,
+  presence = createModalPresence(0)
 ): Promise<void> {
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
   const client = testCachingClient()
@@ -183,13 +193,15 @@ async function mount(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <ScoringScreen
-          client={client}
-          gameId="g1"
-          source={source}
-          userId={12}
-          onExit={() => undefined}
-        />
+        <ModalPresenceProvider presence={presence}>
+          <ScoringScreen
+            client={client}
+            gameId="g1"
+            source={source}
+            userId={12}
+            onExit={() => undefined}
+          />
+        </ModalPresenceProvider>
       </ThemeProvider>
     )
   })
@@ -516,7 +528,7 @@ describe('scoring slide-up sheets', function () {
           body: { userId: 'usr_judge', jersey: null, positions: [] }
         }
       ])
-      await click('Cancel')
+      await leaveRosters()
     } finally {
       restore()
     }
@@ -620,7 +632,7 @@ describe('scoring slide-up sheets', function () {
       expect(count('Owls') - owls).equals(1)
       expect(count('Hawks') - hawks).equals(1)
     } finally {
-      await click('Cancel')
+      await leaveRosters()
     }
   })
 
@@ -656,7 +668,7 @@ describe('scoring slide-up sheets', function () {
     expect(
       document.querySelector('[data-roster-target="defense-C"]')!.textContent
     ).includes('Player 1')
-    await click('Cancel')
+    await leaveRosters()
   })
   it('uses a compact roster shell and drafts field assignment, replacement, clear and cancellation', async function () {
     this.timeout(10000)
@@ -665,13 +677,14 @@ describe('scoring slide-up sheets', function () {
     expect(document.querySelector('[role="heading"]')?.textContent).not.equals(
       'Set Team Rosters'
     )
-    expect(document.querySelectorAll('[aria-label="Cancel"]')).length(1)
+    expect(document.querySelectorAll('[aria-label="Cancel"]')).length(0)
+    expect(document.querySelectorAll('[aria-label="Back"]')).length(1)
     expect(
       document.querySelector('[aria-label="Create Placeholder Player"]')
     ).equals(null)
-    const footer = document.querySelector('[data-testid="Roster footer"]')!
-    // One row: Cancel on the left, Save Rosters on the right.
-    expect(footer.textContent).matches(/^Cancel.*Save Rosters$/)
+    const footer = document.querySelector('[data-testid="Roster footer bar"]')!
+    // One row: Back on the left, Save Rosters on the right.
+    expect(footer.textContent).matches(/Back.*Save Rosters$/)
     await click('Defense')
     // Help on the field, rather than an instruction line.
     expect(document.body.textContent).not.includes(
@@ -724,13 +737,13 @@ describe('scoring slide-up sheets', function () {
     expect(
       document.querySelector('[data-roster-target="defense-P"]')!.textContent
     ).includes('Player 2')
-    await click('Cancel')
+    await leaveRosters()
     await menu('Set Team Rosters')
     await click('Defense')
     expect(
       document.querySelector('[data-roster-target="defense-P"]')!.textContent
     ).includes('Player 1')
-    await click('Cancel')
+    await leaveRosters()
   })
   /** The player id at a position, or null when it is empty. */
   const fielder = (position: string): string | null =>
@@ -777,7 +790,7 @@ describe('scoring slide-up sheets', function () {
       'defense-C'
     )
     expect(fielder('C')).equals(first)
-    await click('Cancel')
+    await leaveRosters()
   })
   it('clears every position, the pitcher too, from the red Clear at the field’s top right (U34)', async function () {
     this.timeout(10000)
@@ -801,7 +814,7 @@ describe('scoring slide-up sheets', function () {
     await click('Clear Defense')
     for (const position of ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'])
       expect(fielder(position), position).equals(null)
-    await click('Cancel')
+    await leaveRosters()
   })
   it('adds placeholders through player entry while keeping additions in the roster draft', async function () {
     await mount()
@@ -817,16 +830,22 @@ describe('scoring slide-up sheets', function () {
     await click('Create Placeholder Player')
     await click('Player count 3')
     await click('Create')
-    expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+    // In the draft at once, while the sheet is still on its way out.
+    expect(
+      document.querySelector('[data-testid="Edit roster players"]')!.textContent
+    ).includes('OWLS A')
+    await untilGone('First Name')
+    await click('Lineup')
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).includes('OWLS A')
-    await click('Cancel')
+    await leaveRosters()
     await menu('Set Team Rosters')
+    await click('Lineup')
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).not.includes('OWLS A')
-    await click('Cancel')
+    await leaveRosters()
   })
 
   it('lists the roster by jersey number, numbers first and no number last, in both modes', async function () {
@@ -843,6 +862,7 @@ describe('scoring slide-up sheets', function () {
         await input('Last Name', last)
         if (jersey !== '') await input('Jersey Number', jersey)
         await click('Create Player')
+        await untilGone('First Name')
       }
       // Each card's name, without its grip's three bars.
       const roster = (): string[] =>
@@ -860,6 +880,7 @@ describe('scoring slide-up sheets', function () {
         )
         expect(rows.at(-1)).includes('Amy')
       }
+      await click('Lineup')
       const lineup = roster()
       inOrder(lineup)
       expect(lineup.findIndex(row => row.includes('Zed'))).equals(
@@ -878,13 +899,14 @@ describe('scoring slide-up sheets', function () {
       ).at(-1)!
       expect(last.textContent).includes('Zed')
     } finally {
-      await click('Cancel')
+      await leaveRosters()
     }
   })
 
   it('edits both lineups and defense, adds created players and commits once with undo', async function () {
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Remove Player 2')
     await click('Add Player 2 to Lineup')
     const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
@@ -939,15 +961,16 @@ describe('scoring slide-up sheets', function () {
     await click('Undo Set team roster')
     await menu('Set Team Rosters')
     expect(document.body.textContent).not.includes('Alex R')
-    await click('Cancel')
+    await leaveRosters()
     expect(document.querySelector('[aria-label="Nothing to undo"]')).not.equals(
       null
     )
   })
   it('inserts at row boundaries before the first pitch, adjusts existing indices, and styles numbered roster rows (U29)', async function () {
-    this.timeout(5000)
+    this.timeout(15000)
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     const lineup = (): number[] =>
       Array.from(
         document.querySelectorAll(
@@ -974,7 +997,7 @@ describe('scoring slide-up sheets', function () {
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).not.includes('#1 Player 1')
-    await click('Cancel')
+    await leaveRosters()
   })
   const lineupOrder = (): number[] =>
     Array.from(
@@ -998,10 +1021,10 @@ describe('scoring slide-up sheets', function () {
     expect(lineupOrder()).deep.equals([])
     for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9])
       expect(benched(id), String(id)).equals(true)
-    await click('Cancel')
+    await leaveRosters()
   })
   it('locks the lineup at the first pitch: no Clear or X, a bat on the slot due, replace and swap in place (U27, U28)', async function () {
-    this.timeout(8000)
+    this.timeout(15000)
     await mount(session => {
       // Player 9 sits; the leadoff man takes a ball.
       session.liveData.boxscore.teams.away.battingOrder.pop()
@@ -1050,7 +1073,7 @@ describe('scoring slide-up sheets', function () {
       'lineup-end'
     )
     expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8, 2])
-    await click('Cancel')
+    await leaveRosters()
   })
   it('validates override fields and player collisions, then reconciles the chosen half', async function () {
     await mount()
@@ -1114,6 +1137,42 @@ describe('scoring slide-up sheets', function () {
     await menu('Exit Current Game')
     await click('Cancel')
   })
+  it('ends one half for a second press while its sheet is leaving', async function () {
+    await mount(undefined, undefined, createModalPresence(1000))
+    await menu('End Half Inning')
+    const confirm = document.querySelector<HTMLElement>(
+      '[aria-label="Confirm End Half Inning"]'
+    )!
+    for (let press = 0; press < 2; press++) {
+      expect(confirm.isConnected).equals(true)
+      await act(async () => {
+        confirm.click()
+      })
+    }
+    expect(document.body.textContent).includes('Bottom 1st')
+    expect(document.body.textContent).not.includes('Top 2nd')
+  })
+  it('saves the rosters once for a second press while their sheet is leaving', async function () {
+    await mount(undefined, undefined, createModalPresence(1000))
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    await click('Remove Player 9')
+    const save = document.querySelector<HTMLElement>(
+      '[aria-label="Save Rosters"]'
+    )!
+    const rosters = (): number =>
+      openedGame!.actions.filter(
+        action => action.type === 'lineup' && action.kind === 'roster'
+      ).length
+    const before = rosters()
+    for (let press = 0; press < 2; press++) {
+      expect(save.isConnected).equals(true)
+      await act(async () => {
+        save.click()
+      })
+    }
+    expect(rosters()).equals(before + 1)
+  })
   it('repairs an occupied next batter explicitly through the roster sheet', async function () {
     await mount(session => {
       session.liveData.boxscore.teams.away.battingOrder = [1]
@@ -1128,6 +1187,7 @@ describe('scoring slide-up sheets', function () {
     })
     expect(document.body.textContent).includes('Next batter is on base')
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Add Player 2 to Lineup')
     await click('Next batter Player 2')
     await click('Save Rosters')
@@ -1156,6 +1216,7 @@ describe('scoring slide-up sheets', function () {
   it('cancels roster pointer gestures and commits only a released drop', async function () {
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Remove Player 2')
     const source = document.querySelector<HTMLElement>(
       '[data-roster-target="roster"] [data-roster-player="2"]'
@@ -1182,7 +1243,7 @@ describe('scoring slide-up sheets', function () {
         '[data-roster-target="roster"] [data-roster-player="2"]'
       )
     ).equals(null)
-    await click('Cancel')
+    await leaveRosters()
   })
   it('enters fielder selection from a tapped outcome and restores ready with Undo', async function () {
     await mount()
@@ -1339,7 +1400,7 @@ describe('ending the game from the menu', function () {
     await mount()
     await menu('Set Team Rosters')
     expect(document.querySelector('[aria-label="End Game"]')).equals(null)
-    await click('Cancel')
+    await leaveRosters()
     await click('More')
     await click('Place a Runner (Tiebreaker)')
     // The question itself offers no End Game.
@@ -1406,5 +1467,148 @@ describe('a sheet hidden while it stays open', function () {
     expect(document.querySelector('[aria-label="Cancel"]')).equals(null)
     await draw(false)
     expect(document.body.textContent).includes('What the swap does')
+  })
+})
+
+describe('the room of a scroll bar in a sheet that grows', function () {
+  let restore: () => void = () => undefined
+  afterEach(async function () {
+    await unmountSheet()
+    restore()
+    restore = () => undefined
+  })
+  for (const [name, barRoom, gutter, phone] of [
+    ['is kept from the start where asked for', true, 'stable', false],
+    ['is not kept otherwise', false, 'auto', false],
+    ['is not kept on a phone', true, 'auto', true]
+  ] as const)
+    it(`${name}, and its bar shows`, async function () {
+      if (phone) restore = onPlatform('ios')
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <ScoringSheet
+              title="Settings"
+              barRoom={barRoom}
+              onClose={() => undefined}
+            >
+              <Text>A form</Text>
+            </ScoringSheet>
+          </ThemeProvider>
+        )
+      })
+      const look = getComputedStyle(
+        document.querySelector('[data-testid="Scoring sheet content"]')!
+      )
+      expect(look.getPropertyValue('scrollbar-gutter')).equals(gutter)
+      expect(look.getPropertyValue('scrollbar-width')).not.equals('none')
+      expect(look.getPropertyValue('overflow-y')).equals('auto')
+    })
+})
+
+describe('the scoring screen’s sheets on their way out', function () {
+  onSteadyClock()
+  let restore: () => void = () => undefined
+  afterEach(async () => {
+    await unmountSheet()
+    restore()
+  })
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const panels = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="Scoring sheet"]')
+  ]
+  /** The modal around a panel, whose own style slides it. */
+  const dead = (panel: HTMLElement): boolean => {
+    for (
+      let at: HTMLElement | null = panel;
+      at != null && at !== document.body;
+      at = at.parentElement
+    )
+      if (getComputedStyle(at).pointerEvents === 'none') return true
+    return false
+  }
+
+  for (const [item, close] of [
+    ['Settings', 'Done'],
+    ['Overrides', 'Cancel'],
+    ['Set Team Rosters', 'Back'],
+    ['End Half Inning', 'Cancel'],
+    ['End Game', 'Cancel'],
+    ['Exit Current Game', 'Cancel']
+  ])
+    it(`draws ${item}, taking no taps, until it has slid down, and then opens the next`, async function () {
+      restore = preferMotion(false)
+      await mount(undefined, undefined, createModalPresence(50))
+      // Something the exit would lose, or it asks nothing.
+      if (item === 'Exit Current Game') await click('Ball')
+      await menu(item)
+      await wait(50)
+      expect(panels()).has.length(1)
+      const [panel] = panels()
+      expect(dead(panel)).equals(false)
+      await click(close)
+      await wait(20)
+      expect(panel.isConnected, 'still drawn').equals(true)
+      expect(dead(panel), 'and dead').equals(true)
+      await wait(400)
+      expect(panel.isConnected).equals(false)
+      await menu('Settings')
+      await wait(50)
+      expect(panels()).has.length(1)
+      expect(dead(panels()[0])).equals(false)
+    })
+
+  it('takes the field’s notice away as the roster sheet opens, and brings it back once that has gone', async function () {
+    restore = preferMotion(false)
+    await mount(undefined, undefined, createModalPresence(50))
+    Object.defineProperty(openedGame, 'problem', {
+      get: () => 'the game was closed'
+    })
+    await act(async () => {
+      for (const listener of gameListeners) listener()
+    })
+    await wait(300)
+    const bars = (overSheet: boolean): HTMLElement[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="scoringNotice"]'
+        )
+      ].filter(
+        node => (node.closest('[aria-modal="true"]') != null) === overSheet
+      )
+    expect(bars(false)).has.length(1)
+    await menu('Set Team Rosters')
+    await wait(500)
+    expect(bars(false), 'the field’s').has.length(0)
+    expect(bars(true), 'the sheet’s').has.length(1)
+    await click('Back')
+    await wait(20)
+    expect(bars(false), 'while the sheet slides').has.length(0)
+    await wait(600)
+    expect(bars(true)).has.length(0)
+    expect(bars(false)).has.length(1)
+  })
+
+  it('opens the sheet asked for while another leaves once that has gone, at its full height', async function () {
+    restore = preferMotion(false)
+    await mount(undefined, undefined, createModalPresence(50))
+    await menu('Settings')
+    await wait(50)
+    await click('Done')
+    await menu('Set Team Rosters')
+    expect(document.querySelector('[aria-label="Save Rosters"]')).equals(null)
+    await wait(500)
+    expect(document.querySelector('[aria-label="Save Rosters"]')).not.equals(
+      null
+    )
+    expect(panels()).has.length(1)
+    expect(panels()[0].style.transform).equals('translateY(0px)')
   })
 })

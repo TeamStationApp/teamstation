@@ -131,15 +131,16 @@ function installGate(): void {
 /**
  * A phone-sized touch window signed in as `role` through the real password
  * form, on Home. With `gate`, the page's animation clock can be held
- * (`measure`), and motion is wanted whatever the browser prefers.
+ * (`measure`), and motion is wanted whatever the browser prefers. A spec that
+ * needs no touch passes `touch: false`, and gates its page with `gateNow`.
  */
 export async function navigationWindow(
   ctx: HarnessContext,
   role: string,
-  options: { gate?: boolean } = {}
+  options: { gate?: boolean; touch?: boolean } = {}
 ): Promise<WebSession> {
   const session = await ctx.browser(PHONE, {
-    touch: PHONE,
+    ...(options.touch === false ? {} : { touch: PHONE }),
     ...(options.gate === true
       ? { beforeLoad: `(${installGate.toString()})()` }
       : {})
@@ -157,6 +158,22 @@ export async function navigationWindow(
     await session.close()
     throw error
   }
+}
+
+/**
+ * Lets the open page's animation clock be held (`measure`) until its next
+ * load, in a browser that runs no script before a page's own. Such a browser
+ * cannot be told to want motion either, so it must already.
+ */
+export async function gateNow(web: Web): Promise<void> {
+  const reduced = await web.web.evaluate(
+    () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+  if (reduced)
+    throw new BlockedError(
+      'mason-gap:reduced-motion: this browser asks for reduced motion'
+    )
+  await web.web.evaluate(installGate)
 }
 
 /** A line of the scenario's log, in the run directory. */

@@ -568,7 +568,7 @@ export async function tapInSheet(s: PhoneScorer, label: string): Promise<void> {
 
 /**
  * Touches a row of the roster sheet once it is clear of the sheet's
- * footer: the Cancel and Save Rosters bar lies over the end of the list, so
+ * footer: the Back or Cancel and Save Rosters bar lies over the end of the list, so
  * a row scrolled "into view" under it would take the touch from the bar.
  */
 export async function tapInRosterSheet(

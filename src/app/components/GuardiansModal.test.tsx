@@ -11,8 +11,15 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { revealOf } from '../../test/easedIn'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
+import { endModalAnimations } from '../../test/heldSheets'
+import { steadily } from '../../test/steadyClock'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { GuardiansModal } from './GuardiansModal'
+import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 
 /**
  * The modal a coach changes a player's guardians and family in: it lists
@@ -61,6 +68,11 @@ async function type(label: string, value: string): Promise<void> {
 }
 
 const text = (): string => document.body.textContent ?? ''
+const settle = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await delay(ms)
+  })
+}
 const disabled = (label: string): boolean =>
   labelled(label).getAttribute('aria-disabled') === 'true'
 
@@ -209,10 +221,43 @@ describe('GuardiansModal', function () {
     expect(text()).includes('Family')
     await press('Remove Gale Guardian')
     expect(removed).deep.equals([userIdOfGumbo(11)])
+    await settle(200)
     expect(text()).not.includes('Gale Guardian')
     expect(changes.at(-1)?.map(guardian => guardian.userId)).deep.equals([
       userIdOfGumbo(12)
     ])
+  })
+
+  it('removes and adds nobody once it is leaving, still drawn', async function () {
+    const calls: string[] = []
+    const client = fakeClient([g1], [], calls)
+    client.addGuardian = async () => {
+      calls.push('added')
+      throw new Error('never asked')
+    }
+    const view = (open: boolean): React.ReactElement => (
+      <ModalPresenceProvider presence={createModalPresence(1000)}>
+        <HeldSheet>
+          {open && (
+            <GuardiansModal
+              client={client}
+              teamId="t1"
+              playerId={userIdOfGumbo(7)}
+              playerName="Pat P"
+              onClose={() => undefined}
+            />
+          )}
+        </HeldSheet>
+      </ModalPresenceProvider>
+    )
+    await render(view(true))
+    await type('E-mail address or name', 'new@example.test')
+    await act(async () => {
+      root!.render(<ThemeProvider>{view(false)}</ThemeProvider>)
+    })
+    await press('Remove Gale Guardian')
+    await press('Add by e-mail')
+    expect(calls).deep.equals([])
   })
 
   it('adds by address, as the kind chosen, and says an invitation went', async function () {
@@ -252,6 +297,7 @@ describe('GuardiansModal', function () {
     await type('E-mail address or name', 'b')
     expect(document.querySelector('[aria-label="Add Blair B"]')).equals(null)
     await type('E-mail address or name', 'Bl')
+    await settle(200)
     expect(document.querySelector('[aria-label="Add Pat P"]')).equals(null)
     await type('E-mail address or name', 'Pa')
     expect(document.querySelector('[aria-label="Add Pat P"]')).equals(null)
@@ -262,6 +308,7 @@ describe('GuardiansModal', function () {
     ])
     expect(text()).includes('Blair B is linked.')
     await type('E-mail address or name', 'bla')
+    await settle(200)
     expect(document.querySelector('[aria-label="Add Blair B"]')).equals(null)
     expect(document.querySelector('[aria-label="Add Blake C"]')).not.equals(
       null
@@ -303,4 +350,221 @@ describe('GuardiansModal', function () {
     await press('Done')
     expect(closed).equals(1)
   })
+
+  it(
+    'eases rows, the line for none, the note and the error in and out',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const view = (
+          <GuardiansModal
+            client={fakeClient([g1], [], [])}
+            teamId="t1"
+            playerId={userIdOfGumbo(7)}
+            playerName="Pat P"
+            onClose={() => undefined}
+          />
+        )
+        // The first drawing hears the setting, the second moves by it.
+        await render(view)
+        await act(async () => root?.unmount())
+        await render(view)
+        /** The view that eases, around what holds these words. */
+        const easing = (words: string): HTMLElement | undefined => {
+          let node = [...document.querySelectorAll<HTMLElement>('*')].find(
+            one => one.children.length === 0 && one.textContent === words
+          )
+          while (node != null && !/px|auto/.test(node.style.height))
+            node = node.parentElement ?? undefined
+          return node
+        }
+        const height = (words: string): number =>
+          parseFloat(easing(words)!.style.height)
+        await layOutAll(40)
+        await settle(300)
+        expect(easing('Gale Guardian')!.style.height).equals('auto')
+
+        await press('Remove Gale Guardian')
+        expect(text(), 'drawn as it goes').includes('Gale Guardian')
+        const row = labelled('Remove Gale Guardian').closest(
+          '[aria-hidden="true"]'
+        )!
+        expect(window.getComputedStyle(row).pointerEvents).equals('none')
+        expect(height('Nobody is linked yet.')).equals(0)
+        await settle(300)
+        expect(text()).not.includes('Gale Guardian')
+        await layOutAll(20)
+        await settle(60)
+        expect(height('Nobody is linked yet.')).greaterThan(0).and.lessThan(20)
+
+        await type('E-mail address or name', 'bla')
+        expect(height('Blair B')).equals(0)
+        await layOutAll(40)
+        await settle(300)
+        expect(easing('Blair B')!.style.height).equals('auto')
+        await type('E-mail address or name', '')
+        expect(text()).includes('Blair B')
+        await settle(300)
+        expect(text()).not.includes('Blair B')
+
+        await type('E-mail address or name', 'aunt@x')
+        await press('Add by e-mail')
+        const note = [...document.querySelectorAll('*')].find(
+          node =>
+            node.children.length === 0 &&
+            node.textContent?.startsWith('An invitation') === true
+        )!
+        const { rem, spaceSmRem } = tsBallpark
+        expect(
+          revealOf(note, 'marginTop', rem(spaceSmRem)).style.height
+        ).equals('0px')
+        await type('E-mail address or name', 'quinn@x')
+        await press('Add by e-mail')
+        expect(text()).includes('That person has no way to sign in.')
+        await settle(300)
+        expect(text(), 'the note has gone').not.includes('An invitation')
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  it(
+    'grows to its size about its centre as it opens',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        await render(
+          <GuardiansModal
+            client={fakeClient([], [], [])}
+            teamId="t1"
+            playerId={userIdOfGumbo(7)}
+            playerName="Pat P"
+            onClose={() => undefined}
+          />
+        )
+        const scale = (): number => {
+          let at: HTMLElement | null = labelled('E-mail address or name')
+          while (at != null && !at.style.transform.includes('scale('))
+            at = at.parentElement
+          return Number(/scale\(([\d.]+)\)/.exec(at!.style.transform)![1])
+        }
+        expect(scale()).greaterThan(0.95).and.lessThan(1)
+        await settle(300)
+        expect(scale()).equals(1)
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  it(
+    'only fades with Reduce Motion on: its rows, its note and the dialog itself',
+    steadily(async () => {
+      const restore = preferMotion(true)
+      try {
+        const view = (
+          <GuardiansModal
+            client={fakeClient([g1], [], [])}
+            teamId="t1"
+            playerId={userIdOfGumbo(7)}
+            playerName="Pat P"
+            onClose={() => undefined}
+          />
+        )
+        await render(view)
+        await act(async () => root?.unmount())
+        await render(view)
+        await layOutAll(40)
+        /** What around these words is drawn at a height or a size of its own. */
+        const sized = (words: string): string[] => {
+          const found: string[] = []
+          let node: HTMLElement | null =
+            [...document.querySelectorAll<HTMLElement>('*')].find(
+              one =>
+                one.children.length === 0 &&
+                one.textContent?.startsWith(words) === true
+            ) ?? null
+          expect(node, words).not.equals(null)
+          for (; node != null; node = node.parentElement) {
+            const { height, transform } = node.style
+            if (height === '0px' || /scale\((?!1\))/.test(transform))
+              found.push(`${height} ${transform}`)
+          }
+          return found
+        }
+        expect(sized('Gale Guardian')).deep.equals([])
+        await press('Remove Gale Guardian')
+        expect(sized('Nobody is linked yet.')).deep.equals([])
+        await type('E-mail address or name', 'aunt@x')
+        await press('Add by e-mail')
+        expect(sized('An invitation')).deep.equals([])
+        await settle(300)
+        expect(sized('An invitation')).deep.equals([])
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  for (const reduced of [true, false])
+    it(
+      `fades out as it is closed, ${reduced ? 'keeping its size' : 'shrinking a little'}, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        const restore = preferMotion(reduced)
+        try {
+          const presence = createModalPresence(1000)
+          const view = (open: boolean): React.ReactElement => (
+            <ThemeProvider>
+              <ModalPresenceProvider presence={presence}>
+                <HeldSheet>
+                  {open && (
+                    <GuardiansModal
+                      client={fakeClient([g1], [], [])}
+                      teamId="t1"
+                      playerId={userIdOfGumbo(7)}
+                      playerName="Pat P"
+                      onClose={() => undefined}
+                    />
+                  )}
+                </HeldSheet>
+              </ModalPresenceProvider>
+            </ThemeProvider>
+          )
+          await render(view(true))
+          await settle(300)
+          /** The look of each view around the dialog's words. */
+          const looks = (): CSSStyleDeclaration[] => {
+            const found: CSSStyleDeclaration[] = []
+            let at: HTMLElement | null = labelled('E-mail address or name')
+            for (; at != null; at = at.parentElement)
+              found.push(getComputedStyle(at))
+            return found
+          }
+          const small = (): boolean =>
+            looks().some(look => look.transform.includes('scale(0'))
+          expect(small()).equals(false)
+          await act(async () => {
+            root!.render(<ThemeProvider>{view(false)}</ThemeProvider>)
+          })
+          await settle(60)
+          expect(
+            looks().some(look => look.opacity === '0'),
+            'the modal fades'
+          ).equals(true)
+          expect(small()).equals(!reduced)
+          expect(
+            looks()
+              .map(look => look.transform)
+              .filter(transform => transform.includes('translateY'))
+          ).deep.equals([])
+          await act(async () => {
+            endModalAnimations()
+          })
+          expect(text()).not.includes('Gale Guardian')
+        } finally {
+          restore()
+        }
+      })
+    )
 })

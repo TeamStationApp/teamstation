@@ -15,6 +15,7 @@ import type { Page } from '../core/web'
 import type { ScriptedPlace } from '../faults/standIns'
 import { clearSignInLimits, stackSql } from './coach/coachApp'
 import { scriptLiteral } from './pageScript'
+import { withReader } from './readerSession'
 
 /**
  * The web app in this run's browser, signed in as a world's person the way
@@ -174,6 +175,27 @@ export async function scriptPlace(
   await control.call('PUT', 'places', { query, answer })
 }
 
+/**
+ * What the page throws, as it throws it. A leased Mason browser tells no such
+ * events: there a row that reads the list is Blocked, never told it is empty.
+ */
+function pageErrors(page: Page): string[] {
+  const errors: string[] = []
+  try {
+    page.on('pageerror', (error: unknown) => {
+      errors.push(String(error))
+    })
+    return errors
+  } catch (gap) {
+    if (!(gap instanceof BlockedError)) throw gap
+    return new Proxy(errors, {
+      get() {
+        throw gap
+      }
+    })
+  }
+}
+
 /** Opens this run's browser on the stack, signed in as `account`. */
 export async function openEventWeb(
   ctx: HarnessContext,
@@ -185,12 +207,9 @@ export async function openEventWeb(
   const sleep = deps.sleep ?? realSleep
   const origin = ctx.stack.origin
   await clearSignInLimits(ctx)
-  const session = await ctx.browser(size, emulation)
+  const session = withReader(await ctx.browser(size, emulation))
   const { m, page } = session
-  const errors: string[] = []
-  page.on('pageerror', (error: unknown) => {
-    errors.push(String(error))
-  })
+  const errors = pageErrors(page)
   const evaluate = async <T>(expression: string): Promise<T> => {
     const result = (await m.evalBrowserScript({
       script: `return JSON.stringify(${expression})`,

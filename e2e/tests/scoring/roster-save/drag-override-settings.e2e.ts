@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   openRosters,
   WORLD
@@ -44,9 +45,17 @@ export default defineHarness({
       const r = await openRosters(
         ctx,
         { width: 1200, height: 900 },
-        { observeNetwork: true }
+        { watchWrites: true }
       )
       await r.rosters('Lineup')
+      const opened = await r.read(() =>
+        [
+          ...document.querySelectorAll(
+            '[data-roster-target^="lineup-"] [data-roster-player], [data-roster-target^="lineup-"][data-roster-player]'
+          )
+        ].map(node => String(node.getAttribute('data-roster-player')))
+      )
+      expect(opened).length(9)
       await r.tap('Remove Player 2')
       await r.idle()
       const source = '[aria-label="Add Player 2 to Lineup"]'
@@ -87,9 +96,29 @@ export default defineHarness({
       await r.tap('Done')
       await r.tap('Undo Override game state')
       await r.tap('Undo Set team roster')
-      await r.check('no-stray-writes', async () => {
-        expect(r.unexpected).deep.equals([])
+      await r.check('only-its-saves-written', async () => {
+        const { game } = r.scorer
+        await game.settle({
+          // Save Rosters, Apply Override and an Undo of each.
+          writes: [game.saves(4)],
+          changes: {
+            ...SAVED_PLAY,
+            // Undone, the order is the one the game opened with.
+            'lineups.away.current': after => {
+              expect(
+                after.batters.map(({ gumboId }: { gumboId: number }) =>
+                  String(gumboId)
+                )
+              ).deep.equals(opened)
+            },
+            'events.currentPlay': after => {
+              expect(after.about.atBatIndex).equals(0)
+              expect(after.count).include({ balls: 0, strikes: 0, outs: 0 })
+            }
+          }
+        })
       })
+      await r.scorer.finished()
     }
   }
 })

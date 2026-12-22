@@ -67,6 +67,9 @@ export default defineHarness({
         [target]
       )
       await r.shot('rosters-phone')
+      // He is back where he stood, which is no change to save: another spot
+      // is emptied too.
+      await r.tap('Clear RF')
       await r.tap('Save Rosters')
       await r.shown('[aria-label="Undo Set team roster"]')
       await ctx.checkpoint(

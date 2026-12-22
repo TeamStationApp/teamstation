@@ -6,11 +6,13 @@ import {
   type ViewProps
 } from 'react-native'
 
+import { useSwappedOut } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import {
   measureRosterView,
   RosterClipContext,
+  RosterGoingContext,
   RosterGripContext,
   type RosterHover,
   useRosterGesture,
@@ -209,7 +211,9 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       engine.sources.delete(source)
     }
   }, [engine, source, clip, props.playerId, props.children])
-  const token = props.targetId
+  const swappedOut = useSwappedOut()
+  const going = useContext(RosterGoingContext) || swappedOut
+  const token = going ? undefined : props.targetId
   // Whether the card takes drops, not which callback: a drop reads the
   // latest one, so a parent's new arrow each render registers nothing again.
   const drops = props.onDropPlayer != null
@@ -277,6 +281,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             source={source}
             target={props.targetId}
             player={props.playerId}
+            fixed={props.fixed}
           >
             {props.children}
           </RosterCardSlot>

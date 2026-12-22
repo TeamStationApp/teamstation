@@ -17,6 +17,7 @@ import {
   stackSql
 } from '../../../rigs/coach/coachApp'
 import { drop, whileShaped } from '../../../rigs/platform/phoneNetwork'
+import { leaveRosters } from '../../../rigs/scoring/rosterFooter'
 
 /**
  * A scorekeeper's edit the server refuses on the phone, and the ways out:
@@ -114,6 +115,30 @@ const tapBall: Act = async app => {
 }
 
 /**
+ * Closes the new player form's keyboard from Last Name. Not hideKeyboard: it
+ * sends Return, which moves on to Jersey Number and leaves its number pad up
+ * over the form's buttons, or swipes down, which closes the sheet. Return is
+ * sent here, and the number pad's own Done closes it: pressed once the pad has
+ * come to rest, and again while it is still up, as a tap can be lost.
+ */
+async function keypadAway(app: CoachApp): Promise<void> {
+  await app.m.pressKey({ key: 'Enter' })
+  await app.m.extendedWaitUntil({
+    visible: { text: '^Done$' },
+    timeout: 10000
+  })
+  const until = Date.now() + 20000
+  while ((await app.nodes()).some(node => labelOf(node) === 'Done')) {
+    if (Date.now() > until) throw new Error('The number pad stayed up')
+    await app.m.waitForAnimationToEnd({ timeout: 3000 })
+    // Gone between the look and the tap is what is wanted.
+    await app.m.tapOn({ text: '^Done$', timeout: 2000 }).catch(() => undefined)
+    await sleep(700)
+  }
+  await app.m.waitForAnimationToEnd({ timeout: 3000 })
+}
+
+/**
  * A new player made for the home team from Set Team Rosters, and left out
  * of every lineup: only the team's queue holds a write for him, so taking
  * the team's server copy leaves no game parked behind him.
@@ -132,12 +157,25 @@ const createPlayer: Act = async app => {
   // the field by its id, reads it back by id and types a short one again.
   await typeIntoField(m, PLAYER_ENTRY.firstName, 'Held')
   await typeIntoField(m, PLAYER_ENTRY.lastName, 'Player')
-  await m.hideKeyboard()
-  // Create Player is also the sheet's title and the button behind it.
-  await m.tapOn({ point: '50%,77%' })
+  await keypadAway(app)
+  // Create Player is also the sheet's title and the button behind it: the
+  // form's own is the one just over Save and Create Another Player.
+  const nodes = await app.nodes()
+  const another = nodes.find(
+    node => labelOf(node) === 'Save and Create Another Player'
+  )?.bounds
+  const create = nodes
+    .filter(node => labelOf(node) === 'Create Player')
+    .flatMap(node => node.bounds ?? [])
+    .filter(b => b.x === another?.x && b.y + b.height <= another.y)
+    .sort((a, b) => b.y - a.y)[0]
+  if (create == null) throw new Error("The form's Create Player is not shown")
+  await m.tapOn({
+    point: `${Math.round(create.x + create.width / 2)},${Math.round(create.y + create.height / 2)}`
+  })
   await m.extendedWaitUntil({ visible: { text: 'Held P' }, timeout: 15000 })
   // Left out of the lineups: the rosters sheet closes unsaved.
-  await m.tapOn({ text: 'Cancel' })
+  await leaveRosters(m)
   await m.extendedWaitUntil({ visible: { text: 'Ball' }, timeout: 15000 })
 }
 

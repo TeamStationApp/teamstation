@@ -6,8 +6,11 @@ import { PerspectiveCamera } from 'three'
 
 import { applyAction } from '../../common/scoring/session'
 import { asGameState } from '../../common/scoring/state'
+import { pass } from '../../test/easedIn'
+import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { projectBases } from '../field/baseProjection'
 import { applyFieldCamera } from '../field/cameraModel'
 import type { BaseProjection } from '../field/fieldTypes'
@@ -316,6 +319,95 @@ describe('runner decisions', function () {
       generation: 0
     })
   })
+  for (const reduced of [false, true])
+    it(
+      `fades Safe and Out away under who put him out and back on Cancel, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        preferMotion(reduced)
+        try {
+          const camera = new PerspectiveCamera()
+          const size = { width: 390, height: 500 }
+          applyFieldCamera(camera, {
+            ...size,
+            view: 'home',
+            zoom: 1,
+            tilt: 0,
+            heightOffset: 33,
+            bottomExtension: 112
+          })
+          const projection = projectBases(camera, size.width, size.height)
+          const asked = (choosingPutout?: number): ScoringState => {
+            const state = initial()
+            state.phase = 'fieldersChoice'
+            state.pendingPlay = {
+              outcome: "Fielder's Choice",
+              trajectoryAccepted: true,
+              fieldersChoice: {
+                route: [{ id: 15, point: { x: 0, z: -25 } }],
+                runners: [
+                  { playerId: 6, from: 1, to: 2 },
+                  { playerId: 7, from: 2, to: 3 }
+                ],
+                calls: [],
+                choosingPutout
+              }
+            }
+            return state
+          }
+          const layer = (): HTMLElement | null =>
+            document.querySelector(`[data-testid="Fielder's choice decisions"]`)
+          const seen = (): number => Number(getComputedStyle(layer()!).opacity)
+          const out = '[aria-label="Out Player 6"]'
+          await render(asked(), null, projection)
+          expect(seen(), 'on show at once').equals(1)
+          const place = document.querySelector<HTMLElement>(
+            '[aria-label$="decision for Player 6"]'
+          )!.style.cssText
+
+          await render(asked(6), null, projection)
+          await pass(48)
+          expect(seen(), 'on its way out').greaterThan(0).and.lessThan(1)
+          expect(
+            document.querySelector<HTMLElement>(
+              '[aria-label$="decision for Player 6"]'
+            )!.style.cssText,
+            'where it stood'
+          ).equals(place)
+          expect(layer()!.getAttribute('aria-hidden')).equals('true')
+          expect(getComputedStyle(layer()!).pointerEvents).equals('none')
+          await act(async () => {
+            document.querySelector<HTMLElement>(out)!.click()
+          })
+          expect(received, 'a press chooses nothing').deep.equals([])
+          await pass(200)
+          expect(layer(), 'away under the sheet').equals(null)
+
+          await render(asked(), null, projection)
+          await pass(48)
+          expect(seen(), 'on its way in').greaterThan(0).and.lessThan(1)
+          await pass(200)
+          expect(seen()).equals(1)
+          expect(layer()!.getAttribute('aria-hidden')).not.equals('true')
+          await click('Out Player 6')
+          expect(received.at(-1)).includes({ id: 6, decision: 'out' })
+
+          // Decided, he has none to come back; the other runner's do.
+          await render(asked(6), null, projection)
+          await pass(200)
+          const decided = asked()
+          decided.pendingPlay!.fieldersChoice!.runners[0].decision = 'out'
+          await render(decided, null, projection)
+          expect(document.querySelector(out)).equals(null)
+          expect(standing('Out Player 7')).not.equals(null)
+          await render(asked(7), null, projection)
+          await pass(200)
+          await render(initial(), null, projection)
+          expect(layer(), 'the play is over').equals(null)
+        } finally {
+          restoreMotion()
+        }
+      })
+    )
   it('shows independent fielder choice calls for existing runners and none for the safe batter', async () => {
     const state = initial()
     state.phase = 'fieldersChoice'
