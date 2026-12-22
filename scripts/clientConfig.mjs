@@ -15,6 +15,11 @@
 //   DEVELOPMENT_TEAM      the team
 //   TS_APP_LINK_HOST      the link host, which the app's .entitlements and
 //                         Info.plist name; empty without an appOrigin
+//   TS_WEB_CREDENTIALS_HOST
+//                         the web sign-in's host the app shares saved passwords
+//                         with, for the production app origin alone. Otherwise
+//                         the line is left out and the target's default, the
+//                         link host, applies.
 //   TS_APP_ENTITLEMENTS   --entitlements, when there is an appOrigin. Otherwise
 //                         the line is left out and the target's own default
 //                         applies (none, or the RN app's NoAppLinks.entitlements),
@@ -33,6 +38,13 @@ import { pathToFileURL } from 'node:url'
 
 export const CONFIG_FILE = 'clientConfig.json'
 export const XCCONFIG_FILE = 'clientConfig.xcconfig'
+/**
+ * Production's app origin and its public site's host, where its web sign-in is.
+ * Copies of PRODUCTION_ORIGIN and PRODUCTION_WEB_HOST in Masonfile.ts, which
+ * plain Node cannot import here; clientConfig.test.ts holds them equal.
+ */
+const PRODUCTION_ORIGIN = 'https://app.teamstation.app'
+const PRODUCTION_WEB_HOST = 'web.teamstation.app'
 const TEAM = /^[A-Z0-9]{10}$/
 
 /** The settings in a clientConfig.json, checked. */
@@ -70,6 +82,8 @@ export function xcconfigFor(config, entitlements) {
     DEVELOPMENT_TEAM: config.appleTeamId ?? '',
     TS_APP_LINK_HOST: host
   }
+  if (config.appOrigin === PRODUCTION_ORIGIN)
+    values.TS_WEB_CREDENTIALS_HOST = PRODUCTION_WEB_HOST
   if (host !== '' && entitlements != null)
     values.TS_APP_ENTITLEMENTS = entitlements
   const lines = [

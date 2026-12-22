@@ -1098,9 +1098,10 @@ instead` is below the fold, so the flow scrolls to it.
 - **The TeamStation app shares saved passwords with the web sign-in's host.**
   That host is the link host on develop and on a seat, but production's site
   is `web.teamstation.app` and its link host `app.teamstation.app`, so a
-  production Mason build names the site apart (`TS_WEB_CREDENTIALS_HOST`,
-  `webCredentialsHost` in `Masonfile.ts`; unset, it is the link host). iOS
-  claims it through `webcredentials:` in `TeamStation.entitlements`, Android
+  production build names the site apart in `TS_WEB_CREDENTIALS_HOST`
+  (`webCredentialsHost` in `Masonfile.ts` for Mason's builds,
+  `scripts/clientConfig.mjs` for a local iOS one; unset, it is the link host).
+  iOS claims it through `webcredentials:` in `TeamStation.entitlements`, Android
   through the `asset_statements` string in `android/app/build.gradle`. The
   server grants it back on its public origin's host only: `webcredentials` in
   the `apple-app-site-association`, `get_login_creds` in `assetlinks.json`.

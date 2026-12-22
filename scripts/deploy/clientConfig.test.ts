@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { describe, it } from 'mocha'
 
+import { PRODUCTION_ORIGIN, PRODUCTION_WEB_HOST } from '../../Masonfile'
 import {
   asClientConfig,
   main,
@@ -69,6 +70,27 @@ describe('clientConfig.mjs', () => {
       xcconfigFor({ appOrigin: 'https://app1.example.test' }, undefined),
       /TS_APP_ENTITLEMENTS/
     )
+  })
+
+  it('names the web sign-in’s host for the production app alone', () => {
+    const production: string[] = xcconfigFor(
+      { appOrigin: PRODUCTION_ORIGIN, appleTeamId: TEAM },
+      undefined
+    ).split('\n')
+    assert.ok(production.includes('TS_APP_LINK_HOST = app.teamstation.app'))
+    assert.ok(
+      production.includes(`TS_WEB_CREDENTIALS_HOST = ${PRODUCTION_WEB_HOST}`)
+    )
+    // Left out, so the target's default, the link host, applies.
+    for (const config of [
+      { appOrigin: 'https://develop.teamstation.app' },
+      { appOrigin: 'https://director.teamstation.app' },
+      { appleTeamId: TEAM }
+    ])
+      assert.doesNotMatch(
+        xcconfigFor(config, undefined),
+        /TS_WEB_CREDENTIALS_HOST/
+      )
   })
 
   it('prints the team, checked, for scripts that need only that', () => {
