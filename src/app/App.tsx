@@ -213,6 +213,7 @@ import {
 } from './screens/GameFormScreen'
 import { type GamePlaybackReturn, GameScreen } from './screens/GameScreen'
 import { GamesFeedScreen } from './screens/GamesFeedScreen'
+import { GroupDivisionsScreen } from './screens/GroupDivisionsScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
 import { GroupLocationPage } from './screens/GroupLocationPage'
 import { GroupPeoplePage } from './screens/GroupPeoplePage'
@@ -3116,6 +3117,13 @@ function Shell(props: AppProps): React.ReactElement {
             ...runSeason(seasonId)
           })
         }}
+        onOpenGroups={seasonId => {
+          push({
+            name: 'schedulerGroups',
+            leagueId: top.leagueId,
+            ...runSeason(seasonId)
+          })
+        }}
         onFieldManager={(leagueId, seasonId) => {
           push({
             name: 'fieldManager',
@@ -3197,6 +3205,21 @@ function Shell(props: AppProps): React.ReactElement {
           seasonLeagueId={top.seasonLeagueId}
           runSeasonId={top.runSeasonId}
           onDone={pop}
+        />
+      </SeasonGate>
+    ) : top.name === 'schedulerGroups' ? (
+      <SeasonGate
+        key={top.leagueId}
+        client={client}
+        leagueId={top.leagueId}
+        onBack={pop}
+      >
+        <GroupDivisionsScreen
+          key={top.leagueId}
+          client={client}
+          leagueId={top.leagueId}
+          runSeasonId={top.runSeasonId}
+          onNotice={notify}
         />
       </SeasonGate>
     ) : top.name === 'schedulerRanks' ? (
@@ -5096,6 +5119,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     route.name === 'fieldManager' ||
     route.name === 'schedulerLeagues' ||
     route.name === 'schedulerSeasons' ||
+    route.name === 'schedulerGroups' ||
     route.name === 'schedulerRanks' ||
     route.name === 'divisionPractices' ||
     route.name === 'scheduleDivision' ||

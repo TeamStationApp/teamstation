@@ -4,7 +4,9 @@ import type { TeamStationClient } from '../../common/api'
 import {
   type CrossGroup,
   type CrossSchedule,
+  MAX_CROSS_GROUPS,
   MAX_RUN_LEAGUES,
+  type ScheduleSettings,
   type ScheduleSetup
 } from '../../common/divisionScheduling'
 import { gameCalendarDay } from '../../common/gameTime'
@@ -14,6 +16,7 @@ import {
   readEverySeason,
   type SeasonSummary
 } from '../../common/seasons'
+import { TEAM_TINTS } from '../../common/teamTints'
 
 /** A league added to another league's run. */
 export interface RunLeague {
@@ -39,6 +42,8 @@ export interface RunState {
   loaded: boolean
   /** The run's own league's season; undefined for every one. */
   seasonId: string | undefined
+  /** The setup of the run's own league in it, as last read. */
+  own?: ScheduleSetup
   /** The leagues added to it, in the order they were added. */
   leagues: readonly RunLeague[]
   groups: readonly CrossGroup[]
@@ -68,12 +73,14 @@ export const RUN_SAVE_MS = 600
 interface Entry {
   state: RunState
   listeners: Set<() => void>
-  /** The divisions of the run's own league in its season, once read. */
-  ownDivisions?: ReadonlySet<string>
   /** The leagues whose settings another screen saved since they were read. */
   changed: Set<string>
   /** The latest read of each league, which alone is kept. */
   reads: Map<string, object>
+  /** What was saved here of each league while a read of it was on its way. */
+  kept: Map<string, Array<(setup: ScheduleSetup) => ScheduleSetup>>
+  /** The groups' settings on their way into their divisions. */
+  settling: Promise<unknown>
   /** Counts the changes made here, and whether any is still to be saved. */
   edits: number
   dirty: boolean
@@ -98,6 +105,8 @@ function entryOf(client: TeamStationClient, leagueId: string): Entry {
       listeners: new Set(),
       changed: new Set(),
       reads: new Map(),
+      kept: new Map(),
+      settling: Promise.resolve(),
       told: new Set(),
       edits: 0,
       dirty: false
@@ -253,9 +262,9 @@ function keepRunDivisions(
   leagueId: string,
   entry: Entry
 ): void {
-  const { groups, leagues } = entry.state
-  if (entry.ownDivisions == null) return
-  const inRun = new Set(entry.ownDivisions)
+  const { groups, leagues, own } = entry.state
+  if (own == null) return
+  const inRun = new Set(own.divisions.map(division => division.id))
   for (const { setup } of leagues) {
     if (setup == null) return
     for (const division of setup.divisions) inRun.add(division.id)
@@ -273,7 +282,6 @@ function adopt(
   since: number
 ): void {
   const entry = entryOf(client, leagueId)
-  entry.ownDivisions = new Set(setup.divisions.map(division => division.id))
   const { leagues } = entry.state
   const found = setup.crossSchedule
   const behind =
@@ -284,6 +292,7 @@ function adopt(
   show(entry, {
     loaded: true,
     seasonId,
+    own: setup,
     ...(behind
       ? {}
       : {
@@ -331,6 +340,7 @@ export async function readSchedulerRun(
 ): Promise<ScheduleSetup> {
   const entry = entryOf(client, leagueId)
   if (entry.dirty || entry.writing != null) await write(client, leagueId, entry)
+  await entry.settling
   const since = entry.edits
   const read = client.scheduleSetup(leagueId, { seasonId })
   const opening = { seasonId, read }
@@ -391,6 +401,7 @@ async function readLeague(
   const id = league.leagueId
   const token = {}
   entry.reads.set(id, token)
+  entry.kept.set(id, [])
   entry.changed.delete(id)
   const current = (): boolean => entry.reads.get(id) === token
   try {
@@ -442,7 +453,13 @@ async function readLeague(
         ? await early
         : await client.scheduleSetup(id, { seasonId })
     if (!current()) return
-    showLeague(entry, id, { setup, error: '' })
+    showLeague(entry, id, {
+      setup: (entry.kept.get(id) ?? []).reduce(
+        (read, change) => change(read),
+        setup
+      ),
+      error: ''
+    })
     keepRunDivisions(client, leagueId, entry)
   } catch {
     if (current())
@@ -450,8 +467,29 @@ async function readLeague(
         error: 'This league could not load. Try again.'
       })
   } finally {
-    if (current()) entry.reads.delete(id)
+    if (current()) {
+      entry.reads.delete(id)
+      entry.kept.delete(id)
+    }
   }
+}
+
+/**
+ * Shows what a save here changed of an added league's setup, over the answer
+ * of a read already on its way too.
+ */
+export function changeRunSetup(
+  client: TeamStationClient,
+  leagueId: string,
+  addedId: string,
+  change: (setup: ScheduleSetup) => ScheduleSetup
+): void {
+  const entry = entryOf(client, leagueId)
+  entry.kept.get(addedId)?.push(change)
+  const setup = entry.state.leagues.find(
+    league => league.leagueId === addedId
+  )?.setup
+  if (setup != null) showLeague(entry, addedId, { setup: change(setup) })
 }
 
 /**
@@ -583,4 +621,185 @@ export async function runSeasonOf(
     league.seasons ?? (await readEverySeason(client, addedId)),
     league.seasonId
   )
+}
+
+/** What a new group's divisions play at. */
+const NEW_GROUP_SETTINGS = {
+  fieldSize: '46/60',
+  gameMinutes: 120,
+  bufferMinutes: 15
+} as const satisfies Partial<ScheduleSettings>
+
+/** What a group's divisions play at alike, kept in each one's settings. */
+export type GroupSettings = Pick<
+  ScheduleSettings,
+  'fieldSize' | 'gameMinutes' | 'bufferMinutes'
+>
+
+/** Which league of the run a division is in; undefined for its own league. */
+function addedLeagueOf(
+  { leagues }: RunState,
+  divisionId: string
+): string | undefined {
+  return leagues.find(
+    ({ setup }) =>
+      setup?.divisions.some(division => division.id === divisionId) === true
+  )?.leagueId
+}
+
+/**
+ * Writes what a group plays at into these divisions' settings, each as it is
+ * stored now, whatever else of it another screen saved since it was read.
+ */
+async function writeMembers(
+  client: TeamStationClient,
+  leagueId: string,
+  divisionIds: readonly string[],
+  settingsOf: () => Promise<GroupSettings>
+): Promise<void> {
+  const added = new Set(
+    divisionIds.flatMap(
+      id => addedLeagueOf(schedulerRun(client, leagueId), id) ?? []
+    )
+  )
+  try {
+    const group = await settingsOf()
+    await Promise.all(
+      divisionIds.map(async id => {
+        // Its field priorities are the priority table's own: left out, they
+        // stay as stored.
+        const { fieldRanks: _kept, ...settings } = (
+          await client.scheduleSettings(id)
+        ).settings
+        await client.saveScheduleSettings(id, { ...settings, ...group })
+      })
+    )
+  } finally {
+    // One that failed may have written some of them.
+    for (const id of added) markLeagueChanged(client, id)
+  }
+}
+
+/** Waits until no group's settings are on their way into its divisions. */
+export async function runGroupsSettled(
+  client: TeamStationClient,
+  leagueId: string
+): Promise<void> {
+  await entryOf(client, leagueId).settling
+}
+
+/** The first "Group N" no group of the run is called. */
+function newGroupName(groups: readonly CrossGroup[]): string {
+  const names = new Set(groups.map(group => group.name))
+  let number = groups.length + 1
+  while (names.has(`Group ${number}`)) number++
+  return `Group ${number}`
+}
+
+/** An id no other group of the run has. */
+function newGroupId(groups: readonly CrossGroup[]): string {
+  let id: string
+  do id = `grp_${Math.random().toString(36).slice(2, 12)}`
+  while (groups.some(group => group.id === id))
+  return id
+}
+
+/**
+ * Groups divisions of the run: those in no group join the one another of them
+ * is in, or else make a new one, in a colour no other group has. They are
+ * grouped at once; the answer is that what the group plays at is in their
+ * settings, and when that fails they are grouped no more.
+ */
+export async function groupRunDivisions(
+  client: TeamStationClient,
+  leagueId: string,
+  divisionIds: readonly string[]
+): Promise<void> {
+  const entry = entryOf(client, leagueId)
+  const { groups } = entry.state
+  const isIn = (group: CrossGroup): boolean =>
+    group.divisionIds.some(id => divisionIds.includes(id))
+  const joined = groups.find(isIn)
+  const joining = divisionIds.filter(
+    id => !groups.some(group => group.divisionIds.includes(id))
+  )
+  if (joining.length < (joined == null ? 2 : 1)) return
+  if (joined == null && groups.length === MAX_CROSS_GROUPS)
+    throw new Error(
+      `A schedule holds at most ${MAX_CROSS_GROUPS} division groups.`
+    )
+  const used = new Set(groups.map(group => group.tint))
+  const free = TEAM_TINTS.filter(tint => !used.has(tint))
+  change(client, leagueId, {
+    groups:
+      joined == null
+        ? [
+            ...groups,
+            {
+              id: newGroupId(groups),
+              name: newGroupName(groups),
+              tint: free[Math.floor(Math.random() * free.length)],
+              divisionIds: joining,
+              interleagueGames: 0,
+              exhibition: false
+            }
+          ]
+        : groups.map(group =>
+            group === joined
+              ? { ...group, divisionIds: [...group.divisionIds, ...joining] }
+              : group
+          )
+  })
+  const write = entry.settling.then(async () => {
+    await writeMembers(client, leagueId, joining, async () => {
+      if (joined == null) return NEW_GROUP_SETTINGS
+      const { fieldSize, gameMinutes, bufferMinutes } = (
+        await client.scheduleSettings(joined.divisionIds[0])
+      ).settings
+      return { fieldSize, gameMinutes, bufferMinutes }
+    })
+  })
+  entry.settling = write.catch(() => undefined)
+  try {
+    await write
+  } catch {
+    change(client, leagueId, {
+      groups: groupsOf(entry.state.groups, id => !joining.includes(id))
+    })
+    throw new Error('The divisions could not be grouped. Try again.')
+  }
+}
+
+/** Takes a division out of its group, which goes with its last but one. */
+export function ungroupRunDivision(
+  client: TeamStationClient,
+  leagueId: string,
+  divisionId: string
+): void {
+  const { groups } = schedulerRun(client, leagueId)
+  const kept = groupsOf(groups, id => id !== divisionId)
+  if (kept !== groups) change(client, leagueId, { groups: kept })
+}
+
+/** Changes what a group is called, or how its teams play each other. */
+export function changeRunGroup(
+  client: TeamStationClient,
+  leagueId: string,
+  groupId: string,
+  changes: Partial<Pick<CrossGroup, 'name' | 'interleagueGames' | 'exhibition'>>
+): void {
+  change(client, leagueId, {
+    groups: schedulerRun(client, leagueId).groups.map(group =>
+      group.id === groupId ? { ...group, ...changes } : group
+    )
+  })
+}
+
+/** Whether a game between two divisions of the run counts in both. */
+export function setRunCountInBoth(
+  client: TeamStationClient,
+  leagueId: string,
+  countInBoth: boolean
+): void {
+  change(client, leagueId, { countInBoth })
 }

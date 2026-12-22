@@ -51026,6 +51026,123 @@
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/cross-league-build#reject-and-recalculate",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-build#three-and-same-league",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-build#two-leagues",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/date-windows#add-and-remove",
       "title": "Date windows, blackout dates and date ranges, the same on every screen",
       "kind": "e2e",
@@ -51314,6 +51431,84 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/division-grid",
       "file": "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-groups#group-and-ungroup",
+      "title": "Divisions of several leagues are grouped on one grid, their group’s numbers set in its table, and shown greyed in each league’s own grid",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/GroupScheduleTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/VerticalToggle.tsx",
+        "src/app/components/WarningLines.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-groups",
+      "file": "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-groups#tables",
+      "title": "Divisions of several leagues are grouped on one grid, their group’s numbers set in its table, and shown greyed in each league’s own grid",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/GroupScheduleTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/VerticalToggle.tsx",
+        "src/app/components/WarningLines.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-groups",
+      "file": "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/division-setup#grid-and-windows",
@@ -52662,6 +52857,7 @@
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/FieldManagerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
         "src/app/screens/SeasonPickScreen.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/GroupSearchCard.tsx",
@@ -52704,6 +52900,7 @@
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/FieldManagerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
         "src/app/screens/SeasonPickScreen.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/GroupSearchCard.tsx",
@@ -52746,6 +52943,7 @@
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/FieldManagerScreen.tsx",
         "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
         "src/app/screens/SeasonPickScreen.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/components/GroupSearchCard.tsx",

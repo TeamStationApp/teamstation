@@ -155,6 +155,12 @@ async function buildOnPhone(
   }
   await ctx.signIn('admin', phone)
   await open(`groups/league/${encodeURIComponent(world.ids.league)}/scheduler`)
+  // The grid is a phone's screen down the page; its last row brings them all.
+  await phone.scrollUntilVisible({
+    element: { text: 'Auto-schedule S6' },
+    timeout: 60_000,
+    maxScrolls: 30
+  })
   await ctx.checkpoint(
     'divisions-chosen',
     {
