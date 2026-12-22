@@ -69,4 +69,28 @@ describe('a division’s statistics table', function () {
     )
     expect(buttons()).deep.equals([])
   })
+
+  it('gives a head longer than the names the room its caller asks', async function () {
+    const rows = [{ userId: 'usr_betts', shortName: 'Mookie B' }]
+    const columns = [{ label: 'PA', value: () => '4' }]
+    const width = (host: HTMLElement): string =>
+      getComputedStyle(host.querySelector('[data-testid="frozen-names"]')!)
+        .minWidth
+    // Each with 0.75rem of padding beside it.
+    expect(
+      width(await mount(<StatisticsTable rows={rows} columns={columns} />))
+    ).equals('116px')
+    expect(
+      width(
+        await mount(
+          <StatisticsTable
+            heading="Scoring position"
+            nameWidth={7}
+            rows={rows}
+            columns={columns}
+          />
+        )
+      )
+    ).equals('124px')
+  })
 })

@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 import {
   type BaseAnimationBuilder,
   LinearTransition
@@ -322,18 +322,30 @@ describe('Reveal, on a page laid out as it is drawn', () => {
   it('asked to grow once drawn, grows in CSS keyframes that start with the first frame drawn, then stands at its children’s height', async () => {
     await prefer(false)
     restore = laidOutAsDrawn({ r: 52 })
+    // What a box around it counts as it measures itself in each commit.
+    const counted: string[] = []
+    function Around({ shown }: { shown: boolean }): React.ReactElement {
+      useLayoutEffect(() => {
+        if (shown) counted.push(heightOf())
+      }, [shown])
+      return (
+        <Reveal testID="r" shown={shown} growsOnceDrawn>
+          <Text>Field 1</Text>
+        </Reveal>
+      )
+    }
     const view = (shown: boolean): React.ReactElement => (
-      <Reveal testID="r" shown={shown} growsOnceDrawn>
-        <Text>Field 1</Text>
-      </Reveal>
+      <Around shown={shown} />
     )
     await render(view(false))
     await render(view(true))
     // Nothing is timed from this commit: the keyframes grow it from nothing
     // as it fades in, from the frame that first draws it, however long that
-    // frame takes to lay out.
+    // frame takes to lay out. Until then it takes no height, so a box around
+    // it does not count the whole of it. A frame may already have passed
+    // since.
     expect(drawnFade(outer())).deep.include({ from: 0, to: 1, duration: 220 })
-    expect(heightOf()).equals('52px')
+    expect(counted).deep.equals(['0px'])
     expect(opacityOf()).equals(1)
     await drawnFade(outer())!.end()
     await wait(40)
@@ -607,6 +619,40 @@ describe('Reveal, still', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('Reveal, still, as it goes on the web', () => {
+  it('takes off the fades in inside it that have ended, which its copy would play again, and leaves one still running', async () => {
+    await prefer(false)
+    let names: string[] = []
+    const inside = (): HTMLElement[] =>
+      ['ended', 'running'].map(id =>
+        host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+      )
+    let last: HTMLElement[] = []
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal
+        testID="r"
+        still
+        shown={shown}
+        onGone={() => {
+          names = last.map(node => node.style.animationName)
+        }}
+      >
+        <View testID="ended" />
+        <View testID="running" />
+      </Reveal>
+    )
+    await render(view(true))
+    last = inside()
+    last.forEach((node, index) => {
+      node.style.animationName = 'FadeIn'
+      node.getAnimations = () => Array(index).fill({}) as Animation[]
+    })
+    await render(view(false))
+    expect(outer()).equals(null)
+    expect(names).deep.equals(['', 'FadeIn'])
   })
 })
 
