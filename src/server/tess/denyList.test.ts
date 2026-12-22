@@ -46,7 +46,12 @@ describe("Tess's deny list", function () {
   })
 
   it('refuses downloading a recording and merging accounts, and still reads a recording’s highlights', function () {
-    for (const path of ['/me/merges', '/me/merges/codes', '/Me/Merges/'])
+    for (const path of [
+      '/me/merges',
+      '/me/merges/codes',
+      '/Me/Merges/',
+      '/member-merges'
+    ])
       expect(refusalOf('POST', path), path).includes('merge accounts')
     for (const path of ['/videos/vid_1/download', '/Videos/vid_1/Download/'])
       expect(refusalOf('GET', path), path).includes('download')

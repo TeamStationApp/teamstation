@@ -537,6 +537,62 @@ const mergePaths = {
     }
   }
 }
+const memberMergePaths = {
+  '/member-merges': {
+    post: {
+      security: [{ bearer: [] }],
+      summary: 'Merge two records of one player',
+      description:
+        'Closes `closeUserId` into `keepUserId` at once. Neither may sign in. The caller speaks for both: a guardian of both; a coach, assistant or administrator of a team of each while neither has a guardian who can sign in; or a site administrator. It cannot be undone. A machine token is refused; an API key needs `merge:write`.',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['keepUserId', 'closeUserId'],
+              properties: {
+                keepUserId: { type: 'string' },
+                closeUserId: { type: 'string' }
+              }
+            }
+          }
+        }
+      },
+      responses: {
+        200: {
+          description: 'Merged',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['userId', 'mergedUserId'],
+                properties: {
+                  userId: {
+                    type: 'string',
+                    description: 'The record that stays'
+                  },
+                  mergedUserId: {
+                    type: 'string',
+                    description: 'The record that closed'
+                  }
+                }
+              }
+            }
+          }
+        },
+        400: { description: 'An id is missing' },
+        401: { description: 'Not signed in' },
+        403: { description: 'The caller does not speak for both' },
+        404: { description: 'A record the caller cannot see' },
+        409: {
+          description:
+            'The same record twice, one already merged, one that signs in, or two who cannot be one person, such as a guardian and their player, or players of opposing teams of a game'
+        }
+      }
+    }
+  }
+}
 const pushSessionOnly = {
   401: { description: 'Not signed in' },
   403: { description: 'An API key, a machine token or Tess: a session only' }
@@ -3895,6 +3951,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       ...accountPaths,
       ...apiKeyPaths,
       ...mergePaths,
+      ...memberMergePaths,
       ...pushPaths,
       ...graphqlPaths,
       '/me/builds': {

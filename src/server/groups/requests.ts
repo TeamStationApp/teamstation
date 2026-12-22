@@ -332,7 +332,7 @@ async function coachesPlayer(
  * administrator, coach or assistant of a team the player, by any of their
  * rows, plays on now.
  */
-async function approvesForPlayer(
+export async function approvesForPlayer(
   db: Kysely<Database>,
   actor: Actor,
   playerUserId: string

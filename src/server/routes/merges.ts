@@ -1,4 +1,4 @@
-import { asObject } from 'cleaners'
+import { asObject, asString } from 'cleaners'
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
@@ -20,6 +20,7 @@ import { cleanBody } from '../jsonBody'
 import { auditInTransaction } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { mergeMembers } from '../people/memberMerges'
 
 export interface MergeRouteOptions {
   /** Mails a merge code to the address of the account it would close. */
@@ -29,6 +30,7 @@ export interface MergeRouteOptions {
 }
 
 const asCodeRequest = asObject({ email: asAccountEmail })
+const asMemberMerge = asObject({ keepUserId: asString, closeUserId: asString })
 
 /** Codes asked for, by whoever asks and for each address. */
 const codeRules = (caller: string, email: string): LimitRule[] => [
@@ -53,6 +55,9 @@ const proofRules = (caller: string, email?: string): LimitRule[] => [
  * key of the other or a code mailed to its address. They do it signed in or
  * with a key holding `merge:write`, never through a machine token or Tess.
  * The owner of each account is told by mail, when the node sends account mail.
+ *
+ * Two player records, which nobody signs in to, are merged by somebody who
+ * speaks for both.
  */
 export function mergeRoutes(
   db: Kysely<Database>,
@@ -124,6 +129,29 @@ export function mergeRoutes(
         } catch (error) {
           console.error('a merge notice was not sent', error)
         }
+    })
+  )
+
+  router.post(
+    '/member-merges',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const { keepUserId, closeUserId } = cleanBody(asMemberMerge, req.body)
+      await mergeMembers(db, actor, { keepUserId, closeUserId }, async trx => {
+        await auditInTransaction(trx, req, res.locals, {
+          entityType: 'user',
+          entityId: keepUserId,
+          after: { mergedFrom: closeUserId }
+        })
+        await auditInTransaction(trx, req, res.locals, {
+          entityType: 'user',
+          entityId: closeUserId,
+          after: { mergedInto: keepUserId }
+        })
+      })
+      res.json({ userId: keepUserId, mergedUserId: closeUserId })
     })
   )
 

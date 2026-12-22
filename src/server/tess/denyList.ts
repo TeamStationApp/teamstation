@@ -129,7 +129,8 @@ export const ALLOWED_GAME_WRITES: readonly string[] = [
  */
 const NOT_YET: readonly RegExp[] = [
   /^\/videos\/[^/]+\/download(\/|$)/,
-  /^\/me\/merges(\/|$)/
+  /^\/me\/merges(\/|$)/,
+  /^\/member-merges(\/|$)/
 ]
 
 /**
@@ -188,7 +189,7 @@ export function refusalOf(method: ApiMethod, path: string): string | null {
   if (method !== 'GET' && WRITES.some(rule => rule.test(route)))
     return 'Tess may not change live scoring, lineups during a game, live video or the Director. The person scores on the scoring screen.'
   if (NOT_YET.some(rule => rule.test(route)))
-    return 'Tess may not download a recording or merge accounts. The person can do this with an API key.'
+    return 'Tess may not download a recording or merge accounts or player records. The person can do this with an API key.'
   return null
 }
 

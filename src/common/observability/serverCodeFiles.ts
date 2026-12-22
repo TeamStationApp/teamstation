@@ -386,6 +386,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/openAdds.js',
   'server/openapi.js',
   'server/people/guardians.js',
+  'server/people/memberMerges.js',
   'server/push/apns.js',
   'server/push/chatReads.js',
   'server/push/chatWakes.js',

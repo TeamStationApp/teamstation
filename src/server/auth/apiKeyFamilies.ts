@@ -285,7 +285,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /me/notifications/{id}/viewed',
     'PUT /me/notifications/{id}/dismissed'
   ],
-  merge: ['POST /me/merges/codes', 'POST /me/merges']
+  merge: ['POST /me/merges/codes', 'POST /me/merges', 'POST /member-merges']
 }
 
 /**

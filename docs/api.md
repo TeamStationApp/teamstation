@@ -263,7 +263,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `video` | Recorded video and highlights, sending a recording in and downloading one |
 | `sponsor` | A league's logos, reels and sponsor rows |
 | `social` | Follows and notifications |
-| `merge` | Merging another account into the key's own |
+| `merge` | Merging another account into the key's own, and merging two player records |
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
@@ -318,6 +318,19 @@ whichever would stay: a guardian and their player are two people. A 409 also
 refuses two people who cannot be one: they play for opposing teams of a game, or
 hold different places in one play. Its `details` names the game. A refused merge
 leaves the code unused.
+
+## Merging two player records
+
+`POST /member-merges` `{ keepUserId, closeUserId }` makes two records of one
+player one, at once. Neither may sign in. The caller speaks for both: a guardian
+of both, a coach, assistant or administrator of a team of each while neither has
+a guardian who can sign in, or a site administrator. When one has a guardian and
+the other has none, only a site administrator can. It answers `{ userId,
+mergedUserId }`.
+
+404 for a record the caller cannot see, 403 when they do not speak for both, and
+409 for the same record twice, one already merged, one that signs in, or two who
+cannot be one person, as above, a guardian and their player among them.
 
 ## Sending a recording in, and downloading one
 
