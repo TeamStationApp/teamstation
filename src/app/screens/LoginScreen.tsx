@@ -164,9 +164,8 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
   const canSend = email.trim().length > 3
 
   /**
-   * What Enter in any of the fields does, and what the web form's submit
-   * does. It holds to what the visible button allows, so a password manager's
-   * submit neither starts a second sign-in nor sends an empty code.
+   * What Enter in any of the fields does. It holds to what the visible button
+   * allows, so it neither starts a second sign-in nor sends an empty code.
    */
   const submit = (): void => {
     if (busy || !canSend) return
@@ -175,6 +174,17 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
     } else if (codeSent) {
       if (code.trim().length >= 4) signInWithCode()
     } else sendCode()
+  }
+
+  /**
+   * What the web form's submit does, which a password manager makes after it
+   * fills a saved sign-in: the same as Enter, except that with only the
+   * address showing it does nothing. Filling a saved password asks for no
+   * e-mailed code; Enter and the button do.
+   */
+  const submitForm = (): void => {
+    if (method === 'code' && !codeSent) return
+    submit()
   }
 
   return (
@@ -187,7 +197,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
           </Text>
         </View>
 
-        <CredentialForm onSubmit={submit}>
+        <CredentialForm onSubmit={submitForm}>
           <TextField
             label="E-mail address"
             testID={loginFieldTestId(LOGIN_EMAIL_ID, Platform.OS)}
@@ -256,7 +266,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
               label="Sign in"
               block
               busy={busy}
-              disabled={code.trim().length < 4}
+              disabled={!canSend || code.trim().length < 4}
               onPress={signInWithCode}
             />
           ) : (
