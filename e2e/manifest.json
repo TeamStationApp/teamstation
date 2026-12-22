@@ -55204,7 +55204,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -55222,7 +55223,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55233,7 +55234,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -55246,7 +55250,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -55264,7 +55269,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55275,7 +55280,56 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/server/autoScheduler/practiceInput.ts"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#limit-pause",
+      "title": "Build and publish division practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "npll-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -55288,7 +55342,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -55306,7 +55361,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55317,7 +55372,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -55330,7 +55388,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -55348,7 +55407,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55359,7 +55418,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -55372,7 +55434,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -55390,7 +55453,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55401,12 +55464,101 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
       "spec": "schedule/practices/build",
       "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#week-progress",
+      "title": "Build and publish division practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "npll-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/server/autoScheduler/practiceInput.ts"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/preferred-times#build-honours",
+      "title": "Teams’ preferred practice times are ticked, typed, copied and pasted in one table, and kept",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PreferredTimesTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/Checkbox.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/common/clockText.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceSettings.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "npll-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/preferred-times",
+      "file": "e2e/tests/schedule/practices/preferred-times.e2e.ts"
     },
     {
       "id": "schedule/practices/preferred-times#cells",
@@ -55418,12 +55570,14 @@
         "src/app/components/Checkbox.tsx",
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/common/clockText.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
         "src/common/practiceSettings.ts",
         "src/server/scheduler/practiceSettings.ts"
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "npll-practices"
       ],
       "exclusive": false,
       "surfaces": {
