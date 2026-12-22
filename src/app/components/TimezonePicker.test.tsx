@@ -7,11 +7,13 @@ import type { Locality } from '../../common/locality'
 import {
   fill,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { byId, shrinksAway } from '../../test/motionDom'
 import { TimezonePicker } from './EventScheduleFields'
 
 const city = {
@@ -138,4 +140,52 @@ describe('timezone city selection', () => {
         exit === 'cancel' ? ['cancel'] : exit === 'zone' ? ['UTC'] : []
       )
     })
+  it('shrinks its lines and its cities away as the search changes', async () => {
+    const still = preferMotion(false)
+    try {
+      let answer!: (value: typeof result) => void
+      let fail!: (error: Error) => void
+      await open(
+        {
+          citySuggestions: async () =>
+            await new Promise((resolve, reject) => {
+              answer = resolve
+              fail = reject
+            }),
+          location: async () => location
+        },
+        []
+      )
+      await settle(300)
+      await shrinksAway('zone-loading', async () => {
+        await act(async () => {
+          answer(result)
+        })
+      })
+      expect(byId(`zone-city-${city.id}`)).not.equals(null)
+      expect(byId('zone-attribution')).not.equals(null)
+      await shrinksAway(`zone-city-${city.id}`, async () => {
+        await fill('Find time zone', 'Nowhere')
+      })
+      await settle(300)
+      await act(async () => {
+        answer({ ...result, suggestions: [], attribution: '' })
+      })
+      await settle(300)
+      await shrinksAway('zone-none', async () => {
+        await fill('Find time zone', 'Elsewhere')
+      })
+      await settle(300)
+      await act(async () => {
+        fail(Error('offline'))
+      })
+      await settle(300)
+      expect(byId('zone-error')).not.equals(null)
+      await shrinksAway('zone-retry', async () => {
+        await press('Retry city search')
+      })
+    } finally {
+      still()
+    }
+  })
 })
