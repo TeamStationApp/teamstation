@@ -9,26 +9,38 @@ import { inningsPitched } from '../../common/statExtras'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import type { Database } from '../db/database'
 import {
+  type AdvancedTotals,
+  advancedTotals,
   type BattingLine,
   battingLines,
   type BattingRates,
   battingRates,
+  lastBatterPitches,
   mbaCounts,
   type PitchingLine,
   pitchingLines,
   type PitchingRates,
-  pitchingRates
+  pitchingRates,
+  withAdvancedBatting,
+  withAdvancedPitching
 } from '../stats'
 import type { StatRowWithGame } from './rows'
 
 export interface SplitBatting {
   split: StatSplit
-  line: BattingLine & { rates: BattingRates }
+  line: BattingLine & { rates: BattingRates } & ReturnType<
+      typeof withAdvancedBatting
+    >
 }
 
 export interface SplitPitching {
   split: StatSplit
-  line: PitchingLine & { ip: string; rates: PitchingRates }
+  line: PitchingLine & {
+    ip: string
+    rates: PitchingRates
+    /** A game row's alone: a team's row is a sum, which has none. */
+    lbfp?: number | null
+  } & ReturnType<typeof withAdvancedPitching>
 }
 
 export interface PlayerSplits {
@@ -45,13 +57,15 @@ export interface PlayerSplits {
  * exists only where that kind of line exists — a team they only pitched for
  * has a pitching row and no batting row — and the rows are the split of the
  * total rather than a second population. `rows` are the reader's already:
- * whatever visibility left out of the total is left out of the rows.
+ * whatever visibility left out of the total is left out of the rows. With
+ * `advanced`, rows read with their advanced counts carry them.
  */
 export async function playerSplits(
   db: Kysely<Database>,
   rows: readonly StatRowWithGame[],
   by: StatSplitBy,
-  flags: StatFlags = BASEBALL_STAT_FLAGS
+  flags: StatFlags = BASEBALL_STAT_FLAGS,
+  advanced = false
 ): Promise<PlayerSplits> {
   const groups = new Map<string, StatRowWithGame[]>()
   for (const row of rows) {
@@ -119,6 +133,9 @@ export async function playerSplits(
             : game.homeName,
       home
     }
+    const totals: AdvancedTotals | undefined = advanced
+      ? advancedTotals(group)
+      : undefined
     const [battingLine] = battingLines(group)
     if (battingLine != null) {
       batting.push({
@@ -129,7 +146,8 @@ export async function playerSplits(
             battingLine,
             flags,
             mbaCounts(group).get(battingLine.userId)
-          )
+          ),
+          ...withAdvancedBatting(battingLine, totals)
         }
       })
     }
@@ -140,7 +158,11 @@ export async function playerSplits(
         line: {
           ...pitchingLine,
           ip: inningsPitched(pitchingLine.outs),
-          rates: pitchingRates(pitchingLine)
+          ...(by === 'game'
+            ? { lbfp: lastBatterPitches(group).get(pitchingLine.userId) }
+            : {}),
+          rates: pitchingRates(pitchingLine),
+          ...withAdvancedPitching(pitchingLine, totals)
         }
       })
     }
