@@ -372,7 +372,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         return
       }
       const { pinAt: pin, contentBottom, viewport } = measure(light)
+      const lost = pinAt.current - pin
       pinAt.current = pin
+      // A card that shrank above what is being read: the browser moved the
+      // page up as far to keep the line where it is, so that is where it is.
+      if (page != null && lost > 0) {
+        const up = state.current.y - page.scrollTop
+        if (up > 0 && up <= lost + 1)
+          state.current = scrolled(state.current, page.scrollTop)
+      }
       const at = state.current.y
       const bottom = contentBottom + latest.current.tail
       contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)

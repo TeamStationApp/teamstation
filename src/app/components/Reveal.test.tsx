@@ -573,6 +573,67 @@ describe('Reveal, still', () => {
   })
 })
 
+describe('Reveal, told of its shrink', () => {
+  it('says as it goes how much what holds it will shrink and how long that takes: at once when it only fades', async () => {
+    const restore = laidOutAsDrawn({ r: 30 })
+    try {
+      for (const [reduced, expected] of [
+        [false, [22, 220]],
+        [true, [22, 0]]
+      ] as const) {
+        await prefer(reduced)
+        const shrinks: number[][] = []
+        const view = (shown: boolean): React.ReactElement => (
+          <Reveal
+            testID="r"
+            shown={shown}
+            gapBefore={8}
+            onShrink={(height, ms) => {
+              shrinks.push([height, ms])
+            }}
+          >
+            <Text>Plays</Text>
+          </Reveal>
+        )
+        await render(view(true))
+        expect(shrinks).deep.equals([])
+        await render(view(false))
+        expect(shrinks).deep.equals([expected])
+        await wait(300)
+        expect(outer()).equals(null)
+        expect(shrinks).length(1)
+        await render(<Reveal>{null}</Reveal>)
+      }
+    } finally {
+      restore()
+    }
+  })
+
+  it('that stops being still stands where it stood, and shrinks from there', async () => {
+    await prefer(false)
+    const restore = laidOutAsDrawn({ r: 30 })
+    try {
+      const view = (still: boolean, shown = true): React.ReactElement => (
+        <Reveal testID="r" still={still} shown={shown}>
+          <Text>Plays</Text>
+        </Reveal>
+      )
+      await render(view(true))
+      expect(heightOf()).equals('')
+      await render(view(false))
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      await render(view(false, false))
+      await wait(80)
+      expect(parseFloat(heightOf())).within(0, 30)
+      await wait(300)
+      expect(outer()).equals(null)
+    } finally {
+      restore()
+    }
+  })
+})
+
 describe('Reveal, with Reduce Motion on', () => {
   it('stands at its height as it fades in, and goes at once, fading over the page', async () => {
     await prefer(true)

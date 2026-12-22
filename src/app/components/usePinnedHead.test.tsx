@@ -519,6 +519,51 @@ describe('the pinned head in a browser', function () {
     }
   })
 
+  it('leaves the page where the browser moved it to keep the line being read as the card shrinks above it, and still undoes a longer pull', async function () {
+    const watchers: Array<() => void> = []
+    const globals = globalThis as { ResizeObserver?: unknown }
+    const before = globals.ResizeObserver
+    globals.ResizeObserver = class {
+      constructor(callback: () => void) {
+        watchers.push(callback)
+      }
+
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    const shrink = async (by: number, pulled: number): Promise<void> => {
+      LAYOUT.pills.top -= by
+      LAYOUT.content.top -= by
+      LAYOUT.row.top -= by
+      scrollTop -= pulled
+      await act(async () => {
+        for (const watcher of watchers) watcher()
+      })
+    }
+    try {
+      await mount()
+      const at = PIN_AT + 200
+      await setScroll(at)
+      const pinned = named('pills').style.top
+      await shrink(40, 40)
+      expect(scrollTop).equals(at - 40)
+      expect(named('pills').style.top).equals(pinned)
+      // The browser's own scroll event then finds nothing to undo.
+      await setScroll(at - 40)
+      expect(scrollTop).equals(at - 40)
+      await shrink(-40, 0)
+      // More than the card lost is the page pulled back: put back.
+      await shrink(40, 90)
+      expect(scrollTop).equals(at - 40)
+    } finally {
+      LAYOUT.pills.top += 40
+      LAYOUT.content.top += 40
+      LAYOUT.row.top += 40
+      globals.ResizeObserver = before
+    }
+  })
+
   it('holds a row anchor as the rows above it settle, with no room after the last row, until somebody scrolls', async function () {
     const watchers: Array<() => void> = []
     const globals = globalThis as { ResizeObserver?: unknown }
