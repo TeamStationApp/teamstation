@@ -86,9 +86,10 @@ export interface FilledSides {
  * Each placeholder is an `external` team kept by the game's season, or by
  * its named team when it has no season. A season's placeholder is under the
  * season (`season_team_parents`) so the season's scorekeepers score it, but
- * is no participant of it (no `season_teams` row): it is in no standings and
- * asks no consent. The game's teams' lists and screens are told, as for any
- * change of a side.
+ * is no participant of it (no `season_teams` row) and names no league. It is
+ * stored as made for an open side (`created_from`), by which every list of
+ * teams leaves it out (`isOpenSideTeam`, `isTbdPlaceholder`). The game's
+ * teams' lists and screens are told, as for any change of a side.
  *
  * Given a transaction, it fills in it, so the write that follows commits or
  * rolls back with the fill (`withOpenSidesFilled`); given the database, in
@@ -163,14 +164,7 @@ export async function fillSeenOpenSides(
     if (!mayScoreOpenSide(roles, game) && mayAlsoFill?.(roles, game) !== true)
       throw forbidden(OPEN_SIDES_FORBIDDEN)
     const named = namedTeamIds(game.home_team_id, game.away_team_id)
-    const season =
-      game.season_id == null
-        ? undefined
-        : await trx
-            .selectFrom('seasons')
-            .select(['id', 'league_id'])
-            .where('id', '=', game.season_id)
-            .executeTakeFirstOrThrow()
+    const seasonId = game.season_id
     const placeholder = async (): Promise<string> => {
       const id = makeId('team')
       await trx
@@ -179,16 +173,15 @@ export async function fillSeenOpenSides(
           id,
           name: OPEN_SIDE_NAME,
           kind: 'external',
-          created_from: 'manual',
-          league_id: season?.league_id ?? null,
-          custodian_type: season == null ? 'team' : 'season',
-          custodian_id: season?.id ?? named[0]
+          created_from: 'openSide',
+          custodian_type: seasonId == null ? 'team' : 'season',
+          custodian_id: seasonId ?? named[0]
         })
         .execute()
-      if (season != null)
+      if (seasonId != null)
         await trx
           .insertInto('season_team_parents')
-          .values({ team_id: id, season_id: season.id })
+          .values({ team_id: id, season_id: seasonId })
           .execute()
       return id
     }
