@@ -8,6 +8,7 @@ import { type WallAnchor, wallAt } from '../../../../src/common/wallTimeline'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import { appLink } from '../../../rigs/app/pointAtStack'
 import {
   clearSignInLimits,
@@ -34,7 +35,6 @@ import {
   PICTURE_READY,
   print,
   probe,
-  ready,
   scorer,
   type Show,
   until,
@@ -50,6 +50,7 @@ import {
 import { openRadarPublisher } from '../../../rigs/platform/radarPublisher'
 import {
   type ClockRead,
+  labelSeconds,
   readPhone,
   readTv,
   readWeb,
@@ -154,6 +155,11 @@ class Checks {
 
   constructor(private readonly surface: string) {}
 
+  /** The scenario the checks are of. */
+  get name(): string {
+    return this.surface
+  }
+
   check(v: string, ok: boolean, what: string): void {
     print(`${ok ? 'ok  ' : 'FAIL'} ${v} ${this.surface}: ${what}`)
     this.list.push({ v, surface: this.surface, ok, what })
@@ -178,6 +184,30 @@ class Checks {
 
   failures(): Check[] {
     return this.list.filter(one => !one.ok)
+  }
+}
+
+/**
+ * Runs `action` with the device's screen recorded into the run directory as
+ * `<name>.mp4`; a device Mason cannot record runs it unrecorded, noted.
+ */
+async function recorded(
+  m: any,
+  ctx: HarnessContext,
+  name: string,
+  checks: Checks,
+  action: () => Promise<void>
+): Promise<void> {
+  let ran = false
+  try {
+    await recordScreen(m, ctx.runDir, name, async () => {
+      ran = true
+      await action()
+    })
+  } catch (error: unknown) {
+    if (ran) throw error
+    checks.note(`${name}: not recorded`, String(error))
+    await action()
   }
 }
 
@@ -247,14 +277,14 @@ async function publishingPhone(
   ctx: HarnessContext,
   stack: BoardStack,
   gameId: string
-): Promise<PhonePublisher> {
+): Promise<{ publisher: PhonePublisher; m: any }> {
   const m = ctx.attached('publisherB')
   const appId = ctx.app('teamstation-android')
   await clearSignInLimits(ctx)
   await launchAppFresh(m, { appId })
   await serverKeptOnHubPhone(m, appId, stack.origin)
   await ctx.signIn('scorer', m)
-  return new PhonePublisher({
+  const publisher = new PhonePublisher({
     device: m,
     appId,
     gameLink: appLink(`games/${gameId}?tab=watch`),
@@ -262,6 +292,7 @@ async function publishingPhone(
     cameraRowId: async () => (await streamOf(stack, gameId, ANGLE_B)).id,
     shaping: { shapeLink, whileShaped, clear }
   })
+  return { publisher, m }
 }
 
 /** A camera of the game by its name, from the game's camera list. */
@@ -278,6 +309,37 @@ async function streamOf(
   const videoId = found.videoId
   if (videoId == null) throw new Error(`camera "${name}" has no video`)
   return { id: found.id, videoId }
+}
+
+/**
+ * Waits for a camera's recording to be packed up, saying how it stands
+ * every minute: a phone's, with its holes filled, takes longer than a
+ * synthetic camera's.
+ */
+async function packedUp(
+  stack: BoardStack,
+  gameId: string,
+  videoId: string,
+  checks: Checks,
+  minutes = 15
+): Promise<void> {
+  const deadline = Date.now() + minutes * 60_000
+  let said = 0
+  for (;;) {
+    const video = (await stack.client.game(gameId)).videos.find(
+      one => one.id === videoId
+    )
+    if (video?.status === 'ready' && video.width != null) return
+    if (Date.now() > deadline)
+      throw new Error(
+        `${videoId} was never packed up: ${video?.status ?? 'gone'} after ${minutes} minutes`
+      )
+    if (Date.now() - said >= 60_000) {
+      said = Date.now()
+      checks.note(`${videoId} is ${video?.status ?? 'gone'}`)
+    }
+    await pause(2000)
+  }
 }
 
 /** Runs `events` at their times, each after the one before. */
@@ -303,7 +365,8 @@ async function record(
   const { stack, games } = await boardStack(ctx)
   const sql = stackSql(ctx)
   const [gameId] = games
-  const publisher = phone ? await publishingPhone(ctx, stack, gameId) : null
+  const phoneKit = phone ? await publishingPhone(ctx, stack, gameId) : null
+  const publisher = phoneKit?.publisher ?? null
   const camA = await camera(stack, gameId, ANGLE_A)
   const showA = await broadcast(stack, camA, {
     stamped: true,
@@ -382,17 +445,33 @@ async function record(
           {
             atMs: at({ t0 }, KILL.at),
             run: async () => {
-              checks.note('the phone’s app killed', iso(Date.now()))
-              await publisher.kill(KILL.seconds)
-              checks.note('the phone broadcasts again', iso(Date.now()))
+              await recorded(
+                phoneKit!.m,
+                ctx,
+                'phone-relaunch',
+                checks,
+                async () => {
+                  checks.note('the phone’s app killed', iso(Date.now()))
+                  await publisher.kill(KILL.seconds)
+                  checks.note('the phone broadcasts again', iso(Date.now()))
+                }
+              )
             }
           },
           {
             atMs: at({ t0 }, NET_CUT.at),
             run: async () => {
-              checks.note('the phone’s upload cut', iso(Date.now()))
-              await publisher.dropNetwork(NET_CUT.seconds)
-              checks.note('the phone’s upload back', iso(Date.now()))
+              await recorded(
+                phoneKit!.m,
+                ctx,
+                'phone-upload-cut',
+                checks,
+                async () => {
+                  checks.note('the phone’s upload cut', iso(Date.now()))
+                  await publisher.dropNetwork(NET_CUT.seconds)
+                  checks.note('the phone’s upload back', iso(Date.now()))
+                }
+              )
             }
           },
           {
@@ -440,8 +519,8 @@ async function record(
     )
     checks.note('the phone’s camera ended', { status: ended.status })
   }
-  await ready(stack, gameId, camA.videoId)
-  await ready(stack, gameId, bStream.videoId)
+  await packedUp(stack, gameId, camA.videoId, checks)
+  await packedUp(stack, gameId, bStream.videoId, checks)
   const timelineA = await videoTimeline(stack, camA.videoId)
   const timelineB = await videoTimeline(stack, bStream.videoId)
   const firstWall = (timeline: VideoTimeline): number =>
@@ -593,11 +672,43 @@ async function webView(
 const gamePath = (rec: Recording, query: string): string =>
   `/games/${rec.gameId}?tab=watch${query === '' ? '' : `&${query}`}`
 
-/** Taps the card's angle strip on `name`. */
-async function chooseAngle(view: WebView, name: string): Promise<void> {
+/**
+ * Taps the card's angle strip on `name` and reads its label every quarter
+ * second until it has settled: three reads in a row that run on with the
+ * clock. Answers the settled read and every read before it, for the note of
+ * what the label showed while the new angle loaded.
+ */
+async function chooseAngle(
+  view: WebView,
+  name: string
+): Promise<{
+  settled: ClockRead
+  reads: Array<{ at: number; label: string | null }>
+}> {
+  const asked = Date.now()
   await view.m.tapOn({ css: `[role="tab"][aria-label=${scriptLiteral(name)}]` })
-  await until(view.m, PICTURE_READY, `${name} shows a picture`)
-  await pause(800)
+  const reads: Array<{ at: number; read: ClockRead }> = []
+  const runsOn = (a: ClockRead, b: ClockRead, ms: number): boolean =>
+    a.seconds != null &&
+    b.seconds != null &&
+    b.seconds - a.seconds >= -1 &&
+    b.seconds - a.seconds <= ms / 1000 + 1
+  while (Date.now() - asked < 8000) {
+    await pause(250)
+    reads.push({ at: Date.now() - asked, read: await view.read() })
+    const last = reads.slice(-3)
+    if (
+      last.length === 3 &&
+      runsOn(last[0].read, last[1].read, last[1].at - last[0].at) &&
+      runsOn(last[1].read, last[2].read, last[2].at - last[1].at) &&
+      Date.now() - asked > 1500
+    )
+      break
+  }
+  return {
+    settled: reads[reads.length - 1].read,
+    reads: reads.map(one => ({ at: one.at, label: one.read.label }))
+  }
 }
 
 /** Whether the read label is the game time `expected` seconds, given how long the player may have run since. */
@@ -637,12 +748,26 @@ async function webV1(
     ]) {
       const before = await view.read()
       const asked = Date.now()
-      await chooseAngle(view, to)
-      const after = await view.read()
+      const { settled, reads } = await chooseAngle(view, to)
       checks.check(
         'V1',
-        labelNear(after, before.seconds ?? NaN, (Date.now() - asked) / 1000),
-        `${from} → ${to}: label ${before.label} → ${after.label}`
+        labelNear(settled, before.seconds ?? NaN, (Date.now() - asked) / 1000),
+        `${from} → ${to}: label ${before.label} → ${settled.label}`
+      )
+      // What the label read while the new angle loaded: a read away from
+      // the moment is a label that changed on the switch, if only briefly.
+      const away = reads.filter(one => {
+        const seconds = labelSeconds(one.label)
+        return (
+          seconds == null ||
+          Math.abs(seconds - (before.seconds ?? 0) - one.at / 1000) > 2
+        )
+      })
+      checks.note(`${from} → ${to}: the label while it loaded`, { reads })
+      checks.check(
+        'V1',
+        away.length === 0,
+        `${from} → ${to}: the label held the moment while ${to} loaded (${away.length} of ${reads.length} reads away from it${away.length === 0 ? '' : `: ${away.map(one => one.label).join(', ')}`})`
       )
     }
   })
@@ -1064,8 +1189,17 @@ async function webChecks(
     V8: webV8,
     V9: webV9
   }
-  for (const [name, run] of Object.entries(all))
-    if (only == null || only.includes(name)) await run(view, rec, checks)
+  // The whole of it recorded: Chrome through the checks.
+  await recorded(
+    view.m,
+    ctx,
+    `angles-and-dropouts-${checks.name}`,
+    checks,
+    async () => {
+      for (const [name, run] of Object.entries(all))
+        if (only == null || only.includes(name)) await run(view, rec, checks)
+    }
+  )
 }
 
 // ---- the phone apps ----------------------------------------------------
@@ -1111,51 +1245,65 @@ async function phoneChecks(
   const snap = async (name: string): Promise<void> => {
     writeFileSync(ctx.artifact(name), await phone.m.screenshot())
   }
-  await checks.run('V1', async () => {
-    await phone.open(path(`video=${rec.a.videoId}&gt=180`))
-    const onA = await phone.read()
-    await snap('phone-v1-a.png')
-    checks.check(
-      'V1',
-      labelNear(onA, 180, 4),
-      `gt=180 on ${ANGLE_A}: label ${onA.label}`
-    )
-    for (const to of [ANGLE_B, ANGLE_A]) {
-      const before = await phone.read()
-      const asked = Date.now()
-      await phone.m.tapOn({ text: `^${to}$` })
-      await pause(2500)
-      const after = await phone.read()
-      checks.check(
-        'V1',
-        labelNear(after, before.seconds ?? NaN, (Date.now() - asked) / 1000),
-        `→ ${to}: label ${before.label} → ${after.label}`
-      )
+  // The first checks recorded: the label across a link, a switch, the
+  // opening and a hole (a phone records a few minutes at most).
+  await recorded(
+    phone.m,
+    ctx,
+    `angles-and-dropouts-${checks.name}`,
+    checks,
+    async () => {
+      await checks.run('V1', async () => {
+        await phone.open(path(`video=${rec.a.videoId}&gt=180`))
+        const onA = await phone.read()
+        await snap('phone-v1-a.png')
+        checks.check(
+          'V1',
+          labelNear(onA, 180, 4),
+          `gt=180 on ${ANGLE_A}: label ${onA.label}`
+        )
+        for (const to of [ANGLE_B, ANGLE_A]) {
+          const before = await phone.read()
+          const asked = Date.now()
+          await phone.m.tapOn({ text: `^${to}$` })
+          await pause(2500)
+          const after = await phone.read()
+          checks.check(
+            'V1',
+            labelNear(
+              after,
+              before.seconds ?? NaN,
+              (Date.now() - asked) / 1000
+            ),
+            `→ ${to}: label ${before.label} → ${after.label}`
+          )
+        }
+      })
+      await checks.run('V2', async () => {
+        await phone.open(path(''))
+        const opened = await phone.read()
+        checks.check(
+          'V2',
+          labelNear(opened, gameSec(rec, rec.a.startMs), 4),
+          `no link: label ${opened.label} at A's first frame`
+        )
+      })
+      await checks.run('V3', async () => {
+        await phone.open(
+          path(
+            `video=${rec.a.videoId}&gt=${Math.round(gameSec(rec, at(rec, A_CUT.at + 8)))}`
+          )
+        )
+        const read = await phone.read()
+        await snap('phone-v3-hole.png')
+        checks.check(
+          'V3',
+          read.notice != null,
+          `inside A's cut: notice "${read.notice ?? ''}"`
+        )
+      })
     }
-  })
-  await checks.run('V2', async () => {
-    await phone.open(path(''))
-    const opened = await phone.read()
-    checks.check(
-      'V2',
-      labelNear(opened, gameSec(rec, rec.a.startMs), 4),
-      `no link: label ${opened.label} at A's first frame`
-    )
-  })
-  await checks.run('V3', async () => {
-    await phone.open(
-      path(
-        `video=${rec.a.videoId}&gt=${Math.round(gameSec(rec, at(rec, A_CUT.at + 8)))}`
-      )
-    )
-    const read = await phone.read()
-    await snap('phone-v3-hole.png')
-    checks.check(
-      'V3',
-      read.notice != null,
-      `inside A's cut: notice "${read.notice ?? ''}"`
-    )
-  })
+  )
   await checks.run('V4', async () => {
     for (const angle of [rec.a, rec.b]) {
       for (const pitch of devicePitches(rec.plan.pitches)) {
@@ -1502,8 +1650,8 @@ async function importParity(ctx: HarnessContext): Promise<void> {
     const fromMs = rec.t0 - 60_000
     /**
      * A read as compared: the games' and rows' own ids left out, and two
-     * things that are the posting's, not the game's: a read's `version`
-     * (when it was written) and a play's `halfOuts`, which a live post marks
+     * things that are the posting's, not the game's: a read's `version` and
+     * `builtAt` (when it was written) and a play's `halfOuts`, which a live post marks
      * on the last play it sends and the import's one post only on each
      * half's last (as `importV1.integration.test.ts` compares them).
      */
@@ -1517,6 +1665,7 @@ async function importParity(ctx: HarnessContext): Promise<void> {
           'videoId',
           'stillUrl',
           'version',
+          'builtAt',
           'halfOuts'
         ].includes(key)
           ? undefined
