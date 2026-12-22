@@ -28,6 +28,7 @@ import {
   allText,
   contains,
   element,
+  evaluate,
   present,
   reveal,
   tap,
@@ -84,7 +85,7 @@ const leaguePath = (world: FixtureManifest): string =>
 
 /** A requirement's pills start under its season's name, and the page fits. */
 async function aligned(web: Web): Promise<void> {
-  const bounds = await web.page.evaluate(() => {
+  const bounds = await evaluate(web, () => {
     const name = [...document.querySelectorAll('div')].find(
       el => el.textContent === 'Demo Regular' && el.children.length === 0
     )!
@@ -107,7 +108,8 @@ async function aligned(web: Web): Promise<void> {
 
 /** Leaves on the page whose whole text is exactly `text`. */
 async function leaves(web: Web, text: string): Promise<number> {
-  return await web.page.evaluate(
+  return await evaluate(
+    web,
     (wanted: string) =>
       [...document.querySelectorAll('*')].filter(
         el => el.childElementCount === 0 && el.textContent === wanted

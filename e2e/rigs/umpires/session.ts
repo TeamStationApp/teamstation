@@ -58,13 +58,13 @@ export async function signedIn(
 /** Opens `path` on the stack, waits for `text` when given, and for the fonts. */
 export async function openPath(
   ctx: Pick<E2eContext, 'stack'>,
-  web: Pick<WebSession, 'm' | 'page'>,
+  web: Pick<WebSession, 'm' | 'web'>,
   path: string,
   text?: string
 ): Promise<void> {
   await web.m.openLink({ link: ctx.stack.origin + path })
   if (text != null) await contains(web, text)
-  await web.page.evaluate(async () => {
+  await web.web.evaluate(async () => {
     await document.fonts.ready
   })
 }

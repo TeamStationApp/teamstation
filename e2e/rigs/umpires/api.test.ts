@@ -60,6 +60,12 @@ describe('the umpire API rig', function () {
     expect(await noteTypes(web, 'lea_1')).deep.equals([
       { id: 'unt_1', name: 'Jersey Color' }
     ])
+    // Each call is one script the browser runs, and nothing else.
+    expect(web.calls.map(([name]) => name)).deep.equals([
+      'evalBrowserScript',
+      'evalBrowserScript',
+      'evalBrowserScript'
+    ])
   })
 
   it('saves notes and reads the schedule, requirements and leaderboard', async function () {

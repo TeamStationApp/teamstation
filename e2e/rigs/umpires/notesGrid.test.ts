@@ -88,12 +88,28 @@ describe('the umpire notes grid', function () {
     await editing(web, cell, 'Gold')
     await editing(web, cell)
     await openNote(web, cell)
-    expect(web.calls[0]).deep.equals([
-      'tapOn',
-      { css: noteCss(cell), timeout: 15000 }
+    expect(web.calls.filter(([name]) => name === 'tapOn')).deep.equals([
+      ['tapOn', { css: noteCss(cell), timeout: 15000 }]
     ])
     expect(await noteText(web, cell)).equals('Navy')
     expect(await editorValue(web, cell)).equals('Gold')
+    // Every read went through the browser's scripts: the tap is the one step.
+    expect(web.calls.map(([name]) => name)).deep.equals([
+      'evalBrowserScript',
+      'evalBrowserScript',
+      'evalBrowserScript',
+      'tapOn',
+      'evalBrowserScript',
+      'evalBrowserScript',
+      'evalBrowserScript',
+      'evalBrowserScript'
+    ])
+    input.setSelectionRange(1, 4)
+    let partial = ''
+    await editing(web, cell, 'Gold').catch((error: unknown) => {
+      partial = (error as Error).message
+    })
+    expect(partial).contains('expected')
     input.remove()
     expect(web.dom.window.document.querySelector(ANY_EDITOR)).equals(null)
     await notEditing(web)

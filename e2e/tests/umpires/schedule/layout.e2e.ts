@@ -239,8 +239,8 @@ async function sortLabels(web: WebSession): Promise<string[]> {
   )
 }
 
-const sortInAddress = (web: WebSession): string | null =>
-  address(web).searchParams.get('sort')
+const sortInAddress = async (web: WebSession): Promise<string | null> =>
+  (await address(web)).searchParams.get('sort')
 
 async function waitForSort(
   web: WebSession,
@@ -573,7 +573,7 @@ export default defineHarness({
       expect(
         await web.page.evaluate(() => document.documentElement.scrollHeight)
       ).equals(844)
-      expect(address(web).searchParams.has('pill')).equals(false)
+      expect((await address(web)).searchParams.has('pill')).equals(false)
       await align(web, 'body', 350)
       await tap(web, 'Schedule', 'tab')
       await until(
@@ -820,7 +820,7 @@ export default defineHarness({
           new URL(location.href).searchParams.get('timezone') === zone,
         LOS_ANGELES
       )
-      const params = address(web).searchParams
+      const params = (await address(web)).searchParams
       expect(params.get('days')).equals('0,1,2,3,4')
       expect(params.get('from')).equals('17:00')
       expect(params.get('to')).equals('23:59')
@@ -884,7 +884,7 @@ export default defineHarness({
         )
         return n !== null && !n.innerText.includes('·')
       })
-      expect(address(web).searchParams.has('days')).equals(false)
+      expect((await address(web)).searchParams.has('days')).equals(false)
       expect(await present(web, SAVE_FILTER)).equals(false)
       await tap(web, 'Schedule filters')
       await tap(web, 'Saturday')
@@ -1181,7 +1181,7 @@ export default defineHarness({
       await openSchedule(ctx, web, it)
       await element(web, '[data-testid^="umpire-game-"]')
       await element(web, '[data-testid="umpire-sort-2"]')
-      expect(sortInAddress(web)).equals(null)
+      expect(await sortInAddress(web)).equals(null)
       expect(await sortLabels(web)).deep.equals(DEFAULT_LABELS)
       expect(await present(web, '[data-testid="umpire-save-sort"]')).equals(
         false
@@ -1218,7 +1218,7 @@ export default defineHarness({
       await tapCss(web, '[aria-label="Back"]')
       await until(web, () => location.pathname.startsWith('/umpires/'))
       await element(web, '[data-testid="umpire-sort-2"]')
-      expect(sortInAddress(web)).equals('-date,seasonPriority')
+      expect(await sortInAddress(web)).equals('-date,seasonPriority')
       expect(await sortLabels(web)).deep.equals(visit)
       // Afresh from Home's Umpire Schedule row: the league default.
       await openPath(ctx, web, '/')
@@ -1230,7 +1230,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Umpire.*' }],
           readBack: async () => {
-            expect(sortInAddress(web)).equals(null)
+            expect(await sortInAddress(web)).equals(null)
             expect(await sortLabels(web)).deep.equals(DEFAULT_LABELS)
           }
         },
@@ -1272,7 +1272,7 @@ export default defineHarness({
           JSON.stringify(labels)
         )
         expect(asked.length, `${sort}: ${asked.join(' ')}`).greaterThan(0)
-        expect(sortInAddress(web)).equals(sort)
+        expect(await sortInAddress(web)).equals(sort)
         return new URL(asked[0], ctx.stack.origin).searchParams
       }
       const cleaned = await openLink('bogus,season,-season,certification', [

@@ -318,7 +318,7 @@ export default defineHarness({
       await web.m.back()
       await contains(web, 'Simulated note failure')
       await editing(web, g1(color))
-      expect(address(web).searchParams.get('days')).equals('5')
+      expect((await address(web)).searchParams.get('days')).equals('5')
       await standIn(web, NOTE_WRITES(false))
       await web.m.back()
       await web.page.waitForFunction(
@@ -332,7 +332,7 @@ export default defineHarness({
       await tap(web, 'Open Demo Hawks', 'link')
       await contains(web, 'Simulated note failure')
       await editing(web, g1(color))
-      expect(address(web).pathname).contains('/umpires/')
+      expect((await address(web)).pathname).contains('/umpires/')
       await standIn(web, NOTE_WRITES(false))
       await reveal(web, '[aria-label="Open Demo Hawks"]')
       await tap(web, 'Open Demo Hawks', 'link')

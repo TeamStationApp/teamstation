@@ -531,13 +531,13 @@ export default defineHarness({
       await web.resize(NARROW)
       await tap(web, 'Apply filters')
       await contains(web, 'No games match this schedule.')
-      const applied = address(web).search
-      expect(address(web).searchParams.get('days')).equals('0,6')
+      const applied = (await address(web)).search
+      expect((await address(web)).searchParams.get('days')).equals('0,6')
       await tap(web, 'Schedule filters')
       await tap(web, 'Monday')
       await chooseTime(web, 'Start time', '10:00')
       await tap(web, 'Cancel')
-      expect(address(web).search).equals(applied)
+      expect((await address(web)).search).equals(applied)
       await tap(web, 'Schedule filters')
       await chooseTime(web, 'End time', '07:00')
       await web.resize(NARROW)
@@ -546,7 +546,7 @@ export default defineHarness({
       await tap(web, 'Apply filters')
       await element(web, row)
       for (const key of ['days', 'levels', 'from', 'to'])
-        expect(address(web).searchParams.has(key)).equals(false)
+        expect((await address(web)).searchParams.has(key)).equals(false)
       await tap(web, 'Schedule filters')
       expect(
         await attribute(web, '[aria-label="Monday"]', 'aria-pressed')
@@ -562,7 +562,7 @@ export default defineHarness({
         {
           expect: [{ text: 'No games match this schedule.' }],
           readBack: async () => {
-            expect(address(web).search).equals(applied)
+            expect((await address(web)).search).equals(applied)
           }
         },
         web.m

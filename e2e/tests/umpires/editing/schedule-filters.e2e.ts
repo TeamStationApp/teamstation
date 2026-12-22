@@ -145,7 +145,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Field 2.*' }],
           readBack: async () => {
-            expect(address(web).searchParams.has('days')).equals(false)
+            expect((await address(web)).searchParams.has('days')).equals(false)
           }
         },
         web.m

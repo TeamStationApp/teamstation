@@ -313,7 +313,7 @@ export default defineHarness({
         {
           expect: [{ text: '.*Billy.*' }],
           readBack: async () => {
-            expect(address(web).pathname).contains('/people/')
+            expect((await address(web)).pathname).contains('/people/')
           }
         },
         web.m

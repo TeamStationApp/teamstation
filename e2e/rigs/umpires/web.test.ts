@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { masonPage } from '../../core/masonPage'
 import {
   address,
   allText,
@@ -12,6 +13,7 @@ import {
   chooseTime,
   contains,
   element,
+  evaluate,
   fill,
   fitsWidth,
   focus,
@@ -24,19 +26,23 @@ import {
   tap,
   tapCss,
   textOf,
-  umpireGolden
+  umpireGolden,
+  until
 } from './web'
 
 /**
- * A page and a maestro-d device over JSDOM, for the rig's mocha cases: the
- * page's functions and maestro-d's scripts run in the DOM, and every
- * maestro-d command is recorded.
+ * A Mason browser over JSDOM, for the rig's mocha cases: every Mason step
+ * is recorded, `evalBrowserScript` runs its script in the DOM, and `web` is
+ * masonPage over that device, on a clock that moves only when a wait sleeps
+ * (`clock.now`). It has no puppeteer page, so a rig that read one would
+ * throw.
  */
 export interface FakeWeb {
   dom: JSDOM
   calls: Array<[string, unknown]>
   m: any
-  page: any
+  web: ReturnType<typeof masonPage>
+  clock: { now: number }
 }
 
 export function fakeWeb(
@@ -57,8 +63,6 @@ export function fakeWeb(
   Object.defineProperty(win.document, 'fonts', {
     value: { ready: Promise.resolve() }
   })
-  const run = (fn: unknown, args: unknown[]): unknown =>
-    win.eval(`(${String(fn)})`)(...args)
   const calls: Array<[string, unknown]> = []
   const record =
     (name: string) =>
@@ -83,19 +87,19 @@ export function fakeWeb(
       return { data: await win.eval(`(async () => { ${value.script} })()`) }
     }
   }
-  const page = {
-    evaluate: async (fn: unknown, ...args: unknown[]) => await run(fn, args),
-    waitForFunction: async (
-      fn: unknown,
-      _options: unknown,
-      ...args: unknown[]
-    ) => {
-      if ((await run(fn, args)) !== true)
-        throw new Error(`never true: ${String(fn)}`)
-    },
-    url: () => String(win.location.href)
-  }
-  return { dom, calls, m, page }
+  const clock = { now: 0 }
+  const web = masonPage(m, {
+    now: () => clock.now,
+    sleep: async (ms: number) => {
+      clock.now += ms
+    }
+  })
+  return { dom, calls, m, web, clock }
+}
+
+/** How many `evalBrowserScript` calls `web` has recorded. */
+function scripts(web: FakeWeb): number {
+  return web.calls.filter(([name]) => name === 'evalBrowserScript').length
 }
 
 describe('the umpire web rig', function () {
@@ -115,7 +119,7 @@ describe('the umpire web rig', function () {
     expect(await textOf(web, '#gone')).equals(null)
     expect(await bodyText(web)).contains('Sign Up')
     expect(await allText(web)).contains('Sign Up')
-    expect(address(web).searchParams.get('days')).equals('5')
+    expect((await address(web)).searchParams.get('days')).equals('5')
     expect(await checkedBoxes(web)).deep.equals(['Select Ada Lee'])
     expect(await fitsWidth(web)).equals(true)
     let missed = false
@@ -123,6 +127,116 @@ describe('the umpire web rig', function () {
       missed = true
     })
     expect(missed).equals(true)
+  })
+
+  it('reads the page only through evalBrowserScript, and has no puppeteer page', async function () {
+    const web = fakeWeb(
+      '<div id="a" data-x="1">Sign Up</div><div role="checkbox" aria-checked="true" aria-label="Select Ada Lee"></div>'
+    )
+    expect(web).not.to.have.property('page')
+    const reads: Array<() => Promise<unknown>> = [
+      async () => await present(web, '#a'),
+      async () => await attribute(web, '#a', 'data-x'),
+      async () => await textOf(web, '#a'),
+      async () => await bodyText(web),
+      async () => await allText(web),
+      async () => await checkedBoxes(web),
+      async () => await fitsWidth(web)
+    ]
+    for (const [i, read] of reads.entries()) {
+      await read()
+      expect(scripts(web)).equals(i + 1)
+    }
+    expect(web.calls.every(([name]) => name === 'evalBrowserScript')).equals(
+      true
+    )
+  })
+
+  it('waits by polling evalBrowserScript every 250 ms, at most 81 calls in 20 s', async function () {
+    const held = fakeWeb('<div id="a">Sign Up</div>')
+    await contains(held, 'Sign Up')
+    expect(scripts(held)).equals(1)
+    await element(held, '#a')
+    expect(scripts(held)).equals(2)
+    expect(held.clock.now).equals(0)
+
+    const later = fakeWeb('<div id="a"></div>')
+    const doc = later.dom.window.document
+    const shows = later.m.evalBrowserScript
+    later.m.evalBrowserScript = async (value: { script: string }) => {
+      if (later.clock.now >= 1000) doc.getElementById('a')!.textContent = 'Go'
+      return await shows(value)
+    }
+    await until(
+      later,
+      (css: string) => document.querySelector(css)!.textContent === 'Go',
+      '#a'
+    )
+    expect(later.clock.now).equals(1000)
+    expect(scripts(later)).equals(1 + 1000 / 250)
+
+    const shown = (css: string): boolean => document.querySelector(css) !== null
+    const waits: Array<[string, (web: FakeWeb) => Promise<void>]> = [
+      [
+        'contains',
+        async web => {
+          await contains(web, 'Confirm')
+        }
+      ],
+      [
+        'until',
+        async web => {
+          await until(web, shown, '#b')
+        }
+      ],
+      [
+        'element',
+        async web => {
+          await element(web, '#b')
+        }
+      ]
+    ]
+    for (const [name, wait] of waits) {
+      const web = fakeWeb('<div id="a"></div>')
+      let error: unknown
+      await wait(web).catch((caught: unknown) => {
+        error = caught
+      })
+      expect(String(error), name)
+        .contains('web.waitFor: ')
+        .and.contains('was not true within 20000 ms')
+      expect(scripts(web), name).at.most(1 + Math.ceil(20000 / 250))
+      expect(web.clock.now, name).equals(20000)
+    }
+    const own = fakeWeb('')
+    let error: unknown
+    await contains(own, 'Confirm', 1000).catch((caught: unknown) => {
+      error = caught
+    })
+    expect(String(error)).contains('was not true within 1000 ms')
+    expect(scripts(own)).equals(1 + 1000 / 250)
+  })
+
+  it('reads the address, and evaluates a function with its arguments', async function () {
+    const web = fakeWeb(
+      '<p>x</p>',
+      'https://stack.example.test/umpires/lea_1?sort=-date'
+    )
+    const url = await address(web)
+    expect(url).instanceOf(URL)
+    expect(url.pathname).equals('/umpires/lea_1')
+    expect(url.searchParams.get('sort')).equals('-date')
+    expect(web.calls.at(-1)?.[0]).equals('evalBrowserScript')
+    expect(String(web.calls.at(-1)?.[1])).contains('location.href')
+    expect(
+      await evaluate(
+        web,
+        (css: string, n: number) => document.querySelectorAll(css).length + n,
+        'p',
+        2
+      )
+    ).equals(3)
+    expect(scripts(web)).equals(2)
   })
 
   it('runs scripts through maestro-d and reads their answer', async function () {
@@ -177,10 +291,14 @@ describe('the umpire web rig', function () {
     await fill(web, 'Type name', '1st')
     expect(input.value).equals('1st')
     expect(web.calls.map(([name]) => name)).deep.equals([
+      'evalBrowserScript',
       'tapOn',
+      'evalBrowserScript',
       'tapOn',
+      'evalBrowserScript',
       'tapOn',
-      'inputText'
+      'inputText',
+      'evalBrowserScript'
     ])
     const empty = fakeWeb('<input aria-label="Level name">')
     await fill(empty, 'Level name', 'AA')
