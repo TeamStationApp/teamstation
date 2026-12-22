@@ -5,6 +5,7 @@ import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
+  type MasonPage,
   type WebSession
 } from '../../../core/spec'
 
@@ -16,17 +17,18 @@ import {
  * with its query and fragment kept, the API answers the canonical id and
  * refuses the old one, the roster pairs the two, and the scorer's scoring
  * preferences, stored under the old id, are moved to the canonical one when
- * the scoring screen reads them.
+ * the scoring screen reads them. The page is read only through the
+ * session's `web` (Mason's `evalBrowserScript`).
  */
 
 const PHONE = { width: 402, height: 874 }
 
 /** Reads an API route as the signed-in page: its status and its JSON. */
 async function apiGet(
-  web: WebSession,
+  web: MasonPage,
   path: string
 ): Promise<{ status: number; body: any }> {
-  return await web.page.evaluate(async (route: string) => {
+  return await web.evaluate(async (route: string) => {
     const response = await fetch(`/api/v1${route}`, { credentials: 'include' })
     const text = await response.text()
     return {
@@ -36,19 +38,26 @@ async function apiGet(
   }, path)
 }
 
-/** The world, and the browser signed in as its scorer. */
+/** The world, and the browser signed in as its scorer: its Mason device and its page reader. */
 async function signedIn(ctx: HarnessContext): Promise<{
-  web: WebSession
+  m: WebSession['m']
+  web: MasonPage
   ids: Record<string, string>
   scorer: string
   origin: string
 }> {
   const world = await ctx.fixture('user-ids')
-  const web = await ctx.browser(PHONE)
+  const { m, web } = await ctx.browser(PHONE)
   const origin = ctx.stack.origin.replace(/\/+$/, '')
-  await web.m.openLink({ link: `${origin}/sign-in` })
+  await m.openLink({ link: `${origin}/sign-in` })
   await ctx.signIn('scorer')
-  return { web, ids: world.ids, scorer: world.accounts.scorer.userId, origin }
+  return {
+    m,
+    web,
+    ids: world.ids,
+    scorer: world.accounts.scorer.userId,
+    origin
+  }
 }
 
 export default defineHarness({
@@ -78,20 +87,20 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'player-page-upgrade': async ctx => {
-      const { web, ids, origin } = await signedIn(ctx)
-      const { m, page } = web
+      const { m, web, ids, origin } = await signedIn(ctx)
       const player = ids.player
       const gumbo = ids.playerGumbo
       await m.openLink({
         link: `${origin}/players/${gumbo}?tab=stats&identityProof=1#stats`
       })
-      await page.waitForFunction(
+      await web.waitFor(
         (expected: string) => location.pathname === expected,
         { timeout: 60000 },
         `/players/${player}`
       )
-      expect(new URL(page.url()).search).equals('?tab=stats&identityProof=1')
-      expect(new URL(page.url()).hash).equals('#stats')
+      const upgraded = new URL(await web.url())
+      expect(upgraded.search).equals('?tab=stats&identityProof=1')
+      expect(upgraded.hash).equals('#stats')
       await m.assertVisible({ text: 'Stats', timeout: 60000 })
       await m.tapOn({ text: 'Stats', timeout: 15000 })
       const stats = await apiGet(web, `/players/${player}/stats`)
@@ -125,8 +134,7 @@ export default defineHarness({
       })
     },
     'scoring-preferences-move': async ctx => {
-      const { web, ids, scorer, origin } = await signedIn(ctx)
-      const { m, page } = web
+      const { m, web, ids, scorer, origin } = await signedIn(ctx)
       const legacyKey = `teamstation:scoring:${ids.scorerGumbo}:switch-hitter`
       const currentKey = `teamstation:scoring:${scorer}:switch-hitter`
       // A page of the stack's origin, so its storage is the app's.
@@ -141,7 +149,7 @@ export default defineHarness({
         expect: [{ text: 'Open scoring menu', timeout: 60000 }],
         readBack: async () => {
           await eventually(async () => {
-            const stored = await page.evaluate(
+            const stored = await web.evaluate(
               (old: string, current: string) => ({
                 old: localStorage.getItem(old),
                 current: localStorage.getItem(current)

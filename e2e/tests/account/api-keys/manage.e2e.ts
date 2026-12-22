@@ -7,9 +7,10 @@ import { request } from './stackApi'
  * API keys on Account, in a phone-wide browser on the stack (the old
  * `src/app/apiKeys.e2e.ts`): a key made on Create API key, found on Account,
  * copied whole, kept through a cancelled delete, and deleted. The team's
- * coach signs in through the real password form; every tap is maestro-d's,
- * and the page is only read (its address, a checkbox's state, the
- * clipboard, the API as the signed-in page).
+ * coach signs in through the real password form; every tap is a Mason
+ * step, and the page is only read, through the session's `web` (Mason's
+ * `evalBrowserScript`): its address, a checkbox's state, the clipboard, the
+ * API as the signed-in page.
  */
 
 const PHONE = { width: 390, height: 844 }
@@ -45,8 +46,8 @@ export default defineHarness({
   scenarios: {
     'make-copy-delete': async ctx => {
       const world = await ctx.fixture('team-with-roster')
-      const web = await ctx.browser(PHONE)
-      const { m, page } = web
+      const session = await ctx.browser(PHONE)
+      const { m, web } = session
       const origin = ctx.stack.origin.replace(/\/+$/, '')
       await m.openLink({ link: `${origin}/sign-in` })
       await ctx.signIn('coach')
@@ -57,7 +58,7 @@ export default defineHarness({
       const keys = async (): Promise<
         Array<{ id: string; name: string; secret: string }>
       > => {
-        const listed = await page.evaluate(async () => {
+        const listed = await web.evaluate(async () => {
           const response = await fetch('/api/v1/me/api-keys', {
             credentials: 'include'
           })
@@ -82,7 +83,7 @@ export default defineHarness({
       await ctx.checkpoint('create-api-key', {
         expect: [{ text: 'Umpire management', timeout: 20000 }]
       })
-      expect(page.url()).equals(`${origin}/account/api-keys/new`)
+      expect(await web.url()).equals(`${origin}/account/api-keys/new`)
       // Account, covered beneath, keeps its own Name field in the DOM with
       // pointer-events: none, so the field is the top scene's.
       const nameField = '[data-scene-role="top"] input[aria-label="Name"]'
@@ -93,7 +94,7 @@ export default defineHarness({
         role: 'checkbox',
         timeout: 10000
       })
-      const circles = await page.evaluate(() =>
+      const circles = await web.evaluate(() =>
         ['Schedule read', 'Schedule write'].map(label => {
           const circle = document.querySelector(`[aria-label="${label}"]`)
           return circle === null ? null : circle.getAttribute('aria-checked')
@@ -112,11 +113,11 @@ export default defineHarness({
           secret = listed[0].secret
         }
       })
-      expect(new URL(page.url()).pathname).equals('/account')
+      expect(new URL(await web.url()).pathname).equals('/account')
       await m.assertVisible({ text: `${secret.slice(0, 8)}…`, timeout: 10000 })
 
       await m.tapOn({ text: `Copy ${NAME}`, timeout: 10000 })
-      const clipboard = await page.evaluate(
+      const clipboard = await web.evaluate(
         async () => await navigator.clipboard.readText()
       )
       // The clipboard holds the whole secret the API gave.
