@@ -978,6 +978,41 @@ describe('ScheduleBuildModal', function () {
         for (const each of scrolls) expect(each.behavior).equals('smooth')
       })
 
+      it('goes on to its foot when its smooth scroll is dropped on the way, but not under an admin reading back', async function () {
+        await start()
+        const room = px(box(), 'height')
+        await laidOut(room)
+        await hear({ kind: 'phase-start', phase: 'practices' })
+        await laidOut(room + 40)
+        const node = box()
+        Object.defineProperty(node, 'scrollHeight', {
+          configurable: true,
+          value: room + 40
+        })
+        Object.defineProperty(node, 'clientHeight', {
+          configurable: true,
+          value: room
+        })
+        // A line's words were swapped mid-scroll, and the browser left it here.
+        await scrolledTo(node, 26)
+        scrolls = []
+        await tick(400)
+        expect(scrolls).deep.equals([
+          { top: room + 40, left: 0, behavior: 'smooth' }
+        ])
+        // There, it scrolls no more.
+        await scrolledTo(node, 40)
+        await tick(400)
+        expect(scrolls).lengthOf(1)
+        // The admin scrolls up before the next scroll would have gone on.
+        await hear({ kind: 'phase', phase: 'practices', ms: 900 })
+        await laidOut(room + 60)
+        await scrolledTo(node, 10)
+        scrolls = []
+        await tick(3000)
+        expect(scrolls).deep.equals([])
+      })
+
       it('stays at its foot through its own smooth scroll, so a line that grows there is followed', async function () {
         await start()
         const room = px(box(), 'height')

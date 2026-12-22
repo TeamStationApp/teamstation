@@ -38,14 +38,15 @@ export async function session(
  * Wraps a state change in `checkMotion`: its report, and its strip (drawn
  * even when clean, as the change's proof), in the run's `motion` directory.
  * A flag is kept for `motionClean` to judge at the end, so one run records
- * every change.
+ * every change. A page that is never still, as a build's log is, gives
+ * `settleMs`: how long to wait for it before the change and after.
  */
 export async function motion(
   s: Session,
   label: string,
   act: () => Promise<unknown>,
   ignore: Array<string | RegExp> = [],
-  options: { settledOk?: boolean } = {}
+  options: { settledOk?: boolean; settleMs?: number } = {}
 ): Promise<MotionReport | undefined> {
   if (s.filming === true) {
     await act()
@@ -93,7 +94,7 @@ async function checked(
   label: string,
   act: () => Promise<unknown>,
   ignore: Array<string | RegExp>,
-  options: { settledOk?: boolean }
+  options: { settledOk?: boolean; settleMs?: number }
 ): Promise<MotionReport> {
   const report = await checkMotion(
     s.web.page,
@@ -103,6 +104,7 @@ async function checked(
       dir: s.ctx.artifact('motion'),
       reducedMotion: s.reduced,
       stripAlways: true,
+      ...(options.settleMs === undefined ? {} : { maxMs: options.settleMs }),
       // A sheet's modal is a transparent frame the size of the window, there
       // at once while its sheet slides and its scrim fades: nothing drawn
       // pops. The sheet's own motion is still checked.

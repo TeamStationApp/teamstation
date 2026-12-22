@@ -50,7 +50,14 @@ describe('practice preparation calendar', () => {
       fieldIds: ['f', 'deleted', 'missing', 'main'],
       blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
       blackouts: ['2027-03-08'],
-      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
+      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }],
+      // Two fields share the top number; a stored one that is gone counts
+      // for nothing.
+      fieldRanks: { f: 12.5, deleted: 40 },
+      teamPreferences: {
+        mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }],
+        gone: [{ weekday: 3, on: true, start: '17:00', end: '19:00' }]
+      }
     }))
     const shared = {
       timezone: 'America/New_York',
@@ -238,6 +245,8 @@ describe('practice preparation calendar', () => {
           blackouts: ['2027-03-08'],
           timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
         })
+        // Each field's number in tenths, one with none as the lowest.
+        expect(input.divisions[0].fieldRanks).deep.equals({ f: 125, main: 10 })
         // Each practice's place is named with its venue, or by the venue alone.
         expect(input.fields.map(field => [field.id, field.name])).deep.equals([
           ['f', 'Example Park/North'],
@@ -277,6 +286,15 @@ describe('practice preparation calendar', () => {
         expect(safe.solverLimitMs).equals(130_000)
         // The device's alone: the snapshot keeps none.
         expect(input).not.property('solverLimitMs')
+        // Each window's own settings, and the preferred times of its teams.
+        expect(safe.divisions[0].fieldRanks).deep.equals({ f: 125, main: 10 })
+        expect(safe.divisions[0].settings).not.property('fieldRanks')
+        expect(safe.divisions[0].settings.blocks).deep.equals(
+          input.divisions[0].settings.blocks
+        )
+        expect(safe.divisions[0].settings.teamPreferences).deep.equals({
+          mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }]
+        })
         expect(safe.headCoaches.mine).equals(safe.headCoaches['team:1'])
         expect(safe.headCoaches.mine).not.equals('u')
         expect(safe.gameDays['team:1']).deep.equals(['2027-03-03'])
