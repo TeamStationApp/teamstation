@@ -12,7 +12,7 @@ import { ButtonIcon } from './ButtonIcon'
 import { CardDivider } from './Card'
 import { CrossFade } from './CrossFade'
 import { ListCard } from './ListCard'
-import { CarriedFade } from './Moved'
+import { CarriedFade, useWordsAfterMove } from './Moved'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -55,18 +55,7 @@ export function ActionRow({
   const detailed = detail != null && detail !== ''
   const words =
     fades && !reduced ? (
-      <>
-        <Reveal resizes>
-          <CrossFade id={title} hold>
-            <Text style={styles.name}>{title}</Text>
-          </CrossFade>
-        </Reveal>
-        <Reveal resizes shown={detailed} gapBefore={theme.rem(0.25)}>
-          <CrossFade id={detail ?? ''} hold>
-            <Text style={styles.detail}>{detail}</Text>
-          </CrossFade>
-        </Reveal>
-      </>
+      <FadingWords title={title} detail={detail} />
     ) : (
       <>
         <Text style={styles.name}>{title}</Text>
@@ -137,6 +126,35 @@ export function ActionRow({
         end
       )}
     </View>
+  )
+}
+
+/** A row's words with motion on: each new one takes the old one's place. */
+function FadingWords(props: {
+  title: string
+  detail?: string
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const title = useWordsAfterMove(props.title)
+  const detail = useWordsAfterMove(props.detail)
+  return (
+    <>
+      <Reveal resizes>
+        <CrossFade id={title} hold>
+          <Text style={styles.name}>{title}</Text>
+        </CrossFade>
+      </Reveal>
+      <Reveal
+        resizes
+        shown={detail != null && detail !== ''}
+        gapBefore={theme.rem(0.25)}
+      >
+        <CrossFade id={detail ?? ''} hold>
+          <Text style={styles.detail}>{detail}</Text>
+        </CrossFade>
+      </Reveal>
+    </>
   )
 }
 

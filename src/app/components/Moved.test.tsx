@@ -5,6 +5,8 @@ import { Pressable, Text, View } from 'react-native'
 
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { onPhone } from '../../test/revealDom'
+import { ActionRow } from './ActionRow'
+import { DateRangePicker } from './DateRangePicker'
 import {
   CarriedFade,
   GoesWhole,
@@ -180,6 +182,58 @@ describe('what moves with a page', () => {
     expect([moved.style.animationName, moved.style.animationDelay]).deep.equals(
       [second, '0s']
     )
+  })
+
+  it('draws new words once what holds them has been moved, on the web', async () => {
+    undo.push(preferMotion(false))
+    // The words drawn as a change commits, in what holds them.
+    const seen = async (
+      view: (after: boolean) => React.ReactElement
+    ): Promise<string> => {
+      let committed = ''
+      let change: () => void = () => undefined
+      function Holder(): React.ReactElement {
+        const [after, setAfter] = React.useState(false)
+        change = () => {
+          setAfter(true)
+        }
+        React.useLayoutEffect(() => {
+          committed = find('holder').textContent!
+        }, [after])
+        return <View testID="holder">{view(after)}</View>
+      }
+      await mount(<Holder />)
+      await act(async () => {
+        change()
+      })
+      expect(find('holder').textContent).includes('Choose the day')
+      return committed
+    }
+    const title = (after: boolean): React.ReactElement => (
+      <ActionRow
+        fades
+        title={after ? 'Choose the day' : 'Mar 15'}
+        detail={after ? undefined : 'Ends Mar 20'}
+      />
+    )
+    const calendar = (after: boolean): React.ReactElement => (
+      <DateRangePicker
+        singleDay={after}
+        onChoose={() => undefined}
+        onCancel={() => undefined}
+      />
+    )
+    for (const [view, before] of [
+      [title, 'Mar 15'],
+      [calendar, 'Choose the first day']
+    ] as const) {
+      const words = await seen(view)
+      expect(words).includes(before)
+      expect(words).not.includes('Choose the day')
+      await unmount()
+    }
+    undo.push(onPhone())
+    expect(await seen(title)).includes('Choose the day')
   })
 
   describe('words in a card', () => {

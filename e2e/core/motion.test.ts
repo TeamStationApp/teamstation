@@ -195,6 +195,29 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('flags a view put whole where its clip hides it in one frame, though what holds it then carries it on', () => {
+    // A card's old title, drawn below the card as the card slides: 745 px in
+    // one frame, then along with it.
+    const flags = analyzeMotion(
+      samples({
+        title: [
+          at(20),
+          at(20),
+          at(700, 1, 20, 0),
+          at(730, 0.8, 20, 0),
+          at(750, 0.5, 20, 0)
+        ]
+      })
+    )
+    expect(flags.map(f => f.kind)).to.deep.equal(['pop-out'])
+    // Slid out of the clip, or at once from the first frame: clean.
+    for (const series of [
+      [at(100), at(100), at(110, 1, 20, 0.5), at(130, 1, 20, 0), null],
+      [at(100), at(120), at(140, 1, 20, 0), at(150, 1, 20, 0)]
+    ])
+      expect(analyzeMotion(samples({ row: series }))).to.deep.equal([])
+  })
+
   it('treats an element eased in from off the viewport, starting slowly, as a move', () => {
     // Its first frame in view shows 1 px of it: not yet drawn whole.
     expect(

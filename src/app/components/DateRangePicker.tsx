@@ -12,6 +12,7 @@ import { Button } from './Button'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
 import { CrossFade } from './CrossFade'
+import { useWordsAfterMove } from './Moved'
 import { PillButton } from './PillTabs'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
@@ -197,17 +198,18 @@ export function DateRangePicker({
           </View>
         </View>
       )}
-      <CrossFade id={String(titled.current.swaps)}>
-        <Text style={styles.title}>
-          {singleDayLayout
+      <CalendarTitle
+        id={String(titled.current.swaps)}
+        words={
+          singleDayLayout
             ? 'Choose the day'
             : shownEnd == null
               ? start == null
                 ? 'Choose the first day'
                 : 'Choose the last day'
-              : formatDateRange(start!, shownEnd)}
-        </Text>
-      </CrossFade>
+              : formatDateRange(start!, shownEnd)
+        }
+      />
       <View style={styles.controls}>
         <Button
           label="Previous"
@@ -301,6 +303,24 @@ export function DateRangePicker({
       ))}
       <CancelAction label="Cancel" onPress={onCancel} />
     </View>
+  )
+}
+
+/**
+ * The words over the calendar, which cross-fade as `id` changes. The line that
+ * comes or goes below moves the whole dialog in that same change.
+ */
+function CalendarTitle(props: {
+  id: string
+  words: string
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const id = useWordsAfterMove(props.id)
+  const words = useWordsAfterMove(props.words)
+  return (
+    <CrossFade id={id}>
+      <Text style={styles.title}>{words}</Text>
+    </CrossFade>
   )
 }
 

@@ -276,7 +276,19 @@ export function analyzeMotion(
           detail: `${name} appeared at full opacity in one frame`
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
-      const goesOff = hidden(b, a)
+      // Whole, then wholly cut by what holds it in the next frame, far from
+      // where it stood and with no move before: put elsewhere, not slid off,
+      // nor covered as the edge of what holds it passes over it.
+      const cut =
+        full(a, v) &&
+        b?.[5] === 0 &&
+        inViewport(b, v) &&
+        Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]) > 40 + a[3] &&
+        (series[i - 2] === undefined ||
+          Math.abs(a[0] - series[i - 2]![0]) +
+            Math.abs(a[1] - series[i - 2]![1]) <=
+            0.5)
+      const goesOff = hidden(b, a) && !cut
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)
       const leaving = unmounted && continues(i - 1, -1)

@@ -113,6 +113,20 @@ function useFadesGoOn(
 }
 
 /**
+ * Words as their host gives them, drawn on the web one commit later, before
+ * the page is painted. By then whatever that change moves has been put where
+ * it starts from, so the old words, as they fade out (`CrossFade`), are placed
+ * in what holds them where that is drawn, not where it will come to rest.
+ */
+export function useWordsAfterMove<T extends string | undefined>(words: T): T {
+  const [drawn, setDrawn] = useState(words)
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web') setDrawn(words)
+  }, [words])
+  return Platform.OS === 'web' ? drawn : words
+}
+
+/**
  * Runs `then` once the next frame has started, on the web: a view drawn again
  * before the frame its fade in starts in would stand there whole until it
  * does. Elsewhere at once.
