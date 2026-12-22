@@ -339,10 +339,16 @@ describe('the Plays tab', function () {
     })
     const games = await liveGames()
     await send(playEdits(editsBetween(games.start, games.pitched)))
+    await pillsShow(() => pills().includes('Plays'))
     expect(pills()).includes('Plays')
     expect(selected()).equals('Box score')
   })
 })
+
+/** With Reduce Motion on, pills change only once the page has faded out. */
+async function pillsShow(changed: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 150 && !changed(); tries++) await settle()
+}
 
 /** A game socket the test speaks for: what it sends, every listener hears. */
 function fakeSocket(): {
@@ -713,6 +719,7 @@ describe('the Plays tab of a game being scored', function () {
     expect(selected()).equals('Plays')
     client.game = async () => ({ ...game, hasScoringEvents: false })
     await send(playEdits(editsBetween(games.start, games.pitched)))
+    await pillsShow(() => !pills().includes('Plays'))
     expect(pills()).not.includes('Plays')
     expect(selected()).equals('Info')
     expect(shown('plays-stream')).equals(false)
@@ -721,6 +728,7 @@ describe('the Plays tab of a game being scored', function () {
     client.game = async () => ({ ...game, hasScoringEvents: true })
     await send(playEdits(editsBetween(games.pitched, games.stored)))
     // Back with the pill; the viewer stays on the game's default section.
+    await pillsShow(() => pills().includes('Plays'))
     expect(pills()).includes('Plays')
     expect(selected()).not.equals('Plays')
   })
