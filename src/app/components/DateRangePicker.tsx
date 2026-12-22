@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   formatDateRange,
@@ -7,11 +8,17 @@ import {
   presetOf,
   type SeasonName
 } from '../../common/seasonTimeFrames'
+import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
+import { InPlaceFade } from './InPlaceFade'
 import { PillButton } from './PillTabs'
+import { type RadioChoice, RadioRows } from './RadioRows'
+import { Reveal } from './Reveal'
+import { useFadeThrough } from './useFadeThrough'
+import { useMotionPreference } from './useMotionPreference'
 import { Wheel } from './Wheel'
 
 /** How far either side of the years in play the year wheel reaches. */
@@ -38,6 +45,12 @@ export interface DateRangePickerProps {
    * the same draft range two taps on the calendar do.
    */
   seasons?: boolean
+  /**
+   * Its own changes move: a new title, month or chosen day fades over the
+   * old, a longer month eases it taller, and the year step and the calendar
+   * give way to each other.
+   */
+  animated?: boolean
   children?: React.ReactNode
   /**
    * Choices other than a range, such as `No end date`, between the primary
@@ -53,9 +66,52 @@ export interface DateRangePickerProps {
   onCancel: () => void
 }
 
+/** A year's seasons as rows, each one's name read out with the year. */
+function seasonRows(year: number): Array<RadioChoice<SeasonName>> {
+  const named: ReadonlyArray<[SeasonName, string]> = [
+    ['Winter', lstrings.season_winter],
+    ['Spring', lstrings.season_spring],
+    ['Summer', lstrings.season_summer],
+    ['Fall', lstrings.season_fall]
+  ]
+  return named.map(([key, label]) => ({
+    key,
+    label,
+    accessibilityLabel: `${label} ${year}`
+  }))
+}
+
+/**
+ * Every word of the months' names, a line each: as wide as the widest of
+ * them, it is the room the month between Previous and Next always has, so
+ * that the row is laid out the same way whichever month is on show.
+ */
+function monthWordsEach(): string {
+  const words = Array.from({ length: 12 }, (unused, at) =>
+    new Date(2000, at, 1)
+      .toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+      .split(/\s+/)
+  )
+  return [...new Set(words.flat())].join('\n')
+}
+
+/** Two empty lines, for the height of two at whatever size text is drawn. */
+const TWO_LINES = '\u00a0\n\u00a0'
+
 const monthOf = (date: Date): Date =>
   new Date(date.getFullYear(), date.getMonth(), 1)
 const noonOf = (day: string): Date => new Date(day + 'T12:00:00')
+
+/** How a month is laid out: its days, the blanks before them, its weeks. */
+function layoutOf(month: Date): {
+  days: number
+  blanks: number
+  weeks: number
+} {
+  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
+  const blanks = blanksBefore(month.getDay())
+  return { days, blanks, weeks: Math.ceil((blanks + days) / 7) }
+}
 
 /** Two calendar taps select an inclusive range, including a single day. */
 export function DateRangePicker({
@@ -63,6 +119,7 @@ export function DateRangePicker({
   now = new Date(),
   singleDay = false,
   seasons = false,
+  animated = false,
   children,
   other = [],
   onChoose,
@@ -77,9 +134,33 @@ export function DateRangePicker({
   const [year, setYear] = useState(() => anchor.getFullYear())
   /** The year on the wheel, while the year step is in the calendar's place. */
   const [wheelYear, setWheelYear] = useState<number | null>(null)
+  // Each opening's own wheel: one still leaving stands where it was turned.
+  const [opening, setOpening] = useState(0)
   const end = singleDay ? start : rangeEnd
-  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
-  const blanks = blanksBefore(month.getDay())
+  const { days, blanks, weeks } = layoutOf(month)
+  const [monthRoom] = useState(monthWordsEach)
+  const reduced = useMotionPreference(true)
+  // With Reduce Motion, what takes the dialog to another height (a month of
+  // one more week or one less, the year step) is changed while faded out.
+  const { style: seen, through } = useFadeThrough()
+  const showMonth = (next: Date): void => {
+    through(animated && layoutOf(next).weeks !== weeks, () => {
+      setMonth(next)
+    })
+  }
+  /** The month so many on from the one on show, or about to be. */
+  const turnMonth = (by: number): void => {
+    const next = new Date(month.getFullYear(), month.getMonth() + by, 1)
+    through(animated && layoutOf(next).weeks !== weeks, () => {
+      setMonth(at => new Date(at.getFullYear(), at.getMonth() + by, 1))
+    })
+  }
+  const showWheel = (at: number | null): void => {
+    through(animated, () => {
+      if (at != null) setOpening(count => count + 1)
+      setWheelYear(at)
+    })
+  }
   const choose = (day: string): void => {
     if (singleDay || start == null || end != null || day < start) {
       setStart(day)
@@ -92,54 +173,133 @@ export function DateRangePicker({
     const { startsOn, endsOn } = presetFrame(ofYear, name)
     setStart(startsOn)
     setEnd(endsOn)
-    setMonth(monthOf(noonOf(startsOn)))
+    showMonth(monthOf(noonOf(startsOn)))
   }
-  /** A season pill's pressed state, selection and accessible name. */
-  const seasonProps = (
-    name: SeasonName
-  ): Pick<
-    React.ComponentProps<typeof PillButton>,
-    'accessibilityLabel' | 'selected' | 'onPress' | 'role'
-  > => ({
-    // A tab: the one season chosen reads as selected.
-    role: 'tab',
-    accessibilityLabel: `${name} ${year}`,
-    selected: season === name,
-    onPress: () => {
-      chooseSeason(year, name)
-    }
+  const yearStep = wheelYear != null && (
+    <View style={styles.yearStep}>
+      <Text accessibilityRole="header" style={styles.yearTitle}>
+        Year
+      </Text>
+      <Wheel
+        key={opening}
+        label="Year"
+        labelHidden
+        testID="time-frame-year"
+        options={timeFrameYears(year, now.getFullYear())}
+        value={wheelYear}
+        onChange={next => {
+          // The wheel says where it came to rest a moment late, perhaps once
+          // Done or Cancel has the step leaving: that is not a way back in.
+          setWheelYear(at => (at == null ? null : next))
+        }}
+      />
+      <Button
+        label="Done"
+        onPress={() => {
+          setYear(wheelYear)
+          if (season != null) chooseSeason(wheelYear, season)
+          showWheel(null)
+        }}
+      />
+      <CancelAction
+        onPress={() => {
+          showWheel(null)
+        }}
+      />
+    </View>
+  )
+  if (!animated && wheelYear != null) return <>{yearStep}</>
+
+  const words = singleDay
+    ? 'Choose the day'
+    : end == null
+      ? start == null
+        ? 'Choose the first day'
+        : 'Choose the last day'
+      : formatDateRange(start!, end)
+  const title = <Text style={styles.title}>{words}</Text>
+  const monthWords = month.toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric'
   })
-  if (wheelYear != null)
+  const dayCell = (number: number): React.ReactElement => {
+    const day = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(number).padStart(2, '0')}`
+    const selected =
+      day === start ||
+      day === end ||
+      (start != null && end != null && day > start && day < end)
+    const starts = day === start
+    const ends = day === end || (day === start && end == null)
     return (
-      <View style={styles.yearStep}>
-        <Text accessibilityRole="header" style={styles.yearTitle}>
-          Year
+      <Pressable
+        key={day}
+        accessibilityRole="button"
+        accessibilityLabel={day}
+        accessibilityState={{ selected }}
+        onPress={() => {
+          choose(day)
+        }}
+        style={[
+          styles.day,
+          !animated && [
+            selected && styles.selected,
+            starts && styles.rangeStart,
+            ends && styles.rangeEnd
+          ]
+        ]}
+      >
+        <Text
+          style={[styles.dayText, !animated && selected && styles.selectedText]}
+        >
+          {number}
         </Text>
-        <Wheel
-          label="Year"
-          labelHidden
-          testID="time-frame-year"
-          options={timeFrameYears(year, now.getFullYear())}
-          value={wheelYear}
-          onChange={setWheelYear}
-        />
-        <Button
-          label="Done"
-          onPress={() => {
-            setYear(wheelYear)
-            if (season != null) chooseSeason(wheelYear, season)
-            setWheelYear(null)
-          }}
-        />
-        <CancelAction
-          onPress={() => {
-            setWheelYear(null)
-          }}
-        />
-      </View>
+        {animated && (
+          <DayFill
+            day={day}
+            number={number}
+            shape={
+              !selected
+                ? 'none'
+                : starts && ends
+                  ? 'alone'
+                  : starts
+                    ? 'start'
+                    : ends
+                      ? 'end'
+                      : 'middle'
+            }
+          />
+        )}
+      </Pressable>
     )
-  return (
-    <View style={styles.calendar}>
+  }
+  // A row to a week, its height its own days': the phones lay a wrapping row's
+  // lines closer than its square days are tall.
+  const grid = (
+    <View style={styles.grid}>
+      <View style={styles.week}>
+        {WEEKDAY_LETTERS.map(day => (
+          <Text key={day} style={styles.weekday}>
+            {day}
+          </Text>
+        ))}
+      </View>
+      {Array.from({ length: weeks }, (_, week) => (
+        <View key={week} style={styles.week}>
+          {Array.from({ length: 7 }, (_, column) => {
+            const number = week * 7 + column - blanks + 1
+            return number < 1 || number > days ? (
+              <View key={`blank-${column}`} style={styles.day} />
+            ) : (
+              dayCell(number)
+            )
+          })}
+        </View>
+      ))}
+    </View>
+  )
+  const above = (
+    <>
       {children}
       {seasons && (
         <View testID="time-frame-presets" style={styles.presets}>
@@ -149,38 +309,21 @@ export function DateRangePicker({
               accessibilityLabel={`Year ${year}`}
               selected={false}
               onPress={() => {
-                setWheelYear(year)
+                showWheel(year)
               }}
             />
           </View>
-          {/* Two by two: Winter and Spring, then Summer and Fall. */}
-          <View style={styles.seasonRow}>
-            <View style={styles.season}>
-              <PillButton label="Winter" {...seasonProps('Winter')} />
-            </View>
-            <View style={styles.season}>
-              <PillButton label="Spring" {...seasonProps('Spring')} />
-            </View>
-          </View>
-          <View style={styles.seasonRow}>
-            <View style={styles.season}>
-              <PillButton label="Summer" {...seasonProps('Summer')} />
-            </View>
-            <View style={styles.season}>
-              <PillButton label="Fall" {...seasonProps('Fall')} />
-            </View>
-          </View>
+          <RadioRows
+            label="Season"
+            choices={seasonRows(year)}
+            value={season}
+            onChoose={name => {
+              chooseSeason(year, name)
+            }}
+          />
         </View>
       )}
-      <Text style={styles.title}>
-        {singleDay
-          ? 'Choose the day'
-          : end == null
-            ? start == null
-              ? 'Choose the first day'
-              : 'Choose the last day'
-            : formatDateRange(start!, end)}
-      </Text>
+      {animated ? <InPlaceFade id={words}>{title}</InPlaceFade> : title}
       <View style={styles.controls}>
         <Button
           label="Previous"
@@ -188,64 +331,55 @@ export function DateRangePicker({
           compact
           kind="secondary"
           onPress={() => {
-            setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))
+            turnMonth(-1)
           }}
         />
-        <Text style={styles.month}>
-          {month.toLocaleDateString(undefined, {
-            month: 'long',
-            year: 'numeric'
-          })}
-        </Text>
+        {animated ? (
+          <View style={styles.monthBox}>
+            <Text
+              testID="month-room"
+              aria-hidden
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[styles.month, styles.monthRoom]}
+            >
+              {monthRoom}
+            </Text>
+            <InPlaceFade id={monthWords}>
+              <View style={styles.monthLines}>
+                <Text
+                  aria-hidden
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[styles.month, styles.monthCentred, styles.unseen]}
+                >
+                  {TWO_LINES}
+                </Text>
+                <View style={styles.monthOver}>
+                  <Text style={[styles.month, styles.monthCentred]}>
+                    {monthWords}
+                  </Text>
+                </View>
+              </View>
+            </InPlaceFade>
+          </View>
+        ) : (
+          <Text style={styles.month}>{monthWords}</Text>
+        )}
         <Button
           label="Next"
           accessibilityLabel="Next month"
           compact
           kind="secondary"
           onPress={() => {
-            setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))
+            turnMonth(1)
           }}
         />
       </View>
-      <View style={styles.grid}>
-        {WEEKDAY_LETTERS.map(day => (
-          <Text key={day} style={styles.weekday}>
-            {day}
-          </Text>
-        ))}
-        {Array.from({ length: blanks }, (_, index) => (
-          <View key={`blank-${index}`} style={styles.day} />
-        ))}
-        {Array.from({ length: days }, (_, index) => {
-          const day = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
-          const selected =
-            day === start ||
-            day === end ||
-            (start != null && end != null && day > start && day < end)
-          return (
-            <Pressable
-              key={day}
-              accessibilityRole="button"
-              accessibilityLabel={day}
-              accessibilityState={{ selected }}
-              onPress={() => {
-                choose(day)
-              }}
-              style={[
-                styles.day,
-                selected && styles.selected,
-                day === start && styles.rangeStart,
-                (day === end || (day === start && end == null)) &&
-                  styles.rangeEnd
-              ]}
-            >
-              <Text style={[styles.dayText, selected && styles.selectedText]}>
-                {index + 1}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
+    </>
+  )
+  const below = (
+    <>
       {!singleDay && (
         <Text style={styles.hint}>
           Both the first and last day are included.
@@ -271,9 +405,93 @@ export function DateRangePicker({
         />
       ))}
       <CancelAction label="Cancel" onPress={onCancel} />
+    </>
+  )
+  if (!animated)
+    return (
+      <View style={styles.calendar}>
+        {above}
+        {grid}
+        {below}
+      </View>
+    )
+  const calendar = (
+    <View style={styles.calendar}>
+      <View style={styles.part}>{above}</View>
+      <Reveal resizes testID="calendar-month">
+        <InPlaceFade id={monthWords}>{grid}</InPlaceFade>
+      </Reveal>
+      <View style={styles.part}>{below}</View>
     </View>
   )
+  return (
+    <Animated.View style={[styles.steps, seen]}>
+      {reduced ? (
+        // Each in the other's place while both are faded out.
+        wheelYear == null ? (
+          calendar
+        ) : (
+          yearStep
+        )
+      ) : (
+        <>
+          <Reveal gentle shown={wheelYear == null}>
+            {calendar}
+          </Reveal>
+          <Reveal gentle shown={wheelYear != null}>
+            {yearStep}
+          </Reveal>
+        </>
+      )}
+    </Animated.View>
+  )
 }
+
+/**
+ * A chosen day's fill with its white number, over the plain one. Each shape is
+ * a copy of its own, so a day that stays chosen fades from its old shape to
+ * its new one. A day not chosen since its month was drawn mounts nothing; one
+ * chosen as the month is drawn stands at once.
+ */
+const DayFill = React.memo(function DayFill({
+  day,
+  number,
+  shape
+}: {
+  day: string
+  number: number
+  shape: 'alone' | 'start' | 'middle' | 'end' | 'none'
+}): React.ReactElement | null {
+  const styles = getStyles(useTheme())
+  const [stood] = useState(shape !== 'none')
+  const [filled, setFilled] = useState(stood)
+  if (shape !== 'none' && !filled) setFilled(true)
+  if (shape === 'none' && !filled) return null
+  return (
+    <View
+      testID={`day-fill-${day}`}
+      aria-hidden
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.fill}
+    >
+      <InPlaceFade id={shape} appear={!stood}>
+        {shape !== 'none' && (
+          <View
+            style={[
+              styles.filled,
+              styles.selected,
+              (shape === 'alone' || shape === 'start') && styles.rangeStart,
+              (shape === 'alone' || shape === 'end') && styles.rangeEnd
+            ]}
+          >
+            <Text style={[styles.dayText, styles.selectedText]}>{number}</Text>
+          </View>
+        )}
+      </InPlaceFade>
+    </View>
+  )
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   calendar: {
@@ -282,11 +500,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     width: '100%' as const,
     alignSelf: 'center' as const
   },
-  presets: { gap: theme.rem(0.25) },
-  // The year sits centred over the gap between the top two pills.
+  steps: { width: '100%' as const },
+  // The calendar above its grid, and below it.
+  part: { gap: theme.rem(1) },
+  presets: { gap: theme.rem(0.5) },
   year: { alignItems: 'center' as const },
-  seasonRow: { flexDirection: 'row' as const, gap: theme.rem(0.75) },
-  season: { flex: 1 },
   yearStep: { gap: theme.rem(0.75), alignItems: 'stretch' as const },
   yearTitle: {
     color: theme.primaryTextColor,
@@ -301,12 +519,35 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.5)
   },
   month: { fontSize: theme.rem(1), color: theme.primaryTextColor },
+  // All the room between Previous and Next, and never less than the widest
+  // word: a name too long for one line breaks between its words.
+  monthBox: { flexGrow: 1, flexShrink: 0 },
+  // As wide as its words, taking no height and never seen.
+  monthRoom: { height: 0, opacity: 0, overflow: 'hidden' as const },
+  unseen: { opacity: 0 },
+  // As tall as two lines at any text size, whichever a month takes, in the
+  // height the buttons beside it have.
+  monthLines: { marginVertical: -theme.rem(0.125) },
+  // Over those lines, adding no width of its own to the box.
+  monthOver: {
+    position: 'absolute' as const,
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    justifyContent: 'center' as const
+  },
+  monthCentred: {
+    textAlign: 'center' as const,
+    lineHeight: theme.rem(1.25)
+  },
   title: {
     fontSize: theme.rem(1.25),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont
   },
-  grid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const },
+  grid: { width: '100%' as const },
+  week: { flexDirection: 'row' as const, alignItems: 'flex-start' as const },
   weekday: {
     width: '14.285714%' as const,
     textAlign: 'center' as const,
@@ -319,6 +560,20 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     marginVertical: theme.rem(0.125)
+  },
+  fill: {
+    position: 'absolute' as const,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    pointerEvents: 'none' as const
+  },
+  filled: {
+    width: '100%' as const,
+    aspectRatio: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const
   },
   selected: {
     backgroundColor: '#1769d2'

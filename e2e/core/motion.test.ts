@@ -191,6 +191,82 @@ describe('analyzeMotion', () => {
     ).to.deep.equal([])
   })
 
+  it('passes a view fading in behind a growing edge that uncovers it in one frame', () => {
+    const covered = [0.2, 0.77, 0.94].map(opacity => at(100, opacity, 20, 0))
+    expect(
+      analyzeMotion(samples({ row: [...covered, at(100)] }))
+    ).to.deep.equal([])
+    // However few the frames: the last of its fade counts, nearly whole.
+    expect(
+      analyzeMotion(
+        samples({
+          row: [at(100, 0.64, 20, 0), at(100, 0.95, 20, 0), at(100)]
+        })
+      )
+    ).to.deep.equal([])
+    // One that jumped from faint to full while covered never faded.
+    expect(
+      analyzeMotion(
+        samples({ row: [at(100, 0.2, 20, 0), at(100, 1, 20, 0), at(100)] })
+      ).map(f => f.kind)
+    ).to.deep.equal(['pop-in'])
+  })
+
+  it('passes a view fading out behind a shrinking edge that covers it in one frame', () => {
+    const covered = [0.6, 0.2, 0.04].map(opacity => at(100, opacity, 20, 0))
+    expect(
+      analyzeMotion(samples({ row: [at(100), ...covered, null] }))
+    ).to.deep.equal([])
+    // One covered whole, that never fades, still snaps off.
+    expect(
+      analyzeMotion(
+        samples({ row: [at(100), at(100, 1, 20, 0), at(100, 1, 20, 0), null] })
+      ).map(f => f.kind)
+    ).to.deep.equal(['pop-out'])
+  })
+
+  it('excuses nothing by a fade that was over, or not begun, while an edge hid it', () => {
+    const kinds = (row: Box[]): string[] =>
+      analyzeMotion(samples({ row })).map(f => f.kind)
+    const dim = [at(100, 0.5), at(100, 0.5), at(100, 0.5)]
+    const hidden = at(100, 1, 20, 0)
+    // At rest at half strength, then hidden, then whole in one frame.
+    expect(kinds([...dim, hidden, at(100)])).to.deep.equal(['pop-in'])
+    expect(kinds([at(100), hidden, ...dim])).to.deep.equal(['pop-out'])
+    // A fade behind an earlier edge is no part of this one's.
+    const faint = [at(100, 0.3, 20, 0), at(100, 0.6, 20, 0)]
+    expect(
+      kinds([...faint, at(100, 0.9), hidden, hidden, at(100)])
+    ).to.deep.equal(['pop-in'])
+  })
+
+  it('excuses nothing by a growing or shrinking edge with Reduce Motion on, where none may move', () => {
+    const faint = [0.2, 0.77, 0.94].map(opacity => at(100, opacity, 20, 0))
+    const kinds = (row: Array<Box | null>): string[] =>
+      analyzeMotion(samples({ row }), { reducedMotion: true }).map(f => f.kind)
+    expect(kinds([...faint, at(100)])).to.deep.equal(['pop-in'])
+    expect(kinds([at(100), ...faint.reverse(), null])).to.deep.equal([
+      'pop-out'
+    ])
+  })
+
+  it('passes a fade most of which fell between two frames far apart, and flags one that shows no fade', () => {
+    const slow = (row: Array<Box | null>, gap: number): string[] => {
+      const s = samples({ row })
+      s.frames.forEach((frame, i) => (frame.t = i * gap))
+      return analyzeMotion(s).map(f => f.kind)
+    }
+    // Gone but for a trace, or nearly nothing yet, 100 ms apart.
+    expect(slow([at(100), at(100), at(100, 0.02), null], 100)).to.deep.equal([])
+    expect(slow([null, at(100, 0.01), at(100), at(100)], 100)).to.deep.equal([])
+    // The same between frames a fade cannot hide between.
+    expect(slow([at(100), at(100), at(100, 0.02), null], 16)).to.deep.equal([
+      'pop-out'
+    ])
+    // Far apart, but never drawn in between.
+    expect(slow([at(100), at(100), null, null], 100)).to.deep.equal(['pop-out'])
+  })
+
   it('flags a view that is unclipped whole in one frame where it stands', () => {
     expect(
       analyzeMotion(samples({ row: [at(100, 1, 20, 0), at(100)] }))[0].kind
@@ -1028,6 +1104,18 @@ describe('SAMPLER', () => {
     expect(
       analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join(' → ')}`)
     ).to.deep.equal(['swap: Saved → Failed', 'pop-in: Network down'])
+  })
+
+  it('gives a thing named as one that left out of sight a track of its own', () => {
+    const { window, install } = samplerDom(
+      '<div id="host"><span id="old" data-rect="10,900,100,20">Summer</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('host')!.innerHTML =
+      '<span style="opacity: 0" data-rect="10,100,100,20">Summer</span>'
+    motion.sample()
+    expect(Object.keys(motion.stop().tracks)).to.have.length(2)
   })
 
   it('flags the text of a test id changing in one frame, keeping its name', () => {

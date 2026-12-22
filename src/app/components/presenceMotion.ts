@@ -140,7 +140,28 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
   )
 }
 
-const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
+/**
+ * On the web, before `box` goes by `FADE_OUT`: Reanimated then moves what it
+ * holds into a stand-in, where each `FADE_IN` that has played in it would
+ * play over again, so those are taken off first. (Reanimated takes off only
+ * animations made with values of their own, and one of those, once over,
+ * leaves its view out of the page's flow.)
+ */
+export function settleFades(box: unknown): void {
+  if (Platform.OS !== 'web' || box == null) return
+  const faded = (box as HTMLElement).querySelectorAll<HTMLElement>(
+    '[style*="FadeIn"]'
+  )
+  for (const node of faded)
+    if (node.style.animationName === 'FadeIn') node.style.animationName = ''
+}
+
+/**
+ * The web fades out over the first fifth of the transition and in over its
+ * last two, the apps over a half each: 80 ms out on both.
+ */
+const CROSS_FADE_MS = Platform.OS === 'web' ? 400 : 160
+const CROSS_FADE = FadingTransition.duration(CROSS_FADE_MS).reduceMotion(
   ReduceMotion.Never
 )
 
@@ -206,7 +227,9 @@ export function useEasedOpacity(
  * Motion on, it fades out where it was and in where it goes. On the web that
  * transition draws a view whose own size changed squashed, so there it is
  * given only in the render in which `arrangement`, which names what is above
- * it, changed.
+ * it, changed. One that changes again before that fade is over is given no
+ * other, which would start by showing the view whole: it comes back at its
+ * newest place in the fade under way.
  */
 export function useMovedTransition(
   arrangement: string
@@ -226,13 +249,29 @@ export function useMovedTransitions<K extends string>(
   const reduced = useMotionPreference(true)
   const last = useRef(arrangements)
   const was = last.current
+  // By the clock the fades themselves run on, which nobody can set.
+  const fadesUntil = useRef<Partial<Record<K, number>>>({})
+  const now = performance.now()
   useEffect(() => {
+    const before = last.current
+    if (before === arrangements) return
     last.current = arrangements
+    if (!reduced) return
+    const at = performance.now()
+    for (const key of Object.keys(arrangements) as K[])
+      if (
+        before[key] !== arrangements[key] &&
+        at >= (fadesUntil.current[key] ?? 0)
+      )
+        fadesUntil.current[key] = at + CROSS_FADE_MS
   })
   const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
   for (const key of Object.keys(arrangements) as K[])
     moves[key] =
-      reduced && (Platform.OS !== 'web' || was[key] !== arrangements[key])
+      reduced &&
+      (Platform.OS !== 'web' ||
+        (was[key] !== arrangements[key] &&
+          now >= (fadesUntil.current[key] ?? 0)))
         ? CROSS_FADE
         : undefined
   return moves as Record<K, BaseAnimationBuilder | undefined>

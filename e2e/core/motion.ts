@@ -89,6 +89,8 @@ const OPAQUE = 0.95
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
 const HOLD = 3
 const GONE = 0.02
+/** Two frames further apart than this can hide most of a fade (the shortest is 80 ms). */
+const SLOW_MS = 45
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 type Edge = (typeof EDGES)[number]
 
@@ -239,6 +241,15 @@ export function analyzeMotion(
       }
       return false
     }
+    // Whether it fades behind an edge that hides it whole: part transparent in
+    // more than one of the unbroken run of hidden frames from frame k on, or
+    // back from it (step -1).
+    const fadesHidden = (k: number, step: 1 | -1): boolean => {
+      let faint = 0
+      for (; series[k]?.[5] === 0; k += step)
+        if (box(k)[4] > GONE && box(k)[4] < 1) faint++
+      return faint > 1
+    }
     for (let i = 1; i < series.length; i++) {
       const a = series[i - 1]
       const b = series[i]
@@ -250,6 +261,17 @@ export function analyzeMotion(
         (x[5] === 0 || !inViewport(x, v)) &&
         Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) > jump
       const wasOff = hidden(a, b)
+      // Frames further apart than SLOW_MS, one of them mid-fade: the rest of
+      // the fade fell between them, drawn by a page too busy to be sampled.
+      const between = (x: Box | undefined): boolean =>
+        s.frames[i].t - s.frames[i - 1].t > SLOW_MS &&
+        x !== undefined &&
+        x[4] > 0 &&
+        x[4] < 1
+      // Already fading in with frames behind the edge of a box growing over
+      // it, which now uncovers it: it enters with the box.
+      // With Reduce Motion no edge grows or shrinks, so none excuses this.
+      const uncovered = opts.reducedMotion !== true && fadesHidden(i - 1, -1)
       // Mounted (or drawn from zero size) since the frame before: whole by
       // what of it the viewport holds. It enters with frames when it then
       // grows from small, or slides on from the edge.
@@ -273,6 +295,8 @@ export function analyzeMotion(
         !seen(a, v) &&
         (mounted ? wholeInView(b, v) : full(b, v)) &&
         !wasOff &&
+        !uncovered &&
+        !between(a) &&
         !entering
       ) {
         flags.push({
@@ -284,6 +308,9 @@ export function analyzeMotion(
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
       const goesOff = hidden(b, a)
+      // The mirror of `uncovered`: a box shrinking over it covers it, and it
+      // goes on fading out with frames behind that box's edge.
+      const covered = opts.reducedMotion !== true && fadesHidden(i, 1)
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)
       const leaving = unmounted && continues(i - 1, -1)
@@ -292,6 +319,8 @@ export function analyzeMotion(
         (unmounted ? wholeInView(a, v) : full(a, v)) &&
         !seen(b, v) &&
         !goesOff &&
+        !covered &&
+        !between(b) &&
         !leaving &&
         swaps.get(id) !== i
       ) {
@@ -609,9 +638,10 @@ export const SAMPLER = `(() => {
       // text: a new node takes the nearest such track (a leaving copy, a re-render).
       const leaving = new Map()
       for (const k in prev) {
-        // Nothing of it showed (past the viewport, or clipped away): it is not
-        // what appears in view now, which is judged as an arrival of its own.
-        if (seen.has(k) || prev[k][5] === 0) continue
+        // Nothing of it showed as it left (faded out, past the viewport, or
+        // clipped away): it is not what appears in view now, which is judged
+        // as an arrival of its own.
+        if (seen.has(k) || prev[k][4] === 0 || prev[k][5] === 0) continue
         const key = keyOf(tracks[k].label, tracks[k].content)
         const list = leaving.get(key)
         if (list) list.push(k)
