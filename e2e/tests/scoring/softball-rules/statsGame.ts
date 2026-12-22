@@ -359,6 +359,13 @@ export interface TableCheck {
   cells?: Array<{ row: string | number; column: string; value: string }>
   /** Rows whose name cell must not be a button. */
   plainRows?: string[]
+  /** Every column label, exactly and in order. */
+  labels?: string[]
+  /**
+   * Every row by its name, with each figure in `labels`' order: no row may
+   * be missing or extra, and rows are found by name, not by position.
+   */
+  rows?: Record<string, string[]>
 }
 
 /**
@@ -404,6 +411,16 @@ export function tablesScript(checks: TableCheck[]): string {
         if (at < 0) throw Error(table.heading + ' has no ' + name + ' row');
         const row = table.nameRows[at];
         if (row.querySelector('[role="button"]') || row.getAttribute('role') === 'button') throw Error(name + ' is a button');
+      }
+      if (check.labels && JSON.stringify(table.labels) !== JSON.stringify(check.labels)) throw Error(table.heading + ' labels read ' + JSON.stringify(table.labels) + ', not ' + JSON.stringify(check.labels));
+      if (check.rows) {
+        const drawn = table.names.slice(1);
+        const wanted = Object.keys(check.rows);
+        if (JSON.stringify([...drawn].sort()) !== JSON.stringify([...wanted].sort())) throw Error(table.heading + ' rows are ' + JSON.stringify(drawn) + ', not ' + JSON.stringify(wanted));
+        for (const name of wanted) {
+          const row = table.rows[table.names.indexOf(name)];
+          if (JSON.stringify(row) !== JSON.stringify(check.rows[name])) throw Error(table.heading + ' ' + name + ' reads ' + JSON.stringify(row) + ', not ' + JSON.stringify(check.rows[name]));
+        }
       }
     }
     return 'PASS';
