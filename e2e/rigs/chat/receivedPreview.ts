@@ -124,17 +124,14 @@ export function chromeBarForm(url: string): string {
 
 /**
  * Whether the URL bar's text names the opened URL: the same reduced form, or
- * a prefix of it ending at a path, query or fragment boundary (Chrome may show
- * only `host[:port]`). It always holds the host.
+ * the bare `host[:port]` Chrome elides it to. A partial path, or the path
+ * without its query or fragment, does not.
  */
 export function barShows(bar: string, url: string): boolean {
   const host = new URL(url).host
   let shown = bar.trim().replace(/^https?:\/\//, '')
   if (shown === host + '/') shown = host
-  const want = chromeBarForm(url)
-  if (shown === want) return true
-  if (shown.length < host.length || !want.startsWith(shown)) return false
-  return shown.endsWith('/') || '/?#'.includes(want.charAt(shown.length))
+  return shown === chromeBarForm(url) || shown === host
 }
 
 /**

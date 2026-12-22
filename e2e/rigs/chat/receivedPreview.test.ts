@@ -63,16 +63,28 @@ describe('browserInFront', function () {
     })
   })
 
-  it('a URL bar showing only the host is in front', function () {
+  it('a URL bar showing only the host is in front, a partial path is not', function () {
     expect(front(chromeTab('links.example.test')).front).to.equal('in-front')
     expect(front(chromeTab('links.example.test/')).front).to.equal('in-front')
     expect(
       front(chromeTab('https://links.example.test/articles/')).front
-    ).to.equal('in-front')
+    ).to.equal('other')
+  })
+
+  it('a URL bar missing the fragment or the query is other', function () {
+    expect(
+      front(chromeTab('links.example.test/articles/one?ref=chat')).front
+    ).to.equal('other')
+    expect(
+      front(chromeTab('links.example.test/articles/one#top')).front
+    ).to.equal('other')
+    expect(front(chromeTab('links.example.test/articles/one')).front).to.equal(
+      'other'
+    )
   })
 
   it('a title-only shows with no page text matches on the URL bar', function () {
-    const result = front(chromeTab('links.example.test/articles/one'), {
+    const result = front(chromeTab('links.example.test' + marker), {
       url,
       shows: title
     })
