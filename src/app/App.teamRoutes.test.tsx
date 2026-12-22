@@ -1076,6 +1076,10 @@ describe('a division’s and a league’s People tab, however the page is opened
       ])
       // The row reads the division again.
       expect(reads()).greaterThan(before)
+      // With Reduce Motion, its new dates once the old have faded.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
       expect(
         document.querySelector(`[aria-label="Time frame: Spring ${year}"]`)
       ).not.equals(null)
