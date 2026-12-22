@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -34,8 +34,11 @@ export const EASE_OUT = (progress: number): number => {
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
 export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
 
+const fadeOut = (): FadeOut =>
+  FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
+
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
+export const FADE_OUT = fadeOut()
 
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
@@ -88,4 +91,50 @@ export function useReorderedTransition(
   }, [order])
   if (!changed || dropped) return undefined
   return reduced ? CROSS_FADE : SLIDE
+}
+
+/** What a row is drawn with, on an `Animated.View`, for it to move. */
+export interface RowMotion {
+  layout?: BaseAnimationBuilder
+  entering?: BaseAnimationBuilder
+  exiting?: BaseAnimationBuilder
+}
+
+/** The motion of a row whose box is drawn anew instead (`ReducedCrossFade`). */
+const NO_MOTION: RowMotion = {}
+
+/**
+ * The motion of the rows of a box that eases its own height as one joins or
+ * leaves (`Reveal` with `resizes`), all of which `order` names: one that
+ * joins fades in, one that leaves fades out where it stood, and those below
+ * slide to their new places inside the box. With Reduce Motion on they have
+ * none.
+ *
+ * Call it in what goes with the rows. On the web Reanimated also fades out
+ * the rows of a list that is itself taken away, as copies over whatever came
+ * in its place (its `LayoutAnimationConfig` does nothing there), so there
+ * the list's own fade is turned off as it goes, before its rows do.
+ */
+export function useRowMotion(order: string): RowMotion {
+  const reduced = useMotionPreference(true)
+  const layout = useReorderedTransition(order, reduced)
+  // The rows of the first draw stand there at once.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const [exiting] = useState(fadeOut)
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return
+    exiting.reduceMotion(ReduceMotion.Never)
+    return () => {
+      exiting.reduceMotion(ReduceMotion.Always)
+    }
+  }, [exiting])
+  if (reduced) return NO_MOTION
+  return {
+    layout,
+    entering: drawn.current ? FADE_IN : undefined,
+    exiting
+  }
 }

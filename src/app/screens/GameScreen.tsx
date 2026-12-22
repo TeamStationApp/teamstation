@@ -20,7 +20,6 @@ import Animated from 'react-native-reanimated'
 
 import {
   asGameDetail,
-  type BoxScore as BoxScoreData,
   type GameDetail,
   type Highlight,
   type LineScoreSide,
@@ -73,9 +72,10 @@ import {
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
-import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
+import { useFadedChange } from '../components/useFadedChange'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -156,6 +156,7 @@ import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
 import { MembershipAccess } from './MembershipAccess'
 import { openableTeams as teamsWithAPage } from './openableTeams'
+import { useGameBox } from './useGameBox'
 import { VideoMembershipSheet } from './VideoMembershipSheet'
 
 export interface GamePlaybackReturn {
@@ -344,6 +345,27 @@ function teamStatsOf(
     away: side(linescore.away, linescore.home),
     home: side(linescore.home, linescore.away)
   }
+}
+
+/**
+ * The page under the header. A change of `arrangement`, which names what
+ * stands in the card and the pills, moves all that is under them, and can
+ * open another section: they ease it (`GameHeroCard`, `PillTabs`,
+ * `TabPages`), and with Reduce Motion on the page stays as it was until it
+ * has faded out.
+ */
+function EasedGamePage(props: {
+  gameId: string
+  arrangement: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const page = useFadedChange(props.children, props.arrangement, props.gameId)
+  const styles = getStyles(useTheme())
+  return (
+    <Animated.View style={[styles.tabPane, page.style]} testID="gameSection">
+      {page.value}
+    </Animated.View>
+  )
 }
 
 /**
@@ -701,6 +723,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // taking it again would leave a gap no frame covers, and a post in it would be
   // skipped once the subscription is held again.
   const isEvent = game?.eventKind === 'event'
+  // After the game, which says whether this is a non-member's, whose tables
+  // are kept for members.
+  const { box, hear: hearBox } = useGameBox({
+    client,
+    gameId,
+    game: refreshGame,
+    wanted:
+      tab === 'boxScore' &&
+      game != null &&
+      !game.nonMemberView &&
+      props.signedIn === true
+  })
   useEffect(() => {
     if (props.socket == null || isEvent) return
     gameHeld.current = 'asked'
@@ -737,7 +771,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          hearBox()
         }
       })
     } catch {
@@ -748,7 +782,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       gameHeld.current = 'asked'
       unsubscribe()
     }
-  }, [props.socket, gameId, isEvent, refreshGame])
+  }, [props.socket, gameId, isEvent, refreshGame, hearBox])
   const [canManageSchedule, setCanManageSchedule] = useState(false)
   useEffect(() => {
     setCanManageSchedule(false)
@@ -802,7 +836,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
-  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1112,7 +1145,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   useEffect(() => {
     setGame(undefined)
     setVideo(undefined)
-    setBox(undefined)
     setError(undefined)
     startedFromLink.current = false
     shown.current = false
@@ -1325,47 +1357,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     playbackAsks,
     props.signedIn,
     nonMemberView
-  ])
-
-  // Fetched when the tab is first opened, not with the game: most people come
-  // here to watch, and the box score is a second query against every play.
-  // After the game, too, which says whether this is a non-member's, whose
-  // tables are kept for members.
-  const gameLoaded = game != null
-  const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
-  useEffect(() => {
-    if (
-      tab !== 'boxScore' ||
-      !gameLoaded ||
-      nonMemberView ||
-      props.signedIn !== true
-    )
-      return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
-    client
-      .boxScore(gameId)
-      .then(rows => {
-        if (live) setBox(rows)
-      })
-      .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
-      })
-    return () => {
-      live = false
-    }
-  }, [
-    box,
-    client,
-    nonMemberView,
-    gameId,
-    gameLoaded,
-    tab,
-    reveals,
-    props.signedIn
   ])
 
   const playbackUrl = playback?.url ?? null
@@ -2334,6 +2325,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           still: Platform.OS === 'web' && tab === 'watch'
         }
 
+  const teamStats = nonMemberView ? null : teamStatsOf(game.linescore)
+  const statusLine = game.status === 'scheduled' ? '' : gameStatusLine(game)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
@@ -2378,7 +2371,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeName={game.homeTeamName}
         awayScore={game.awayScore}
         homeScore={game.homeScore}
-        status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
+        status={statusLine}
         live={game.isGameLive === true}
         // The hero's Live button stands in for the inline label. A game the
         // server calls live that gets no button (a scheduled game with
@@ -2404,11 +2397,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               )
         }
         dateNumberOfLines={0}
-        teamStats={nonMemberView ? null : teamStatsOf(game.linescore)}
+        teamStats={teamStats}
         onOpenAwayTeam={openSide(game.awayTeamId)}
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
+        // The game goes live, and ends, with the page on show.
+        eases
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -3005,6 +3000,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     </View>
   )
 
+  // What stands in the card and the pills: a change of it moves what is under.
+  const arrangement = JSON.stringify([
+    replayButton?.kind ?? null,
+    game.isGameLive === true ? null : statusLine,
+    teamStats?.away != null || teamStats?.home != null,
+    heroActions.length > 0,
+    pills.map(pill => pill.id)
+  ])
+
   return (
     <>
       {/* Every live pill on the page holds still while it stands down:
@@ -3012,7 +3016,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           nobody sees still commits the tree every frame on Android. */}
       <LivePillHeld value={standDown}>
         <View style={styles.watch}>
-          <View style={styles.tabPane} testID="gameSection">
+          <EasedGamePage gameId={gameId} arrangement={arrangement}>
             {/*
             Watch is a layout of its own, a full-height scroller like the
             sections' Screen, with the same hero and pills in the same place:
@@ -3092,7 +3096,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               right={theme.rem(1)}
               onPress={resumePlays}
             />
-          </View>
+          </EasedGamePage>
         </View>
       </LivePillHeld>
       {membershipWarning != null && props.signedIn !== null && (

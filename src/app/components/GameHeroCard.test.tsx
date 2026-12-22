@@ -3,8 +3,12 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { propsAbove } from '../../test/fiberProps'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { GameHeroCard } from './GameHeroCard'
+import { Reveal } from './Reveal'
 import { teamTint } from './teamTile'
 
 let root: Root | undefined
@@ -332,5 +336,75 @@ describe('GameHeroCard', function () {
       )
       expect(leaf(container, 'FINAL')).not.equals(undefined)
     })
+  })
+})
+
+describe('GameHeroCard on a page that stays on show', function () {
+  afterEach(restoreMotion)
+
+  const none = { h: 0, bb: 0, k: 0, hr: 0, e: 0, kDef: 0 }
+  const card = (
+    live: boolean,
+    eases: boolean | undefined
+  ): React.ReactElement => (
+    <ThemeProvider>
+      <GameHeroCard
+        {...oct4}
+        status={live ? '' : 'SUN 10:00 AM'}
+        live={live}
+        liveLabel={false}
+        eases={eases}
+        teamStats={live ? { away: none, home: none } : null}
+        actions={live ? <span>Score</span> : undefined}
+        replay={
+          live
+            ? { kind: 'live', label: 'Live', onPress: () => undefined }
+            : undefined
+        }
+      />
+    </ThemeProvider>
+  )
+  const draw = async (element: React.ReactElement): Promise<void> => {
+    await act(async () => {
+      root!.render(element)
+    })
+  }
+  /** The stats line, the actions and the Live button, as they are drawn. */
+  const rows = (): Array<HTMLElement | undefined> =>
+    ['Def:', 'Score', 'Live'].map(words => leaf(host!, words))
+  const shown = (node: HTMLElement): boolean[] =>
+    propsAbove<{ shown: boolean }>(node, Reveal).map(props => props.shown)
+
+  it('eases its lines in as the game goes live and out again, and fades the status', async function () {
+    await preferMotion(false)
+    await render(card(false, true))
+    expect(rows()).deep.equals([undefined, undefined, undefined])
+    const before = leaf(host!, 'SUN 10:00 AM')!
+    expect(propsAbove<{ id: string }>(before, CrossFade)[0].id).equals(
+      'status SUN 10:00 AM'
+    )
+    await draw(card(true, true))
+    for (const row of rows()) expect(shown(row!)).deep.equals([true])
+    await draw(card(false, true))
+    // `Reveal` takes them out: at once here, where nothing is laid out.
+    expect(rows()).deep.equals([undefined, undefined, undefined])
+  })
+
+  it('stands at once with Reduce Motion on, for its page to draw while it is faded out', async function () {
+    await preferMotion(true)
+    await render(card(false, true))
+    await draw(card(true, true))
+    for (const row of rows()) expect(shown(row!)).deep.equals([true])
+    await draw(card(false, true))
+    expect(rows()).deep.equals([undefined, undefined, undefined])
+  })
+
+  it('draws them bare for any other host', async function () {
+    await render(card(false, undefined))
+    await draw(card(true, undefined))
+    for (const row of rows()) {
+      expect(propsAbove(row!, Reveal)).length(0)
+      expect(propsAbove(row!, CrossFade)).length(0)
+    }
   })
 })
