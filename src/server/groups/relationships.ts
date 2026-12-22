@@ -42,7 +42,9 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
   const leagues = await db.selectFrom('leagues').select('id').execute()
   const parents = await db
     .selectFrom('season_team_parents')
+    .innerJoin('teams', 'teams.id', 'season_team_parents.team_id')
     .select(['team_id', 'season_id'])
+    .where('teams.kind', '=', 'full')
     .execute()
   return {
     teams: new Map(
