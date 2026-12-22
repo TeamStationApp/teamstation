@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { coordinateTimezone } from './coordinateTimezone'
+import { coordinateTimezone, offlineTimezone } from './coordinateTimezone'
 
 describe('coordinate time zones', () => {
   it('uses Google with bounded requests and never caches the selected point', async () => {
@@ -96,5 +96,42 @@ describe('coordinate time zones', () => {
       }
     }
     expect(calls).equals(0)
+  })
+  it('answers from the boundaries alone, null where they name no zone', () => {
+    expect(offlineTimezone(41.315, -6.511)).equals('Europe/Lisbon')
+    for (const [latitude, longitude] of [
+      [NaN, 0],
+      [0, Infinity],
+      [91, 0],
+      [0, -181]
+    ])
+      expect(
+        offlineTimezone(latitude, longitude, () => {
+          throw new Error('No such place to look up')
+        })
+      ).equals(null)
+    expect(offlineTimezone(1, 1, () => [])).equals(null)
+    expect(offlineTimezone(1, 2, () => ['Not/AZone', 'Asia/Tokyo'])).equals(
+      'Asia/Tokyo'
+    )
+  })
+  it('keeps the last 200 answers, those of no zone too', () => {
+    const looked: number[] = []
+    const ask = (longitude: number): string | null =>
+      offlineTimezone(-45, longitude, (_, at) => {
+        looked.push(at)
+        return at === 0 ? [] : ['Asia/Tokyo']
+      })
+    expect(ask(0)).equals(null)
+    expect(ask(0)).equals(null)
+    for (let at = 1; at < 200; at++) ask(at / 2)
+    // Asked again, the first is the newest, so the next one drops another.
+    ask(0)
+    ask(150)
+    expect(looked).lengthOf(201)
+    ask(0)
+    expect(looked).lengthOf(201)
+    ask(0.5)
+    expect(looked).lengthOf(202)
   })
 })

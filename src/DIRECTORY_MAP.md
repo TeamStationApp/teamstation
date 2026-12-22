@@ -15,10 +15,10 @@ Assessments: `app/assessments/`, `server/assessments/`, `common/leagueAssessment
 Umpires: `app/umpires/`, `server/umpires/`; sponsor features: `app/sponsors/`, `common/sponsors/`, `server/sponsors/`; scoreboards: `app/scoreboard/`, `common/scoreboard.ts`, `server/scoreboard/`.
 Statistics: `server/stats/`, `server/statsBuilder/`; read-only queries: `server/graphql/`.
 Video: `app/player/`, `app/stream/`, `server/media/`, `server/live/`, `server/ingest/`; recording orchestration: `server/director/`.
-Replay/narration: `app/replay/`, `common/replay/`, `server/replay/`; TV: `app/tv/`; ballpark rendering: `app/field/`.
+Replay/narration: `app/replay/`, `common/replay/`, `server/replay/`; game recaps: `server/recap/`; TV: `app/tv/`; ballpark rendering: `app/field/`.
 Dictation: `server/dictation/`; music/audio: `app/walkup/`; haptics: `app/feedback/`.
 Places/venues: `server/location/`, `server/venues/`; notifications: `server/notifications/`; mail: `server/email/`; OAuth: `app/oauth/`, `server/oauth/`; app sign-in links: `server/appLinks/`.
 Observability: `app/observability/`, `common/observability/`, `server/observability/`; error privacy: `common/sentry/`, `server/sentry/`.
 Build: `build.mjs`, `buildCsp.mjs`; native guidance: `MOBILE.md`; shared test harnesses/fixtures: `test/`; development utilities: `server/dev/`.
 
-Conventions: .native.ts/.native.tsx specialize native behavior; unsuffixed files usually serve web. Colocated .test/.spec files are unit tests, .integration.test files use real boundaries, .e2e files are explicit runs, and .models files are real-model evals that npm run test.models runs. Tests show intended behavior and edge cases. Keep this map within 4,000 characters; update it in the commit of structural source changes; name only indexed paths.
+Conventions: .native.ts/.native.tsx specialize native behavior; unsuffixed files usually serve web. .test/.spec files are unit tests, .integration.test files use real boundaries, .e2e files are explicit runs, and .models files are real-model evals (npm run test.models). Tests show intended behavior. Keep this map within 4,000 characters; update it in the commit of structural source changes; name only indexed paths.

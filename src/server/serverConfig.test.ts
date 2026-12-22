@@ -7,7 +7,7 @@ import {
   minimumProtocolOf,
   saveProtocolOf
 } from '../common/gameSocket'
-import { requestDatabaseUrl, tessSettings } from './serverConfig'
+import { recapSettings, requestDatabaseUrl, tessSettings } from './serverConfig'
 import { asServerConfig } from './serverConfigSchema'
 
 describe('API rate limit mode', () => {
@@ -204,5 +204,38 @@ describe('the database addresses', function () {
       ingest: 3,
       pushSender: 3
     })
+  })
+})
+
+describe('recap settings', function () {
+  it('writes no recap without a key of its own', function () {
+    expect(asServerConfig({}).recap).equals(undefined)
+    for (const recap of [undefined, {}, { apiKey: '' }, { apiKey: ' ' }])
+      expect(
+        recapSettings(
+          asServerConfig({
+            recap,
+            tess: { apiKey: 'tess-key' },
+            dictation: { apiKey: 'x', anthropic: { apiKey: 'dictation-key' } }
+          })
+        )
+      ).equals(null)
+  })
+
+  it('takes its key and address, Anthropic’s unless given', function () {
+    expect(
+      recapSettings(asServerConfig({ recap: { apiKey: ' recap-key ' } }))
+    ).deep.equals({
+      apiKey: 'recap-key',
+      baseUrl: 'https://api.anthropic.com/v1'
+    })
+    expect(
+      recapSettings(
+        asServerConfig({
+          recap: { apiKey: 'recap-key', baseUrl: 'http://127.0.0.1:1/v1' }
+        })
+      )?.baseUrl
+    ).equals('http://127.0.0.1:1/v1')
+    expect(() => asServerConfig({ recap: { apiKey: 42 } })).throws()
   })
 })
