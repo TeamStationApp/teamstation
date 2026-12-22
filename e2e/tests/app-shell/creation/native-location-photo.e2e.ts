@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { lstrings } from '../../../../src/app/locales/strings'
 import { ROOT } from '../../../core/manifest'
 import { masonCommand } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
@@ -69,12 +70,24 @@ async function relaunch(phone: Phone): Promise<void> {
   await phone.m.launchApp({ appId: phone.appId, stopApp: true })
 }
 
+/** What each field typed into here shows while it is empty. */
+const PLACEHOLDERS: Record<string, string> = {
+  City: 'Start typing a city',
+  'League name': lstrings.create_league_name_placeholder,
+  'Team name': 'Hawks'
+}
+
+/**
+ * Types into the field `label`. Android's tree lists an empty field by its
+ * placeholder and leaves out its label, so there it is found by that.
+ */
 async function typeIn(
   phone: Phone,
   label: string,
   text: string
 ): Promise<void> {
-  await typeIntoField(phone.m, { id: label, name: label }, text)
+  const name = phone.ios ? label : PLACEHOLDERS[label]
+  await typeIntoField(phone.m, { id: label, name }, text)
 }
 
 /** Presses the page's button, not the page title, which reads the same. */
@@ -127,17 +140,29 @@ async function expectPublic(
   expect(publicLocalityProblems(await answer.json(), expected)).deep.equals([])
 }
 
-/** The library photo's tile in the system picker, and its way out. */
-function picker(phone: Phone): { photo: string; cancel: () => Promise<void> } {
+/** The library photo's tile in the system picker, taking the one tapped, and its way out. */
+function picker(phone: Phone): {
+  photo: string
+  take: () => Promise<void>
+  cancel: () => Promise<void>
+} {
   return phone.ios
     ? {
         photo: '^Photo, .*',
+        take: async () => undefined,
         cancel: async () => {
           await phone.m.tapOn({ text: '^Cancel$', timeout: 15000 })
         }
       }
     : {
         photo: '^Photo taken.*',
+        // Newer Android pickers only check the tile and wait for Done; older
+        // ones are back in the app already. What is taken is asserted next.
+        take: async () => {
+          await phone.m
+            .tapOn({ text: '^Done$', timeout: 5000 })
+            .catch(() => undefined)
+        },
         cancel: async () => {
           await phone.m.back()
         }
@@ -330,11 +355,7 @@ export default defineHarness({
       await phone.m.assertNotVisible({ text: 'Your selected photo' })
       await phone.m.tapOn({ text: '^Add Photo$', timeout: 15000 })
       await phone.m.tapOn({ text: system.photo, index: 0, timeout: 30000 })
-      // Google Photos' picker waits for Done; the older one closes on the tap.
-      if (!phone.ios)
-        await phone.m
-          .tapOn({ text: '^Done$', timeout: 5000 })
-          .catch(() => undefined)
+      await system.take()
       await phone.m.assertVisible({
         text: 'Your selected photo',
         timeout: 30000

@@ -30,7 +30,13 @@ import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
-import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  settleFades,
+  SIZE_EASE
+} from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -642,6 +648,7 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
+      settleFades(inner.current)
       gone()
       return
     }
@@ -743,9 +750,11 @@ function MovingReveal({
         style={[
           {
             paddingTop: gapBefore + room,
-            paddingBottom: gapAfter + room,
-            paddingHorizontal: room
+            paddingBottom: gapAfter + room
           },
+          // Not given where there is none (on the web): written on the view
+          // itself, it would win over the padding `style` gives.
+          room > 0 && { paddingHorizontal: room },
           room > 0 && through,
           style
         ]}

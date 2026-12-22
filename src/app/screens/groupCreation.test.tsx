@@ -1,7 +1,8 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import {
   asGameSummary,
@@ -22,12 +23,23 @@ import {
   seasonTimeFrames
 } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
+import { copyOf, faintestDuring, seenDuring } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import {
+  finishModals,
+  layOutAll,
+  preferMotion,
+  settle as settleFor
+} from '../../test/gameFormDom'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { Button, type ButtonProps } from '../components/Button'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
+import { Modal } from '../components/Modal'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { divisionParticipantDestination } from '../navigation/divisionParticipant'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -35,6 +47,7 @@ import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupScreen } from './GroupScreen'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
+import { LocationScreen } from './LocationScreen'
 import { NodeAdministrationScreen } from './NodeAdministrationScreen'
 import {
   NotificationDetailScreen,
@@ -64,7 +77,7 @@ async function mount(element: React.ReactElement): Promise<void> {
 }
 async function press(label: string): Promise<void> {
   const node = [
-    ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ...document.querySelectorAll<HTMLElement>('[role="button"], [role="radio"]')
   ].find(
     node => (node.getAttribute('aria-label') ?? node.textContent) === label
   )
@@ -135,6 +148,15 @@ const notification: Notification = {
 }
 
 describe('creation and organization interface behavior', () => {
+  // Moving, a step turns at once; with Reduce Motion on, once faded out.
+  let putBack = (): void => {}
+  beforeEach(() => {
+    putBack = preferMotion(false)
+  })
+  afterEach(() => {
+    putBack()
+  })
+
   it('labels a division by kind and league in search, and by its dates in group linking', async () => {
     const api = client()
     const division = {
@@ -1113,21 +1135,38 @@ describe('creation and organization interface behavior', () => {
     await fill('Division name', 'Demo Classic')
     await press('Continue')
     const named = (label: string): HTMLElement | undefined =>
-      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[role="button"], [role="radio"]'
+        )
+      ].find(
         node => (node.getAttribute('aria-label') ?? node.textContent) === label
+      )
+    const chosen = (): string[] =>
+      [...document.querySelectorAll('[role="radio"][aria-checked="true"]')].map(
+        node => node.textContent ?? ''
       )
     const body = (): string => document.body.textContent ?? ''
     expect(body()).includes(
       'Choose a reference time frame. Games can still be scheduled outside it.'
     )
     const presets = seasonTimeFrames()
-    for (const { label } of presets) expect(named(label)).not.equals(undefined)
+    for (const { label } of presets)
+      expect(named(label)?.getAttribute('role')).equals('radio')
+    expect(chosen()).deep.equals([])
     expect(named('Custom time frame')).equals(undefined)
     expect(named('Continue')!.getAttribute('aria-disabled')).equals('true')
 
     // A preset's range, read once, in the row under the presets.
     const [preset] = presets
     await press(preset.label)
+    expect(chosen()).deep.equals([preset.label])
+    // Continue is the step's one filled button.
+    expect(
+      propsOf<ButtonProps>(Button)
+        .filter(({ kind }) => kind == null || kind === 'primary')
+        .map(({ label }) => label)
+    ).deep.equals(['Continue'])
     const range = formatDateRange(preset.startsOn, preset.endsOn)
     expect(named(`Dates: ${range}`)).not.equals(undefined)
     expect(body().split(range).length - 1).equals(1)
@@ -1145,6 +1184,9 @@ describe('creation and organization interface behavior', () => {
     await press('Use this range')
     const custom = formatDateRange(`${month}05`, `${month}20`)
     expect(named(`Dates: ${custom}`)).not.equals(undefined)
+    expect(chosen()).deep.equals([])
+    // The old range has gone once it has faded out.
+    await settle()
     expect(body()).not.includes(range)
     await press('Continue')
     await press('Use initials')
@@ -1164,15 +1206,23 @@ describe('creation and organization interface behavior', () => {
     )
     await fill('Division name', 'Demo Classic')
     await press('Continue')
+    // The step before, and its Cancel, have faded out.
+    await settle()
     const dates = [...document.querySelectorAll<HTMLElement>('*')].find(
       node => node.children.length === 0 && node.textContent === 'Dates'
     )!
     // The card's own light surface, under its dark text.
     expect(getComputedStyle(dates).color).equals('rgb(31, 36, 24)')
+    // A card's gap stands between the presets' card and its own.
+    expect(
+      getComputedStyle(
+        document.querySelector('[role="radiogroup"]')!.parentElement!
+      ).gap
+    ).equals('16px')
     await press('Dates: Not set')
-    const month = document.querySelector(
-      '[aria-label="Next month"]'
-    )!.previousElementSibling!
+    const month = document
+      .querySelector('[aria-label="Next month"]')!
+      .previousElementSibling!.querySelector('[dir="auto"]')!
     const [red, green, blue] = [1, 3, 5].map(at =>
       parseInt(tsDark.primaryTextColor.slice(at, at + 2), 16)
     )
@@ -1180,6 +1230,7 @@ describe('creation and organization interface behavior', () => {
       `rgb(${red}, ${green}, ${blue})`
     )
     await press('Cancel')
+    await finishModals()
     expect(document.querySelector('[aria-label="Next month"]')).equals(null)
   })
   it('holds a division back until its league’s details load, and retries them', async () => {
@@ -1261,6 +1312,9 @@ describe('creation and organization interface behavior', () => {
     expect(document.body.textContent).includes('Nothing matches.')
   })
   it('keeps new group actions bound to their route after a previous foreground response arrives', async () => {
+    // A tab's page is there at once, rather than sliding in.
+    putBack()
+    putBack = preferMotion(true)
     const api = client()
     const league = {
       ...group,
@@ -1594,4 +1648,516 @@ describe('creation and organization interface behavior', () => {
     await press('Sent')
     await press('History')
   })
+})
+
+describe('creation and organization interface behavior, moving', () => {
+  let putBack: (() => void) | undefined
+  afterEach(() => {
+    putBack?.()
+    putBack = undefined
+  })
+  /** The smallest element that reads `words`. */
+  const leaf = (words: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('*')].find(
+      node => node.children.length === 0 && node.textContent === words
+    )
+  /** Whether the `Reveal` that holds `node` shows it; none, and it stands. */
+  const revealed = (node: Element | null | undefined): boolean | undefined => {
+    const above = node == null ? [] : propsAbove<RevealProps>(node, Reveal)
+    return above.length === 0 ? undefined : above[0].shown !== false
+  }
+  const button = (label: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      node => node.textContent === label
+    )!
+  const input = (label: string): Element | null =>
+    document.querySelector(`input[aria-label="${label}"]`)
+  const settled = async (): Promise<void> => {
+    await settle()
+    await settle()
+  }
+  const team = async (api: TeamStationClient): Promise<void> => {
+    putBack = preferMotion(false)
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="team"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+  }
+
+  it('gives one step’s place to the next, its button’s words and focus going on', async () => {
+    putBack = preferMotion(false)
+    await mount(
+      <CreateGroupScreen
+        client={client()}
+        kind="division"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+    await fill('Division name', 'Demo Classic')
+    await layOutAll()
+    // The old step is drawn as it goes, while the new one comes.
+    const words = (): HTMLElement | undefined => leaf('Previous step')
+    const seen = await seenDuring(
+      async () => {
+        await press('Continue')
+      },
+      () => ({
+        going: revealed(input('Division name')) === false,
+        coming:
+          revealed(document.querySelector('[role="radiogroup"]')) === true,
+        faded: words() != null && copyOf(words()!).opacity < 1
+      })
+    )
+    expect(seen.some(at => at.going && at.coming)).equals(true)
+    expect(seen.some(at => at.faded)).equals(true)
+    await settled()
+    expect(input('Division name')).equals(null)
+    await press(seasonTimeFrames()[0].label)
+    await press('Continue')
+    await press('Use initials')
+    // At rest first: called back before its fade out had begun, "Continue"
+    // would stand as it was, and not fade in.
+    await settled()
+    // Back a step, "Create Division" gives way to "Continue" under the focus.
+    button('Create Division').focus()
+    const faintest = await faintestDuring(
+      async () => {
+        await press('Previous step')
+      },
+      () => leaf('Continue')
+    )
+    expect(faintest).lessThan(1)
+    expect(document.activeElement).equals(button('Continue'))
+  })
+
+  it('with Reduce Motion on, turns to the next step while the card is faded out, the focus going on', async () => {
+    putBack = preferMotion(true)
+    await mount(
+      <CreateGroupScreen
+        client={client()}
+        kind="division"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+    await fill('Division name', 'Demo Classic')
+    button('Continue').focus()
+    const was = button('Continue')
+    await act(async () => {
+      was.click()
+    })
+    // Still the step it was, on its way out.
+    expect(input('Division name')).not.equals(null)
+    await settleFor(200)
+    // Drawn anew, with nothing of the old step left to fade over the new.
+    expect(input('Division name')).equals(null)
+    expect(document.querySelector('[role="radiogroup"]')).not.equals(null)
+    expect(button('Continue')).not.equals(was)
+    expect(document.activeElement).equals(button('Continue'))
+    expect(leaf('Previous step')).not.equals(undefined)
+    // And back, from the other button.
+    button('Previous step').focus()
+    await act(async () => {
+      button('Previous step').click()
+    })
+    await settleFor(200)
+    expect((input('Division name') as HTMLInputElement).value).equals(
+      'Demo Classic'
+    )
+    expect(document.activeElement).equals(button('Cancel'))
+  })
+
+  it('with Reduce Motion on, makes presses inside one fade in turn, passing no step unchecked', async () => {
+    putBack = preferMotion(true)
+    await mount(
+      <CreateGroupScreen
+        client={client()}
+        kind="division"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+    /** Presses each of the buttons now drawn, before the card has faded out. */
+    const quickly = async (...labels: string[]): Promise<void> => {
+      for (const label of labels)
+        await act(async () => {
+          button(label).click()
+        })
+      await settleFor(200)
+      await settle()
+    }
+    const step = (): string =>
+      input('Division name') != null
+        ? 'name'
+        : document.querySelector('[role="radiogroup"]') != null
+          ? 'range'
+          : 'photo'
+    await fill('Division name', 'Demo Classic')
+    await quickly('Continue', 'Continue')
+    expect(step()).equals('range')
+    await press(seasonTimeFrames()[0].label)
+    await settle()
+    button('Previous step').focus()
+    await quickly('Continue', 'Previous step')
+    expect(step(), 'on, and back').equals('range')
+    expect(document.activeElement).equals(button('Previous step'))
+    await quickly('Continue')
+    expect(step()).equals('photo')
+    await quickly('Previous step', 'Previous step', 'Previous step')
+    expect(step(), 'back no further than the first').equals('name')
+    // The last step's button goes back to it, rather than creating.
+    await quickly('Continue')
+    await quickly('Continue')
+    await press('Use initials')
+    await settle()
+    await quickly('Previous step', 'Create Division')
+    expect(step()).equals('photo')
+  })
+
+  it('reads its parent’s details once, though its host gives the parent anew each time it draws', async () => {
+    const api = client()
+    const asked: string[] = []
+    api.group = async ({ id }) => {
+      asked.push(id)
+      return detail
+    }
+    putBack = preferMotion(false)
+    let draw = (_id: string): void => {}
+    function Host(): React.ReactElement {
+      const [id, setId] = React.useState('league_a')
+      const [, again] = React.useState(0)
+      draw = next => {
+        setId(next)
+        again(count => count + 1)
+      }
+      return (
+        <CreateGroupScreen
+          client={api}
+          kind="season"
+          parent={{ kind: 'league', id }}
+          onCreated={() => {}}
+          onCancel={() => {}}
+        />
+      )
+    }
+    await mount(<Host />)
+    for (let times = 0; times < 3; times++)
+      await act(async () => {
+        draw('league_a')
+      })
+    expect(asked).deep.equals(['league_a'])
+    await act(async () => {
+      draw('league_b')
+    })
+    expect(asked).deep.equals(['league_a', 'league_b'])
+  })
+
+  for (const { reduced, reading } of [
+    { reduced: true, reading: true },
+    { reduced: false, reading: true },
+    { reduced: true, reading: false }
+  ])
+    it(`on a phone, ${reading ? 'moves a screen reader to' : 'with no screen reader on, tells it nothing of'} the button drawn in place of the one pressed${reduced ? ', with Reduce Motion' : ''}`, async () => {
+      putBack = preferMotion(reduced)
+      const info = AccessibilityInfo as unknown as Record<string, unknown>
+      const { sendAccessibilityEvent: send, isScreenReaderEnabled: asks } = info
+      const os = Platform.OS
+      const sent: unknown[] = []
+      info.isScreenReaderEnabled = async () => reading
+      info.sendAccessibilityEvent = (node: unknown, event: string) => {
+        sent.push([event, node])
+      }
+      Platform.OS = 'ios'
+      try {
+        await mount(
+          <CreateGroupScreen
+            client={client()}
+            kind="division"
+            onCreated={() => {}}
+            onCancel={() => {}}
+          />
+        )
+        await settle()
+        await fill('Division name', 'Demo Classic')
+        const go = async (label: string): Promise<void> => {
+          await act(async () => {
+            button(label).click()
+          })
+          await settled()
+        }
+        await go('Continue')
+        // Moving, a button whose words stay is the same one: it has the reader.
+        const first = reading && reduced ? [['focus', button('Continue')]] : []
+        expect(sent).deep.equals(first)
+        sent.length = 0
+        await go('Previous step')
+        expect(sent).deep.equals(reading ? [['focus', button('Cancel')]] : [])
+      } finally {
+        await act(async () => root?.unmount())
+        root = undefined
+        Platform.OS = os
+        info.sendAccessibilityEvent = send
+        info.isScreenReaderEnabled = asks
+      }
+    })
+
+  it('with Reduce Motion on, takes a new range while its card is faded out, the choice made at once', async () => {
+    putBack = preferMotion(true)
+    await mount(
+      <CreateGroupScreen
+        client={client()}
+        kind="season"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+    await fill('Season name', 'Demo Classic')
+    await press('Continue')
+    await settleFor(200)
+    const [preset] = seasonTimeFrames()
+    await act(async () => {
+      document.querySelectorAll<HTMLElement>('[role="radio"]')[0].click()
+    })
+    expect(
+      document.querySelector('[role="radio"][aria-checked="true"]')?.textContent
+    ).equals(preset.label)
+    const dates = (): string | null =>
+      document
+        .querySelector('[role="button"][aria-label^="Dates"]')!
+        .getAttribute('aria-label')
+    expect(dates()).equals('Dates: Not set')
+    await settleFor(300)
+    expect(dates()).equals(
+      `Dates: ${formatDateRange(preset.startsOn, preset.endsOn)}`
+    )
+  })
+
+  it('grows its loading line, its error with Retry and a refused create in and out', async () => {
+    const api = client()
+    let answer: (error?: Error) => void = () => {}
+    api.group = async () =>
+      await new Promise((resolve, reject) => {
+        answer = error => {
+          if (error == null) resolve(detail)
+          else reject(error)
+        }
+      })
+    let refused = true
+    api.createGroup = async fields => {
+      if (refused) throw new Error('Save offline')
+      return { id: 'd', kind: 'division', name: fields.name, imageUrl: null }
+    }
+    putBack = preferMotion(false)
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="division"
+        parent={{ kind: 'league', id: 'league_demo' }}
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settle()
+    expect(revealed(leaf('Loading parent details…'))).equals(true)
+    await layOutAll()
+    await settled()
+    await act(async () => {
+      answer(new Error('League offline'))
+    })
+    expect(revealed(leaf('Loading parent details…'))).equals(false)
+    expect(revealed(leaf('League offline'))).equals(true)
+    expect(revealed(button('Retry parent details'))).equals(true)
+    await layOutAll()
+    await settled()
+    await press('Retry parent details')
+    // It goes with the words it had, as the loading line takes its place.
+    expect(revealed(leaf('League offline'))).equals(false)
+    expect(revealed(leaf('Loading parent details…'))).equals(true)
+    await layOutAll()
+    await settled()
+    await act(async () => {
+      answer()
+    })
+    expect(revealed(leaf('Loading parent details…'))).equals(false)
+    await settled()
+    expect(leaf('League offline')).equals(undefined)
+
+    await fill('Division name', 'Demo Classic')
+    await press('Continue')
+    await press(seasonTimeFrames()[0].label)
+    await settled()
+    // In a league it has no photo to ask for: this is the last step.
+    await press('Create Division')
+    expect(revealed(leaf('Save offline'))).equals(true)
+    refused = false
+    await layOutAll()
+    await settled()
+    await press('Previous step')
+    expect(revealed(leaf('Save offline'))).equals(false)
+  })
+
+  it('keeps the location sheet drawn as it slides away, and presses nothing then', async () => {
+    await team(client())
+    await fill('Team name', 'Demo Hawks')
+    await press('Continue')
+    await settled()
+    const sheet = (): { visible?: boolean } | undefined =>
+      propsOf<{ visible?: boolean; animationType?: string }>(Modal).find(
+        props => props.animationType === 'slide'
+      )
+    const location = (): React.ComponentProps<typeof LocationScreen> =>
+      propsOf<React.ComponentProps<typeof LocationScreen>>(LocationScreen)[0]
+    expect(sheet()).equals(undefined)
+    const open = async (): Promise<void> => {
+      const row = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(node =>
+        // Named for the city once one is saved.
+        /location|Demo City/i.test(
+          node.getAttribute('aria-label') ?? node.textContent ?? ''
+        )
+      )!
+      await act(async () => {
+        row.click()
+      })
+    }
+    await open()
+    expect(sheet()!.visible).equals(true)
+    const { onSave, onCancel } = location()
+    await act(async () => {
+      onCancel()
+    })
+    expect(sheet()!.visible).equals(false)
+    await open()
+    expect(sheet()!.visible).equals(true)
+    const place = {
+      city: 'Demo City',
+      region: 'Demo Region',
+      country: 'US',
+      placeId: null,
+      timezone: 'America/New_York'
+    }
+    await act(async () => {
+      await location().onSave(place)
+    })
+    expect(sheet()!.visible).equals(false)
+    expect(document.body.textContent).includes('Demo City')
+    // Leaving, it reads as it did, and takes no second choice.
+    const leaving = location()
+    if (leaving != null) expect(leaving.current).equals(null)
+    if (leaving != null)
+      await act(async () => {
+        await leaving.onSave({ ...place, city: 'Other City' })
+      })
+    expect(document.body.textContent).not.includes('Other City')
+    // Opened again, it reads the city saved.
+    await open()
+    expect(location().current).deep.equals(place)
+    expect(onSave).not.equals(undefined)
+  })
+
+  it('fades the location sheet in with Reduce Motion on, rather than sliding it', async () => {
+    putBack = preferMotion(true)
+    await mount(
+      <CreateGroupScreen
+        client={client()}
+        kind="team"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await settled()
+    await fill('Team name', 'Demo Hawks')
+    await press('Continue')
+    await settled()
+    const row = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(node => /location/i.test(node.getAttribute('aria-label') ?? ''))!
+    await act(async () => {
+      row.click()
+    })
+    expect(
+      propsOf<{ animationType?: string }>(Modal).map(
+        props => props.animationType
+      )
+    ).includes('fade')
+  })
+
+  for (const animated of [true, false])
+    it(`${animated ? 'moves' : 'swaps at once'} the photo, the initials and the photo error`, async () => {
+      putBack = preferMotion(false)
+      const heard: string[] = []
+      let pick: () => Promise<{
+        contentType: 'image/png'
+        base64: string
+      }> = async () => ({ contentType: 'image/png', base64: 'AAAA' })
+      function Host(): React.ReactElement {
+        const [value, setValue] =
+          React.useState<
+            React.ComponentProps<typeof GroupPictureChooser>['value']
+          >()
+        return (
+          <GroupPictureChooser
+            client={client()}
+            name="Demo Hawks"
+            group={{ kind: 'team', id: null }}
+            animated={animated}
+            value={value}
+            onChange={setValue}
+            onError={error => heard.push(error)}
+            pickPhoto={async () => await pick()}
+          />
+        )
+      }
+      await mount(<Host />)
+      await settle()
+      const image = (): Element | null =>
+        document.querySelector('[aria-label="Your selected photo"]')
+      await press('Use initials')
+      expect(revealed(leaf('Initials selected.'))).equals(
+        animated ? true : undefined
+      )
+      await layOutAll()
+      const seen = await seenDuring(
+        async () => {
+          await press('Add Photo')
+        },
+        () => revealed(leaf('Initials selected.'))
+      )
+      expect(revealed(image())).equals(animated ? true : undefined)
+      // The initials go as the photo comes; without motion they have gone.
+      if (animated) expect(seen).includes(false)
+      else expect(leaf('Initials selected.')).equals(undefined)
+      await settled()
+      const first = animated ? copyOf(image()!).view : undefined
+      pick = async () => ({ contentType: 'image/png', base64: 'BBBB' })
+      if (animated) {
+        const faintest = await faintestDuring(async () => {
+          await press('Add Photo')
+        }, image)
+        expect(copyOf(image()!).view).not.equals(first)
+        expect(faintest).lessThan(1)
+      } else {
+        await press('Add Photo')
+        expect(propsOf(Reveal)).deep.equals([])
+      }
+      pick = async () => {
+        throw new Error('That file is not a photo')
+      }
+      await press('Add Photo')
+      expect(revealed(leaf('That file is not a photo'))).equals(
+        animated ? true : undefined
+      )
+      expect(heard.at(-1)).equals('That file is not a photo')
+    })
 })

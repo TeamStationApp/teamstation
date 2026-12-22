@@ -192,7 +192,7 @@ const FIND_NAMED = `function (named) {
     return exact.indexOf(name) >= 0 ||
       starts.some(function (s) { return name.indexOf(s) === 0 })
   }
-  var nodes = document.querySelectorAll('[role="button"], [role="tab"]')
+  var nodes = document.querySelectorAll('[role="button"], [role="tab"], [role="radio"]')
   var found = null
   for (var i = 0; i < nodes.length; i++) {
     var node = nodes[i]
@@ -256,7 +256,7 @@ export async function bringIntoView(
   })
 }
 
-/** Presses the button or tab labelled or reading exactly `name`. */
+/** Presses the button, tab or radio row labelled or reading exactly `name`. */
 export async function pressNamed(web: WebSession, name: string): Promise<void> {
   await press(web, { exact: [name] })
 }

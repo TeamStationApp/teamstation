@@ -42,16 +42,19 @@ const CALENDAR = {
  */
 async function rangeStyle(web: Web): Promise<RangeStyle> {
   return await web.web.evaluate(() => {
+    // A chosen day's fill is drawn over the day, with a white number of its own.
+    const number = (day: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="day-fill-${day}"] [dir="auto"]`
+      )!
     const style = (day: string): CSSStyleDeclaration =>
-      getComputedStyle(document.querySelector(`[aria-label="${day}"]`)!)
+      getComputedStyle(number(day).parentElement!)
     return {
       blue: style('2026-10-08').backgroundColor,
       left: style('2026-10-08').borderTopLeftRadius,
       cutoff: style('2026-10-11').borderTopRightRadius,
       continuation: style('2026-10-12').borderTopLeftRadius,
-      white: getComputedStyle(
-        document.querySelector('[aria-label="2026-10-12"]')!.firstElementChild!
-      ).color
+      white: getComputedStyle(number('2026-10-12')).color
     }
   })
 }

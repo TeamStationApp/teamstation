@@ -13,16 +13,18 @@ import {
   TextInput,
   View
 } from 'react-native'
-import {
+import Animated, {
   type BaseAnimationBuilder,
   LinearTransition
 } from 'react-native-reanimated'
 
+import { motionAbove } from '../../test/fiberProps'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
 import {
+  FADE_IN,
   useMovedTransition,
   useMovedTransitions,
   useReorderedRows
@@ -35,6 +37,11 @@ const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
 let root: Root | undefined
 let host: HTMLDivElement
+
+const leaf = (words: string): Element =>
+  [...host.querySelectorAll('[dir="auto"]')].find(
+    node => node.textContent === words
+  )!
 
 async function wait(ms: number): Promise<void> {
   await act(async () => {
@@ -1121,6 +1128,10 @@ describe('Reveal, on the phones', () => {
     // Reanimated draws what it is given in its next frame.
     await wait(40)
     expect(heightOf()).equals('40px')
+    // At rest too it scrolls: React Native's layout would squeeze words that
+    // come to need another line into the height they had, and it would never
+    // hear that they are taller.
+    expect(outer()!.style.overflowY).equals('scroll')
     // Its children have room around them for their shadows, which it would
     // otherwise cut, where they stand.
     const inner = getComputedStyle(outer()!.firstElementChild!)
@@ -1129,6 +1140,7 @@ describe('Reveal, on the phones', () => {
     expect([box.marginLeft, box.marginBottom]).deep.equals(['-8px', '-8px'])
     heights.r = 100
     await render(view('Three lines'))
+    expect(outer()!.style.overflowY).equals('scroll')
     // Drawn at the height they had, it starts easing at once: a frame may
     // already have passed.
     const start = parseFloat(heightOf())
@@ -1806,6 +1818,32 @@ describe('Reveal, still', () => {
 })
 
 describe('Reveal, with Reduce Motion on', () => {
+  it('goes without what had faded in inside it fading in again', async () => {
+    await prefer(true)
+    let left = ''
+    const fade = (): string => leaf('Inside').parentElement!.style.animationName
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal
+        testID="r"
+        shown={shown}
+        onGone={() => {
+          // Its last render, which Reanimated's copy fades from.
+          left = fade()
+        }}
+      >
+        <Animated.View entering={FADE_IN}>
+          <Text>Inside</Text>
+        </Animated.View>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(50)
+    expect(fade()).equals('FadeIn')
+    left = 'not yet'
+    await render(view(false))
+    expect(left).equals('')
+  })
+
   it('stands at its height as it fades in, and goes at once, fading over the page', async () => {
     await prefer(true)
     let gone = 0
@@ -1824,6 +1862,8 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(outer()).not.equals(null)
     // No height of its own to ease: nothing grows.
     expect(heightOf()).equals('')
+    // Standing, it has no exit: it goes with a dialog that closes around it.
+    expect(motionAbove(leaf('Field 1')).props.exiting).equals(undefined)
     await layOut(40)
     expect(heightOf()).equals('')
     await render(view(false))
@@ -2092,6 +2132,32 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+
+  it('gives a view moved again while it cross-fades no second one, and one once that is over', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const record = (moved: BaseAnimationBuilder | undefined): void => {
+      seen.push(moved)
+    }
+    // Whatever the day's clock says, stopped here.
+    const clock = Date.now
+    const stopped = clock()
+    Date.now = () => stopped
+    try {
+      await prefer(true)
+      await render(<Moved arrangement="a" seen={record} />)
+      await wait(0)
+      await render(<Moved arrangement="b" seen={record} />)
+      expect(seen.at(-1)).not.equals(undefined)
+      await wait(100)
+      await render(<Moved arrangement="c" seen={record} />)
+      expect(seen.at(-1)).equals(undefined)
+      await wait(420)
+      await render(<Moved arrangement="d" seen={record} />)
+      expect(seen.at(-1)).not.equals(undefined)
+    } finally {
+      Date.now = clock
+    }
   })
 })
 

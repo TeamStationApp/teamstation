@@ -60,6 +60,8 @@ export interface ButtonProps {
   testID?: string
   /** Points the target reaches past a shell drawn shorter than 48. */
   hitSlop?: number
+  /** Given what is pressed, for a host that moves the focus to it. */
+  pressRef?: React.RefCallback<React.ComponentRef<typeof Pressable>>
 }
 
 /**
@@ -97,7 +99,8 @@ export function Button(props: ButtonProps): React.ReactElement {
     testID,
     hitSlop,
     fit,
-    fadeLabel
+    fadeLabel,
+    pressRef
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -148,7 +151,14 @@ export function Button(props: ButtonProps): React.ReactElement {
       disabled={inert}
       hitSlop={hitSlop}
       onPress={onPress}
-      ref={fitted.box}
+      ref={
+        pressRef == null
+          ? fitted.box
+          : node => {
+              fitted.box.current = node
+              pressRef(node)
+            }
+      }
       onLayout={fitted.handleLayout}
       style={({ pressed }) => [
         styles.base,

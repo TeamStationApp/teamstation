@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -21,7 +21,14 @@ import {
 import { seasonTimeFrames } from '../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
-import { fill, find, press, settle, text } from '../test/gameFormDom'
+import {
+  fill,
+  find,
+  preferMotion,
+  press,
+  settle,
+  text
+} from '../test/gameFormDom'
 import { App } from './App'
 
 const proto = TeamStationClient.prototype
@@ -182,10 +189,10 @@ afterEach(async () => {
   for (const [name, descriptor] of Object.entries(originals))
     Object.defineProperty(proto, name, descriptor)
 })
-/** A tab, by its name. */
+/** A tab, or a season's row, by its name. */
 async function pressTab(name: string): Promise<void> {
   const tab = document.querySelector<HTMLElement>(
-    `[role="tab"][aria-label="${name}"]`
+    `:is([role="tab"], [role="radio"])[aria-label="${name}"]`
   )
   expect(tab, name).not.equals(null)
   await act(async () => {
@@ -195,6 +202,15 @@ async function pressTab(name: string): Promise<void> {
 }
 
 describe('a league’s seasons in the app', () => {
+  // Moving, a step turns at once; with Reduce Motion on, once faded out.
+  let putBack = (): void => {}
+  beforeEach(() => {
+    putBack = preferMotion(false)
+  })
+  afterEach(() => {
+    putBack()
+  })
+
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
 
