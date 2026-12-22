@@ -125,4 +125,14 @@ describe('a section header’s pills', function () {
     await render(['Cancel', 'Done'], <Probe />)
     expect(seen.slice(0, 2)).deep.equals([FADE_OUT, undefined])
   })
+
+  it('keeps an empty set as tall as its pills, so those that leave fade where they stood', async function () {
+    await render(['Sort'])
+    const group = wrapper('Sort')!.parentElement!
+    await render([])
+    expect(wrapper('Sort')).equals(undefined)
+    const empty = group.firstElementChild!.firstElementChild!
+    expect(empty.childElementCount).equals(0)
+    expect(getComputedStyle(empty).minHeight).equals('48px')
+  })
 })
