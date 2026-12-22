@@ -191,6 +191,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/moveVideosToSecretPaths.js',
   'server/dev/namesFixture.js',
   'server/dev/postStatsFixture.js',
+  'server/dev/positions.js',
   'server/dev/refoldScoredGames.js',
   'server/dev/repairPeople.js',
   'server/dev/replaySeed.js',

@@ -26,6 +26,11 @@
     "src/test/chatWakeCases.ts",
     "src/test/fakeScoreboardSocket.ts",
     "src/test/scoringHelpers.ts",
+    // The two-phone Safari rig projects through the scoring frame, which is
+    // the app's and reads react-native's types.
+    "src/test/concurrentScoring/concurrentScoringSafari.ts",
+    "src/test/concurrentScoring/concurrentScoringSafari.test.ts",
+    "src/test/concurrentScoring/safariIdentity.test.ts",
     "e2e/rigs/scoringBrowser.ts",
     "src/test/nativeLocationFailure.ts",
     "src/test/responderDrag.ts",
