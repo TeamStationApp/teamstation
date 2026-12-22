@@ -16,6 +16,7 @@ import { migration158SeasonPlayers } from './migrations/158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraftsAssessments'
 import { migration160PracticeWindows } from './migrations/160practiceWindows'
 import { migration161FieldRanks } from './migrations/161fieldRanks'
+import { migration162CrossSchedule } from './migrations/162crossSchedule'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -39,12 +40,12 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
 }
 
 /**
- * Runs `fn` with 160 and 161, 157's thin seasons and 156's renames undone, for
+ * Runs `fn` with 160 to 162, 157's thin seasons and 156's renames undone, for
  * a test that replays an older migration's own SQL on the full schema: that
  * SQL meets the season tables it was written for, and every row goes back
- * through 156 to 161 afterwards, each division in no season. 161 goes first,
- * so a table that SQL makes anew gets its columns back, then 160, since 156's
- * `down` renames what it dropped. 157 goes before 156, whose
+ * through 156 to 162 afterwards, each division in no season. 162 and 161 go
+ * first, so a table that SQL makes anew gets its columns back, then 160,
+ * since 156's `down` renames what it dropped. 157 goes before 156, whose
  * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
  * seasons their rows name: 158's table comes back empty. `run` executes one
  * SQL text on the test's connection or transaction.
@@ -53,6 +54,7 @@ export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,
   fn: () => Promise<T>
 ): Promise<T> {
+  await run(migration162CrossSchedule.down)
   await run(migration161FieldRanks.down)
   await run(migration160PracticeWindows.down)
   await run(migration159SeasonDraftsAssessments.down)
@@ -68,6 +70,7 @@ export async function withSeasonNames<T>(
     await run(migration159SeasonDraftsAssessments.up)
     await run(migration160PracticeWindows.up)
     await run(migration161FieldRanks.up)
+    await run(migration162CrossSchedule.up)
   }
 }
 

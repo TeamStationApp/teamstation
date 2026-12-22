@@ -21,6 +21,7 @@ import {
 } from '../../../core/spec'
 import {
   api,
+  fieldsRowCss,
   labelCss,
   labelled,
   must,
@@ -464,7 +465,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   ).equals(false)
 
   await visit(paths.scheduler)
-  await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
+  await tapUncovered(web.m, fieldsRowCss(ids.league))
   await tapUncovered(web.m, labelCss(`Open ${stage.names.park}`))
   await tapLabel(web, 'Open Field 1')
   await labelled(web, `Remove Field hours from ${march}`)
@@ -622,10 +623,12 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Apr 1')
 
   // A new division's dates.
-  // On the league's Divisions tab: a league with no seasons makes it there.
+  // On the league's Divisions tab, in no season: one in a season takes that
+  // season's dates.
   await visit(paths.league)
   await tapText(web, 'Divisions')
   await tapLabel(web, 'Create division')
+  await tapLabel(web, 'No season')
   await web.m.tapOn({
     css: 'input[aria-label="Division name"]',
     timeout: 15000

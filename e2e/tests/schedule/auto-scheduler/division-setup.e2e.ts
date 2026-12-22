@@ -102,9 +102,9 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'gamesAdmin')
       const { m, page } = admin
       await visit(ctx, admin, scheduler)
-      await shown(page, 'Step 2: Select division schedule constraints')
+      await shown(page, 'Step 4: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${regular}`)
-      await shown(page, 'Step 2: Select division schedule constraints')
+      await shown(page, 'Step 4: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${playoffs}`)
       await tapLabel(m, `${playoffs} Size: 46/60`)
       await tapLabel(m, '55/80')
@@ -243,7 +243,7 @@ export default defineHarness({
       })
       await scrollTo(
         m,
-        { text: 'Step 2: Select division schedule constraints' },
+        { text: 'Step 4: Select division schedule constraints' },
         'start'
       )
       await m.takeScreenshot(ctx.artifact('scheduler-grid.png'))

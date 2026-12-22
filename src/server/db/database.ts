@@ -1323,6 +1323,11 @@ export interface SchedulePreviewsTable {
   mode: 'full' | 'partial'
   /** The snapshot the engine ran on (`src/server/autoScheduler/snapshot.ts`). */
   input: ColumnType<unknown, string, string>
+  /**
+   * The leagues of its snapshot's run, to find a preview by without reading
+   * the snapshot; null for its own league alone.
+   */
+  run_league_ids: string[] | null
   /** The engine's options (`src/common/autoScheduler/types.ts`). */
   options: ColumnType<unknown, string | undefined, string>
   /** Why no option could be built, when none could. */
@@ -1419,6 +1424,11 @@ export interface LeagueScheduleSetupsTable {
   field_ids: Generated<string[]>
   /** Fields added from other venues, listed whether chosen or not. */
   added_field_ids: Generated<string[]>
+  /**
+   * What the league's next schedule takes in beside its own season
+   * (`162crossSchedule`): `CrossSchedule`, or `{}` until one is saved.
+   */
+  cross_schedule: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
   /**
    * A test server's limit on the device solver's time for this league's

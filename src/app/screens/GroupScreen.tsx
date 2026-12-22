@@ -69,8 +69,6 @@ export interface GroupScreenProps {
   onOpenSeason?: (seasonId: string) => void
   /** A league's Create Season, for its admins. */
   onCreateSeason?: (league: GroupRef) => void
-  /** A league's Auto-Scheduler, for its admins. */
-  onAutoScheduler?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
   onOpenGame?: (
     gameId: string,
@@ -167,7 +165,6 @@ function GroupContent({
   onCreateExternal,
   onOpenSeason,
   onCreateSeason,
-  onAutoScheduler,
   onOpenRequest,
   onOpenGame,
   chats,
@@ -386,7 +383,6 @@ function GroupContent({
       onCreateExternal={onCreateExternal}
       onOpenSeason={onOpenSeason}
       onCreateSeason={onCreateSeason}
-      onAutoScheduler={onAutoScheduler}
       onOpenPlayer={
         onOpenPlayer == null
           ? undefined

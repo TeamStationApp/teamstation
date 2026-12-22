@@ -23,6 +23,11 @@ import {
 } from '../components/PriorityRankTable'
 import { Reveal } from '../components/Reveal'
 import { useTitleHandoff } from '../components/useTitleHandoff'
+import {
+  markLeagueChanged,
+  runSeasonOf,
+  schedulerRun
+} from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   fieldRanksSettled,
@@ -72,11 +77,14 @@ function withRanks(ranks: Ranks, { fieldId, changed }: RankChange): Ranks {
  * One league's divisions and the fields they use, with each division's
  * priority on each field, for its games or its practices. A number is shown
  * at once and saved with every other number it moved; when one of those saves
- * fails, they all go back, but for a number typed since.
+ * fails, they all go back, but for a number typed since. The divisions are
+ * those of the season the run schedules the league in.
  */
 export function FieldRanksScreen({
   client,
   leagueId,
+  runLeagueId = leagueId,
+  runSeasonId,
   kind,
   onBack,
   onNotice
@@ -84,6 +92,9 @@ export function FieldRanksScreen({
   client: TeamStationClient
   /** The league whose fields and divisions are ranked. */
   leagueId: string
+  /** The league whose Auto-Scheduler this is, and its season. */
+  runLeagueId?: string
+  runSeasonId?: string
   kind: RankKind
   onBack: () => void
   /** What a tie moved, and a save that failed: the shell's passing notice. */
@@ -106,25 +117,42 @@ export function FieldRanksScreen({
   // The changes still to be saved. A failure drops them: they were made over
   // numbers that go back. One made after it, while they go back, is kept.
   const waiting = useRef<RankChange[]>([])
+  /** The season whose divisions are shown; undefined for every division. */
+  const season = useRef<string | undefined>(undefined)
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
   useEffect(() => {
     let active = true
+    const own = leagueId === runLeagueId
     fieldRanksSettled(client)
+      .then(async () => {
+        season.current = own
+          ? (runSeasonId ?? schedulerRun(client, leagueId).seasonId)
+          : await runSeasonOf(client, runLeagueId, leagueId, runSeasonId)
+        return own || season.current !== undefined
+      })
+      .then(async inRun => {
+        if (!inRun) return null
+        client.leagueBrief(leagueId).then(
+          ({ group }) => {
+            if (active) setLeagueName(group.name)
+          },
+          // Without it the page still works, unnamed.
+          () => undefined
+        )
+        return await client.scheduleSetup(leagueId, {
+          seasonId: season.current
+        })
+      })
       .then(
-        async () =>
-          await Promise.all([
-            client.scheduleSetup(leagueId),
-            // Without it the page still works, unnamed.
-            client.group({ kind: 'league', id: leagueId }).catch(() => null)
-          ])
-      )
-      .then(
-        ([found, league]) => {
+        found => {
           if (!active) return
+          if (found == null) {
+            setError('This league is no longer in the schedule.')
+            return
+          }
           stored.current = shown.current = ranksOf(found.divisions, kind)
           setRanks(shown.current)
-          setLeagueName(league?.group.name ?? '')
           setSetup(found)
         },
         () => {
@@ -137,7 +165,7 @@ export function FieldRanksScreen({
     return () => {
       active = false
     }
-  }, [client, leagueId, kind])
+  }, [client, leagueId, runLeagueId, runSeasonId, kind])
   const show = (next: Ranks): void => {
     shown.current = next
     setRanks(next)
@@ -155,6 +183,7 @@ export function FieldRanksScreen({
     )
     if (results.every(({ status }) => status === 'fulfilled')) {
       stored.current = after
+      if (leagueId !== runLeagueId) markLeagueChanged(client, leagueId)
       return
     }
     waiting.current = []
@@ -173,7 +202,9 @@ export function FieldRanksScreen({
     )
     if (back.some(({ status }) => status === 'rejected')) {
       // Some of them stayed: what the server has is shown.
-      const found = await client.scheduleSetup(leagueId).catch(() => undefined)
+      const found = await client
+        .scheduleSetup(leagueId, { seasonId: season.current })
+        .catch(() => undefined)
       if (found != null) stored.current = ranksOf(found.divisions, kind)
     }
     show(waiting.current.reduce(withRanks, stored.current))

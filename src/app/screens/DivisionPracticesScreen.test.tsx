@@ -589,6 +589,7 @@ describe('division practice settings', () => {
         pendingClaim: false,
         claimed: true,
         group: 'yours',
+        league: false,
         distanceKm: null
       }
     ]

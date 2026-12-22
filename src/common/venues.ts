@@ -335,6 +335,8 @@ export const asVenueSummary = asObject({
    * another league owns it, or nobody does.
    */
   group: asLiteral('yours', 'claimed', 'unclaimed'),
+  /** Claimed or used by one of the leagues the list was asked for. */
+  league: asOptional(asBoolean, false),
   /** Kilometres from `near`, when the list was asked for one. */
   distanceKm: asOptional(asNullable(asNumber), null)
 })
