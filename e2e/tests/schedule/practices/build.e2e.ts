@@ -6,10 +6,31 @@ import type { ScheduleSettings } from '../../../../src/common/divisionScheduling
 import type { GameIntent } from '../../../../src/common/gameApprovals'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import { makeId } from '../../../../src/common/ids'
+import type { PracticePreview } from '../../../../src/common/practicePreviews'
+import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { VenueDetail } from '../../../../src/common/venues'
 import { wallInstant } from '../../../../src/common/weeklyHours'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { eventually } from '../../../core/readback'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  filmed,
+  motion,
+  motionClean,
+  type Session
+} from '../../../rigs/motionSession'
+import { scriptLiteral } from '../../../rigs/pageScript'
+import {
+  BUILDING,
+  buildLog,
+  LIMIT_REACHED,
+  logBox,
+  WATCH_PAGE
+} from '../../../rigs/schedule/autoScheduler'
 import {
   api,
   fillLabel,
@@ -902,13 +923,302 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   writeFileSync(ctx.artifact('same-day-flexible.log'), log.join('\n') + '\n')
 }
 
+/** The size of the proving screenshots. */
+const PROOF_SIZE = { width: 1280, height: 900 }
+
+/** How long a week of the limited builds may be solved. */
+const LIMIT_MS = 3000
+
+/**
+ * Keeps what each practice build's worker says of its weeks: the solves of
+ * each and what each time limit had. With a limit, the page's builds have it
+ * in place of the server's, which a stack without `testSettings` sizes to the
+ * workload.
+ */
+const watchWeeks = (limitMs?: number): string => `
+  window.__solvedWeeks = []
+  window.__practiceLimits = []
+  const WorkerBefore = window.Worker
+  window.Worker = class extends WorkerBefore {
+    constructor(...args) {
+      super(...args)
+      this.addEventListener('message', ({ data }) => {
+        if (data == null) return
+        if (data.type === 'practice-solved') window.__solvedWeeks.push(data)
+        if (data.type === 'practice-limit') window.__practiceLimits.push(data.limit)
+      })
+    }
+  }
+  const limitMs = ${scriptLiteral(limitMs ?? null)}
+  const fetchBefore = window.fetch.bind(window)
+  if (limitMs != null) window.fetch = async (input, init) => {
+    const response = await fetchBefore(input, init)
+    const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
+    if (!/\\/practice-previews\\/preparations$/.test(pathname) || !response.ok)
+      return response
+    const body = await response.json()
+    body.input.solverLimitMs = limitMs
+    return new Response(JSON.stringify(body), {
+      status: response.status,
+      headers: response.headers
+    })
+  }
+`
+
+interface NpllWorld extends Session {
+  ids: Record<string, string>
+  /** The league's Auto-Scheduler, loaded. */
+  open: () => Promise<void>
+}
+
+/** The league of forty teams on four fields, at its Auto-Scheduler. */
+async function openNpll(
+  ctx: HarnessContext,
+  { limitMs, reduced = false }: { limitMs?: number; reduced?: boolean } = {}
+): Promise<NpllWorld> {
+  const { ids } = await ctx.fixture('npll-practices')
+  const web = await ctx.browser(PROOF_SIZE, {
+    beforeLoad: WATCH_PAGE + watchWeeks(limitMs),
+    ...(reduced ? { reducedMotion: true } : {})
+  })
+  await web.m.openLink({ link: ctx.stack.origin })
+  await ctx.signIn('admin')
+  const open = async (): Promise<void> => {
+    await web.m.openLink({
+      link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
+    })
+    await web.m.assertVisible({ text: 'Build practices', timeout: 30_000 })
+  }
+  await open()
+  return { ctx, web, reduced, reports: [], ids, open }
+}
+
+/** The week the build's practice line is at, once it is past `after`. */
+async function weekPast(web: WebSession, after: number): Promise<number> {
+  let week = 0
+  await eventually(async () => {
+    const box = await logBox(web)
+    const lines = (box?.lines ?? []).filter(line =>
+      line.includes('Placing practices')
+    )
+    // One line, whose week counts up where it is.
+    expect(lines.length).at.most(1)
+    week = Number(/week (\d+) of 12…/.exec(lines[0] ?? '')?.[1] ?? 0)
+    if (week <= after) throw new Error(`Still at week ${week}`)
+  }, 120_000)
+  return week
+}
+
+const previewOpen = async (web: WebSession): Promise<PracticePreview> => {
+  await web.page.waitForFunction(
+    () => location.pathname.includes('/practice-previews/'),
+    { timeout: 240_000 }
+  )
+  const id = await web.page.evaluate(() =>
+    location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
+  )
+  return await api<PracticePreview>(web, 'GET', '/practice-previews/' + id)
+}
+
+/** The solves of each week, as the page's worker told them. */
+async function solvedWeeks(
+  web: WebSession
+): Promise<Array<{ week: number; solves: number }>> {
+  return await web.page.evaluate(() =>
+    (
+      window as unknown as {
+        __solvedWeeks: Array<{ week: number; solves: number }>
+      }
+    ).__solvedWeeks.map(({ week, solves }) => ({ week, solves }))
+  )
+}
+
+async function weekProgress(ctx: HarnessContext): Promise<void> {
+  const sessions: Session[] = []
+  for (const reduced of [false, true]) {
+    const world = await openNpll(ctx, { reduced })
+    const { web } = world
+    sessions.push(world)
+    await tapText(web, 'Build practices')
+    const first = await weekPast(web, 0)
+    if (!reduced)
+      await web.m.takeScreenshot(ctx.artifact('practice-week-progress-1.png'))
+    let second = 0
+    await motion(world, 'the week counts up', async () => {
+      second = await weekPast(web, first)
+    })
+    if (!reduced)
+      await web.m.takeScreenshot(ctx.artifact('practice-week-progress-2.png'))
+    expect(second).greaterThan(first)
+    const preview = await previewOpen(web)
+    await ctx.checkpoint(reduced ? 'built-reduced' : 'built', {
+      readBack: async () => {
+        expect(preview.practices).length(960)
+        expect(preview.shortfalls).deep.equals([])
+        const log = await buildLog(web)
+        expect(
+          log.flatMap(line => /week (\d+) of 12…/.exec(line)?.[1] ?? [])
+        ).deep.equals(Array.from({ length: 12 }, (_, i) => String(i + 1)))
+        expect(log.some(line => line.includes('Practices placed'))).equals(true)
+        const weeks = await solvedWeeks(web)
+        expect(weeks.map(({ week }) => week)).deep.equals(
+          Array.from({ length: 12 }, (_, i) => i + 1)
+        )
+        expect(Math.max(...weeks.map(({ solves }) => solves))).at.most(10)
+      }
+    })
+  }
+  for (const session of sessions) motionClean(session)
+}
+
+/** Every division's own number on every field: twenty, in six levels. */
+async function rankFields({ web, ids }: NpllWorld): Promise<void> {
+  const fields = [ids.f1, ids.f2, ids.mor1, ids.mor2]
+  for (const [d, name] of ['Juniors', 'Majors', 'AAA', 'AA', 'A'].entries()) {
+    const path = `/divisions/${encodeURIComponent(ids[name])}/practice-settings`
+    const saved = await api<PracticeSettings>(web, 'GET', path)
+    await api(web, 'PUT', path, {
+      ...saved,
+      fieldRanks: Object.fromEntries(
+        fields.map((field, f) => [field, 21 - ((d + f) % 5) * 4 - f])
+      )
+    })
+  }
+}
+
+interface Reached {
+  placed: number
+  week: number
+}
+
+/** What the window says at a time limit: practices through a week of 12. */
+async function limitShown(web: WebSession): Promise<Reached> {
+  await web.m.assertVisible({ text: LIMIT_REACHED, timeout: 120_000 })
+  const said = await web.page.evaluate(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="schedule-build-modal"]'
+      )!.innerText
+  )
+  const found = /Placed ([\d,]+) practices through week (\d+) of 12\./.exec(
+    said
+  )
+  if (found === null) throw new Error(`The window says: ${said}`)
+  return { placed: Number(found[1].replace(',', '')), week: Number(found[2]) }
+}
+
+/**
+ * Builds to the limit, goes on until a later week stops, and uses that: the
+ * preview it opens.
+ */
+async function pauseAndUse(world: NpllWorld): Promise<{
+  preview: PracticePreview
+  reached: Reached[]
+}> {
+  const { web } = world
+  await world.open()
+  await tapText(web, 'Build practices')
+  const reached: Reached[] = []
+  await motion(
+    world,
+    'the practice question comes',
+    async () => {
+      reached.push(await limitShown(web))
+    },
+    // The log's clock ticks, and its lines count weeks and scroll.
+    [/\d+:\d\d\s/]
+  )
+  while (reached.length < 2 || reached.at(-1)!.week === reached[0].week) {
+    // A week may stop more than once; each time it goes on from its best.
+    if (reached.length > 8) throw new Error('No later week was reached')
+    const go = async (): Promise<void> => {
+      await web.m.tapOn({ text: 'Continue processing' })
+      await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
+    }
+    if (reached.length === 1)
+      await motion(world, 'the practice question goes', go, [/\d+:\d\d\s/])
+    else await go()
+    reached.push(await limitShown(web))
+  }
+  await web.m.tapOn({ text: 'Use this schedule' })
+  const preview = await previewOpen(web)
+  await pageHolds(web, 'SHORTFALLS')
+  await web.m.scrollUntilVisible({
+    element: { text: '.*stopped at the build’s time limit.*' },
+    centerElement: true
+  })
+  await web.m.waitForAnimationToEnd()
+  return { preview, reached }
+}
+
+async function limitPause(ctx: HarnessContext): Promise<void> {
+  const sessions: Session[] = []
+  for (const reduced of [false, true]) {
+    const world = await openNpll(ctx, { limitMs: LIMIT_MS, reduced })
+    const { web } = world
+    sessions.push(world)
+    await rankFields(world)
+    if (!reduced)
+      await filmed(world, 'practice-limit-pause.mp4', async () => {
+        await pauseAndUse(world)
+      })
+    const { preview, reached } = await pauseAndUse(world)
+    await ctx.checkpoint(reduced ? 'limit-used-reduced' : 'limit-used', {
+      expect: [{ text: '.*stopped at the build’s time limit.*' }],
+      readBack: async () => {
+        const last = reached.at(-1)!
+        expect(last.week).greaterThan(reached[0].week)
+        expect(last.placed).greaterThan(reached[0].placed)
+        expect(preview.practices).length(last.placed)
+        const late = preview.shortfalls.filter(line => line.timeLimit === true)
+        expect(late.every(line => line.cause === 'noFieldTime')).equals(true)
+        // Each later week is short all it wanted, for want of time.
+        const weeks = [...new Set(late.map(line => line.weekOf))]
+        expect(weeks.length).at.least(12 - last.week)
+        expect(late.filter(line => line.placed === 0).length).at.least(
+          (12 - last.week) * 40
+        )
+        const solved = await solvedWeeks(web)
+        expect(Math.max(...solved.map(({ solves }) => solves))).at.most(10)
+        const limits = await web.page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __practiceLimits: Array<{ solvedMs: number }>
+              }
+            ).__practiceLimits
+        )
+        expect(limits).length(reached.length)
+        writeFileSync(
+          ctx.artifact(
+            reduced ? 'practice-limit-reduced.log' : 'practice-limit.log'
+          ),
+          [
+            ...(await buildLog(web)),
+            'Solves by week: ' +
+              solved.map(({ week, solves }) => `${week}: ${solves}`).join(', '),
+            'Limits: ' + JSON.stringify(limits),
+            ''
+          ].join('\n')
+        )
+        // Each limit's own solving, within it but for the solver's last step.
+        for (const [i, limit] of limits.entries())
+          expect(limit.solvedMs - (limits[i - 1]?.solvedMs ?? 0)).at.most(
+            LIMIT_MS + 500
+          )
+      }
+    })
+  }
+  for (const session of sessions) motionClean(session)
+}
+
 export default defineHarness({
   id: 'schedule/practices/build',
   title:
     'Build and publish division practices around games, other practices and head coaches',
   kind: 'e2e',
   stack: 'isolated',
-  fixtures: ['auto-scheduler-division'],
+  fixtures: ['auto-scheduler-division', 'npll-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -917,7 +1227,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 15,
   guards: [],
   faults: [],
   manual: false,
@@ -928,7 +1238,10 @@ export default defineHarness({
     'src/server/venues/occupancy.ts',
     'src/server/venues/fieldWarnings.ts',
     'src/app/screens/EventInfoTab.tsx',
+    'src/app/platform/schedulerWorker.ts',
     'src/common/practiceScheduler/buildPractices.ts',
+    'src/common/practiceScheduler/device.web.ts',
+    'native/scheduler/PracticeModel.cpp',
     'src/common/practiceScheduler/practiceCandidates.ts',
     'src/server/autoScheduler/practiceInput.ts'
   ],
@@ -937,6 +1250,8 @@ export default defineHarness({
     'same-night-and-rotation': sameNightAndRotation,
     'head-coach-across-leagues': headCoachAcrossLeagues,
     'game-on-practice-warning': gameOnPracticeWarning,
-    'same-day-flexible': sameDayFlexible
+    'same-day-flexible': sameDayFlexible,
+    'week-progress': weekProgress,
+    'limit-pause': limitPause
   }
 })

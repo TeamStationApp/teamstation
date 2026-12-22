@@ -2,12 +2,18 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { input } from '../../common/autoScheduler/fixtures.test'
+import type {
+  PracticeInput,
+  PracticeResult
+} from '../../common/practiceScheduler/types'
 import {
   nativeEngine,
   type NativeSchedulerModule,
   NO_NATIVE_SCHEDULER
 } from '../../common/scheduler/nativeEngine'
 import { CANCELED, type WireRequest } from '../../common/scheduler/wire'
+import { practiceDeviceFixture } from '../../test/practiceDeviceFixture'
+import { solvePracticeWeek } from '../../test/practiceSolver'
 
 /**
  * `NativeScheduler` as a phone loads it: the TurboModule React Native registered
@@ -57,6 +63,37 @@ describe('the scheduler TurboModule spec', function () {
   it('is the registered module when the app carries it', function () {
     const native = { build: () => ({}) }
     expect(loadWith({ NativeScheduler: native }).module).equals(native)
+  })
+
+  it('solves the weeks of a practice build where the app carries it', async function () {
+    const device =
+      require.resolve('../../common/practiceScheduler/device.native')
+    const requests: string[] = []
+    loadWith({
+      NativeScheduler: {
+        solvePracticeWeek: (request: string) => {
+          requests.push(request)
+          return {
+            promise: Promise.resolve(solvePracticeWeek(request)),
+            cancel: () => undefined
+          }
+        }
+      }
+    })
+    Reflect.deleteProperty(require.cache, device)
+    try {
+      const { buildDevicePractices } =
+        require('../../common/practiceScheduler/device.native') as {
+          buildDevicePractices: (
+            input: PracticeInput
+          ) => Promise<PracticeResult>
+        }
+      const built = await buildDevicePractices(practiceDeviceFixture())
+      expect(built.practices).lengthOf(1)
+      expect(requests).lengthOf(1)
+    } finally {
+      Reflect.deleteProperty(require.cache, device)
+    }
   })
 })
 

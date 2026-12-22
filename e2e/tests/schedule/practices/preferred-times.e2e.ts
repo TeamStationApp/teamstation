@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
+import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type {
   PracticeSettings,
   TeamPreference
@@ -38,7 +39,9 @@ import {
  * and on; a cell copies as one line, and a pasted block fills right and down,
  * turning each time on, with one notice for what is no time. Every change is
  * saved. A cell filling, a tick and the notice move in place, with motion on
- * and with Reduce Motion.
+ * and with Reduce Motion. A build then puts each team in its preferred times
+ * where they are free, and elsewhere where a division with a higher number on
+ * the field has taken them.
  */
 
 const TUESDAY = 2
@@ -382,6 +385,114 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
   })
 }
 
+/** Each practice of a team, as `Tue 17:00 <field>`, in its league's zone. */
+function times(
+  preview: PracticePreview,
+  division: string,
+  team: string
+): string[] {
+  const local = new Intl.DateTimeFormat('en-GB', {
+    timeZone: preview.timezones[division],
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  })
+  return preview.practices
+    .filter(p => p.teamId === team)
+    .map(
+      p => local.format(new Date(p.startAt)).replace(',', '') + ' ' + p.fieldId
+    )
+}
+
+async function buildHonours(ctx: HarnessContext): Promise<void> {
+  const { ids } = await ctx.fixture('npll-practices')
+  const web = await ctx.browser(DESKTOP)
+  await web.m.openLink({ link: ctx.stack.origin })
+  await ctx.signIn('admin')
+  const setup = await api<ScheduleSetup>(
+    web,
+    'GET',
+    `/leagues/${encodeURIComponent(ids.league)}/schedule-setup`
+  )
+  const [team] = setup.divisions.find(each => each.id === ids.Juniors)!.teams
+  const save = async (
+    division: string,
+    change: (saved: PracticeSettings) => Partial<PracticeSettings>
+  ): Promise<void> => {
+    const path = `/divisions/${encodeURIComponent(ids[division])}/practice-settings`
+    const saved = await api<PracticeSettings>(web, 'GET', path)
+    await api(web, 'PUT', path, { ...saved, ...change(saved) })
+  }
+  const build = async (): Promise<PracticePreview> => {
+    await web.m.openLink({
+      link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
+    })
+    await web.m.tapOn({ text: 'Build practices', timeout: 30_000 })
+    await web.page.waitForFunction(
+      () => location.pathname.includes('/practice-previews/'),
+      { timeout: 240_000 }
+    )
+    const id = await web.page.evaluate(() =>
+      location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
+    )
+    const preview = await api<PracticePreview>(
+      web,
+      'GET',
+      '/practice-previews/' + id
+    )
+    expect(preview.practices).length(960)
+    expect(preview.shortfalls).deep.equals([])
+    return preview
+  }
+  await save('Juniors', () => ({
+    teamPreferences: {
+      [team.id]: [day(2, '17:00', '19:00'), day(4, '17:00', '19:00')]
+    }
+  }))
+  const free = await build()
+  await ctx.checkpoint('preferred-when-free', {
+    expect: [{ text: '960 practices', timeout: 30_000 }],
+    readBack: async () => {
+      const placed = times(free, ids.Juniors, team.id)
+      expect(placed).length(24)
+      for (const time of placed) expect(time).matches(/^(Tue|Thu) 1[78]:00 /)
+    }
+  })
+  // Juniors practice on Mor1 alone, and Majors, with a higher number there,
+  // only on Tuesdays and Thursdays from 5 to 7 PM: they take all of it.
+  await save('Juniors', () => ({
+    fieldIds: [ids.mor1],
+    fieldRanks: { [ids.mor1]: 4 }
+  }))
+  await save('Majors', ({ blocks }) => ({
+    fieldIds: [ids.mor1, ids.f1],
+    fieldRanks: { [ids.mor1]: 5 },
+    blocks: blocks.map(block => ({
+      ...block,
+      hours: [2, 4].map(weekday => ({ weekday, start: '17:00', end: '19:00' }))
+    }))
+  }))
+  const taken = await build()
+  await ctx.checkpoint('elsewhere-when-taken', {
+    expect: [{ text: '960 practices', timeout: 30_000 }],
+    readBack: async () => {
+      const majors = taken.practices.filter(
+        p => p.divisionId === ids.Majors && p.fieldId === ids.mor1
+      )
+      // Four hours a week, two teams in each, for twelve weeks.
+      expect(majors).length(4 * 2 * 12)
+      const placed = times(taken, ids.Juniors, team.id)
+      expect(placed).length(24)
+      for (const time of placed) {
+        expect(time).not.matches(/^(Tue|Thu) 1[78]:00 /)
+        expect(time.endsWith(' ' + ids.mor1)).equals(true)
+      }
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('preferred-times-built.png'))
+}
+
 export default defineHarness({
   id: 'schedule/practices/preferred-times',
   title:
@@ -393,11 +504,12 @@ export default defineHarness({
     'src/app/components/Checkbox.tsx',
     'src/app/screens/DivisionPracticesScreen.tsx',
     'src/common/clockText.ts',
+    'src/common/practiceScheduler/buildPractices.ts',
     'src/common/practiceSettings.ts',
     'src/server/scheduler/practiceSettings.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-division'],
+  fixtures: ['auto-scheduler-division', 'npll-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -410,5 +522,5 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  scenarios: { cells }
+  scenarios: { cells, 'build-honours': buildHonours }
 })
