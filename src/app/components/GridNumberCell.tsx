@@ -13,7 +13,6 @@ import {
   Pressable,
   type ScrollView,
   type StyleProp,
-  Text,
   TextInput,
   type TextStyle,
   View,
@@ -25,6 +24,7 @@ import {
   GAME_MINUTES,
   MAX_GAMES
 } from '../../common/divisionScheduling'
+import { ValueText } from './ValueText'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 /** A division setting the grid edits in place, as a bare number. */
@@ -104,18 +104,26 @@ export function nextGridCell(
   cell: GridCell,
   divisionIds: string[],
   columns: NumberColumn[],
-  direction: 'next' | 'previous'
+  direction: 'next' | 'previous',
+  /** Whether a cell can be opened; one that can't is passed over. */
+  canOpen: (cell: GridCell) => boolean = () => true
 ): GridCell | undefined {
   const row = divisionIds.indexOf(cell.divisionId)
   const col = columns.indexOf(cell.column)
   if (row < 0 || col < 0) return undefined
-  const index = row * columns.length + col + (direction === 'next' ? 1 : -1)
-  if (index < 0 || index >= divisionIds.length * columns.length)
-    return undefined
-  return {
-    divisionId: divisionIds[Math.floor(index / columns.length)],
-    column: columns[index % columns.length]
+  const step = direction === 'next' ? 1 : -1
+  for (
+    let index = row * columns.length + col + step;
+    index >= 0 && index < divisionIds.length * columns.length;
+    index += step
+  ) {
+    const next = {
+      divisionId: divisionIds[Math.floor(index / columns.length)],
+      column: columns[index % columns.length]
+    }
+    if (canOpen(next)) return next
   }
+  return undefined
 }
 
 type Input = React.ComponentRef<typeof TextInput>
@@ -287,7 +295,9 @@ export function GridNumberCell({
       onLayout={onLayout}
       onPress={onOpen}
     >
-      <Text style={textStyle}>{value}</Text>
+      <ValueText editable={!disabled} style={textStyle}>
+        {value}
+      </ValueText>
     </Pressable>
   )
 }
@@ -301,12 +311,15 @@ export function GridNumberCell({
  */
 export function useGridNumberEditor({
   divisionIds,
+  canOpen = () => true,
   valueOf,
   titleOf,
   onSave,
   scrollToKeyboard
 }: {
   divisionIds: string[]
+  /** Whether a cell is the division's own to change. */
+  canOpen?: (cell: GridCell) => boolean
   valueOf: (divisionId: string, column: NumberColumn) => number | undefined
   titleOf: (column: NumberColumn) => string
   /** Resolves null once saved, or the message saying why it wasn't. */
@@ -447,9 +460,9 @@ export function useGridNumberEditor({
   const navigate = (direction: 'next' | 'previous'): void => {
     const held = active.current
     if (held == null || pending.current != null) return
-    move(nextGridCell(held, divisionIds, NUMBER_COLUMNS, direction)).catch(
-      () => undefined
-    )
+    move(
+      nextGridCell(held, divisionIds, NUMBER_COLUMNS, direction, canOpen)
+    ).catch(() => undefined)
   }
   const save = (): void => {
     finish().catch(() => undefined)
@@ -465,6 +478,7 @@ export function useGridNumberEditor({
           label={`${divisionName} ${NUMBER_LABELS[column]}`}
           testID={`grid-cell-${divisionId}-${column}`}
           value={valueOf(divisionId, column) ?? 0}
+          disabled={!canOpen({ divisionId, column })}
           style={style}
           textStyle={textStyle}
           onOpen={() => {

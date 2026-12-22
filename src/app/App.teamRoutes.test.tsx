@@ -274,6 +274,7 @@ describe('team route frames', () => {
     for (const rest of [
       'leagues',
       'seasons/E',
+      'groups',
       'ranks/games/E',
       'previews/p',
       'practice-previews/p'

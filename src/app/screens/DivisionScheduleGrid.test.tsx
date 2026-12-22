@@ -360,6 +360,92 @@ describe('the division schedule grid’s preferred days', () => {
   })
 })
 
+describe('one league’s division schedule grid in a run', () => {
+  afterEach(unmount)
+
+  const edits: unknown[][] = []
+  const mountGrid = async (
+    grouped: Record<string, number>,
+    ids = ['sea_a', 'sea_b']
+  ): Promise<void> => {
+    edits.length = 0
+    await mount(
+      <DivisionScheduleGrid
+        leagueEmblem={{
+          kind: 'league',
+          id: 'lea_east',
+          name: 'Eastside',
+          uri: null
+        }}
+        groupOf={id =>
+          grouped[id] == null ? undefined : { interleague: grouped[id] }
+        }
+        divisions={ids.map(id => ({ ...DIVISION, id, name: id }))}
+        selectedIds={[]}
+        onToggle={id => {
+          edits.push(['toggle', id])
+        }}
+        onEdit={(...args) => {
+          edits.push(args)
+        }}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+  }
+  const labelled = (label: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  it('names the league at the head of its names, beside its emblem', async () => {
+    await mountGrid({})
+    const head = labelled('Eastside divisions')
+    expect(head.textContent).includes('Eastside')
+    // Its tile's letters.
+    expect(head.textContent).matches(/^E/)
+    expect(text()).includes('# Interleague')
+  })
+
+  it('checks and greys a division in a group, whose size, minutes and interleague games are its group’s', async () => {
+    await mountGrid({ sea_a: 3 })
+    const own = [
+      'Size: T-ball',
+      'Game length in minutes: 120',
+      'Time between games in minutes: 15'
+    ]
+    for (const cell of own) {
+      expect(
+        labelled(`sea_a ${cell}`).getAttribute('aria-disabled'),
+        cell
+      ).equals('true')
+      await tapLabel(`sea_a ${cell}`).catch(() => undefined)
+    }
+    expect(edits).deep.equals([])
+    expect(document.querySelector('input')).equals(null)
+    const box = labelled('Auto-schedule sea_a')
+    expect(box.getAttribute('aria-disabled')).equals('true')
+    expect(box.querySelector('[data-testid="tick"]')).not.equals(null)
+    expect(labelled('sea_a # Interleague: 3')).not.equals(null)
+    // The rest of its row is still its own.
+    await tapLabel('sea_a Doubleheaders: Allowed')
+    await tapLabel('sea_a Total games: 5')
+    expect(document.querySelector('input')).not.equals(null)
+    // One in no group: its own box and cells, and no interleague game.
+    await tapLabel('Auto-schedule sea_b')
+    await tapLabel('sea_b Size: T-ball')
+    expect(edits).deep.equals([
+      ['sea_a', 'doubleheaders'],
+      ['toggle', 'sea_b'],
+      ['sea_b', 'fieldSize']
+    ])
+    expect(labelled('sea_b # Interleague: 0')).not.equals(null)
+    expect(
+      labelled('Auto-schedule sea_b').querySelector('[data-testid="tick"]')
+    ).equals(null)
+  })
+})
+
 interface Fiber {
   type: unknown
   memoizedProps: Record<string, unknown> | null
