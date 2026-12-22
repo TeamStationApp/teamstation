@@ -1445,6 +1445,7 @@ describe('the addresses of a run', () => {
       seasonLeagueId: 'lea_E',
       ...run
     })
+    both(at('groups'), { name: 'schedulerGroups', ...run })
     both(at('ranks/games/lea_E'), {
       name: 'schedulerRanks',
       rankLeagueId: 'lea_E',

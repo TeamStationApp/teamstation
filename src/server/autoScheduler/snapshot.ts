@@ -6,33 +6,42 @@ import {
   rankTenths,
   usableFields
 } from '../../common/autoScheduler/fieldRanks'
+import { leagueInput } from '../../common/autoScheduler/groups'
 import type {
   EngineBooking,
+  EngineGroup,
   EngineInput,
   FixedGame,
   PlannedGame
 } from '../../common/autoScheduler/types'
 import type { ScheduleSettings } from '../../common/divisionScheduling'
-import { conflict } from '../../common/errors'
+import { badRequest, conflict } from '../../common/errors'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { gameCalendarDay } from '../../common/gameTime'
-import { leagueAvailability } from '../../common/leagueFieldWindows'
-import type { ExistingGames } from '../../common/schedulePreviews'
+import {
+  leagueAvailability,
+  type LeagueFieldWindows
+} from '../../common/leagueFieldWindows'
+import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
-import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
+import {
+  leagueFieldWindowsOf,
+  leagueRowsOf,
+  rowKey
+} from '../venues/leagueFieldWindows'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
-import { bookingHold, venueRoles } from '../venues/ownership'
+import { venueRoles } from '../venues/ownership'
 import { blackoutBookings } from './blackoutBookings'
 import { holdingOf, ruleContext } from './placementChecks'
 import { ruleProblem } from './rules'
-import { type RunRole, teamEventBookings } from './teamEventBookings'
+import { runHold, type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
 
@@ -52,6 +61,8 @@ export interface Snapshot {
   }
 
   avoidHeadCoachConflicts?: boolean
+  /** The leagues and groups it schedules; absent for its league's own choice. */
+  run?: PreviewRun
   engine: EngineInput
   /** Shared field hours before this build applied any league restriction. */
   sharedAvailability?: Record<string, Availability>
@@ -77,21 +88,21 @@ export interface Snapshot {
   teams: Array<{ id: string; name: string }>
 }
 
-/** The teams a league has authority over: its own, and its divisions'. */
+/** The teams these leagues have authority over: their own, and their divisions'. */
 export async function leagueTeamIds(
   db: Db,
-  leagueId: string
+  leagueIds: string[]
 ): Promise<Set<string>> {
   const own = await db
     .selectFrom('teams')
     .select('id')
-    .where('league_id', '=', leagueId)
+    .where('league_id', 'in', leagueIds)
     .execute()
   const managed = await db
     .selectFrom('division_team_parents')
     .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
     .select('division_team_parents.team_id as id')
-    .where('divisions.league_id', '=', leagueId)
+    .where('divisions.league_id', 'in', leagueIds)
     .execute()
   return new Set([...own, ...managed].map(row => row.id))
 }
@@ -173,6 +184,7 @@ export async function pendingSchedulerProposals(
     .where(sql<string>`terms->>'schedulePreviewId'`, 'is not', null)
     .where(sql<string>`terms->'game'->>'divisionId'`, 'in', divisionIds)
     .execute()
+  const run = new Set(divisionIds)
   const out: FixedGame[] = []
   for (const row of rows) {
     const terms = row.terms as GameRequestTerms
@@ -181,7 +193,7 @@ export async function pendingSchedulerProposals(
       terms.gameId != null ||
       terms.proposedGameId == null ||
       terms.game.divisionId == null ||
-      !divisionIds.includes(terms.game.divisionId)
+      !run.has(terms.game.divisionId)
     )
       continue
     const start = new Date(terms.game.startAt)
@@ -247,9 +259,27 @@ export async function headCoachesOf(
 }
 
 /**
- * Reads everything a build runs on: the league's chosen divisions with their
- * settings and teams, the chosen fields' availability, what already holds
- * those fields and teams, and the games that stay where they are and count.
+ * A run's division groups as they can be scheduled: without a division its
+ * league does not schedule in this run, and none left with fewer than two.
+ */
+export function runGroups({
+  leagues,
+  groups
+}: Pick<PreviewRun, 'leagues' | 'groups'>): PreviewRun['groups'] {
+  const inRun = new Set(leagues.flatMap(league => league.divisionIds))
+  return groups
+    .map(group => ({
+      ...group,
+      divisionIds: group.divisionIds.filter(id => inRun.has(id))
+    }))
+    .filter(group => group.divisionIds.length > 1)
+}
+
+/**
+ * Reads everything a build runs on: the league's chosen divisions, or its
+ * run's of every league in it, with their settings and teams, the chosen
+ * fields' availability for each league, what already holds those fields and
+ * teams, and the games that stay where they are and count.
  * With Replace, the upcoming games of the league's own teams are set aside
  * to be scheduled again: all of them, or in a partial build only those
  * between the listed teams.
@@ -258,6 +288,8 @@ export async function snapshot(
   db: Db,
   request: {
     leagueId: string
+    /** The leagues to schedule together, `leagueId` first. */
+    run?: PreviewRun
     existing: ExistingGames
     avoidHeadCoachConflicts?: boolean
     teamIds: string[] | null
@@ -282,19 +314,70 @@ export async function snapshot(
   clock: Clock
 ): Promise<Snapshot> {
   const now = clock.now()
-  const setup = await scheduleSetup(db, request.leagueId, {}, clock)
-  const divisions = setup.divisions.filter(division =>
-    setup.divisionIds.includes(division.id)
-  )
-  const selectedFieldIds = [
-    ...new Set(divisions.flatMap(division => division.settings.fieldIds ?? []))
+  // Each league's divisions, in its season of the run, one league after
+  // another on the one connection.
+  const setups: Array<Awaited<ReturnType<typeof scheduleSetup>>> = []
+  for (const { leagueId, seasonId } of request.run?.leagues ?? [
+    { leagueId: request.leagueId, seasonId: undefined }
+  ])
+    setups.push(await scheduleSetup(db, leagueId, { seasonId }, clock))
+  const divisions = setups.flatMap((setup, league) => {
+    const chosen = new Set(
+      request.run?.leagues[league].divisionIds ?? setup.divisionIds
+    )
+    return setup.divisions
+      .filter(division => chosen.has(division.id))
+      .map(division => ({ ...division, league }))
+  })
+  const leagueIds = request.run?.leagues.map(league => league.leagueId) ?? [
+    request.leagueId
   ]
+  const run =
+    request.run == null
+      ? undefined
+      : {
+          ...request.run,
+          // What the setups hold, whatever was asked for.
+          leagues: request.run.leagues.map((league, index) => ({
+            ...league,
+            divisionIds: divisions
+              .filter(division => division.league === index)
+              .map(division => division.id)
+          }))
+        }
+  if (run != null) run.groups = runGroups(run)
+  const groups = run?.groups.filter(group => group.interleagueGames > 0) ?? []
+  for (const { name, divisionIds, interleagueGames } of groups)
+    for (const { id, name: division, settings } of divisions)
+      if (divisionIds.includes(id) && interleagueGames > settings.regularGames)
+        throw badRequest(
+          `${division} plays ${settings.regularGames} games in all, fewer than the ${interleagueGames} interleague games of ${name}.`
+        )
+  /** Each field's leagues in the run, by the divisions that chose it. */
+  const usersOf = new Map<string, Set<number>>()
+  for (const { league, settings } of divisions)
+    for (const fieldId of settings.fieldIds ?? [])
+      usersOf.set(fieldId, (usersOf.get(fieldId) ?? new Set()).add(league))
+  const selectedFieldIds = [...usersOf.keys()]
   const facts = await fieldFacts(db, selectedFieldIds)
-  const restrictions = await leagueFieldWindowsOf(
-    db,
-    request.leagueId,
-    selectedFieldIds
-  )
+  const several = leagueIds.length > 1
+  const rows = several
+    ? await leagueRowsOf(
+        db,
+        selectedFieldIds.flatMap(fieldId =>
+          [...new Set([0, ...usersOf.get(fieldId)!])].map(league => ({
+            leagueId: leagueIds[league],
+            fieldId
+          }))
+        )
+      )
+    : await leagueFieldWindowsOf(db, request.leagueId, selectedFieldIds)
+  /** A league's own times on a field, if it keeps any. */
+  const restrictionOf = (
+    league: number,
+    fieldId: string
+  ): LeagueFieldWindows | null =>
+    rows.get(several ? rowKey(leagueIds[league], fieldId) : fieldId) ?? null
   const fields = selectedFieldIds
     .map(id => facts.get(id))
     .filter(
@@ -315,13 +398,21 @@ export async function snapshot(
     leagueId: request.leagueId,
     owners: new Map(
       fields.map(field => [field.id, roles.get(field.venueId)?.owners ?? []])
-    )
+    ),
+    ...(several && {
+      users: new Map(
+        fields.map(field => [
+          field.id,
+          [...usersOf.get(field.id)!].map(league => leagueIds[league])
+        ])
+      )
+    })
   }
   const divisionIds = divisions.map(division => division.id)
   const runTeams = new Set(
     divisions.flatMap(division => division.teams.map(team => team.id))
   )
-  const ownTeams = await leagueTeamIds(db, request.leagueId)
+  const ownTeams = await leagueTeamIds(db, leagueIds)
   const games = await runGames(db, divisionIds)
   const listed = new Set(request.teamIds ?? [])
   const replaceGameIds =
@@ -338,16 +429,41 @@ export async function snapshot(
           )
           .map(game => game.id)
       : []
+  const replaced = new Set(replaceGameIds)
+  // A team's crossovers count toward its games though its group makes them
+  // exhibitions: a game between two divisions of one group.
+  const groupOfTeam = new Map(
+    groups.flatMap(group =>
+      divisions
+        .filter(division => group.divisionIds.includes(division.id))
+        .flatMap(division =>
+          division.teams.map(
+            team =>
+              [team.id, { group: group.id, division: division.id }] as const
+          )
+        )
+    )
+  )
+  const counts = (game: GameRow): boolean => {
+    const home = groupOfTeam.get(game.home_team_id)
+    const away = groupOfTeam.get(game.away_team_id)
+    return (
+      !game.exhibition ||
+      (home != null &&
+        home.group === away?.group &&
+        home.division !== away.division)
+    )
+  }
   const pending = await pendingSchedulerProposals(db, divisionIds, clock)
   const fixed: FixedGame[] = [
     ...games
-      .filter(game => !replaceGameIds.includes(game.id))
+      .filter(game => !replaced.has(game.id))
       .map(game => ({
         key: game.id,
         divisionId: game.division_id!,
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
-        exhibition: game.exhibition,
+        exhibition: !counts(game),
         fieldId: game.field_id,
         size: sizeOf(game.field_size),
         start: game.start_at.getTime(),
@@ -368,9 +484,10 @@ export async function snapshot(
   ]
   const fixedKeys = new Set(fixed.map(game => game.key))
   const fixedGameIds = new Set(
-    games.filter(game => !replaceGameIds.includes(game.id)).map(game => game.id)
+    games.filter(game => !replaced.has(game.id)).map(game => game.id)
   )
   const fieldIds = fields.map(field => field.id)
+  const runFields = new Set(fieldIds)
   const required =
     request.required == null
       ? undefined
@@ -378,9 +495,7 @@ export async function snapshot(
           ...request.required,
           ...games
             .filter(
-              game =>
-                request.requireReplaced === true &&
-                replaceGameIds.includes(game.id)
+              game => request.requireReplaced === true && replaced.has(game.id)
             )
             .map(game => ({
               key: `replaced:${game.id}`,
@@ -398,7 +513,8 @@ export async function snapshot(
     ])
   ]
   const avoidHeadCoachConflicts =
-    request.avoidHeadCoachConflicts ?? setup.avoidHeadCoachConflicts ?? true
+    request.avoidHeadCoachConflicts ??
+    setups.every(setup => setup.avoidHeadCoachConflicts ?? true)
   const headCoaches = avoidHeadCoachConflicts
     ? await headCoachesOf(db, teamIds)
     : {}
@@ -417,7 +533,7 @@ export async function snapshot(
         booking =>
           booking.managerOnly !== true &&
           booking.divisionId != null &&
-          !replaceGameIds.includes(booking.key)
+          !replaced.has(booking.key)
       )
       .map(booking => ({
         divisionId: booking.divisionId!,
@@ -457,22 +573,31 @@ export async function snapshot(
     return {
       id: division.id,
       name: division.name,
+      ...(several && { league: division.league }),
       settings: { ...settings, fieldRanks: ranksOf(division.settings) },
       participants: division.teams.map(team => team.id)
     }
   })
   const sharedAvailability: Record<string, Availability> = {}
   const engineFields = fields.map(field => {
-    const restriction = restrictions.get(field.id) ?? null
-    if (restriction != null) sharedAvailability[field.id] = field.availability
+    /** The field's times as a league of the run may schedule on it. */
+    const timesOf = (league: number): Availability =>
+      leagueAvailability(field.availability, restrictionOf(league, field.id), {
+        owner: roles.get(field.venueId)?.keepers.has(leagueIds[league]) === true
+      })
+    if (restrictionOf(0, field.id) != null)
+      sharedAvailability[field.id] = field.availability
     return {
       id: field.id,
       name: field.name,
       venueName: field.venueName,
       byVenue: field.byVenue,
       sizes: field.sizes.map(asFieldSize),
-      availability: leagueAvailability(field.availability, restriction, {
-        owner: roles.get(field.venueId)?.keepers.has(request.leagueId) === true
+      availability: timesOf(0),
+      ...(several && {
+        availabilityByLeague: leagueIds.map((_id, league) =>
+          usersOf.get(field.id)!.has(league) ? timesOf(league) : null
+        )
       }),
       switchMinutes: field.switchMs / 60000
     }
@@ -482,19 +607,14 @@ export async function snapshot(
     // well as the game's own; the game itself is already counted.
     .filter(
       booking =>
-        !replaceGameIds.includes(booking.key) &&
+        !replaced.has(booking.key) &&
         (!fixedKeys.has(booking.key) ||
           (booking.pending && fixedGameIds.has(booking.key)))
     )
     .map(booking => {
-      const onField =
-        booking.fieldId != null && fieldIds.includes(booking.fieldId)
+      const onField = booking.fieldId != null && runFields.has(booking.fieldId)
       const hold = onField
-        ? bookingHold(
-            role.owners.get(booking.fieldId!) ?? [],
-            request.leagueId,
-            booking.leagueId
-          )
+        ? runHold(role, booking.fieldId!, booking.leagueId)
         : 'hard'
       return {
         managerOnly: booking.managerOnly,
@@ -530,8 +650,20 @@ export async function snapshot(
     .execute()
   const snap: Snapshot = {
     avoidHeadCoachConflicts,
+    ...(run != null && { run }),
     sharedAvailability,
     engine: {
+      ...(several && { leagues: leagueIds }),
+      ...(groups.length > 0 && {
+        groups: groups.map(
+          ({ id, name, divisionIds, interleagueGames }): EngineGroup => ({
+            id,
+            name,
+            divisionIds,
+            interleagueGames
+          })
+        )
+      }),
       ...(Object.keys(headCoaches).length === 0 ? {} : { headCoaches }),
       divisions: engineDivisions,
       fields: engineFields,
@@ -568,21 +700,25 @@ export async function snapshot(
     teams
   }
   if (request.keep != null && request.keep.length > 0) {
-    const context = ruleContext(
-      snap,
-      [
-        ...liveBookings
-          .filter(b => !replaceGameIds.includes(b.key))
-          .map(b => ({
-            ...b,
-            leagueId: b.leagueId ?? null,
-            teamIds: [b.homeTeamId, b.awayTeamId]
-          })),
-        ...practiceBookings.map(b => ({ ...b, divisionId: null })),
-        ...request.keep.map(holdingOf)
-      ],
-      headCoaches,
-      role
+    const others = [
+      ...liveBookings
+        .filter(b => !replaced.has(b.key))
+        .map(b => ({
+          ...b,
+          leagueId: b.leagueId ?? null,
+          teamIds: [b.homeTeamId, b.awayTeamId]
+        })),
+      ...practiceBookings.map(b => ({ ...b, divisionId: null })),
+      ...request.keep.map(holdingOf)
+    ]
+    // Each league's games are held to its own times on its fields.
+    const contexts = leagueIds.map((leagueId, league) =>
+      ruleContext(
+        { ...snap, engine: leagueInput(snap.engine, league) },
+        others,
+        headCoaches,
+        { ...role, leagueId }
+      )
     )
     const stale: Array<{ gameKey: string; problem: string }> = []
     for (const kept of request.keep) {
@@ -593,6 +729,7 @@ export async function snapshot(
         divisionId: kept.divisionId
       }
       const division = engineDivisions.find(s => s.id === game.divisionId)
+      const context = contexts[division?.league ?? 0]
       const zone =
         context.fields.get(game.fieldId)?.availability.timezone ?? 'UTC'
       const date = gameCalendarDay(kept.startAt, zone)
@@ -626,7 +763,7 @@ export async function snapshot(
 /**
  * The input a device searches: the server's copy, with what the league's
  * admins may not read swapped for tokens that hold only within this
- * snapshot. Those are other games' ids, teams outside the run's divisions and
+ * snapshot. Those are the run's league ids, other games' ids, teams outside the run's divisions and
  * games, other leagues' divisions, the user ids of Managers/Head Coaches, and
  * fields outside the run, which go, as does each booking's league. The
  * search needs only to tell them apart, and which bookings it may place
@@ -661,13 +798,24 @@ export function deviceInput(engine: EngineInput): EngineInput {
   const divisions = new Set(engine.divisions.map(each => each.id))
   const fields = new Set(engine.fields.map(each => each.id))
   const division = tokens('division:')
+  const league = tokens('league:')
+  const timesOf = (availability: Availability): Availability => {
+    const times = { ...availability }
+    delete times.timedBlackouts
+    return times
+  }
   return {
     ...engine,
-    fields: engine.fields.map(field => {
-      const availability = { ...field.availability }
-      delete availability.timedBlackouts
-      return { ...field, availability }
-    }),
+    ...(engine.leagues != null && { leagues: engine.leagues.map(league) }),
+    fields: engine.fields.map(field => ({
+      ...field,
+      availability: timesOf(field.availability),
+      ...(field.availabilityByLeague != null && {
+        availabilityByLeague: field.availabilityByLeague.map(times =>
+          times == null ? null : timesOf(times)
+        )
+      })
+    })),
     divisions: engine.divisions.map(division => {
       const settings = { ...division.settings }
       delete settings.timedBlackouts
