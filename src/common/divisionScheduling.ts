@@ -9,6 +9,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import { asFieldRanks, type FieldRanks } from './autoScheduler/fieldRanks'
 import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
@@ -65,6 +66,11 @@ export interface ScheduleSettings {
    * through its `until`, or until the next period or the division's end.
    */
   windows: WindowPeriod[]
+  /**
+   * The division's priority on each field for games, by field id; a field
+   * left out has 1. A save without them keeps the stored ones.
+   */
+  fieldRanks?: FieldRanks
 }
 
 function asSteppedMinutes(
@@ -202,7 +208,10 @@ export function asScheduleSettings(raw: unknown): ScheduleSettings {
     ...(raw.timedBlackouts === undefined
       ? {}
       : { timedBlackouts: asTimedBlackouts(raw.timedBlackouts) }),
-    windows: asWindowPeriods(raw.windows ?? [])
+    windows: asWindowPeriods(raw.windows ?? []),
+    ...(raw.fieldRanks === undefined
+      ? {}
+      : { fieldRanks: asFieldRanks(raw.fieldRanks) })
   }
 }
 
@@ -280,7 +289,8 @@ const asWireSettings: Cleaner<ScheduleSettings> = asObject({
   endsOn: asString,
   blackouts: asArray(asString),
   timedBlackouts: asOptional(asTimedBlackouts, []),
-  windows: asArray(asWirePeriod)
+  windows: asArray(asWirePeriod),
+  fieldRanks: asOptional(asFieldRanks, () => ({}))
 })
 
 /** A division's settings as the server sends them. */
@@ -313,6 +323,11 @@ const asWireSetupDivision = asObject({
   teams: asArray(asObject({ id: asString, name: asString })),
   saved: asBoolean,
   settings: asWireSettings,
+  /** The fields it practises on, and its priority on each. */
+  practices: asOptional(
+    asObject({ fieldIds: asArray(asString), fieldRanks: asFieldRanks }),
+    () => ({ fieldIds: [], fieldRanks: {} })
+  ),
   /**
    * The division's own first and last days, or its year's, which bound game
    * windows copied into it. Its settings' dates are the range its windows
@@ -322,8 +337,9 @@ const asWireSetupDivision = asObject({
 })
 export type SetupDivision = Omit<
   ReturnType<typeof asWireSetupDivision>,
-  'divisionDates' | 'changedAt' | 'sentAt'
+  'divisionDates' | 'changedAt' | 'sentAt' | 'practices'
 > & {
+  practices?: { fieldIds: string[]; fieldRanks: FieldRanks }
   changedAt?: string | null
   sentAt?: string | null
   divisionDates?: { startsOn: string; endsOn: string }

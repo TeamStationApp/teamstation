@@ -33,6 +33,7 @@ import {
   MoveScope,
   useErrorLine
 } from '../components/Moved'
+import { NameLine } from '../components/NameLine'
 import { useKeptDialog } from '../components/PickerDialog'
 import { PreferredTimesTable } from '../components/PreferredTimesTable'
 import { Reveal } from '../components/Reveal'
@@ -344,7 +345,10 @@ export function DivisionPracticesScreen({
     setSettings(next)
     setError('')
     count(1)
-    savePracticeDraft(client, target.divisionId, next, addedFieldIds).then(
+    // The field priorities are the priority table's own: left out, they stay
+    // as stored, whatever this screen last read.
+    const { fieldRanks: _kept, ...sent } = next
+    savePracticeDraft(client, target.divisionId, sent, addedFieldIds).then(
       saved => {
         count(-1)
         target.added = target.added.filter(id => !saved.fieldIds.includes(id))
@@ -409,7 +413,7 @@ export function DivisionPracticesScreen({
           <Text accessibilityRole="header" style={styles.title}>
             Schedule Practices
           </Text>
-          {division != null && <Text style={styles.meta}>{division.name}</Text>}
+          <NameLine name={division?.name ?? ''} style={styles.meta} />
         </View>
         <Reveal resizes shown={errorLine !== ''} gapBefore={gap}>
           <CrossFade id={errorLine} hold>
