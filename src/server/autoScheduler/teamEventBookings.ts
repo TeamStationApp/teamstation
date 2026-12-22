@@ -8,6 +8,29 @@ export interface RunRole {
   leagueId: string
   /** Each field's owners, oldest claim first. */
   owners: ReadonlyMap<string, readonly string[]>
+  /**
+   * The run's leagues that use each field, in a run of several: `leagueId`
+   * alone when left out.
+   */
+  users?: ReadonlyMap<string, readonly string[]>
+}
+
+const HOLDS = ['none', 'soft', 'hard'] as const
+
+/**
+ * How a run treats another league's booking on a field: as `bookingHold` has
+ * it for the league of the run that must respect it most, of those that use
+ * the field, since the engine reads one hold for them all.
+ */
+export function runHold(
+  { leagueId, owners, users }: RunRole,
+  fieldId: string,
+  other: string | null | undefined
+): (typeof HOLDS)[number] {
+  const holds = (users?.get(fieldId) ?? [leagueId]).map(league =>
+    HOLDS.indexOf(bookingHold(owners.get(fieldId) ?? [], league, other))
+  )
+  return HOLDS[Math.max(0, ...holds)]
 }
 
 /**
@@ -23,10 +46,7 @@ export function teamEventBookings(
 ): EngineBooking[] {
   const bookings: EngineBooking[] = []
   for (const { key, fieldId, start, end, leagueId } of holds.fieldHolds) {
-    const hold =
-      role == null
-        ? 'hard'
-        : bookingHold(role.owners.get(fieldId) ?? [], role.leagueId, leagueId)
+    const hold = role == null ? 'hard' : runHold(role, fieldId, leagueId)
     if (hold === 'none') continue
     bookings.push({
       key: 'practice-field:' + key,
