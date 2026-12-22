@@ -515,6 +515,62 @@ describe('scheduling a game with an open side', function () {
     ])
   })
 
+  it('refuses a scorekeeper the swap of a game with an open side, and swaps a named game for him at once', async () => {
+    // 104 keeps the score of Demo Visitors and may not schedule it.
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'team',
+        scope_id: f.standaloneTeam,
+        role: 'scorekeeper'
+      })
+      .execute()
+    const sender = { kind: 'team' as const, id: f.standaloneTeam }
+    const openGame = await teamPageGame()
+    const before = await gameRow(openGame)
+    const open = await scheduling(openGame, 104)
+    await refusal(
+      await propose(104, sender, intent(null, f.standaloneTeam), {
+        gameId: openGame,
+        expected: open.version
+      }),
+      403
+    )
+    expect(await gameRow(openGame)).deep.equals(before)
+    // Its administrator's swap is accepted.
+    const swapped = await sent(
+      await propose(103, sender, intent(null, f.standaloneTeam), {
+        gameId: openGame,
+        expected: open.version
+      })
+    )
+    expect(swapped).deep.include({ status: 'accepted', gameId: openGame })
+    expect((await gameRow(openGame)).home_team_id).equals(null)
+    // The same scorekeeper's swap of a game with both teams named.
+    const named = await insertGame(f.standaloneTeam, f.teamB)
+    const state = await scheduling(named, 104)
+    expect(state.canSwap).equals(true)
+    const answer = await sent(
+      await propose(
+        104,
+        sender,
+        {
+          ...intent(f.teamB, f.standaloneTeam),
+          startAt: '2027-04-12T19:00:00.000Z'
+        },
+        { gameId: named, expected: state.version }
+      )
+    )
+    expect(answer).deep.include({ status: 'accepted', gameId: named })
+    const row = await gameRow(named)
+    expect([row.home_team_id, row.away_team_id]).deep.equals([
+      f.teamB,
+      f.standaloneTeam
+    ])
+  })
+
   it('asks the batch route only for the named sides it cannot speak for', async () => {
     await requireImmediateGameConsent(f.h.db, actor(103), [
       intent(f.standaloneTeam, null)
