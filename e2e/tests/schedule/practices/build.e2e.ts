@@ -1013,7 +1013,7 @@ async function weekPast(web: WebSession, after: number): Promise<number> {
 }
 
 /**
- * A picture of the build at a week past `after`, its line fully drawn: one
+ * A picture of the build at a week past `after`, its line whole in the log: one
  * taken as the line crosses to the next week is taken again.
  */
 async function weekShot(
@@ -1027,7 +1027,10 @@ async function weekShot(
       const line = Array.from(
         box == null ? [] : box.querySelectorAll<HTMLElement>('[dir="auto"]')
       ).filter(each => each.innerText.includes('Placing practices'))
-      if (line.length !== 1) return 0
+      if (box == null || line.length !== 1) return 0
+      // Scrolled to, not under the box's foot.
+      const foot = box.getBoundingClientRect().bottom
+      if (line[0].getBoundingClientRect().bottom > foot + 1) return 0
       for (
         let at: HTMLElement | null = line[0];
         at != null;
