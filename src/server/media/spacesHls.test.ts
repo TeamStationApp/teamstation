@@ -51,6 +51,9 @@ const MASTER_PLAYLIST = `#EXTM3U
 video.m3u8
 `
 
+/** An open live video's master: its variant is the playlist that grows. */
+const OPEN_MASTER = MASTER_PLAYLIST.replace('video.m3u8', 'index.m3u8')
+
 describe('serving HLS out of a Space', function () {
   it('is not attempted without a key', function () {
     expect(spaceConfigured(SPACE)).equals(true)
@@ -266,6 +269,213 @@ describe('live Space playback cache', function () {
     expect(await cache.get(old('live'), 'index.m3u8', false)).equals(
       MEDIA_PLAYLIST
     )
+  })
+
+  it('reads an open master again after a second, and returns a rewritten one', async function () {
+    let time = 0
+    let requests = 0
+    let body = OPEN_MASTER
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async () => {
+          requests++
+          return new Response(body)
+        }
+      },
+      () => time
+    )
+    const read = async (): Promise<string | undefined> =>
+      await cache.get(old('live'), 'master.m3u8', false)
+    expect(await read()).equals(OPEN_MASTER)
+    body = OPEN_MASTER.replace('1280x720', '1920x1080')
+    time += 999
+    expect(await read()).equals(OPEN_MASTER)
+    expect(requests).equals(1)
+    time += 1
+    expect(await read()).equals(body)
+    expect(requests).equals(2)
+  })
+
+  it('shares one read of an open master, apart from its media playlist’s', async function () {
+    const requests: string[] = []
+    let release!: () => void
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async input => {
+          const file = new URL(input as string).pathname.split('/').pop()!
+          requests.push(file)
+          await held
+          return new Response(
+            file === 'master.m3u8' ? OPEN_MASTER : MEDIA_PLAYLIST
+          )
+        }
+      },
+      () => 0
+    )
+    const masters = Array.from(
+      { length: 5 },
+      async () => await cache.get(old('live'), 'master.m3u8', false)
+    )
+    const index = cache.get(old('live'), 'index.m3u8', false)
+    release()
+    expect(await Promise.all(masters)).deep.equals(
+      Array.from({ length: 5 }, () => OPEN_MASTER)
+    )
+    expect(await index).equals(MEDIA_PLAYLIST)
+    // Still within the second: each answers from its own held read.
+    expect(await cache.get(old('live'), 'master.m3u8', false)).equals(
+      OPEN_MASTER
+    )
+    expect(await cache.get(old('live'), 'index.m3u8', false)).equals(
+      MEDIA_PLAYLIST
+    )
+    expect(requests).deep.equals(['master.m3u8', 'index.m3u8'])
+  })
+
+  it('keeps a verified master, and never one read while the video was open', async function () {
+    let time = 0
+    let requests = 0
+    let body = OPEN_MASTER
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async () => {
+          requests++
+          return new Response(body)
+        }
+      },
+      () => time
+    )
+    expect(await cache.get(old('live'), 'master.m3u8', false)).equals(
+      OPEN_MASTER
+    )
+    const final = OPEN_MASTER.replace('1280x720', '1920x1080')
+    body = final
+    expect(await cache.get(old('live'), 'master.m3u8', true)).equals(final)
+    expect(requests).equals(2)
+    body = 'changed after verification'
+    time += 60_001
+    expect(await cache.get(old('live'), 'master.m3u8', true)).equals(final)
+    expect(requests).equals(2)
+  })
+
+  it('asks again after a second for an open master that is missing or fails', async function () {
+    let time = 0
+    let requests = 0
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async () => {
+          requests++
+          if (requests === 1) return new Response('missing', { status: 404 })
+          if (requests === 2) throw new Error('disconnected')
+          return new Response(OPEN_MASTER)
+        }
+      },
+      () => time
+    )
+    const read = async (): Promise<string | undefined> =>
+      await cache.get(old('live'), 'master.m3u8', false)
+    expect(await read()).equals(undefined)
+    expect(await read()).equals(undefined)
+    expect(requests).equals(1)
+    time += 1000
+    const failure = await read().then(
+      () => 'no failure',
+      (error: unknown) => String(error)
+    )
+    expect(failure).contains('disconnected')
+    time += 1000
+    expect(await read()).equals(OPEN_MASTER)
+    expect(requests).equals(3)
+  })
+
+  it('serves the last good open master while the Space fails, until it is gone or an hour old', async function () {
+    let time = 0
+    let answer = async (): Promise<Response> => new Response(OPEN_MASTER)
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async () => await answer()
+      },
+      () => time
+    )
+    const read = async (file = 'master.m3u8'): Promise<string | undefined> => {
+      time += 1000
+      return await cache.get(old('live'), file, false)
+    }
+    const unavailable = async (): Promise<Response> =>
+      new Response('slow down', { status: 503 })
+    expect(await read()).equals(OPEN_MASTER)
+    answer = unavailable
+    expect(await read()).equals(OPEN_MASTER)
+    // Its media playlist is never answered from an old copy.
+    expect(await read('index.m3u8')).equals(undefined)
+    answer = async () => {
+      throw new Error('disconnected')
+    }
+    expect(await read()).equals(OPEN_MASTER)
+    // Gone is an answer: the copy goes with it.
+    answer = async () => new Response('missing', { status: 404 })
+    expect(await read()).equals(undefined)
+    answer = unavailable
+    expect(await read()).equals(undefined)
+    // A copy is dropped an hour after its last good read.
+    answer = async () => new Response(OPEN_MASTER)
+    expect(await read()).equals(OPEN_MASTER)
+    answer = unavailable
+    time += 60 * 60_000
+    expect(await read()).equals(undefined)
+  })
+
+  it('serves the open master it holds while a read hangs, and keeps what the read finds', async function () {
+    this.timeout(5000)
+    const newer = OPEN_MASTER.replace(/BANDWIDTH=\d+/, 'BANDWIDTH=9000000')
+    expect(newer).not.equals(OPEN_MASTER)
+    let time = 0
+    let requests = 0
+    let release = (_response: Response): void => {}
+    const cache = new SpacePlayback(
+      {
+        space: SPACE,
+        expiresSec: 3600,
+        fetch: async () => {
+          requests++
+          if (requests === 1) return new Response(OPEN_MASTER)
+          if (requests > 2) return new Response('slow down', { status: 503 })
+          return await new Promise<Response>(resolve => {
+            release = resolve
+          })
+        }
+      },
+      () => time
+    )
+    const read = async (): Promise<string | undefined> => {
+      time += 1000
+      return await cache.get(old('live'), 'master.m3u8', false)
+    }
+    expect(await read()).equals(OPEN_MASTER)
+    expect(await read()).equals(OPEN_MASTER)
+    // The hung read is still shared, and nobody waits for it again.
+    const started = Date.now()
+    expect(await read()).equals(OPEN_MASTER)
+    expect(Date.now() - started).lessThan(500)
+    expect(requests).equals(2)
+    release(new Response(newer))
+    await new Promise(resolve => setImmediate(resolve))
+    // The next read fails, so this is what the hung one found in the end.
+    expect(await read()).equals(newer)
+    expect(requests).equals(3)
   })
 })
 describe('a Space read that hangs', function () {

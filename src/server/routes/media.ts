@@ -20,6 +20,7 @@ import {
 import { hlsSubject, playbackAnswer } from '../media/playbackAnswer'
 import {
   mediaVariant,
+  PlaylistCache,
   rewriteMasterPlaylist,
   spaceConfigured,
   SpacePlayback
@@ -67,6 +68,13 @@ export function mediaRoutes(
           }
         }
   )
+  // The playback answer reads a master only for its variant's name, whether or
+  // not the video is still open. Its copies are kept apart, so one read while
+  // the video was open is never served as the final master.
+  const answerPlaylists = new PlaylistCache({
+    space,
+    expiresSec: MEDIA_TOKEN_TTL_SEC
+  })
   const hlsRows = hlsRowCache(db, liveFeed)
 
   router.get(
@@ -106,7 +114,7 @@ export function mediaRoutes(
           {
             mediaRoot,
             space,
-            playlists: playback.playlists,
+            playlists: answerPlaylists,
             publicUrl,
             mediaSecret
           },
@@ -328,7 +336,9 @@ export function mediaRoutes(
       if (body == null) throw notFound()
 
       res.type('application/vnd.apple.mpegurl')
-      res.setHeader('cache-control', 'private, max-age=3600')
+      // An open video's master can be rewritten until the video is verified.
+      const maxAge = file === 'master.m3u8' && !verified ? 1 : 3600
+      res.setHeader('cache-control', `private, max-age=${maxAge}`)
 
       if (file === 'master.m3u8') {
         const name = mediaVariant(body)
