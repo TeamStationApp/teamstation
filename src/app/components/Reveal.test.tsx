@@ -535,12 +535,11 @@ describe('Reveal, on the phones', () => {
 })
 
 describe('Reveal, still', () => {
-  it('only fades, where it stands: it never grows, shrinks or eases a new height, and goes at once, fading over the page', async () => {
+  it('only fades, where it stands: it never grows, shrinks or eases a new height, and gives up its room at once, fading over the page', async () => {
     await prefer(false)
     const restore = laidOutAsDrawn({ r: 20 })
     try {
       let gone = 0
-      let place = ''
       const view = (shown: boolean, label = 'Loading'): React.ReactElement => (
         <Reveal
           testID="r"
@@ -549,8 +548,6 @@ describe('Reveal, still', () => {
           shown={shown}
           onGone={() => {
             gone++
-            // Its last render, which Reanimated's copy fades from.
-            place = outer()!.style.position
           }}
         >
           <Text>{label}</Text>
@@ -561,12 +558,110 @@ describe('Reveal, still', () => {
       await render(view(true, 'Loading the times'))
       await layOut(40)
       expect(heightOf()).equals('')
+      await wait(300)
       await render(view(false))
+      // Out of the page's flow where it stood, so what was below has taken
+      // its place.
+      expect(outer()!.style.position).equals('absolute')
+      expect(outer()!.getAttribute('aria-hidden')).equals('true')
+      expect(gone).equals(0)
+      // On again before it has gone: back in its place, and wholly seen.
+      await render(view(true))
+      expect(outer()!.style.position).not.equals('absolute')
+      await wait(300)
+      expect([opacityOf(), gone]).deep.equals([1, 0])
+      await render(view(false))
+      const seen: number[] = []
+      const watch = new MutationObserver(() => seen.push(opacityOf()))
+      watch.observe(outer()!, { attributeFilter: ['style'] })
+      await wait(300)
+      watch.disconnect()
+      expect(seen.some(value => value < 1)).equals(true)
       expect(outer()).equals(null)
       expect(gone).equals(1)
-      // Drawn last out of the page's flow where it stood, so what was below
-      // took its place as it went.
-      expect(place).equals('absolute')
+    } finally {
+      restore()
+    }
+  })
+})
+
+for (const [how, still, reduced] of [
+  ['still', true, false],
+  ['with Reduce Motion on', false, true]
+] as const)
+  describe(`Reveal, ${how}, as it comes`, () => {
+    it('is unseen in the commit that draws it, drawn again before its first frame or not, and then fades in', async () => {
+      await prefer(reduced)
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" still={still} shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      await render(view(true))
+      expect(opacityOf()).equals(0)
+      await render(view(true))
+      expect(opacityOf()).lessThan(1)
+      await wait(300)
+      expect(opacityOf()).equals(1)
+    })
+  })
+
+describe('Reveal, told of its shrink', () => {
+  it('says as it goes how much what holds it will shrink and how long that takes: at once when it only fades', async () => {
+    const restore = laidOutAsDrawn({ r: 30 })
+    try {
+      for (const [reduced, expected] of [
+        [false, [22, 220]],
+        [true, [22, 0]]
+      ] as const) {
+        await prefer(reduced)
+        const shrinks: number[][] = []
+        const view = (shown: boolean): React.ReactElement => (
+          <Reveal
+            testID="r"
+            shown={shown}
+            gapBefore={8}
+            onShrink={(height, ms) => {
+              shrinks.push([height, ms])
+            }}
+          >
+            <Text>Plays</Text>
+          </Reveal>
+        )
+        await render(view(true))
+        expect(shrinks).deep.equals([])
+        await render(view(false))
+        expect(shrinks).deep.equals([expected])
+        await wait(300)
+        expect(outer()).equals(null)
+        expect(shrinks).length(1)
+        await render(<Reveal>{null}</Reveal>)
+      }
+    } finally {
+      restore()
+    }
+  })
+
+  it('that stops being still stands where it stood, and shrinks from there', async () => {
+    await prefer(false)
+    const restore = laidOutAsDrawn({ r: 30 })
+    try {
+      const view = (still: boolean, shown = true): React.ReactElement => (
+        <Reveal testID="r" still={still} shown={shown}>
+          <Text>Plays</Text>
+        </Reveal>
+      )
+      await render(view(true))
+      expect(heightOf()).equals('')
+      await render(view(false))
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      await render(view(false, false))
+      await wait(80)
+      expect(parseFloat(heightOf())).within(0, 30)
+      await wait(300)
+      expect(outer()).equals(null)
     } finally {
       restore()
     }
