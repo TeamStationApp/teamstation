@@ -287,10 +287,9 @@ export default defineHarness({
     },
     // The decomposed vectors typed by the driver's keys are not a path a
     // keyboard can take: typeText of a bare U+0301 put something into the
-    // field that matched no candidate encoding, twice, on iOS 27.2.1 (bern's
-    // new iPhone15Pink) and iOS 26.5.2 (milk's iPhone15Pink), 2026-12-04. A
-    // decomposed password reaches a phone by paste, which the pasted
-    // scenario covers.
+    // field that matched no candidate encoding, twice, on iPhone 15s on iOS
+    // 27.2.1 and iOS 26.5.2, 2026-12-04. A decomposed password reaches a
+    // phone by paste, which the pasted scenario covers.
     'typed-decomposed': async () => {
       throw new BlockedError(
         masonGap(

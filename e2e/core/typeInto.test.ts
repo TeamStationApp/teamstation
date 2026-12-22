@@ -494,7 +494,7 @@ describe('typeIntoField on a field that never takes text', function () {
   })
 
   it("reads Safari's empty password field, listed without a value and with no keyboard on a real phone, as empty, so a password that went nowhere is typed again", async function () {
-    // Safari's form, as bern's iPhone 15 on iOS 27.2.1 lists it: no ids,
+    // Safari's form, as an iPhone 15 on iOS 27.2.1 lists it: no ids,
     // the label above as static text, and an empty secure field valueless.
     // The whole string went nowhere and took the keyboard down with it.
     let held = 0
@@ -698,7 +698,7 @@ describe('typeIntoField typing one key at a time', function () {
 
     it('taps the field again before typing one key at a time, so keys go in after a scrolled form lost its focus', async function () {
       const { device, keys, held, focus } = dropsWholeStrings(0)
-      // milk's iPhone 15 on iOS 26.5.2: the tap before the one-key typing
+      // An iPhone 15 on iOS 26.5.2: the tap before the one-key typing
       // comes as Safari scrolls the sign-in form up under the keyboard
       // ("Sign in" at y -30), lands where the field was, and focus leaves it.
       let taps = 0
@@ -717,7 +717,7 @@ describe('typeIntoField typing one key at a time', function () {
     })
 
     it("finishes a slow phone's 24-key password, a key every 1.5 s, past SLOW_TYPING_MS", async function () {
-      // bern's iPhone 15 on iOS 26.5: WebDriverAgent takes about 1.5 s a key.
+      // An iPhone 15 on iOS 26.5: WebDriverAgent takes about 1.5 s a key.
       const { device, keys, held } = dropsWholeStrings(1500)
       const { failure, ms } = await onMockedClock(
         typeIntoField(device, PASSWORD, SECRET)
