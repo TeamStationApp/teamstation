@@ -39,6 +39,7 @@ import { NewPasswordFields } from '../components/NewPasswordFields'
 import { useSceneReveals } from '../components/sceneShown'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { sportsPicturesEnabled } from '../components/sportsPictures'
+import { useFieldAboveKeyboard } from '../components/useFieldAboveKeyboard'
 import { useForegroundEntry } from '../hooks/useForegroundEntry'
 import { lstrings } from '../locales/strings'
 import {
@@ -157,6 +158,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   const working = useRef(false)
   const [notice, setNotice] = useState<{ section: string; message: string }>()
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const { scrollRef, handleScroll, handleFieldFocus } = useFieldAboveKeyboard()
   const [photoOpen, setPhotoOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const preparation = useRef<Promise<ClientPasswordCosts> | undefined>(
@@ -489,7 +491,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
     )
 
   return (
-    <Screen>
+    <Screen scrollRef={scrollRef} onScroll={handleScroll}>
       {target != null && (
         <Text accessibilityRole="header" style={styles.targetTitle}>
           {`Account · ${user.displayName}`}
@@ -652,6 +654,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                             label="Password reset code"
                             value={resetCode}
                             onChangeText={setResetCode}
+                            onFocus={handleFieldFocus}
                             keyboardType="number-pad"
                             autoComplete="one-time-code"
                           />
@@ -673,6 +676,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                             label="Current password"
                             value={currentPassword}
                             onChangeText={setCurrentPassword}
+                            onFocus={handleFieldFocus}
                             secure
                             autoComplete="current-password"
                           />
@@ -697,6 +701,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                         confirmation={confirmation}
                         onPassword={setPassword}
                         onConfirmation={setConfirmation}
+                        onFocus={handleFieldFocus}
                       />
                       {preparing && (
                         <Text

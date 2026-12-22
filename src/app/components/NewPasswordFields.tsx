@@ -13,6 +13,8 @@ export interface NewPasswordFieldsProps {
   confirmation: string
   onPassword: (value: string) => void
   onConfirmation: (value: string) => void
+  /** Either field taking focus. */
+  onFocus?: () => void
 }
 
 /** Shared by every flow that creates a new password; login uses saved policy. */
@@ -42,6 +44,7 @@ export function NewPasswordFields(
         label="New password"
         value={password}
         onChangeText={onPassword}
+        onFocus={props.onFocus}
         secure
         autoComplete="new-password"
       />
@@ -78,6 +81,7 @@ export function NewPasswordFields(
         label="Confirm new password"
         value={confirmation}
         onChangeText={onConfirmation}
+        onFocus={props.onFocus}
         secure
         autoComplete="new-password"
       />
