@@ -1,0 +1,106 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import { modalFadeEnds } from '../../test/modalFade'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { type StatFilter, StatFilterModal } from './StatFilterModal'
+
+const options = (
+  year: number
+): React.ComponentProps<typeof StatFilterModal>['options'] => ({
+  divisions: [{ divisionId: 's1', name: `Spring ${year}`, year }],
+  teams: [{ teamId: 't1', name: 'Hawks' }],
+  years: [year]
+})
+
+describe('the stats filter', function () {
+  let root: Root | undefined
+  let host: HTMLElement
+  const applied: StatFilter[] = []
+  afterEach(async () => {
+    applied.length = 0
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
+  })
+  async function render(props: {
+    visible?: boolean
+    year?: number
+    filter?: StatFilter
+  }): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <StatFilterModal
+            visible={props.visible}
+            options={options(props.year ?? 2026)}
+            filter={props.filter ?? {}}
+            onApply={filter => applied.push(filter)}
+            onClose={() => undefined}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+  const choice = (label: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(node =>
+      (node.textContent ?? '').startsWith(label)
+    )
+  const apply = async (): Promise<void> => {
+    await act(async () => {
+      ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+        .find(node => node.textContent === 'Show these')!
+        .click()
+    })
+  }
+  const pick = async (label: string): Promise<void> => {
+    await act(async () => {
+      choice(label)!.click()
+    })
+  }
+
+  it('is up when its host says nothing, as it always was', async function () {
+    await render({})
+    expect(choice('Career')).not.equals(undefined)
+  })
+
+  it('fades out drawn as it was, whatever its host has read since, and is then gone', async function () {
+    await render({ visible: true })
+    expect(choice('Spring 2026')).not.equals(undefined)
+    await render({ visible: false, year: 2027 })
+    expect(choice('Spring 2026')).not.equals(undefined)
+    expect(choice('Spring 2027')).equals(undefined)
+    await modalFadeEnds()
+    expect(choice('Career')).equals(undefined)
+  })
+
+  it('starts each opening from the filter in force, at once or once it has gone', async function () {
+    await render({ visible: true })
+    await pick('Hawks')
+    // Cancelled, and opened again while it fades.
+    await render({ visible: false })
+    await render({ visible: true, year: 2027, filter: { year: 2027 } })
+    await apply()
+    expect(applied).deep.equals([{ year: 2027 }])
+    await pick('Spring 2027')
+    await render({ visible: false })
+    await modalFadeEnds()
+    await render({ visible: true })
+    await apply()
+    expect(applied[1]).deep.equals({})
+  })
+
+  it('draws nothing while hidden from the first', async function () {
+    await render({ visible: false })
+    expect(document.querySelector('[role="radio"]')).equals(null)
+  })
+})

@@ -67,9 +67,10 @@ export function CrossFade({
   /** Fades in as it is first drawn too, rather than standing there at once. */
   appear?: boolean
   /**
-   * Where the old copy is drawn over the new: across the box (`stretch`, for
-   * text that wraps to the box), or at its trailing edge at its own width
-   * (`end`, for a button whose label changes length).
+   * Where the old copy is drawn over the new: across the box, and no narrower
+   * than it was laid out, so its text keeps its lines in a box that narrows
+   * (`stretch`), or at its trailing edge at its own width (`end`, for a
+   * button whose label changes length).
    */
   anchor?: 'stretch' | 'end'
   /**
@@ -86,8 +87,8 @@ export function CrossFade({
   const first = useRef(appear ? null : id)
   // What the last commit drew, for the copy that leaves.
   const last = useRef<Copy>({ id, node: children })
-  // Each copy's width as laid out in the flow: out of it, an old copy at the
-  // box's end keeps that width rather than wrapping to the new one's.
+  // Each copy's width as laid out in the flow: out of it, an old copy keeps
+  // that width rather than wrapping to the new one's.
   const widths = useRef(new Map<string, number>())
   const [shownId, setShownId] = useState(id)
   const [leaving, setLeaving] = useState<Copy | null>(null)
@@ -169,12 +170,11 @@ export function CrossFade({
         pointerEvents="none"
         aria-hidden
         style={
-          anchor === 'end'
-            ? [
-                OVER_END,
-                leaving.width == null ? null : { width: leaving.width }
-              ]
-            : OVER
+          leaving.width == null
+            ? OVER[anchor]
+            : anchor === 'end'
+              ? { ...OVER.end, width: leaving.width + 1 }
+              : { ...OVER.stretch, minWidth: leaving.width }
         }
       >
         {/* The same contents it drew in the flow, not drawn anew. */}
@@ -188,5 +188,10 @@ export function CrossFade({
   return <View style={style}>{copies}</View>
 }
 
-const OVER: ViewStyle = { position: 'absolute', top: 0, left: 0, right: 0 }
-const OVER_END: ViewStyle = { position: 'absolute', top: 0, right: 0 }
+const OVER = {
+  stretch: { position: 'absolute', top: 0, left: 0, right: 0 },
+  // Its contents stand at its end, at their own width. The box is a point
+  // wider than they were laid out: the web reports a width as a whole number
+  // of pixels, and one rounded down would break a label onto a second line.
+  end: { position: 'absolute', top: 0, right: 0, alignItems: 'flex-end' }
+} satisfies Record<string, ViewStyle>

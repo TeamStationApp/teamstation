@@ -12,8 +12,10 @@ import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { withMotion } from '../../test/motionPreference'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { PAGE_MS } from '../components/TabPages'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ManagementCard } from './ManagementCard'
 import { TeamPage } from './TeamPage'
@@ -67,8 +69,17 @@ async function press(label: string): Promise<void> {
   await act(async () => {
     n!.click()
   })
+  if (n!.getAttribute('role') === 'tab') await slid()
+}
+/** Waits for the page a pill opens to slide in. */
+async function slid(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, PAGE_MS + 120))
+  })
 }
 describe('restored access-aware team presentation', () => {
+  withMotion()
+
   for (const allowed of [true, false])
     it(`offers canonical-team event creation only when scheduling is ${allowed ? 'allowed' : 'refused'}`, async () => {
       const api = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -510,6 +521,7 @@ describe('restored access-aware team presentation', () => {
         </ThemeProvider>
       )
     })
+    await slid()
     expect(document.body.textContent).includes('DIVISION PERFORMANCE')
     await act(async () => {
       root!.render(
@@ -525,6 +537,7 @@ describe('restored access-aware team presentation', () => {
         </ThemeProvider>
       )
     })
+    await slid()
     expect(document.body.textContent).includes('PLAYERS0')
     expect(reads).equals(1)
   })
@@ -551,6 +564,8 @@ describe('restored access-aware team presentation', () => {
   })
 })
 describe('gear-only team actions', () => {
+  withMotion()
+
   it('forwards canonical team contexts for every full-team management action', async () => {
     const seen: unknown[] = []
     await mount(

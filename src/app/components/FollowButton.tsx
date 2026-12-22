@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
@@ -15,8 +16,10 @@ export function FollowButton(props: {
   client: TeamStationClient
   group: GroupRef
   name: string
+  /** Its own move, where its card's arrangement changes around it. */
+  layout?: BaseAnimationBuilder
 }): React.ReactElement | null {
-  const { client, group, name } = props
+  const { client, group, name, layout } = props
   const [following, setFollowing] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -40,28 +43,30 @@ export function FollowButton(props: {
   }, [client, group.kind, group.id])
   if (following == null) return null
   return (
-    <Button
-      label={following ? 'Following' : 'Follow'}
-      accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${name}`}
-      compact
-      kind={following ? 'secondary' : 'primary'}
-      busy={busy}
-      onPress={() => {
-        setBusy(true)
-        ;(following
-          ? client.unfollow(group)
-          : client.follow(group).then(() => undefined)
-        )
-          .then(
-            () => {
-              setFollowing(!following)
-            },
-            () => undefined
+    <Animated.View layout={layout}>
+      <Button
+        label={following ? 'Following' : 'Follow'}
+        accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${name}`}
+        compact
+        kind={following ? 'secondary' : 'primary'}
+        busy={busy}
+        onPress={() => {
+          setBusy(true)
+          ;(following
+            ? client.unfollow(group)
+            : client.follow(group).then(() => undefined)
           )
-          .finally(() => {
-            setBusy(false)
-          })
-      }}
-    />
+            .then(
+              () => {
+                setFollowing(!following)
+              },
+              () => undefined
+            )
+            .finally(() => {
+              setBusy(false)
+            })
+        }}
+      />
+    </Animated.View>
   )
 }
