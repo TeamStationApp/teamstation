@@ -6,6 +6,8 @@
 	  The app's own link host, from the build's clientConfig.json through
 	  clientConfig.xcconfig. Signed in only when the build has one: the target
 	  takes this file from TS_APP_ENTITLEMENTS, and NoAppLinks.entitlements otherwise.
+	  webcredentials names the web sign-in's host, which is the link host unless
+	  the build says otherwise: production's site has a host of its own.
 	-->
 	<key>com.apple.developer.declared-age-range</key>
 	<true/>
@@ -23,7 +25,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:$(TS_APP_LINK_HOST)</string>
-		<string>webcredentials:$(TS_APP_LINK_HOST)</string>
+		<string>webcredentials:$(TS_WEB_CREDENTIALS_HOST)</string>
 	</array>
 </dict>
 </plist>

@@ -51,6 +51,7 @@ import {
   PLAY_TRACK,
   playAccessToken,
   playAssertion,
+  PRODUCTION_WEB_HOST,
   provenanceEnvironment,
   RELEASE_KEYSTORE_SECRET,
   RELEASE_PASSWORD_SECRET,
@@ -72,8 +73,10 @@ import {
   signIconFixtureAndroid,
   SIMULATOR_VARIANT,
   STABLE_APP,
-  TV_APP
+  TV_APP,
+  webCredentialsHost
 } from '../../Masonfile'
+import { WEB_HOST } from '../../src/common/primaryUrl'
 import { app, fixtureSettings, testRoot } from './config.test'
 import { masonDeploy } from './mason'
 import { buildEnvironment } from './prepare'
@@ -728,6 +731,8 @@ describe('TeamStation pipeline Masonfile', () => {
     )
     assert.match(log, /xcargs:SWIFT_ENABLE_EXPLICIT_MODULES=NO/)
     assert.match(log, /TS_APP_LINK_HOST=app.teamstation.app/)
+    // Production's web sign-in is on the public site's own host.
+    assert.match(log, /TS_WEB_CREDENTIALS_HOST=web\.teamstation\.app/)
     assert.match(
       log,
       /TS_APP_ENTITLEMENTS=TeamStation\/TeamStation.entitlements/
@@ -1520,14 +1525,13 @@ describe('TeamStation pipeline Masonfile', () => {
     })
     assert.equal(seated('3').TS_API_BASE_URL, three.TS_API_BASE_URL)
     assert.equal(seated('3').TS_SENTRY_DSN, three.TS_SENTRY_DSN)
-    assert.equal(
-      seated('e2e-03.teamstation.app').TS_APP_ORIGIN,
-      'https://e2e-03.teamstation.app'
-    )
-    assert.throws(
-      () => seated('production'),
-      /linkHost seat needs a development seat/
-    )
+    // A stack at a host name registers no app origin of its own.
+    for (const seat of ['production', 'e2e-03.teamstation.app']) {
+      assert.throws(
+        () => seated(seat),
+        /linkHost seat needs a development seat, 1 to 8/
+      )
+    }
     assert.throws(
       () =>
         phoneLinkEnvironment({
@@ -1535,6 +1539,26 @@ describe('TeamStation pipeline Masonfile', () => {
           secret: seatSecret()
         }),
       /linkHost seat needs a development seat/
+    )
+  })
+
+  it('shares saved passwords with the host each web sign-in is on', () => {
+    assert.equal(PRODUCTION_WEB_HOST, WEB_HOST)
+    const host = (
+      branch: string,
+      params: Readonly<Record<string, string>>
+    ): string =>
+      webCredentialsHost(
+        phoneLinkEnvironment({ run: { branch, params }, secret: seatSecret() })
+      )
+    assert.equal(host('master', { seat: 'production' }), 'web.teamstation.app')
+    assert.equal(
+      host('develop', { seat: 'production' }),
+      'develop.teamstation.app'
+    )
+    assert.equal(
+      host('paul/example', { seat: '3', linkHost: 'seat' }),
+      'develop3.teamstation.app'
     )
   })
 
@@ -1564,7 +1588,8 @@ describe('TeamStation pipeline Masonfile', () => {
     }
     for (const params of [
       { seat: 'production', linkHost: 'seat' },
-      { linkHost: 'seat' }
+      { linkHost: 'seat' },
+      { seat: 'e2e-03.teamstation.app', linkHost: 'seat' }
     ]) {
       assert.throws(
         () => declared(params),
@@ -1576,7 +1601,7 @@ describe('TeamStation pipeline Masonfile', () => {
       { seat: 'production' },
       { seat: 'production', linkHost: 'develop' },
       { seat: '3', linkHost: 'seat' },
-      { seat: 'e2e-03.teamstation.app', linkHost: 'seat' }
+      { seat: 'e2e-03.teamstation.app', linkHost: 'develop' }
     ]) {
       assert.ok(declared(params).includes('build.build'))
     }
