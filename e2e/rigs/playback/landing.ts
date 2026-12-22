@@ -113,6 +113,21 @@ export function playShortfallSec(
 }
 
 /**
+ * A live scrub's landing for a step, or `null` when the step measures none:
+ * filmed with no readout read (a browser's tree is not read while the phone
+ * films) and no clock to say where it landed (`gotSec`), there is no live
+ * edge to want and nothing to judge against it. Such a step is noted "not
+ * measured", never failed for an edge it never read.
+ */
+export function stepLiveLanding(
+  input: LiveLandingInput,
+  step: { filming: boolean; gotSec: number | null }
+): LiveLanding | null {
+  if (step.filming && step.gotSec == null) return null
+  return liveLanding(input)
+}
+
+/**
  * Where a scrub on a live take should land, and how close it must: the
  * bar's total at the release is the live edge of the snapshot nearest it
  * (`liveEdgeSec`), with the few seconds between them taken off, never a

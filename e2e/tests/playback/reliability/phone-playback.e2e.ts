@@ -64,7 +64,7 @@ import {
 import {
   barEdgeNote,
   type LandingEvidence,
-  liveLanding
+  stepLiveLanding
 } from '../../../rigs/playback/landing'
 import {
   CALL_WITHIN_MS,
@@ -1044,16 +1044,20 @@ async function playbackReliability(
     let onBar: LandingEvidence | undefined
     let unread: string | undefined
     if (landing != null && 'live' in landing) {
-      const resolved = liveLanding({
-        ...landing.live,
-        snapshots,
-        releaseAtMs,
-        heldUntilMs,
-        playingByMs,
-        playFromMs: releaseAtMs + startMs
-      })
-      if ('reason' in resolved) unread = resolved.reason
-      else {
+      const resolved = stepLiveLanding(
+        {
+          ...landing.live,
+          snapshots,
+          releaseAtMs,
+          heldUntilMs,
+          playingByMs,
+          playFromMs: releaseAtMs + startMs
+        },
+        { filming, gotSec }
+      )
+      // Null when filmed with no readout: noted below as not measured.
+      if (resolved != null && 'reason' in resolved) unread = resolved.reason
+      else if (resolved != null) {
         judged = resolved
         onBar = { ...resolved, gotSec }
       }
@@ -1961,12 +1965,12 @@ const recorded =
   }
 
 const liveGame =
-  (count: number) =>
+  (count: number, sampling: 'screenshots' | 'recording' = 'screenshots') =>
   async (ctx: HarnessContext): Promise<void> => {
     await playbackReliability(ctx, {
       count,
       live: true,
-      sampling: 'screenshots',
+      sampling,
       scrubs: SCRUBS
     })
   }
@@ -2029,6 +2033,9 @@ export default defineHarness({
       })
     },
     'live-one-angle': liveGame(1),
+    // The same, filmed through the phone's own screen recording, so each
+    // step keeps its `step.mp4`: what a slow start looks like.
+    'live-one-angle-filmed': liveGame(1, 'recording'),
     'live-two-angles': liveGame(2),
     'live-three-angles': liveGame(3),
     'live-four-angles': liveGame(4),

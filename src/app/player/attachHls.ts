@@ -16,8 +16,10 @@ import {
   surfaceOf,
   videoIdOf
 } from './playbackSession'
+import { trace, tracing } from './playerTrace'
 import type { PlayIntent } from './playIntent'
 import { shouldResumeAfterRecovery } from './resumeAfterRecovery'
+import { endLanding, mayPlay, setLander, startLanding } from './seekLanding'
 import { seekableEndOf, type VideoHandle } from './videoHandle'
 import {
   type DatedFragment,
@@ -194,6 +196,8 @@ export interface NativeHlsVideo {
   readonly ended: boolean
   muted: boolean
   currentTime: number
+  /** The media's length; NaN until known, Infinity while live. */
+  readonly duration?: number
   readonly readyState: number
   readonly seekable: {
     readonly length: number
@@ -236,6 +240,52 @@ type NativeHlsEvent =
   | 'emptied'
   | 'durationchange'
   | 'progress'
+  | 'waiting'
+  | 'stalled'
+  | 'playing'
+  | 'volumechange'
+
+/**
+ * The element's own events the `?debug=1` trace keeps (`playerTrace.ts`), in
+ * the order they come.
+ */
+const TRACED_EVENTS: readonly NativeHlsEvent[] = [
+  'seeking',
+  'seeked',
+  'waiting',
+  'stalled',
+  'progress',
+  'emptied',
+  'loadedmetadata',
+  'canplay',
+  'playing',
+  'play',
+  'pause'
+]
+
+/**
+ * Records each of the element's `TRACED_EVENTS` in its trace, `play` and
+ * `pause` with `/m` while it is muted; nothing, and no listener, with the
+ * readout off.
+ */
+function traceEvents(
+  video: NativeHlsVideo,
+  clock: RetryClock
+): (() => void) | undefined {
+  if (!tracing()) return undefined
+  const listeners = TRACED_EVENTS.map(name => {
+    const listener = (): void => {
+      const muted = (name === 'play' || name === 'pause') && video.muted
+      trace(video, muted ? `${name}/m` : name, { atMs: clock.now() })
+    }
+    video.addEventListener(name, listener)
+    return [name, listener] as const
+  })
+  return () => {
+    for (const [name, listener] of listeners)
+      video.removeEventListener(name, listener)
+  }
+}
 
 /**
  * A playlist's fragments as a wall-clock mapping, when every one of them is
@@ -337,6 +387,38 @@ export const RAN_OUT_AHEAD_SEC = 4
 export const SEEK_STUCK_MS = 3000
 /** The furthest a stuck seek's retry goes back: a segment. */
 export const RETRY_BACK_SEC = 4
+/**
+ * How long a grid tile's landing seek may stand with nothing arriving before
+ * the landing is given up: paused where it stands. Twice `SEEK_STUCK_MS`, so
+ * a seek the watch still looks after always gets its next step first.
+ */
+export const LANDING_STALE_MS = 2 * SEEK_STUCK_MS
+/**
+ * How long a first load — the attach's, or a held tile's reload — may go on
+ * counting afresh at each `progress` while nothing is held at its place,
+ * before only footage arriving there counts: a slow link's playlist and first
+ * segment fit, a load whose `progress` never brings anything does not.
+ */
+export const FIRST_LOAD_MAX_MS = 5 * LANDING_STALE_MS
+/**
+ * How long a grid tile's load — the attach's, or a reload's — waits for its
+ * metadata before its trace says it is late (`land:fallback`). It is never
+ * played to hurry it: on iOS 27 a fresh tile and a reload had their metadata
+ * unplayed, a reload in 81–137 ms, and the late ones were the network's.
+ */
+export const METADATA_WAIT_MS = 1000
+/**
+ * How long a grid tile's load may go without its metadata before it is taken
+ * for one that never will and fails like an error: reloaded, then given up.
+ * As long as a first load may take (`FIRST_LOAD_MAX_MS`): a slow link's
+ * playlist fits. iOS 27 loads unplayed; older iOS is not proven to, and a
+ * tile there must not stay black and paused for good.
+ */
+export const METADATA_MAX_MS = FIRST_LOAD_MAX_MS
+/** `HAVE_METADATA`: the load's length and place are known. */
+const HAVE_METADATA = 1
+/** `HAVE_FUTURE_DATA`: a picture, and enough after it to play on. */
+const HAVE_FUTURE_DATA = 3
 /** How near a `seeking` must land to this file's own last seek to be taken for it. */
 const OWN_SEEK_SLACK_SEC = 0.5
 
@@ -377,6 +459,25 @@ export function attachNativeHls(
   let restoredAt: number | null = null
   let restoreTimer: unknown
   const live = intent?.isLive != null
+  /** A tile of the grid, which owns where it stands: never a card preview. */
+  const gridTile = intent?.buffer != null && intent.preview !== true
+  /** One of this file's own steps, in the `?debug=1` trace. */
+  const note = (what: string): void => {
+    trace(video, what, { atMs: clock.now() })
+  }
+  /**
+   * One of this file's own plays. A grid tile's asks its landing first
+   * (`mayPlay`): before its load's metadata it is not played, and its
+   * landing plays it after the metadata and the seek written there.
+   */
+  const playOwn = (site: string): void => {
+    if (!mayPlay(video)) {
+      note(`play-deferred:${site}`)
+      return
+    }
+    note(`play():${site}`)
+    video.play().catch(() => undefined)
+  }
 
   // The same split as the hls.js path: a pause during a recovery is the
   // recovery's doing, any other is the viewer's.
@@ -403,6 +504,7 @@ export function attachNativeHls(
     markSeek(video, kind)
     ownSeekTarget = sec
     video.currentTime = sec
+    note(`seekTo:${kind}`)
   }
   /** To the live point, `LIVE_DELAY_SEC` behind the newest footage; false when there is no live range to go to. */
   /** The live point, `LIVE_DELAY_SEC` behind the newest footage; null without a live range to go to. */
@@ -462,8 +564,9 @@ export function attachNativeHls(
     lookTimer = undefined
   }
   const playIfWanted = (wantedAtEnd: boolean | undefined): void => {
-    if (wantsToPlay() || wantedAtEnd === false)
-      video.play().catch(() => undefined)
+    if (wantsToPlay() || wantedAtEnd === false) {
+      playOwn('run_out')
+    }
   }
   const readPlaylist = async (): Promise<string> => {
     const response = await fetch(url, { cache: 'no-store' })
@@ -484,8 +587,7 @@ export function attachNativeHls(
             noteResumeAt()
             setRecovering(true)
             reload()
-            if (!wantsToPlay() && wanted === false)
-              video.play().catch(() => undefined)
+            if (!wantsToPlay() && wanted === false) playOwn('rejoin')
           }
         })
   const lookAfterRunOut = (): void => {
@@ -590,7 +692,7 @@ export function attachNativeHls(
     })
     setRecovering(false)
     resumeAtSec = 0
-    if (resume) video.play().catch(() => undefined)
+    if (resume) playOwn('restore')
   }
 
   const seekBack = (): void => {
@@ -600,6 +702,7 @@ export function attachNativeHls(
     // no later reload takes it for the watch's.
     const forSeek = seekWatchReload
     seekWatchReload = false
+    note('seekBack')
     if (resumeAtSec <= 0) return
     seekTo(resumeAtSec, 'reload_restore')
     if (!live || forSeek) return
@@ -608,21 +711,35 @@ export function attachNativeHls(
     restoreTimer = clock.setTimeout(checkRestored, RESTORE_PROGRESS_MS)
   }
 
+  /** The held tile's landings (`landSilently`), once attached. */
+  const held: { landing?: Landing } = {}
   const reload = (): void => {
     cancelRestoreCheck()
     video.removeEventListener('loadedmetadata', seekBack)
     video.addEventListener('loadedmetadata', seekBack, { once: true })
     // Asked before the load: a reset element is paused.
     const wanted = wantsToPlay()
+    note(wanted ? 'reload' : 'reload:unwanted')
     video.load()
-    // An iPhone loads nothing into an element that has not been played: a
-    // reload left there sat blank, paused and without an error for good, and
-    // its `canplay` — which `recovered` waits on to play it — never came.
-    if (wanted) video.play().catch(() => undefined)
+    // A grid tile's landing lands the load after its metadata and the way
+    // back's seek, and leaves it playing if wanted; a load with no metadata
+    // in `METADATA_MAX_MS` fails like an error (`failed`).
+    held.landing?.reloaded()
+    // The single player's reload is played at once: one left paused sat
+    // blank and without an error for good, and its `canplay` — which
+    // `recovered` waits on to play it — never came. A grid tile's play waits
+    // for its metadata (`playOwn`): iOS 27 loads it unplayed.
+    if (wanted) playOwn('reload')
   }
 
   /** Pictures again: the trouble has passed, and it may resume. */
   const recovered = (): void => {
+    // A reload still waiting (`failed`) is for trouble that has passed: a
+    // grid tile's slow load that came after `METADATA_MAX_MS`. Run, it would
+    // read the cleared `firstFailureAt` as past `patience` and give up the
+    // player that just recovered.
+    if (timer != null) clock.clearTimeout(timer)
+    timer = undefined
     firstFailureAt = 0
     wait = 1000
     reloads = 0
@@ -638,7 +755,7 @@ export function attachNativeHls(
       setRecovering(false)
       resumeAtSec = 0
     }
-    if (wanted) video.play().catch(() => undefined)
+    if (wanted) playOwn('recovered')
   }
 
   /**
@@ -649,7 +766,9 @@ export function attachNativeHls(
    *
    * So a seek that has stood `SEEK_STUCK_MS` with nothing arriving — each
    * `progress` starts the count again, so a seek a slow network is still
-   * loading is left to finish — is retried once from up to a segment
+   * loading is left to finish; on a grid tile, only one that brings footage
+   * at the seek's place (`grewAtSeek`): a range now holding a target none
+   * held, or one reaching further past it — is retried once from up to a segment
    * (`RETRY_BACK_SEC`) before it, within the buffered range that holds it:
    * footage Safari already has, which it can draw without fetching anything;
    * one that still stands,
@@ -658,9 +777,10 @@ export function attachNativeHls(
    * retried but never reloads again. If that one wedges as well, the watch
    * stops there: it ends the recovery, so the viewer's own pause and play
    * count again, and moves a live player to the live point, where its
-   * footage is still arriving. A reload already scheduled for an error, or a
-   * player that gave up, is left to that path. Every Safari player: the
-   * single one, a grid tile, a recording.
+   * footage is still arriving (a grid tile back to the seek's own target).
+   * A reload already scheduled for an error, or a player that gave up, is
+   * left to that path. Every Safari player: the single one, a grid tile, a
+   * recording.
    */
   let seekTimer: unknown
   /** Whether this seek is already a retry. */
@@ -676,6 +796,12 @@ export function attachNativeHls(
   let seekGaveUp = false
   /** Whether the seek being watched is this file's own. */
   let watchedOwn = false
+  /**
+   * Where the viewer's or the grid's last seek was going, until a seek
+   * finishes: this file's retries and ways back move the playhead, not the
+   * place that was chosen.
+   */
+  let chosenTarget: number | null = null
   const stopSeekWatch = (): void => {
     if (seekTimer != null) clock.clearTimeout(seekTimer)
     seekTimer = undefined
@@ -695,6 +821,7 @@ export function attachNativeHls(
     if (!seekRetried && from != null && from < target) {
       seekRetried = true
       retrySeek = true
+      note('retry')
       // Back to the segment it is in, never further: a buffered range runs
       // across every segment Safari holds in a row, and its start can be
       // minutes behind.
@@ -713,9 +840,11 @@ export function attachNativeHls(
     // Only the viewer's or the grid's seek is left where it went: a
     // recovery's own way back keeps the restore check it would have had.
     seekWatchReload = !watchedOwn
-    // Back to the stuck seek's own target, which is the viewer's or the
-    // grid's choice — not to where a recovery under way last put it.
-    if (target > 0) resumeAtSec = target
+    // A grid tile goes back to the stuck seek's own target, the grid's or
+    // the viewer's choice — not to where a recovery under way, or the retry,
+    // last put it. Any other player keeps its restore to where it stands.
+    const chosen = (gridTile ? chosenTarget : null) ?? target
+    if (chosen > 0) resumeAtSec = chosen
     setRecovering(true)
     playbackOf(video)?.recovery('stall_reload')
     reload()
@@ -724,21 +853,45 @@ export function attachNativeHls(
    * The watch's last step for one seek: the recovery ends, so a pause or a
    * play is the viewer's again, and a live player goes to the live point,
    * where footage is still arriving rather than where it would not come.
+   * Not a grid tile: where it stands is the grid's, and one moved to the
+   * live point stood there while the grid waited for it at the scrub's
+   * place for good. It is sent once more to where the grid's own seek was
+   * going, not the retry's place, a held seek that lands playing
+   * (`landSilently`).
    */
   const lastResort = (): void => {
+    note('last_resort')
+    const target = chosenTarget ?? video.currentTime
     seekGaveUp = true
     setRecovering(false)
     resumeAtSec = 0
+    if (gridTile) {
+      seekTo(target, 'stall_recovery')
+      return
+    }
     const point = live ? livePoint() : null
     if (point != null) seekTo(point, 'cushion_join')
   }
+  /** What `heldPast` read when the count last started. */
+  let seekHeldPast: number | null = null
   const watchSeek = (): void => {
     stopSeekWatch()
+    seekHeldPast = heldPast(video)
     seekTimer = clock.setTimeout(seekStuck, SEEK_STUCK_MS)
   }
-  /** Something arrived: a seek still under way is loading, not stuck. */
+  /**
+   * Something arrived: a seek still under way is loading, not stuck. On a
+   * grid tile only footage at the seek's own place counts: an iOS 27 tile's
+   * arrival seek, 0.2 s before the end of the one segment it held, stood
+   * 7.9 s at readyState 1 while eleven `progress` events brought nothing
+   * past it, each one starting the count again.
+   */
   const onProgress = (): void => {
-    if (seekTimer != null) watchSeek()
+    if (seekTimer == null) return
+    if (gridTile) {
+      if (!grewAtSeek(seekHeldPast, heldPast(video))) return
+    }
+    watchSeek()
   }
   /** Loaded afresh: a seek still pending is gone, and so is its `seeking`. */
   const onEmptied = (): void => {
@@ -749,6 +902,7 @@ export function attachNativeHls(
   /** A seek finished: whatever it took, the next one starts afresh. */
   const onSeeked = (): void => {
     stopSeekWatch()
+    chosenTarget = null
     seekReloaded = false
     seekRetried = false
     seekGaveUp = false
@@ -767,6 +921,7 @@ export function attachNativeHls(
     ownSeekTarget = null
     watchedOwn = own
     if (!own) {
+      chosenTarget = video.currentTime
       seekReloaded = false
       seekGaveUp = false
       // The viewer moved it: a run-out's rejoin would undo where they went.
@@ -779,6 +934,14 @@ export function attachNativeHls(
   const onError = (): void => {
     // A load this file or the caller stopped on purpose is not trouble.
     if (video.error == null || video.error.code === MEDIA_ERR_ABORTED) return
+    failed()
+  }
+  /**
+   * The load failed — an error, or a grid tile's load with no metadata in
+   * `METADATA_MAX_MS`: reloaded after a wait that doubles, and given up after
+   * `MAX_RELOADS` or `patience`.
+   */
+  function failed(): void {
     if (gaveUp || timer != null) return
     const now = clock.now()
     if (firstFailureAt === 0) firstFailureAt = now
@@ -804,6 +967,8 @@ export function attachNativeHls(
     }, wait)
   }
 
+  // First, so each event is in the trace before the steps it sets off.
+  const stopTracing = traceEvents(video, clock)
   video.addEventListener('play', onPlay)
   video.addEventListener('pause', onPause)
   video.addEventListener('ended', onEnded)
@@ -818,10 +983,18 @@ export function attachNativeHls(
     onWallMapping == null ? undefined : reportStartDate(video, onWallMapping)
   video.src = url
   playbackOf(video)?.sourceSet()
-  const stopPriming =
-    intent?.buffer == null
-      ? undefined
-      : primeSilently(video, wantsToPlay, intent.onSoundHeld, intent.muted)
+  held.landing =
+    gridTile && intent != null
+      ? landSilently(
+          video,
+          wantsToPlay,
+          clock,
+          intent.onSoundHeld,
+          intent.muted,
+          note,
+          failed
+        )
+      : undefined
 
   // Safari can stop reading a live playlist without an error to say so; only
   // the single live viewer is watched for it, as the phones are.
@@ -842,7 +1015,8 @@ export function attachNativeHls(
       : undefined
 
   return () => {
-    stopPriming?.()
+    held.landing?.stop()
+    stopTracing?.()
     stopDates?.()
     stopWatching?.()
     if (timer != null) clock.clearTimeout(timer)
@@ -868,51 +1042,487 @@ export function attachNativeHls(
 }
 
 /**
- * Plays a grid tile on WebKit's own player once, silently, to its first frame,
- * and stops it there unless the grid wants it playing by then — then silent,
- * its sound left for a tap (`onSoundHeld`).
- *
- * An iPhone loads nothing into an element that has not been played, and the
- * grid holds a tile paused until it holds a few seconds: opened without a tap
- * — a reload of the player, a shared address — the tile said it was loading
- * for ever. A silent play is one Safari allows without a tap. A tile it stops
- * gets its sound back as it was; the grid asks for that again when it starts
- * it.
+ * How far past `video`'s place (`currentTime`, its target while it seeks)
+ * the footage held there reaches: -1 when no buffered range holds it, `null`
+ * when the element says nothing of what it holds.
  */
-function primeSilently(
+function heldPast(video: NativeHlsVideo): number | null {
+  const ranges = video.buffered
+  if (ranges == null) return null
+  const target = video.currentTime
+  for (let index = 0; index < ranges.length; index++) {
+    if (ranges.start(index) <= target && target <= ranges.end(index))
+      return ranges.end(index) - target
+  }
+  return -1
+}
+
+/**
+ * Whether footage arrived at a seek's place between two `heldPast` reads: a
+ * range now holds a target none held, or reaches further past it. A
+ * `progress` that brings nothing there (iOS 27's wedge sends them again and
+ * again) is not footage arriving. An element that says nothing of what it
+ * holds counts every one.
+ */
+function grewAtSeek(was: number | null, now: number | null): boolean {
+  return was == null || now == null || now > was
+}
+
+/** What `landSilently` hands back to its player. */
+interface Landing {
+  /**
+   * The player was loaded afresh (`load()`) while held: a landing under way
+   * is over, and the load is landed like the attach's, after its metadata
+   * and the way back's seek.
+   */
+  reloaded: () => void
+  stop: () => void
+}
+
+/**
+ * Lands every seek a held grid tile on WebKit's own player makes playing,
+ * muted, and pauses it again once the seek has finished — unless the grid
+ * wants it playing by then: then it plays on, silent until a tap gives its
+ * sound back (`onSoundHeld`), or with its sound at once if it has already
+ * played with sound in this attachment.
+ *
+ * On iOS 27 a seek made on a paused tile often never finishes: `seeking` stays
+ * true, `canplay` comes every ~130 ms and `seeked` never does. The grid holds
+ * a tile paused until it holds a few seconds where it is sent — at the
+ * arrival, a scrub, `placeHeld`, a reload's way back — so every such seek was
+ * a paused one, and the grid never opened. The same seek on a playing element
+ * finished in half a second. So a seek on a tile the grid does not want
+ * playing is armed here: the tile plays, silently (a silent play is one
+ * Safari allows without a tap), while it moves, and is paused once it has
+ * landed: `!seeking` with `HAVE_FUTURE_DATA`, never at a `canplay` alone,
+ * which comes mid-seek.
+ *
+ * The play always follows the seek it lands, and nothing plays a load —
+ * the attach's, a reload's — before its metadata: on iOS 27 a seek written
+ * at readyState 1 under a play called before the metadata, near the end of
+ * its segment, stood every time, and the same seek with the play after it
+ * landed; a reload played before its metadata, even paused again there, never
+ * played its way back's seek. So the landing is the tile's one guard
+ * (`setLander`): every play of the tile — the grid's, its player's, its own —
+ * asks it first (`mayPlay`), and before the metadata it says no. At
+ * `loadedmetadata` the landing waits one task, so the grid's arrival or the
+ * reload's way back writes its seek first, then plays (`land:metadata`), and
+ * leaves a tile the grid wants playing once landed. A load with no metadata
+ * in `METADATA_WAIT_MS` is traced (`land:fallback`) and waited for: iOS 27
+ * loads a fresh or reloaded tile's metadata unplayed, and the traced late
+ * ones were held by the network, not by the want of a play. Older iOS is not
+ * proven to, so the wait is bounded: a load still without its metadata at
+ * `METADATA_MAX_MS` is traced (`land:no_metadata`) and handed to its player
+ * as a failed one (`onNoLoad`), reloaded and in the end given up, never
+ * played before its metadata.
+ *
+ * A seek made while the grid runs the tile — a scrub's release, the drag,
+ * the arrival of a tile already played — is the landing's from the seek
+ * itself (`own`, `land:seek`): it plays on as the grid had it, with its sound
+ * untouched, and the landing watches it land. If the grid holds the tile
+ * while it still seeks, even seconds later with its buffer dropped, it is
+ * not paused mid-seek, where that seek stands: the landing already owns it,
+ * mutes it (`holdSeek`) and pauses it once landed. Left wanted, it plays on.
+ *
+ * While it lands, `isLanding` says so, and the grid leaves the tile playing
+ * and takes it for a held one. A pause it did not make (the viewer's, a
+ * detach), a refused play or a load's reset (`emptied`) end it unlanded:
+ * paused, with its sound back. So does a seek that stands `LANDING_STALE_MS`
+ * with nothing arriving, which the seek watch has left: a held tile is not
+ * played, muted, for good. A seek to the media's end is never landed: played
+ * there, an element that has ended starts again from its first frame.
+ */
+function landSilently(
   video: NativeHlsVideo,
   wantsToPlay: () => boolean,
+  clock: RetryClock,
   onSoundHeld?: () => void,
-  wantsMuted?: () => boolean
-): () => void {
-  if (!video.paused) return () => undefined
-  const before = video.muted
+  wantsMuted?: () => boolean,
+  /** Records a step in the `?debug=1` trace. */
+  note?: (what: string) => void,
+  /** A load with no metadata in `METADATA_MAX_MS`: its player's failure. */
+  onNoLoad?: () => void
+): Landing {
+  /** The element's sound when this landing began. */
+  let before = video.muted
   /** The sound to put back: what the owner wants now, else what it had. */
   const sound = (): boolean => wantsMuted?.() ?? before
-  let done = false
-  const finish = (reached: boolean): void => {
-    if (done) return
-    done = true
-    video.removeEventListener('canplay', primed)
-    if (reached && wantsToPlay()) {
-      // Left playing, and silent: an iPhone pauses a player that started
-      // silently and is unmuted without a tap, so its sound waits for one.
-      if (!sound()) onSoundHeld?.()
+  /** Whether it has played with sound in this attachment (a tap gave it). */
+  let heard = false
+  /** The landing under way, by its count; 0 when none is. */
+  let current = 0
+  /**
+   * Whether the landing under way is a held tile's (`isLanding`), not only
+   * the owner of a seek on a tile the grid runs (`own`).
+   */
+  let held = false
+  /** Whether the landing under way muted the element: its sound is put back. */
+  let silenced = false
+  let count = 0
+  /**
+   * A load whose metadata is awaited: the attach's, or a reload's. Nothing
+   * plays before it.
+   */
+  let loadPending = false
+  let metadataTimer: unknown
+  /** The task after the metadata, for the arrival's or the way back's seek. */
+  let seekTask: unknown
+  /** Between the metadata and the play after its seek: any `canplay` ends nothing. */
+  let awaitingSeek = false
+  /** Gives up a landing whose seek stands with nothing arriving. */
+  let staleTimer: unknown
+  const stopStale = (): void => {
+    if (staleTimer != null) clock.clearTimeout(staleTimer)
+    staleTimer = undefined
+  }
+  /**
+   * The landing's seek stood with nothing arriving for `LANDING_STALE_MS`:
+   * left by the seek watch, after its last step or to a reload of another's.
+   * Paused where it stands, as before landings, unless the grid wants it.
+   */
+  const stale = (): void => {
+    staleTimer = undefined
+    if (current === 0) return
+    note?.('land:stale')
+    if (wantsToPlay()) {
+      settle()
       return
     }
-    if (reached) video.pause()
-    video.muted = sound()
+    note?.('pause():land_stale')
+    video.pause()
+    unlanded()
   }
-  const primed = (): void => {
-    finish(true)
+  /** What `heldPast` read when the stale count last started. */
+  let staleHeldPast: number | null = null
+  /** A seek under way in the landing, or footage arriving: counted afresh. */
+  const watchStale = (): void => {
+    if (current === 0) return
+    stopStale()
+    staleHeldPast = heldPast(video)
+    staleTimer = clock.setTimeout(stale, LANDING_STALE_MS)
   }
-  video.addEventListener('canplay', primed)
-  video.muted = true
-  video.play().catch(() => {
-    finish(false)
-  })
-  return () => {
-    finish(false)
+  /**
+   * Whether the landing under way is a first load — the attach's or a
+   * reload's — with no seek made in it: no seek watch stands behind it.
+   */
+  let firstLoad = false
+  /** When that first load began. */
+  let firstLoadAt = 0
+  const startFirstLoad = (): void => {
+    firstLoad = true
+    firstLoadAt = clock.now()
+    watchStale()
+  }
+  /**
+   * Something arrived: a landing waiting on a seek counts afresh if it
+   * brought footage at the seek's place (`grewAtSeek`, as the seek watch
+   * counts), and looks whether it has landed. The attach's first load counts
+   * afresh at every `progress` until a range holds its place, for at most
+   * `FIRST_LOAD_MAX_MS`: the playlist and first segment, on a slow link, take
+   * longer than `LANDING_STALE_MS` and buffer nothing there until that
+   * segment is in.
+   */
+  const onProgress = (): void => {
+    if (staleTimer != null) {
+      const now = heldPast(video)
+      const loading =
+        firstLoad && now === -1 && clock.now() - firstLoadAt < FIRST_LOAD_MAX_MS
+      if (loading || grewAtSeek(staleHeldPast, now)) watchStale()
+    }
+    check()
+  }
+  /** The seek has finished and there is footage to play on from. */
+  const landed = (): boolean =>
+    video.seeking !== true && video.readyState >= HAVE_FUTURE_DATA
+  /** What a landing listens to while it lasts: a moment to look, or its end. */
+  const LOOKS = ['seeked', 'canplay', 'playing'] as const
+  const listen = (): void => {
+    for (const name of LOOKS) video.addEventListener(name, check)
+    video.addEventListener('progress', onProgress)
+    video.addEventListener('emptied', onPause)
+    video.addEventListener('pause', onPause)
+  }
+  /** Over: no longer listening. */
+  const end = (): void => {
+    current = 0
+    awaitingSeek = false
+    stopStale()
+    for (const name of LOOKS) video.removeEventListener(name, check)
+    video.removeEventListener('progress', onProgress)
+    video.removeEventListener('emptied', onPause)
+    video.removeEventListener('pause', onPause)
+  }
+  /** Ended before it landed: left paused, its sound back. */
+  function unlanded(): void {
+    if (current === 0) return
+    end()
+    if (silenced) video.muted = sound()
+    endLanding(video)
+  }
+  /** Landed: paused where it stands, or left playing for the grid. */
+  function check(): void {
+    if (current === 0 || awaitingSeek || !landed()) return
+    settle()
+  }
+  /** Over: paused where it stands, or left playing for the grid. */
+  function settle(): void {
+    end()
+    if (wantsToPlay()) {
+      // Left playing for the grid. Unmuted without a tap, an iPhone pauses a
+      // player that started silently, so its sound waits for one unless a
+      // tap has already given it.
+      if (silenced && !sound()) {
+        if (heard) video.muted = false
+        else onSoundHeld?.()
+      }
+    } else {
+      note?.('pause():land')
+      video.pause()
+      if (silenced) video.muted = sound()
+    }
+    endLanding(video)
+  }
+  /**
+   * A pause it did not make, or a reset (`emptied`): the viewer's, a
+   * reload's. Its own pause is heard after it ended. One queued before its
+   * play — the grid's pause before the seek, a reset by the attachment
+   * before, `src` set again — finds the element playing, and is not for it.
+   */
+  function onPause(): void {
+    if (video.paused) unlanded()
+  }
+  /**
+   * Begins a landing on the element as it is: a held tile's (`isLanding`), or
+   * only the owner of a seek on a tile the grid runs. Numbered: a play made
+   * under an earlier one, rejected later (a reload's `load()` rejects a play
+   * still pending), no longer ends this one.
+   */
+  const begin = (isHeld: boolean): void => {
+    before = video.muted
+    count += 1
+    current = count
+    held = false
+    silenced = false
+    listen()
+    if (isHeld) hold()
+  }
+  /** The landing under way is a held tile's: silent, and not the viewer's playback. */
+  const hold = (): void => {
+    held = true
+    silenced = true
+    video.muted = true
+    startLanding(video)
+  }
+  /**
+   * Plays a landing, muted, if the tile may play (`mayPlay`). A refusal ends
+   * it only on an element still paused, as `onPause` does, and only while it
+   * is the landing's latest play.
+   */
+  const start = (): void => {
+    if (!mayPlayNow()) return
+    begin(true)
+    const landing = current
+    note?.('play():land')
+    video.play().catch(() => {
+      if (current === landing && video.paused) unlanded()
+    })
+  }
+  /**
+   * Sent to the media's end: during a seek `currentTime` reads as its
+   * target, so the element has ended there, and a play would restart it.
+   */
+  const toEnd = (): boolean => {
+    const length = video.duration
+    return (
+      video.ended ||
+      (length != null && Number.isFinite(length) && video.currentTime >= length)
+    )
+  }
+  const stopLoad = (): void => {
+    if (metadataTimer != null) clock.clearTimeout(metadataTimer)
+    metadataTimer = undefined
+    if (seekTask != null) clock.clearTimeout(seekTask)
+    seekTask = undefined
+    loadPending = false
+    awaitingSeek = false
+  }
+  /**
+   * No metadata in `METADATA_WAIT_MS`: traced, and waited for, up to
+   * `METADATA_MAX_MS`. Never played: a play before the metadata is what
+   * wedged the load's seek.
+   */
+  const noMetadata = (): void => {
+    metadataTimer = undefined
+    if (!loadPending) return
+    note?.('land:fallback')
+    metadataTimer = clock.setTimeout(noLoad, METADATA_MAX_MS - METADATA_WAIT_MS)
+  }
+  /**
+   * Still no metadata at `METADATA_MAX_MS`: a load that will not come, failed
+   * to its player (`onNoLoad`), whose reload arms the wait again.
+   */
+  const noLoad = (): void => {
+    metadataTimer = undefined
+    if (!loadPending || video.readyState >= HAVE_METADATA) return
+    note?.('land:no_metadata')
+    stopLoad()
+    onNoLoad?.()
+  }
+  const armLoad = (): void => {
+    stopLoad()
+    loadPending = true
+    metadataTimer = clock.setTimeout(noMetadata, METADATA_WAIT_MS)
+  }
+  /**
+   * The one guard on the tile's plays (`mayPlay`): none before the load's
+   * metadata. Saying no, it makes sure the load is landed at its metadata,
+   * which plays the tile after the seek written there.
+   */
+  function mayPlayNow(): boolean {
+    if (video.readyState >= HAVE_METADATA) return true
+    if (!loadPending) armLoad()
+    return false
+  }
+  /**
+   * The load's metadata. Registered before the grid's arrival and the
+   * reload's way back; the landing plays one task later, after their seek.
+   */
+  const onMetadata = (): void => {
+    if (!loadPending) return
+    if (metadataTimer != null) clock.clearTimeout(metadataTimer)
+    metadataTimer = undefined
+    loadPending = false
+    note?.('land:metadata')
+    awaitingSeek = true
+    seekTask = clock.setTimeout(afterMetadata, 0)
+  }
+  /**
+   * After the metadata's seek, if one was written: the load's landing plays
+   * and waits for that seek, or, with none, for footage where it stands. A
+   * tile the grid wants is played too, though it can play where it stands:
+   * its plays before the metadata were deferred to here.
+   */
+  const afterMetadata = (): void => {
+    if (seekTask != null) clock.clearTimeout(seekTask)
+    seekTask = undefined
+    if (!awaitingSeek) return
+    awaitingSeek = false
+    if (current === 0) {
+      // At its end, or played already since the metadata (the grid's
+      // arrival): that one's seek is owned as it runs.
+      if (toEnd()) return
+      if (!video.paused) {
+        if (video.seeking === true) own()
+        return
+      }
+      if (landed() && !wantsToPlay()) return
+      start()
+    }
+    if (video.seeking === true) {
+      firstLoad = false
+      watchStale()
+    } else startFirstLoad()
+  }
+  /** A seek on a held tile: landed playing. */
+  const onSeeking = (): void => {
+    // The metadata's own seek: the landing plays after it now.
+    if (awaitingSeek) {
+      afterMetadata()
+      return
+    }
+    // A seek: the metadata is in, whatever the load's wait still says.
+    if (loadPending) stopLoad()
+    firstLoad = false
+    if (current !== 0) {
+      // Still playing: it waits for this seek too. Reset under it with no
+      // `pause` event: that landing is over, and this one starts afresh.
+      if (!video.paused) {
+        watchStale()
+        return
+      }
+      unlanded()
+    }
+    if (toEnd()) return
+    if (wantsToPlay()) {
+      // The grid runs it: the seek is owned from here, so a later hold
+      // finds it the landing's. One the grid has yet to play is its play's.
+      if (!video.paused) own()
+      return
+    }
+    start()
+    watchStale()
+  }
+  /**
+   * A seek on a tile the grid runs, owned as it is written: no play, its
+   * sound untouched; left playing once landed if the grid still wants it,
+   * else paused there. A hold under way makes it a held one (`holdSeek`).
+   */
+  const own = (): void => {
+    begin(false)
+    note?.('land:seek')
+    firstLoad = false
+    watchStale()
+  }
+  /**
+   * The grid holds the tile while it still seeks, playing: the seek is taken
+   * as this landing's, silent, and the tile paused once it has landed. One
+   * owned since the seek (`own`) is made a held one.
+   */
+  const holdSeek = (): boolean => {
+    if (video.paused) return false
+    if (current !== 0) {
+      if (!held) hold()
+      return true
+    }
+    if (video.seeking !== true || toEnd()) return false
+    begin(true)
+    firstLoad = false
+    watchStale()
+    return true
+  }
+  /** Playing with sound: a tap gave it its sound. */
+  const playingWithSound = (): boolean => !video.muted && !video.paused
+  /**
+   * Played with sound, outside a landing. A landing's own late `play`,
+   * heard after it landed, finds it paused or still silent.
+   */
+  const onPlay = (): void => {
+    if (current === 0 && playingWithSound()) heard = true
+  }
+  /**
+   * Unmuted while it plays, landing or not: a landing only ever mutes the
+   * element while it plays (`start`), and its other sound writes come once
+   * it is paused or already heard, so an unmute that leaves it playing is
+   * the owner's, from a touch, and Safari lets it keep that sound.
+   */
+  const onVolume = (): void => {
+    if (playingWithSound()) heard = true
+  }
+  video.addEventListener('seeking', onSeeking)
+  video.addEventListener('play', onPlay)
+  video.addEventListener('volumechange', onVolume)
+  video.addEventListener('loadedmetadata', onMetadata)
+  const dropLander = setLander(video, { mayPlay: mayPlayNow, holdSeek })
+  // At attach: landed once its metadata is in. A tile already playing, or
+  // already able to play where it stands, needs none.
+  if (video.paused && !landed()) armLoad()
+  return {
+    // The load paused the element with no `pause` event: a landing under
+    // way ends there, unlanded, and a rejection of its pending play ends
+    // nothing after (landings are numbered). The load lands at its metadata.
+    reloaded: () => {
+      unlanded()
+      armLoad()
+    },
+    stop: () => {
+      stopLoad()
+      dropLander()
+      video.removeEventListener('seeking', onSeeking)
+      video.removeEventListener('play', onPlay)
+      video.removeEventListener('volumechange', onVolume)
+      video.removeEventListener('loadedmetadata', onMetadata)
+      unlanded()
+    }
   }
 }
 

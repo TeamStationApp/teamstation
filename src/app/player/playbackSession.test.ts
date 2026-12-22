@@ -32,6 +32,7 @@ import {
   surfaceOf,
   videoIdOf
 } from './playbackSession'
+import { endLanding, startLanding } from './seekLanding'
 import type { VideoEventName, VideoHandle } from './videoHandle'
 
 const ID = '00000000-0000-4000-8000-0000000000aa'
@@ -703,6 +704,107 @@ describe('playback session', () => {
     expect(sent.filter(row => row.event === 'playback_seek')).length(
       SEEK_SESSION_CAP
     )
+  })
+
+  it('takes a seek’s landing play for no playback, no stall and no first frame (U9)', () => {
+    const { player, clock, sent, session, last } = setup()
+    player.play().catch(() => undefined)
+    player.fire('timeupdate')
+    clock.tick(500)
+    player.advance(1)
+    expect(last('playback_first_frame')).not.equals(undefined)
+    // Held by the grid, then sent on a scrub: it lands playing, muted.
+    player.pause()
+    player.fire('pause')
+    startLanding(player)
+    player.currentTime = 300
+    player.fire('seeking')
+    player.play().catch(() => undefined)
+    player.fire('playing')
+    player.fire('waiting')
+    expect(
+      sent.filter(row => row.event === 'playback_seek'),
+      'still seeking'
+    ).length(0)
+    clock.tick(400)
+    player.fire('seeked')
+    expect(sent.filter(row => row.event === 'playback_seek')).length(1)
+    // Landed, it plays a frame or two before it is paused again.
+    player.fire('waiting')
+    clock.tick(1000)
+    player.advance(1)
+    clock.tick(1000)
+    player.advance(1)
+    player.pause()
+    endLanding(player)
+    player.fire('pause')
+    expect(sent.filter(row => row.event === 'playback_stall_started')).length(0)
+    session.detach()
+    expect(last('playback_detached')).deep.include({ wms: 500, sc: 0 })
+  })
+
+  it('sets no wait for a first frame for a landing before one, and takes none from it (U9)', () => {
+    const { player, clock, sent, last } = setup()
+    startLanding(player)
+    player.play().catch(() => undefined)
+    player.fire('playing')
+    clock.tick(FIRST_FRAME_WAIT_MS)
+    player.fire('progress')
+    player.advance(1)
+    player.pause()
+    endLanding(player)
+    player.fire('pause')
+    clock.tick(FIRST_FRAME_WAIT_MS)
+    player.fire('progress')
+    expect(last('playback_first_frame')).equals(undefined)
+    expect(last('playback_first_frame_missed')).equals(undefined)
+    expect(sent.filter(row => row.event === 'playback_stall_started')).length(0)
+  })
+
+  it('starts the wait for a first frame when a landing ends with the tile left playing, and says it missed (U9)', () => {
+    const { player, clock, sent, last, session } = setup()
+    startLanding(player)
+    player.play().catch(() => undefined)
+    player.fire('playing')
+    clock.tick(1000)
+    // The grid wants it by the landing's end: left playing. A play() on it
+    // now is no new `play` event.
+    endLanding(player)
+    clock.tick(FIRST_FRAME_WAIT_MS - 1)
+    player.fire('progress')
+    expect(last('playback_first_frame_missed')).equals(undefined)
+    clock.tick(1)
+    player.fire('progress')
+    expect(last('playback_first_frame_missed')).not.equals(undefined)
+    // One paused at its end starts no wait.
+    session.detach()
+    const other = setup()
+    startLanding(other.player)
+    other.player.play().catch(() => undefined)
+    other.player.pause()
+    endLanding(other.player)
+    other.player.fire('pause')
+    other.clock.tick(FIRST_FRAME_WAIT_MS * 2)
+    other.player.fire('progress')
+    expect(other.last('playback_first_frame_missed')).equals(undefined)
+    expect(sent.filter(row => row.event === 'playback_stall_started')).length(0)
+  })
+
+  it('takes a playing heard while paused for nothing: no seek ended by it (U9)', () => {
+    const { player, clock, sent } = setup()
+    player.play().catch(() => undefined)
+    player.fire('timeupdate')
+    player.advance(1)
+    player.pause()
+    player.fire('pause')
+    player.currentTime = 300
+    player.fire('seeking')
+    clock.tick(200)
+    // A landing's own queued playing, after it paused the tile again.
+    player.fire('playing')
+    expect(sent.filter(row => row.event === 'playback_seek')).length(0)
+    player.fire('seeked')
+    expect(sent.filter(row => row.event === 'playback_seek')).length(1)
   })
 
   it('never lets a failing reporter reach the player', () => {

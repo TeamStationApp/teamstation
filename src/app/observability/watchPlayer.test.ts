@@ -3,6 +3,7 @@ import type { OnLoadData, VideoRef } from 'react-native-video'
 
 import type { EventName, Property } from '../../common/observability/contract'
 import { NativeVideoHandle } from '../player/nativeVideoHandle'
+import { endLanding, startLanding } from '../player/seekLanding'
 import type { VideoEventName, VideoHandle } from '../player/videoHandle'
 import { watchPlayer } from './watchPlayer'
 
@@ -204,5 +205,175 @@ describe('Passive player analytics', () => {
     expect(rows.some(x => x.event === 'video_completed')).equals(true)
     expect(rows.some(x => x.properties.rt === -0.25)).equals(true)
     expect(listeners.size).equals(0)
+  })
+
+  it('counts no viewing for a seek’s landing play, and sends what a held seek sends (U10)', () => {
+    const listeners = new Map<string, () => void>()
+    let time = 0
+    const player = {
+      paused: true,
+      readyState: 4,
+      currentTime: 10,
+      playbackRate: 1,
+      addEventListener: (name: string, fn: () => void) =>
+        listeners.set(name, fn),
+      removeEventListener: (name: string) => listeners.delete(name)
+    }
+    const rows: Array<{
+      event: EventName
+      properties: Record<string, Property>
+    }> = []
+    const observer = watchPlayer(
+      player as unknown as VideoHandle,
+      'vid_example',
+      true,
+      true,
+      () => '00000000-0000-4000-8000-000000000001',
+      (event, properties) => rows.push({ event, properties }),
+      () => time
+    )
+    const fire = (event: VideoEventName): void => {
+      listeners.get(event)?.()
+    }
+    const events = (from: number): EventName[] =>
+      rows.slice(from).map(row => row.event)
+    const watched = (from: number): number =>
+      rows
+        .slice(from)
+        .filter(row => row.event === 'watch_progress')
+        .reduce((n, row) => n + Number(row.properties.ms), 0)
+    // The viewer plays it, then the grid holds it.
+    player.paused = false
+    fire('playing')
+    time += 1000
+    fire('timeupdate')
+    player.paused = true
+    fire('pause')
+    expect(events(0)).deep.equals([
+      'video_started',
+      'video_paused',
+      'watch_progress'
+    ])
+
+    // A scrub: the held tile lands its seek playing, muted, then is paused.
+    let mark = rows.length
+    startLanding(player)
+    player.currentTime = 50
+    fire('seeking')
+    player.paused = false
+    fire('play')
+    fire('playing')
+    time += 500
+    player.currentTime = 50.4
+    fire('timeupdate')
+    fire('waiting')
+    fire('seeked')
+    time += 500
+    player.currentTime = 50.8
+    fire('timeupdate')
+    player.paused = true
+    endLanding(player)
+    fire('pause')
+    expect(events(mark)).deep.equals([
+      'video_buffering_started',
+      'video_seeked',
+      'video_buffering_ended'
+    ])
+
+    // The same landing, the grid wanting the tile by its end: left playing,
+    // it is the viewer's from there, with one resume.
+    mark = rows.length
+    startLanding(player)
+    player.currentTime = 80
+    fire('seeking')
+    player.paused = false
+    fire('playing')
+    time += 500
+    fire('timeupdate')
+    fire('seeked')
+    endLanding(player)
+    time += 2000
+    player.currentTime = 82
+    fire('timeupdate')
+    observer.close()
+    expect(events(mark).filter(event => event === 'video_resumed')).length(1)
+    expect(events(mark)).not.includes('video_paused')
+    expect(watched(mark)).equals(2000)
+    // Closed: a later landing's end reaches nothing.
+    const count = rows.length
+    startLanding(player)
+    endLanding(player)
+    expect(rows).length(count)
+  })
+
+  it('takes a landing’s own playing, heard after it landed and paused, for no resume (U10)', () => {
+    const listeners = new Map<string, () => void>()
+    let time = 0
+    const player = {
+      paused: true,
+      readyState: 4,
+      currentTime: 10,
+      playbackRate: 1,
+      addEventListener: (name: string, fn: () => void) =>
+        listeners.set(name, fn),
+      removeEventListener: (name: string) => listeners.delete(name)
+    }
+    const rows: EventName[] = []
+    const observer = watchPlayer(
+      player as unknown as VideoHandle,
+      'vid_example',
+      true,
+      true,
+      () => '00000000-0000-4000-8000-000000000001',
+      event => rows.push(event),
+      () => time
+    )
+    const fire = (event: VideoEventName): void => {
+      listeners.get(event)?.()
+    }
+    // A held tile's seek lands at its seeked: paused, the landing over...
+    startLanding(player)
+    player.currentTime = 50
+    fire('seeking')
+    endLanding(player)
+    // ...then the queued events: seeked, playing, and the landing's pause.
+    fire('seeked')
+    fire('playing')
+    time += 1000
+    fire('timeupdate')
+    fire('pause')
+    observer.close()
+    expect(rows).not.includes('video_resumed')
+    expect(rows).not.includes('video_started')
+    expect(rows).not.includes('video_paused')
+    expect(rows).not.includes('watch_progress')
+  })
+
+  it('starts as not playing when made while its player is landing (U10)', () => {
+    const listeners = new Map<string, () => void>()
+    const player = {
+      paused: false,
+      readyState: 4,
+      currentTime: 10,
+      playbackRate: 1,
+      addEventListener: (name: string, fn: () => void) =>
+        listeners.set(name, fn),
+      removeEventListener: (name: string) => listeners.delete(name)
+    }
+    const rows: EventName[] = []
+    startLanding(player)
+    const observer = watchPlayer(
+      player as unknown as VideoHandle,
+      'vid_example',
+      true,
+      true,
+      () => '00000000-0000-4000-8000-000000000001',
+      event => rows.push(event),
+      () => 0
+    )
+    expect(rows).deep.equals([])
+    observer.close()
+    endLanding(player)
+    expect(rows).deep.equals([])
   })
 })

@@ -119,6 +119,25 @@ describe('playback probe: readout', function () {
     assert.equal(readout.tiles.length, 3)
   })
 
+  it('reads a tile landing a seek as paused, its parked field still read (U7)', function () {
+    // `showReadout` for a held tile that plays, muted, only to finish a seek.
+    const line =
+      'Primary   buf 0.4s  ready 3  at 51.9  to 51.9  end 165.0  net 2  ' +
+      'seeking  paused  ok  landing  parked notYet  short 1.2s  map hls'
+    const readout = parseReadout(
+      [
+        line,
+        'clock 51.9s  held  ahead ≤ 30s  heard Primary  gate 1 short 1.2s'
+      ],
+      0
+    )
+    assert.equal(readout.tiles.length, 1)
+    assert.equal(readout.tiles[0].playing, false)
+    assert.equal(readout.tiles[0].stalledSec, null)
+    assert.equal(readout.tiles[0].parked, 'notYet')
+    assert.equal(readout.clock?.held, true)
+  })
+
   it('passes a tile moving at real speed with the grid playing', function () {
     const verdict = judgeReadout(snapshots([100, 100.5, 101, 101.5, 102]))
     assert.equal(verdict.pass, true)
@@ -479,5 +498,64 @@ describe('playback probe: readout', function () {
         null
       )
     })
+  })
+})
+
+describe('playback probe: the readout’s trace lines', function () {
+  const traced = [
+    'Primary   buf 0.0s  ready 1  at 51.9  to 51.9  end 240.0  net 2  seeking  paused  ok  map hls',
+    'clock 51.9s  held  ahead ≤ 30s  heard Primary  gate 1 short 3.1s',
+    'trace Primary  -900 pause():hold 165.0 r4  +0 seek:exact 51.9 r1  +6 seeking 51.9 r1  +3010 reload 51.9 r1'
+  ]
+
+  it('keeps each trace line apart from the tiles and the clock, which parse as before', function () {
+    const readout = parseReadout(traced, 1000)
+    const plain = parseReadout(traced.slice(0, 2), 1000)
+    assert.deepEqual(readout.tiles, plain.tiles)
+    assert.deepEqual(readout.clock, plain.clock)
+    assert.deepEqual(readout.trace, [traced[2]])
+    assert.deepEqual(plain.trace, [])
+  })
+
+  it('never reads a trace line as a tile or the clock, whatever it carries', function () {
+    const lookalike =
+      'trace Primary  +0 seek:exact 51.9 r1  buf 3.2s  ready 4  at 9.0  to 9.0  playing  ok  clock 9.0s  playing'
+    const readout = parseReadout([lookalike, 'clock 12.0s  held'], 0)
+    assert.deepEqual(readout.tiles, [])
+    assert.deepEqual(readout.clock, { clockSec: 12, held: true, gate: null })
+    assert.deepEqual(readout.trace, [lookalike])
+  })
+
+  it('keeps the trace lines through `readoutLines`, as the scenario reads the screen, one text or a line each', function () {
+    const texts = [
+      'Demo Hawks 11U',
+      traced[0],
+      traced[1],
+      // Drawn as one text, a line for each tile.
+      `${traced[2]}\ntrace Second  +0 seek:held 50.0 r1`
+    ]
+    const lines = readoutLines(texts)
+    assert.deepEqual(lines, [
+      traced[0],
+      traced[1],
+      traced[2],
+      'trace Second  +0 seek:held 50.0 r1'
+    ])
+    const readout = parseReadout(lines, 0)
+    assert.equal(readout.tiles.length, 1)
+    assert.deepEqual(readout.trace, [
+      traced[2],
+      'trace Second  +0 seek:held 50.0 r1'
+    ])
+  })
+
+  it("reads the take's length from the tile's own end, never from a trace's numbers", function () {
+    assert.equal(
+      readoutEnd([
+        traced[0],
+        'trace Primary  +0 seek:exact 999.0 r1  end 999  seekable 0.0–999.0'
+      ]),
+      240
+    )
   })
 })
