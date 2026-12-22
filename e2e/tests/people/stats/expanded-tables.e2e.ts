@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { scrollIntoClearView } from '../../../rigs/app/clearView'
 import {
   type StatsPhone,
   statsPhone,
@@ -236,20 +237,15 @@ export default defineHarness({
 
     'empty-filter-recovery': async ctx => {
       const { world, phone } = await viewer(ctx)
-      const { width, height } = phone.screen
       await phone.open(
         `/players/${world.ids.hitter}?tab=stats`,
         `.*${NAMES.hitter}.*`
       )
-      for (let i = 0; i < 8 && (await phone.find('Filter')) == null; i++)
-        await phone.m.swipe({
-          startX: width - 20,
-          startY: 250,
-          endX: width - 20,
-          endY: height - 250,
-          duration: 450
-        })
-      await tapText(phone, 'Filter')
+      // By its accessibility label: its id is Button's shared default.
+      const filter = await scrollIntoClearView(phone.m, {
+        label: '^Filter stats$'
+      })
+      await phone.tap({ bounds: filter })
       await phone.m.assertVisible({ text: '2025', timeout: 10000 })
       await tapText(phone, '2025')
       await tapText(phone, 'Show these')
