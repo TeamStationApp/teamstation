@@ -16,6 +16,7 @@ import {
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { drawnFade } from '../../test/drawnFade'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -1425,10 +1426,11 @@ describe('the box score by the game’s rules', function () {
     await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
     const coming = tables()
     expect(coming).not.equals(before)
-    // Neither fades in the commit that draws the new box: each fade starts
-    // once that box has been drawn, so laying it out never spends the fade.
-    expect(opacityOf(coming)).equals(0)
-    expect(opacityOf(before)).equals(1)
+    // Each fades in CSS keyframes, which the platform starts with the first
+    // frame that draws the new box, however long that frame takes to lay
+    // out: the old out a little faster than the new comes in.
+    expect(drawnFade(coming)).deep.include({ from: 0, to: 1, duration: 160 })
+    expect(drawnFade(before)).deep.include({ from: 1, to: 0, duration: 120 })
     // The page stays as tall as the old box until it has gone.
     expect(holder.style.minHeight).equals('1400px')
     // The key below comes with the new box, rather than moving.
@@ -1438,9 +1440,12 @@ describe('the box score by the game’s rules', function () {
     // The old box fades out where it stood, over the page.
     expect(before.getAttribute('aria-hidden')).equals('true')
     expect(getComputedStyle(before).position).equals('absolute')
+    // Still drawn until its fade has run, however late its frames come.
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 400))
+      await new Promise(resolve => setTimeout(resolve, 100))
     })
+    expect(before.isConnected).equals(true)
+    await drawnFade(before)!.end()
     expect(before.isConnected).equals(false)
     expect(opacityOf(tables())).equals(1)
     expect(holder.style.minHeight).equals('')

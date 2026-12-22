@@ -4,7 +4,8 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef
+  useRef,
+  useState
 } from 'react'
 import {
   type LayoutChangeEvent,
@@ -14,30 +15,33 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  type CSSAnimationKeyframes,
+  cubicBezier
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
-import { EASE_OUT, FADE_OUT } from './presenceMotion'
+import { FADE_OUT } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
-// As fast as what comes and goes in place fades (`FADE_IN`, `FADE_OUT`). The
-// viewer's setting chose this motion already, so Reanimated's own reading of
-// it must not skip it as well.
-const SHOW = {
-  duration: 160,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
+// As fast as what comes and goes in place fades (`FADE_IN`, `FADE_OUT`), on
+// `EASE_OUT`'s curve.
+const SHOW_MS = 160
+const HIDE_MS = 120
+const EASING = cubicBezier(0.2, 0.9, 0.3, 1)
+const FADING_IN: CSSAnimationKeyframes = {
+  from: { opacity: 0 },
+  to: { opacity: 1 }
 }
-const HIDE = {
-  duration: 120,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
+const FADING_OUT: CSSAnimationKeyframes = {
+  from: { opacity: 1 },
+  to: { opacity: 0 }
 }
+
+/**
+ * How long past its fade a drawing that goes is still drawn if the fade never
+ * reported its end (a screen hidden as it went, where nothing animates).
+ */
+const LATE_MS = 400
 
 const same = (key: string): string => key
 
@@ -131,9 +135,12 @@ export function ReducedCrossFade({
 }
 
 /**
- * One drawing of what it holds: on show, coming, or going. Its opacity is its
- * own throughout, on every platform, rather than Reanimated's `entering` as
- * well: the two would fight over it on the phones.
+ * One drawing of what it holds: on show, coming, or going. Its fade is a
+ * Reanimated CSS animation: CSS keyframes on the web, which the browser
+ * starts with the first frame it draws, however long that frame takes to lay
+ * out a whole box score of tables, and Reanimated's own on the UI thread
+ * natively. A fade timed from the commit instead would spend itself while
+ * that frame is laid out, and show only its end.
  */
 function Layer({
   shown,
@@ -151,36 +158,44 @@ function Layer({
   testID?: string
   children: React.ReactNode
 }): React.ReactElement {
-  const opacity = useSharedValue(fresh ? 0 : 1)
-  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  // It moves from its first drawing when it comes, and once it goes.
+  const [moving, setMoving] = useState(fresh)
+  const [was, setWas] = useState(shown)
+  if (was !== shown) {
+    setWas(shown)
+    setMoving(true)
+  }
   const ended = useRef(onGone)
   ended.current = onGone
+  const going = useRef(false)
+  going.current = moving && !shown
   const end = useCallback(() => {
+    if (!going.current) return
+    going.current = false
     ended.current()
   }, [])
   useEffect(() => {
-    // From the frame after the one that first draws the change: a fade timed
-    // from this commit would spend itself while that frame lays out the new
-    // drawing, a whole box score of tables, and show only its end.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        // On show again while it went, it comes back from where it was.
-        if (shown) opacity.value = withTiming(1, SHOW)
-        else
-          opacity.value = withTiming(0, HIDE, done => {
-            if (done === true) scheduleOnRN(end)
-          })
-      })
-    })
+    if (shown || !moving) return
+    const late = setTimeout(end, HIDE_MS + LATE_MS)
     return () => {
-      cancelAnimationFrame(frame)
+      clearTimeout(late)
     }
-  }, [shown, opacity, end])
+  }, [shown, moving, end])
   return (
     <Animated.View
       aria-hidden={!shown}
       testID={testID}
-      style={[style, !shown && styles.going, fading]}
+      style={[
+        style,
+        !shown && styles.going,
+        { opacity: shown ? 1 : 0 },
+        moving && {
+          animationName: shown ? FADING_IN : FADING_OUT,
+          animationDuration: shown ? SHOW_MS : HIDE_MS,
+          animationTimingFunction: EASING
+        }
+      ]}
+      onCSSAnimationEnd={end}
     >
       <Going.Provider value={!shown}>{children}</Going.Provider>
     </Animated.View>
