@@ -3,6 +3,10 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
+import {
+  gameSolverLimitMs,
+  gamesToPlace
+} from '../../common/autoScheduler/solverLimit'
 import type {
   EngineBooking,
   EngineInput,
@@ -228,8 +232,25 @@ export async function previewView(
 /** How long a prepared build waits for its device's result. */
 const BUILD_EXPIRY_MS = 24 * 60 * 60 * 1000
 
-/** How long a device's solver may run before it asks whether to go on. */
-export const SOLVER_LIMIT_MS = 120_000
+/**
+ * How long a device's solver may run before it asks whether to go on: `ms`,
+ * the limit for its workload, unless a test server (`testSettings`) has one
+ * of the league's own.
+ */
+export async function solverLimitFor(
+  db: Db,
+  leagueId: string,
+  ms: number,
+  testSettings: boolean
+): Promise<number> {
+  if (!testSettings) return ms
+  const setup = await db
+    .selectFrom('league_schedule_setups')
+    .select('solver_limit_ms')
+    .where('league_id', '=', leagueId)
+    .executeTakeFirst()
+  return setup?.solver_limit_ms ?? ms
+}
 
 /** Prepare authorized input for the device; keep the snapshot for result validation. */
 export async function preparePreview(
@@ -410,16 +431,12 @@ export async function preparePreview(
   return {
     id,
     input: deviceInput(snap.engine),
-    solverLimitMs:
+    solverLimitMs: await solverLimitFor(
+      db,
+      leagueId,
+      gameSolverLimitMs(gamesToPlace(snap.engine)),
       options.testSettings === true
-        ? ((
-            await db
-              .selectFrom('league_schedule_setups')
-              .select('solver_limit_ms')
-              .where('league_id', '=', leagueId)
-              .executeTakeFirst()
-          )?.solver_limit_ms ?? SOLVER_LIMIT_MS)
-        : SOLVER_LIMIT_MS
+    )
   }
 }
 

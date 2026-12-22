@@ -15,6 +15,7 @@ import type {
   SchedulePreview
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
+import { standing, standingText } from '../../test/fadingCopy'
 import {
   type BuildLog,
   FULL_LOG,
@@ -85,20 +86,18 @@ async function render(
 }
 
 function buttons(): string[] {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>('[role="button"]')
-  ).map(node => node.textContent ?? '')
+  return standing('[role="button"]').map(node => node.textContent ?? '')
 }
 
 function press(label: string): void {
-  const target = Array.from(
-    document.querySelectorAll<HTMLElement>('[role="button"]')
-  ).find(node => node.textContent === label)
+  const target = standing('[role="button"]').find(
+    node => node.textContent === label
+  )
   if (target == null) throw new Error(`no ${label} button`)
   target.click()
 }
 
-const shown = (): string => document.body.textContent ?? ''
+const shown = (): string => standingText()
 
 describe('ScheduleBuildModal', function () {
   afterEach(async function () {
@@ -170,6 +169,27 @@ describe('ScheduleBuildModal', function () {
     )
   })
 
+  it('asks the same of a practice build, by the week it had come to', async function () {
+    const pressed: string[] = []
+    await render(
+      { kind: 'limit', placed: 412, week: 5, weeks: 12, solvedMs: 130000 },
+      pressed
+    )
+    expect(shown()).includes('Time limit reached')
+    expect(shown()).includes('Placed 412 practices through week 5 of 12.')
+    expect(buttons()).deep.equals([
+      'Continue processing',
+      'Use this schedule',
+      'Cancel'
+    ])
+    await act(async () => {
+      press('Continue processing')
+      press('Use this schedule')
+      press('Cancel')
+    })
+    expect(pressed).deep.equals(['continue', 'use', 'cancel'])
+  })
+
   it('says while building that it will use the first schedule found', async function () {
     await render({ kind: 'building', awaitingFirst: true }, [])
     expect(shown()).includes('Building schedule')
@@ -210,9 +230,7 @@ describe('ScheduleBuildModal', function () {
     return found
   }
   const boxLines = (): string[] =>
-    Array.from(box().querySelectorAll('[dir="auto"]')).map(
-      node => node.textContent ?? ''
-    )
+    standing('[dir="auto"]', box()).map(node => node.textContent ?? '')
   const fullLog = (): string[] =>
     (
       document.querySelector('[data-testid="schedule-build-log-full"]')
@@ -384,30 +402,40 @@ describe('ScheduleBuildModal', function () {
     let session: BuildSession | undefined
     let finish: ((answer: SchedulePreview | Error) => void) | undefined
     let outcome: Array<string | undefined> = []
-    let runner: ((request: PreviewRequest) => void) | undefined
+    let runner:
+      | ((
+          request: PreviewRequest | string[],
+          over?: { leagues: number; groups: number }
+        ) => void)
+      | undefined
     let running = false
 
+    const built = async (
+      _leagueId: string,
+      _request: unknown,
+      given: BuildSession
+    ): Promise<SchedulePreview> => {
+      session = given
+      return await new Promise<SchedulePreview>((resolve, reject) => {
+        finish = answer => {
+          if (answer instanceof Error) reject(answer)
+          else resolve(answer)
+        }
+      })
+    }
     const fake = {
-      buildSchedulePreview: async (
-        _leagueId: string,
-        _request: PreviewRequest,
-        given: BuildSession
-      ) => {
-        session = given
-        return await new Promise<SchedulePreview>((resolve, reject) => {
-          finish = answer => {
-            if (answer instanceof Error) reject(answer)
-            else resolve(answer)
-          }
-        })
-      }
+      buildSchedulePreview: built,
+      buildPracticePreview: built
     } as unknown as TeamStationClient
 
     function Harness(): React.ReactElement {
       const build = useScheduleBuild(fake, 'lea_1')
       running = build.running
-      runner = request => {
-        build.run(request).then(
+      runner = (request, over) => {
+        const run: Promise<{ id: string } | undefined> = Array.isArray(request)
+          ? build.runPractices(request)
+          : build.run(request, over)
+        run.then(
           preview => outcome.push(preview?.id ?? 'nothing'),
           (error: unknown) => outcome.push(`threw ${String(error)}`)
         )
@@ -415,7 +443,10 @@ describe('ScheduleBuildModal', function () {
       return <>{build.modal}</>
     }
 
-    async function start(): Promise<void> {
+    async function start(
+      request: PreviewRequest | string[] = { mode: 'full' },
+      over?: { leagues: number; groups: number }
+    ): Promise<void> {
       outcome = []
       session = undefined
       host = document.createElement('div')
@@ -429,7 +460,7 @@ describe('ScheduleBuildModal', function () {
         )
       })
       await act(async () => {
-        runner?.({ mode: 'full' })
+        runner?.(request, over)
       })
     }
 
@@ -561,6 +592,68 @@ describe('ScheduleBuildModal', function () {
       })
       expect(modalShown()).equals(false)
       expect(outcome).deep.equals(['nothing'])
+    })
+
+    it('asks a practice build at its limit to go on, use what it has, or cancel', async function () {
+      await start(['sea_1'])
+      const answers: string[] = []
+      const ask = async (week: number): Promise<void> => {
+        await act(async () => {
+          session
+            ?.onLimit?.({
+              kind: 'limit',
+              stage: 'practices',
+              placed: week * 80,
+              week,
+              weeks: 9,
+              solvedMs: 60_000
+            })
+            .then(answer => answers.push(answer))
+            .catch(() => undefined)
+        })
+      }
+      await ask(2)
+      expect(shown()).includes('Time limit reached')
+      expect(shown()).includes('Placed 160 practices through week 2 of 9.')
+      await act(async () => {
+        press('Continue processing')
+      })
+      expect(shown()).includes('Building schedule')
+      await ask(4)
+      expect(shown()).includes('Placed 320 practices through week 4 of 9.')
+      await act(async () => {
+        press('Use this schedule')
+      })
+      // It has practices to use: no wait for a first schedule.
+      expect(shown()).not.includes(AWAITING_FIRST)
+      expect(shown()).not.includes(USING_FIRST)
+      await ask(5)
+      await act(async () => {
+        press('Cancel')
+      })
+      expect(answers).deep.equals(['continue', 'use', 'cancel'])
+      expect(session?.signal?.aborted).equals(true)
+      expect(modalShown()).equals(false)
+    })
+
+    it('says first how many leagues and groups a run of several has, and nothing of one league’s', async function () {
+      await start({ mode: 'full' }, { leagues: 3, groups: 2 })
+      expect(boxLines()).deep.equals(['0:00  3 leagues, 2 division groups'])
+      await act(async () => {
+        session?.onProgress?.({ kind: 'phase-start', phase: 'preparing' })
+      })
+      expect(boxLines()).deep.equals([
+        '0:00  3 leagues, 2 division groups',
+        '0:00  Preparing…'
+      ])
+      await act(async () => {
+        press('Cancel')
+        finish?.(PREVIEW)
+      })
+      await act(async () => {
+        runner?.({ mode: 'full' }, { leagues: 1, groups: 0 })
+      })
+      expect(boxLines()).deep.equals([])
     })
 
     it('uses the first schedule found when the limit has none yet', async function () {

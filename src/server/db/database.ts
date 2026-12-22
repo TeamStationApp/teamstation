@@ -1400,7 +1400,7 @@ export interface LeagueScheduleSetupsTable {
   updated_at: Generated<Date>
   /**
    * A test server's limit on the device solver's time for this league's
-   * builds (`125solverLimit`); null keeps the two minutes.
+   * builds (`125solverLimit`); null keeps the limit sized to the build.
    */
   solver_limit_ms: Generated<number | null>
 }
