@@ -11,13 +11,16 @@ import {
   weeklyWindow,
   type WindowPeriod
 } from '../../common/windowPeriods'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   mount,
+  preferMotion,
   rowTextColor,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { boxIn, layOutEach, onPhone, visibleOf } from '../../test/revealDom'
 import {
   addDateWindow,
   datesRow,
@@ -40,10 +43,15 @@ import {
 } from '../../test/weekDom'
 import { getTheme, ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
+import { CrossFade } from './CrossFade'
+import { DateRangeDialog } from './DateRangeRow'
 import {
   DateWindowsEditor,
   type DateWindowsEditorProps
 } from './DateWindowsEditor'
+import { Moved, MoveScope, useMoved } from './Moved'
+import { CROSS_FADE } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { SettingStepperRow } from './settings/SettingStepperRow'
 
 const hours: WeekdayHours[] = [{ weekday: 6, start: '08:00', end: '18:00' }]
@@ -153,6 +161,16 @@ const shownMonth = (): string =>
 const rgb = (hex: string): string =>
   `rgb(${[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
 
+/** The editor's one stack: its lines, its cards and its pill. */
+const editorOf = (): HTMLElement => {
+  let box = button('Add date window')
+  while (getComputedStyle(box).gap !== '16px') box = box.parentElement!
+  return box
+}
+/** The box a window's card comes and goes in. */
+const boxOf = (window: string): HTMLElement =>
+  boxIn(editorOf(), button(`Remove ${window}`))
+
 /** Each window's card: the one component given its window and its steps. */
 const cards = (window: string): Array<Record<string, unknown>> =>
   committedProps(
@@ -216,15 +234,18 @@ describe('the date windows editor', () => {
     expect(parts).length(9)
     const [header, , dates, , first, , second, , week] = parts
     expect(header.getAttribute('data-testid')).equals('relationship-action-row')
-    expect(header.lastElementChild!.getAttribute('aria-label')).equals(
-      `Remove ${MARCH}`
+    expect(header.lastElementChild!.contains(button(`Remove ${MARCH}`))).equals(
+      true
     )
-    expect(dates.getAttribute('aria-label')).equals(
+    expect(dates.contains(datesRow(MARCH))).equals(true)
+    expect(datesRow(MARCH).getAttribute('aria-label')).equals(
       `Dates of ${MARCH}: Mar 1, 2027 – Apr 30, 2027`
     )
     expect(first.textContent).includes('Weekday practices')
     expect(second.textContent).includes('Days on')
-    expect(week.getAttribute('data-testid')).equals('week-schedule-blocks')
+    expect(week.firstElementChild!.getAttribute('data-testid')).equals(
+      'week-schedule-blocks'
+    )
     for (const line of [1, 3, 5, 7])
       expect(getComputedStyle(parts[line]).height).equals('1px')
     expect(weekProps(MARCH).inCard).equals(true)
@@ -334,7 +355,7 @@ describe('the date windows editor', () => {
     const march = { from: '2027-03-01', until: '2027-04-30', hours }
     const may = { from: '2027-05-01', until: '2027-06-30', hours }
     await open([march, may])
-    const editor = button('Add date window').parentElement!.parentElement!
+    const editor = editorOf()
     expect(editor.children).length(3)
     await addDateWindow('2027-04-15', '2027-07-31')
     expect(changes).deep.equals([])
@@ -343,7 +364,8 @@ describe('the date windows editor', () => {
     )
     expect(headers()).deep.equals(['Mar 1 – Apr 30', 'May 1 – Jun 30'])
     // Under the cards and above the pill, the parts one gap apart.
-    expect([...editor.children].indexOf(alertLine()!)).equals(2)
+    expect([...editor.children].indexOf(boxIn(editor, alertLine()!))).equals(2)
+    expect(editor.children).length(4)
     expect(getComputedStyle(editor).gap).equals('16px')
     // Re-dating onto another window is refused the same way.
     await redate(MARCH, '2027-03-01', '2027-05-01')
@@ -388,8 +410,8 @@ describe('the date windows editor', () => {
         node.children.length === 0 &&
         node.textContent === 'At most 3 date windows.'
     )!
-    expect(why.parentElement).equals(
-      button('Add date window').parentElement!.parentElement
+    expect(boxIn(editorOf(), why).nextElementSibling).equals(
+      boxIn(editorOf(), button('Add date window'))
     )
     expect(locked(`Remove ${MARCH}`)).equals(false)
     await unmount()
@@ -424,8 +446,7 @@ describe('the date windows editor', () => {
         node.children.length === 0 &&
         node.textContent === 'No time windows. No games can be scheduled.'
     )!
-    const editor = button('Add date window').parentElement!.parentElement!
-    expect(line.parentElement).equals(editor)
+    expect(boxIn(editorOf(), line)).equals(editorOf().firstElementChild)
     expect(getComputedStyle(line).color).equals(
       rgb(getTheme().secondaryTextColor)
     )
@@ -433,9 +454,7 @@ describe('the date windows editor', () => {
     expect(text()).not.includes('No time windows')
     await unmount()
     await open([])
-    expect(
-      button('Add date window').parentElement!.parentElement!.children
-    ).length(1)
+    expect(editorOf().children).length(1)
   })
 
   it('preserves legacy availability while adding a dated boundary and uses a supported picker year', async () => {
@@ -905,12 +924,473 @@ describe('the date windows editor', () => {
     await open([{ from: '2027-05-01', hours: [] }])
     await toggleDay(MAY, 'Monday')
     await typeTime(MAY, 'Monday', 'starts', '4pm')
-    // The tap on Dates leaves the typed field focused, as on a phone.
+    // The tap on Dates leaves the typed field focused, as on a phone, and
+    // the week stays as it is while its window's dates change.
     await redate(MAY, '2027-05-08', '2027-05-31')
+    await leaveWeek()
     const dated = { from: '2027-05-08', until: '2027-05-31' }
     expect(changes).deep.equals([
       [{ ...dated, hours: [] }],
       [{ ...dated, hours: [{ weekday: 1, start: '16:00', end: '24:00' }] }]
     ])
+  })
+})
+
+describe('the date windows editor, as its windows come and go', () => {
+  const march = { from: '2027-03-01', until: '2027-03-31', hours }
+  const april = { from: '2027-04-01', until: '2027-04-30', hours }
+  const may = { from: '2027-05-01', until: '2027-05-31', hours }
+  const APRIL_30 = 'Windows from Friday, April 30, 2027'
+  let undo: Array<() => void> = []
+  const moving = (height: (node: HTMLElement) => number = () => 60): void => {
+    undo.push(preferMotion(false), layOutEach(height))
+  }
+  /** A host whose page holds the editor in a `MoveScope`, as every one does. */
+  function Page({
+    value: initial,
+    probe,
+    ...props
+  }: {
+    value: WindowPeriod[]
+    probe?: React.ReactNode
+  } & Partial<DateWindowsEditorProps<WindowPeriod>>): React.ReactElement {
+    const [value, setValue] = useState(initial)
+    return (
+      <MoveScope
+        arrangement={value
+          .map(({ from, until }) => `${from}/${until ?? ''}`)
+          .join(' ')}
+      >
+        {probe}
+        <DateWindowsEditor
+          label="Windows"
+          today="2027-03-01"
+          {...props}
+          value={value}
+          onChange={next => {
+            changes.push(next)
+            setValue(next)
+          }}
+        />
+        <Moved>
+          <></>
+        </Moved>
+      </MoveScope>
+    )
+  }
+  afterEach(async () => {
+    await unmount()
+    for (const one of undo.reverse()) one()
+    undo = []
+  })
+
+  it('grows a window that is added in from nothing, and stands the first ones at once', async () => {
+    moving()
+    await open([march])
+    expect(boxOf(MARCH).style.height).equals('auto')
+    await addDateWindow('2027-04-01', '2027-04-30')
+    const added = boxOf(APRIL)
+    expect(parseFloat(added.style.height)).lessThan(60)
+    expect(Number(added.style.opacity)).lessThan(1)
+    expect(boxOf(MARCH).style.height).equals('auto')
+    await settle(400)
+    expect(boxOf(APRIL)).equals(added)
+    expect(added.style.height).equals('auto')
+  })
+
+  it('shrinks a removed window out where it was, inert, then unmounts it', async () => {
+    moving()
+    await open([march, april, may])
+    const leaving = boxOf(APRIL)
+    const remove = button(`Remove ${APRIL}`)
+    await tapLabel(`Remove ${APRIL}`)
+    expect(changes).deep.equals([[march, may]])
+    expect(leaving.isConnected).equals(true)
+    expect(leaving.getAttribute('aria-hidden')).equals('true')
+    expect(leaving.style.pointerEvents).equals('none')
+    expect(boxOf(MARCH).nextElementSibling).equals(leaving)
+    // A second press, or a key on the button still focused, does nothing.
+    await act(async () => {
+      remove.click()
+    })
+    expect(changes).length(1)
+    await settle(400)
+    expect(leaving.isConnected).equals(false)
+    expect(headers()).deep.equals(['Mar 1 – Mar 31', 'May 1 – May 31'])
+  })
+
+  it('changes no height with Reduce Motion on', async () => {
+    undo.push(
+      preferMotion(true),
+      layOutEach(() => 60)
+    )
+    await open([march])
+    await addDateWindow('2027-04-01', '2027-04-30')
+    expect(boxOf(APRIL).style.height).equals('')
+    await tapLabel(`Remove ${APRIL}`)
+    await settle(0)
+    expect(cards(MARCH)).length(1)
+  })
+
+  it('keeps a re-dated window’s card and steps, past its neighbour, and when its host puts the dates back', async () => {
+    await open([march, april])
+    const [one, two] = [boxOf(MARCH), boxOf(APRIL)]
+    const [steps] = cards(MARCH)
+    await redate(MARCH, '2027-05-01', '2027-05-31')
+    expect(headers()).deep.equals(['Apr 1 – Apr 30', 'May 1 – May 31'])
+    expect(boxOf(MAY)).equals(one)
+    expect(boxOf(APRIL)).equals(two)
+    expect([...editorOf().children].slice(0, 2)).deep.equals([two, one])
+    expect(cards(MAY)[1].update).equals(steps.update)
+    expect(cards(MAY)[1].remove).equals(steps.remove)
+    // Refused, the host puts the old dates back.
+    await act(async () => {
+      host.set([march, april])
+    })
+    expect(boxOf(MARCH)).equals(one)
+    expect(boxOf(APRIL)).equals(two)
+  })
+
+  it('draws a new card for a window its host adds where another moved from', async () => {
+    await open([march])
+    const moved = boxOf(MARCH)
+    await redate(MARCH, '2027-05-01', '2027-05-31')
+    await act(async () => {
+      host.set([march, may])
+    })
+    expect(boxOf(MAY)).equals(moved)
+    expect(boxOf(MARCH)).not.equals(moved)
+  })
+
+  it('keeps one card for a window put back while it leaves, by its host or its reader', async () => {
+    moving()
+    await open([march, april])
+    const card = boxOf(APRIL)
+    await tapLabel(`Remove ${APRIL}`)
+    await act(async () => {
+      host.set([march, april])
+    })
+    expect(boxOf(APRIL)).equals(card)
+    expect(card.getAttribute('aria-hidden')).not.equals('true')
+    // The same dates, picked before the card starts to leave.
+    await tapText('Add date window')
+    await tapLabel('Next month')
+    await tapLabel('2027-04-01')
+    await tapLabel('2027-04-30')
+    await tapLabel(`Remove ${APRIL}`)
+    await tapText('Use this range')
+    await settle(400)
+    expect(boxOf(APRIL)).equals(card)
+    expect(headers()).length(2)
+  })
+
+  it('drops a removed window’s unsent hours, during its exit and at its end', async () => {
+    moving()
+    await open([march, april])
+    await typeTime(APRIL, 'Saturday', 'ends', '4pm')
+    await tapLabel(`Remove ${APRIL}`)
+    await leaveWeek()
+    await settle(400)
+    expect(changes).deep.equals([[march]])
+  })
+
+  it('draws no other window’s card for a re-date', async () => {
+    await open([march, april])
+    const drawn = cards(MARCH)
+    await redate(APRIL, '2027-04-30', '2027-05-31')
+    expect(cards(MARCH)[0]).equals(drawn[0])
+    expect(cards(MARCH)[1]).not.equals(drawn[1])
+    expect(hasLabel(`Remove ${APRIL_30}`)).equals(true)
+  })
+
+  it('brings its lines and takes them away, an error keeping its words as it leaves', async () => {
+    moving()
+    await open([march], { empty: 'No windows.', max: 2 })
+    await addDateWindow('2027-03-15', '2027-04-15')
+    const line = boxIn(editorOf(), alertLine()!)
+    expect(parseFloat(line.style.height)).lessThan(60)
+    await settle(400)
+    expect(line.style.height).equals('auto')
+    // Another error takes its place in the same line.
+    await addDateWindow('2027-03-01', '2027-03-02')
+    expect(line.textContent).includes('Start each period')
+    await addDateWindow('2027-04-01', '2027-04-30')
+    expect(line.getAttribute('aria-hidden')).equals('true')
+    expect(line.textContent).includes('Start each period')
+    expect(text()).includes('At most 2 date windows.')
+    await settle(400)
+    expect(line.isConnected).equals(false)
+    await tapLabel(`Remove ${APRIL}`)
+    await tapLabel(`Remove ${MARCH}`)
+    await settle(400)
+    expect(text()).includes('No windows.')
+    expect(text()).not.includes('At most')
+  })
+
+  it('joins and drops a window’s Ends note, its Remove the same button throughout', async () => {
+    moving()
+    await open([{ from: '2027-03-01', hours }])
+    const remove = button(`Remove ${MARCH}`)
+    await addDateWindow('2027-04-01', '2027-04-30')
+    expect(text()).includes('Ends Mar 31, when the next window starts')
+    expect(button(`Remove ${MARCH}`)).equals(remove)
+    await tapLabel(`Remove ${APRIL}`)
+    await settle(400)
+    expect(text()).not.includes('Ends Mar 31')
+    expect(button(`Remove ${MARCH}`)).equals(remove)
+  })
+
+  it('eases a line whose new words are another height, on a phone', async () => {
+    undo.push(onPhone())
+    moving(node => (node.textContent!.includes('Start each') ? 90 : 40))
+    await open([march])
+    await addDateWindow('2027-03-15', '2027-04-15')
+    const line = boxIn(editorOf(), alertLine()!)
+    await settle(400)
+    expect(line.style.height).equals('40px')
+    await addDateWindow('2027-03-01', '2027-03-02')
+    await settle(60)
+    expect(parseFloat(line.style.height)).within(40, 90)
+    await settle(400)
+    expect(line.style.height).equals('90px')
+  })
+
+  /** What each `useMoved` below gives, draw by draw. */
+  let seen: unknown[]
+  function Probe(): null {
+    seen.push(useMoved())
+    return null
+  }
+
+  it('gives the move only with Reduce Motion on, in the draw that changes the page, inside a scope', async () => {
+    for (const reduced of [true, false]) {
+      seen = []
+      changes = []
+      undo.push(preferMotion(reduced))
+      await mount(<Page value={[march]} probe={<Probe />} />)
+      expect(new Set(seen)).deep.equals(new Set([undefined]))
+      await addDateWindow('2027-04-01', '2027-04-30')
+      expect(seen.filter(move => move != null)).deep.equals(
+        reduced ? [CROSS_FADE] : []
+      )
+      // The editor's own line is news to the page too.
+      seen = []
+      await addDateWindow('2027-03-15', '2027-03-16')
+      expect(seen.filter(move => move != null)).length(reduced ? 1 : 0)
+      await unmount()
+    }
+    seen = []
+    undo.push(preferMotion(true))
+    await mount(<Probe />)
+    expect(new Set(seen)).deep.equals(new Set([undefined]))
+  })
+
+  it('gives the move to a card’s parts, not the card, when its note joins', async () => {
+    undo.push(preferMotion(true), onPhone())
+    changes = []
+    const frames = holdFrames()
+    undo.push(frames.restore)
+    await mount(<Page value={[{ from: '2027-03-01', hours }, may]} />)
+    await tapLabel(`Remove ${MAY}`)
+    // May went at once, and the editor has drawn again since.
+    expect(headers()).deep.equals(['From Mar 1'])
+    expect(moveOf(MARCH)).equals(undefined)
+    expect(cards(MARCH)[0].layout).equals(CROSS_FADE)
+    expect(pillMove()).equals(CROSS_FADE)
+    frames.run()
+    await addDateWindow('2027-04-01', '2027-04-30')
+    expect(moveOf(MARCH)).equals(undefined)
+    expect(cards(MARCH)[0].layout).equals(CROSS_FADE)
+    frames.run()
+    // A draw after the next frame has none.
+    await addDateWindow('2027-06-01', '2027-06-30')
+    expect(moveOf(MARCH)).equals(CROSS_FADE)
+    expect(cards(MARCH)[0].layout).equals(undefined)
+    frames.run()
+    await tapText('Add date window')
+    expect(moveOf(MARCH)).equals(undefined)
+  })
+
+  /** Keeps each frame asked for until `run`. */
+  function holdFrames(): { run: () => void; restore: () => void } {
+    const ask = globalThis.requestAnimationFrame
+    let asked: FrameRequestCallback[] = []
+    globalThis.requestAnimationFrame = callback => asked.push(callback)
+    return {
+      run: () => {
+        const due = asked
+        asked = []
+        for (const callback of due) callback(performance.now())
+      },
+      restore: () => {
+        globalThis.requestAnimationFrame = ask
+      }
+    }
+  }
+  const moveOf = (window: string): unknown =>
+    propsAbove<{ layout?: unknown }>(
+      button(`Remove ${window}`).closest(
+        '[data-testid="relationship-action-row"]'
+      )!,
+      Reveal
+    )[0].layout
+  const pillMove = (): unknown =>
+    committedProps(
+      MARCH,
+      (_, props) => props.layout === CROSS_FADE && !('shown' in props)
+    ).at(-1)?.layout
+
+  it('gives every window a new card when its host replaces them, dropping hours not sent', async () => {
+    moving()
+    changes = []
+    let replace: (windows: WindowPeriod[]) => void = () => undefined
+    function Copying(): React.ReactElement {
+      const [value, setValue] = useState<WindowPeriod[]>([march, april])
+      const [replaced, setReplaced] = useState(0)
+      replace = windows => {
+        setValue(windows)
+        setReplaced(count => count + 1)
+      }
+      return (
+        <DateWindowsEditor
+          label="Windows"
+          today="2027-03-01"
+          value={value}
+          replaced={replaced}
+          onChange={next => changes.push(next)}
+        />
+      )
+    }
+    await mount(<Copying />)
+    await addDateWindow('2027-03-15', '2027-03-16')
+    expect(alertLine()).not.equals(null)
+    const old = [boxOf(MARCH), boxOf(APRIL)]
+    await typeTime(MARCH, 'Saturday', 'ends', '4pm')
+    await act(async () => {
+      replace([march])
+    })
+    for (const card of old)
+      expect(card.getAttribute('aria-hidden')).equals('true')
+    await settle(400)
+    expect(old.some(card => card.isConnected)).equals(false)
+    expect(headers()).deep.equals(['Mar 1 – Mar 31'])
+    expect(alertLine()).equals(null)
+    expect(dayHours(MARCH, 'Saturday')).equals('8:00 AM to 6:00 PM')
+    expect(changes).deep.equals([])
+  })
+
+  it('keeps its dialogs drawn as they close, and opens each afresh', async () => {
+    await open([march])
+    await tapText('Add date window')
+    expect(visibleOf(DateRangeDialog)).deep.equals([true])
+    await tapLabel('2027-03-10')
+    const { onChoose } =
+      propsOf<React.ComponentProps<typeof DateRangeDialog>>(DateRangeDialog)[0]
+    await tapText('Cancel')
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    expect(typeof onChoose).equals('function')
+    // Opened again before the last has gone, it has no day chosen.
+    await tapText('Add date window')
+    expect(visibleOf(DateRangeDialog)).deep.equals([true])
+    expect(text()).includes('Choose the first day')
+    expect(locked('Use this range')).equals(true)
+    await chooseTwice('2027-04-01', '2027-04-30')
+    expect(visibleOf(DateRangeDialog)).deep.equals([false])
+    expect(changes).length(1)
+    // A window's own opens on its own dates each time.
+    await openDates(MARCH)
+    await tapLabel('2027-03-10')
+    await tapText('Cancel')
+    await openDates(MARCH)
+    expect(text()).includes('Mar 1, 2027 – Mar 31, 2027')
+  })
+
+  /** Uses a range, and presses its button again as the dialog leaves. */
+  async function chooseTwice(from: string, to: string): Promise<void> {
+    await tapLabel('Next month')
+    await tapLabel(from)
+    await tapLabel(to)
+    const use = button('Use this range')
+    await act(async () => {
+      use.click()
+    })
+    await act(async () => {
+      use.click()
+    })
+  }
+
+  it('looks as it did while a write that locks is out, and presses do nothing', async () => {
+    let lock: (busy: boolean) => void = () => undefined
+    changes = []
+    function Locking(): React.ReactElement {
+      const [busy, setBusy] = useState(false)
+      lock = setBusy
+      return (
+        <DateWindowsEditor
+          label="Windows"
+          today="2027-03-01"
+          value={[march]}
+          busy={busy}
+          onChange={next => changes.push(next)}
+        />
+      )
+    }
+    await mount(<Locking />)
+    const controls = (): HTMLElement[] => [
+      button(`Remove ${MARCH}`),
+      datesRow(MARCH),
+      button('Add date window')
+    ]
+    const before = controls()
+    await act(async () => {
+      lock(true)
+    })
+    expect(controls()).deep.equals(before)
+    for (const control of before) {
+      expect(control.getAttribute('aria-disabled')).equals('true')
+      expect(['', '1']).includes(getComputedStyle(control).opacity)
+      await act(async () => {
+        control.click()
+      })
+    }
+    expect(datesRow(MARCH).textContent).includes('chevron_right')
+    expect(changes).deep.equals([])
+    expect(visibleOf(DateRangeDialog)).deep.equals([])
+    await act(async () => {
+      lock(false)
+    })
+    expect(controls()).deep.equals(before)
+    await tapLabel(`Remove ${MARCH}`)
+    expect(changes).deep.equals([[]])
+  })
+
+  it('cross-fades its controls as they are locked and unlocked', async () => {
+    let lock: (disabled: boolean) => void = () => undefined
+    function Locking(): React.ReactElement {
+      const [disabled, setDisabled] = useState(false)
+      lock = setDisabled
+      return (
+        <DateWindowsEditor
+          label="Windows"
+          value={[march]}
+          disabled={disabled}
+          onChange={() => undefined}
+        />
+      )
+    }
+    await mount(<Locking />)
+    const fades = (): string[] =>
+      propsOf<{ id: string }>(CrossFade)
+        .map(({ id }) => id)
+        .filter(id => id === 'locked' || id === 'live')
+    expect(fades()).deep.equals(['live', 'live', 'live'])
+    await act(async () => {
+      lock(true)
+    })
+    expect(fades()).deep.equals(['locked', 'locked', 'locked'])
+    await act(async () => {
+      lock(false)
+    })
+    expect(fades()).deep.equals(['live', 'live', 'live'])
   })
 })

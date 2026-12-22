@@ -135,7 +135,13 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         {noteActions.map(pill('note'))}
         {note != null && (
           <View testID="settings-pill-count" style={styles.note}>
-            <Text style={styles.noteLabel}>{note}</Text>
+            {/* The old count leaves at its own width, from the pill's right
+                edge, which cuts what the new one is too narrow to hold. */}
+            <CrossFade id={note} anchor="end" hold>
+              <Text style={styles.noteLabel} numberOfLines={1}>
+                {note}
+              </Text>
+            </CrossFade>
           </View>
         )}
         {actionLabel != null && onAction != null && (

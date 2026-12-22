@@ -27,6 +27,7 @@ import {
   stagePaths,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { steer } from '../../../rigs/schedule/gridOnPhone'
 import {
   buildPracticeRun,
   openPracticeWorld,
@@ -1117,6 +1118,57 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     m
   )
   await m.takeScreenshot(ctx.artifact('week-phone-app.png'))
+  // Back at Monday, its end field low on the screen, where the keyboard
+  // comes up over it: opened, it rises above the keyboard.
+  const axisBox = (await nodeById(m, 'week-axis')).bounds
+  for (let swipes = 0; swipes < 6; swipes++) {
+    const monday = (await nodeById(m, 'week-day-mon')).bounds
+    if (monday.x >= axisBox.x + axisBox.width - 1) break
+    const y = (await nodeById(m, 'week-day-sun')).bounds
+    const at = { x: screen.width * 0.45, y: y.y + y.height / 2 }
+    await m.swipe({
+      start: percent(at, screen),
+      end: percent({ x: at.x + 160, y: at.y }, screen),
+      duration: 300
+    })
+    await m.waitForAnimationToEnd()
+  }
+  const LOW = 0.76
+  await steer(
+    m,
+    'y',
+    0.03,
+    async () => {
+      const y = (await nodeById(m, 'week-end-mon')).bounds.y / screen.height
+      return Math.abs(y - LOW) < 0.05 ? 0 : y - LOW
+    },
+    6
+  )
+  const low = (await nodeById(m, 'week-end-mon')).bounds
+  await m.tapOn({ id: 'week-end-mon', retryTapIfNoChange: false })
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  await ctx.checkpoint(
+    'time-field-above-keyboard',
+    {
+      readBack: async () => {
+        const all = await nodesOf(m)
+        const keyboard = all.find(node => node.type === 'Keyboard')?.bounds
+        const field = all.find(node => node.id === 'week-end-mon')?.bounds
+        expect(keyboard, 'the keyboard').not.equals(undefined)
+        expect(field, 'Monday’s end field').not.equals(undefined)
+        expect(
+          low.y + low.height,
+          'the field’s bottom, under where the keyboard comes up'
+        ).greaterThan(keyboard!.y)
+        expect(
+          field!.y + field!.height,
+          'the field’s bottom, above the keyboard’s top'
+        ).at.most(keyboard!.y + 1)
+      }
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('week-phone-keyboard.png'))
 }
 
 export default defineHarness({

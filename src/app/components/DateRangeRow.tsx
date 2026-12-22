@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -6,18 +6,17 @@ import {
   type TextStyle,
   View
 } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import {
   formatDateRange,
   seasonPeriodLabel
 } from '../../common/seasonTimeFrames'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
 import { getListRowStyles, ListRow } from './ListRow'
 import { PickerDialog } from './PickerDialog'
-import { FADE_IN, FADE_OUT } from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
@@ -70,17 +69,28 @@ function RangeValue({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const halves = rangeHalves(value)
-  if (halves.length === 1)
-    return <Text style={[styles.end, style]}>{value}</Text>
   if (Platform.OS === 'web')
     // One run of text, so the page reads the range as written, with each half
-    // a box of its own that the line breaks around.
+    // a box of its own that the line breaks around. As it leaves it keeps its
+    // width in whole points (`CrossFade`), which may be a fraction less than
+    // the line needs: the spare point beside it gives way first.
     return (
-      <Text style={[styles.end, style]}>
-        <Text style={styles.webHalf}>{halves[0]}</Text>{' '}
-        <Text style={styles.webHalf}>{halves[1]}</Text>
-      </Text>
+      <View style={styles.webLine}>
+        <View style={styles.webSpare} />
+        <Text style={[styles.end, style]}>
+          {halves.length === 1 ? (
+            value
+          ) : (
+            <>
+              <Text style={styles.webHalf}>{halves[0]}</Text>{' '}
+              <Text style={styles.webHalf}>{halves[1]}</Text>
+            </>
+          )}
+        </Text>
+      </View>
     )
+  if (halves.length === 1)
+    return <Text style={[styles.end, style]}>{value}</Text>
   return (
     <View style={[styles.end, styles.halves]}>
       <Text style={style}>{halves[0]}</Text>
@@ -156,12 +166,42 @@ export function DateRangeCalendar({
 }
 
 /** A range's calendar in a dialog of its own. */
-export function DateRangeDialog(
-  props: DateRangeChoice & { onClose: () => void }
-): React.ReactElement {
+export function DateRangeDialog({
+  visible = true,
+  onChoose,
+  onNoEnd,
+  onClear,
+  ...props
+}: DateRangeChoice & {
+  /**
+   * On show (the default). Kept drawn with this off, it fades out on close,
+   * and a choice made in it meanwhile does nothing.
+   */
+  visible?: boolean
+  onClose: () => void
+}): React.ReactElement {
   return (
-    <PickerDialog onClose={props.onClose}>
-      <DateRangeCalendar {...props} />
+    <PickerDialog visible={visible} onClose={props.onClose}>
+      <DateRangeCalendar
+        {...props}
+        onChoose={range => {
+          if (visible) onChoose(range)
+        }}
+        onNoEnd={
+          onNoEnd == null
+            ? undefined
+            : startsOn => {
+                if (visible) onNoEnd(startsOn)
+              }
+        }
+        onClear={
+          onClear == null
+            ? undefined
+            : () => {
+                if (visible) onClear()
+              }
+        }
+      />
     </PickerDialog>
   )
 }
@@ -229,22 +269,15 @@ export function DateRangeRow({
   const value = dateRangeText(range, emptyText, range.seasons)
   const name = accessibilityLabel ?? `${title}: ${value}`
   // A new range cross-fades with the old; the first one drawn just stands.
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
+  // The row's own exit is its caller's: a fade of the range's own would play
+  // over whatever took the row's place.
   const end = (
-    <Animated.View
-      key={value}
-      entering={drawn.current ? FADE_IN : undefined}
-      exiting={FADE_OUT}
-      style={styles.fading}
-    >
+    <CrossFade id={value} anchor="end" style={styles.fading}>
       <RangeValue
         value={value}
         style={[styles.value, disabled && styles.locked]}
       />
-    </Animated.View>
+    </CrossFade>
   )
   if (disabled)
     // A row with nothing to press has no name or role of its own.
@@ -324,6 +357,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'flex-end' as const,
     columnGap: theme.rem(0.25)
   },
+  webLine: { flexShrink: 1, minWidth: 0, flexDirection: 'row' as const },
+  webSpare: { width: 1, minWidth: 0, flexShrink: 1000000 },
   // On the web: a half breaks onto its own line before it breaks inside.
   webHalf: webStyle({ display: 'inline-block' })
 }))

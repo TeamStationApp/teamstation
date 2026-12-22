@@ -33,11 +33,19 @@ import {
   BlackoutRangeList
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
+import { CrossFade } from '../components/CrossFade'
 import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import {
+  dateArrangement,
+  Moved,
+  MoveScope,
+  useErrorLine
+} from '../components/Moved'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
+import { Reveal } from '../components/Reveal'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
@@ -162,6 +170,7 @@ export function FieldScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const [error, setError] = useState('')
+  const errorLine = useErrorLine(error)
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
   const [savingName, setSavingName] = useState(false)
@@ -361,7 +370,18 @@ export function FieldScreen({
   }
   return (
     <Screen scrollRef={page}>
-      <View style={styles.page}>
+      <MoveScope
+        style={styles.page}
+        arrangement={dateArrangement({
+          error: errorLine,
+          windows: fieldWindows,
+          blackouts: [...venue.defaultBlackouts, ...field.blackouts],
+          timedBlackouts: [
+            ...venue.defaultTimedBlackouts,
+            ...field.timedBlackouts
+          ]
+        })}
+      >
         <Card style={styles.hero}>
           <PlacePhoto
             uri={field.photoUrl}
@@ -373,38 +393,42 @@ export function FieldScreen({
           </Text>
           <Text style={styles.sentence}>{venue.name}</Text>
         </Card>
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
+        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+          <CrossFade id={errorLine} hold>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {errorLine}
+            </Text>
+          </CrossFade>
+        </Reveal>
         {acting != null && (
           // The venue's use card, for this field: no header, not a step.
-          <CardThemeScope>
-            <ListCard>
-              {leagueRow && (
-                <SettingChoiceRow
-                  label="League"
-                  options={byLeagueName(venue.uses).map(use => ({
-                    id: use.leagueId,
-                    label: use.leagueName
-                  }))}
-                  selected={acting.leagueId}
+          <Moved>
+            <CardThemeScope>
+              <ListCard>
+                {leagueRow && (
+                  <SettingChoiceRow
+                    label="League"
+                    options={byLeagueName(venue.uses).map(use => ({
+                      id: use.leagueId,
+                      label: use.leagueName
+                    }))}
+                    selected={acting.leagueId}
+                    disabled={usingWrite != null}
+                    onSelect={setChosenLeague}
+                  />
+                )}
+                <SettingToggleRow
+                  label="Use this field for scheduling"
+                  value={usedIds.includes(fieldId)}
                   disabled={usingWrite != null}
-                  onSelect={setChosenLeague}
+                  onChange={setFieldUsed}
                 />
-              )}
-              <SettingToggleRow
-                label="Use this field for scheduling"
-                value={usedIds.includes(fieldId)}
-                disabled={usingWrite != null}
-                onChange={setFieldUsed}
-              />
-            </ListCard>
-          </CardThemeScope>
+              </ListCard>
+            </CardThemeScope>
+          </Moved>
         )}
         {editable && (
-          <View style={styles.section}>
+          <Moved style={styles.section}>
             <TextField
               label="Field name"
               value={name}
@@ -439,9 +463,9 @@ export function FieldScreen({
                   }}
                 />
               )}
-          </View>
+          </Moved>
         )}
-        <View style={styles.section}>
+        <Moved style={styles.section}>
           <StepHeader step={steps.place} title="Where it is" />
           <Text style={styles.sentence}>
             {editable
@@ -460,8 +484,8 @@ export function FieldScreen({
               save({ pin: moved }, 'Pin saved.')
             }}
           />
-        </View>
-        <View style={styles.section}>
+        </Moved>
+        <Moved style={styles.section}>
           <StepHeader step={steps.sizes} title="Field sizes" />
           {field.sizes.length === 0 && (
             <Text style={styles.sentence}>Practice only</Text>
@@ -484,47 +508,49 @@ export function FieldScreen({
               ))}
             </ListCard>
           </CardThemeScope>
-        </View>
+        </Moved>
         <View style={styles.section}>
-          <StepHeader step={steps.windows} title="Date windows" />
-          {!editable && (
-            // Why its date controls below are dimmed.
+          <Moved style={styles.section}>
+            <StepHeader step={steps.windows} title="Date windows" />
+            {!editable && (
+              // Why its date controls below are dimmed.
+              <Text style={styles.sentence}>
+                Only the venue’s owners change this field’s dates, hours and
+                blackout days.
+              </Text>
+            )}
+            <FieldDates range={range} disabled={!editable} />
             <Text style={styles.sentence}>
-              Only the venue’s owners change this field’s dates, hours and
-              blackout days.
+              Dates do not repeat: set them again each year.
             </Text>
-          )}
-          <FieldDates range={range} disabled={!editable} />
-          <Text style={styles.sentence}>
-            Dates do not repeat: set them again each year.
-          </Text>
-          {editable && (
-            <SegmentedPill
-              options={[
-                { id: 'venue', label: 'Venue hours' },
-                { id: 'own', label: 'Its own hours' }
-              ]}
-              selected={ownHours ? 'own' : 'venue'}
-              onSelect={id => {
-                if ((id === 'own') === ownHours) return
-                // In the field's one queue: it follows a save of the week
-                // asked before it, and is the field's last.
-                save(
-                  {
-                    windows:
-                      id === 'own'
-                        ? (venue.defaultWindows ??
-                          weeklyWindow(venue.defaultHours))
-                        : null
-                  },
-                  id === 'own'
-                    ? 'This field now keeps its own hours.'
-                    : 'This field now uses the venue’s hours.'
-                )
-              }}
-              accessibilityLabel="Venue hours or its own"
-            />
-          )}
+            {editable && (
+              <SegmentedPill
+                options={[
+                  { id: 'venue', label: 'Venue hours' },
+                  { id: 'own', label: 'Its own hours' }
+                ]}
+                selected={ownHours ? 'own' : 'venue'}
+                onSelect={id => {
+                  if ((id === 'own') === ownHours) return
+                  // In the field's one queue: it follows a save of the week
+                  // asked before it, and is the field's last.
+                  save(
+                    {
+                      windows:
+                        id === 'own'
+                          ? (venue.defaultWindows ??
+                            weeklyWindow(venue.defaultHours))
+                          : null
+                    },
+                    id === 'own'
+                      ? 'This field now keeps its own hours.'
+                      : 'This field now uses the venue’s hours.'
+                  )
+                }}
+                accessibilityLabel="Venue hours or its own"
+              />
+            )}
+          </Moved>
           <DateWindowsEditor
             label="Field hours"
             value={fieldWindows}
@@ -543,20 +569,26 @@ export function FieldScreen({
           />
         </View>
         <View style={styles.section}>
-          <StepHeader step={steps.blackouts} title="Blackout dates" />
+          <Moved>
+            <StepHeader step={steps.blackouts} title="Blackout dates" />
+          </Moved>
           {(venue.defaultBlackouts.length > 0 ||
             venue.defaultTimedBlackouts.length > 0) && (
             <>
-              <Text style={styles.sentence}>
-                The venue is also closed on these days:
-              </Text>
+              <Moved>
+                <Text style={styles.sentence}>
+                  The venue is also closed on these days:
+                </Text>
+              </Moved>
               <BlackoutRangeList
                 dates={venue.defaultBlackouts}
                 timedValue={venue.defaultTimedBlackouts}
               />
-              <Text style={styles.sentence}>
-                This field’s own blackout days:
-              </Text>
+              <Moved>
+                <Text style={styles.sentence}>
+                  This field’s own blackout days:
+                </Text>
+              </Moved>
             </>
           )}
           <BlackoutDatesEditor
@@ -579,7 +611,7 @@ export function FieldScreen({
           signedIn={signedIn}
           onOpenLeague={openLeagueTimes}
         />
-      </View>
+      </MoveScope>
     </Screen>
   )
 }
