@@ -732,13 +732,70 @@ describe('scorerSheets', function () {
     // A page's own Back is never Safari's toolbar.
     expect(safariChromeTop([...page, high], page, window)).equals(undefined)
     expect(safariChromeTop(page, page, window)).equals(undefined)
-    // A caller's own foot still wins, and the app ignores Safari.
+    // The measured bar wins over a caller's foot, and the app ignores Safari.
     expect(
       clearFoot(page, window, placeholder.text!, false, 120, chrome)
-    ).equals(732)
+    ).equals(770)
     expect(
       clearFoot(page, window, placeholder.text!, true, undefined, chrome)
     ).equals(852)
+  })
+
+  it("lets Safari's measured bar win over a caller's foot, and the foot hold where no bar is measured", function () {
+    const window = box(0, 0, 393, 852)!
+    const footer: Node = {
+      text: 'Save Rosters',
+      type: 'Button',
+      bounds: box(232, 690, 145, 36)
+    }
+    // A measured bar wins over foot: 110.
+    expect(clearFoot([], window, 'Create Player', false, 110, 776)).equals(770)
+    // No bar measured: the foot holds.
+    expect(clearFoot([], window, 'Create Player', false, 110)).equals(742)
+    // The roster footer still wins, bar or no bar.
+    expect(clearFoot([footer], window, 'Gerrit Cole', false, 110, 776)).equals(
+      684
+    )
+    expect(clearFoot([footer], window, 'Gerrit Cole', false, 110)).equals(684)
+    // The app is unchanged: the window's foot, whatever foot and bar say.
+    expect(clearFoot([], window, 'Create Player', true, 110, 776)).equals(852)
+    expect(clearFoot([], window, 'Create Player', true, 110)).equals(852)
+  })
+
+  it("takes a control that holds still above Safari's collapsed bar under a caller's foot, and keeps swiping one still moving", async function () {
+    // Safari on an iPhone (an 852-point window), the toolbar collapsed out
+    // of the tree: Create Placeholder Player ends at 745, under foot: 110's 742.
+    const at = (y: number): Node => ({
+      type: 'Window',
+      bounds: box(0, 0, 393, 852),
+      children: [
+        {
+          type: 'WebView',
+          children: [
+            { text: 'First Name', bounds: box(24, 300, 345, 40) },
+            { text: 'Create Placeholder Player', bounds: box(24, y, 345, 45) }
+          ]
+        }
+      ]
+    })
+    const still = device([at(700)])
+    await scorerOn(
+      still.m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    ).reach('Create Placeholder Player', { foot: 110 })
+    // One swipe learns it no longer moves, then no other.
+    expect(still.steps.filter(row => row[0] === 'swipe')).has.length(1)
+    // Still moving between looks: never taken for clear until it is.
+    const moving = device([at(760), at(730), at(700), at(600)])
+    await scorerOn(
+      moving.m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    ).reach('Create Placeholder Player', { foot: 110 })
+    expect(moving.steps.filter(row => row[0] === 'swipe')).has.length(3)
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {

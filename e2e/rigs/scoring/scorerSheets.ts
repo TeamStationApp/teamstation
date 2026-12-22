@@ -112,8 +112,10 @@ export interface Clearance {
   top?: number
   /**
    * In a browser, how far above the window's foot (its toolbar) a control
-   * must end; 100 for Done and 110 for anything else when not given. The app
-   * draws no bar there, so on a phone a control may reach the window's foot.
+   * must end; 100 for Done and 110 for anything else when not given. Safari's
+   * own bottom toolbar, where the tree shows it, is measured and wins. The
+   * app draws no bar there, so on a phone a control may reach the window's
+   * foot.
    */
   foot?: number
   /** The swipe's x, as a share of the window's width (0 to 1). */
@@ -260,8 +262,9 @@ export function safariChromeTop(
  * While the roster sheet is open (its footer on screen, no player form over
  * it), 6 above the footer, on every surface. Otherwise, in the app, the
  * window's foot, where a sheet's own bottom button sits (Settings' Done); in
- * a browser, `foot` above it when given, else 6 above Safari's own bottom
- * toolbar (`chrome`) when it shows, else a fixed allowance for it.
+ * a browser, 6 above Safari's own bottom toolbar (`chrome`) when it shows,
+ * whatever `foot` says (the bar is measured, `foot` only guesses at it), else
+ * `foot` above the window's foot when given, else a fixed allowance for it.
  */
 export function clearFoot(
   nodes: Node[],
@@ -277,7 +280,7 @@ export function clearFoot(
   if (footer != null && !form) return footer.y - 6
   const bottom = window.y + window.height
   if (native) return bottom
-  if (foot == null && chrome != null) return chrome - 6
+  if (chrome != null) return chrome - 6
   return bottom - (foot ?? (label === 'Done' ? 100 : 110))
 }
 
@@ -490,13 +493,13 @@ export function scorerOn(
         return
       // In a phone browser with no toolbar in the tree (Safari 27 collapsed
       // it while the page scrolled) and a page at its end, the fixed
-      // allowance can hold a control at the form's foot forever: it is clear
-      // once it clears the collapsed bar, and the roster footer when shown.
+      // allowance, or a caller's `foot`, can hold a control at the form's
+      // foot forever: it is clear once it clears the collapsed bar, and the
+      // roster footer when shown.
       const where = target == null ? undefined : JSON.stringify(target)
       if (
         phoneBrowser &&
         chrome == null &&
-        foot == null &&
         target != null &&
         where === before &&
         target.y >= top &&
