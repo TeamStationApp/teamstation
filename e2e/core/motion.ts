@@ -277,7 +277,8 @@ export function analyzeMotion(
         })
       } else if (!seen(a, v) && seen(b, v)) fadedIn = i
       // Whole, then wholly cut by what holds it in the next frame, far from
-      // where it stood and with no move before: put elsewhere, not slid off,
+      // where it stood and with no move before: put elsewhere, not slid off
+      // with what moves beside it (a tab's page, past the edge it stood at),
       // nor covered as the edge of what holds it passes over it.
       const cut =
         full(a, v) &&
@@ -287,7 +288,17 @@ export function analyzeMotion(
         (series[i - 2] === undefined ||
           Math.abs(a[0] - series[i - 2]![0]) +
             Math.abs(a[1] - series[i - 2]![1]) <=
-            0.5)
+            0.5) &&
+        ![...all.values()].some(other => {
+          const c = other[i - 1]
+          const d = other[i]
+          return (
+            seen(c, v) &&
+            seen(d, v) &&
+            Math.abs(d[0] - c[0] - (b[0] - a[0])) <= 1 &&
+            Math.abs(d[1] - c[1] - (b[1] - a[1])) <= 1
+          )
+        })
       const goesOff = hidden(b, a) && !cut
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)

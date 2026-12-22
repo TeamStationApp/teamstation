@@ -218,6 +218,20 @@ describe('analyzeMotion', () => {
       expect(analyzeMotion(samples({ row: series }))).to.deep.equal([])
   })
 
+  it('takes a view cut in one frame for one sliding off when what moves with it still shows', () => {
+    // A tab's page slides left: what stood at the edge that cuts it is gone
+    // in the first frame, 120 px on, and the rest of its row is not.
+    const beside = (x: number, shown = 1): Box => [x, 294, 60, 10, 1, shown]
+    const heading = [beside(80), beside(80), beside(-40, 0), beside(-55, 0)]
+    const chevron = [beside(300), beside(300), beside(180), beside(165)]
+    expect(analyzeMotion(samples({ heading, chevron }))).to.deep.equal([])
+    // Alone in its move, it was put there.
+    const still = chevron.map(() => beside(300))
+    expect(
+      analyzeMotion(samples({ heading, chevron: still })).map(f => f.kind)
+    ).to.deep.equal(['pop-out'])
+  })
+
   it('treats an element eased in from off the viewport, starting slowly, as a move', () => {
     // Its first frame in view shows 1 px of it: not yet drawn whole.
     expect(
