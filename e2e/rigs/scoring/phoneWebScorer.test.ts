@@ -11,7 +11,7 @@ import {
   SCORING_BOTTOM_EXTENSION,
   SCORING_CAMERA
 } from '../../../src/app/field/cameraModel'
-import { BASES } from '../../../src/app/field/fieldModel'
+import { BASES, createPlayers } from '../../../src/app/field/fieldModel'
 import { scoringFrame } from '../../../src/app/field/scoringFrame'
 import {
   cancelRunner,
@@ -345,6 +345,19 @@ describe('phoneWebScorer', () => {
     expect(fieldGeometry(PHONE_FIELD).project(0, -18.44, 6).y).lessThan(500)
   })
 
+  it("projects the sheets spec's pitcher press onto the drawn pitcher", () => {
+    // sheets.e2e.ts presses the pitcher through this projection on the web;
+    // on this field the triage measured him inside y 460–493.
+    const pitcher = createPlayers().find(player => player.id === 'P')!
+    const spot = fieldGeometry(PHONE_FIELD).project(
+      pitcher.position.x,
+      pitcher.position.z,
+      5
+    )
+    expect(spot.y).within(460, 493)
+    expect(spot.x).closeTo(PHONE_FIELD.width / 2, 3)
+  })
+
   /**
    * A phone whose Safari loses a session it has not saved yet each time it
    * restarts; `saves` says which sign-ins (counted from 1) are saved.
@@ -573,7 +586,12 @@ describe('phoneWebScorer', () => {
       find: async () => ({ x: 0, y: 10, width: 20, height: 20 }),
       nodes: async () => [
         { text: 'Hidden', bounds: { x: 0, y: 900, width: 10, height: 10 } },
-        ...['First base', 'Second base', 'Third base', 'Apply Override']
+        // The Overrides sheet's pinned bar, over the end of its list.
+        {
+          text: 'Apply Override',
+          bounds: { x: 0, y: 640, width: 390, height: 44 }
+        },
+        ...['First base', 'Second base', 'Third base']
           .concat(
             ['Player 6', 'Player 7', 'Player 8'].flatMap(name =>
               ['First base', 'Second base', 'Third base'].map(
@@ -600,8 +618,11 @@ describe('phoneWebScorer', () => {
       'shot trajectory-still-waiting'
     ])
     expect(done).includes('touch 20')
-    expect(done).includes('touch 405')
-    expect(done).includes('tap Overrides')
+    // The three bases and their players, each above the bar, then the bar.
+    expect(done.slice(done.indexOf('tap Overrides') + 1)).deep.equals([
+      ...Array(6).fill('touch 405'),
+      'touch 662'
+    ])
     let missing: unknown
     await tapInSheet(fake, 'Nowhere').catch((error: unknown) => {
       missing = error
@@ -612,6 +633,61 @@ describe('phoneWebScorer', () => {
       stuck = error
     })
     expect(String(stuck)).contains('Cannot scroll to sheet row Hidden')
+  })
+  it('touches an Overrides row only above the pinned Apply Override bar', async () => {
+    const run = async (
+      label: string,
+      bar: { y: number; enabled?: boolean } | undefined
+    ): Promise<{ touched: number[]; swipes: Array<Array<{ y: number }>> }> => {
+      let rowY = 703
+      const touched: number[] = []
+      const swipes: Array<Array<{ y: number }>> = []
+      const fake = {
+        geometry: async () => fieldGeometry(PHONE_FIELD),
+        nodes: async () => [
+          {
+            text: 'First base',
+            bounds: { x: 0, y: rowY, width: 393, height: 57 }
+          },
+          ...(bar == null
+            ? []
+            : [
+                {
+                  text: 'Apply Override',
+                  enabled: bar.enabled,
+                  bounds: { x: 16, y: bar.y, width: 361, height: 44 }
+                }
+              ])
+        ],
+        touch: async (point: { x: number; y: number }) => {
+          touched.push(point.y)
+        },
+        gesture: async (points: Array<{ y: number }>) => {
+          swipes.push(points)
+          rowY -= 30
+        }
+      } as unknown as PhoneScorer
+      await tapInSheet(fake, label)
+      return { touched, swipes }
+    }
+    // Disabled until a change is made, the bar still covers the row.
+    const under = await run('First base', { y: 700, enabled: false })
+    expect(under.swipes.length).greaterThan(0)
+    for (const swipe of under.swipes)
+      for (const point of swipe) expect(point.y).lessThan(700)
+    expect(under.touched).length(1)
+    // Touched once the row's centre is above the bar, less its margin.
+    expect(under.touched[0]).at.most(688)
+    expect(under.touched[0]).greaterThan(688 - 30)
+    // The bar's own label touches the bar.
+    const apply = await run('Apply Override', { y: 700 })
+    expect(apply).deep.equals({ touched: [722], swipes: [] })
+    // No bar on the screen (none, or one scrolled off below the field):
+    // the field's own bottom alone applies.
+    for (const bar of [undefined, { y: 800 }]) {
+      const alone = await run('First base', bar)
+      expect(alone).deep.equals({ touched: [731.5], swipes: [] })
+    }
   })
   it('asks a sideways phone to turn back, and lets it go once upright', async function () {
     const done: string[] = []
