@@ -141,7 +141,13 @@ describe('ScheduleBuildModal', function () {
   it('at the time limit offers to go on, use the best found, or cancel', async function () {
     const pressed: string[] = []
     await render(
-      { kind: 'limit', solvedMs: 120000, bestGames: 330, boundGames: 338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 120000,
+        bestGames: 330,
+        boundGames: 338
+      },
       pressed
     )
     expect(shown()).includes('Time limit reached')
@@ -163,7 +169,13 @@ describe('ScheduleBuildModal', function () {
 
   it('words the limit from the solve time, as at a second limit', async function () {
     await render(
-      { kind: 'limit', solvedMs: 240500, bestGames: 1336, boundGames: 1338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 240500,
+        bestGames: 1336,
+        boundGames: 1338
+      },
       []
     )
     expect(shown()).includes(
@@ -171,9 +183,36 @@ describe('ScheduleBuildModal', function () {
     )
   })
 
+  it('at a limit with every game placed, says what is not finished', async function () {
+    await render(
+      {
+        kind: 'limit',
+        stage: 'fieldPriority',
+        solvedMs: 150_000,
+        bestGames: 192,
+        boundGames: 192
+      },
+      []
+    )
+    expect(shown()).includes(
+      'After 2:30 all 192 possible games are placed, but the solver hasn’t finished giving fields to the divisions with the higher numbers.'
+    )
+    expect(buttons()).deep.equals([
+      'Continue processing',
+      'Use this schedule',
+      'Cancel'
+    ])
+  })
+
   it('says when the solver has found no schedule yet at the limit', async function () {
     await render(
-      { kind: 'limit', solvedMs: 3100, bestGames: null, boundGames: 338 },
+      {
+        kind: 'limit',
+        stage: 'targets',
+        solvedMs: 3100,
+        bestGames: null,
+        boundGames: 338
+      },
       []
     )
     expect(shown()).includes(
@@ -246,6 +285,7 @@ describe('ScheduleBuildModal', function () {
           )!
         const limit: ScheduleBuildState = {
           kind: 'limit',
+          stage: 'targets',
           solvedMs: 3100,
           bestGames: null,
           boundGames: 338
