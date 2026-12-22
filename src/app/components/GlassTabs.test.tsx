@@ -986,6 +986,7 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Past', 'idle'))).equals(0)
     expect(opacity(face('All', 'active'))).equals(0)
     expect(opacity(face('All', 'idle'))).equals(1)
+    const { tick, release } = holdClock()
     await act(async () => {
       tab('All').click()
     })
@@ -996,7 +997,7 @@ describe('the glass tab strip', function () {
     const arriving: number[] = []
     const leaving: number[] = []
     for (let i = 0; i < 25; i++) {
-      await settle(16)
+      await tick(16)
       const pillRight =
         parseFloat(pill().style.left) + parseFloat(pill().style.width)
       const shown = opacity(face('All', 'active'))
@@ -1010,6 +1011,7 @@ describe('the glass tab strip', function () {
     // Neither label swapped in one frame: each passed between its faces.
     expect(arriving.some(value => value > 0 && value < 1)).equals(true)
     expect(leaving.some(value => value > 0 && value < 1)).equals(true)
+    release()
     await settle(300)
     expect(opacity(face('All', 'active'))).equals(1)
     expect(opacity(face('All', 'idle'))).equals(0)
@@ -1246,5 +1248,256 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Upcoming', 'active'))).equals(1)
     expect(opacity(face('Past', 'active'))).equals(0)
     expect(opacity(face('All', 'active'))).equals(0)
+  })
+})
+
+describe('the glass tab strip, whose tabs ease', function () {
+  const INFO = { id: 'info', label: 'Info' }
+  const BOX = { id: 'box', label: 'Box score' }
+  const VIDEOS = { id: 'videos', label: 'Videos' }
+  const PLAYS = { id: 'plays', label: 'Plays' }
+  const WIDTH: Record<string, number> = {
+    Info: 60,
+    'Box score': 120,
+    Videos: 80,
+    Plays: 70
+  }
+  const strip = (
+    tabs: PillTab[],
+    selected: string,
+    easesTabs = true
+  ): React.ReactElement => (
+    <PillTabs
+      tabs={tabs}
+      selected={selected}
+      onSelect={() => undefined}
+      accessibilityLabel="Game sections"
+      easesTabs={easesTabs}
+    />
+  )
+  const widths = (): number[] =>
+    targets().map(target => WIDTH[target.getAttribute('aria-label')!])
+  /** The box around a tab, which slides. */
+  const box = (label: string): HTMLElement =>
+    tab(label).closest<HTMLElement>('[data-testid="glass-tab-place"]')!
+  /** How far from its place a tab is drawn. */
+  const shift = (label: string): number =>
+    Number(
+      /translateX\((-?[\d.]+)px\)/.exec(box(label).style.transform)?.[1] ?? 0
+    )
+  /** A page that gives each tab's box its width in the commit that draws it. */
+  function laidOutAsDrawn(): void {
+    const proto = window.HTMLElement.prototype
+    const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+    const width = Object.getOwnPropertyDescriptor(proto, 'offsetWidth')!
+    Object.defineProperty(proto, 'offsetParent', {
+      configurable: true,
+      get: () => document.body
+    })
+    Object.defineProperty(proto, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const label =
+          this.querySelector('[role="tab"]')?.getAttribute('aria-label')
+        return label == null ? 0 : (WIDTH[label] ?? 0)
+      }
+    })
+    restore.push(() => {
+      Object.defineProperty(proto, 'offsetParent', parent)
+      Object.defineProperty(proto, 'offsetWidth', width)
+    })
+  }
+
+  it('stands still as it is first laid out', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    await render(strip([BOX, VIDEOS, INFO], 'info'))
+    await layOut(document, widths())
+    for (const label of ['Box score', 'Videos', 'Info']) {
+      expect(shift(label), label).equals(0)
+      expect(box(label).style.animationName, label).equals('')
+      expect(box(label).style.visibility, label).equals('')
+    }
+    expect(placed()).deep.equals(under(200, 60))
+  })
+
+  it('fades in a tab that joins, and slides those after it with the pill over them', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    await render(strip([BOX, VIDEOS, INFO], 'info'))
+    await layOut(document, widths())
+    const { tick, release } = holdClock()
+    await rerender(strip([BOX, VIDEOS, PLAYS, INFO], 'info'))
+    // Drawn where it was, in the frame that lays the new tab out before it.
+    expect(shift('Info')).equals(-70)
+    // Still under its pill, in every frame.
+    const covered = [opacity(face('Info', 'active'))]
+    const watch = new MutationObserver(() => {
+      covered.push(opacity(face('Info', 'active')))
+    })
+    watch.observe(box('Info'), {
+      attributes: true,
+      attributeFilter: ['style'],
+      subtree: true
+    })
+    expect(shift('Videos')).equals(0)
+    expect(getComputedStyle(box('Info')).zIndex).equals('2')
+    await tick(16)
+    const fade = (label: string): string =>
+      (box(label).firstElementChild as HTMLElement).style.opacity
+    expect(Number(fade('Plays'))).lessThan(1)
+    expect(fade('Info')).equals('')
+    await tick(60)
+    const midway = shift('Info')
+    expect(midway).greaterThan(-70)
+    expect(midway).lessThan(0)
+    // The pill is drawn as far from its new place as its tab is.
+    const [left] = under(270, 60)
+    expect(parseFloat(placed()[0]) - parseFloat(left)).closeTo(midway, 0.5)
+    release()
+    await settle()
+    watch.disconnect()
+    expect([...new Set(covered)]).deep.equals([1])
+    expect(shift('Info')).equals(0)
+    expect(placed()).deep.equals(under(270, 60))
+    expect(getComputedStyle(box('Info')).zIndex).not.equals('2')
+  })
+
+  it('slides every tab from its old place when the order changes, with no tab joining and with one', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    await render(strip([BOX, VIDEOS, INFO], 'info'))
+    await layOut(document, widths())
+    // Info goes first: the others make room for it.
+    const { release } = holdClock()
+    await rerender(strip([INFO, BOX, VIDEOS], 'info'))
+    expect(['Info', 'Box score', 'Videos'].map(shift)).deep.equals([
+      200, -60, -60
+    ])
+    release()
+    await settle()
+    expect(['Info', 'Box score', 'Videos'].map(shift)).deep.equals([0, 0, 0])
+    expect(placed()).deep.equals(under(0, 60))
+    // Back to last, as Plays joins between.
+    const again = holdClock()
+    await rerender(strip([BOX, VIDEOS, PLAYS, INFO], 'info'))
+    expect(['Info', 'Box score', 'Videos', 'Plays'].map(shift)).deep.equals([
+      -270, 60, 60, 0
+    ])
+    again.release()
+    await settle()
+    expect(placed()).deep.equals(under(270, 60))
+  })
+
+  it('travels to a tab chosen as the tabs change places from where the pill is drawn', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    // As a game ends: Info gives up first place, and its page gives way to
+    // the box score that takes it.
+    await render(strip([INFO, VIDEOS, BOX], 'info'))
+    await layOut(document, widths())
+    const [from] = under(0, 60)
+    const { tick, release } = holdClock()
+    await rerender(strip([BOX, VIDEOS, INFO], 'info'))
+    await rerender(strip([BOX, VIDEOS, INFO], 'box'))
+    const lefts = [parseFloat(placed()[0])]
+    const info = [opacity(face('Info', 'active'))]
+    for (const ms of [16, 16, 30, 30, 60, 60, 120, 120]) {
+      await tick(ms)
+      lefts.push(parseFloat(placed()[0]))
+      info.push(opacity(face('Info', 'active')))
+    }
+    // Both tabs' first place is the row's start, where the pill was.
+    for (const left of lefts) expect(left).closeTo(parseFloat(from), 0.5)
+    // Its label turned idle as it slid out from under the pill.
+    expect(info[0]).equals(1)
+    expect(info[1]).greaterThan(0)
+    release()
+    await settle()
+    expect(placed()).deep.equals(under(0, 120))
+    expect(opacity(face('Info', 'active'))).equals(0)
+  })
+
+  it('turned round midway, slides from where its tabs are drawn', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    await render(strip([BOX, VIDEOS, INFO], 'box'))
+    await layOut(document, widths())
+    const { tick, release } = holdClock()
+    await rerender(strip([INFO, BOX, VIDEOS], 'box'))
+    await tick(16)
+    await tick(60)
+    const midway = shift('Videos')
+    expect(midway).within(-60, 0)
+    await rerender(strip([BOX, VIDEOS, INFO], 'box'))
+    expect(shift('Videos')).closeTo(60 + midway, 0.5)
+    release()
+    await settle()
+    expect(shift('Videos')).equals(0)
+  })
+
+  it('with Reduce Motion on, slides nothing: each tab that moved fades out and in, and the pill with its own', async function () {
+    reduceMotion()
+    freshStrips()
+    laidOutAsDrawn()
+    // Where each box is drawn, for the fade to start there.
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const all = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="glass-tab-place"]'
+          )
+        ]
+        const at = all.indexOf(this)
+        const x =
+          at < 0
+            ? 0
+            : all
+                .slice(0, at)
+                .reduce((sum, node) => sum + node.offsetWidth, 0) +
+              Number(
+                /translateX\((-?[\d.]+)px\)/.exec(this.style.transform)?.[1] ??
+                  0
+              )
+        return new window.DOMRect(x, 0, this.offsetWidth, 48)
+      }
+    })
+    restore.push(() => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    })
+    await render(strip([BOX, VIDEOS, INFO], 'info'))
+    await layOut(document, widths())
+    await rerender(strip([BOX, VIDEOS, PLAYS, INFO], 'info'))
+    expect(shift('Info')).equals(-70)
+    const seen: Array<[number, number, number]> = []
+    for (let i = 0; i < 20; i++) {
+      await settle(16)
+      seen.push([shift('Info'), opacity(box('Info')), opacity(pill())])
+    }
+    // It is only ever drawn in one place or the other.
+    expect(
+      [...new Set(seen.map(([at]) => at))].sort((a, b) => a - b)
+    ).deep.equals([-70, 0])
+    expect(Math.min(...seen.map(each => each[1]))).lessThan(0.5)
+    expect(Math.min(...seen.map(each => each[2]))).lessThan(0.5)
+    expect(seen.at(-1)).deep.equals([0, 1, 1])
+    // Videos did not move, so it does not fade.
+    expect(opacity(box('Videos'))).equals(1)
+    expect(placed()).deep.equals(under(270, 60))
+  })
+
+  it('holds no box around a tab, and moves at once, without `easesTabs`', async function () {
+    freshStrips()
+    laidOutAsDrawn()
+    await render(strip([BOX, VIDEOS, INFO], 'info', false))
+    await layOut(document, widths())
+    await rerender(strip([BOX, VIDEOS, PLAYS, INFO], 'info', false))
+    expect(document.querySelector('[data-testid="glass-tab-place"]')).equals(
+      null
+    )
+    await layOut(document, widths())
+    expect(placed()).deep.equals(under(270, 60))
   })
 })

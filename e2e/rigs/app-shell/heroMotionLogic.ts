@@ -1,0 +1,74 @@
+import {
+  type MotionFlag,
+  type MotionSamples,
+  seriesOf
+} from '../../core/motion'
+
+/** A frame that comes later than this after the one before it was held up, in ms. */
+const HELD_UP = 40
+/** How long after a change was drawn its motion may still run, in ms. */
+const RUNS = 400
+
+/**
+ * Whether a machine too slow to draw a fade or a move is why a flag was
+ * raised. A fade of 60 to 160 ms on a page that then draws a frame every 60 or
+ * 100 ms is seen whole in one frame and gone in the next.
+ *
+ * It is one only once the change it belongs to has been drawn with the element
+ * still as it was: what snaps does so in the very frame that draws the
+ * change, and stays flagged however slow the machine. A jump must also be a
+ * part of the way the element goes in all: one that hops and comes back is no
+ * move it made.
+ */
+export function drawnTooSlowly(
+  { kind, elements, frames, times, edge, from, to }: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  const at = frames.at(-1)
+  if (at == null || at < 1) return false
+  const time = samples.frames.map(({ t }) => t)
+  const gap = (index: number): number =>
+    index < 1 ? 0 : time[index] - time[index - 1]
+  if (!drawnBefore(samples, at, time[at] - RUNS)) return false
+  if (kind === 'pop-in' || kind === 'pop-out' || kind === 'exit-snap')
+    // What a frame shows was worked out in the one before it, so a fade's last
+    // steps can go with any of the three gaps that end here.
+    return Math.max(gap(at), gap(at - 1), gap(at - 2)) > HELD_UP
+  if (kind !== 'snap' || edge == null || from == null || to == null)
+    return false
+  if (times.length < 2 || gap(at) <= HELD_UP) return false
+  return [...seriesOf(samples)]
+    .filter(([id]) => samples.tracks[id].label === elements[0])
+    .some(([, series]) => {
+      const drawn = series.filter(box => box != null)
+      const [first, last] = [drawn[0], drawn.at(-1)]
+      if (first == null || last == null) return false
+      const place = ([left, top, width, height]: typeof first): number =>
+        edge === 'left'
+          ? left
+          : edge === 'top'
+            ? top
+            : edge === 'right'
+              ? left + width
+              : top + height
+      const whole = place(last) - place(first)
+      return whole * (to - from) > 0 && Math.abs(whole) > Math.abs(to - from)
+    })
+}
+
+/** Whether something first came into the page before frame `at`, no earlier than `since`. */
+function drawnBefore(
+  { frames }: MotionSamples,
+  at: number,
+  since: number
+): boolean {
+  const known = new Set(Object.keys(frames[0]?.boxes ?? {}))
+  for (let index = 1; index < at; index++) {
+    const come = Object.keys(frames[index].boxes ?? {}).filter(
+      id => !known.has(id)
+    )
+    if (come.length > 0 && frames[index].t >= since) return true
+    for (const id of come) known.add(id)
+  }
+  return false
+}

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
@@ -124,6 +125,12 @@ async function render(
         </NoticesProvider>
       </ThemeProvider>
     )
+  })
+}
+/** The fade out and in with which the page changes its section, or a label, itself. */
+async function faded(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 250))
   })
 }
 const selected = (): string | null =>
@@ -413,6 +420,7 @@ describe('the event page’s automatic and explicit sections', () => {
         game.isGameLive = hasScoringEvents
         listener!({ type: 'resync', gameId: 'g1' })
       })
+      await faded()
       expect(heroSays('IN PROGRESS')).equals(!hasScoringEvents)
       expect(heroLive()).equals(hasScoringEvents)
     }
@@ -421,6 +429,7 @@ describe('the event page’s automatic and explicit sections', () => {
       game.isGameLive = false
       listener!({ type: 'resync', gameId: 'g1' })
     })
+    await faded()
     expect(heroLive()).equals(false)
   })
 
@@ -434,6 +443,7 @@ describe('the event page’s automatic and explicit sections', () => {
     expect(heroSays('IN PROGRESS')).equals(false)
     game.isGameLive = false
     await notices.notify()
+    await faded()
     expect(heroLive()).equals(false)
     expect(heroSays('IN PROGRESS')).equals(true)
   })
@@ -505,6 +515,7 @@ describe('the event page’s automatic and explicit sections', () => {
     await show('watch')
     expect(selected()).equals('Videos')
     await show()
+    await faded()
     expect(selected()).equals('Box score')
     game.eventKind = 'event'
     game.title = 'Team dinner'
@@ -540,6 +551,7 @@ describe('the event page’s automatic and explicit sections', () => {
       game.hasScoringEvents = true
       listener!({ type: 'resync', gameId: 'g1' })
     })
+    await faded()
     expect(selected()).equals('Box score')
     await act(async () => {
       root!.unmount()
@@ -619,6 +631,7 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 1100))
     })
+    await faded()
     expect(selected()).equals('Box score')
     const pills = [...document.querySelectorAll('[role="tab"]')].map(
       node => node.textContent
@@ -666,6 +679,7 @@ describe('the event page’s automatic and explicit sections', () => {
       game.hasScoringEvents = true
       notices.notifyNow()
     })
+    await faded()
     expect(selected()).equals('Box score')
   })
   it('discards an older game answer after a newer scoring update', async () => {
@@ -695,6 +709,7 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       listener!({ type: 'resync', gameId: 'g1' })
     })
+    await faded()
     expect(selected()).equals('Box score')
     await act(async () => {
       finishOld(old)
@@ -735,6 +750,7 @@ describe('the event page’s automatic and explicit sections', () => {
     game.startAt = new Date(Date.now() - 60000).toISOString()
     game.endAt = new Date(Date.now() - 1).toISOString()
     await notices.notify()
+    await faded()
     expect(selected()).equals('Box score')
     expect(
       [...document.querySelectorAll('[role="tab"]')].at(-1)?.textContent
@@ -1455,5 +1471,113 @@ describe('the event page’s screen scope', () => {
         lstrings.common_not_found
       )
     }
+  })
+})
+
+describe('the section a game’s page changes itself', () => {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  afterEach(() => {
+    AccessibilityInfo.isReduceMotionEnabled = query
+  })
+  /** A page open on a game nobody has pitched in, and its server. */
+  async function open(
+    fields: Partial<GameDetail>,
+    reduced: boolean
+  ): Promise<(next: Partial<GameDetail>) => Promise<void>> {
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    const { client, game } = fixture()
+    Object.assign(game, fields)
+    let listener: ((event: GameSocketEvent) => void) | undefined
+    await render({
+      client,
+      gameId: 'g1',
+      socket: {
+        subscribe: (_id, receive) => {
+          listener = receive
+          return () => undefined
+        }
+      }
+    })
+    return async next => {
+      Object.assign(game, next)
+      await act(async () => {
+        listener!({ type: 'resync', gameId: 'g1' })
+      })
+    }
+  }
+  /** How strongly the section's content is drawn. */
+  const strength = (): number => {
+    let node = document.querySelector<HTMLElement>(
+      '[data-testid="eventTabContent"]'
+    )
+    while (node?.firstElementChild instanceof HTMLElement)
+      node = node.firstElementChild
+    let opacity = 1
+    while (node != null) {
+      if (node.style.opacity !== '') opacity *= Number(node.style.opacity)
+      node = node.parentElement
+    }
+    return opacity
+  }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const final = { status: 'final', homeScore: 5, awayScore: 3 } as const
+  const reopened = { status: 'scheduled' } as const
+
+  it('stands still as the page first opens', async () => {
+    await open(final, true)
+    expect(selected()).equals('Box score')
+    expect(strength()).equals(1)
+  })
+
+  it('goes with a reopen, an End Game and a first pitch at once, for the slide to carry', async () => {
+    const change = await open(final, false)
+    expect(selected()).equals('Box score')
+    await change(reopened)
+    expect(selected()).equals('Info')
+    await change(final)
+    expect(selected()).equals('Box score')
+    await change(reopened)
+    expect(selected()).equals('Info')
+    await change({ status: 'inProgress', hasScoringEvents: true })
+    expect(selected()).equals('Box score')
+    expect(strength()).equals(1)
+  })
+
+  it('with Reduce Motion on, fades the old section out before the new one comes in', async () => {
+    const change = await open(final, true)
+    await change(reopened)
+    expect(selected()).equals('Box score')
+    await wait(60)
+    expect(selected()).equals('Box score')
+    expect(strength()).lessThan(1)
+    await wait(90)
+    expect(selected()).equals('Info')
+    await wait(250)
+    expect(strength()).equals(1)
+  })
+
+  it('leaves the choice to a tap made during that fade', async () => {
+    const change = await open(final, true)
+    await change(reopened)
+    await wait(40)
+    await choose('Videos')
+    expect(selected()).equals('Videos')
+    await wait(300)
+    expect(selected()).equals('Videos')
+    expect(strength()).equals(1)
+  })
+
+  it('stays on a section the viewer chose', async () => {
+    const change = await open(final, false)
+    await choose('Videos')
+    await wait(400)
+    await change(reopened)
+    await wait(400)
+    expect(selected()).equals('Videos')
   })
 })
