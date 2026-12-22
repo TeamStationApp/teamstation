@@ -44,6 +44,7 @@ import type { MachineRemote } from './machine'
 import type { MaestroDevice } from './maestro'
 import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
+import { masonPage } from './masonPage'
 import {
   emulationGap,
   isMasonBrowsers,
@@ -1354,6 +1355,7 @@ async function runScenarioInRun(
         }
         const session: WebSession = {
           m: device,
+          web: masonPage(device),
           get page(): WebSession['page'] {
             throw new BlockedError(pageGap(spec.id))
           },
@@ -1480,6 +1482,7 @@ async function runScenarioInRun(
           const session: WebSession = {
             m,
             page,
+            web: masonPage(m),
             deviceClass: browserClassOf(
               await browser.version(),
               size,

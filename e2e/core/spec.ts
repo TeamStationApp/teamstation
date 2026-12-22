@@ -4,6 +4,9 @@ import type { CheckpointSpec } from './checkpoint'
 import type { FixtureAccount, FixtureManifest } from './fixtures'
 import type { ServerError } from './invariants'
 import type { JevControl, JevView } from './jevStub'
+import type { MasonPage } from './masonPage'
+
+export type { MasonPage } from './masonPage'
 
 /** The contract every end-to-end and integration test declares. */
 export const SURFACES = [
@@ -273,6 +276,11 @@ export interface WebSession {
   m: any
   /** For reading what maestro-d cannot, never for acting on the UI. */
   page: BrowserPage
+  /**
+   * Reads the page through Mason's `evalBrowserScript`, on any Mason
+   * browser: a mesh browser has no `page`. Never for acting on the UI.
+   */
+  web: MasonPage
   deviceClass: string
   /** Emulates another window size, keeping the page and what it holds. */
   resize: (size: { width: number; height: number }) => Promise<void>
