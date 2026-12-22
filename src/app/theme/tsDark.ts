@@ -113,7 +113,7 @@ export const tsDark: Theme = {
   idleActionColor: palette.idleGray,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,
-  dayOffTextColor: palette.white,
+  dayTextColor: palette.white,
   djActionColor: palette.djPurple,
 
   inputBackgroundColor: palette.white,

@@ -12,6 +12,7 @@ import {
   preparePracticePreview,
   publishPracticePreview
 } from '../autoScheduler/practices'
+import { requireRunInputSupport } from '../autoScheduler/propose'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
@@ -42,6 +43,11 @@ export function practicePreviewRoutes(
     '/leagues/:leagueId/practice-previews/preparations',
     requireActor,
     withAsync(async (req, res) => {
+      // An installed app builds with one practice length, same day and sharing
+      // for the division, which each date window has now: it updates first.
+      requireRunInputSupport(
+        isRecord(req.body) && req.body.supportsRunInput === true
+      )
       res
         .status(201)
         .json(

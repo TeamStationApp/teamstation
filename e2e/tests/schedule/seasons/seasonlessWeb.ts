@@ -2,9 +2,13 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
-import { checkMotion, type MotionReport } from '../../../core/motion'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { expression, waitForExpression } from '../../../core/webReads'
+import {
+  motion as checkedMotion,
+  overlayScrollbars,
+  type Session
+} from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { visit } from '../divisions/divisionWeb'
 
@@ -23,6 +27,8 @@ export const WORLD = 'seasonless-league'
 /** A phone, as the proving artifacts are framed, and a desktop window. */
 export const PHONE = { width: 390, height: 844 }
 export const WIDE = { width: 1280, height: 800 }
+
+export { motionClean, type Session } from '../../../rigs/motionSession'
 
 /** The seeded world, as a scenario reads it. */
 export interface Seasonless {
@@ -47,16 +53,6 @@ export async function seasonlessOf(
     n: name => `${name} ${world.nonce}`,
     motion
   }
-}
-
-/** A signed-in browser and the motion checks run in it. */
-export interface Session {
-  ctx: HarnessContext
-  web: WebSession
-  /** Whether `motion` checks each change, or only makes it. */
-  checked: boolean
-  reduced: boolean
-  reports: MotionReport[]
 }
 
 /**
@@ -84,10 +80,9 @@ export async function session(
 
 /**
  * Makes a state change, and waits for the page to come to rest. In a scenario
- * that checks motion it is wrapped in `checkMotion`: its report, and its strip
- * (drawn even when clean, as the change's proof), in the run's `motion`
- * directory. A flag is kept for `motionClean` to judge at the end, so one run
- * records every change.
+ * that checks motion it is wrapped in `checkMotion` (`rigs/motionSession`): a
+ * flag is kept for `motionClean` to judge at the end, so one run records every
+ * change.
  */
 export async function motion(
   s: Session,
@@ -96,90 +91,12 @@ export async function motion(
   ignore: Array<string | RegExp> = [],
   options: { settledOk?: boolean } = {}
 ): Promise<void> {
-  await overlayScrollbars(s.web, async () => {
-    if (s.checked) await checked(s, label, act, ignore, options)
-    else {
+  if (s.checked !== false) await checkedMotion(s, label, act, ignore, options)
+  else
+    await overlayScrollbars(s.web, async () => {
       await act()
       await settle(s.web)
-    }
-  })
-}
-
-/**
- * Scrollbars overlay the page through `act`, as they do on a phone and a
- * Mac: a page that grows past the window there moves nothing, where the rig's
- * classic scrollbar would narrow every row by its width. Taken away again
- * after, so screenshots and goldens see the page as it is. Scroll anchoring
- * is off through it too, as a phone's scroll view has none: Chromium would
- * scroll the page by what grows above the window.
- */
-export async function overlayScrollbars<T>(
-  web: WebSession,
-  act: () => Promise<T>
-): Promise<T> {
-  await web.m.evalBrowserScript({
-    script: `(function () {
-    var style = document.createElement('style')
-    style.id = 'e2e-overlay-scrollbars'
-    style.textContent = '*{scrollbar-width:none;overflow-anchor:none}*::-webkit-scrollbar{display:none}'
-    document.head.appendChild(style)
-  })()`
-  })
-  // A few frames for the page to lay out without them.
-  await new Promise(resolve => setTimeout(resolve, 100))
-  try {
-    return await act()
-  } finally {
-    await web.m.evalBrowserScript({
-      script: `(function () {
-      var style = document.getElementById('e2e-overlay-scrollbars')
-      if (style) style.remove()
-    })()`
     })
-  }
-}
-
-async function checked(
-  s: Session,
-  label: string,
-  act: () => Promise<unknown>,
-  ignore: Array<string | RegExp>,
-  options: { settledOk?: boolean }
-): Promise<void> {
-  const report = await checkMotion(
-    pageFor(s.web, MOTION_FRAMES_GAP),
-    s.reduced ? `${label} (reduced)` : label,
-    act,
-    {
-      dir: s.ctx.artifact('motion'),
-      reducedMotion: s.reduced,
-      stripAlways: true,
-      // A sheet's modal is a transparent frame the size of the window, there
-      // at once while its sheet slides and its scrim fades: nothing drawn
-      // pops. The sheet's own motion is still checked.
-      ignore: ['[dialog]', ...ignore]
-    }
-  )
-  s.reports.push(
-    options.settledOk === true ? { ...report, changed: true } : report
-  )
-}
-
-/** No motion check of the session flagged anything, and each saw its change. */
-export function motionClean(s: Session): void {
-  const flagged = s.reports.filter(report => report.flags.length > 0)
-  expect(
-    flagged.map(
-      report =>
-        `${report.label}: ${report.flags.map(flag => flag.detail).join('; ')}`
-    ),
-    'motion flags'
-  ).deep.equals([])
-  const unseen = s.reports.filter(report => !report.changed)
-  expect(
-    unseen.map(report => report.label),
-    'motion checks that saw no change'
-  ).deep.equals([])
 }
 
 /** What a button or tab is matched on: its label or its text, any case. */

@@ -146,7 +146,7 @@ export const tsBallpark: Theme = {
   idleActionColor: palette.idleGray,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,
-  dayOffTextColor: palette.white,
+  dayTextColor: palette.white,
   djActionColor: palette.djPurple,
 
   // Inputs

@@ -233,11 +233,19 @@ export function practicePreviewPaths(
       post: {
         summary: 'Prepare selected divisions for a practice build',
         security,
+        description:
+          'The body must carry supportsRunInput: true, as the current app and web send it and as an API script that builds must: an older app’s builder reads one practice length, same day and sharing for the division, which now belong to each date window, so without it the request answers 410, “Update the app or open TeamStation on the web to build schedules.”',
         parameters: [path('leagueId')],
         requestBody: body({
           type: 'object',
-          required: ['divisionIds'],
+          required: ['divisionIds', 'supportsRunInput'],
           properties: {
+            supportsRunInput: {
+              type: 'boolean',
+              enum: [true],
+              description:
+                'The client builds from the current input, whose date windows hold their own practice settings. Without it the request answers 410.'
+            },
             divisionIds: {
               type: 'array',
               items: string,
@@ -253,6 +261,10 @@ export function practicePreviewPaths(
             content: {
               'application/json': { schema: object({ id: string, input }) }
             }
+          },
+          410: {
+            description:
+              'Update the app or open TeamStation on the web to build schedules: the body lacks supportsRunInput.'
           },
           ...errors
         }

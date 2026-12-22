@@ -27,7 +27,6 @@ const DIVISION: SetupDivision = {
   year: 2027,
   timezone: 'UTC',
   participants: 6,
-  exhibitionTeams: 0,
   teams: [],
   saved: false,
   settings: {
@@ -66,7 +65,6 @@ describe('the division schedule grid', () => {
             // Two of its nine active teams are flagged exhibition teams:
             // every active team is counted.
             participants: 9,
-            exhibitionTeams: 2,
             settings: {
               ...DIVISION.settings,
               fieldSize: '46/60',

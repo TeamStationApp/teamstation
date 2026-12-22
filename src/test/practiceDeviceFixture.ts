@@ -11,20 +11,21 @@ export function practiceDeviceFixture(): PracticeInput {
         teamIds: ['hawks'],
         settings: {
           fieldIds: ['north'],
-          practiceMinutes: 90,
-          sameSlot: true,
-          shareTeams: 0,
           blocks: [
             {
               from: '2027-03-01',
               until: '2027-03-07',
               hours,
               weekdayPractices: 1,
-              weekendPractices: 0
+              weekendPractices: 0,
+              practiceMinutes: 90,
+              sameSlot: true,
+              shareTeams: 0
             }
           ],
           blackouts: [],
-          timedBlackouts: []
+          timedBlackouts: [],
+          teamPreferences: {}
         }
       }
     ],

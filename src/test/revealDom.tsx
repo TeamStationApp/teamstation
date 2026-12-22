@@ -1,10 +1,10 @@
 import { expect } from 'chai'
 import { Platform } from 'react-native'
 
+import { standing } from './fadingCopy'
 import { propsOf } from './fiberProps'
 import {
   endLeavingDialogs,
-  find,
   preferMotion,
   press,
   settle,
@@ -143,8 +143,11 @@ export async function loadErrorGoesWithRetry(
     await press('Retry')
     await settle(20)
     // Loaded, well within the time a line that goes would stay.
-    expect(find('Retry')).equals(undefined)
-    expect(document.querySelector('[role="progressbar"]')).equals(null)
+    // What fades out under the page as it comes is out of reach.
+    expect(
+      standing('[role="button"]').filter(node => node.textContent === 'Retry')
+    ).deep.equals([])
+    expect(standing('[role="progressbar"]')).deep.equals([])
     expect(said()).deep.equals([])
   } finally {
     undo()
