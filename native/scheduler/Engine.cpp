@@ -119,16 +119,6 @@ std::vector<TeamView> teamViews(const Placement& placement) {
   return views;
 }
 
-struct Reason {
-  std::string term;
-  int team = -1;
-  int count = 0;
-  int games = 0;
-  int index = 0;
-  double more = 0;
-  std::optional<int> days;
-};
-
 Reason named(const char* term) {
   Reason reason;
   reason.term = term;
@@ -212,6 +202,8 @@ int scarceGames(const Placement& placement) {
   return games;
 }
 
+}  // namespace
+
 std::vector<Reason> optionReasons(const Placement& option, const Placement& best) {
   const std::vector<TeamView> views = teamViews(option);
   const std::vector<TeamView> bestViews = teamViews(best);
@@ -236,6 +228,8 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
     } else if (term == kCrossSpread) {
       reason = named("crossSpread");
       reason->more = option.score[term] - best.score[term];
+    } else if (term == kFieldRank) {
+      reason = named("fieldRank");
     } else {
       reason = named("scarcity");
       reason->more = scarceGames(option) - scarceGames(best);
@@ -246,6 +240,8 @@ std::vector<Reason> optionReasons(const Placement& option, const Placement& best
   if (reasons.empty()) reasons.push_back(named("balanced"));
   return reasons;
 }
+
+namespace {
 
 void writeReason(Writer& out, const Input& input, const Reason& reason) {
   out.beginObject();

@@ -599,7 +599,7 @@ describe('the C++ engine: building options', function () {
         expect(row?.regularGames, team).equals(4)
       }
       expect(option.games).length(12)
-      expect(option.score).length(9)
+      expect(option.score).length(10)
       expect(replay(run, option.games).violations).deep.equals([])
     }
   })
@@ -2110,6 +2110,7 @@ describe('the C++ engine’s wrapper', function () {
     const names = input().teamNames
     const lines = [
       reasonLine({ term: 'unplaced', more: 2 }, names),
+      reasonLine({ term: 'fieldRank' }, names),
       reasonLine({ term: 'doubleheaders', more: 1 }, names),
       reasonLine({ term: 'preference' }, names),
       reasonLine(
@@ -2136,6 +2137,7 @@ describe('the C++ engine’s wrapper', function () {
     ]
     expect(lines).deep.equals([
       '2 more games left unplaced',
+      'uses lower-priority fields',
       '1 more doubleheader',
       'More games fall outside the preferred part of the week',
       'Demo Hawks plays 3 of its 3 games in the evening',
@@ -2443,3 +2445,64 @@ const CANCELED_RESULT = {
   failure: 'canceled',
   message: 'The build was canceled'
 }
+
+describe('the C++ engine: field priorities', function () {
+  const saturday = hoursOn([6], '08:00', '09:40')
+  const oak = (id: string, name: string): EngineInput['fields'][number] =>
+    field({
+      id,
+      name,
+      availability: { ...field().availability, hours: saturday }
+    })
+  // 10U Majors and 12U Majors, a game each, with one slot on each field.
+  const majors = (
+    id: string,
+    participants: string[],
+    fieldRanks?: Record<string, number>
+  ): EngineInput['divisions'][number] =>
+    division(
+      {
+        fieldIds: ['fld_north', 'fld_south'],
+        regularGames: 1,
+        startsOn: '2027-03-06',
+        endsOn: '2027-03-06',
+        windows: [{ from: '2027-03-06', hours: saturday }],
+        ...(fieldRanks != null && { fieldRanks })
+      },
+      { id, name: id, participants }
+    )
+  const run = (
+    tens?: Record<string, number>,
+    twelves?: Record<string, number>
+  ): EngineInput =>
+    input({
+      divisions: [
+        majors('sea_10u', ['tem_hawks', 'tem_owls'], tens),
+        majors('sea_12u', ['tem_foxes', 'tem_bears'], twelves)
+      ],
+      fields: [oak('fld_north', 'Oak North'), oak('fld_south', 'Oak South')]
+    })
+
+  it('10U and 12U Majors: the higher number has Oak North, with as many games', async function () {
+    const equal = await build(run())
+    const tens = await build(
+      run({ fld_north: 50, fld_south: 40 }, { fld_north: 20, fld_south: 10 })
+    )
+    const twelves = await build(
+      run({ fld_north: 20, fld_south: 10 }, { fld_north: 50, fld_south: 40 })
+    )
+    const placed = ({ options: [best] }: Built): Record<string, string> =>
+      Object.fromEntries(
+        best.games.map(game => [game.divisionId, String(game.fieldId)])
+      )
+    expect(equal.options[0].games).length(2)
+    expect(placed(tens)).deep.equals({
+      sea_10u: 'fld_north',
+      sea_12u: 'fld_south'
+    })
+    expect(placed(twelves)).deep.equals({
+      sea_10u: 'fld_south',
+      sea_12u: 'fld_north'
+    })
+  })
+})
