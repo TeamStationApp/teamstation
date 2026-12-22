@@ -21,6 +21,28 @@ const decimal = (value: number | undefined): string =>
 const percentage = (value: number | undefined): string =>
   value == null ? '—' : `${(value * 100).toFixed(1)}%`
 
+/** A figure that is a share of a line's, and its head's usual width. */
+const share = <T>(
+  label: string,
+  of: (row: T) => number | undefined
+): StatColumn<T> => ({
+  label,
+  sample: '99.9%',
+  value: row => percentage(of(row))
+})
+const ratio = <T>(
+  label: string,
+  of: (row: T) => number | undefined
+): StatColumn<T> => ({ label, sample: '9.99', value: row => decimal(of(row)) })
+const mean = <T>(
+  label: string,
+  of: (row: T) => number | undefined
+): StatColumn<T> => ({ label, sample: '.999', value: row => average(of(row)) })
+const tally = <T>(
+  label: string,
+  of: (row: T) => number | null | undefined
+): StatColumn<T> => ({ label, value: row => count(of(row)) })
+
 /** Every batting column in its order; `battingColumnsFor` drops and adds. */
 const allBattingColumns: Array<StatColumn<BattingRow>> = [
   { label: 'GP', value: row => count(row.g) },
@@ -89,6 +111,118 @@ const allPitchingColumns: Array<StatColumn<PitchingRow>> = [
   { label: 'BAA', sample: '.999', value: row => average(row.rates.baa) }
 ]
 
+/** The advanced batting columns: a dash where no game has been counted. */
+const advancedBattingColumns: Array<StatColumn<BattingRow>> = [
+  tally('GP', row => row.g),
+  tally('PA', row => row.pa),
+  tally('AB', row => row.ab),
+  tally('QAB', row => row.advanced?.qab),
+  share('QAB%', row => row.advanced?.rates.qabPct),
+  ratio('PA/BB', row => row.advanced?.rates.paPerBb),
+  ratio('BB/K', row => row.advanced?.rates.bbPerK),
+  share('C%', row => row.advanced?.rates.contactPct),
+  tally('HHB', row => row.advanced?.hhb),
+  share('LD%', row => row.advanced?.rates.ldPct),
+  share('FB%', row => row.advanced?.rates.fbPct),
+  share('GB%', row => row.advanced?.rates.gbPct),
+  mean('BABIP', row => row.advanced?.rates.babip),
+  mean('BA/RISP', row => row.advanced?.rates.baRisp),
+  tally('LOB', row => row.advanced?.lob),
+  tally('2OUTRBI', row => row.advanced?.twoOutRbi),
+  tally('XBH', row => row.advanced?.xbh),
+  tally('TB', row => row.advanced?.tb),
+  { ...tally('PS', row => row.advanced?.ps), sample: '999' },
+  ratio('PS/PA', row => row.advanced?.rates.psPerPa),
+  tally('2S+3', row => row.advanced?.twoStrikeThree),
+  share('2S+3%', row => row.advanced?.rates.twoStrikeThreePct),
+  tally('6+', row => row.advanced?.sixPitch),
+  share('6+%', row => row.advanced?.rates.sixPitchPct),
+  ratio('AB/HR', row => row.advanced?.rates.abPerHr),
+  tally('GIDP', row => row.advanced?.gidp),
+  tally('GITP', row => row.advanced?.gitp),
+  tally('CI', row => row.advanced?.ci)
+]
+
+/** The advanced pitching columns, as the batting ones. */
+const advancedPitchingColumns: Array<StatColumn<PitchingRow>> = [
+  { label: 'IP', sample: '99.2', value: row => row.ip },
+  tally('BF', row => row.bf),
+  { ...ratio('P/IP', row => row.advanced?.rates.pPerIp), sample: '99.99' },
+  ratio('P/BF', row => row.advanced?.rates.pPerBf),
+  share('<3%', row => row.advanced?.rates.threePitchPct),
+  tally('LOO', row => row.advanced?.leadoffOut),
+  tally('1ST2OUT', row => row.advanced?.firstTwoOut),
+  tally('123INN', row => row.advanced?.cleanInnings),
+  tally('<13', row => row.advanced?.shortInnings),
+  share('S%', row => row.advanced?.rates.strikePct),
+  share('FPS%', row => row.advanced?.rates.fpsPct),
+  share('FPSO%', row => row.advanced?.rates.fpsOutPct),
+  share('FPSW%', row => row.advanced?.rates.fpsWalkPct),
+  share('FPSH%', row => row.advanced?.rates.fpsHitPct),
+  ratio('BB/INN', row => row.advanced?.rates.bbPerInn),
+  tally('0BBINN', row => row.advanced?.noWalkInnings),
+  tally('BBS', row => row.advanced?.walksScored),
+  tally('LOBB', row => row.advanced?.leadoffWalks),
+  tally('LOBBS', row => row.advanced?.leadoffWalksScored),
+  share('SM%', row => row.advanced?.rates.swMissPct),
+  ratio('K/BF', row => row.advanced?.rates.kPerBf),
+  ratio('K/BB', row => row.advanced?.rates.kPerBb),
+  share('WEAK%', row => row.advanced?.rates.weakPct),
+  share('HHB%', row => row.advanced?.rates.hhbPct),
+  ratio('GO/AO', row => row.advanced?.rates.goAo),
+  tally('HR', row => row.hr),
+  share('LD%', row => row.advanced?.rates.ldPct),
+  share('FB%', row => row.advanced?.rates.fbPct),
+  share('GB%', row => row.advanced?.rates.gbPct),
+  mean('BABIP', row => row.advanced?.rates.babip),
+  mean('BA/RISP', row => row.advanced?.rates.baRisp)
+]
+
+/** Batting with a runner in scoring position. */
+const rispBattingColumns: Array<StatColumn<BattingRow>> = [
+  tally('PA', row => row.advanced?.risp.pa),
+  tally('AB', row => row.advanced?.risp.ab),
+  tally('H', row => row.advanced?.risp.h),
+  tally('1B', row => row.advanced?.risp.singles),
+  tally('2B', row => row.advanced?.risp.doubles),
+  tally('3B', row => row.advanced?.risp.triples),
+  tally('HR', row => row.advanced?.risp.hr),
+  tally('TB', row => row.advanced?.risp.tb),
+  tally('RBI', row => row.advanced?.risp.rbi),
+  tally('SO', row => row.advanced?.risp.k),
+  tally('BB', row => row.advanced?.risp.bb),
+  tally('HBP', row => row.advanced?.risp.hbp),
+  tally('SAC', row => row.advanced?.risp.sh),
+  tally('SF', row => row.advanced?.risp.sf),
+  tally('ROE', row => row.advanced?.risp.roe),
+  mean('AVG', row => row.advanced?.risp.rates.avg),
+  mean('OBP', row => row.advanced?.risp.rates.obp),
+  { ...mean('SLG', row => row.advanced?.risp.rates.slg), sample: '1.999' },
+  { ...mean('OPS', row => row.advanced?.risp.rates.ops), sample: '1.999' }
+]
+
+/** Pitching with a runner in scoring position. */
+const rispPitchingColumns: Array<StatColumn<PitchingRow>> = [
+  { ...tally('#P', row => row.advanced?.risp.pitches), sample: '999' },
+  tally('BF', row => row.advanced?.risp.bf),
+  tally('AB', row => row.advanced?.risp.ab),
+  tally('H', row => row.advanced?.risp.h),
+  tally('BB', row => row.advanced?.risp.bb),
+  tally('SO', row => row.advanced?.risp.k),
+  tally('K-L', row => row.advanced?.risp.kl),
+  tally('HBP', row => row.advanced?.risp.hbp),
+  tally('SW', row => row.advanced?.risp.swings),
+  tally('SM', row => row.advanced?.risp.swingMisses),
+  tally('HR', row => row.advanced?.risp.hr),
+  tally('FPS', row => row.advanced?.risp.fps),
+  mean('BAA', row => row.advanced?.risp.rates.baa),
+  share('S%', row => row.advanced?.risp.rates.strikePct),
+  ratio('P/BF', row => row.advanced?.risp.rates.pPerBf),
+  share('SM%', row => row.advanced?.risp.rates.swMissPct),
+  ratio('K/BB', row => row.advanced?.risp.rates.kPerBb),
+  ratio('K/BF', row => row.advanced?.risp.rates.kPerBf)
+]
+
 /** Whether a column's label is drawn under these flags. */
 function shown(label: string, flags: StatFlags): boolean {
   switch (label) {
@@ -143,6 +277,35 @@ export function pitchingColumnsFor(
     column =>
       shown(column.label, flags) && (column.label !== 'LBFP' || singleGame)
   )
+}
+
+/** The advanced batting columns for games played under these flags. */
+export function advancedBattingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<BattingRow>> {
+  return advancedBattingColumns.filter(column => shown(column.label, flags))
+}
+
+export function advancedPitchingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<PitchingRow>> {
+  return advancedPitchingColumns.filter(column => shown(column.label, flags))
+}
+
+/**
+ * The columns of a table of plate appearances with a runner in scoring
+ * position, without HBP and SAC where the rules have none.
+ */
+export function rispBattingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<BattingRow>> {
+  return rispBattingColumns.filter(column => shown(column.label, flags))
+}
+
+export function rispPitchingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<PitchingRow>> {
+  return rispPitchingColumns.filter(column => shown(column.label, flags))
 }
 
 /** One order and one format for the team tables and the player's cards. */

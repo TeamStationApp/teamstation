@@ -40,7 +40,9 @@ const ROOM = 8
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
-const SIZE = {
+
+/** How a box eases its height, for what moves along inside it too. */
+export const RESIZE = {
   duration: 220,
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
@@ -105,6 +107,7 @@ function placeNow(
     top: box.offsetTop,
     left: box.offsetLeft,
     width: box.offsetWidth,
+    height: box.offsetHeight,
     marginTop: 0,
     marginBottom: 0
   }
@@ -139,6 +142,22 @@ function unpin(view: React.ComponentRef<typeof View> | null): void {
   if (box == null) return
   box.style.height = 'auto'
   box.style.overflow = 'visible'
+}
+
+/**
+ * On the web, takes off the fades in that have ended inside a view about to
+ * fade out. Reanimated fades out a copy that it moves the view's children
+ * into, and the browser plays a CSS animation again for an element moved.
+ */
+function settle(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const child of node?.querySelectorAll<HTMLElement>('*') ?? [])
+    if (
+      child.style.animationName !== '' &&
+      child.getAnimations?.().length === 0
+    )
+      child.style.animationName = ''
 }
 
 export interface RevealProps {
@@ -315,9 +334,9 @@ export function Reveal({
   const ease = useCallback(
     (to: number, from: number | undefined = target.current) => {
       if (from != null && Math.abs(to - from) >= 1)
-        told.current?.(to - from, SIZE.duration)
+        told.current?.(to - from, RESIZE.duration)
       target.current = to
-      height.value = withTiming(to, SIZE, done => {
+      height.value = withTiming(to, RESIZE, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
     },
@@ -362,9 +381,10 @@ export function Reveal({
         target.current = to
         height.value = to
         opacity.value = 1
-        // Drawn there at once, as a timed grow is (`pin`): Reanimated draws
-        // what it is given only in its next frame.
-        pin(inner.current, to, 1)
+        // Until they start it is drawn at none, as they start: a box around
+        // it that measures itself in this commit, to ease its own height,
+        // would otherwise count the whole of it, then follow it back to none.
+        pin(inner.current, 0, 1)
         growthNow.current = to
         setGrowth(to)
         return
@@ -395,7 +415,7 @@ export function Reveal({
   }, [ease, height, autoAtRest, unkeyframe])
   useEffect(() => {
     if (growth == null) return
-    const late = setTimeout(grown, SIZE.duration + LATE_MS)
+    const late = setTimeout(grown, RESIZE.duration + LATE_MS)
     return () => {
       clearTimeout(late)
     }
@@ -499,6 +519,7 @@ export function Reveal({
     // from.
     const from = moving ? (now ?? natural.current) : undefined
     if (from == null) {
+      settle(inner.current)
       gone()
       return
     }
@@ -507,9 +528,9 @@ export function Reveal({
     // Going as it grew in CSS keyframes: it shrinks from where it stands.
     if (growthNow.current != null) unkeyframe()
     natural.current = from
-    told.current?.(-from, SIZE.duration)
+    told.current?.(-from, RESIZE.duration)
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    height.value = withTiming(0, RESIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
     opacity.value = withTiming(0, HIDE)
@@ -581,7 +602,7 @@ export function Reveal({
         keyframes != null &&
           shown && {
             animationName: keyframes,
-            animationDuration: SIZE.duration,
+            animationDuration: RESIZE.duration,
             animationTimingFunction: GROW_EASING
           }
       ]}
