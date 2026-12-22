@@ -16,6 +16,10 @@
 // `{ async: true }`, and runs one build at a time. Built without Asyncify
 // (SCHEDULER_ASYNCIFY off, only to measure what it costs), a build at its
 // limit takes its best schedule.
+//
+// `scheduler_solve_practice_week` places one week of practices and answers at
+// once, by the time limit in its request: the worker asks what to do at a
+// limit between two calls, so it never suspends.
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -23,6 +27,7 @@
 #include <emscripten/emscripten.h>
 
 #include "../Engine.h"
+#include "../PracticeModel.h"
 
 using teamstation::scheduler::Decision;
 
@@ -39,6 +44,17 @@ EM_ASYNC_JS(int, scheduler_decide, (), {
 EM_JS(int, scheduler_decide, (), { return 1; });
 #endif
 
+namespace {
+
+// The answer in memory the caller frees; nullptr when there is none.
+char* handed(const std::string& answer) {
+  char* out = static_cast<char*>(std::malloc(answer.size() + 1));
+  if (out != nullptr) std::memcpy(out, answer.c_str(), answer.size() + 1);
+  return out;
+}
+
+}  // namespace
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE char* scheduler_build(const char* request) {
@@ -49,12 +65,12 @@ EMSCRIPTEN_KEEPALIVE char* scheduler_build(const char* request) {
     const int answer = scheduler_decide();
     return answer == 0 ? Decision::Continue : answer == 2 ? Decision::Cancel : Decision::Use;
   };
-  const std::string answer = teamstation::scheduler::buildSchedule(
-      request == nullptr ? "" : request, never, reporter);
-  char* out = static_cast<char*>(std::malloc(answer.size() + 1));
-  if (out == nullptr) return nullptr;
-  std::memcpy(out, answer.c_str(), answer.size() + 1);
-  return out;
+  return handed(teamstation::scheduler::buildSchedule(request == nullptr ? "" : request, never,
+                                                      reporter));
+}
+
+EMSCRIPTEN_KEEPALIVE char* scheduler_solve_practice_week(const char* request) {
+  return handed(teamstation::scheduler::solvePracticeWeek(request == nullptr ? "" : request));
 }
 
 EMSCRIPTEN_KEEPALIVE void scheduler_free(char* answer) { std::free(answer); }

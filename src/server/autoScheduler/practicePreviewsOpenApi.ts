@@ -169,7 +169,12 @@ export function practicePreviewPaths(
       part: { enum: ['weekdays', 'weekend'] },
       wanted: { type: 'integer' },
       placed: { type: 'integer' },
-      cause: { enum: ['blackout', 'noFieldTime', 'teamBusy'] }
+      cause: { enum: ['blackout', 'noFieldTime', 'teamBusy'] },
+      timeLimit: {
+        type: 'boolean',
+        description:
+          'True when the build stopped at its time limit before placing these.'
+      }
     }
   }
   const result = {
