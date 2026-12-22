@@ -238,6 +238,7 @@ const tsSuites = [
   'src/common/seasons.test.ts',
   'src/common/search/types.test.ts',
   'src/server/search/gather.test.ts',
+  'src/server/search/engine.unit.test.ts',
   'src/server/search/readerCache.test.ts',
   'src/server/stats/divisionTeams.unit.test.ts'
 ]
