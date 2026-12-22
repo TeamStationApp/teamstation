@@ -24,6 +24,7 @@ import {
   pngHeight,
   pngWidth,
   sampleScreens,
+  screenshotWidth,
   scrollToFit,
   statusBarBottomOf,
   takeLength,
@@ -155,6 +156,21 @@ describe('playback probe: device', function () {
     })
     assert.equal(pngWidth(png(1179)), 1179)
     assert.throws(() => pngWidth(new Uint8Array(10)), /not a PNG/)
+  })
+
+  it('reads a screenshot width from a PNG or a JPEG frame header', function () {
+    assert.equal(screenshotWidth(png(1080)), 1080)
+    // SOI, an APP0 segment, a DQT segment, then a baseline SOF0 of 2340x1080.
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, 0xff, 0xdb, 0x00, 0x03,
+      0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x09, 0x24, 0x04, 0x38, 0x03
+    ])
+    assert.equal(screenshotWidth(jpeg), 1080)
+    assert.throws(
+      () => screenshotWidth(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])),
+      /not a PNG or a JPEG/
+    )
+    assert.throws(() => screenshotWidth(new Uint8Array(10)), /not a PNG/)
   })
 
   it('drags along a track between fractions, kept on the track, in percentages of the screen', function () {

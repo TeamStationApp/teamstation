@@ -20,7 +20,7 @@ import { awayFromApp } from '../../../rigs/chat/receivedPreview'
 import { flattenPublicHierarchy } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { unitsPerPoint } from '../../../rigs/people/pinnedHeadLogic'
-import { pngWidth } from '../../../rigs/playback/device'
+import { screenshotWidth } from '../../../rigs/playback/device'
 
 const composer = { id: 'chat-composer' }
 const exact = (s: string): string =>
@@ -177,11 +177,11 @@ async function cancelHold(
 ): Promise<void> {
   const before = await linkPosition(m, web, url)
   // The hold tolerance is in points; Android's hierarchy and swipe are in
-  // pixels, so the move is scaled by the screen width (the PNG's) over a
-  // phone's usual 411 dp.
+  // pixels, so the move is scaled by the screen width (the screenshot's, PNG
+  // or JPEG) over a phone's usual 411 dp.
   const scale =
     platform === 'android'
-      ? unitsPerPoint(false, pngWidth(await m.screenshot()))
+      ? unitsPerPoint(false, screenshotWidth(await m.screenshot()))
       : 1
   const browser = web?.page.browser()
   const pagesBefore = (await browser?.pages())?.length
