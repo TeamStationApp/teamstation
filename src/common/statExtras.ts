@@ -9,6 +9,15 @@ export function asStatCount(raw: unknown): number | null {
   return value
 }
 
+/**
+ * A count added after rows were first stored. A row without it was built
+ * before it existed, which only a Baseball game's row can be (every other
+ * game is rebuilt), so a missing count is 0, not unknown.
+ */
+function asAddedCount(raw: unknown): number {
+  return asStatCount(raw) ?? 0
+}
+
 export const asStatExtras = asObject({
   firstPa: asStatCount,
   roe: asStatCount,
@@ -26,7 +35,13 @@ export const asStatExtras = asObject({
   pitchPik: asStatCount,
   pitchCs: asStatCount,
   pitchSb: asStatCount,
-  wp: asStatCount
+  wp: asStatCount,
+  /** Illegal pitches, the pitcher's where the rules call them so. */
+  ilp: asOptional(asAddedCount, 0),
+  /** Home runs over the limit: each an at-bat and an out. */
+  hrx: asOptional(asAddedCount, 0),
+  /** Sacrifice slaps: plate appearances that are no at-bat. */
+  sacSlap: asOptional(asAddedCount, 0)
 })
 export type StatExtras = ReturnType<typeof asStatExtras>
 
@@ -48,7 +63,10 @@ export function emptyStatExtras(): StatExtras {
     pitchPik: 0,
     pitchCs: 0,
     pitchSb: 0,
-    wp: 0
+    wp: 0,
+    ilp: 0,
+    hrx: 0,
+    sacSlap: 0
   }
 }
 

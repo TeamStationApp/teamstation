@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { replayBoxScore } from '../replay/replayBoxScore'
 import type { GameScoreboard } from '../scoreboard'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
@@ -162,6 +163,53 @@ describe('what a scored game puts on its scoreboard', function () {
       batterNumHits: 0,
       batterAtBats: 0
     })
+  })
+
+  it('charges a pinch hitter’s strikeout as the box score does, by the game’s strikes for an out', function () {
+    // The pinch hitter, 19, comes in for Away 1 at one strike and strikes out.
+    let state = drive(
+      freshGame('g4', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+      {
+        type: 'lineup',
+        kind: 'addPlayer',
+        player: 19,
+        side: 'away',
+        name: 'Bench'
+      },
+      { type: 'pitch', call: 'C' },
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 19,
+        replaces: 1
+      },
+      { type: 'pitch', call: 'C' },
+      { type: 'pitch', call: 'C' }
+    )
+    state = finish(state)
+    for (
+      let i = 0;
+      i < 40 && state.liveData.linescore.offense.batter?.id !== 19;
+      i++
+    )
+      state = punchOut(state)
+    expect(state.liveData.linescore.offense.batter?.id).equals(19)
+    expect(scoreboardOfGame(state)).includes({ batterAtBats: 1 })
+    // Two strikes for an out: he came in one short of it, so the strikeout
+    // is Away 1's on the box score and on the board.
+    const twoStrikes = structuredClone(state)
+    twoStrikes.gameData.rules = {
+      ...BASEBALL_GAME_RULES,
+      rules: { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 }
+    }
+    const box = replayBoxScore(twoStrikes).away.batting
+    expect(box.find(each => each.id === 1)).includes({ ab: 1, k: 1 })
+    expect(scoreboardOfGame(twoStrikes)).includes({
+      batterNumHits: 0,
+      batterAtBats: box.find(each => each.id === 19)?.ab ?? 0
+    })
+    expect(scoreboardOfGame(twoStrikes).batterAtBats).equals(0)
   })
 })
 

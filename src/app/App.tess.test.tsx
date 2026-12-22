@@ -12,6 +12,7 @@ import {
   type TessScreen
 } from '../common/api'
 import { asGroupDetail } from '../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { fakeSockets } from '../test/fakeScoreboardSocket'
@@ -686,8 +687,14 @@ describe("Tess in the app's shell", () => {
         })
       api.gameProposals = async () => []
       api.teamGamesPage = async (_id, query) => pageOfGames([], query)
-      api.teamStats = async () => []
-      api.teamPitchingStats = async () => []
+      api.teamStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
+      api.teamPitchingStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       await openOver({ name: 'team', teamId: 't1', tab: 'schedule' })
       await fill('Ask Tess', 'What is on this page?')
       await press('Send')

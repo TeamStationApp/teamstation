@@ -3,7 +3,11 @@ import { Kysely, PostgresDialect, type Selectable, sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import type { PitchCall, ScoringAction } from '../../common/scoring/actions'
@@ -27,7 +31,8 @@ import {
   BUILD_GAP_MS,
   buildNext,
   drain,
-  earliestRetryAt
+  earliestRetryAt,
+  requestRecounts
 } from './builder'
 import { requestGameStats } from './request'
 import { gameStatsStatus } from './status'
@@ -1129,5 +1134,329 @@ describe('statsBuilder drain', function () {
     expect(failed.status).equals('failed')
     if (failed.status === 'none') throw new Error('unreachable')
     expect(failed.detail).equals('boom')
+  })
+
+  describe('by the game’s locked rules', function () {
+    const IPRIDE = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    })
+    /** A two-strike foul that struck the batter out, as the engine stores it. */
+    const foulOut = (atBatIndex = 0): GumboPlay =>
+      ({
+        about: { atBatIndex, inning: 1, halfInning: 'top' },
+        result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
+        count: { outs: atBatIndex + 1 },
+        matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: { eventType: 'strikeout', runner: { id: batter } }
+          }
+        ],
+        teamStation: { detail: { foulOut: true } }
+      }) as unknown as GumboPlay
+    /** A home run over the limit with none out: the batter's out, and two the limit added. */
+    const overLimit = (): GumboPlay =>
+      ({
+        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+        result: { eventType: 'ts_hr_over_limit', awayScore: 0, homeScore: 0 },
+        count: { outs: 3 },
+        matchup: { batter: { id: otherBatter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: {
+              eventType: 'ts_hr_over_limit',
+              runner: { id: otherBatter }
+            }
+          }
+        ],
+        teamStation: {
+          detail: { halfEndedBy: 'homeRunLimit', outsAdded: 2 }
+        }
+      }) as unknown as GumboPlay
+    /** The batter singles and a runner scores from third, charged to the team. */
+    const teamRun = (): GumboPlay =>
+      ({
+        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+        result: { eventType: 'single', awayScore: 1, homeScore: 0 },
+        count: { outs: 0 },
+        matchup: { batter: { id: otherBatter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              eventType: 'single',
+              runner: { id: batter },
+              earned: true,
+              rbi: true,
+              responsiblePitcher: null,
+              chargedToTeam: true
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { eventType: 'single', runner: { id: otherBatter } }
+          }
+        ]
+      }) as unknown as GumboPlay
+
+    async function lock(gameId: string, rules: unknown): Promise<void> {
+      await db
+        .updateTable('games')
+        .set({ locked_rules: JSON.stringify(rules), locked_at: new Date() })
+        .where('id', '=', gameId)
+        .execute()
+    }
+    async function row(
+      gameId: string,
+      gumboId: number
+    ): Promise<Selectable<GamePlayerStatsTable>> {
+      return await db
+        .selectFrom('game_player_stats')
+        .selectAll()
+        .where('game_id', '=', gameId)
+        .where('gumbo_id', '=', gumboId)
+        .executeTakeFirstOrThrow()
+    }
+    async function generations(
+      gameId: string
+    ): Promise<{ requested: number; built: number; status: string }> {
+      const state = await db
+        .selectFrom('game_stats_state')
+        .selectAll()
+        .where('game_id', '=', gameId)
+        .executeTakeFirstOrThrow()
+      return {
+        requested: Number(state.requested_generation),
+        built: Number(state.built_generation),
+        status: state.status
+      }
+    }
+    async function listed(gameId: string): Promise<boolean> {
+      return (
+        (await db
+          .selectFrom('game_stats_recount')
+          .select('game_id')
+          .where('game_id', '=', gameId)
+          .executeTakeFirst()) != null
+      )
+    }
+    async function list(gameId: string): Promise<void> {
+      await db
+        .insertInto('game_stats_recount')
+        .values({ game_id: gameId })
+        .execute()
+    }
+
+    it('counts a foul-out as a strikeout and an over-limit play’s added outs as nobody’s, under iPride', async function () {
+      const struck = await seedGame([foulOut()])
+      const over = await seedGame([overLimit()])
+      await lock(struck, IPRIDE)
+      await lock(over, IPRIDE)
+      await drain(db, clock)
+      expect(await row(struck, batter)).deep.include({ pa: 1, ab: 1, k: 1 })
+      expect(await row(struck, pitcher)).deep.include({
+        pitch_k: 1,
+        pitch_outs: 1
+      })
+      expect(await row(over, otherBatter)).deep.include({ ab: 1, hr: 0 })
+      expect((await row(over, otherBatter)).extra).deep.include({ hrx: 1 })
+      expect(await row(over, pitcher)).deep.include({ pitch_outs: 1 })
+    })
+
+    it('counts the same foul-out as Baseball does in a Baseball game, locked or not', async function () {
+      const locked = await seedGame([foulOut()])
+      await lock(locked, BASEBALL_GAME_RULES)
+      const unlocked = await seedGame([foulOut()])
+      await drain(db, clock)
+      for (const gameId of [locked, unlocked]) {
+        expect(await row(gameId, batter), gameId).deep.include({ k: 0 })
+        expect(await row(gameId, pitcher), gameId).deep.include({
+          pitch_k: 0,
+          pitch_outs: 1
+        })
+      }
+    })
+
+    it('reads a lock written before a later switch existed by the switches it has', async function () {
+      // A lock from before `mba` existed: `readLock` keeps every switch it
+      // holds and takes Baseball's only for the one it lacks, so its foul-out
+      // K and its over-limit outs are still iPride's.
+      const without = (): Record<string, unknown> => {
+        const rules: Record<string, unknown> = { ...IPRIDE.rules }
+        delete rules.mba
+        return { ...IPRIDE, rules }
+      }
+      const struck = await seedGame([foulOut()])
+      const over = await seedGame([overLimit()])
+      await lock(struck, without())
+      await lock(over, without())
+      await drain(db, clock)
+      expect(await row(struck, batter)).deep.include({ k: 1 })
+      expect(await row(struck, pitcher)).deep.include({ pitch_k: 1 })
+      expect(await row(over, pitcher)).deep.include({ pitch_outs: 1 })
+    })
+
+    it('writes a Team line for a run charged to the team, and deletes it on a rebuild without one', async function () {
+      const gameId = await seedGame([teamRun()])
+      await lock(gameId, IPRIDE)
+      await drain(db, clock)
+      const team = await db
+        .selectFrom('game_team_stats')
+        .selectAll()
+        .where('game_id', '=', gameId)
+        .execute()
+      expect(
+        team.map(line => [line.team_id, line.pitch_r, line.pitch_er])
+      ).deep.equals([[home, 1, 1]])
+      await replaceGameEvents(db, {
+        gameId,
+        homeTeamId: home,
+        awayTeamId: away,
+        plays: [{ gumbo: foulOut(), source: 'manual' as const }]
+      })
+      pastGap()
+      await drain(db, clock)
+      expect(
+        await db
+          .selectFrom('game_team_stats')
+          .select('team_id')
+          .where('game_id', '=', gameId)
+          .execute()
+      ).deep.equals([])
+      const empty = await seedGame([])
+      await drain(db, clock)
+      expect(
+        await db
+          .selectFrom('game_team_stats')
+          .select('team_id')
+          .where('game_id', '=', empty)
+          .execute()
+      ).deep.equals([])
+    })
+
+    it('builds a listed game again by its rules, once, and leaves owed and deleted ones be', async function () {
+      // Built by the older counting: the game was Baseball to it.
+      const gameId = await seedGame([foulOut()])
+      await drain(db, clock)
+      expect(await generations(gameId)).deep.include({
+        requested: 1,
+        built: 1
+      })
+      expect(await row(gameId, batter)).deep.include({ k: 0 })
+      await lock(gameId, IPRIDE)
+      await list(gameId)
+      pastGap()
+      await drain(db, clock)
+      expect(await generations(gameId)).deep.equals({
+        requested: 2,
+        built: 2,
+        status: 'built'
+      })
+      expect(await row(gameId, batter)).deep.include({ k: 1 })
+      expect(await listed(gameId)).equals(false)
+      pastGap()
+      await drain(db, clock)
+      expect(await generations(gameId)).deep.include({ requested: 2 })
+
+      // Already owed: not raised again.
+      await db
+        .updateTable('game_stats_state')
+        .set({ requested_generation: 3 })
+        .where('game_id', '=', gameId)
+        .execute()
+      await list(gameId)
+      await requestRecounts(db, clock)
+      expect(await generations(gameId)).deep.include({
+        requested: 3,
+        built: 2
+      })
+      await db
+        .deleteFrom('game_stats_recount')
+        .where('game_id', '=', gameId)
+        .execute()
+
+      // A listed game since deleted leaves the list.
+      await list('gam_recount_gone')
+      await requestRecounts(db, clock)
+      expect(await listed('gam_recount_gone')).equals(false)
+    })
+
+    it('takes an incomplete listed game off the list, and builds it no more', async function () {
+      // A run charged to a gumbo id with no `gumbo_ids` row: the plays
+      // store (no `event_players` row is written for a responsible pitcher),
+      // and the build cannot resolve it.
+      const stranger = 999_999_002
+      const gameId = await seedGame([
+        {
+          about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+          result: { eventType: 'single', awayScore: 1, homeScore: 0 },
+          count: { outs: 0 },
+          matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
+          runners: [
+            {
+              movement: { start: null, end: 'score', isOut: false },
+              details: {
+                eventType: 'single',
+                runner: { id: batter },
+                responsiblePitcher: { id: stranger },
+                earned: true,
+                rbi: true
+              }
+            }
+          ]
+        } as unknown as GumboPlay
+      ])
+      await drain(db, clock)
+      await lock(gameId, IPRIDE)
+      await list(gameId)
+      pastGap()
+      await drain(db, clock)
+      const first = await generations(gameId)
+      expect(first.status).equals('incomplete')
+      expect(await listed(gameId)).equals(false)
+      const builtAt = (
+        await db
+          .selectFrom('game_stats_state')
+          .select('built_at')
+          .where('game_id', '=', gameId)
+          .executeTakeFirstOrThrow()
+      ).built_at
+      pastGap()
+      await drain(db, clock)
+      expect(await generations(gameId)).deep.equals(first)
+      expect(
+        (
+          await db
+            .selectFrom('game_stats_state')
+            .select('built_at')
+            .where('game_id', '=', gameId)
+            .executeTakeFirstOrThrow()
+        ).built_at
+      ).deep.equals(builtAt)
+    })
+
+    it('keeps a failed listed game on the list, and does not raise it again', async function () {
+      const gameId = await seedGame([foulOut()])
+      await drain(db, clock)
+      await lock(gameId, IPRIDE)
+      await list(gameId)
+      pastGap()
+      const throws: AfterReadHook = async ({ gameId: current }) => {
+        if (current === gameId) throw new Error('a build that fails')
+      }
+      await drain(db, clock, throws)
+      const failed = await generations(gameId)
+      expect(failed.status).equals('failed')
+      expect(await listed(gameId)).equals(true)
+      await drain(db, clock, throws)
+      expect((await generations(gameId)).requested).equals(failed.requested)
+      await db
+        .deleteFrom('game_stats_recount')
+        .where('game_id', '=', gameId)
+        .execute()
+    })
   })
 })

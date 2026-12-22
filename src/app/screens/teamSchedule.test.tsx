@@ -70,9 +70,10 @@ function fixtureClient(
         query
       ),
     roster: async (teamId: string) => get(`/teams/${teamId}/roster`),
-    teamStats: async (teamId: string) => get(`/teams/${teamId}/stats`),
-    teamPitchingStats: async (teamId: string) =>
-      get(`/teams/${teamId}/stats?kind=pitching`),
+    teamStatsTable: async (teamId: string) =>
+      get(`/teams/${teamId}/stats?withFlags=true`),
+    teamPitchingStatsTable: async (teamId: string) =>
+      get(`/teams/${teamId}/stats?kind=pitching&withFlags=true`),
     standings: async (divisionId: string) =>
       get(`/divisions/${divisionId}/standings`),
     invites: async () => get('/invites'),

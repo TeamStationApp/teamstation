@@ -45,6 +45,8 @@ import {
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
@@ -56,7 +58,7 @@ import { battingLine, exactDateTime } from './format'
 import { GuardianInvite, GuardianRequest } from './PlayerGuardians'
 import { PlayerRemoveFromTeam } from './PlayerRemoveFromTeam'
 import { PlayerSettingsTab } from './PlayerSettingsTab'
-import { PlayerStatsTable } from './PlayerStatsTable'
+import { PlayerStatsTable, shownKey } from './PlayerStatsTable'
 import { PlayerTeamRoles } from './PlayerTeamRoles'
 import { PlayerTeamsTab } from './PlayerTeamsTab'
 
@@ -386,6 +388,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [denied, setDenied] = useState(false)
   const [withoutVideo, setWithoutVideo] = useState(0)
   const [stats, setStats] = useState<PlayerStats | undefined>(undefined)
+  // The filter the stats on show answer, which a new filter changes only
+  // once its own answer comes.
+  const [answered, setAnswered] = useState<StatFilter>({})
   // Each tab keeps a filter of its own, starting from what the address or
   // the tap asked for, else the team the page was opened for, else a career.
   const [filter, setFilter] = useState<StatFilter>(() =>
@@ -394,7 +399,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [videoFilter, setVideoFilter] = useState<StatFilter>(() =>
     startingFilter(initialVideoFilter, forTeam)
   )
-  const narrowed = isNarrowed(filter)
+  // The gap between the stat cards, which comes and goes with a card.
+  const gap = theme.rem(theme.spaceMdRem)
   /** Which tab's filter the sheet is open for. */
   const [filtering, setFiltering] = useState<'stats' | 'videos' | undefined>(
     undefined
@@ -572,7 +578,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     client
       .playerStats(userId, filter)
       .then(loaded => {
-        if (!cancelled) setStats(loaded)
+        if (cancelled) return
+        setStats(loaded)
+        setAnswered(filter)
       })
       .catch(() => {
         if (!cancelled) setStats(undefined)
@@ -601,6 +609,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     tab: shownTab,
     anchorOnRow: false
   })
+  // Told as a stats box starts to ease its height: the phone's head then
+  // sizes its room once, not on every frame (none on the web).
+  const handleContentEase = pinned.content.ease
 
   if (denied)
     return (
@@ -945,64 +956,114 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                 </Card>
               )}
 
-              {stats != null &&
-                stats.batting == null &&
-                stats.pitching == null && (
-                  <Card>
-                    {/*
-                    Two different silences. "Nothing under this filter" is a
-                    narrowing the reader chose and can undo; "no stats yet" is
-                    about the player. Saying the second when the first is true
-                    reads as a boy with twelve games having none.
+              {stats != null && (
+                // With Reduce Motion on, a filter change fades the old cards
+                // out as the new ones fade in, rather than moving what is
+                // below a table that changed size.
+                <ReducedCrossFade
+                  shows={`${shownKey(stats, 'batting')}/${shownKey(stats, 'pitching')}`}
+                  style={styles.section}
+                  testID="player-stats-cards"
+                >
+                  {/*
+                    A filter change that takes a card away or brings one
+                    shrinks it out or grows it in, its gap with it, moving
+                    what is below (`Reveal`). Each card that can come first
+                    carries the gap after it; the pitching card, never first,
+                    the gap before it. Each ease is told to the pinned head
+                    (`onEase`), which sizes its room once, not every frame.
                   */}
-                    <Text style={styles.muted}>
-                      {narrowed
-                        ? lstrings.player_filter_empty
-                        : lstrings.player_stats_empty}
-                    </Text>
-                    {narrowed && (
-                      <Button
-                        label={lstrings.player_filter_clear}
-                        kind="secondary"
-                        onPress={() => {
-                          setFilter({})
-                          onFilter?.({})
-                        }}
+                  <Reveal
+                    growsOnceDrawn
+                    onEase={handleContentEase}
+                    shown={stats.batting == null && stats.pitching == null}
+                    gapAfter={gap}
+                  >
+                    <Card>
+                      {/*
+                      Two different silences. "Nothing under this filter" is a
+                      narrowing the reader chose and can undo; "no stats yet"
+                      is about the player. Saying the second when the first is
+                      true reads as a boy with twelve games having none. Said
+                      of the filter these stats answer, not the one asked for:
+                      cleared, it still says the first until the answer comes.
+                    */}
+                      <Text style={styles.muted}>
+                        {isNarrowed(answered)
+                          ? lstrings.player_filter_empty
+                          : lstrings.player_stats_empty}
+                      </Text>
+                      {isNarrowed(answered) && (
+                        <Button
+                          label={lstrings.player_filter_clear}
+                          kind="secondary"
+                          onPress={() => {
+                            setFilter({})
+                            onFilter?.({})
+                          }}
+                        />
+                      )}
+                    </Card>
+                  </Reveal>
+
+                  <Reveal
+                    growsOnceDrawn
+                    onEase={handleContentEase}
+                    shown={stats.batting != null}
+                    gapAfter={gap}
+                  >
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <PlayerStatsTable
+                        stats={stats}
+                        kind="batting"
+                        onEase={handleContentEase}
                       />
-                    )}
-                  </Card>
-                )}
+                    </Card>
+                  </Reveal>
 
-              {stats?.batting != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="batting" />
-                </Card>
-              )}
+                  {/*
+                  A card that says why it is empty, rather than one that is not
+                  there: a pitcher with no plate appearances and a pitcher we
+                  have no figures for look identical when the card is simply
+                  dropped.
+                */}
+                  <Reveal
+                    growsOnceDrawn
+                    onEase={handleContentEase}
+                    shown={stats.batting == null && stats.pitching != null}
+                    gapAfter={gap}
+                  >
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {lstrings.player_no_batting}
+                      </Text>
+                    </Card>
+                  </Reveal>
 
-              {/*
-              A card that says why it is empty, rather than one that is not
-              there: a pitcher with no plate appearances and a pitcher we have
-              no figures for look identical when the card is simply dropped.
-            */}
-              {stats?.batting == null && stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <Text style={styles.muted}>{lstrings.player_no_batting}</Text>
-                </Card>
-              )}
-
-              {stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_pitching}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="pitching" />
-                </Card>
+                  <Reveal
+                    growsOnceDrawn
+                    onEase={handleContentEase}
+                    shown={stats.pitching != null}
+                    gapBefore={gap}
+                  >
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_pitching}
+                      </Text>
+                      <PlayerStatsTable
+                        stats={stats}
+                        kind="pitching"
+                        onEase={handleContentEase}
+                      />
+                    </Card>
+                  </Reveal>
+                </ReducedCrossFade>
               )}
             </View>
           )}
