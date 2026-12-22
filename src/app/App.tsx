@@ -3164,6 +3164,7 @@ function Shell(props: AppProps): React.ReactElement {
             ...runSeason(seasonId)
           })
         }}
+        onNotice={notify}
       />
     ) : top.name === 'schedulerLeagues' ? (
       <SeasonGate

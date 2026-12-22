@@ -47,6 +47,8 @@ export interface RunState {
   marks: number
   /** Why the run could not be saved; empty when it was. */
   error: string
+  /** What to say of leagues that left the run by themselves; empty for none. */
+  left: string
 }
 
 const EMPTY: RunState = {
@@ -56,7 +58,8 @@ const EMPTY: RunState = {
   groups: [],
   countInBoth: true,
   marks: 0,
-  error: ''
+  error: '',
+  left: ''
 }
 
 /** How long the run rests after a change before it is saved. */
@@ -76,6 +79,8 @@ interface Entry {
   dirty: boolean
   timer?: ReturnType<typeof setTimeout>
   writing?: Promise<void>
+  /** The leagues already said to have been left out, each said once. */
+  told: Set<string>
   /** A read of the run's own setup on its way, for one season. */
   opening?: { seasonId: string | undefined; read: Promise<unknown> }
 }
@@ -93,6 +98,7 @@ function entryOf(client: TeamStationClient, leagueId: string): Entry {
       listeners: new Set(),
       changed: new Set(),
       reads: new Map(),
+      told: new Set(),
       edits: 0,
       dirty: false
     }
@@ -200,6 +206,21 @@ function change(
   }, RUN_SAVE_MS)
 }
 
+/** Says that a league left the run by itself, on the screen that shows it. */
+function tellLeft(entry: Entry, message: string): void {
+  const { left } = entry.state
+  show(entry, { left: left === '' ? message : `${left} ${message}` })
+}
+
+/** What the run had to say of the leagues that left it has been said. */
+export function clearRunLeft(
+  client: TeamStationClient,
+  leagueId: string
+): void {
+  const entry = entryOf(client, leagueId)
+  if (entry.state.left !== '') show(entry, { left: '' })
+}
+
 /** Groups without these divisions; one left with fewer than two dissolves. */
 function groupsOf(
   groups: readonly CrossGroup[],
@@ -273,6 +294,17 @@ function adopt(
           countInBoth: found.countInBoth
         })
   })
+  for (const id of setup.leftLeagueIds ?? []) {
+    if (entry.told.has(id)) continue
+    entry.told.add(id)
+    const name = leagues.find(league => league.leagueId === id)?.name ?? ''
+    tellLeft(
+      entry,
+      name === ''
+        ? 'A league you don’t administer was left out of this schedule.'
+        : `${name} left this schedule: you no longer administer it.`
+    )
+  }
   keepRunDivisions(client, leagueId, entry)
 }
 
@@ -365,6 +397,11 @@ async function readLeague(
     const seasonId = seasonToRun(seasons, asked)
     if (seasonId == null) {
       removeRunLeague(client, leagueId, id)
+      const name = page?.group.name ?? league.name
+      tellLeft(
+        entry,
+        `${name === '' ? 'A league' : name} left this schedule: it has no season.`
+      )
       return
     }
     showLeague(entry, id, {

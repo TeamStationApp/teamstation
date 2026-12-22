@@ -134,15 +134,21 @@ export function schedulingSetupRoutes(
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const seasonId = seasonOf(req.query.seasonId)
       const setup = await scheduleSetup(db, leagueId, { seasonId }, clock)
+      const crossSchedule = await readableCrossSchedule(
+        db,
+        actor(req),
+        leagueId,
+        setup.crossSchedule,
+        seasonId
+      )
+      // The leagues its reader administers no more, for the screen to say so.
+      const leftLeagueIds = setup.crossSchedule.leagues
+        .map(league => league.leagueId)
+        .filter(id => !crossSchedule.leagues.some(kept => kept.leagueId === id))
       res.json({
         ...setup,
-        crossSchedule: await readableCrossSchedule(
-          db,
-          actor(req),
-          leagueId,
-          setup.crossSchedule,
-          seasonId
-        )
+        crossSchedule,
+        ...(leftLeagueIds.length === 0 ? {} : { leftLeagueIds })
       })
     })
   )

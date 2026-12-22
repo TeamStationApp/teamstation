@@ -63,6 +63,7 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import {
+  clearRunLeft,
   readRunLeagues,
   readSchedulerRun,
   removeRunLeague,
@@ -201,7 +202,8 @@ export function AutoSchedulerScreen({
   onOpenDivisionPage,
   onOpenPracticePreview,
   onOpenPreview,
-  onOpenRanks
+  onOpenRanks,
+  onNotice
 }: {
   client: TeamStationClient
   leagueId: string
@@ -229,6 +231,8 @@ export function AutoSchedulerScreen({
   onOpenPreview: (previewId: string, seasonId?: string) => void
   /** Opens a league's field priorities, for games or for practices. */
   onOpenRanks: (leagueId: string, kind: RankKind, seasonId?: string) => void
+  /** Says something in the app's own notice, over the page. */
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -309,6 +313,15 @@ export function AutoSchedulerScreen({
     readRunLeagues(client, leagueId, { fresh: readFresh.current !== revision })
     readFresh.current = revision
   }, [client, leagueId, loaded, shown, marks, inRun, revision])
+  // A league that left the run by itself is said to have, once the screen shows.
+  const notice = useRef(onNotice)
+  notice.current = onNotice
+  const { left } = run
+  useEffect(() => {
+    if (left === '' || !shown) return
+    clearRunLeft(client, leagueId)
+    notice.current?.(left)
+  }, [client, leagueId, left, shown])
   useEffect(() => {
     const current = begin()
     setError('')

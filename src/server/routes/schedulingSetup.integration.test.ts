@@ -1674,6 +1674,13 @@ describe('scheduling setup routes', function () {
       groups: [],
       countInBoth: false
     })
+    expect(
+      (
+        await json<ScheduleSetup>(
+          await f.h.request('GET', `${path}?seasonId=${west.now}`)
+        )
+      ).leftLeagueIds
+    ).deep.equals([north.league])
     // What was saved stays: only the answer leaves them out.
     expect(
       (await scheduleSetup(f.h.db, west.league)).crossSchedule

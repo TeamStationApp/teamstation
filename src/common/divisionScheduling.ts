@@ -547,21 +547,28 @@ const asWireScheduleSetup = asObject({
    */
   fields: asArray(asSetupField),
   /** What its run takes in beside its own season; a read of it carries it. */
-  crossSchedule: asOptional(asCrossSchedule)
+  crossSchedule: asOptional(asCrossSchedule),
+  /** The leagues of that run left out because its reader administers them no more. */
+  leftLeagueIds: asOptional(asArray(asString))
 })
 export type ScheduleSetup = Omit<
   ReturnType<typeof asWireScheduleSetup>,
-  'avoidHeadCoachConflicts' | 'divisions' | 'crossSchedule'
+  'avoidHeadCoachConflicts' | 'divisions' | 'crossSchedule' | 'leftLeagueIds'
 > & {
   avoidHeadCoachConflicts?: boolean
   divisions: SetupDivision[]
   crossSchedule?: CrossSchedule
+  leftLeagueIds?: string[]
 }
 
 /** A setup, checked; one from an older server or a save has no run. */
 export function asScheduleSetup(raw: unknown): ScheduleSetup {
-  const { crossSchedule, ...setup } = asWireScheduleSetup(raw)
-  return crossSchedule == null ? setup : { ...setup, crossSchedule }
+  const { crossSchedule, leftLeagueIds, ...setup } = asWireScheduleSetup(raw)
+  return {
+    ...setup,
+    ...(crossSchedule == null ? {} : { crossSchedule }),
+    ...(leftLeagueIds == null ? {} : { leftLeagueIds })
+  }
 }
 
 function asIdList(what: string, max: number): Cleaner<string[]> {
