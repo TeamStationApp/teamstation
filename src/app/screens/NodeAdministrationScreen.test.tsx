@@ -86,10 +86,7 @@ describe('compact node access', () => {
       'true'
     )
     expect(text()).includes('final active node administrator')
-    expect(
-      document.querySelector<HTMLInputElement>('input[type="checkbox"]')
-        ?.checked
-    ).equals(false)
+    expect(find('Account emails')?.getAttribute('aria-checked')).equals('false')
     expect(document.body.textContent!.indexOf('Account emails')).lessThan(
       document.body.textContent!.indexOf('NODE ACCESS')
     )
@@ -125,6 +122,44 @@ describe('compact node access', () => {
     expect(find('Add Hank Aaron')).not.equals(undefined)
     await fill('Find an account', '')
     expect(text()).not.includes('Hank Aaron')
+  })
+  it('turns account emails on from anywhere on the row, one save at a time, and says why one failed', async () => {
+    const f = fixture()
+    const saves: boolean[] = []
+    let release!: () => void
+    f.client.setAccountMail = async next => {
+      saves.push(next)
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+    }
+    await open(f)
+    const row = (): HTMLElement => find('Account emails')!
+    await press('Account emails')
+    // While that save is out the row takes no other press.
+    expect(row().getAttribute('aria-disabled')).equals('true')
+    await press('Account emails')
+    await act(async () => {
+      row().dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+      )
+    })
+    expect(saves).deep.equals([true])
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(row().getAttribute('aria-checked')).equals('true')
+    expect(row().getAttribute('aria-disabled')).not.equals('true')
+    f.client.setAccountMail = async next => {
+      saves.push(next)
+      throw new Error('Mail offline')
+    }
+    await press('Account emails')
+    await settle()
+    expect(saves).deep.equals([true, false])
+    expect(text()).includes('Mail offline')
+    expect(row().getAttribute('aria-checked')).equals('true')
   })
   it('shows no matches, blocks suspended additions and recovers lookup failures', async () => {
     const f = fixture()
