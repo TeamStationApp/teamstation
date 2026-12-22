@@ -48,3 +48,19 @@ export const standing = <T extends HTMLElement = HTMLElement>(
   selector: string,
   root: ParentNode = document
 ): T[] => [...root.querySelectorAll<T>(selector)].filter(node => !leaves(node))
+
+/** The first of those, or null where there is none. */
+export const firstStanding = <T extends HTMLElement = HTMLElement>(
+  selector: string
+): T | null => standing<T>(selector).at(0) ?? null
+
+/** What `root` reads, but for the copies that are leaving. */
+export function standingText(root: Element = document.body): string {
+  const texts = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT)
+  let read = ''
+  while (texts.nextNode() != null) {
+    const { parentElement, textContent } = texts.currentNode
+    if (parentElement != null && !leaves(parentElement)) read += textContent
+  }
+  return read
+}

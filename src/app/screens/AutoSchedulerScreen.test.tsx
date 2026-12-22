@@ -75,7 +75,6 @@ function division(overrides: Partial<SetupDivision> = {}): SetupDivision {
     year: 2027,
     timezone: 'America/New_York',
     participants: 7,
-    exhibitionTeams: 2,
     teams: [],
     saved: true,
     settings: SETTINGS,
@@ -135,7 +134,6 @@ function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
         id: 'sea_c',
         name: 'Demo Fall',
         participants: 4,
-        exhibitionTeams: 0,
         saved: false,
         settings: { ...SETTINGS, fieldSize: '55/80', exhibitionGames: 0 }
       })
@@ -670,8 +668,8 @@ describe('the Auto-Scheduler setup', () => {
       />
     )
     await settle(30)
-    await tapLabel('Prefer same day each week')
-    await tapLabel('Prefer same day each week')
+    await tapLabel('Example Park/Field 1')
+    await tapLabel('Example Park/Field 1')
     expect(finish).length(1)
     await unmount()
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })

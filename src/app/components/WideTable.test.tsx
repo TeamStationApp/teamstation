@@ -15,7 +15,6 @@ const DIVISION: SetupDivision = {
   year: 2027,
   timezone: 'UTC',
   participants: 7,
-  exhibitionTeams: 2,
   teams: [],
   saved: false,
   settings: {
