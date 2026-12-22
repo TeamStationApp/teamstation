@@ -1,4 +1,9 @@
 import {
+  emptyAdvancedStats,
+  lastBatterFirstPitch
+} from '../../common/advancedStats'
+import type { HardHitRule } from '../../common/battedBall'
+import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame
 } from '../../common/gameRules/forGame'
@@ -15,6 +20,7 @@ import {
   type StatExtras
 } from '../../common/statExtras'
 import { battingTeamForHalf, type GameTeams } from '../events/eventWrite'
+import { advancedCounts } from './advancedStats'
 import {
   type ChargedPlay,
   emptyLine,
@@ -25,6 +31,7 @@ import {
   SAC_SLAPS,
   type TeamGameLine
 } from './gumboStats'
+import { rowsOf } from './plateAppearances'
 
 type Doc = Record<string, unknown>
 const doc = (value: unknown): Doc =>
@@ -46,13 +53,18 @@ export interface ExpandedGameLine extends PlayerGameLine {
   extra: StatExtras
 }
 
-/** Add source detail while retaining the base scorer's validation and scoring. */
+/**
+ * Add source detail while retaining the base scorer's validation and scoring.
+ * With `counting`, what the game judges a hard hit ball by, each line has its
+ * advanced counts too, which cost a second pass; without it they are null.
+ */
 export function expandedGameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
   charged?: (play: ChargedPlay) => void,
-  rules: GameRulesForGame = BASEBALL_GAME_RULES
+  rules: GameRulesForGame = BASEBALL_GAME_RULES,
+  counting?: HardHitRule
 ):
   | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
@@ -90,6 +102,11 @@ export function expandedGameStatLines(
     }
     return line
   }
+  /** Each pitcher's pitches to the last batter he threw one to. */
+  const toLastBatter = new Map<
+    StatExtras,
+    { play: GumboPlay; pitches: number }
+  >()
   const previous = new Map<string, number | null>()
   const starters = new Map<string, number | null>()
   const seenHalf = new Set<string>()
@@ -228,6 +245,13 @@ export function expandedGameStatLines(
       const extra = appear(idOf(event.player) ?? moundAt(event.index))
       if (!isRecordedPitch(doc(event.details))) continue
       if (extra?.pitches != null) extra.pitches++
+      if (extra != null) {
+        const last = toLastBatter.get(extra)
+        toLastBatter.set(extra, {
+          play,
+          pitches: last?.play === play ? last.pitches + 1 : 1
+        })
+      }
       if (extra != null)
         extra.strikes = addStatCount(
           extra.strikes,
@@ -425,6 +449,29 @@ export function expandedGameStatLines(
     if (play.count?.outs != null) complete = play.count.outs === 3
   }
   if (halfKey !== '') finishHalf()
+  for (const { extra } of lines.values())
+    extra.lbfp = lastBatterFirstPitch(
+      extra.pitches,
+      toLastBatter.get(extra)?.pitches ?? 0
+    )
+  if (counting != null) {
+    const charged = [...charges.values()]
+    const counts = advancedCounts(
+      plays,
+      charged,
+      rowsOf(plays, charged),
+      rules,
+      counting
+    )
+    for (const line of lines.values()) {
+      const advanced = counts.get(line.gumboId) ?? emptyAdvancedStats()
+      if (line.extra.pitches != null) {
+        advanced.pitching.ipPitches = line.extra.pitches
+        advanced.pitching.ipOuts = line.pitch_outs
+      }
+      line.extra.advanced = advanced
+    }
+  }
   return {
     kind: 'lines',
     lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId),
