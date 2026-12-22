@@ -149,10 +149,15 @@ async function openField(ctx: HarnessContext): Promise<Field> {
   const { m } = app
   let current = ''
   const nodes = async (): Promise<Node[]> => await app.nodes()
+  // The screen's bounds, read once per opened game: a full hierarchy call
+  // before each gesture spent the open play's five-second window (L97).
+  let screen: Bounds | undefined
   const window = async (): Promise<Bounds> => {
+    if (screen != null) return screen
     const root = (await m.hierarchy()) as Node
     if (root.bounds == null) throw new Error('The screen has no bounds')
-    return root.bounds
+    screen = root.bounds
+    return screen
   }
   const landmarks = async (): Promise<Landmarks> => {
     const size = await window()
@@ -174,6 +179,7 @@ async function openField(ctx: HarnessContext): Promise<Field> {
       ),
     open: async scenario => {
       current = scenario
+      screen = undefined
       await app.open(scorePath(world.ids[scenario]))
       await m.assertVisible({ id: 'field-nameplate', timeout: 15000 })
       await sleep(1500)
@@ -543,31 +549,48 @@ export default defineHarness({
         const arrived = await f.runnerPlate('Mookie')
         expect(arrived, 'Mookie is on the field').to.not.equal(undefined)
         await f.gesture([bodyOf(arrived!), feet[2]])
-        await until(
-          async () => (await f.proof()).bases[1] === f.runner,
-          'The open play did not send Mookie back to second',
-          15000,
-          500
-        )
-        // Forward again only counts when the finger finishes on Safe. That
-        // chip sits on the calibrated third-base point, so wait until he is
-        // standing on the calibrated second-base point and use that path.
-        // The return reopened the five-second window, so each poll reads the
-        // screen once, with the landmarks measured above.
-        await until(
-          async () => {
-            const plate = await f.runnerPlate('Mookie', { feet, bodies, safe })
-            if (plate == null) return false
-            const body = bodyOf(plate)
-            return Math.hypot(body.x - bodies[2].x, body.y - bodies[2].y) <= 30
-          },
-          'Mookie never settled back on second',
-          15000
-        )
+        // The return reopened the open play's five-second window. The saved
+        // base is read while the plate is watched, not before it (L97: the
+        // two waits in turn left 5.6 s from the retreat to the re-advance),
+        // and each plate poll reads the screen once, with the landmarks
+        // measured above.
+        const returned = Date.now()
+        await Promise.all([
+          until(
+            async () => (await f.proof()).bases[1] === f.runner,
+            'The open play did not send Mookie back to second',
+            15000,
+            500
+          ),
+          // Forward again only counts when the finger finishes on Safe. That
+          // chip sits on the calibrated third-base point, so wait until he
+          // is standing on the calibrated second-base point and use that
+          // path.
+          until(
+            async () => {
+              const plate = await f.runnerPlate('Mookie', {
+                feet,
+                bodies,
+                safe
+              })
+              if (plate == null) return false
+              const body = bodyOf(plate)
+              return (
+                Math.hypot(body.x - bodies[2].x, body.y - bodies[2].y) <= 30
+              )
+            },
+            'Mookie never settled back on second',
+            15000
+          )
+        ])
+        // The window is measured from the forward stroke: how long after the
+        // return it began is what the app's window judges.
+        const stroke = Date.now() - returned
+        f.lines.push(`forward stroke began ${stroke} ms after the return`)
         await f.gesture([bodies[2], feet[3], safe])
         await until(
           async () => (await f.proof()).bases[2] === f.runner,
-          'The re-advance never reached the server',
+          `The re-advance never reached the server (its stroke began ${stroke} ms after the return)`,
           15000,
           500
         )

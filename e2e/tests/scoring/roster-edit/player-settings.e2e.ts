@@ -279,10 +279,19 @@ async function reach(run: Roster, label: string): Promise<void> {
       ? nodes.find(node => textOf(node) === 'Lineup' && node.bounds != null)
           ?.bounds
       : undefined
+    // The roster's list scrolls under its pinned "Tap player to edit." hint:
+    // a row whose middle is still behind it takes a tap on the hint (Safari,
+    // Jose Ramirez's row at y 171-249 under a hint ending at 220).
+    const hint = playerForm
+      ? undefined
+      : nodes.find(
+          node => textOf(node) === 'Tap player to edit.' && node.bounds != null
+        )?.bounds
     const lower = Math.max(
       130,
       (segment?.y ?? 0) + (segment?.height ?? 0) + 8,
-      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0
+      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0,
+      (hint?.y ?? 0) + (hint?.height ?? 0) + 8
     )
     const centre = target == null ? undefined : target.y + target.height / 2
     if (centre != null && centre > lower && centre < limit - 8) return
