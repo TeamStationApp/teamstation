@@ -35,8 +35,9 @@ import {
   FADE_EASE,
   FADE_IN,
   FADE_OUT,
-  fromFirstFrame,
-  SIZE_EASE
+  SIZE_EASE,
+  withFirstFrameTiming,
+  withPacedTiming
 } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
@@ -331,6 +332,16 @@ export interface RevealProps {
    * shrinks, rather than jumping as the shorter one is laid out.
    */
   swaps?: boolean
+  /**
+   * One of many a heavy render moves at once, as a table's rows: on the web,
+   * its ease waits for the page to draw it (`withPacedTiming`).
+   */
+  paced?: boolean
+  /**
+   * Off for one that goes only with what holds it, which fades out whole: a
+   * fade of its own, with Reduce Motion on, would take it out of that.
+   */
+  fadesOut?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
@@ -389,6 +400,8 @@ function MovingReveal({
   waits = false,
   leavesAtOnce = false,
   swaps = false,
+  paced = false,
+  fadesOut = true,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -403,6 +416,10 @@ function MovingReveal({
   const reduced = useMotionPreference(true)
   const moving = (!reduced || eases) && !still
   const web = Platform.OS === 'web'
+  // On the web. Its callbacks say 'worklet' themselves: the worklets plugin
+  // prepares only those given to `withTiming` by name, and the phones run them
+  // on the UI thread.
+  const timing = paced ? withPacedTiming : withFirstFrameTiming
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -580,13 +597,13 @@ function MovingReveal({
           'worklet'
           if (finished === true && autoAtRest) height.value = AUTO
         }
-        const first = following ? (timing: number) => timing : fromFirstFrame
+        const timed = following && !paced ? withTiming : timing
         const easing = gently
           ? steadyTiming(end, GENTLE, done)
           : held
             ? byFrames(withTiming(end, SIZE, done), ONE_FRAME)
             : web || sizing.current
-              ? first(withTiming(end, SIZE, done))
+              ? timed(end, SIZE, done)
               : phoneSize(end, done)
         height.value =
           wait > 0 ? withDelay(wait, easing, ReduceMotion.Never) : easing
@@ -596,13 +613,24 @@ function MovingReveal({
           : steady
             ? steadyTiming(1, SHOW)
             : web
-              ? fromFirstFrame(withTiming(1, SHOW))
+              ? timing(1, SHOW)
               : phoneFade(1)
       }
       if (from == null) begin()
       else move(begin)
     },
-    [height, opacity, autoAtRest, held, move, steady, tell, web]
+    [
+      height,
+      opacity,
+      autoAtRest,
+      held,
+      move,
+      paced,
+      steady,
+      tell,
+      timing,
+      web
+    ]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -743,9 +771,7 @@ function MovingReveal({
         const back = now ?? natural.current
         if (back == null) {
           height.value = AUTO
-          opacity.value = web
-            ? fromFirstFrame(withTiming(1, SHOW))
-            : phoneFade(1)
+          opacity.value = web ? timing(1, SHOW) : phoneFade(1)
         } else ease(back, { from: height.value, shows: true })
         return
       }
@@ -811,7 +837,7 @@ function MovingReveal({
       : held
         ? byFrames(withTiming(least, SIZE, done), ONE_FRAME)
         : web
-          ? fromFirstFrame(withTiming(least, SIZE, done))
+          ? timing(least, SIZE, done)
           : phoneSize(least, done)
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
@@ -820,7 +846,7 @@ function MovingReveal({
       : steady
         ? steadyTiming(0, GENTLE)
         : web
-          ? fromFirstFrame(withTiming(0, HIDE))
+          ? timing(0, HIDE)
           : phoneFade(0)
   })
 
@@ -860,7 +886,7 @@ function MovingReveal({
   // copy over the page once that has shrunk away.
   // One that leaves at once has none anywhere: the fade would keep what it
   // drew on the screen after it was removed.
-  const fadesOut = !moving && !leavesAtOnce && (!web || !shown)
+  const exits = !moving && fadesOut && !leavesAtOnce && (!web || !shown)
   return (
     <Animated.View
       {...outOfReach}
@@ -870,7 +896,7 @@ function MovingReveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={fadesOut ? FADE_OUT : undefined}
+      exiting={exits ? FADE_OUT : undefined}
       layout={layout}
       aria-hidden={!shown}
       style={[
