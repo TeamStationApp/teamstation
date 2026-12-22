@@ -541,6 +541,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/sponsors/sample.js',
   'server/sponsors/sweeps.js',
   'server/stats.js',
+  'server/stats/advancedStats.js',
   'server/stats/boxScoreOrder.js',
   'server/stats/expandedStats.js',
   'server/stats/gumboStats.js',
