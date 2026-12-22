@@ -871,20 +871,57 @@ describe('the first scoring write on a game with an open side', function () {
     expect(one.status, JSON.stringify(one.body)).equals(200)
     expect(one.body.halves).deep.equals([f.standaloneTeam])
     expect(one.body.plays).deep.equals([])
-    // His Game Settings may swap the game, and propose nothing.
+  })
+
+  it('answers that nobody swaps a game with an open side at once, and lets a scorekeeper swap it as scoring', async () => {
+    // 104 keeps the score of Demo Hawks, and may not schedule it.
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'team',
+        scope_id: f.teamA,
+        role: 'scorekeeper'
+      })
+      .execute()
+    const hawks = await insertGame(f.teamA, null, f.seasonA)
     const both = await insertGame(null, null, f.seasonA)
-    const scheduling = await send(
+    const readers: Array<[string, number, boolean]> = [
+      [hawks, 106, false],
+      [both, 106, false],
+      [hawks, 104, false],
+      [hawks, 101, true],
+      [both, 105, true]
+    ]
+    for (const [gameId, user, canPropose] of readers) {
+      const read = await send(
+        'GET',
+        `/games/${gameId}/scheduling`,
+        undefined,
+        user
+      )
+      expect(read.status, JSON.stringify(read.body)).equals(200)
+      expect(read.body, String(user)).deep.include({
+        canSwap: false,
+        canPropose
+      })
+    }
+    // Swapping from the scoring menu is a scoring write: it fills the open
+    // side, then swaps.
+    const swapped = await writes.swap(hawks, 104)
+    expect(swapped.status, JSON.stringify(swapped.body)).equals(200)
+    const game = await gameRow(hawks)
+    expect(game.away_team_id).equals(f.teamA)
+    expect((await team(game.home_team_id)).name).equals(OPEN_SIDE_NAME)
+    // Filled, it is swapped as any other game is.
+    const filled = await send(
       'GET',
-      `/games/${both}/scheduling`,
+      `/games/${hawks}/scheduling`,
       undefined,
-      106
+      104
     )
-    expect(scheduling.status, JSON.stringify(scheduling.body)).equals(200)
-    expect(scheduling.body).deep.include({
-      canSwap: true,
-      canPropose: false,
-      withdrawTeamIds: []
-    })
+    expect(filled.body.canSwap).equals(true)
   })
 
   it('offers Score on a game with an open side to whoever may start scoring it', async () => {
