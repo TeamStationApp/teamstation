@@ -65,19 +65,22 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    that holds a newer build, which Android refuses as a downgrade, after
    an uninstall of that app id), then `clearState`, the develop build's
    server link (`teamstation-develop://server?origin=…`), `killApp` and
-   `launchApp`, so the app's fresh launch talks to the stack; and this
-   machine's browser through
-   a local `mason daemon` of its own, every browser on a fresh, empty profile
-   under the run directory's `browser-profiles/`, which goes with the
-   daemon at the end of the run. The daemon runs with a 3-hour idle
-   timeout (`DAEMON_IDLE_TIMEOUT_SEC`) instead of the daemon's default 30
-   minutes: a scenario may spend longer than 30 minutes on its stack before
-   its first browser step, and a daemon whose runner was killed before it
-   could shut it down still exits on its own. The run shuts it down when it
-   ends. Its log is kept as the run directory's
-   `mason-<daemon>.log`, and a step that fails because its socket went
-   says why: its idle stop or other exit from that log, a death with no
-   exit in it, or its run directory deleted. A leased device that another session
+   `launchApp`, so the app's fresh launch talks to the stack; and a
+   browser row's browsers, leased from the Mason mesh through the same
+   target (`meshBrowsers.mjs`): the free `platform web` browser carrying
+   every feature the need names (`gpu`; `videoDecode` for video or a
+   codec; `hevc`), the fewest other features first, never a GPU browser
+   for a generic row (its pixels differ; Mason's decoding browsers all
+   carry `gpu`, so a video row gets one), never an excluded
+   one. The mesh is asked before the stack is made, and the first browser
+   is leased before the scenario starts, so a row the mesh cannot serve is
+   Blocked `runner:needs-mason-browser:<features>`, naming the mesh's
+   browsers; the harness leases each further `ctx.browser()`
+   from the same pool. Every lease is renewed while it is held and
+   released when its session closes or the run ends; the handoff's
+   `browser` is `{ placement: 'mesh', device, features, version }`, and
+   `result.json`'s `runner.browser` names the first. No browser row starts
+   a browser on this machine. A leased device that another session
    (a hub's own, say) has attached is `blocked: device <id> is attached by
 another session`; the runner never detaches it.
 5. It writes the handover (see "The handoff and the handover"), calls
@@ -247,8 +250,7 @@ or unbaselined; 130 and 143 when SIGINT or SIGTERM stopped it. With `--fault`, 0
 the result's detection row is appended to `config.ledger` (never for a
 blocked run or a harness error). The run directory holds `run.log` and
 `result.json`, neither with a secret in it (and, while the scenario runs,
-the handover's files); with `--keep-screens`, also
-the screen each passing browser `assertVisible` saw, under `screens/`.
+the handover's files). `--keep-screens` keeps nothing while every browser row runs on a Mason mesh browser, which keeps no `assertVisible` screens for a remote caller; the run says so in its log.
 
 ## Secrets
 
@@ -272,20 +274,20 @@ The runner reads no vault, keychain, 1Password item or settings file.
   Nothing is written to disk, and every value is redacted from what the
   runner prints and writes. The names, runner's to Mason's:
 
-  | Runner             | Mason                | What it is                                                                                                                                  |
-  | ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `testingSpace`     | `TESTING_SPACE`      | the testing Space's key, `<access key>:<secret key>` (goldens, fixtures, the AI corpus); every run needs it                                 |
-  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: the local browser's AI checks, a `real-dictation` stack's dictation, a `real-model` stack's Tess, a test that declares it |
-  | `jev`              | `JEV`                | TypeSafe's Jev key: the local browser's AI checks, a test that declares it                                                                  |
-  | `speech`           | `SPEECH`             | an xAI key: a `real-dictation` stack's dictation and narration                                                                              |
-  | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                                          |
-  | `googlePlaces`     | `GOOGLE_PLACES`      | a Google Places key, for a test that declares it                                                                                            |
-  | `webcam`           | `WEBCAM_URL`         | the bench camera's stream, for a `bench-webcam` role                                                                                        |
-  | `gogKeyring`       | `GOG_KEYRING`        | the test mailbox's gog keyring (a file), for the `mail` fixture                                                                             |
-  | `apns`             | `APNS`               | APNs credentials as JSON text, `{ keyId, teamId, p8Key, topic }`: a `real-push` stack's push                                                |
-  | `devSpace`         | `DEV_SPACE`          | the dev Space that holds the synthetic camera fixtures, `<bucket>/<region>`: a pool stack's, when no `--dev-space` is given                 |
-  | `testingSpaceSite` | `TESTING_SPACE_SITE` | the testing Space's place, JSON `{ "endpoint", "region", "bucket" }` (site.mjs)                                                             |
-  | `mailbox`          | `MAILBOX`            | the test mailbox a seat fixture's accounts are addressed at, when a scenario reads mail; optional (site.mjs)                                |
+  | Runner             | Mason                | What it is                                                                                                                  |
+  | ------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+  | `testingSpace`     | `TESTING_SPACE`      | the testing Space's key, `<access key>:<secret key>` (goldens, fixtures, the AI corpus); every run needs it                 |
+  | `anthropic`        | `ANTHROPIC`          | an Anthropic key: a `real-dictation` stack's dictation, a `real-model` stack's Tess, a test that declares it                |
+  | `jev`              | `JEV`                | TypeSafe's Jev key: a test that declares it                                                                                 |
+  | `speech`           | `SPEECH`             | an xAI key: a `real-dictation` stack's dictation and narration                                                              |
+  | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                          |
+  | `googlePlaces`     | `GOOGLE_PLACES`      | a Google Places key, for a test that declares it                                                                            |
+  | `webcam`           | `WEBCAM_URL`         | the bench camera's stream, for a `bench-webcam` role                                                                        |
+  | `gogKeyring`       | `GOG_KEYRING`        | the test mailbox's gog keyring (a file), for the `mail` fixture                                                             |
+  | `apns`             | `APNS`               | APNs credentials as JSON text, `{ keyId, teamId, p8Key, topic }`: a `real-push` stack's push                                |
+  | `devSpace`         | `DEV_SPACE`          | the dev Space that holds the synthetic camera fixtures, `<bucket>/<region>`: a pool stack's, when no `--dev-space` is given |
+  | `testingSpaceSite` | `TESTING_SPACE_SITE` | the testing Space's place, JSON `{ "endpoint", "region", "bucket" }` (site.mjs)                                             |
+  | `mailbox`          | `MAILBOX`            | the test mailbox a seat fixture's accounts are addressed at, when a scenario reads mail; optional (site.mjs)                |
 
   The last two, and Mason's address pairs, are the site: the runner names
   no infrastructure of its own, as a Jenkinsfile names none. The stacks'
@@ -300,8 +302,8 @@ e2e-stack`) loads them from Mason when it starts. A missing
   A run fetches what its scenario needs: `testingSpace`, its declared
   secrets, its stack services' (`real-dictation`: `speech` and `anthropic`;
   `google-maps`: `googleMaps`; `real-model`: `anthropic`; `real-push`: `apns`), `devSpace` when it brings a pool stack up without `--dev-space`, and the rows above that its roles, fixtures
-  and file call for; and `jev` and `anthropic` for its local browser
-  whenever Mason has them. A name Mason lacks blocks, `secret <name> is not
+  and file call for. A browser row fetches no AI key: its Mason mesh
+  browser runs its AI checks on the hub's own keys. A name Mason lacks blocks, `secret <name> is not
 among Mason's teamstation-e2e secrets (<NAME>)`; one with only
   config-limited variants, `secret <name> has no default variant …`; a
   project Mason answers 404 or 403 for, `mason-gap:testing-secrets`.
@@ -318,9 +320,7 @@ Space (fixtures/director-take/take.mov)`.
   the union its items need once and hands each run its share this way, and
   a browser droplet, which has no Mason key, gets its runs' secrets so.
 
-The runner hands a test only the secrets its spec declares; `jev` and
-`anthropic` go to this machine's browser daemon at its web attach (`ai`)
-whenever there; `speech`, `anthropic` and `googleMaps` go to the one stack
+The runner hands a test only the secrets its spec declares; `speech`, `anthropic` and `googleMaps` go to the one stack
 brought up with their service, into its `serverConfig.json` alone.
 
 `npm run e2e -- secrets check [--secrets -]` prints
@@ -902,9 +902,12 @@ brought up) and are pinned in the sweep's checkout; a browser droplet's run
 reports them in `result.json`'s `runner.accepted`, and the sweep pins them
 here.
 
-- **the droplet pass** (`browserDroplets.mjs`): every browser scenario
+- **the droplet pass** (`browserDroplets.mjs`): off. `--browser-droplets`
+  above 0 is refused (Blocked, before anything is made): every browser row
+  leases its browser from the Mason mesh, and a droplet's runner is handed
+  no Mason key. Module 16 removes the pass; until then it reads: every browser scenario
   with no device role whose browser needs neither `video` nor `gpu`, and no
-  dump world, dealt longest first to N browser droplets (default 2). A
+  dump world, dealt longest first to N browser droplets. A
   browser droplet runs no stack: it is a Mason test machine of its own from
   the daily image, labelled `teamstation-e2e-browser`, the sweep's run tag
   and `e2e-browser-<stamp>-<NN>`, reached only through Mason's relay and
@@ -930,8 +933,8 @@ here.
 - **the Mac pass** (`sweep/scheduler.mjs`): everything else, longest
   first, each as soon as all its roles can be met by free physical
   devices on Mason's nodes (or simulators where the spec allows them, `simulatorSlots` at
-  once), and, for the Mac's own browser (Chrome for Testing, for video and
-  GPU scenarios), a free browser slot (`browserSlots`). `--max-devices
+  once), and, for a browser row, a free browser slot (`browserSlots`, 4: the
+  browser rows it runs at once, each leasing its browser from the Mason mesh). `--max-devices
 ios-phone=1,android-phone=1` caps how
   many physical devices of each class the sweep holds at once: a role whose
   class is at its cap takes a simulator where the spec allows one, or waits,
@@ -1070,7 +1073,7 @@ state directory, `~/.config/teamstation-e2e/`. A `local.json` there, or
 
 | Setting                                                                                                              | Value                                                                                                                                                       |
 | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 2, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots                                                                                     |
+| `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 4, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots                                                                                     |
 | `apps`                                                                                                               | `teamstation-ios` and `teamstation-android`: `app.teamstation.develop`; `teamstation-tvos`: `app.teamstation.tv`                                            |
 | `mailbox`                                                                                                            | the test mailbox                                                                                                                                            |
 | `seats`                                                                                                              | none: the seat droplet holds no tester seat                                                                                                                 |
