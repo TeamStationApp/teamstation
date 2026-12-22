@@ -6,7 +6,9 @@ import { BackHandler, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
+  asPitchingRow,
   asRosterEntry,
+  type BoxScore,
   type GameDetail,
   type GameLineupsResponse,
   type GamePlansResponse,
@@ -41,6 +43,7 @@ import {
 } from '../../test/dictationFakes'
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
 import { edgeMarginRem } from '../layout/margins'
@@ -67,6 +70,8 @@ import { GameScreen } from './GameScreen'
 let root: Root | undefined
 let host: HTMLElement | undefined
 const originalFetch = globalThis.fetch
+
+afterEach(restoreMotion)
 
 afterEach(async function () {
   await act(async () => {
@@ -1684,6 +1689,85 @@ describe('Coach Game (U25)', function () {
       after.indexOf('Batting — Owls')
     )
     inOrder(after.slice(after.indexOf('Batting — Hawks')), [...hawks, ...owls])
+  })
+
+  it('draws his box where it stands as plays arrive: LBFP, a new inning’s line score, a reliever’s row', async function () {
+    await preferMotion(false)
+    const held = server({
+      linescore: {
+        away: { runs: [1], r: 1, h: 1, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    })
+    const pitcher = (
+      gumboId: number,
+      shortName: string,
+      lbfp: number | null
+    ): BoxScore['pitching'][number] =>
+      asPitchingRow({
+        userId: userIdOfGumbo(gumboId),
+        gumboId,
+        shortName,
+        teamId: gameFixture.homeTeamId,
+        ip: '1.0',
+        outs: 3,
+        bf: 4,
+        h: 1,
+        hr: 0,
+        hbp: 0,
+        r: 1,
+        er: 1,
+        bb: 0,
+        k: 1,
+        lbfp,
+        rates: {}
+      })
+    let pitching = [pitcher(71, 'Blair', 14)]
+    held.client.boxScore = async () => ({
+      batting: [],
+      pitching,
+      stats: undefined
+    })
+    const socket = new FakeChanges()
+    await coach(held, { socket, boxScoreEveryMs: 20 })
+    const box = document.querySelector<HTMLElement>(
+      '[data-testid="Coach box score"]'
+    )!
+    const at = (id: string): Element =>
+      box.querySelector(`[data-testid="${id}"]`)!
+    await waitFor(() => (box.textContent ?? '').includes('Blair'), 'his box')
+    expect(at('box-side-home').textContent).includes('#PLBFPS')
+    expect(at('box-side-home').textContent).includes('14')
+    const stands = (): Element[] =>
+      [
+        'box-score',
+        'box-line-score',
+        'box-side-home',
+        'box-side-away',
+        'box-stats-key'
+      ].map(at)
+    const before = stands()
+    const innings = (): Element =>
+      at('box-line-score').querySelector('[data-testid="frozen-names"]')!
+    const first = innings()
+    pitching = [...pitching, pitcher(72, 'Remy', null)]
+    held.game = {
+      ...held.game,
+      linescore: {
+        ...held.game.linescore!,
+        away: { ...held.game.linescore!.away, runs: [1, 0] }
+      }
+    }
+    await socket.change('playEdits')
+    await waitFor(
+      () => (box.textContent ?? '').includes('Remy'),
+      'the reliever'
+    )
+    expect(box.querySelector('[role="progressbar"]')).equals(null)
+    // A new copy of the line score, for its new column; the rest is as it was.
+    expect(innings()).not.equals(first)
+    expect(stands()).deep.equals(before)
+    expect(at('box-side-home').textContent).includes('Remy')
   })
 
   it('reads the box score again as plays arrive, at most once a period', async function () {

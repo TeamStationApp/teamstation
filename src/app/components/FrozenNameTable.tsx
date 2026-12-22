@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native'
 
 import {
@@ -41,7 +41,8 @@ export function FrozenNameTable<T>({
   compact = false,
   namesGrow = true,
   nameMaxWidth,
-  columnWidth
+  columnWidth,
+  sideways
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -77,11 +78,20 @@ export function FrozenNameTable<T>({
   nameMaxWidth?: number
   /** Every figure's width in rem, for columns that line up; measured otherwise. */
   columnWidth?: number
+  /**
+   * How far across its figures are scrolled, in points, kept here by the
+   * table: another given the same ref opens where this one stood. A table
+   * given none opens at its first column.
+   */
+  sideways?: React.RefObject<number>
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const { fontScale } = useWindowDimensions()
   const width = usePaneWidth()
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  /** Whether its figures have been laid out, and put where `sideways` says. */
+  const placed = useRef(false)
   const measured = total == null ? rows : [...rows, total.row]
   const widths = compact
     ? fittedColumnWidths(columns, measured, 0.8125, fontScale)
@@ -176,9 +186,31 @@ export function FrozenNameTable<T>({
         )}
       </View>
       <ScrollView
+        ref={scroller}
         testID="frozen-figures"
         horizontal
         showsHorizontalScrollIndicator
+        scrollEventThrottle={sideways == null ? undefined : 16}
+        onScroll={
+          sideways == null
+            ? undefined
+            : event => {
+                sideways.current = event.nativeEvent.contentOffset.x
+              }
+        }
+        onContentSizeChange={
+          sideways == null
+            ? undefined
+            : () => {
+                if (placed.current) return
+                placed.current = true
+                if (sideways.current > 0)
+                  scroller.current?.scrollTo({
+                    x: sideways.current,
+                    animated: false
+                  })
+              }
+        }
         style={compact ? styles.compactFigures : styles.figures}
       >
         <View>
