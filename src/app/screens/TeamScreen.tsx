@@ -13,14 +13,13 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   asGameSummary,
   asRosterEntry,
-  type BattingRow,
   type GamesPageQuery,
   type GameSummary,
-  type PitchingRow,
   type RosterEntry,
   type RosterSection,
   type StaffEntry,
@@ -34,11 +33,10 @@ import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail } from '../../common/publicGroups'
 import type { Role } from '../../common/roles'
 import type { SponsoredRow } from '../../common/sponsors/types'
-import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
-  Badge,
   Card,
   CardBand,
   GameRow,
@@ -53,8 +51,6 @@ import {
   Screen,
   SectionHeader,
   SettingsGear,
-  type Stat,
-  StatGrid,
   TeamEmblem,
   useBreakpoint,
   useHeaderHandoff,
@@ -64,8 +60,7 @@ import {
 } from '../components'
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
-import { KindPill } from '../components/KindPill'
+import { ComesIn } from '../components/ComesIn'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -80,9 +75,11 @@ import {
   peopleSubtitle
 } from '../components/PeopleList'
 import type { PinnedHead } from '../components/pinnedHead'
+import { Reveal } from '../components/Reveal'
 import { positionLabel } from '../components/roleLabels'
-import { StatisticsTable } from '../components/StatisticsTable'
 import { ActiveView, TabPages } from '../components/TabPages'
+import { useFadedChange } from '../components/useFadedChange'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { EMPTY_PAGE, type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { lstrings, sprintf, videoCountLabel } from '../locales/strings'
@@ -117,10 +114,10 @@ import { MembershipAccess } from './MembershipAccess'
 import { TeamOrgs } from './OrgsTab'
 import { PublicTeamContent } from './PublicTeamContent'
 import { hasScheduleRsvpLine, ScheduleRsvpControl } from './ScheduleRsvpControl'
-import { battingColumnsFor, pitchingColumnsFor } from './statColumns'
-import { StatsKey } from './StatsKey'
 import { nameGoesBelowControls } from './teamCardLayout'
+import { TeamHero } from './TeamHero'
 import { teamOrgs } from './teamOrgs'
+import { type TeamFigures, TeamStatsTab } from './TeamStatsTab'
 import { rowWindow } from './whenFilter'
 
 /** The first read of each list, which the screen makes as it opens. */
@@ -364,14 +361,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   // refused, the Team tab keeps no empty section and offers no add.
   const [rosterRead, setRosterRead] = useState(false)
   const [choosingPlayer, setChoosingPlayer] = useState(false)
-  const [batting, setBatting] = useState<BattingRow[]>([])
-  const [pitching, setPitching] = useState<PitchingRow[]>([])
-  // The columns each table's games call for.
-  const [battingFlags, setBattingFlags] =
-    useState<StatFlags>(BASEBALL_STAT_FLAGS)
-  const [pitchingFlags, setPitchingFlags] =
-    useState<StatFlags>(BASEBALL_STAT_FLAGS)
-  const [standing, setStanding] = useState<StandingsRow | undefined>(undefined)
+  const [figures, setFigures] = useState(NO_FIGURES)
+  // Which view of the players' figures the Stats tab shows: the simple one
+  // as the page opens, and the one chosen last while it stays open.
+  const [advanced, setAdvanced] = useState(false)
   /** Where this team sits in its division, 1 for first. */
   const [place, setPlace] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(true)
@@ -456,10 +449,14 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
           client.roster(team.id),
           nonMemberView
             ? noRows
-            : client.teamStatsTable(team.id, divisionId ?? undefined),
+            : client.teamStatsTable(team.id, divisionId ?? undefined, {
+                advanced: true
+              }),
           nonMemberView
             ? noRows
-            : client.teamPitchingStatsTable(team.id, divisionId ?? undefined),
+            : client.teamPitchingStatsTable(team.id, divisionId ?? undefined, {
+                advanced: true
+              }),
           divisionId == null
             ? Promise.resolve<StandingsRow[]>([])
             : client.standings(divisionId).catch((error: unknown) => {
@@ -476,11 +473,13 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       if (cancelled) return
       setRoster(loadedRoster)
       setRosterRead(true)
-      setBatting(loadedBatting.lines)
-      setPitching(loadedPitching.lines)
-      setBattingFlags(loadedBatting.statFlags)
-      setPitchingFlags(loadedPitching.statFlags)
-      setStanding(standings.find(row => row.teamId === team.id))
+      setFigures({
+        standing: standings.find(row => row.teamId === team.id),
+        batting: loadedBatting.lines,
+        pitching: loadedPitching.lines,
+        battingFlags: loadedBatting.statFlags,
+        pitchingFlags: loadedPitching.statFlags
+      })
       // The position is the row's place in the standings the server already
       // sorted. Working it out again here is how two screens come to disagree
       // about who is top.
@@ -498,9 +497,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             applyVideos(EMPTY_PAGE).catch(() => undefined)
             setRoster([])
             setRosterRead(false)
-            setBatting([])
-            setPitching([])
-            setStanding(undefined)
+            setFigures(NO_FIGURES)
             setPlace(undefined)
           } else {
             // A list still opening says so, with Retry, not a spinner.
@@ -540,17 +537,78 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     identityWidth ?? width,
     theme.rem(24) * fontScale
   )
-  const identityWords = (
-    <View style={styles.identityText} testID="team-hero-words">
-      <Text style={styles.teamName}>{team.name}</Text>
-      {standing != null && (
-        <Text style={styles.teamMeta}>
-          {standing.w}–{standing.l}
-          {standing.t > 0 ? `–${standing.t}` : ''} · {standing.played} played
-        </Text>
-      )}
-    </View>
+  // What the page draws of its reads. With Reduce Motion on, a change of the
+  // card's arrangement moves all that is under it, so everything drawn waits
+  // for the page to have faded out; a change of what stands above the tab,
+  // or of the Stats tab's sections, for the tab alone to have.
+  const reduced = useMotionPreference(true)
+  const page = useFadedChange(
+    { figures, place, nameBelowControls, heldTeam, error, loading },
+    JSON.stringify([figures.standing != null, place != null, nameBelowControls])
   )
+  const drawn = page.value
+  // Whether the tab's content is on show: its chats are while the rest loads.
+  const contentShown = !drawn.loading || tab === 'chats'
+  const tabFade = useFadedChange(
+    {
+      figures: drawn.figures,
+      heldTeam: drawn.heldTeam,
+      error: drawn.error,
+      loading: drawn.loading && tab === 'chats'
+    },
+    JSON.stringify([
+      drawn.error != null,
+      drawn.heldTeam != null,
+      drawn.loading && tab === 'chats',
+      tab === 'stats' && [
+        drawn.figures.standing != null,
+        drawn.figures.batting.length > 0,
+        drawn.figures.pitching.length > 0
+      ]
+    ]),
+    contentShown ? `${tab} ${page.key}` : undefined
+  )
+  const tabbed = tabFade.value
+  // A visitor's public page waits for nothing.
+  const loadingLine =
+    publicDetail == null && (tab === 'chats' ? tabbed.loading : drawn.loading)
+  // The content that takes the loading line's place fades in there, but not
+  // one that comes with a change of tab, nor under the page's own fade.
+  const before = useRef({ tab, contentShown, page: page.key })
+  const contentComes =
+    contentShown &&
+    !before.current.contentShown &&
+    before.current.tab === tab &&
+    !(reduced && before.current.page !== page.key)
+  useEffect(() => {
+    before.current = { tab, contentShown, page: page.key }
+  })
+  const heroCard = (
+    <TeamHero
+      client={client}
+      team={team}
+      standing={drawn.figures.standing}
+      place={drawn.place}
+      nameBelowControls={drawn.nameBelowControls}
+      arrangement={page.key}
+      follows={follows}
+      managed={onManage != null}
+      gear={
+        onManage == null ? undefined : publicDetail == null ? (
+          <ManageGear
+            client={client}
+            scopeType="team"
+            scopeId={team.id}
+            onPress={onManage}
+          />
+        ) : (
+          <SettingsGear label="Team settings" onPress={onManage} />
+        )
+      }
+      onWidth={setIdentityWidth}
+    />
+  )
+  const columnGap = theme.rem(theme.spaceLgRem)
   // The whole list's, whichever of its rows are loaded.
   const counts = schedule.counts ?? videos.counts
 
@@ -558,7 +616,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   // starts directly under them, the schedule at its next game.
   const { pinned, selectTab } = usePinnedTabs({
     head,
-    ready: !loading,
+    ready: !drawn.loading,
     tab,
     anchorOnRow: tab === 'schedule' && schedule.anchorId != null
   })
@@ -604,100 +662,60 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   return (
     <Screen {...pinned.screen} pagedList>
       <CardBand part={pinned.cardBand}>
-        <Card style={styles.identity}>
-          <View
-            style={[
-              styles.identityTop,
-              nameBelowControls && styles.identityTopCompact
-            ]}
-            onLayout={event => {
-              setIdentityWidth(event.nativeEvent.layout.width)
-            }}
-          >
-            <TeamEmblem
-              teamId={team.id}
-              uri={team.logoUrl}
-              name={team.name}
-              size={3.5}
-            />
-            {nameBelowControls ? (
-              <View style={styles.identitySpace} />
-            ) : (
-              identityWords
-            )}
-            {place != null && onManage != null && (
-              <Badge label={placeLabel(place)} tone="honour" />
-            )}
-            <View
-              testID="team-card-end"
-              style={[
-                styles.identityEnd,
-                place == null && onManage == null && styles.identityEndLevel,
-                onManage != null && styles.identityEndRow
-              ]}
-            >
-              <KindPill label="Team" />
-              {place != null && onManage == null && (
-                <Badge label={placeLabel(place)} tone="honour" />
-              )}
-              {follows && (
-                <FollowButton
-                  client={client}
-                  group={{ kind: 'team', id: team.id }}
-                  name={team.name}
-                />
-              )}
-              {onManage != null && (
-                <View testID="team-card-gear" style={styles.gear}>
-                  {publicDetail == null ? (
-                    <ManageGear
-                      client={client}
-                      scopeType="team"
-                      scopeId={team.id}
-                      onPress={onManage}
-                    />
-                  ) : (
-                    <SettingsGear label="Team settings" onPress={onManage} />
-                  )}
-                </View>
-              )}
-            </View>
-          </View>
-          {nameBelowControls && identityWords}
+        <Card>
+          <Animated.View style={page.style}>{heroCard}</Animated.View>
         </Card>
       </CardBand>
 
       <PillBand part={pinned.pillBand}>
-        <PillTabs
-          tabs={tabs}
-          selected={tab}
-          onSelect={selected => {
-            chooseTab(selected)
-          }}
-          size="compact"
-          accessibilityLabel="Team sections"
-        />
+        <Animated.View style={page.style}>
+          <PillTabs
+            tabs={tabs}
+            selected={tab}
+            onSelect={selected => {
+              chooseTab(selected)
+            }}
+            size="compact"
+            accessibilityLabel="Team sections"
+          />
+        </Animated.View>
       </PillBand>
 
-      {heldTeam != null && (
-        <HeldGameNotice
-          held={heldTeam}
-          testID="heldTeamNotice"
-          consequence={HELD_TEAM_CONSEQUENCE}
-          // Its hold going reloads the roster (above).
-          onSettled={() => undefined}
-        >
-          <Text
-            accessibilityRole="alert"
-            testID="heldTeamMessage"
-            style={styles.held}
-          >
-            {heldTeam.text}
-          </Text>
-        </HeldGameNotice>
-      )}
-      {error != null && <Text style={styles.error}>{error}</Text>}
-      {loading && <Text style={styles.muted}>Loading…</Text>}
+      <Reveal shown={tabbed.heldTeam != null} gapAfter={columnGap}>
+        {tabbed.heldTeam != null && (
+          <Animated.View style={page.style}>
+            <HeldGameNotice
+              held={tabbed.heldTeam}
+              testID="heldTeamNotice"
+              consequence={HELD_TEAM_CONSEQUENCE}
+              // Its hold going reloads the roster (above).
+              onSettled={() => undefined}
+            >
+              <Text
+                accessibilityRole="alert"
+                testID="heldTeamMessage"
+                style={styles.held}
+              >
+                {tabbed.heldTeam.text}
+              </Text>
+            </HeldGameNotice>
+          </Animated.View>
+        )}
+      </Reveal>
+      <Reveal shown={tabbed.error != null} gapAfter={columnGap}>
+        <Animated.View style={page.style}>
+          <Text style={styles.error}>{tabbed.error}</Text>
+        </Animated.View>
+      </Reveal>
+      {/*
+        The content takes its place, and it fades out where it stands. Over
+        the chats, on show while the rest loads, it shrinks out with its gap.
+      */}
+      <Reveal shown={loadingLine} still={tab !== 'chats'} gapAfter={columnGap}>
+        <Animated.View style={page.style}>
+          <Text style={styles.muted}>Loading…</Text>
+        </Animated.View>
+      </Reveal>
 
       {/* Kept built: a team's schedule runs the length of its division. */}
       {publicDetail != null && (
@@ -728,171 +746,139 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
         </TabPages>
       )}
 
-      {(!loading || tab === 'chats') && publicDetail == null && (
+      {contentShown && publicDetail == null && (
         <TabPages keep page={tab} index={tabIndex}>
           <PinnedContent
             key={tab}
             part={pinned.content}
             testID="teamTabContent"
           >
-            {tab === 'orgs' && orgsTab}
-            {tab === 'chats' && (
-              <ChatLinks
-                chats={props.chats ?? []}
-                onOpen={props.onOpenChat}
-                onLoadPreview={props.onLoadChatPreview}
-              />
-            )}
-            {tab === 'videos' && (
-              <View style={styles.section}>
-                <SectionHeader
-                  title="Game video library"
-                  note={`${counts?.withVideo ?? 0} with video`}
-                />
-                <VideoRows
-                  list={videos}
-                  teamId={team.id}
-                  nonMemberView={nonMemberView}
-                  onOpen={openGame}
-                  onRetry={reload}
-                />
-              </View>
-            )}
-
-            {tab === 'schedule' && (
-              // The pinned head's own: let go while the page is kept.
-              <ActiveView
-                style={styles.section}
-                ref={pinned.rowSection.ref}
-                onLayout={pinned.rowSection.handleLayout}
-              >
-                <SectionHeader
-                  title="Schedule"
-                  note={`${counts?.total ?? 0} games, ${counts?.upcoming ?? 0} to play`}
-                />
-                <ScheduleRows
-                  client={client}
-                  list={schedule}
-                  sponsored={sponsored.rows}
-                  teamId={team.id}
-                  nonMemberView={nonMemberView}
-                  nextRow={pinned.nextRow}
-                  onOpen={openGame}
-                  onCreateGame={onCreateGame}
-                  onRetry={reload}
-                />
-              </ActiveView>
-            )}
-
-            {tab === 'team' && (
-              <>
-                <PeopleList
-                  people={roster}
-                  kept={rosterRead ? TEAM_KEPT : undefined}
-                  adds={
-                    rosterRead
-                      ? {
-                          ...(onAddPeople == null
-                            ? {}
-                            : peopleAdds(team.name, onAddPeople)),
-                          ...(onAddPlayer == null
-                            ? {}
-                            : {
-                                player: {
-                                  label: lstrings.people_add_player,
-                                  accessibilityLabel: sprintf(
-                                    lstrings.people_add_player_to,
-                                    team.name
-                                  ),
-                                  onPress: () => {
-                                    setChoosingPlayer(true)
-                                  }
-                                }
-                              })
-                        }
-                      : undefined
-                  }
-                  onOpen={person => {
-                    // A player has a page, for anybody who may see it: a
-                    // non-member is answered `404` there, so their rows open
-                    // nothing. Your own other row opens your profile even
-                    // when you do not manage people. Anybody else's does, for
-                    // the team's administrators, coaches and assistants.
-                    if (
-                      person.isPlayer &&
-                      !nonMemberView &&
-                      onOpenPlayer != null
-                    )
-                      return () => {
-                        onOpenPlayer(person.userId, person.shortName, {
-                          onTeam: team.id
-                        })
-                      }
-                    if (
-                      !nonMemberView &&
-                      onOpenPerson != null &&
-                      (person.self || managesPeople)
-                    )
-                      return () => {
-                        onOpenPerson(person.userId, person.shortName, team.id)
-                      }
-                    return undefined
-                  }}
-                />
-              </>
-            )}
-
-            {tab === 'stats' && (
-              <View style={styles.section}>
-                <SectionHeader title="Division performance" />
-                <Card>
-                  <StatGrid stats={divisionStats(standing)} columns={2} />
-                </Card>
-
-                {/*
-                A non-member sees how the team is doing, and not how each player
-                is: the batting and pitching are kept for members.
-              */}
-                {nonMemberView ? (
-                  membershipAccess
-                ) : (
-                  <>
-                    <SectionHeader
-                      title="Batting"
-                      note={`${batting.length} players`}
+            <Animated.View style={page.style}>
+              <ComesIn comes={contentComes}>
+                <Animated.View style={[styles.tabContent, tabFade.style]}>
+                  {tab === 'orgs' && orgsTab}
+                  {tab === 'chats' && (
+                    <ChatLinks
+                      chats={props.chats ?? []}
+                      onOpen={props.onOpenChat}
+                      onLoadPreview={props.onLoadChatPreview}
                     />
-                    {batting.length === 0 ? (
-                      <Empty text="No plays have been ingested for this team yet." />
-                    ) : (
-                      <Card flush>
-                        <StatisticsTable
-                          rows={batting}
-                          columns={battingColumnsFor(battingFlags)}
-                          onOpen={openStatsPlayer}
-                        />
-                        <StatsKey kind="batting" flags={battingFlags} />
-                      </Card>
-                    )}
-                    {pitching.length > 0 && (
-                      <>
-                        <SectionHeader
-                          title="Pitching"
-                          note={`${pitching.length} players`}
-                        />
-                        <Card flush>
-                          <StatisticsTable
-                            rows={pitching}
-                            columns={pitchingColumnsFor(pitchingFlags)}
-                            onOpen={openStatsPlayer}
-                          />
-                          <StatsKey kind="pitching" flags={pitchingFlags} />
-                        </Card>
-                      </>
-                    )}
-                  </>
-                )}
-              </View>
-            )}
+                  )}
+                  {tab === 'videos' && (
+                    <View style={styles.section}>
+                      <SectionHeader
+                        title="Game video library"
+                        note={`${counts?.withVideo ?? 0} with video`}
+                      />
+                      <VideoRows
+                        list={videos}
+                        teamId={team.id}
+                        nonMemberView={nonMemberView}
+                        onOpen={openGame}
+                        onRetry={reload}
+                      />
+                    </View>
+                  )}
+
+                  {tab === 'schedule' && (
+                    // The pinned head's own: let go while the page is kept.
+                    <ActiveView
+                      style={styles.section}
+                      ref={pinned.rowSection.ref}
+                      onLayout={pinned.rowSection.handleLayout}
+                    >
+                      <SectionHeader
+                        title="Schedule"
+                        note={`${counts?.total ?? 0} games, ${counts?.upcoming ?? 0} to play`}
+                      />
+                      <ScheduleRows
+                        client={client}
+                        list={schedule}
+                        sponsored={sponsored.rows}
+                        teamId={team.id}
+                        nonMemberView={nonMemberView}
+                        nextRow={pinned.nextRow}
+                        onOpen={openGame}
+                        onCreateGame={onCreateGame}
+                        onRetry={reload}
+                      />
+                    </ActiveView>
+                  )}
+
+                  {tab === 'team' && (
+                    <>
+                      <PeopleList
+                        people={roster}
+                        kept={rosterRead ? TEAM_KEPT : undefined}
+                        adds={
+                          rosterRead
+                            ? {
+                                ...(onAddPeople == null
+                                  ? {}
+                                  : peopleAdds(team.name, onAddPeople)),
+                                ...(onAddPlayer == null
+                                  ? {}
+                                  : {
+                                      player: {
+                                        label: lstrings.people_add_player,
+                                        accessibilityLabel: sprintf(
+                                          lstrings.people_add_player_to,
+                                          team.name
+                                        ),
+                                        onPress: () => {
+                                          setChoosingPlayer(true)
+                                        }
+                                      }
+                                    })
+                              }
+                            : undefined
+                        }
+                        onOpen={person => {
+                          // A player has a page, for anybody who may see it: a
+                          // non-member is answered `404` there, so their rows open
+                          // nothing. Your own other row opens your profile even
+                          // when you do not manage people. Anybody else's does, for
+                          // the team's administrators, coaches and assistants.
+                          if (
+                            person.isPlayer &&
+                            !nonMemberView &&
+                            onOpenPlayer != null
+                          )
+                            return () => {
+                              onOpenPlayer(person.userId, person.shortName, {
+                                onTeam: team.id
+                              })
+                            }
+                          if (
+                            !nonMemberView &&
+                            onOpenPerson != null &&
+                            (person.self || managesPeople)
+                          )
+                            return () => {
+                              onOpenPerson(
+                                person.userId,
+                                person.shortName,
+                                team.id
+                              )
+                            }
+                          return undefined
+                        }}
+                      />
+                    </>
+                  )}
+
+                  {tab === 'stats' && (
+                    <TeamStatsTab
+                      figures={tabbed.figures}
+                      advanced={advanced}
+                      onAdvanced={setAdvanced}
+                      onOpen={openStatsPlayer}
+                      instead={nonMemberView ? membershipAccess : undefined}
+                    />
+                  )}
+                </Animated.View>
+              </ComesIn>
+            </Animated.View>
           </PinnedContent>
         </TabPages>
       )}
@@ -935,6 +921,14 @@ const TEAM_KEPT: readonly RosterSection[] = [
   'player',
   'spectator'
 ]
+
+const NO_FIGURES: TeamFigures = {
+  standing: undefined,
+  batting: [],
+  pitching: [],
+  battingFlags: BASEBALL_STAT_FLAGS,
+  pitchingFlags: BASEBALL_STAT_FLAGS
+}
 
 const NO_ROWS: readonly SponsoredRow[] = []
 
@@ -1134,22 +1128,6 @@ function VideoRows(props: {
 export const rosterSubtitle = peopleSubtitle
 export { inheritedPill }
 
-/** `1st Place`, `2nd Place`, `11th Place`. */
-function placeLabel(place: number): string {
-  const rest = place % 100
-  const suffix =
-    rest >= 11 && rest <= 13
-      ? 'th'
-      : place % 10 === 1
-        ? 'st'
-        : place % 10 === 2
-          ? 'nd'
-          : place % 10 === 3
-            ? 'rd'
-            : 'th'
-  return `${place}${suffix} Place`
-}
-
 const GameCard = memo(function GameCard(props: {
   game: GameSummary
   mode: 'schedule' | 'videos'
@@ -1315,45 +1293,6 @@ function Empty(props: { text: string }): React.ReactElement {
   )
 }
 
-/** `.313`, the way a batting average is written, or `—` when there is none. */
-function rate(value: number | undefined): string {
-  if (value == null) return '—'
-  return value.toFixed(3).replace(/^0/, '')
-}
-
-function divisionStats(standing: StandingsRow | undefined): Stat[] {
-  if (standing == null) {
-    return [{ label: 'Record', value: '—', note: 'No standings yet' }]
-  }
-  const perGame = (total: number): string =>
-    standing.played === 0 ? '—' : `${(total / standing.played).toFixed(1)} / gm`
-  return [
-    {
-      label: 'Record',
-      value: `${standing.w}–${standing.l}${standing.t > 0 ? `–${standing.t}` : ''}`,
-      note: `${standing.played} played`
-    },
-    {
-      label: 'Win %',
-      value: standing.winningPct == null ? '—' : rate(standing.winningPct)
-    },
-    {
-      label: 'Runs for',
-      value: String(standing.runsFor),
-      note: perGame(standing.runsFor)
-    },
-    {
-      label: 'Runs against',
-      value: String(standing.runsAgainst),
-      note: perGame(standing.runsAgainst)
-    },
-    {
-      label: 'Run diff',
-      value: `${standing.runDifferential >= 0 ? '+' : ''}${standing.runDifferential}`
-    }
-  ]
-}
-
 const getStyles = cacheStyles((theme: Theme) => ({
   headerHandoff: {
     flexDirection: 'row',
@@ -1370,73 +1309,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   section: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  identity: {
-    gap: theme.rem(theme.spaceMdRem)
-  },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceMdRem)
-  },
-  identityTopCompact: { gap: theme.rem(theme.spaceSmRem) },
-  identitySpace: { flex: 1 },
-  crest: {
-    width: theme.rem(3.25),
-    height: theme.rem(3.25),
-    borderRadius: theme.rem(theme.radiusRem),
-    backgroundColor: theme.scoreboardBackground,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  crestText: {
-    fontFamily: theme.boldTextFont,
-    fontSize: theme.rem(1),
-    fontWeight: '700',
-    color: theme.scoreboardAccentColor
-  },
-  publicGear: {
-    width: theme.rem(2),
-    height: theme.rem(2),
-    borderRadius: theme.rem(1),
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.containerBackgroundColor
-  },
-  // As tall as the row, the place pinned to its top and the gear or Follow
-  // to its bottom.
-  identityEnd: {
-    alignSelf: 'stretch',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: theme.rem(theme.spaceXsRem)
-  },
-  identityEndLevel: {
-    alignSelf: 'center'
-  },
-  // The kind pill to the left of the gear.
-  identityEndRow: {
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  // The bottom corner, with or without a place above it.
-  gear: {
-    alignSelf: 'flex-start'
-  },
-  identityText: {
-    flex: 1,
-    gap: theme.rem(0.125)
-  },
-  teamName: {
-    fontFamily: theme.boldTextFont,
-    fontSize: theme.rem(1.5),
-    fontWeight: '700',
-    letterSpacing: theme.rem(-0.02),
-    color: theme.primaryTextColor
-  },
-  teamMeta: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.875),
-    color: theme.secondaryTextColor
+  // The gaps of the view that holds a tab (`PinnedContent`), inside it.
+  tabContent: {
+    gap: theme.rem(theme.spaceLgRem)
   },
   divider: {
     height: 1,
