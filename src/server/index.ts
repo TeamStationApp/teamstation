@@ -1252,13 +1252,16 @@ function runWorker(): void {
         rateStore.close()
         clearInterval(rateSummary)
         metrics?.flush()
-        await stopAnalytics()
         await stopLogging()
         await stopRelay(relay)
         await feed.close()
         await rosterCache.close()
         await pushQueue.close()
         await Promise.all([quit(playlistSubscriber), quit(playlistClient)])
+        // Last before the pool: a prune still running holds one of its
+        // connections, and waiting on it first would let a blocked prune run
+        // out the stop deadline before the closes above.
+        await stopAnalytics()
         await db.destroy()
       },
       cutConnectionsMs: WORKER_CUT_CONNECTIONS_MS,

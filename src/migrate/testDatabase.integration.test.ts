@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { promisify } from 'node:util'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
@@ -9,9 +10,54 @@ import type { Migration } from './runner'
 import {
   createMigratedDatabase,
   dropDatabases,
+  dropLater,
+  host,
+  queueDrained,
+  sweepOrphans,
   testDatabaseUrl,
   testDatabaseUrlOf
 } from './testDatabase'
+
+/**
+ * Watches the drops of the databases `ours` names that a pool sends while
+ * `run` runs: how many ran at once at most, and the pool each ran on. The
+ * patch is process-wide, so a drop of any other database (this process's
+ * harness sweep, another file's queued drop) is passed through uncounted.
+ */
+async function watchDrops(
+  ours: (sql: string) => boolean,
+  run: () => Promise<void>
+): Promise<{ most: number; pools: Pool[] }> {
+  const query = Reflect.get(Pool.prototype, 'query') as (
+    this: Pool,
+    ...args: unknown[]
+  ) => Promise<unknown>
+  let now = 0
+  let most = 0
+  const pools: Pool[] = []
+  const watched = async function (
+    this: Pool,
+    ...args: unknown[]
+  ): Promise<unknown> {
+    const text = String(args[0])
+    if (!text.startsWith('drop database') || !ours(text))
+      return await query.apply(this, args)
+    pools.push(this)
+    most = Math.max(most, ++now)
+    try {
+      return await query.apply(this, args)
+    } finally {
+      now--
+    }
+  }
+  Reflect.set(Pool.prototype, 'query', watched)
+  try {
+    await run()
+  } finally {
+    Reflect.set(Pool.prototype, 'query', query)
+  }
+  return { most, pools }
+}
 
 describe('migrated scratch databases from a template', function () {
   this.timeout(30000)
@@ -134,5 +180,119 @@ describe('migrated scratch databases from a template', function () {
     await create('sweep', schema('sweep'))
     expect(await databases(orphan)).deep.equals([])
     expect(await databases(elsewhere)).deep.equals([elsewhere])
+  })
+
+  it("drops this host's harness databases whose process has exited, and keeps the rest", async () => {
+    const otherHost = host === 'ffffff' ? 'eeeeee' : 'ffffff'
+    const exited = Number(
+      execFileSync(process.execPath, ['-p', 'process.pid'], {
+        encoding: 'utf8'
+      })
+    )
+    const stamp = run.replace('_', 'x')
+    const orphan = `account_test_${stamp}_1_${host}_${exited}`
+    const live = `account_test_${stamp}_2_${host}_${process.pid}`
+    const elsewhere = `account_test_${stamp}_3_${otherHost}_${exited}`
+    const old = `account_test_${stamp}_4`
+    for (const name of [orphan, live, elsewhere, old])
+      await admin.query(`create database ${name}`)
+    made.push(live, elsewhere, old)
+    // A prefix only this case uses takes a lock of its own, so the case never
+    // waits behind another process's harness sweep; sweepOrphans returns once
+    // its own drops have ended.
+    await sweepOrphans(`account_test_${stamp}_`)
+    expect(await databases(`account\\_test\\_${stamp}\\_%`)).deep.equals([
+      live,
+      elsewhere,
+      old
+    ])
+  })
+
+  it("sweeps this host's orphan harness databases once a process, from its first harness", async function () {
+    // Two harnesses in a fresh process, whose first harness starts the sweep:
+    // it reads the account_test_ orphans once, and the second reads none.
+    this.timeout(180000)
+    const script = `
+      const { Pool } = require('pg')
+      const query = Pool.prototype.query
+      let reads = 0
+      Pool.prototype.query = function (...args) {
+        if (String(args[0]).startsWith('select datname from pg_database') &&
+            args[1]?.[0] === 'account_test_') reads++
+        return query.apply(this, args)
+      }
+      const { accountHarness } = require(${JSON.stringify(require.resolve('../test/accountHarness'))})
+      const { dropsDone } = require(${JSON.stringify(require.resolve('./testDatabase'))})
+      ;(async () => {
+        const first = await accountHarness()
+        const second = await accountHarness()
+        await first.close()
+        await second.close()
+        await dropsDone()
+        console.log('READS ' + reads)
+        process.exit(0)
+      })().catch(error => {
+        console.error(error)
+        process.exit(1)
+      })`
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['-r', require.resolve('sucrase/register'), '-e', script],
+      { encoding: 'utf8', env: process.env, timeout: 170000 }
+    )
+    expect(/^READS (\d+)$/m.exec(stdout)?.[1]).equals('1')
+  })
+
+  it('drops queued databases at most 8 at a time, then ends its pool and opens another for the next', async () => {
+    const names = Array.from(
+      { length: 12 },
+      (_, i) => `teamstation_droptest_${run}_${i}`
+    )
+    for (const name of names) await admin.query(`create database ${name}`)
+    const ours = (sql: string): boolean =>
+      sql.includes(`teamstation_droptest_${run}_`)
+    const first = await watchDrops(ours, async () => {
+      for (const name of names.slice(0, 11)) dropLater(name)
+      await queueDrained()
+    })
+    expect(first.most).lessThanOrEqual(8)
+    expect(first.most).greaterThan(1)
+    expect(new Set(first.pools).size).equals(1)
+    expect(first.pools[0].ended).equals(true)
+    const next = await watchDrops(ours, async () => {
+      dropLater(names[11])
+      await queueDrained()
+    })
+    expect(next.pools).length(1)
+    expect(next.pools[0]).not.equals(first.pools[0])
+    expect(next.pools[0].ended).equals(true)
+    expect(await databases(`teamstation\\_droptest\\_${run}\\_%`)).deep.equals(
+      []
+    )
+  })
+
+  it('logs a drop that fails with its name, and drops the names after it', async () => {
+    const name = `teamstation_droptest_${run}_after`
+    await admin.query(`create database ${name}`)
+    const error = console.error
+    const logged: string[] = []
+    console.error = (...args: unknown[]) => {
+      logged.push(args.map(String).join(' '))
+    }
+    try {
+      // Not a name Postgres takes: the drop fails.
+      dropLater('1_not_a_name')
+      dropLater(name)
+      await queueDrained()
+    } finally {
+      console.error = error
+    }
+    // Only this case's lines: the harness sweep logs its own failures.
+    const ours = logged.filter(
+      line => line.includes('1_not_a_name') || line.includes(name)
+    )
+    expect(ours).length(1)
+    expect(ours[0]).contains('1_not_a_name')
+    expect(await databases(name)).deep.equals([])
   })
 })

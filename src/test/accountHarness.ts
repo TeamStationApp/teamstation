@@ -15,7 +15,11 @@ import { userIdOfGumbo } from '../common/userId'
 import { migrations } from '../migrate/migrations'
 import {
   createMigratedDatabase,
-  testDatabaseUrl
+  dropLater,
+  host,
+  sweepOrphanHarnesses,
+  testDatabaseUrl,
+  waitForNoSessions
 } from '../migrate/testDatabase'
 import { databaseShareStore, MarkedShare } from '../server/auth/passwords'
 import { createSession } from '../server/auth/sessions'
@@ -73,7 +77,11 @@ export async function accountHarness(
   mountExtra?: MountExtra,
   schema = migrations
 ): Promise<AccountHarness> {
-  const name = `account_test_${Date.now()}_${Math.floor(Math.random() * 100000)}`
+  // Named for this host and process, so the next process on this host drops
+  // it if this one exits first; the first harness of a process starts that
+  // sweep, and no harness waits for it.
+  sweepOrphanHarnesses().catch(() => {})
+  const name = `account_test_${Date.now()}_${Math.floor(Math.random() * 100000)}_${host}_${process.pid}`
   const admin = new Pool({ connectionString: testDatabaseUrl })
   // Deliberately fail, never skip: this feature's coverage needs PostgreSQL.
   await createMigratedDatabase(admin, name, schema)
@@ -391,8 +399,16 @@ export async function accountHarness(
         })
       )
       await db.destroy()
-      await admin.query(`drop database ${name}`)
-      await admin.end()
+      try {
+        // A client the test leaked fails the test's own hook here; the drop
+        // would otherwise end its session later, in another test.
+        await waitForNoSessions(admin, name)
+      } finally {
+        await admin.end()
+      }
+      // The drop waits for a checkpoint, seconds on a busy cluster: it runs
+      // after the hook, on the process's drop queue.
+      dropLater(name)
     }
   }
 }

@@ -165,7 +165,45 @@ exports.mochaHooks = {
     globalThis.localStorage.clear()
     window.history.replaceState(null, '', '/')
   },
-  afterAll() {
+  async afterAll() {
     dom.window.close()
+    await testDatabaseDrops(this)
+  }
+}
+
+/** How long the process's end waits for its queued test database drops. */
+const DROPS_WAIT_MS = 60000
+
+/**
+ * Waits, once the process's tests are done, for the test database drops it
+ * queued (`dropLater`) and its orphan sweep: mocha's `--exit` ends the process
+ * as soon as this hook returns, before a drop still queued has run. A slow
+ * cluster gets DROPS_WAIT_MS, never a failed hook; what is left then is the
+ * next process's orphan sweep's. A process that never loaded the queue queued
+ * nothing.
+ */
+async function testDatabaseDrops(context) {
+  const queue =
+    require.cache[
+      require('node:path').join(__dirname, '../migrate/testDatabase.ts')
+    ]
+  if (queue == null) return
+  context.timeout(DROPS_WAIT_MS + 5000)
+  const waited = new AbortController()
+  try {
+    await Promise.race([
+      queue.exports.dropsDone(),
+      require('node:timers/promises')
+        .setTimeout(DROPS_WAIT_MS, undefined, { signal: waited.signal })
+        .then(() => {
+          console.error(
+            `test database drops still running after ${DROPS_WAIT_MS} ms; the next process sweeps them`
+          )
+        })
+        // Aborted once the drops are done.
+        .catch(() => {})
+    ])
+  } finally {
+    waited.abort()
   }
 }

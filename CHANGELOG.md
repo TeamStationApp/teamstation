@@ -79,6 +79,8 @@
 - fixed: Test infrastructure: the unit test of a machine forward's drops in a row drops each forward once the forward has taken it, so it no longer fails now and then on a busy machine
 - fixed: Test infrastructure: the notification tab page tests hold each page to the database round trips and rows it costs, not the time it takes, so a busy test machine no longer fails their budget, and they run beside the other integration files again
 - fixed: Test infrastructure: the Tess confirm stream test waits for its own change's audit row, so an earlier test's row no longer ends the wait before the write lands
+- fixed: Test infrastructure: the analytics process test's teardown waits for the application's whole process group to stop, and the account harness drops its database after the hook, on a queue of its process that the process waits for before it exits, rather than waiting in the hook for the drop's checkpoint, so a busy test machine no longer times out its after hook
+- fixed: Analytics: stopping the server waits for a running prune of old analytics, and prunes never overlap
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all

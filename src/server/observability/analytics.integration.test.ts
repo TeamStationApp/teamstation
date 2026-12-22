@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
@@ -58,6 +58,82 @@ async function fails(run: () => Promise<unknown>): Promise<void> {
   expect(failed).equals(true)
 }
 
+/** Whether any process of group `group` is still running. */
+function groupRuns(group: number): boolean {
+  try {
+    process.kill(-group, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Waits until the stopped application's whole process group is gone: its
+ * primary has exited, and with it every worker and the stats builder, or
+ * they would hold sessions on the test's database past the test. One left
+ * running after its stop is the application's fault, so the test kills the
+ * group and fails naming what was left.
+ */
+async function stoppedWhole(group: number): Promise<void> {
+  try {
+    await eventually(
+      "the application's processes after its stop",
+      async () => groupRuns(group),
+      runs => !runs
+    )
+  } catch {
+    const left = execFileSync('ps', ['-eo', 'pid=,pgid=,args='], {
+      encoding: 'utf8'
+    })
+      .split('\n')
+      .filter(line => line.trim().split(/\s+/)[1] === String(group))
+      .map(line => line.trim())
+    try {
+      process.kill(-group, 'SIGKILL')
+    } catch {
+      // The group ended between the read and the kill.
+    }
+    throw new Error(
+      'The application left processes after its stop: ' + left.join('; ')
+    )
+  }
+}
+
+/**
+ * Keeps a detached group tied to this process while it runs: its own group
+ * no longer gets the terminal's Ctrl-C, so a SIGINT or SIGTERM this process
+ * gets is sent on to the group before this process stops as it would have,
+ * and an exit (mocha's `--exit`) kills the group. The returned function
+ * unties it once the group is gone.
+ */
+function tiedTo(group: number): () => void {
+  const signalGroup = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-group, signal)
+    } catch {
+      // The group has already ended.
+    }
+  }
+  const forward = (signal: NodeJS.Signals): void => {
+    signalGroup(signal)
+    untie()
+    process.kill(process.pid, signal)
+  }
+  const kill = (): void => {
+    signalGroup('SIGKILL')
+  }
+  const untie = (): void => {
+    process.off('SIGINT', forward)
+    process.off('SIGTERM', forward)
+    process.off('exit', kill)
+  }
+  process.on('SIGINT', forward)
+  process.on('SIGTERM', forward)
+  process.on('exit', kill)
+  return untie
+}
+
 describe('analytics PostgreSQL and HTTP isolation', function () {
   this.timeout(60000)
   let h: AccountHarness,
@@ -66,14 +142,15 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
     readerPool: Pool,
     server: Server,
     origin: string,
-    dbUrl: string
+    dbUrl: string,
+    database: string
   const role = 'analytics_test_' + randomBytes(6).toString('hex')
   const password = randomBytes(24).toString('hex')
   const actor = { userId: userIdOfGumbo(101), isAdmin: false, scopes: [] }
   const admin = { userId: userIdOfGumbo(102), isAdmin: true, scopes: [] }
   before(async () => {
     h = await accountHarness()
-    const database = (
+    database = (
       await sql<{ name: string }>`SELECT current_database() AS name`.execute(
         h.db
       )
@@ -135,6 +212,12 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       )
     await reader?.close()
     await readerPool?.end()
+    // The role's grants go while the database is there: the harness drops it
+    // after the hook, so the role would still have them at its DROP ROLE.
+    if (owner != null && database != null)
+      await owner.query(
+        `REVOKE ALL ON DATABASE ${database} FROM ${role}; DROP OWNED BY ${role}`
+      )
     await owner?.end()
     await h?.close()
     const cleanup = new Pool({ connectionString: testDatabaseUrl })
@@ -610,11 +693,19 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
         require.resolve('sucrase/register'),
         resolvePath('src/server/index.ts')
       ],
-      { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] }
+      // Its own process group: the primary, its workers and its stats
+      // builder, so the test can wait for every one of them to be gone.
+      {
+        cwd: root,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true
+      }
     )
     const exited = new Promise<number | null>(resolve =>
       child.once('exit', resolve)
     )
+    const untie = tiedTo(child.pid!)
     try {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -659,7 +750,13 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
     } finally {
       child.kill('SIGTERM')
       await exited
-      await rm(root, { recursive: true, force: true })
+      try {
+        await stoppedWhole(child.pid!)
+      } finally {
+        // The group is gone, or stoppedWhole killed it.
+        untie()
+        await rm(root, { recursive: true, force: true })
+      }
     }
     await owner.query(
       "INSERT INTO analytics.events(occurred_at,event_id,app,event_name,schema_revision,properties) VALUES(now()-interval '181 days',$1,'TS','session_started',1,'{}')",
