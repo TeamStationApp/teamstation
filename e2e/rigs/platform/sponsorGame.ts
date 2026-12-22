@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 
 import { expect } from 'chai'
@@ -26,8 +25,9 @@ import { still } from './sponsorMedia'
 /**
  * The sponsor scenarios' game on a pool stack (#220), made through the
  * stack's own routes rather than a publisher droplet: the `sponsors` world's
- * Yankees @ Red Sox, a recording of it made by the `remux` route's
- * `single-file` action, marked live while the AL admin scores a half-inning
+ * Yankees @ Red Sox, a recording of it taken in by the `remux` route's
+ * `recording` action (the app's own ingest, which assigns the game's sponsor
+ * logo as an upload's is), marked live while the AL admin scores a half-inning
  * through the API as the scoring screen does, so the reel sweep places the
  * American League's 12-second reel after it, and ready again once the reel
  * has played. The reel and logo are the route's generated media
@@ -232,8 +232,55 @@ async function reelsRead(
   return answer!
 }
 
+/** How long before now the recorded reel game's recording begins. */
+export const REEL_LEAD_MS = 60_000
+
 /**
- * The recorded reel game: a five-minute recording begun a minute ago, live
+ * When the recorded reel game's recording begins: a minute before `nowMs`,
+ * but never before the league's logo was accepted (`acceptedAtMs`), since
+ * the ingest assigns only a logo accepted by the time the recording began
+ * (`src/server/sponsors/logos.ts`, `accepted_at <= began`). A second after
+ * the acceptance when that is later.
+ */
+export function reelStart(nowMs: number, acceptedAtMs?: number): number {
+  const lead = nowMs - REEL_LEAD_MS
+  return acceptedAtMs == null ? lead : Math.max(lead, acceptedAtMs + 1000)
+}
+
+/**
+ * The recorded reel game's five-minute recording, taken in by the stack's
+ * `recording` action from `reelStart`: the latest accepted logo of the
+ * setup's league, if any, read first. Answers the video and its start.
+ */
+export async function reelRecording(
+  setup: {
+    control: Pick<StackControl, 'sql' | 'remux'>
+    gameId: string
+    league: string
+  },
+  nowMs: number
+): Promise<{ videoId: string; startAt: number }> {
+  const { rows } = await setup.control.sql(
+    'select max(accepted_at) as accepted_at from sponsor_logos where league_id = $1',
+    [setup.league]
+  )
+  const accepted = rows[0]?.accepted_at
+  const startAt = reelStart(
+    nowMs,
+    accepted == null ? undefined : new Date(accepted as string | Date).getTime()
+  )
+  const { videoId } = await stackMedia(setup.control).recording({
+    gameId: setup.gameId,
+    title: 'Sponsor camera',
+    startAt: new Date(startAt).toISOString(),
+    seconds: 300
+  })
+  return { videoId, startAt }
+}
+
+/**
+ * The recorded reel game: a five-minute recording begun a minute ago (or
+ * just after its logo was accepted, `reelStart`), live
  * while the top half ends, so the sweep places the reel ten seconds later,
  * then ready once the reel has played out. Answers the recording's id, the
  * reel's placement and where it starts in the recording, in seconds.
@@ -251,14 +298,7 @@ export async function recordedReelGame(
     new Date(Date.now() + 3_600_000).toISOString(),
     setup.gameId
   ])
-  const startAt = Date.now() - 60_000
-  const { videoId } = await stackMedia(setup.control).singleFile({
-    videoId: `vid_sponsor${randomUUID().replaceAll('-', '').slice(0, 16)}`,
-    gameId: setup.gameId,
-    title: 'Sponsor camera',
-    startAt: new Date(startAt).toISOString(),
-    seconds: 300
-  })
+  const { videoId, startAt } = await reelRecording(setup, Date.now())
   let placement: { id: string; reelId: string; startMs: number }
   await setup.control.sql("update videos set status = 'live' where id = $1", [
     videoId
