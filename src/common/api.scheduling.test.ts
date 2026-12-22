@@ -54,8 +54,7 @@ const SETUP: ScheduleSetup = {
       year: 2027,
       timezone: 'UTC',
       participants: 7,
-      exhibitionTeams: 2,
-      teams: [{ id: 'tem_a', name: 'Demo Hawks', exhibition: false }],
+      teams: [{ id: 'tem_a', name: 'Demo Hawks' }],
       saved: true,
       settings: SETTINGS
     }
@@ -167,12 +166,23 @@ describe('api client scheduling setup', () => {
   it('loads the selected practice fields and saves division-specific settings', async () => {
     const saved = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 0,
-      blocks: [],
+      blocks: [
+        {
+          from: '2027-03-01',
+          until: '2027-05-31',
+          hours: [{ weekday: 1, start: '16:00', end: '20:00' }],
+          weekdayPractices: 1,
+          weekendPractices: 0,
+          practiceMinutes: 120,
+          sameSlot: false,
+          shareTeams: 2
+        }
+      ],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {
+        hawks: [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
+      }
     }
     const reply = { ...saved, selectedFields: [] }
     const { api, calls } = client([reply, saved, saved])

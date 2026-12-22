@@ -309,11 +309,8 @@ const asWireSetupDivision = asObject({
   timezone: asString,
   /** The teams the scheduler gives games: every active team, flagged or not. */
   participants: asNumber,
-  exhibitionTeams: asNumber,
   /** The division's teams the scheduler schedules, by name. */
-  teams: asArray(
-    asObject({ id: asString, name: asString, exhibition: asBoolean })
-  ),
+  teams: asArray(asObject({ id: asString, name: asString })),
   saved: asBoolean,
   settings: asWireSettings,
   /**

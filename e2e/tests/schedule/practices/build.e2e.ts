@@ -223,15 +223,15 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   }))
   const settings = {
     fieldIds: [manifest.ids.practiceNorth, manifest.ids.practiceSouth],
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [
       {
         from: calendarDate('2027-03-01'),
         until: calendarDate('2027-04-11'),
         hours,
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true
       }
     ],
     blackouts: [],
@@ -287,7 +287,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await web.page.waitForFunction(
     async (route: string) => {
       const r = await fetch('/api/v1' + route)
-      return r.ok && (await r.json()).sameSlot === false
+      return r.ok && (await r.json()).blocks[0].sameSlot === false
     },
     { timeout: 15000 },
     path
@@ -360,15 +360,15 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
       manifest.ids.practiceSouth,
       gameField
     ],
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [
       {
         from: date,
         until: date,
         hours: [{ weekday: 2, start: '22:00', end: '23:30' }],
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true
       }
     ],
     blackouts: [],
@@ -438,36 +438,18 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   // Give the regular division only the Owls and Rockets, and the playoffs only
   // the Hawks and Kestrels. Each pair must play once. Both divisions can play
   // Tuesday, and neither playoff team can play then because it has practice.
-  // The scheduler includes parent-managed teams even after they leave a
-  // division. Exhibition flags determine which of them receive regular games.
-  for (const name of [
-    'Hawks',
-    'Foxes',
-    'Comets',
-    'Bears',
-    'Visitors',
-    'Otters',
-    'Herons',
-    'Owls',
-    'Rockets'
-  ]) {
-    await api(
-      web,
-      'PUT',
-      '/divisions/' + ids.division + '/memberships/' + ids.team(name),
-      {
-        exhibition: name !== 'Owls' && name !== 'Rockets'
-      }
-    )
-  }
-  await api(
-    web,
-    'PUT',
-    '/divisions/' + ids.playoffs + '/memberships/' + ids.team('Terns'),
-    {
-      exhibition: true
-    }
-  )
+  // The scheduler gives games to every active or parent-managed team, so the
+  // others leave both of a division's lists.
+  for (const [division, kept] of [
+    [ids.division, ['Owls', 'Rockets']],
+    [ids.playoffs, ['Hawks', 'Kestrels']]
+  ] as const)
+    for (const list of ['division_teams', 'division_team_parents'])
+      await sqlRows(
+        ctx,
+        `delete from ${list} where division_id = $1 and team_id <> all($2::text[]) returning team_id`,
+        [division, kept.map(name => ids.team(name))]
+      )
   const broad = [1, 2, 3, 4, 5, 6, 0].map(weekday => ({
     weekday,
     start: '08:00',
@@ -583,15 +565,15 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   async function selectPracticeDate(date: string): Promise<void> {
     await api(web, 'PUT', '/divisions/' + ids.playoffs + '/practice-settings', {
       fieldIds: [field],
-      practiceMinutes: 90,
-      sameSlot: true,
       blocks: [
         {
           from: date,
           until: date,
           hours: [{ weekday: 6, start: '14:00', end: '15:30' }],
           weekdayPractices: 0,
-          weekendPractices: 1
+          weekendPractices: 1,
+          practiceMinutes: 90,
+          sameSlot: true
         }
       ],
       blackouts: [],
@@ -793,15 +775,15 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
     weekdays.map(weekday => ({ weekday, start: '16:00', end: '19:00' }))
   const settings = (open: Hours): unknown => ({
     fieldIds: [field],
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [
       {
         from: calendarDate('2027-03-01'),
         until: calendarDate('2027-03-21'),
         hours: open,
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true
       }
     ],
     blackouts: [],

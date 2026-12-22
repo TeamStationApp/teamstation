@@ -1,5 +1,7 @@
 import { expect } from 'chai'
 
+import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
+import type { FieldSize } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -8,6 +10,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  api,
   labelCss,
   labelled,
   literal,
@@ -28,8 +31,8 @@ import { gone } from '../../../rigs/schedule/schedulerSteps'
  * `src/app/deviceAutoScheduler{,IOS}.e2e.ts`). On the web every division is a
  * row of one table whose numeric columns save with Tab, whose size and
  * doubleheader pickers persist and whose weekly maxima refuse what is out of
- * range; the division's page sets its field size, disabling a field that size
- * cannot use, and its fields, with none chosen stopping a run; its title
+ * range; the division's page disables a field of another size than the
+ * division's and sets its fields, with none chosen stopping a run; its title
  * hands off to the header. On an iPad the weekly maximum takes a number from
  * the keyboard and the division's page moves a date window's start.
  */
@@ -67,7 +70,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       paths.scheduler,
       'Step 2: Select division schedule constraints'
     ],
-    // The division's own page: its windows, blackout days, size and fields;
+    // The division's own page: its windows, blackout days and fields;
     // its weekday limits are the grid's since a86703d7e.
     ['constraints', constraints, 'Times are local to each field.'],
     ['venue', paths.venue, 'Step 2: Date windows'],
@@ -170,8 +173,23 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals(2)
     }
   })
-  await tapLabel(web, 'Required field size 60/90')
-  await pageHolds(web, 'Field size saved.')
+  // The size is the grid's: here a field of another one can't be chosen.
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
+  const { settings } = await api<{ settings: ScheduleSettings }>(
+    web,
+    'GET',
+    settingsPath
+  )
+  const sized = async (fieldSize: FieldSize): Promise<void> => {
+    await api(web, 'PUT', settingsPath, {
+      ...settings,
+      fieldSize,
+      fieldIds: []
+    })
+    await visit(constraints)
+    await labelled(web, fieldOne)
+  }
+  await sized('60/90')
   await ctx.checkpoint('size-disables-field', {
     readBack: async () => {
       expect(
@@ -185,13 +203,11 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals('true')
     }
   })
-  // Each save's notice is the toast over the page, which fades: a notice
-  // the next save repeats is waited out first, so the one read is its own.
-  await gone(web.page, 'Field size saved.')
-  await tapLabel(web, 'Required field size 50/70')
-  await pageHolds(web, 'Field size saved.')
+  await sized('50/70')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
+  // Each save's notice is the toast over the page, which fades: a notice
+  // the next save repeats is waited out first, so the one read is its own.
   await gone(web.page, 'Fields saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
@@ -206,7 +222,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await visit(paths.scheduler)
   await pageHolds(web, 'no chosen field')
   await visit(constraints)
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('field-chosen-again', {

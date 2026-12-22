@@ -7,7 +7,10 @@ import type {
   ScheduleSettings,
   ScheduleSetup
 } from '../../common/divisionScheduling'
-import type { PracticeSettings } from '../../common/practiceSettings'
+import {
+  type PracticeSettings,
+  WINDOW_PRACTICE
+} from '../../common/practiceSettings'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration111ScheduleWeekParts } from '../../migrate/migrations/111scheduleWeekParts'
 import { withSeasonNames } from '../../migrate/testDatabase'
@@ -96,7 +99,7 @@ describe('scheduling setup routes', function () {
         id: `fld_${id}`,
         venue_id: id,
         name: 'Field 1',
-        sizes: ['50/70', '60/90'],
+        sizes: ['46/60', '50/70', '60/90'],
         starts_on: '2027-03-15',
         ends_on: '2027-10-31'
       })
@@ -129,12 +132,11 @@ describe('scheduling setup routes', function () {
     const path = `/divisions/${f.divisionA}/practice-settings`
     const defaults = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 0,
       blocks: [],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {},
+      ...WINDOW_PRACTICE
     }
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
@@ -147,37 +149,45 @@ describe('scheduling setup routes', function () {
       .execute()
     const saved: PracticeSettings = {
       fieldIds: [fieldId],
-      practiceMinutes: 60,
-      sameSlot: false,
-      shareTeams: 2,
       blocks: [
         {
           from: '2026-12-01',
           until: '2026-12-31',
           weekdayPractices: 2,
           weekendPractices: 1,
-          hours: [{ weekday: 2, start: '16:00', end: '19:00' }]
+          hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+          practiceMinutes: 60,
+          sameSlot: false,
+          shareTeams: 2
         }
       ],
       blackouts: ['2026-12-25'],
-      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
+      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }],
+      teamPreferences: {}
+    }
+    // Beside each window's own, the first one's values for an older app.
+    const answered = {
+      ...saved,
+      practiceMinutes: 60,
+      sameSlot: false,
+      shareTeams: 2
     }
     expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
-      saved
+      answered
     )
     const { selectedFields, ...read } = await json<
       PracticeSettings & {
         selectedFields: Array<{ id: string; sizes: string[] }>
       }
     >(await f.h.request('GET', path, undefined, 101))
-    expect(read).deep.equals(saved)
+    expect(read).deep.equals(answered)
     expect(
       await f.h.db
         .selectFrom('division_practice_settings')
-        .select('share_teams')
+        .select('blocks')
         .where('division_id', '=', f.divisionA)
         .executeTakeFirstOrThrow()
-    ).deep.equals({ share_teams: 2 })
+    ).deep.equals({ blocks: saved.blocks })
     expect(selectedFields).length(1)
     expect(selectedFields[0]).deep.includes({ id: fieldId, sizes: [] })
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
@@ -196,7 +206,7 @@ describe('scheduling setup routes', function () {
     const tooMany = await f.h.request(
       'PUT',
       path,
-      { ...saved, shareTeams: 5 },
+      { ...saved, blocks: [{ ...saved.blocks[0], shareTeams: 5 }] },
       101
     )
     expect(tooMany.status).equals(400)
@@ -205,12 +215,13 @@ describe('scheduling setup routes', function () {
     )
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
-    ).deep.equals({ ...saved, selectedFields })
+    ).deep.equals({ ...answered, selectedFields })
     // Each save replaces both blackout lists: an empty one clears what was
     // stored, and so does one left out.
     const { blackouts, timedBlackouts, ...unlisted } = saved
-    const cleared = { ...saved, blackouts: [], timedBlackouts: [] }
-    for (const body of [cleared, unlisted]) {
+    const none = { blackouts: [], timedBlackouts: [] }
+    const cleared = { ...answered, ...none }
+    for (const body of [{ ...saved, ...none }, unlisted]) {
       expect(
         await json(await f.h.request('PUT', path, saved, 101))
       ).deep.includes({ blackouts, timedBlackouts })
@@ -221,6 +232,71 @@ describe('scheduling setup routes', function () {
         await json(await f.h.request('GET', path, undefined, 101))
       ).deep.equals({ ...cleared, selectedFields })
     }
+  })
+
+  it('keeps each window’s own practice values, and the preferred times, through a save from an app that sends one set for the division', async () => {
+    const path = `/divisions/${f.divisionA}/practice-settings`
+    const hours = [{ weekday: 2, start: '16:00', end: '19:00' }]
+    const sent = {
+      from: '2026-12-01',
+      until: '2026-12-31',
+      weekdayPractices: 2,
+      weekendPractices: 1,
+      hours
+    }
+    const later = { ...sent, from: '2027-01-01', until: '2027-01-31' }
+    const own = { practiceMinutes: 120, sameSlot: false, shareTeams: 3 }
+    const tuesday = [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
+    await activeTeam('tem_prefers', f.divisionA)
+    const saved = await json<PracticeSettings>(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [],
+          blocks: [{ ...sent, ...own }],
+          teamPreferences: { tem_prefers: tuesday, tem_elsewhere: tuesday }
+        },
+        101
+      )
+    )
+    // Only the division's own teams have preferred times.
+    expect(saved.teamPreferences).deep.equals({ tem_prefers: tuesday })
+    const older = await json<PracticeSettings>(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [],
+          // As it was answered for the division: its first window's.
+          ...own,
+          blocks: [sent, later]
+        },
+        101
+      )
+    )
+    expect(older.blocks).deep.equals([
+      { ...sent, ...own },
+      { ...later, ...own }
+    ])
+    expect(older).include(own)
+    // Changing one would be lost, and says so.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          path,
+          { fieldIds: [], ...own, practiceMinutes: 60, blocks: [sent, later] },
+          101
+        )
+      ).status
+    ).equals(410)
+    expect(older.teamPreferences).deep.equals(saved.teamPreferences)
+    const { selectedFields, ...read } = await json<
+      PracticeSettings & { selectedFields: unknown[] }
+    >(await f.h.request('GET', path, undefined, 101))
+    expect(selectedFields).deep.equals([])
+    expect(read).deep.equals(older)
   })
 
   it('answers whether the venue alone names each chosen field: its only live field, still named Main field', async () => {
@@ -238,8 +314,6 @@ describe('scheduling setup routes', function () {
         path,
         {
           fieldIds: [main, other],
-          practiceMinutes: 90,
-          sameSlot: true,
           blocks: [],
           blackouts: [],
           timedBlackouts: []
@@ -416,7 +490,7 @@ describe('scheduling setup routes', function () {
       saved: false,
       settings: {
         fieldIds: [],
-        fieldSize: '60/90',
+        fieldSize: '46/60',
         gameMinutes: 120,
         bufferMinutes: 15,
         regularGames: 0,
@@ -783,7 +857,7 @@ describe('scheduling setup routes', function () {
   const secondField = async (
     venueId: string,
     name = 'Harbor Annex',
-    sizes = ['50/70', '60/90']
+    sizes = ['46/60', '50/70', '60/90']
   ): Promise<string> => {
     const id = `fld_${venueId}_2`
     await f.h.db
@@ -829,8 +903,6 @@ describe('scheduling setup routes', function () {
   /** A division's practice settings with these fields and nothing else. */
   const practiceOn = (fieldIds: string[]): Record<string, unknown> => ({
     fieldIds,
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [],
     blackouts: [],
     timedBlackouts: []
@@ -1324,7 +1396,7 @@ describe('scheduling setup routes', function () {
     // Another admin turns the diamond off on the venue.
     await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }, 105))
     expect(await practised()).deep.equals([])
-    // The screen changes the practice length, resending the diamond, and
+    // The screen adds a blackout, resending the diamond, and
     // its Add field chooses the lake.
     const saved = await json<PracticeSettings>(
       await f.h.request(
@@ -1332,14 +1404,14 @@ describe('scheduling setup routes', function () {
         practicePath,
         {
           ...practiceOn([diamond, lake]),
-          practiceMinutes: 60,
+          blackouts: ['2026-12-25'],
           addedFieldIds: [lake]
         },
         101
       )
     )
     expect(saved.fieldIds).deep.equals([lake])
-    expect(saved.practiceMinutes).equals(60)
+    expect(saved.blackouts).deep.equals(['2026-12-25'])
     expect(await practised()).deep.equals([lake])
     expect((await setupOf()).addedFieldIds).deep.equals([lake])
     expect(await usesOf('ven_harbor', 101)).deep.equals([
@@ -1407,7 +1479,7 @@ describe('scheduling setup routes', function () {
     expect(first.fields[0]).deep.include({
       name: 'Field 1',
       venueName: 'Demo Park ven_own',
-      sizes: ['50/70', '60/90'],
+      sizes: ['46/60', '50/70', '60/90'],
       startsOn: '2027-03-15',
       endsOn: '2027-10-31',
       deleted: false,

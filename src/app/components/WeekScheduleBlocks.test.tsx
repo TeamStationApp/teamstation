@@ -18,13 +18,6 @@ const MONDAY: WeekdayHours = { weekday: 1, start: '09:00', end: '17:00' }
 const WEDNESDAY: WeekdayHours = { weekday: 3, start: '16:00', end: '18:00' }
 const KEYS = WEEK_COLUMNS.map(day => day.key)
 
-/** A `#RRGGBB` colour as the page's computed styles give it. */
-function cssColor(hex: string): string {
-  const probe = document.createElement('div')
-  probe.style.color = hex
-  return probe.style.color
-}
-
 interface Fiber {
   type: unknown
   memoizedProps?: Record<string, unknown>
@@ -124,6 +117,12 @@ describe('the week of schedule blocks', () => {
     )
     if (found == null) throw new Error(`no ${testID}`)
     return found
+  }
+  /** How solid a day's pill is drawn: inline once it moves, else by a sheet. */
+  function pillOpacity(key: string): number {
+    const pill = el(`week-pill-${key}`)
+    const drawn = [pill.style.opacity, getComputedStyle(pill).opacity]
+    return Number(drawn.find(opacity => opacity !== '') ?? 1)
   }
   function field(role: 'start' | 'end', key: string): HTMLInputElement {
     return el(`week-${role}-${key}`) as HTMLInputElement
@@ -359,34 +358,6 @@ describe('the week of schedule blocks', () => {
     })
   })
 
-  it('eases a day button between its on and off colours', async () => {
-    await mount()
-    const theme = getTheme()
-    const [fill, label] = [...el('week-day-mon').children]
-    const colors = (): string[] => [
-      getComputedStyle(fill).backgroundColor,
-      getComputedStyle(label).color
-    ]
-    const settle = async (): Promise<void> => {
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 260))
-      })
-    }
-    const on = [theme.inputBackgroundColor, theme.scoreActionColor].map(
-      cssColor
-    )
-    const off = [theme.tertiaryTextColor, theme.dayOffTextColor].map(cssColor)
-    expect(colors()).deep.equals(on)
-    await press(el('week-day-mon'))
-    // Not in the frame that turned it off.
-    expect(colors()).not.deep.equals(off)
-    await settle()
-    expect(colors()).deep.equals(off)
-    await press(el('week-day-mon'))
-    await settle()
-    expect(colors()).deep.equals(on)
-  })
-
   it('eases its day buttons dim as it turns read-only, and back', async () => {
     await mount()
     const shade = (): number =>
@@ -449,76 +420,11 @@ describe('the week of schedule blocks', () => {
     }
   })
 
-  it('on Android, draws a day button’s one fill on the view that dims, which eases from the old colour alone', async () => {
-    const was = Platform.OS
-    const pill = (): HTMLElement => el('week-day-mon').parentElement!
-    const color = (): string => getComputedStyle(pill()).backgroundColor
-    const theme = getTheme()
-    const [on, off] = [theme.inputBackgroundColor, theme.tertiaryTextColor].map(
-      cssColor
-    )
-    try {
-      Platform.OS = 'android'
-      await mount()
-      // The button on it has no fill of its own, only the label.
-      expect(el('week-day-mon').children.length).equals(1)
-      expect(styleOf(el('week-day-mon')).backgroundColor).equals(undefined)
-      expect(color()).equals(on)
-      await act(async () => {
-        set({ readOnly: true })
-      })
-      await wait(700)
-      expect(getComputedStyle(pill()).opacity).equals('0.5')
-      expect(color()).equals(on)
-      // Its day turns off elsewhere while the week only reads.
-      await act(async () => {
-        set({ value: [WEDNESDAY] })
-      })
-      expect(color()).equals(on)
-      const seen: string[] = []
-      for (let look = 0; look < 40; look++) {
-        await wait(20)
-        seen.push(color())
-      }
-      expect(seen.at(-1)).equals(off)
-      const between = seen.filter(shade => shade !== on && shade !== off)
-      expect(between.length).greaterThan(2)
-      expect(seen.lastIndexOf(on)).lessThan(seen.indexOf(between[0]))
-      expect(seen.indexOf(off)).greaterThan(seen.indexOf(between.at(-1)!))
-    } finally {
-      Platform.OS = was
-    }
-  })
-
-  it('on Android, lowers a day button’s pill while it is pressed', async () => {
-    const was = Platform.OS
-    try {
-      Platform.OS = 'android'
-      await mount()
-      const pill = el('week-day-mon').parentElement!
-      const lift = getComputedStyle(pill).boxShadow
-      const props = propsWith(el('week-day-mon'), 'onPressIn') as {
-        onPressIn: () => void
-        onPressOut: () => void
-      }
-      await act(async () => {
-        props.onPressIn()
-      })
-      expect(getComputedStyle(pill).boxShadow).not.equals(lift)
-      await act(async () => {
-        props.onPressOut()
-      })
-      expect(getComputedStyle(pill).boxShadow).equals(lift)
-    } finally {
-      Platform.OS = was
-    }
-  })
-
   it('draws on and off day buttons as lifted pills with no border', async () => {
     await mount()
     const theme = getTheme()
-    const on = styleOf(el('week-day-mon'))
-    const off = styleOf(el('week-day-tue'))
+    const on = styleOf(el('week-pill-mon'))
+    const off = styleOf(el('week-pill-tue'))
     for (const style of [on, off]) {
       expect(style).deep.include({
         height: 36,
@@ -528,21 +434,19 @@ describe('the week of schedule blocks', () => {
         shadowOpacity: 1
       })
       expect(style.borderWidth).equals(undefined)
-      expect(style.opacity).equals(undefined)
+      expect(style.backgroundColor).equals(theme.scoreActionColor)
     }
-    expect(on.backgroundColor).equals(theme.inputBackgroundColor)
-    expect(off.backgroundColor).equals(theme.tertiaryTextColor)
-    const label = (key: string): HTMLElement =>
-      el(`week-day-${key}`).lastElementChild as HTMLElement
-    expect(getComputedStyle(label('mon')).color).equals(
-      cssColor(theme.scoreActionColor)
-    )
-    expect(styleOf(label('mon'))).deep.include({
+    // Solid on; off, greyed as the day's column is.
+    expect(pillOpacity('mon')).equals(1)
+    expect(pillOpacity('tue')).equals(0.5)
+    const onLabel = styleOf(el('week-pill-mon').querySelector('div')!)
+    expect(onLabel).deep.include({
+      color: theme.dayTextColor,
       fontFamily: theme.semiBoldTextFont,
       fontSize: theme.rem(0.875)
     })
-    expect(getComputedStyle(label('tue')).color).equals(
-      cssColor(theme.dayOffTextColor)
+    expect(styleOf(el('week-pill-tue').querySelector('div')!).color).equals(
+      theme.dayTextColor
     )
     // The label above is the kit pill's 0.875 rem at every column width: a
     // phone's narrowest, 4.5 rem, included, so the button takes no size.
@@ -1189,6 +1093,20 @@ describe('the week of schedule blocks', () => {
     ])
   })
 
+  it('fades a day’s pill between solid and greyed as it is turned off and on, moving nothing', async () => {
+    await mount()
+    await press(el('week-day-mon'))
+    await wait(40)
+    expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
+    await wait(250)
+    expect(pillOpacity('mon')).equals(0.5)
+    await press(el('week-day-mon'))
+    await wait(40)
+    expect(pillOpacity('mon')).greaterThan(0.5).and.lessThan(1)
+    await wait(250)
+    expect(pillOpacity('mon')).equals(1)
+  })
+
   it('reads only: no toggle, no edit, and the locked look', async () => {
     await mount({ readOnly: true })
     const theme = getTheme()
@@ -1198,16 +1116,16 @@ describe('the week of schedule blocks', () => {
     await press(monday)
     expect(await key(monday, ' ')).equals(true)
     expect(monday.getAttribute('aria-checked')).equals('true')
-    const style = styleOf(monday)
+    const style = styleOf(el('week-pill-mon'))
     expect(style).deep.include({
-      backgroundColor: theme.inputBackgroundColor,
+      backgroundColor: theme.scoreActionColor,
       shadowColor: theme.buttonShadowColor
     })
     expect(getComputedStyle(monday.parentElement!).opacity).equals('0.5')
     expect(style.borderWidth).equals(undefined)
-    expect(styleOf(el('week-day-tue')).backgroundColor).equals(
-      theme.tertiaryTextColor
-    )
+    // An off day still reads as off.
+    expect(pillOpacity('mon')).equals(1)
+    expect(pillOpacity('tue')).equals(0.5)
     const start = field('start', 'mon')
     expect(start.readOnly).equals(true)
     expect(start.getAttribute('tabindex')).equals('-1')
