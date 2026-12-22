@@ -29,8 +29,10 @@ import { dropScratchDatabase, testDatabaseUrl } from '../migrate/testDatabase'
 import { insertFixtureUsers } from '../test/insertFixtureUsers'
 import { pushTestPrefix } from '../test/pushQueueKit'
 import { testRedisUrl } from '../test/scoreboardKit'
+import { eventually, scaledBudgetMs } from '../test/testTime'
 import { createSession } from './auth/sessions'
 import { makeDatabase } from './db/database'
+import type { HealthBody } from './routes/health'
 import { ratePrefix } from './valkey/apiBudgets'
 
 /**
@@ -41,7 +43,29 @@ import { ratePrefix } from './valkey/apiBudgets'
  */
 const ROOT = resolve(__dirname, '../..')
 
-async function freePort(): Promise<number> {
+/** How far the ingest's health listener sits above `listenPort` by default. */
+const INGEST_HEALTH_OFFSET = 1000
+
+/** How long one wait for the workers' health answers may take. */
+const WORKERS_WAIT_MS = 35_000
+
+/** Whether nothing listens on 127.0.0.1:`port` right now. */
+async function portIsFree(port: number): Promise<boolean> {
+  return await new Promise(resolve => {
+    const probe = createServer()
+    probe.once('error', () => {
+      resolve(false)
+    })
+    probe.listen(port, '127.0.0.1', () => {
+      probe.close(() => {
+        resolve(true)
+      })
+    })
+  })
+}
+
+/** An unused port the system offers, by binding port 0. */
+async function offeredPort(): Promise<number> {
   return await new Promise((resolve, reject) => {
     const probe = createServer()
     probe.once('error', reject)
@@ -55,6 +79,92 @@ async function freePort(): Promise<number> {
     })
   })
 }
+
+const givenPorts: number[] = []
+
+/**
+ * Every port this file uses: a server's `listenPort` or the test Valkey's.
+ * The system offers it free, and `port + 1000`, where a server's ingest puts
+ * its health listener, is free too: a taken health port stops the server
+ * with no "cannot listen" to start again on. Neither it nor `port + 1000` is
+ * a port handed out before in this process or another such port's `+ 1000`,
+ * so no server's health listener lands on another's port.
+ */
+async function testPort(): Promise<number> {
+  const taken = new Set(
+    givenPorts.flatMap(given => [given, given + INGEST_HEALTH_OFFSET])
+  )
+  for (let tries = 0; tries < 200; tries++) {
+    const port = await offeredPort()
+    if (port + INGEST_HEALTH_OFFSET > 65535) continue
+    if (taken.has(port) || taken.has(port + INGEST_HEALTH_OFFSET)) continue
+    if (!(await portIsFree(port + INGEST_HEALTH_OFFSET))) continue
+    givenPorts.push(port)
+    return port
+  }
+  throw new Error(
+    `no port with a free health port in 200 tries; given ${givenPorts.join(', ')}`
+  )
+}
+
+/** The end of what a server said, for a failure message. */
+function tail(said: string): string {
+  return said.slice(-3000)
+}
+
+/**
+ * Asks `/api/v1/health` until `workers` distinct pids have answered 200 with
+ * a body `accept` takes, and returns one such body per pid. Any other answer,
+ * a refused connection included, is "not yet". Past the deadline it fails,
+ * naming the last status, the last body and the tail of what the server said.
+ */
+async function healthOfWorkers(
+  base: string,
+  said: () => string,
+  workers: number,
+  what: string,
+  accept: (body: HealthBody) => boolean,
+  deadline = Date.now() + scaledBudgetMs(WORKERS_WAIT_MS),
+  stop?: AbortSignal
+): Promise<HealthBody[]> {
+  const bodies = new Map<number, HealthBody>()
+  let last = 'no answer'
+  while (bodies.size < workers) {
+    // The server is gone (or the wait no longer matters): stop polling it.
+    if (stop?.aborted === true)
+      throw new Error(`${what}: stopped waiting; last ${last}`)
+    if (Date.now() > deadline)
+      throw new Error(
+        `${what}: ${bodies.size} of ${workers} worker(s) by the deadline; last ${last}; the server said: ${tail(said())}`
+      )
+    // A worker that accepts and then stalls must not hold the wait past its
+    // deadline or past `stop`: the request (body included) ends at either.
+    const due = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+    const signal = stop == null ? due : AbortSignal.any([stop, due])
+    try {
+      // Its own address, so it spends no guest allowance a test counts.
+      const r = await fetch(base + '/api/v1/health', {
+        headers: { connection: 'close', 'x-forwarded-for': '192.0.2.49' },
+        signal
+      })
+      const text = await r.text()
+      last = `status ${r.status}, body ${text.slice(0, 500)}`
+      if (r.status === 200) {
+        const body = JSON.parse(text) as HealthBody
+        if (accept(body)) bodies.set(body.pid, body)
+      }
+    } catch (error) {
+      last = `error ${String(error)}`
+    }
+    // The readiness monitor is a guest too. Keep it below its 240/minute budget.
+    if (bodies.size < workers)
+      await new Promise(resolve => setTimeout(resolve, 300))
+  }
+  return [...bodies.values()]
+}
+
+/** What a server's rate limiter must say before a test gets it. */
+type Readiness = 'ready' | 'degraded' | 'failed' | 'none'
 
 /** One signed-out search through the server's search socket: its first frame. */
 async function searchSignedOut(
@@ -87,7 +197,9 @@ async function searchSignedOut(
 }
 
 describe('the server process', function () {
-  this.timeout(120000)
+  // Worst case: three starts (35 s each) in the trace replay, under 120 s;
+  // a test that can wait longer sets its own limit.
+  this.timeout(scaledBudgetMs(120_000))
   const name = `teamstation_server_start_${Date.now()}_${process.pid}`
   const scratchUrl = testDatabaseUrl.replace(/\/[^/]*$/, `/${name}`)
   const member = userIdOfGumbo(4701)
@@ -117,63 +229,84 @@ describe('the server process', function () {
   after(async function () {
     if (dir !== '') rmSync(dir, { recursive: true, force: true })
     if (admin != null) {
-      await dropScratchDatabase(admin, name, { timeoutMs: 20000 })
+      await dropScratchDatabase(admin, name, {
+        timeoutMs: scaledBudgetMs(20_000)
+      })
       await admin.end()
     }
   })
 
-  /** Starts it with `workers`, waits for every worker, then hands it over. */
+  /**
+   * Starts it with `workers` and waits, within one 35-second deadline, until
+   * each worker says it listens, `workers` distinct pids answer health with
+   * 200, and each one's rate limiter reads `readiness`. Only then does it hand
+   * the server to `run`. A server that says its port is taken (EADDRINUSE)
+   * starts again on another, up to three tries, unless the caller set the port.
+   *
+   * `readiness` defaults from the config written: `ready` when the rate
+   * limiter is on (the setting's `apiRateLimitMode`, else `observe`) and its
+   * store is the test Valkey; `none`, no wait, when it is off or the store is
+   * any other, which a test that runs its own waits for itself.
+   */
   async function start(
     workers: number,
     run: (base: string, said: () => string) => Promise<void>,
-    settings: Record<string, unknown> = {}
+    settings: Record<string, unknown> = {},
+    options: { readiness?: Readiness } = {}
   ): Promise<number | null> {
-    // A free port is free only until freePort answers: another process in a
-    // busy run can take it before the server binds it. The server then says
-    // it cannot listen, and the start goes again on another port.
+    // A port testPort hands out is free only until then: another process in
+    // a busy run can take it before the server binds it. The server then
+    // says it cannot listen, and the start goes again on another port. A
+    // port the caller set is never swapped: its failure is the test's.
+    const ownPort = settings.listenPort === undefined
     for (let attempt = 1; ; attempt++) {
-      const port = await freePort()
       const home = join(dir, `workers-${workers}`)
       mkdirSync(join(home, 'media'), { recursive: true })
       mkdirSync(join(home, 'work'), { recursive: true })
-      writeFileSync(
-        join(home, 'serverConfig.json'),
-        JSON.stringify({
-          databaseUrl: scratchUrl,
-          listenHost: '127.0.0.1',
-          listenPort: port,
-          clusterWorkers: workers,
-          statsBuilder: false,
-          logRequests: false,
-          // The push queue, and the change feed's keys, on a prefix of its own.
-          redis: { url: testRedisUrl, prefix: pushTestPrefix() },
-          appLinks: {
-            apps: [
-              { origin: 'https://app.teamstation.app' },
-              { origin: 'https://tv.example.test', tvLogin: true },
-              { origin: 'https://tv2.example.test', tvLogin: true }
-            ]
-          },
-          mediaDir: join(home, 'media'),
-          workDir: join(home, 'work'),
-          // The clustered run names its own uploads directory and a Space
-          // nothing answers at, so a chat delete is wired to take its
-          // attachments off it.
-          ...(workers > 1
-            ? {
-                uploadsDir: join(home, 'uploads'),
-                space: {
-                  endpoint: 'http://127.0.0.1:1',
-                  bucket: 'scratch',
-                  accessKeyId: 'scratch-id',
-                  secretAccessKey: 'scratch-secret',
-                  pathStyle: true
-                }
+      const config: Record<string, unknown> = {
+        databaseUrl: scratchUrl,
+        listenHost: '127.0.0.1',
+        listenPort: ownPort ? await testPort() : settings.listenPort,
+        clusterWorkers: workers,
+        statsBuilder: false,
+        logRequests: false,
+        // The push queue, and the change feed's keys, on a prefix of its own.
+        redis: { url: testRedisUrl, prefix: pushTestPrefix() },
+        appLinks: {
+          apps: [
+            { origin: 'https://app.teamstation.app' },
+            { origin: 'https://tv.example.test', tvLogin: true },
+            { origin: 'https://tv2.example.test', tvLogin: true }
+          ]
+        },
+        mediaDir: join(home, 'media'),
+        workDir: join(home, 'work'),
+        // The clustered run names its own uploads directory and a Space
+        // nothing answers at, so a chat delete is wired to take its
+        // attachments off it.
+        ...(workers > 1
+          ? {
+              uploadsDir: join(home, 'uploads'),
+              space: {
+                endpoint: 'http://127.0.0.1:1',
+                bucket: 'scratch',
+                accessKeyId: 'scratch-id',
+                secretAccessKey: 'scratch-secret',
+                pathStyle: true
               }
-            : {}),
-          ...settings
-        })
-      )
+            }
+          : {}),
+        ...settings
+      }
+      writeFileSync(join(home, 'serverConfig.json'), JSON.stringify(config))
+      const port = Number(config.listenPort)
+      // The effective mode is the setting's, else the config's default.
+      const mode = config.apiRateLimitMode ?? 'observe'
+      const store = (config.redis as { url?: string } | undefined)?.url
+      const readiness =
+        options.readiness ??
+        (mode !== 'off' && store === testRedisUrl ? 'ready' : 'none')
+      const deadline = Date.now() + scaledBudgetMs(WORKERS_WAIT_MS)
       const server: ChildProcess = spawn(
         process.execPath,
         ['-r', 'sucrase/register', join(ROOT, 'src/server/index.ts')],
@@ -190,37 +323,80 @@ describe('the server process', function () {
         })
       })
       const taken = (): boolean =>
+        ownPort &&
         new RegExp(
           `cannot listen on 127\\.0\\.0\\.1:${port}: .*EADDRINUSE`
         ).test(said)
-      const heard = await new Promise<'listening' | 'taken'>(
-        (resolve, reject) => {
-          const hear = (chunk: Buffer): void => {
-            said += chunk.toString('utf8')
-            if (taken()) resolve('taken')
-            else if ((said.match(/ listening on /g) ?? []).length >= workers)
-              resolve('listening')
+      const base = `http://127.0.0.1:${port}`
+      try {
+        const heard = await new Promise<'listening' | 'taken'>(
+          (resolve, reject) => {
+            const waited = setTimeout(() => {
+              reject(
+                new Error(
+                  `${workers} worker(s) not listening by the deadline; the server said: ${tail(said)}`
+                )
+              )
+            }, deadline - Date.now())
+            const hear = (chunk: Buffer): void => {
+              said += chunk.toString('utf8')
+              if (taken()) {
+                clearTimeout(waited)
+                resolve('taken')
+              } else if (
+                (said.match(/ listening on /g) ?? []).length >= workers
+              ) {
+                clearTimeout(waited)
+                resolve('listening')
+              }
+            }
+            server.stdout?.on('data', hear)
+            server.stderr?.on('data', hear)
+            exited
+              .then(code => {
+                clearTimeout(waited)
+                if (taken()) resolve('taken')
+                reject(
+                  new Error(`the server exited ${String(code)}: ${tail(said)}`)
+                )
+              })
+              .catch(reject)
           }
-          server.stdout?.on('data', hear)
-          server.stderr?.on('data', hear)
+        )
+        if (heard === 'taken') {
+          server.kill('SIGTERM')
+          await exited
+          if (attempt < 3) continue
+          throw new Error(
+            `each port was taken before the server bound it: ${tail(said)}`
+          )
+        }
+        // Health from every worker, with its rate limiter as the test needs it.
+        const polling = new AbortController()
+        await new Promise<void>((resolve, reject) => {
+          healthOfWorkers(
+            base,
+            () => said,
+            workers,
+            `health with rate limits ${readiness}`,
+            body =>
+              readiness === 'none' ||
+              body.apiRateLimits?.readiness === readiness,
+            deadline,
+            polling.signal
+          ).then(() => {
+            resolve()
+          }, reject)
           exited
             .then(code => {
-              if (taken()) resolve('taken')
-              reject(new Error(`the server exited ${String(code)}: ${said}`))
+              polling.abort()
+              reject(
+                new Error(`the server exited ${String(code)}: ${tail(said)}`)
+              )
             })
             .catch(reject)
-        }
-      )
-      if (heard === 'taken') {
-        server.kill('SIGTERM')
-        await exited
-        if (attempt < 3) continue
-        throw new Error(
-          `each port was taken before the server bound it: ${said}`
-        )
-      }
-      try {
-        await run(`http://127.0.0.1:${port}`, () => said)
+        })
+        await run(base, () => said)
       } finally {
         server.kill('SIGTERM')
       }
@@ -229,12 +405,15 @@ describe('the server process', function () {
   }
 
   it('recovers shared budgets across two workers, a local fallback, a writer restart and ACL changes', async function () {
-    this.timeout(180000)
+    // Worst case, 35 s each: the two starts and the twelve worker waits
+    // (the restart loop's last wait may begin just before its own deadline),
+    // plus the 5.5 s pause: 495.5 s, under 540.
+    this.timeout(scaledBudgetMs(540_000))
     const binary = ['valkey-server', 'redis-server'].find(
       bin => spawnSync(bin, ['--version']).status === 0
     )
     if (binary == null) return this.skip()
-    const port = await freePort()
+    const port = await testPort()
     const url = 'redis://127.0.0.1:' + port
     const prefix = pushTestPrefix()
     const db = makeDatabase(scratchUrl)
@@ -322,33 +501,27 @@ describe('the server process', function () {
       await c.connect()
       return c
     }
+    let said = (): string => ''
     async function getWorkers(
       base: string,
       readiness: string,
       expected = 2
     ): Promise<number[]> {
-      const pids = new Set<number>()
-      const deadline = Date.now() + 35000
-      while (pids.size < expected && Date.now() < deadline) {
-        const r = await fetch(base + '/api/v1/health', {
-          headers: { connection: 'close', 'x-forwarded-for': '192.0.2.49' }
-        })
-        expect(r.status).equals(200)
-        const body = await r.json()
-        if (body.apiRateLimits.readiness === readiness) {
-          expect(body.apiRateLimits.mode).equals('enforce')
-          if (readiness === 'ready')
-            expect(body.apiRateLimits.degradedMs).equals(0)
-          else expect(body.apiRateLimits.degradedMs).to.be.at.least(0)
-          if (readiness === 'failed')
-            expect(body.apiRateLimits.fault).equals('permissions')
-          pids.add(body.pid)
-        }
-        // The readiness monitor is a guest too. Keep it below its 240/minute budget.
-        await new Promise(resolve => setTimeout(resolve, 300))
+      const bodies = await healthOfWorkers(
+        base,
+        said,
+        expected,
+        'workers reporting ' + readiness,
+        body => body.apiRateLimits?.readiness === readiness
+      )
+      for (const { apiRateLimits } of bodies) {
+        expect(apiRateLimits?.mode).equals('enforce')
+        if (readiness === 'ready') expect(apiRateLimits?.degradedMs).equals(0)
+        else expect(apiRateLimits?.degradedMs).to.be.at.least(0)
+        if (readiness === 'failed')
+          expect(apiRateLimits?.fault).equals('permissions')
       }
-      expect(pids.size, 'workers reporting ' + readiness).equals(expected)
-      return [...pids]
+      return bodies.map(body => body.pid)
     }
     async function burst(
       base: string,
@@ -383,7 +556,8 @@ describe('the server process', function () {
       await c.close()
       await start(
         2,
-        async (base, said) => {
+        async (base, heard) => {
+          said = heard
           await getWorkers(base, 'failed')
           expect(said()).includes('check writer credentials and ACLs')
           c = await admin()
@@ -409,8 +583,10 @@ describe('the server process', function () {
           // A distinct deployment on the very same writable primary has its own four.
           await start(
             1,
-            async other => {
+            async (other, otherSaid) => {
+              said = otherSaid
               await getWorkers(other, 'ready', 1)
+              said = heard
               expect(await burst(base, '192.0.2.41', 5)).deep.equals([
                 401, 401, 401, 401, 429
               ])
@@ -418,14 +594,16 @@ describe('the server process', function () {
                 401, 401, 401, 401, 429
               ])
             },
-            { ...config, redis: { url, prefix: prefix + '-other' } }
+            { ...config, redis: { url, prefix: prefix + '-other' } },
+            { readiness: 'ready' }
           )
           await c.sendCommand(['SCRIPT', 'FLUSH'])
           expect(await burst(base, '192.0.2.42', 1)).deep.equals([401])
           // Give one guest fixture debt long enough to outlast worker and store restarts.
           const key =
             ratePrefix(prefix, 'enforce') + 'guest:192.0.2.43:expensive'
-          const debtMs = 300000 // Outlast even an instrumented run's 180-second deadline.
+          // Outlasts the rest of the test's waits: 140 s at worst, scaled.
+          const debtMs = scaledBudgetMs(300_000)
           await c.set(key, String(Date.now() + debtMs), { PX: debtMs })
           await c.sendCommand(['SAVE'])
           await c.close()
@@ -439,7 +617,7 @@ describe('the server process', function () {
           expect(charged.filter(s => s === 429)).has.length(2)
           // The verified PID belongs to a worker the fixture itself just forked.
           process.kill(previous[0], 'SIGTERM')
-          const deadline = Date.now() + 35000
+          const deadline = Date.now() + scaledBudgetMs(WORKERS_WAIT_MS)
           let restarted = false
           while (!restarted && Date.now() < deadline) {
             const pids = await getWorkers(base, 'degraded', 1)
@@ -469,7 +647,8 @@ describe('the server process', function () {
             await c.close()
           }
         },
-        config
+        config,
+        { readiness: 'failed' }
       )
     } finally {
       if (child != null) await halt()
@@ -946,7 +1125,7 @@ describe('the server process', function () {
         const key = await fetch(`${base}/api/v1/push/web-key`)
         expect(key.status).equals(401)
         // Said by the push sender, the one process that reads the keys.
-        const deadline = Date.now() + 30000
+        const deadline = Date.now() + scaledBudgetMs(30_000)
         while (!said().includes('push sender: started')) {
           if (Date.now() > deadline) throw new Error('no push sender')
           await new Promise(resolve => setTimeout(resolve, 100))
@@ -1017,7 +1196,7 @@ describe('the server process', function () {
       async (base, said) => {
         const health = await fetch(`${base}/api/v1/health`)
         expect(health.status).equals(200)
-        const deadline = Date.now() + 30000
+        const deadline = Date.now() + scaledBudgetMs(30_000)
         while (!/push queue: .*ECONNREFUSED/.test(said())) {
           if (Date.now() > deadline) throw new Error(`nothing said: ${said()}`)
           await new Promise(resolve => setTimeout(resolve, 100))
@@ -1051,7 +1230,7 @@ describe('the server process', function () {
         expect(frame).include({ type: 'results', seq: 1 })
         // Each worker builds the place catalog's search indexes once it
         // listens, without waiting for a search.
-        const deadline = Date.now() + 20000
+        const deadline = Date.now() + scaledBudgetMs(20_000)
         const ready = (): number =>
           (said().match(/: search places ready in \d+ ms/g) ?? []).length
         while (ready() < workers && Date.now() < deadline)
@@ -1078,7 +1257,7 @@ describe('the server process', function () {
         const code = await start(
           workers,
           async (base, said) => {
-            const deadline = Date.now() + 20000
+            const deadline = Date.now() + scaledBudgetMs(20_000)
             while (
               !said().includes('no database from') &&
               Date.now() < deadline
@@ -1118,6 +1297,9 @@ describe('the server process', function () {
     })
 
     it(`runs background jobs only where the flag is on, with ${workers === 1 ? 'one process' : 'a primary and two workers'}`, async function () {
+      // Worst case: two starts (35 s each), the 2 s pause, the drain wait
+      // (30 s), the stats build (90 s) and the reminder (30 s): 222 s.
+      this.timeout(scaledBudgetMs(240_000))
       const scratch = new Pool({ connectionString: scratchUrl })
       try {
         const marks = async (): Promise<number> => {
@@ -1136,14 +1318,35 @@ describe('the server process', function () {
         }
         const builders = async (): Promise<number> =>
           await connected('statsBuilder')
+        // The stats builder's queue: a game's state row it has not built.
+        const gameId = `gm_jobs_${workers}`
+        const built = async (): Promise<{
+          requested: number
+          built: number
+        }> => {
+          const { rows } = await scratch.query<{
+            requested_generation: string
+            built_generation: string
+          }>(
+            `select requested_generation, built_generation
+               from game_stats_state where game_id = $1`,
+            [gameId]
+          )
+          return {
+            requested: Number(rows[0]?.requested_generation),
+            built: Number(rows[0]?.built_generation)
+          }
+        }
         const senders = async (): Promise<number> =>
           await connected('pushSender')
         const waitFor = async (
+          what: string,
           ready: () => Promise<boolean>
         ): Promise<void> => {
-          const deadline = Date.now() + 30000
+          const deadline = Date.now() + scaledBudgetMs(30_000)
           while (!(await ready())) {
-            if (Date.now() > deadline) throw new Error('it never happened')
+            if (Date.now() > deadline)
+              throw new Error(`${what}: it never happened`)
             await new Promise(resolve => setTimeout(resolve, 100))
           }
         }
@@ -1196,6 +1399,25 @@ describe('the server process', function () {
              values ($1, $2, 'yes')`,
           [eventId, member]
         )
+        // A finished game whose stats are owed, for the stats builder.
+        await scratch.query(
+          `insert into teams (id, name) values ('tem_jobs_away', 'Owls')
+             on conflict do nothing`
+        )
+        await scratch.query(
+          `insert into games (id, home_team_id, away_team_id, start_at, status)
+             values ($1, 'tem_jobs', 'tem_jobs_away', now() - interval '1 day', 'final')
+             on conflict do nothing`,
+          [gameId]
+        )
+        await scratch.query(
+          `insert into game_stats_state (game_id, requested_generation, built_generation, status, retry_at)
+             values ($1, 1, 0, 'pending', null)
+             on conflict (game_id) do update
+               set requested_generation = 1, built_generation = 0,
+                 status = 'pending', retry_at = null`,
+          [gameId]
+        )
         // A mark left for whoever drains on start, and only that one: the
         // rows above mark their team too.
         await scratch.query('delete from chat_dirty')
@@ -1210,6 +1432,7 @@ describe('the server process', function () {
             await new Promise(resolve => setTimeout(resolve, 2000))
             expect(await marks()).equals(1)
             expect(await builders()).equals(0)
+            expect(await built()).deep.equals({ requested: 1, built: 0 })
             expect(await senders()).equals(0)
             expect(await reminded()).equals(0)
           },
@@ -1221,11 +1444,20 @@ describe('the server process', function () {
         const on = await start(
           workers,
           async (_base, said) => {
-            await waitFor(async () => (await marks()) === 0)
-            await waitFor(async () => (await builders()) > 0)
+            await waitFor(
+              'the chat mark drained',
+              async () => (await marks()) === 0
+            )
+            // The stats builder runs: the owed game gets built.
+            await eventually(
+              `the stats builder built ${gameId}`,
+              built,
+              state => state.built === state.requested,
+              { timeoutMs: scaledBudgetMs(90_000), pollMs: 100 }
+            )
             // The primary queues the event's start; its push sender, forked
             // and supervised, reminds of it.
-            await waitFor(async () =>
+            await waitFor('the RSVP reminder', async () =>
               said().includes(
                 `push sender: sent 1 RSVP reminder(s) for teamEvent ${eventId}`
               )
