@@ -75,4 +75,13 @@ describe('postOwnNoteWithReply', function () {
     expect((error as Error).message).equal('reply refused')
     expect(calls).length(2)
   })
+
+  it('rejects when the reply comes back as the note itself', async function () {
+    const error = await postOwnNoteWithReply(
+      async () => await Promise.resolve({ id: 'message-1' }),
+      { viewer: 'viewer', peer: 'peer', body: 'I can bring the pitching net.' }
+    ).catch((caught: unknown) => caught)
+    expect(error).instanceOf(Error)
+    expect((error as Error).message).contains('message-1')
+  })
 })
