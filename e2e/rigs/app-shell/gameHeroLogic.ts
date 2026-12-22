@@ -224,6 +224,8 @@ export interface Rect {
 
 /** A node of maestro-d's hierarchy, which some drivers place by x and y. */
 export interface TreeNode extends Partial<Rect> {
+  /** The element's kind: `Button`, Safari's `Link`, `StaticText`, … */
+  type?: string
   text?: string
   accessibilityText?: string
   bounds?: Rect
@@ -258,10 +260,20 @@ export interface ShownAction {
 const SECTIONS = 'Game sections'
 
 /**
+ * Whether a hierarchy node is something a person presses: a button, or
+ * what Safari reads a pressable element as, a link.
+ */
+function pressable(node: TreeNode): boolean {
+  return /button|link/i.test(node.type ?? '')
+}
+
+/**
  * The hero's actions in a phone browser's hierarchy, by their names, in
- * reading order. A name can be on the button and on its text; the larger
- * of the two is the button. Only what is above the game's section pills is
- * the hero's: the page under them names people's roles, a coach "Coach".
+ * reading order. Only buttons count, never a text that reads the same, and
+ * only those on the screen: the hierarchy reaches below it. Only what is
+ * above the game's section pills is the hero card's: the page under them
+ * names people's roles, a coach "Coach". A name can be on two nodes; the
+ * larger of the two is the button.
  */
 export function shownActions(tree: TreeNode | undefined): ShownAction[] {
   const nodes = flattenTree(tree)
@@ -269,13 +281,21 @@ export function shownActions(tree: TreeNode | undefined): ShownAction[] {
     node => (node.accessibilityText ?? node.text ?? '').trim() === SECTIONS
   )
   const below = sections == null ? undefined : rectOf(sections)?.y
+  const screen = tree == null ? undefined : rectOf(tree)
   const found = new Map<string, Rect>()
   for (const node of nodes) {
     const label = (node.accessibilityText ?? node.text ?? '').trim()
     if (!(HERO_ACTIONS as readonly string[]).includes(label)) continue
+    if (!pressable(node)) continue
     const rect = rectOf(node)
     if (rect == null || rect.width <= 0 || rect.height <= 0) continue
     if (below != null && rect.y >= below) continue
+    if (
+      screen != null &&
+      screen.height > 0 &&
+      rect.y + rect.height > screen.y + screen.height
+    )
+      continue
     const held = found.get(label)
     if (held == null || rect.width * rect.height > held.width * held.height)
       found.set(label, rect)
@@ -293,9 +313,10 @@ export function shownActions(tree: TreeNode | undefined): ShownAction[] {
  * What is wrong with the actions a phone browser shows, which should be
  * `labels`: in order, each a 48-point target on a screen `screenWidth`
  * wide, all of one width (`width` when given, another person's), and each
- * line of them a group centred on the screen, as the hero card is. The
- * hierarchy gives whole points, each edge rounded on its own, so a width
- * or a margin can read a point off another that is the same.
+ * line of them a group centred on the screen, as the hero card is. Safari
+ * lays the actions out in fractions of a point and rounds each edge on its
+ * own, so a width can read up to a point and a half off another that is
+ * the same, and a margin a point or two.
  */
 export function shownActionProblems(
   actions: readonly ShownAction[],
@@ -314,7 +335,7 @@ export function shownActionProblems(
     if (rect.height < 47) problems.push(`${label} is ${rect.height} high`)
     if (rect.x < 0 || rect.x + rect.width > screenWidth + 1)
       problems.push(`${label} leaves the screen`)
-    if (reference != null && Math.abs(rect.width - reference) > 1)
+    if (reference != null && Math.abs(rect.width - reference) > 1.5)
       problems.push(`${label} is ${rect.width} wide, not ${reference}`)
   }
   for (const line of linesOf(
