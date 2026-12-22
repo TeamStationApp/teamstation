@@ -1,6 +1,5 @@
-import React, { useEffect, useRef } from 'react'
+import React from 'react'
 import { Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import type {
   BattingRow,
@@ -12,8 +11,6 @@ import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { CrossFade } from '../components/CrossFade'
 import { FrozenNameTable } from '../components/FrozenNameTable'
-import { FADE_IN } from '../components/presenceMotion'
-import { useFadeOut } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -47,35 +44,6 @@ function SplitLabel({ text }: { text: string }): React.ReactElement {
     >
       {text}
     </Text>
-  )
-}
-
-/**
- * Its children, drawn anew in place when what they show (`shows`) changes:
- * the old fade out over the page as the new fade in, inside a
- * `Reveal resizes` that eases the height between them. The first drawing
- * stands there at once, and every later one fades in.
- */
-function Redrawn({
-  shows,
-  children
-}: {
-  shows: string
-  children: React.ReactNode
-}): React.ReactElement {
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
-  const fadeOut = useFadeOut()
-  return (
-    <Animated.View
-      key={shows}
-      entering={drawn.current ? FADE_IN : undefined}
-      exiting={fadeOut}
-    >
-      {children}
-    </Animated.View>
   )
 }
 
@@ -203,7 +171,7 @@ export function PlayerStatsTable(props: {
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
         <Reveal resizes testID={`${kind}-stats-table`}>
-          <Redrawn shows={shownKey(stats, kind, view)}>
+          <CrossFade id={shownKey(stats, kind, view)}>
             <SplitTable
               heading={
                 by === 'team'
@@ -215,7 +183,7 @@ export function PlayerStatsTable(props: {
               rows={rows}
               total={total}
             />
-          </Redrawn>
+          </CrossFade>
         </Reveal>
         <Reveal
           shown={rispShown}
@@ -292,8 +260,8 @@ function OpponentDivisionTable({
       resizes
       testID="opponent-division"
     >
-      <Redrawn
-        shows={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
+      <CrossFade
+        id={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
       >
         <FrozenNameTable<OpponentDivisionSplit>
           compact
@@ -312,7 +280,7 @@ function OpponentDivisionTable({
           name={(entry, index) => <SplitLabel text={labels[index]} />}
           rowLabel={(entry, index) => labels[index]}
         />
-      </Redrawn>
+      </CrossFade>
     </Reveal>
   )
 }

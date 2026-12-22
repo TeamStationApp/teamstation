@@ -13,6 +13,7 @@ import { useFadedChange } from '../components/useFadedChange'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { StatsKey, statsKeyId } from './StatsKey'
 import {
   advancedPill,
   inScoringPosition,
@@ -20,7 +21,6 @@ import {
   statColumnsOf,
   statsViewOf
 } from './statsView'
-import { StatsKey, statsKeyId } from './StatsKey'
 
 /** What the Stats tab draws, as the page last read it. */
 export interface TeamFigures {

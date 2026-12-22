@@ -5,10 +5,8 @@ import { AccessibilityInfo } from 'react-native'
 
 import { ReducedCrossFade } from '../app/components/ReducedCrossFade'
 
-/* eslint-disable @typescript-eslint/unbound-method -- Kept to put back. */
 const query = AccessibilityInfo.isReduceMotionEnabled
 const listen = AccessibilityInfo.addEventListener
-/* eslint-enable @typescript-eslint/unbound-method */
 
 /**
  * Answers Reduce Motion as asked, until `restoreMotion`. The last answer is

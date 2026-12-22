@@ -479,6 +479,33 @@ describe('the player page’s advanced stats', function () {
   })
 
   describe('the cards through reads and filters', function () {
+    it('takes each old table out of the flow before it goes, so a page scrolled down stays where it is', async function () {
+      // One taken away while it still gives the page its height leaves the
+      // page short for a moment, and the browser scrolls it back.
+      await preferMotion(false)
+      await open()
+      const holders = (['batting', 'pitching'] as const).map(kind =>
+        byId(`${kind}-stats-table`)!
+      )
+      const old = holders.map(holder => holder.textContent)
+      const went = holders.map(holder => {
+        // The view its rows are drawn in, taken away for a new one.
+        const drawn = holder.firstElementChild!.firstElementChild!
+          .firstElementChild as HTMLElement
+        const removed: string[] = []
+        new MutationObserver(records => {
+          for (const { removedNodes } of records)
+            for (const node of removedNodes)
+              if (node === drawn) removed.push(drawn.style.position)
+        }).observe(holder, { subtree: true, childList: true })
+        return removed
+      })
+      await choose('Spring 2026')
+      await faded()
+      expect(holders.map(holder => holder.textContent)).not.deep.equals(old)
+      expect(went).deep.equals([['absolute'], ['absolute']])
+    })
+
     it('takes a card with nothing under the filter out as it was, and brings it back', async function () {
       await preferMotion(false)
       spring = async () => without(SPRING, 'pitching')

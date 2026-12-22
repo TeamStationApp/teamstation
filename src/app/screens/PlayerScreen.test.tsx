@@ -3210,7 +3210,7 @@ describe('a player’s stats tables', function () {
       /** The batting table's own view, keyed by its columns. */
       const columnsView = (): Element =>
         document.querySelector('[data-testid="batting-stats-table"]')!
-          .firstElementChild!.firstElementChild!
+          .firstElementChild!.firstElementChild!.firstElementChild!
       const settle = async (): Promise<void> => {
         await act(async () => {
           await delay(400)
@@ -3299,7 +3299,7 @@ describe('a player’s stats tables', function () {
         )!
       /** A `Reveal`'s child view, keyed by what it shows. */
       const shownIn = (reveal: Element): Element =>
-        reveal.firstElementChild!.firstElementChild!
+        reveal.firstElementChild!.firstElementChild!.firstElementChild!
       const keyReveal = (): Element =>
         document.querySelector('[data-testid="batting-stats-key-reveal"]')!
       const [standing, rows, keyed, keyRows] = [
@@ -3391,7 +3391,7 @@ describe('a player’s stats tables', function () {
     /** A table's own view, keyed by what it shows. */
     const shown = (kind: 'batting' | 'pitching'): Element =>
       document.querySelector(`[data-testid="${kind}-stats-table"]`)!
-        .firstElementChild!.firstElementChild!
+        .firstElementChild!.firstElementChild!.firstElementChild!
     const cards = (): Element =>
       document.querySelector('[data-testid="player-stats-cards"]')!
     const key = (): Element =>

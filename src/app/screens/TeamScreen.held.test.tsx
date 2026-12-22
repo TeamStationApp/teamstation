@@ -4,6 +4,7 @@ import React, { act } from 'react'
 
 import { asTeamSummary, type GamesPageQuery } from '../../common/api'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
+import { propsAbove } from '../../test/fiberProps'
 import {
   layOutAll,
   mount,
@@ -12,7 +13,6 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { propsAbove } from '../../test/fiberProps'
 import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { pageOfGames } from '../../test/pageOf'
 import { Reveal } from '../components/Reveal'

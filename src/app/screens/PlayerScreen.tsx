@@ -43,7 +43,6 @@ import {
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
-import { ComesIn } from '../components/ComesIn'
 import { CrossFade } from '../components/CrossFade'
 import {
   HEADER_PILL_REM,

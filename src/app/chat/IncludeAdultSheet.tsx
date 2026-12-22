@@ -53,7 +53,9 @@ export function IncludeAdultSheet(
   )
 }
 
-function AdultChoices(props: IncludeAdultSheetProps): React.ReactElement {
+function AdultChoices(
+  props: Omit<IncludeAdultSheetProps, 'visible'>
+): React.ReactElement {
   const { client, playerIds, onSubmit, onClose } = props
   const pauseMs = props.pauseMs ?? ADULT_SEARCH_PAUSE_MS
   const theme = useTheme()

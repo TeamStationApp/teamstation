@@ -744,6 +744,15 @@ describe('a team page before the age sheet is agreed to', function () {
   })
 
   it('keeps the Chats pill, asks on it, and Not Now returns to the tab before', async function () {
+    const chatList = (): Element | null =>
+      document.querySelector('[data-testid="entity-chat-list"]')
+    // As long as a loaded machine needs, rather than a set number of frames.
+    const until = async (met: () => boolean): Promise<void> => {
+      for (let tries = 0; !met() && tries < 100; tries++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+    }
     const { client } = fakeClient()
     await render(
       <TestChatAge access="ask">
@@ -759,34 +768,30 @@ describe('a team page before the age sheet is agreed to', function () {
     expect(tabs()).includes('Chats')
     await act(async () => {
       clickPill('Schedule')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => pillTabs().selected === 'Schedule')
     await act(async () => {
       clickPill('Chats')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() != null)
     expect(chatAgeSheet()).not.equals(null)
-    expect(document.querySelector('[data-testid="entity-chat-list"]')).equals(
-      null
-    )
+    expect(chatList()).equals(null)
     await act(async () => {
       pressChatAge('close')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() == null)
     expect(chatAgeSheet()).equals(null)
     expect(pillTabs().selected).equals('Schedule')
     await act(async () => {
       clickPill('Chats')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() != null)
     await act(async () => {
       pressChatAge('adult')
-      await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await until(() => chatAgeSheet() == null && chatList() != null)
     expect(chatAgeSheet()).equals(null)
-    expect(
-      document.querySelector('[data-testid="entity-chat-list"]')
-    ).not.equals(null)
+    expect(chatList()).not.equals(null)
   })
 
   it('opens a Chats address under the sheet, and Not Now lands on Videos', async function () {

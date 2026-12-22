@@ -58,7 +58,9 @@ export function StatFilterModal(
   )
 }
 
-function FilterChoices(props: StatFilterModalProps): React.ReactElement {
+function FilterChoices(
+  props: Omit<StatFilterModalProps, 'visible'>
+): React.ReactElement {
   const { options, filter, onApply, onClose } = props
   const styles = getStyles(useTheme())
   const [chosen, setChosen] = useState<StatFilter>(filter)

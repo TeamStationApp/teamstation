@@ -75,8 +75,8 @@ import {
   peopleSubtitle
 } from '../components/PeopleList'
 import type { PinnedHead } from '../components/pinnedHead'
-import { positionLabel } from '../components/roleLabels'
 import { Reveal } from '../components/Reveal'
+import { positionLabel } from '../components/roleLabels'
 import { ActiveView, TabPages } from '../components/TabPages'
 import { useFadedChange } from '../components/useFadedChange'
 import { useMotionPreference } from '../components/useMotionPreference'

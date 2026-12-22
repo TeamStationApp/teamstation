@@ -50,7 +50,9 @@ export function GuardianPickerModal(
   )
 }
 
-function GuardianChoices(props: GuardianPickerModalProps): React.ReactElement {
+function GuardianChoices(
+  props: Omit<GuardianPickerModalProps, 'visible'>
+): React.ReactElement {
   const { client, userId, onChoose, onClose } = props
   const theme = useTheme()
   const shared = getChatStyles(theme)

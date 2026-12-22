@@ -1,10 +1,10 @@
-import type { BattingRow, PitchingRow } from '../common/api'
 import {
   advancedBattingLine,
   advancedPitchingLine,
   type AdvancedStats,
   emptyAdvancedStats
 } from '../common/advancedStats'
+import type { BattingRow, PitchingRow } from '../common/api'
 
 type Counts<T> = Partial<Omit<T, 'risp'>> & {
   risp?: Partial<T extends { risp: infer R } ? R : never>

@@ -51,7 +51,10 @@ const TWO_WAY = 8
 
 const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
 const pitches = (calls: string): ScoringAction[] =>
-  [...calls].map(call => ({ type: 'pitch', call: call as 'B' | 'C' | 'S' }))
+  Array.from(calls, call => ({
+    type: 'pitch',
+    call: call as 'B' | 'C' | 'S'
+  }))
 const strikeout: ScoringAction[] = [...pitches('SSS'), close]
 const lineDrive = (
   eventType: 'single' | 'double',
