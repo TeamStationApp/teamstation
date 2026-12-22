@@ -157,6 +157,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/scoringPreview.js',
   'server/dev/fixtures/scoringSheets.js',
   'server/dev/fixtures/search.js',
+  'server/dev/fixtures/scoringPosition.js',
   'server/dev/fixtures/seasonlessLeague.js',
   'server/dev/fixtures/divisionRefinements.js',
   'server/dev/fixtures/settingsLeague.js',

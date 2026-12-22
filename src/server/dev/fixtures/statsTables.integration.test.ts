@@ -10,7 +10,13 @@ import {
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
 import { type Database, makeDatabase } from '../../db/database'
-import { battingLines, pitchingLines } from '../../stats'
+import {
+  advancedTotals,
+  battingLines,
+  pitchingLines,
+  withAdvancedBatting,
+  withAdvancedPitching
+} from '../../stats'
 import { statRows } from '../../stats/rows'
 import type { FixtureManifest } from './accounts'
 import { refuseRealAddresses } from './baseline'
@@ -210,6 +216,50 @@ describe('the stats-tables world', function () {
     }
   })
 
+  it('plays the Comets and the Otters a game with batters up in scoring position', async function () {
+    for (const seed of seeds) {
+      const { twoWay, rispGame, rispTeam, rispDivision } = seed.ids
+      const rows = await statRows(the(), { gameId: rispGame, advanced: true })
+      const totals = advancedTotals(rows)
+      const lineOf = <T extends { userId: string | null }>(lines: T[]): T =>
+        lines.find(line => line.userId === twoWay)!
+      const batting = lineOf(battingLines(rows))
+      expect([batting.pa, batting.ab, batting.h, batting.bb]).deep.equals([
+        2, 1, 1, 1
+      ])
+      const { advanced: hitting } = withAdvancedBatting(batting, totals)
+      expect(hitting).deep.include({ qab: 2, ps: 7, hhb: 1, lob: 0 })
+      expect(hitting!.risp).deep.include({
+        pa: 2,
+        ab: 1,
+        h: 1,
+        singles: 1,
+        bb: 1,
+        rbi: 1
+      })
+      const pitching = lineOf(pitchingLines(rows))
+      expect([pitching.bf, pitching.outs, pitching.k]).deep.equals([11, 9, 9])
+      const { advanced: throwing } = withAdvancedPitching(pitching, totals)
+      expect(throwing).deep.include({
+        cleanInnings: 2,
+        shortInnings: 2,
+        noWalkInnings: 3,
+        leadoffOut: 2
+      })
+      expect(throwing!.risp).deep.include({
+        pitches: 8,
+        bf: 3,
+        ab: 3,
+        h: 1,
+        k: 2
+      })
+      const his = await statRows(the(), { userIds: [twoWay] })
+      expect(his.map(row => [row.teamId, row.divisionId])).deep.equals([
+        [rispTeam, rispDivision]
+      ])
+    }
+  })
+
   it('makes the viewer a plain member of the Guardians', async function () {
     for (const seed of seeds) {
       const viewer = seed.accounts.viewer
@@ -250,13 +300,13 @@ describe('the stats-tables world', function () {
           .filter(
             ([key]) =>
               key.endsWith('Team') ||
-              key === 'expandedOpponent' ||
+              key.endsWith('Opponent') ||
               ['hawksSpring', 'hawksFall', 'ravens', 'owls'].includes(key)
           )
           .map(([, id]) => id)
       )
     const [teamsA, teamsB] = [await teamsOf(a), await teamsOf(b)]
-    expect(teamsA.size).equals(8)
+    expect(teamsA.size).equals(10)
     expect([...teamsA].filter(id => teamsB.has(id))).deep.equals([])
     const [peopleA, peopleB] = [await people(a), await people(b)]
     expect(peopleA.size).at.least(30)
