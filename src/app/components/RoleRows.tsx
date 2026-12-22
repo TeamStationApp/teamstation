@@ -29,8 +29,8 @@ export interface RoleRowsProps {
    */
   home?: boolean
   busy?: boolean
-  onAdd: (role: RoleRowKind, current?: () => boolean) => Promise<void> | void
-  onRemove: (role: RoleRowKind, current?: () => boolean) => Promise<void> | void
+  onAdd: (role: RoleRowKind) => Promise<void> | void
+  onRemove: (role: RoleRowKind) => Promise<void> | void
   /** Steps down from one role of your own. A refusal stays in the sheet. */
   onStepDown?: (role: Role) => Promise<void>
   /** Leaves the level: the membership and every role held directly there. */
@@ -39,6 +39,21 @@ export interface RoleRowsProps {
   ownerLabel?: string
   ownerIdentity?: string
   owner?: unknown
+  /**
+   * The host's own confirmation, whose sheet the host draws: for one whose
+   * rows go as the write they asked for succeeds, as when a person leaves, so
+   * the sheet can still leave the way it came. `roleRowsIdentity` names it.
+   */
+  confirmation?: ReturnType<typeof useConfirmedAction>
+}
+
+/** What a confirmation asked in a level's rows stands on: any change ends it. */
+export function roleRowsIdentity(
+  section: ProfileSection,
+  viewer: RoleRowsProps['viewer'],
+  home: boolean
+): string {
+  return `${section.editable}:${viewer.manages}:${viewer.admin}:${viewer.self === true}:${home}:${section.player}:${section.roles.join(',')}:${section.member}:${section.headCoach?.userId ?? ''}`
 }
 
 /** `Admin`, `Coach`, … `Member`, `Follower`: one row each, in this order. */
@@ -79,10 +94,11 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const confirmation = useConfirmedAction(
+  const own = useConfirmedAction(
     props.owner ?? props.section.level,
-    `${props.ownerIdentity ?? section.groups.map(g => g.id).join(',')}:${section.editable}:${viewer.manages}:${viewer.admin}:${viewer.self === true}:${home}:${section.player}:${section.roles.join(',')}:${section.member}:${section.headCoach?.userId ?? ''}`
+    `${props.ownerIdentity ?? section.groups.map(g => g.id).join(',')}:${roleRowsIdentity(section, viewer, home)}`
   )
+  const confirmation = props.confirmation ?? own
   const holdsAdmin = section.roles.includes('admin')
   const implied = impliedRoles(section.roles)
   return (
@@ -159,8 +175,8 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
                             : `Their ${label} role on ${section.groups.map(g => g.name).join(', ')} will be removed. Other memberships remain.`,
                         label: 'Remove',
                         accessibilityLabel: 'Confirm removal',
-                        run: async current => {
-                          await onRemove(row, current)
+                        run: async () => {
+                          await onRemove(row)
                         }
                       })
                     else if (row === 'headCoach' && section.headCoach != null)
@@ -169,8 +185,8 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
                         detail: `${props.ownerLabel ?? 'This person'} will replace ${section.headCoach.name}, who will remain a Coach.`,
                         label: 'Replace',
                         accessibilityLabel: 'Confirm replacement',
-                        run: async current => {
-                          await onAdd(row, current)
+                        run: async () => {
+                          await onAdd(row)
                         }
                       })
                     else Promise.resolve(onAdd(row)).catch(() => undefined)
@@ -236,7 +252,7 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
           )
         })}
       </ListCard>
-      {confirmation.sheet}
+      {own.sheet}
     </>
   )
 }

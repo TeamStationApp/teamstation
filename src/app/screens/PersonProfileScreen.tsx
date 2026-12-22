@@ -18,8 +18,13 @@ import {
   Screen,
   SectionHeader
 } from '../components'
-import { type RoleRowKind, RoleRows } from '../components/RoleRows'
+import {
+  type RoleRowKind,
+  RoleRows,
+  roleRowsIdentity
+} from '../components/RoleRows'
 import { useSceneReveals } from '../components/sceneShown'
+import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -125,11 +130,7 @@ export function PersonProfileScreen(
     }
   }
 
-  const change = async (
-    role: RoleRowKind,
-    give: boolean,
-    active: () => boolean = () => true
-  ): Promise<void> => {
+  const change = async (role: RoleRowKind, give: boolean): Promise<void> => {
     if (writing.current) return
     writing.current = true
     const alive = beginWrite()
@@ -139,7 +140,6 @@ export function PersonProfileScreen(
       identity.current.kind === kind &&
       identity.current.id === id &&
       identity.current.userId === userId
-    const current = (): boolean => active() && sameOwner()
     setBusy(true)
     setError(undefined)
     try {
@@ -154,7 +154,9 @@ export function PersonProfileScreen(
             : undefined
         )
       else await client.removeRole(kind, id, userId, role)
-      if (current()) {
+      // Whatever has become of the sheet that asked: a change to any role ends
+      // that, and what is on show was read before this write.
+      if (sameOwner()) {
         onChanged?.()
         await refreshSaved(sameOwner)
       }
@@ -163,7 +165,7 @@ export function PersonProfileScreen(
         role === 'headCoach' &&
         caught instanceof HttpError &&
         caught.code === 'conflict' &&
-        current()
+        sameOwner()
       ) {
         await load().catch(() => undefined)
       }
@@ -208,6 +210,25 @@ export function PersonProfileScreen(
     }
   }
 
+  // Asked here and not in the rows, which go as a write that ends the
+  // person's place in the group succeeds: its sheet still leaves the way it
+  // came. Second in the screen whatever is over it, so it is one sheet
+  // throughout.
+  const confirmation = useConfirmedAction(
+    client,
+    `${kind}:${id}:${userId}:${
+      profile?.sections
+        .map(section =>
+          roleRowsIdentity(
+            section,
+            profile.viewer,
+            section.level === profile.context.kind
+          )
+        )
+        .join('|') ?? ''
+    }`
+  )
+
   if (profile == null)
     return (
       <Screen>
@@ -237,6 +258,7 @@ export function PersonProfileScreen(
             </>
           )}
         </Card>
+        {confirmation.sheet}
       </Screen>
     )
 
@@ -336,6 +358,7 @@ export function PersonProfileScreen(
             )}
             <RoleRows
               section={section}
+              confirmation={confirmation}
               owner={client}
               ownerLabel={name}
               ownerIdentity={`${kind}:${id}:${userId}`}
@@ -345,11 +368,11 @@ export function PersonProfileScreen(
               home={section.level === context.kind}
               busy={busy}
               userId={userId}
-              onAdd={async (role, current) => {
-                await change(role, true, current)
+              onAdd={async role => {
+                await change(role, true)
               }}
-              onRemove={async (role, current) => {
-                await change(role, false, current)
+              onRemove={async role => {
+                await change(role, false)
               }}
               onStepDown={async (role: Role) => {
                 await resign(async () => {
@@ -365,6 +388,7 @@ export function PersonProfileScreen(
           </View>
         ))}
       </View>
+      {confirmation.sheet}
     </Screen>
   )
 }

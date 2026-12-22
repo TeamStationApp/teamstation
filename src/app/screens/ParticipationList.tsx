@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
@@ -11,26 +11,50 @@ import {
 } from './GroupRelationshipRow'
 import { participationExplanation } from './participationExplanation'
 
+const itself = (list: React.ReactElement): React.ReactElement => list
+
 export function ParticipationList({
   client,
   owner,
   groups,
   disabled = false,
-  onLeft
+  onLeft,
+  around = itself
 }: {
   client: TeamStationClient
   owner: { kind: 'division' | 'team'; id: string; name: string }
   groups: PublicGroup[]
   disabled?: boolean
   onLeft: () => void
-}): React.ReactElement | null {
+  /**
+   * What the list is drawn in, while there is one. The sheet that ended the
+   * last participation is drawn beside it, and stays until it has left.
+   */
+  around?: (list: React.ReactElement) => React.ReactElement
+}): React.ReactElement {
   const divisionSide = owner.kind === 'division'
   const confirmation = useConfirmedAction(
     client,
     `${owner.kind}:${owner.id}:${owner.name}:${disabled}:${groups.map(g => `${g.id}:${g.name}`).join('|')}`
   )
-  if (groups.length === 0) return null
-  return (
+  // The list is read again after a participation ends for as long as this is
+  // the same owner's, though what it shows, which the sheet stands on, changed
+  // meanwhile.
+  const shown = useRef({ client, kind: owner.kind, id: owner.id })
+  shown.current = { client, kind: owner.kind, id: owner.id }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const sameOwner = (): boolean =>
+    mounted.current &&
+    shown.current.client === client &&
+    shown.current.kind === owner.kind &&
+    shown.current.id === owner.id
+  const list = (
     <>
       {divisionSide && <SectionHeader title="Participating teams" />}
       {/* Each side's collection is one shared card. */}
@@ -78,15 +102,20 @@ export function ParticipationList({
                 accessibilityLabel: divisionSide
                   ? 'Confirm end participation'
                   : undefined,
-                run: async current => {
+                run: async () => {
                   await client.endParticipation(division.id, team.id)
-                  if (current()) onLeft()
+                  if (sameOwner()) onLeft()
                 }
               })
             }}
           />
         ))}
       </ActionList>
+    </>
+  )
+  return (
+    <>
+      {groups.length > 0 && around(list)}
       {confirmation.sheet}
     </>
   )

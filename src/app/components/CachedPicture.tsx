@@ -47,7 +47,10 @@ export function useCachedPicture(
   return choice.uri
 }
 
-export type CachedPictureProps = Omit<ImageProps, 'source' | 'onError'> & {
+export type CachedPictureProps = Omit<
+  ImageProps,
+  'source' | 'onError' | 'onLoad'
+> & {
   /** The remote picture. */
   uri: string | null | undefined
   /**
@@ -55,6 +58,12 @@ export type CachedPictureProps = Omit<ImageProps, 'source' | 'onError'> & {
    * or a picture that will not load.
    */
   fallback?: React.ReactNode
+  /**
+   * Told `true` once its picture can be drawn and `false` once the fallback is
+   * drawn for it; told again when that changes, as when the phone's file of a
+   * picture that would not load arrives.
+   */
+  onSettled?: (drawn: boolean) => void
 }
 
 /**
@@ -63,7 +72,7 @@ export type CachedPictureProps = Omit<ImageProps, 'source' | 'onError'> & {
  * replace it; with no open directory — the web, the TV — it is the URL.
  */
 export function CachedPicture(props: CachedPictureProps): React.ReactElement {
-  const { uri, fallback = null, ...image } = props
+  const { uri, fallback = null, onSettled, ...image } = props
   const directories = useContext(PictureDirectoriesContext)
   const shown = useCachedPicture(uri)
   const [failed, setFailed] = useState<readonly string[]>([])
@@ -77,10 +86,19 @@ export function CachedPicture(props: CachedPictureProps): React.ReactElement {
         : shown !== uri && uri != null && !failed.includes(uri)
           ? uri
           : undefined
+  const missing = drawn == null
+  useEffect(() => {
+    if (missing) onSettled?.(false)
+  }, [missing, onSettled])
   if (drawn == null) return <>{fallback}</>
   return (
     <Image
       {...image}
+      {...(onSettled != null && {
+        onLoad: () => {
+          onSettled(true)
+        }
+      })}
       source={{ uri: drawn }}
       onError={() => {
         setFailed(list => [...list, drawn])

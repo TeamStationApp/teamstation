@@ -104,6 +104,16 @@ export function preferMotion(reduced: boolean): () => void {
   }
 }
 
+/** jsdom runs no CSS animation: a closing sheet's or dialog's end is announced by hand. */
+export async function animationsEnd(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+  await settle(0)
+}
+
 export function buttons(): HTMLElement[] {
   return [
     ...document.querySelectorAll<HTMLElement>(

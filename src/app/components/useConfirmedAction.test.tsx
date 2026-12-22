@@ -81,8 +81,15 @@ describe('a confirmed action', function () {
   })
 
   for (const keepDrawn of [undefined, false, true])
-    it(`shows a refusal and closes after a write${keepDrawn === true ? ', kept drawn while it slides away' : ', drawn while open'}`, async function () {
+    it(`shows a refusal and closes after a write${keepDrawn === true ? ', kept drawn while it slides away' : ', until its modal has slid away'}`, async function () {
       let attempt = 0
+      const gone = async (): Promise<void> => {
+        if (keepDrawn === true) await leave()
+        else
+          await act(async () => {
+            endModalAnimations()
+          })
+      }
       close = await mountAssessment(
         <Confirming
           keepDrawn={keepDrawn}
@@ -106,7 +113,7 @@ describe('a confirmed action', function () {
       ).eq(keepDrawn === true)
       await click('Remove')
       await leave()
-      if (keepDrawn === true) await leave()
+      await gone()
       expect(page()).not.contains('Remove Owls?')
       // A tap outside closes it as well.
       await click('Ask')
@@ -114,11 +121,9 @@ describe('a confirmed action', function () {
       await click('Cancel confirmation')
       const backdrop = (): Element | null =>
         document.querySelector('[aria-label="Cancel confirmation"]')
-      if (keepDrawn === true) {
-        // Still drawn while it slides down, over a backdrop that fades.
-        expect(backdrop()).not.eq(null)
-        await leave()
-      }
+      // Still drawn while it slides down.
+      expect(backdrop()).not.eq(null)
+      await gone()
       expect(backdrop()).eq(null)
       expect(page()).not.contains('Remove Owls?')
     })

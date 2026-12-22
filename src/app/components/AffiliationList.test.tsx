@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { userIdOfGumbo } from '../../common/userId'
+import { settle } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AffiliationList, affiliationPills } from './AffiliationList'
 import { SceneShownProvider } from './sceneShown'
@@ -178,6 +179,7 @@ describe('the account’s affiliations', function () {
       'Demo Eagles leaves your Home and its updates stop.'
     )
     await press('Cancel')
+    await settle(0)
     expect(text()).not.includes('Stop following Demo Eagles?')
     expect(text()).includes('Demo Eagles')
     await press('Following Demo Eagles')
@@ -187,6 +189,7 @@ describe('the account’s affiliations', function () {
     expect(unfollowed).deep.equals([])
     refuse = false
     await press('Stop Following')
+    await settle(0)
     expect(unfollowed).deep.equals([{ kind: 'team', id: 'tem_eagles' }])
     expect(button('Following Demo Eagles')).equals(undefined)
     expect(text()).not.includes('Demo Eagles')
