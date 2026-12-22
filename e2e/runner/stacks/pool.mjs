@@ -730,6 +730,20 @@ export function isLive(ledger, ctx) {
   )
 }
 
+/**
+ * A ledger as it stands now when its stack is left over, or undefined. The
+ * process that brings a stack up saves it `up` as its last act and ends, so
+ * one read as `creating` whose process has since ended may be up: only the
+ * ledger read again, after the process was found gone, can say.
+ */
+function leftOver(ledger, ctx) {
+  if (isLive(ledger, ctx)) return undefined
+  const now = readLedger(ctx.dirs, ledger.id)
+  if (now == null || now.state === 'removed' || isLive(now, ctx))
+    return undefined
+  return now
+}
+
 // ---- The Space ------------------------------------------------------------------
 
 /** A Spaces bucket's name, as Spaces allows one, or a throw: it goes into a shell line. */
@@ -3325,8 +3339,10 @@ export const browserStampOf = labels =>
 export async function reap(ctx) {
   const { machines } = ctx
   const gone = []
-  for (const ledger of readLedgers(ctx.dirs)) {
-    if (ledger.state === 'removed') continue
+  for (const { id } of readLedgers(ctx.dirs)) {
+    // Read again at its turn: taking down the ones before it takes minutes.
+    const ledger = readLedger(ctx.dirs, id)
+    if (ledger == null || ledger.state === 'removed') continue
     if (isDigitalOceanLedger(ledger)) {
       ctx.say(digitalOceanLedgerLine(ledger))
       continue
@@ -3339,7 +3355,7 @@ export async function reap(ctx) {
         (await machines.get(ledger.resources.machine.id).catch(() => undefined))
           ?.state
       )
-    if (!ended && isLive(ledger, ctx)) continue
+    if (!ended && leftOver(ledger, ctx) == null) continue
     ctx.say(
       ended
         ? `${ledger.id}'s machine has ended; taking it down`
@@ -3356,7 +3372,11 @@ export async function reap(ctx) {
     ledger => !isDigitalOceanLedger(ledger)
   )
   const liveIds = new Set(
-    ledgers.filter(ledger => isLive(ledger, ctx)).map(ledger => ledger.id)
+    ledgers
+      .filter(
+        ledger => ledger.state !== 'removed' && leftOver(ledger, ctx) == null
+      )
+      .map(ledger => ledger.id)
   )
   const known = new Set(ledgers.map(ledger => ledger.id))
   const now = ctx.now().getTime()
