@@ -624,7 +624,7 @@ async function motionSteps(
         1,
         async () => {
           // Scrolling stops the search, which then offers Retry.
-          await chat.scrollUp(900)
+          await chat.scrollUp(chat.points(900))
           await chat.shown({ id: 'chat-attention-retry' }, 40000)
         },
         { maxMs: 20000, about: OVER_THE_HISTORY }
@@ -787,7 +787,7 @@ async function motionSteps(
       const moved =
         before == null || after == null
           ? 'the message left the screen'
-          : Math.abs(after.y - before.y) > 1
+          : Math.abs(after.y - before.y) > chat.points(1)
             ? `the message moved ${(after.y - before.y).toFixed(1)} points`
             : undefined
       audit.hold(`${change}-holds-the-reader`, 1, moved == null ? [] : [moved])
@@ -888,7 +888,7 @@ async function motionSteps(
     await chat.toLatest()
     await audit.change('drag-while-a-message-grows', 2, async () => {
       const sending = b.sendText(s.main, TWELVE_LINES)
-      await chat.scrollUp(200)
+      await chat.scrollUp(chat.points(200))
       await sending
       await delay(800)
     })
@@ -951,7 +951,7 @@ async function motionSteps(
       await audit.change('swipe-lets-go', 2, async () => {
         await m.dragAndDrop({
           from: { point: `${x},${y}` },
-          to: { point: `${x + 40},${y}` },
+          to: { point: `${Math.round(x + chat.points(40))},${y}` },
           holdDuration: 10,
           duration: 500
         })
@@ -1278,7 +1278,7 @@ async function motionSteps(
       audit.hold(
         `everything-in-place-after-information${by}`,
         1,
-        differences(before, await placesOf())
+        differences(before, await placesOf(), chat.points(1))
       )
     }
     if (phone) await chat.tapId('chat-attachment-toggle')
@@ -1419,7 +1419,7 @@ async function motionSteps(
   async function belowHeader(below: number): Promise<number> {
     const header = await chat.bounds('chat-conversation-identity')
     assert(header != null, 'The conversation’s identity must be on screen')
-    return header.y + header.height + below
+    return header.y + header.height + chat.points(below)
   }
 
   /** What must be where it was once the conversation is back. */
@@ -1464,19 +1464,20 @@ async function motionSteps(
     audit.hold(
       `${change}-moves-no-row`,
       easedBy,
-      differences(before, await places())
+      differences(before, await places(), chat.points(1))
     )
   }
 }
 
 function differences(
   before: Map<string, number[]>,
-  after: Map<string, number[]>
+  after: Map<string, number[]>,
+  point: number
 ): string[] {
   return [...before].flatMap(([id, was]) => {
     const now = after.get(id)
     if (now == null) return [`${id} is gone`]
-    return was.some((value, i) => Math.abs(value - now[i]) > 1)
+    return was.some((value, i) => Math.abs(value - now[i]) > point)
       ? [`${id} went from ${was.join(',')} to ${now.join(',')}`]
       : []
   })

@@ -36,6 +36,8 @@ export function platformOf(ctx: HarnessContext): Platform {
 
 export class MediaTilesChat {
   private staged = 0
+  /** The device's own pixels in one point, as its hierarchy gives bounds. */
+  private unit = 1
 
   private constructor(
     readonly ctx: HarnessContext,
@@ -67,7 +69,12 @@ export class MediaTilesChat {
     )
     await ui.enter()
     await dismissNotificationAskOn(ui.m, 3000)
-    return new MediaTilesChat(ctx, world, ui.m, ui.web, platform)
+    const chat = new MediaTilesChat(ctx, world, ui.m, ui.web, platform)
+    const toggle = await chat.bounds('chat-attachment-toggle')
+    assert(toggle != null, 'Attach must be on screen')
+    // Attach is 44 points wide everywhere.
+    chat.unit = toggle.width / 44
+    return chat
   }
 
   get phone(): boolean {
@@ -157,7 +164,12 @@ export class MediaTilesChat {
     )?.bounds
   }
 
-  /** Scrolls the history: `by` points towards older messages. */
+  /** `points` in the units `bounds` answers in. */
+  points(points: number): number {
+    return points * this.unit
+  }
+
+  /** Scrolls the history: `by`, in `bounds`' units, towards older messages. */
   async scrollUp(by: number): Promise<void> {
     const history = await this.bounds('chat-message-history')
     const band = await this.bounds('chat-composer-band')
@@ -180,7 +192,7 @@ export class MediaTilesChat {
     const top = history.y + (band.y - history.y) * 0.3
     const span = (band.y - top) * 0.8
     let left = Math.abs(by)
-    while (left > 4) {
+    while (left > this.points(3)) {
       const move = Math.min(span, left)
       const from = by > 0 ? top : top + span
       await this.m.dragAndDrop({
@@ -198,7 +210,7 @@ export class MediaTilesChat {
   async leaveLatest(): Promise<void> {
     for (let attempt = 0; attempt < 6; attempt++) {
       if (await this.sees({ id: 'chat-jump-latest' }, 800)) return
-      await this.scrollUp(500)
+      await this.scrollUp(this.points(500))
     }
     assert.fail('Go to latest must show once the reader is further up')
   }
@@ -213,13 +225,13 @@ export class MediaTilesChat {
 
   /** Brings a message's top to `y`, within what one more drag can tell. */
   async placeTop(messageId: string, y: number): Promise<void> {
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 20; attempt++) {
       const box = await this.bounds('chat-message-' + messageId)
       if (box == null) {
-        await this.scrollUp(400)
+        await this.scrollUp(this.points(400))
         continue
       }
-      if (Math.abs(box.y - y) <= 6) return
+      if (Math.abs(box.y - y) <= this.points(6)) return
       await this.scrollUp(y - box.y)
     }
     assert.fail('The message must reach its place under the header')
@@ -228,18 +240,22 @@ export class MediaTilesChat {
   /** Brings a message whole between the header and the composer. */
   async reveal(messageId: string, below = 70): Promise<void> {
     const id = 'chat-message-' + messageId
-    for (let attempt = 0; attempt < 20; attempt++) {
+    for (let attempt = 0; attempt < 30; attempt++) {
       const box = await this.bounds(id)
       const band = await this.bounds('chat-composer-band')
       const header = await this.bounds('chat-conversation-identity')
       assert(band != null && header != null, 'The chat must be on screen')
-      const top = header.y + header.height + below
-      if (box == null) await this.scrollUp(400)
+      const top = header.y + header.height + this.points(below)
+      // A row that is not drawn may be on either side: from the newest, up.
+      if (box == null && attempt === 0) await this.toLatest()
+      else if (box == null) await this.scrollUp(this.points(450))
       else if (box.y < top && box.y + box.height < band.y)
-        await this.scrollUp(Math.min(400, top - box.y + 8))
-      else if (box.y + box.height > band.y && box.y > top + 20)
         await this.scrollUp(
-          -Math.min(box.y - top, box.y + box.height - band.y + 8)
+          Math.min(this.points(400), top - box.y + this.points(8))
+        )
+      else if (box.y + box.height > band.y && box.y > top + this.points(20))
+        await this.scrollUp(
+          -Math.min(box.y - top, box.y + box.height - band.y + this.points(8))
         )
       else {
         await delay(500)
@@ -262,12 +278,7 @@ export class MediaTilesChat {
       })
     } else {
       const bubble = 'chat-bubble-' + messageId
-      if ((await this.bounds(bubble)) == null)
-        await this.m.scrollUntilVisible({
-          element: { id },
-          direction: 'UP',
-          timeout: 20000
-        })
+      if ((await this.bounds(bubble)) == null) await this.reveal(messageId)
       await revealChatTarget(this.m, node => node.id === bubble)
       await this.m.longPressOn({ id: bubble })
     }
@@ -319,9 +330,31 @@ export class MediaTilesChat {
     await this.m.addMedia({ files: [path] })
     await this.tapId('chat-attachment-toggle')
     await this.tap('Photos')
-    await tapImportedPhoto(this.m, this.platform)
+    if (file.contentType.startsWith('video/')) await this.tapImportedVideo()
+    else await tapImportedPhoto(this.m, this.platform)
     if (await this.sees({ text: '^(Add|Done)$' }, 800))
       await this.m.tapOn({ text: '^(Add|Done)$' })
+  }
+
+  /** The system picker's newest video, tapped where it has settled. */
+  private async tapImportedVideo(): Promise<void> {
+    let last = ''
+    const point = await until(
+      async () => {
+        const box = flattenPublicHierarchy(await this.m.hierarchy()).find(
+          node =>
+            /^Video(?: taken|,)/.test(node.text ?? '') && node.bounds != null
+        )?.bounds
+        if (box == null) return undefined
+        const at = `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
+        const settled = at === last
+        last = at
+        return settled ? at : undefined
+      },
+      'the newly imported video in the system picker',
+      30000
+    )
+    await this.m.tapOnPoint({ point })
   }
 
   /** Waits for `count` staged files, by their Remove controls. */
