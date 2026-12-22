@@ -268,6 +268,14 @@ export class PhonePublisher implements SoakPublisher {
       await device.launchApp({ appId, stopApp: true })
     await this.openGame()
     await this.sleep(2500)
+    // Under a game's player and highlights the Cameras section is below the
+    // fold: scrolled to, clear of the floating tab bar.
+    await device.scrollUntilVisible({
+      element: { text: 'Record Video' },
+      direction: 'DOWN',
+      timeout: 30_000,
+      centerElement: true
+    })
     await device.tapOn({ text: 'Record Video' })
     if (await this.visible({ text: 'Name this camera angle' }, 15_000)) {
       await this.nameCamera()

@@ -44,6 +44,8 @@ function phone(visible: string[]): ReturnType<typeof fakeDevice> {
     },
     scrollUntilVisible: (arg: unknown) => {
       const { element } = arg as { element: { text?: string; id?: string } }
+      // The game page's Record Video is always there to scroll to.
+      if (element.text === 'Record Video') return
       if (!visible.includes(element.text ?? element.id ?? '')) {
         throw new Error('not found')
       }
@@ -81,6 +83,15 @@ describe('a publishing phone', function () {
     expect(acts).deep.equals([
       ['launchApp', { appId: 'app.teamstation.develop', stopApp: true }],
       ['openLink', { link: 'teamstation://games/g1?tab=watch' }],
+      [
+        'scrollUntilVisible',
+        {
+          element: { text: 'Record Video' },
+          direction: 'DOWN',
+          timeout: 30_000,
+          centerElement: true
+        }
+      ],
       ['tapOn', { text: 'Record Video' }],
       ['inputText', { text: 'PhoneA' }],
       ['tapOn', { text: 'Record with this phone' }],
