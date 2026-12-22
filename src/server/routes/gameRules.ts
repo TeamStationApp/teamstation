@@ -16,16 +16,24 @@ import { rulesSummary } from '../../common/gameRules/summary'
 import {
   checkGameChoices,
   checkStoredGameRules,
-  type GameRulesAnswer
+  type GameRulesAnswer,
+  ownGameRules,
+  type TeamRulesAnswer
 } from '../../common/servedGameRules'
-import { adminScopes, canScore, roleScopes } from '../access'
+import {
+  adminScopes,
+  canScore,
+  canSeeTeam,
+  roleScopes,
+  visibleScopes
+} from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { refoldGame } from '../dev/refoldScoredGames'
 import { requireVisibleGame } from '../events/requireVisibleGame'
-import { teamDivision } from '../gameRules/chain'
+import { groupGameRules, teamDivision } from '../gameRules/chain'
 import {
   gameRulesState,
   resolvedRulesForGame
@@ -90,18 +98,64 @@ function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
   }
 }
 
-/** `GET /games/:gameId/rules`'s answer. */
+/**
+ * What every rules route answers, for this caller: `mayEdit` is whether they
+ * may set the game's own rules (the test `PUT /games/:gameId/rules` applies),
+ * and `own` is what the game stores of its own.
+ */
 export async function gameRulesAnswer(
   db: Kysely<Database>,
-  gameId: string
+  gameId: string,
+  actor: Actor
 ): Promise<GameRulesAnswer> {
   const { locked, rules } = await gameRulesState(db, gameId)
+  const game = await db
+    .selectFrom('games')
+    .select(['home_team_id', 'away_team_id', 'division_id', 'game_rules'])
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) throw notFound()
+  const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
   return {
     locked,
     rules,
     summary: rulesSummary(rules.rules),
-    divisions: rules.divisions
+    divisions: rules.divisions,
+    mayEdit:
+      mayScheduleIn(rights, game.home_team_id, game.division_id) ||
+      mayScheduleIn(rights, game.away_team_id, game.division_id),
+    own: ownGameRules(game.game_rules)
   }
+}
+
+/**
+ * `GET /teams/:teamId/rules`'s answer, or null when this caller may not see
+ * the team's own rules: a member of the team (or a site admin), or a
+ * schedule admin of the team or its division. Null too for an unknown team,
+ * so the answer does not say which teams exist.
+ */
+export async function teamRulesAnswer(
+  db: Kysely<Database>,
+  teamId: string,
+  actor: Actor
+): Promise<TeamRulesAnswer | null> {
+  const team = await db
+    .selectFrom('teams')
+    .select('id')
+    .where('id', '=', teamId)
+    .executeTakeFirst()
+  if (team == null) return null
+  const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+  if (!canSeeTeam(scopes, teamId)) {
+    const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
+    if (!mayScheduleIn(rights, teamId, await teamDivision(db, teamId)))
+      return null
+  }
+  const { presetId, rules } = await groupGameRules(db, {
+    kind: 'team',
+    id: teamId
+  })
+  return { presetId, rules }
 }
 
 /** The caller as the database holds them now: 401 when signed out since. */
@@ -267,7 +321,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
-      res.json(await gameRulesAnswer(db, gameId))
+      res.json(await gameRulesAnswer(db, gameId, actor))
     })
   )
 
@@ -302,7 +356,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           ...(Object.keys(choices).length === 0 ? {} : { choices })
         })
       })
-      res.json(await gameRulesAnswer(db, gameId))
+      res.json(await gameRulesAnswer(db, gameId, actor))
     })
   )
 
@@ -334,7 +388,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           ...(choices == null ? {} : { choices })
         })
       })
-      res.json(await gameRulesAnswer(db, gameId))
+      res.json(await gameRulesAnswer(db, gameId, actor))
     })
   )
 
@@ -380,7 +434,25 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           )
         await requestGameStats(trx, gameId)
       })
-      res.json(await gameRulesAnswer(db, gameId))
+      res.json(await gameRulesAnswer(db, gameId, actor))
+    })
+  )
+
+  /**
+   * The rules a team plays under by default, for its plan grid and its
+   * players' positions: to a member of the team or a schedule admin of it.
+   * Anybody else gets 404, as for an unknown team.
+   */
+  router.get(
+    '/teams/:teamId/rules',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const teamId = pathParam(req.params.teamId)
+      const answer = await teamRulesAnswer(db, teamId, actor)
+      if (answer == null) throw notFound()
+      res.json(answer)
     })
   )
 

@@ -20,6 +20,7 @@ import {
 } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { CachingClient } from '../sync/cachingClient'
@@ -395,6 +396,8 @@ describe('saving from the scoring screen', function () {
     expect(
       document.querySelector('[aria-label="Scoring is read-only"]')
     ).not.equals(null)
+    // The toast fades away where it stands, then is gone.
+    await fadeDone()
     expect(document.querySelector('[aria-label="Finish at-bat"]')).equals(null)
     expect(document.body.textContent).not.includes(CORRECTION_INSTRUCTION)
   })

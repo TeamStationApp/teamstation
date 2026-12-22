@@ -37,8 +37,10 @@ import {
   depthOf,
   depthSaid
 } from '../../common/scoring/dictatedDepth'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchTypeSaid } from '../../common/scoring/pitchType'
 import {
+  countAfterPitch,
   type Decision,
   forcedFrom,
   nextDecision,
@@ -47,6 +49,7 @@ import {
 import { applyAction } from '../../common/scoring/session'
 import {
   ALL_POSITIONS,
+  copyGame,
   fenceOf,
   type GameState,
   type Position
@@ -1616,6 +1619,67 @@ function thirdOut(
   transcript: string,
   said: readonly BaseOut[]
 ): SentenceDefaults {
+  const limited = limitEnded(game, actions)
+  const defaults = outsThird(game, limited.actions, transcript, said)
+  return {
+    actions: defaults.actions,
+    leftOut: [...defaults.leftOut, ...limited.leftOut]
+  }
+}
+
+/**
+ * A limit that ends the half — the run limit, or a home run over the limit
+ * that is an inning-ending out — ends the sentence's play there: each action
+ * is applied to a copy of the game, as the reducer applies it, and what the
+ * sentence says after the play that carries `halfEndedBy` never happened, so
+ * it is left out (and its runners listed) instead of refusing the sentence
+ * whole. An action the game refuses is skipped here; the reducer reports it.
+ */
+function limitEnded(
+  game: GameState,
+  actions: readonly ScoringAction[]
+): SentenceDefaults {
+  const endedBy = (state: GameState): 'runLimit' | 'homeRunLimit' | undefined =>
+    state.liveData.plays.currentPlay?.source.teamstation.halfEndedBy
+  if (endedBy(game) != null) return { actions: [...actions], leftOut: [] }
+  let state = game
+  for (let index = 0; index < actions.length - 1; index++) {
+    const applied = applyAction(copyGame(state), actions[index], {
+      inPlace: true
+    })
+    if (applied.problems.length > 0) continue
+    // A run between pitches that reaches the run limit files its play and
+    // starts the next half in the same action: the flag is then on the play
+    // it filed, not on the next half's fresh play.
+    const filed = state.liveData.plays.allPlays.length
+    state = applied.state
+    const plays = state.liveData.plays.allPlays
+    const filedEnded =
+      plays.length > filed &&
+      plays.at(-1)?.source.teamstation.halfEndedBy != null
+    if (endedBy(state) == null && !filedEnded) continue
+    const rest = actions.slice(index + 1)
+    const leftOut = rest.flatMap(action =>
+      action.type !== 'runnerMovement'
+        ? []
+        : [
+            action.out === true
+              ? `${nameOf(game, action.runner)} out at ${SPOKEN[action.to]}`
+              : `${nameOf(game, action.runner)} ${action.to === 'home' ? 'scoring' : `to ${SPOKEN[action.to]}`}`
+          ]
+    )
+    return { actions: actions.slice(0, index + 1), leftOut }
+  }
+  return { actions: [...actions], leftOut: [] }
+}
+
+/** `thirdOut` within the half the sentence's play ends. */
+function outsThird(
+  game: GameState,
+  actions: readonly ScoringAction[],
+  transcript: string,
+  said: readonly BaseOut[]
+): SentenceDefaults {
   const ballAt = actions.findLastIndex(action => action.type === 'ballInPlay')
   const play = [...actions]
   // The game as the ball found it: what the sentence did before it — a
@@ -2423,36 +2487,45 @@ function creditThrowOuts(
 }
 
 /**
- * Pitches that are a strike whatever the count, as the engine folds them
- * (`U`, the batter hit by his own ball, included); a foul only below two.
- */
-const STRIKES: ReadonlySet<string> = new Set(['C', 'S', 'T', 'L', 'U'])
-
-/**
  * An out sent straight after strike three, with no ball in play of its own
  * ("foul ball, swing and a miss, called strike three" sent with a caught foul
  * or a strikeout after it): the at-bat ended with the strikeout, and the out
- * is the model's invention, not the next batter's.
+ * is the model's invention, not the next batter's. Pitches count by the
+ * game's rules (`countAfterPitch`), from the game's strikes and courtesy
+ * fouls used, so a foul-out, a strikeout after the courtesy fouls and a
+ * two-strike own ball end the at-bat; the next batter starts at the game's
+ * start count with no courtesy foul used.
  */
 function afterStrikeThree(
   game: GameState,
   actions: readonly ScoringAction[],
   transcript: string
 ): ScoringAction[] {
-  let strikes = game.liveData.linescore.strikes
+  const rules = rulesOf(game).rules
+  const line = game.liveData.linescore
+  let strikes = line.strikes
+  let courtesyFoulsUsed = line.courtesyFoulsUsed ?? 0
   let struckOut = false
   const kept: ScoringAction[] = []
   for (const action of actions) {
     if (action.type === 'pitch') {
-      if (STRIKES.has(action.call) || (action.call === 'F' && strikes < 2))
-        strikes++
-      struckOut = strikes >= 3
+      const counted = countAfterPitch(
+        { strikes, courtesyFoulsUsed },
+        action.call,
+        rules
+      )
+      if (counted.courtesyFoulUsed === true) courtesyFoulsUsed++
+      if (counted.add === 'strike') strikes++
+      struckOut = strikes >= rules.strikesForOut
       kept.push(action)
       continue
     }
     const after = struckOut && action.type === 'result'
     struckOut = false
-    if (action.type === 'result' || action.type === 'ballInPlay') strikes = 0
+    if (action.type === 'result' || action.type === 'ballInPlay') {
+      strikes = rules.startStrikes
+      courtesyFoulsUsed = 0
+    }
     if (after && action.eventType === 'strikeout') {
       // A strikeout said again is invented too, the pitch made it — unless
       // the third strike was dropped: then the result is the dropped third

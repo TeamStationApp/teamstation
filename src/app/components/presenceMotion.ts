@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
+  type CSSTransitionProperties,
+  cubicBezier,
   Easing,
   FadeIn,
   FadeOut,
@@ -31,11 +33,41 @@ export const EASE_OUT = (progress: number): number => {
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
 
+/** How long what comes in place takes to fade in, in milliseconds. */
+export const FADE_IN_MS = 160
+
+/** How long what goes in place takes to fade out: a little less. */
+export const FADE_OUT_MS = 120
+
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
-export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
+export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
+  ReduceMotion.Never
+)
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
+export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(
+  ReduceMotion.Never
+)
+
+/**
+ * A look that changes where it stands (a toggle's colours, a row dimmed while
+ * its pick is sent): a Reanimated CSS transition of the properties named,
+ * `FADE_IN_MS` on `EASE_OUT`'s curve, on the UI thread natively and as a CSS
+ * transition on the web. It only blends, so it is the motion with Reduce
+ * Motion on as well. For an `Animated` view's style.
+ */
+export function stateTransition(
+  ...properties: Array<'opacity' | 'backgroundColor' | 'borderColor' | 'color'>
+): CSSTransitionProperties {
+  return {
+    // `color` is a text's own, which Reanimated's type of a property common
+    // to every style leaves out; it transitions on a text all the same.
+    transitionProperty:
+      properties as CSSTransitionProperties['transitionProperty'],
+    transitionDuration: FADE_IN_MS,
+    transitionTimingFunction: cubicBezier(0.2, 0.9, 0.3, 1)
+  }
+}
 
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never

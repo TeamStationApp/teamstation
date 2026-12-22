@@ -19,6 +19,7 @@ import {
 import type { TagTarget } from '../../common/eventTags'
 import type { GameState } from '../../common/scoring/state'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { FadeView } from '../components/FadeView'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
 import { lstrings, sprintf } from '../locales/strings'
@@ -28,6 +29,7 @@ import {
   type SetupToast
 } from '../scoring/InstructionToast'
 import type { RemoteScoringUpdatesProps } from '../scoring/RemoteScoringUpdates'
+import { pitchLabels } from '../scoring/ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_DECK_HEIGHT,
@@ -88,6 +90,11 @@ export interface BaseballScreenProps {
   >
   suspended?: boolean
   setupToast?: SetupToast
+  /**
+   * The game's limit chips, drawn under the board while no instruction
+   * toast lies over it.
+   */
+  ruleChips?: React.ReactNode
   field: FieldCanvasProps
   onMenu: () => void
   /**
@@ -406,6 +413,35 @@ export function controlsAboveStyle(
   return above && os === 'web' ? { zIndex: 2 } : undefined
 }
 
+/**
+ * The limit chips' row, drawn while `up` and as it fades out after. It keeps
+ * whether it is drawn itself, so the fade's end redraws this row alone and
+ * never the screen, whose every render hands the field new props.
+ */
+function ChipsRow({
+  up,
+  children
+}: {
+  up: boolean
+  children: React.ReactNode
+}): React.ReactElement | null {
+  const [drawn, setDrawn] = useState(up)
+  if (up && !drawn) setDrawn(true)
+  if (!drawn) return null
+  return (
+    <FadeView
+      testID="ruleChipsRow"
+      shown={up}
+      from={0}
+      onHidden={() => {
+        setDrawn(false)
+      }}
+    >
+      {children}
+    </FadeView>
+  )
+}
+
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
@@ -429,6 +465,15 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
+  // The limit chips go while the instruction toast lies over the board;
+  // `ChipsRow` keeps them drawn as they fade out.
+  const chipsUp =
+    props.instruction == null &&
+    props.remainingMs == null &&
+    props.onFinish == null
+  // The pitch buttons' names under the game's rules (a two-strike foul's).
+  const pitchFaces =
+    props.boxState == null ? undefined : pitchLabels(props.boxState)
   const insets = useFieldInsets()
   const lift = topLift(insets.top, Platform.OS)
   const offset = -lift
@@ -625,6 +670,23 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         {props.onDismissHint != null && (
           <SwitchHitterHint bounds={bounds} onDismiss={props.onDismissHint} />
         )}
+        {props.ruleChips != null && frame?.side !== true && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: bounds == null ? 75 : bounds.y + bounds.height + 4,
+              left: bounds?.x ?? 12,
+              right: bounds == null ? 12 : undefined,
+              width: bounds?.width
+            }}
+          >
+            {/* The chips fade out where they stand as the toast comes over
+                the board, and back in as it goes: the row never changes its
+                size or place. */}
+            <ChipsRow up={chipsUp}>{props.ruleChips}</ChipsRow>
+          </View>
+        )}
         {props.children}
         <View
           pointerEvents="box-none"
@@ -724,6 +786,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                         : `Undo ${props.historyLabel}`
                     }
                     ref={undoButton}
+                    testID="scoring-undo"
                     disabled={props.historyLabel == null}
                     delayLongPress={500}
                     onPressIn={handleUndoPressIn}
@@ -849,7 +912,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                     <Pressable
                       key={control.kind}
                       accessibilityRole="button"
-                      accessibilityLabel={control.label}
+                      accessibilityLabel={
+                        pitchFaces?.[control.kind].label ?? control.label
+                      }
                       disabled={
                         !props.canPitch ||
                         (props.enabledPitchKinds != null &&
@@ -871,7 +936,10 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       }}
                     >
                       <ControlBackdrop kind={control.kind} />
-                      <ControlFace kind={control.kind} />
+                      <ControlFace
+                        kind={control.kind}
+                        face={pitchFaces?.[control.kind].face}
+                      />
                     </Pressable>
                   )
                 )}
@@ -917,6 +985,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           row={row}
           updates={props.remoteUpdates}
           state={props.boxState}
+          ruleChips={props.ruleChips}
         />
       )}
     </View>

@@ -172,6 +172,8 @@ const report = spawnSync(
     '--exclude',
     '**/*.integration.ts',
     '--exclude',
+    '**/*.models.ts',
+    '--exclude',
     '**/*.e2e.ts',
     '--exclude',
     'src/test/**',
@@ -291,7 +293,7 @@ if (changedBase != null) {
         .map((_, i) => i + 1)
     )
   for (const path of Object.keys(changes))
-    if (!/\.tsx?$/.test(path) || /\.(test|integration|e2e)\./.test(path))
+    if (!/\.tsx?$/.test(path) || /\.(test|integration|e2e|models)\./.test(path))
       delete changes[path]
   let raw = JSON.parse(readFileSync('coverage/coverage-final.json', 'utf8'))
   if (currentSetupScope) {

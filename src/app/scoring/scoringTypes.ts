@@ -92,6 +92,10 @@ export interface PendingPlay {
   }
   contactKind?: ContactKind
   homeRunKind?: HomeRunKind
+  /** Where the batting team has a home-run limit: the scorer said which kind. */
+  homeRunKindConfirmed?: true
+  /** A home run over the fence past the limit: the scorer confirmed the out. */
+  overLimitConfirmed?: true
   landingHeight?: number
   /**
    * Where a ball off the wall comes to after meeting the fence in the air,
@@ -340,6 +344,12 @@ export type ScoringEvent =
       generation: number
       landingHeight?: number
     }
+  /** The kind of a home run where the batting team has a limit. */
+  | { type: 'HOME_RUN_KIND'; kind: HomeRunKind; generation: number }
+  /** A home run over the fence past the limit, its out confirmed. */
+  | { type: 'HOME_RUN_OVER_LIMIT'; generation: number }
+  /** A home-run sheet's close: back to before Home Run was chosen. */
+  | { type: 'HOME_RUN_CANCEL'; generation: number }
   | { type: 'ERROR_CREDIT'; id: FielderRef; generation: number }
   | { type: 'ERROR_CANCEL' }
   | { type: 'PRESENTATION_CONTACT'; id: string; generation: number }
@@ -469,6 +479,12 @@ export type ScoringEvent =
        * Undo leaves, which is what the session saves, holds the read's form.
        */
       keepHistory?: boolean
+      /**
+       * The read's game has other rules than the screen's. Undo starts
+       * again here even when the history is kept: every game its steps
+       * would restore holds the old rules.
+       */
+      rulesMoved?: boolean
     }
   | { type: 'SWITCH_SIDE'; side: BatSide }
   /**

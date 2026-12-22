@@ -14,7 +14,11 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { makeId } from '../../common/ids'
 import { toolSchema } from '../../common/scoring/actions'
 import { rosterToolSchema } from '../../common/scoring/rosterCommands'
@@ -747,12 +751,6 @@ describe('dictation route', function () {
     expect(conversation.transcript).equals('Ball.')
     expect(conversation.config.model).equals('grok-4.7')
     expect(conversation.config.baseUrl).equals('https://llm.example/v1')
-    expect(conversation.config.tools).deep.equals(
-      toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
-    )
-    expect(conversation.config.rosterTools).deep.equals(
-      rosterToolSchema(BASEBALL_GAME_RULES)
-    )
     // Audio after the utterance is over is dropped.
     client.audio(2)
     await pause()
@@ -1211,16 +1209,8 @@ describe('dictation route', function () {
     })
   })
 
-  it('registers scoring with the library’s tools and the visible-game check', async function () {
+  it('registers scoring with the visible-game check', async function () {
     const scoring = SCOPES.get('scoring')
-    // Substitutions are roster commands: the model is offered no lineup tool.
-    expect(scoring?.tools.map(tool => tool.name)).not.includes('lineup')
-    expect(scoring?.tools).deep.equals(
-      toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
-    )
-    expect(scoring?.rosterTools).deep.equals(
-      rosterToolSchema(BASEBALL_GAME_RULES)
-    )
     expect([...SCOPES.keys()]).deep.equals(['scoring', 'roster', 'tess'])
     let refused: unknown
     try {
@@ -1468,6 +1458,93 @@ describe('dictation route', function () {
       await settled(recogniser, 'begin', 2)
       expect(conversations).to.have.length(asked)
       client.ws.close()
+    })
+  })
+
+  describe('per-game scoring tools', function () {
+    const iPrideGame = makeId('game')
+    const iPride = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    })
+
+    before(async function () {
+      if (db == null) this.skip()
+      // Locked to iPride C, as a game is once it has stored anything scored.
+      await db
+        .insertInto('games')
+        .values({
+          id: iPrideGame,
+          home_team_id: home,
+          away_team_id: away,
+          start_at: new Date(),
+          locked_rules: JSON.stringify(iPride),
+          locked_at: new Date()
+        })
+        .execute()
+    })
+
+    /** The interpretation config one dictated ball about `gameId` was given. */
+    async function configFor(
+      gameId: string,
+      id: string
+    ): Promise<InterpreterConfig> {
+      const client = await connect()
+      const recogniser = recognisers[recognisers.length - 1]
+      const asked = conversations.length
+      client.send(start(id, { target: { gameId } }))
+      await settled(recogniser, 'begin')
+      client.audio(4)
+      client.send({ kind: 'release', id })
+      await settled(recogniser, 'end')
+      script.push({ kind: 'actions', actions: [ball], dropped: [] })
+      recogniser.handlers.onFinal('Ball.')
+      expect((await client.next()).kind).equals('transcript')
+      expect((await client.next()).kind).equals('actions')
+      expect(conversations).to.have.length(asked + 1)
+      client.ws.close()
+      await pause()
+      return conversations[conversations.length - 1].config
+    }
+
+    it('an iPride C game’s scoring tools hold U, inZone and Left Base Early and not Steal', async function () {
+      const config = await configFor(iPrideGame, 'p1')
+      expect(config.rules).deep.equals(iPride)
+      expect(config.tools).deep.equals(
+        toolSchema(iPride).filter(tool => tool.name !== 'lineup')
+      )
+      expect(config.rosterTools).deep.equals(rosterToolSchema(iPride))
+      const written = JSON.stringify(config.tools)
+      expect(written).includes('"U"')
+      expect(written).includes('"inZone"')
+      expect(written).includes('"Left Base Early"')
+      expect(written).not.includes('"steal"')
+      expect(config.tools!.map(tool => tool.name)).not.includes('baseRunning')
+      // SF is a position of a ten-fielder game.
+      expect(JSON.stringify(config.rosterTools)).includes('"SF"')
+    })
+
+    it('a Baseball game’s scoring tools equal toolSchema(BASEBALL_GAME_RULES) without lineup', async function () {
+      // The scope's listing: Baseball's, and substitutions are roster
+      // commands, so the model is offered no lineup tool.
+      const scoring = SCOPES.get('scoring')
+      expect(scoring?.tools.map(tool => tool.name)).not.includes('lineup')
+      expect(scoring?.tools).deep.equals(
+        toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
+      )
+      expect(scoring?.rosterTools).deep.equals(
+        rosterToolSchema(BASEBALL_GAME_RULES)
+      )
+      // A start about a game with no rules of its own reads Baseball's.
+      const config = await configFor(ownGame, 'p2')
+      expect(config.tools).deep.equals(
+        toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
+      )
+      expect(config.rosterTools).deep.equals(
+        rosterToolSchema(BASEBALL_GAME_RULES)
+      )
+      expect(config.rules?.presetId).equals('baseball')
+      expect(config.rules?.rules).deep.equals(BASEBALL_GAME_RULES.rules)
     })
   })
 })

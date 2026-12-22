@@ -1,8 +1,11 @@
 import { rulesOf } from '../../common/scoring/gameRules'
 import {
   allowedAngle,
+  atHomeRunLimit,
   canField,
+  type HomeRunKind,
   homeRunKind,
+  homeRunLimitOf,
   outcomeAvailable,
   trajectoryLabel
 } from '../../common/scoring/rules'
@@ -20,7 +23,7 @@ import {
 } from './scoringContract'
 import { accepted, act, settleRunners } from './scoringFlow'
 import { hitPresentation } from './scoringPresentation'
-import { baseIds, fielderName } from './scoringSelectors'
+import { baseIds, battingSide, fielderName } from './scoringSelectors'
 import type { FielderRef, ScoringState } from './scoringTypes'
 
 /**
@@ -120,23 +123,84 @@ export function placeLanding(
     pending.landingHeight =
       pending.homeRunKind === 'out-of-park' ? landingHeight : undefined
     pending.angle = 45
-    if (pending.homeRunKind === 'in-park') {
-      pending.fielder = fieldPlayersFor(next.session)
-        .filter(p => p.team === 'defense' && p.playerId != null)
-        .sort((a, b) => {
-          const difference =
-            Math.hypot(
-              a.position.x - pending.location!.x,
-              a.position.z - pending.location!.z
-            ) -
-            Math.hypot(
-              b.position.x - pending.location!.x,
-              b.position.z - pending.location!.z
-            )
-          return difference === 0 ? a.playerId! - b.playerId! : difference
-        })[0]?.playerId
-    }
+    if (pending.homeRunKind === 'in-park')
+      pending.fielder = nearestFielder(next, pending.location)
     next.phase = 'trajectory'
+  })
+}
+
+/** The fielder nearest a ball in the park, who plays it. */
+function nearestFielder(
+  state: ScoringState,
+  location: GroundPoint
+): number | undefined {
+  return fieldPlayersFor(state.session)
+    .filter(p => p.team === 'defense' && p.playerId != null)
+    .sort((a, b) => {
+      const difference =
+        Math.hypot(a.position.x - location.x, a.position.z - location.z) -
+        Math.hypot(b.position.x - location.x, b.position.z - location.z)
+      return difference === 0 ? a.playerId! - b.playerId! : difference
+    })[0]?.playerId
+}
+
+/**
+ * What a home run asks the scorer once its landing is down, where the
+ * batting team has a home-run limit: which kind it was (`kind`), then, for
+ * one over the fence that passes the limit, to confirm the out
+ * (`overLimit`). Nothing for a team with no limit.
+ */
+export function homeRunQuestion(
+  state: ScoringState
+): 'kind' | 'overLimit' | undefined {
+  const pending = state.pendingPlay
+  if (state.phase !== 'trajectory' || pending?.outcome !== 'Home Run')
+    return undefined
+  const side = battingSide(state.session)
+  if (homeRunLimitOf(state.session, side) == null) return undefined
+  if (pending.homeRunKindConfirmed !== true) return 'kind'
+  if (
+    pending.homeRunKind === 'out-of-park' &&
+    pending.overLimitConfirmed !== true &&
+    atHomeRunLimit(state.session, side)
+  )
+    return 'overLimit'
+  return undefined
+}
+
+/** The scorer's kind for a home run his team's limit asks about. */
+export function confirmHomeRunKind(
+  state: ScoringState,
+  kind: HomeRunKind,
+  generation: number
+): ScoringState {
+  if (homeRunQuestion(state) !== 'kind' || generation !== state.generation)
+    return state
+  return accepted(state, 'Home run type', next => {
+    const pending = next.pendingPlay!
+    pending.homeRunKindConfirmed = true
+    if (pending.homeRunKind === kind) return
+    pending.homeRunKind = kind
+    if (kind === 'out-of-park') delete pending.fielder
+    else {
+      // Inside the park it lands on the field, as `placeLanding` keeps it:
+      // the stands' height would draw it landing up in the seats.
+      delete pending.landingHeight
+      if (pending.location != null)
+        pending.fielder = nearestFielder(next, pending.location)
+    }
+  })
+}
+
+/** A home run over the fence past the limit: the scorer confirmed the out. */
+export function confirmOverLimit(
+  state: ScoringState,
+  generation: number
+): ScoringState {
+  if (homeRunQuestion(state) !== 'overLimit' || generation !== state.generation)
+    return state
+  return accepted(state, 'Confirm Home Run', next => {
+    next.pendingPlay!.overLimitConfirmed = true
   })
 }
 /** The angle the trajectory control starts at before the scorer drags it. */
@@ -162,7 +226,9 @@ export function acceptTrajectory(
   if (
     state.phase !== 'trajectory' ||
     state.generation !== generation ||
-    !Number.isFinite(angle)
+    !Number.isFinite(angle) ||
+    // A home run's kind, or its out past the limit, is still to be said.
+    homeRunQuestion(state) != null
   )
     return state
   const value = allowedAngle(

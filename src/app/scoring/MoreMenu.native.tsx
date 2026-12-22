@@ -1,14 +1,18 @@
 import React from 'react'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { lstrings } from '../locales/strings'
 import { useDropMenu } from './dropMenu'
 import { DropMenuView } from './DropMenuView'
 import {
+  HIT_BATTER,
   MORE_GROUPS,
-  type MoreAction,
   moreEligibility,
-  type MoreInput
+  moreInputOf,
+  moreShown
 } from './moreActions'
 import type { MoreMenuProps } from './moreMenuProps'
+import { moreLabel } from './ruleLabels'
 import {
   CONTROL_COLORS,
   ControlBackdrop,
@@ -18,13 +22,7 @@ import {
 
 const BASE = 'Put Batter on Base'
 const BASES = ['First', 'Second', 'Third'] as const
-
-/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
-function inputOf(key: string): MoreInput {
-  const base = Number(key)
-  if ([1, 2, 3].includes(base)) return { action: BASE, base }
-  return { action: key as MoreAction }
-}
+const inputOf = moreInputOf
 
 /** The phone's More: the web's menu, opened above the button (`DropMenuView`). */
 export function MoreMenu({
@@ -33,9 +31,12 @@ export function MoreMenu({
   onActive,
   onChoose
 }: MoreMenuProps): React.ReactElement {
+  const rules = rulesOf(state.session).rules
+  // A hit batter the rules count a ball or a strike opens Ball / Strike.
+  const hitSubmenu = rules.hitBatter === 'ballOrStrike'
   const menu = useDropMenu({
     disabled,
-    childKeys: [BASE],
+    childKeys: hitSubmenu ? [BASE, HIT_BATTER] : [BASE],
     escape: true,
     onActive,
     canChoose: key => moreEligibility(state, inputOf(key).action) == null,
@@ -47,12 +48,13 @@ export function MoreMenu({
   const rows = MORE_GROUPS.flatMap(group => group.actions)
     .filter(
       action =>
-        !['Dropped Third Strike', BASE, 'Balk'].includes(action) ||
-        moreEligibility(state, action) == null
+        moreShown(state, action) &&
+        (!['Dropped Third Strike', BASE, 'Balk'].includes(action) ||
+          moreEligibility(state, action) == null)
     )
     .map(action => ({
       key: action,
-      label: action,
+      label: moreLabel(action, rules),
       disabled: moreEligibility(state, action) != null
     }))
   return (
@@ -71,7 +73,21 @@ export function MoreMenu({
               label
             })),
             label: 'Batter base'
-          }
+          },
+          ...(hitSubmenu
+            ? {
+                [HIT_BATTER]: {
+                  rows: [
+                    { key: 'hit-ball', label: lstrings.scoring_more_hit_ball },
+                    {
+                      key: 'hit-strike',
+                      label: lstrings.scoring_more_hit_strike
+                    }
+                  ],
+                  label: 'Pitch hit batter'
+                }
+              }
+            : {})
         }}
         panelLabel="More scoring actions"
         dismissLabel="Dismiss More"

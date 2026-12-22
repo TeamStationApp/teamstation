@@ -13,6 +13,7 @@ import {
   runnerAt,
   setTrajectory
 } from '../../../rigs/fieldPointer'
+import { menuSettled } from '../../../rigs/scoring/menuMotion'
 import { nativeRunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
 import { windowOf } from '../../../rigs/scoring/scorerSheets'
 import { tapPoint } from '../../../rigs/tapPoint'
@@ -73,14 +74,28 @@ export async function subtextShown(
   )) as boolean
 }
 
+/**
+ * On the web, waits until the row labelled `label` stands, its menu grown
+ * in; an app's menu is read where it is drawn.
+ */
+export async function menuStands(
+  field: ScoringField,
+  label: string
+): Promise<void> {
+  if (field.web)
+    await menuSettled(field.app.web!.page, `[aria-label="${label}"]`)
+}
+
 /** Opens Swing in Play's menu and, when it is there, its Double Play submenu. */
 export async function openDoublePlays(field: ScoringField): Promise<boolean> {
   await field.tap('Swing in Play')
   await field.shown('Single')
+  await menuStands(field, 'Single')
 
   if (!(await field.showing('Double Play'))) return false
   await field.tap('Double Play')
   await field.shown('Caught out')
+  await menuStands(field, 'Caught out')
 
   return true
 }

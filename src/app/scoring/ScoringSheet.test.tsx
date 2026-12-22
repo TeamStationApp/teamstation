@@ -6,7 +6,7 @@ import { Text, View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { NOTICE_TEXT_AREA } from './scoringControlStyle'
-import { ScoringSheet } from './ScoringSheet'
+import { ScoringSheet, ScoringSheetPresence } from './ScoringSheet'
 
 describe('the scoring sheet’s notice slot', function () {
   let host: HTMLDivElement
@@ -79,5 +79,66 @@ describe('the scoring sheet’s notice slot', function () {
       '[data-testid="Scoring sheet"]'
     )!
     expect(['', '0px']).includes(window.getComputedStyle(sheet).marginBottom)
+  })
+})
+
+describe('a scoring sheet put away by no longer drawing it', function () {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(function () {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+  })
+  const draw = async (open: boolean, words: string): Promise<void> => {
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <ScoringSheetPresence open={open}>
+            {() => (
+              <ScoringSheet title="All rules" onClose={() => undefined}>
+                <Text>{words}</Text>
+              </ScoringSheet>
+            )}
+          </ScoringSheetPresence>
+        </ThemeProvider>
+      )
+    })
+  }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const words = (): string => document.body.textContent ?? ''
+
+  it('stays drawn as it was last open while it goes, then is taken away', async function () {
+    await draw(true, 'Run limit 5')
+    expect(words()).contains('Run limit 5')
+    // Closed: the sheet stays as it last stood while its modal leaves.
+    await draw(false, 'Run limit 7')
+    expect(words()).contains('Run limit 5')
+    expect(words()).not.contains('Run limit 7')
+    await wait(700)
+    expect(words()).not.contains('Run limit 5')
+  })
+
+  it('comes back when it is opened again as it goes', async function () {
+    await draw(true, 'Run limit 5')
+    await draw(false, 'Run limit 5')
+    await draw(true, 'Run limit 6')
+    await wait(700)
+    expect(words()).contains('Run limit 6')
+  })
+
+  it('draws nothing while it was never open', async function () {
+    await draw(false, 'Run limit 5')
+    expect(words()).not.contains('Run limit 5')
   })
 })
