@@ -147,7 +147,9 @@ async function waitForComposer(
 ): Promise<void> {
   let approved = false
   let readySince: number | undefined
-  const deadline = Date.now() + 60000
+  // Signing in types on the phone and can take most of a minute on its own;
+  // the conversation then gets its own minute to open.
+  let deadline = Date.now() + 60000
   while (Date.now() < deadline) {
     const nodes = flattenPublicHierarchy(await m.hierarchy())
     const labels = nodes.map(node => node.text ?? '')
@@ -176,6 +178,7 @@ async function waitForComposer(
       await m.tapOn({ text: '^Later$', timeout: 5000 })
     } else if (labels.includes('Use a password instead')) {
       await signInOnAnySurface(m, observer.person)
+      deadline = Date.now() + 60000
     } else if (labels.includes('I’m 18 or Older')) {
       await m.tapOn({ id: 'chat-age-adult' })
     } else if (nodes.some(node => node.id === 'notification-ask-not-now')) {

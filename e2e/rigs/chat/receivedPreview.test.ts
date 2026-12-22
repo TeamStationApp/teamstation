@@ -1,0 +1,262 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { expect } from 'chai'
+import { after, describe, it } from 'mocha'
+
+import type { MaestroDevice } from '../../core/maestro'
+import { BlockedError } from '../../core/result'
+import { flattenPublicHierarchy } from '../chat2Maestro'
+import {
+  awayFromApp,
+  browserInFront,
+  chromeBarForm,
+  oldPageCovered
+} from './receivedPreview'
+import {
+  appId,
+  appScreen,
+  blank,
+  chromeFirstRun,
+  chromeTab,
+  type FixtureNode,
+  otherBrowser
+} from './receivedPreviewFixtures'
+
+const exact = (s: string): string =>
+  '^' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'
+
+const url = 'https://links.example.test/articles/one?ref=chat#top'
+const marker = '/articles/one?ref=chat#top'
+const title = 'Fixture article'
+
+function front(
+  tree: FixtureNode,
+  opened: { url: string; shows: string } = { url, shows: title }
+): ReturnType<typeof browserInFront> {
+  return browserInFront(flattenPublicHierarchy(tree), appId, opened)
+}
+
+describe('browserInFront', function () {
+  it('reads the form Chrome shows a URL in', function () {
+    expect(chromeBarForm(url)).to.equal('links.example.test' + marker)
+    expect(chromeBarForm('https://links.example.test:443/')).to.equal(
+      'links.example.test'
+    )
+    expect(chromeBarForm('http://127.0.0.1:8123/page')).to.equal(
+      '127.0.0.1:8123/page'
+    )
+  })
+
+  it('a full Chrome tab with the page text is in front', function () {
+    const tree = chromeTab('links.example.test', [{ text: title }])
+    expect(front(tree).front).to.equal('in-front')
+    expect(front(tree).detail).to.match(/page text/)
+  })
+
+  it('a full Chrome tab with no page text is in front on its URL bar', function () {
+    const result = front(chromeTab('links.example.test' + marker))
+    expect(result).to.deep.equal({
+      front: 'in-front',
+      detail: 'Chrome’s URL bar showing links.example.test' + marker
+    })
+  })
+
+  it('a URL bar showing only the host is in front', function () {
+    expect(front(chromeTab('links.example.test')).front).to.equal('in-front')
+    expect(front(chromeTab('links.example.test/')).front).to.equal('in-front')
+    expect(
+      front(chromeTab('https://links.example.test/articles/')).front
+    ).to.equal('in-front')
+  })
+
+  it('a title-only shows with no page text matches on the URL bar', function () {
+    const result = front(chromeTab('links.example.test/articles/one'), {
+      url,
+      shows: title
+    })
+    expect(result.front).to.equal('in-front')
+    expect(result.detail).to.match(/^Chrome’s URL bar/)
+  })
+
+  it('an anchored path shows matches on the URL bar, not on shows', function () {
+    const result = front(chromeTab('links.example.test' + marker), {
+      url,
+      shows: exact(marker)
+    })
+    expect(result.front).to.equal('in-front')
+    expect(result.detail).to.match(/^Chrome’s URL bar/)
+  })
+
+  it('keeps a non-default port and requires it', function () {
+    const opened = { url: 'http://127.0.0.1:8123/page', shows: 'nothing' }
+    expect(front(chromeTab('127.0.0.1:8123/page'), opened).front).to.equal(
+      'in-front'
+    )
+    expect(front(chromeTab('127.0.0.1:8123'), opened).front).to.equal(
+      'in-front'
+    )
+    expect(front(chromeTab('127.0.0.1'), opened).front).to.equal('other')
+    expect(front(chromeTab('127.0.0.1/page'), opened).front).to.equal('other')
+    expect(front(chromeTab('127.0.0.1:81'), opened).front).to.equal('other')
+  })
+
+  it('a URL bar showing another host is other', function () {
+    expect(front(chromeTab('elsewhere.example.test/a'))).to.deep.equal({
+      front: 'other',
+      detail: 'Chrome’s URL bar showing elsewhere.example.test/a'
+    })
+    expect(front(chromeTab('links.example.test/articles/two')).front).to.equal(
+      'other'
+    )
+    expect(front(chromeTab('links')).front).to.equal('other')
+  })
+
+  it('the app’s own screen is other, even showing the page text', function () {
+    expect(front(appScreen).front).to.equal('other')
+    expect(front(appScreen, { url, shows: 'A link' })).to.deep.equal({
+      front: 'other',
+      detail: 'the app’s own screen (' + appId + ')'
+    })
+  })
+
+  it('another browser is other naming its package, in front with the page text', function () {
+    expect(front(otherBrowser())).to.deep.equal({
+      front: 'other',
+      detail: 'another app, org.mozilla.firefox'
+    })
+    expect(front(otherBrowser([{ text: title }])).front).to.equal('in-front')
+  })
+
+  it('Chrome without its toolbar is other', function () {
+    expect(front(chromeFirstRun)).to.deep.equal({
+      front: 'other',
+      detail: 'Chrome without its toolbar'
+    })
+  })
+
+  it('Chrome’s toolbar with no URL bar and no page text is unreadable', function () {
+    expect(front(chromeTab(undefined)).front).to.equal('unreadable')
+  })
+
+  it('an empty URL bar with no page text is unreadable', function () {
+    expect(front(chromeTab('  ')).front).to.equal('unreadable')
+  })
+
+  it('a hierarchy with no ids and no text is unreadable', function () {
+    expect(front(blank).front).to.equal('unreadable')
+    expect(front({ children: [{ text: 'Loading' }] }).front).to.equal('other')
+  })
+})
+
+describe('awayFromApp', function () {
+  const dir = mkdtempSync(join(tmpdir(), 'received-preview-'))
+  after(function () {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  function device(trees: FixtureNode[]): MaestroDevice & { reads: number } {
+    const fake = {
+      reads: 0,
+      screenshot: async () => new Uint8Array(),
+      state: async () => ({}),
+      detach: async () => undefined,
+      hierarchy: async () => trees[Math.min(fake.reads++, trees.length - 1)]
+    }
+    return fake
+  }
+
+  it('resolves once Chrome is in front and writes that hierarchy', async function () {
+    const evidence = join(dir, 'in-front.json')
+    const tab = chromeTab('links.example.test' + marker)
+    const m = device([appScreen, appScreen, tab])
+    await awayFromApp(
+      m,
+      appId,
+      { url, shows: exact(marker) },
+      { evidence, timeoutMs: 5000 }
+    )
+    expect(m.reads).to.equal(3)
+    expect(JSON.parse(readFileSync(evidence, 'utf8'))).to.deep.equal(tab)
+  })
+
+  it('is Blocked when nothing is ever readable, having written the hierarchy', async function () {
+    const evidence = join(dir, 'unreadable.json')
+    const error = await awayFromApp(
+      device([chromeTab(undefined)]),
+      appId,
+      { url, shows: title },
+      { evidence, timeoutMs: 250 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.match(
+      /^mason-gap:android-chrome-content: /
+    )
+    expect(JSON.parse(readFileSync(evidence, 'utf8'))).to.deep.equal(
+      chromeTab(undefined)
+    )
+  })
+
+  it('is Blocked when the browser that replaced the app stays unreadable', async function () {
+    const error = await awayFromApp(
+      device([appScreen, appScreen, chromeTab(undefined)]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'late.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(BlockedError)
+  })
+
+  it('fails naming the bar text when Chrome shows another URL', async function () {
+    const evidence = join(dir, 'other.json')
+    const tab = chromeTab('elsewhere.example.test/a')
+    const error = await awayFromApp(
+      device([tab]),
+      appId,
+      { url, shows: title },
+      { evidence, timeoutMs: 250 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(Error)
+    expect(error).not.to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.include(
+      'Chrome’s URL bar showing elsewhere.example.test/a'
+    )
+    expect(JSON.parse(readFileSync(evidence, 'utf8'))).to.deep.equal(tab)
+  })
+})
+
+describe('oldPageCovered', function () {
+  const page = (
+    visibility: DocumentVisibilityState,
+    focused: boolean
+  ): Parameters<typeof oldPageCovered>[0] => ({
+    evaluate: (async () => ({ visibility, focused })) as any
+  })
+
+  it('resolves when the old page reports hidden', async function () {
+    await oldPageCovered(page('hidden', true), 50)
+  })
+
+  it('resolves when the old page reports unfocused', async function () {
+    await oldPageCovered(page('visible', false), 50)
+  })
+
+  it('is Blocked on background-tab when it stays visible and focused', async function () {
+    const error = await oldPageCovered(page('visible', true), 150).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.match(/^mason-gap:background-tab: /)
+  })
+})

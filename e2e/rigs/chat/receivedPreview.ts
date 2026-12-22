@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { MessageView } from '../../../src/app/chat/engine/apply'
 import type { MaestroDevice } from '../../core/maestro'
+import { masonGap } from '../../core/masonGap'
+import { BlockedError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
-import type { HTTPRequest } from '../../core/web'
-import { androidScopedBounds, flattenPublicHierarchy } from '../chat2Maestro'
+import type { HTTPRequest, Page } from '../../core/web'
+import {
+  androidScopedBounds,
+  flattenPublicHierarchy,
+  type PublicNode
+} from '../chat2Maestro'
 import {
   authenticatedActor,
   type ChatLinkFixture,
@@ -91,39 +98,166 @@ export async function receiveWithDelayedImage(
   }
 }
 
+/** Chrome's own ids, as a phone's Chrome tab shows them. */
+const CHROME = 'com.android.chrome:id/'
+const CHROME_URL_BAR = CHROME + 'url_bar'
+const CHROME_TOOLBAR = CHROME + 'toolbar'
+/** Ids every app's screen may carry: the framework's own and the status bar's. */
+const SYSTEM_PACKAGES = new Set(['android', 'com.android.systemui'])
+
+/** What the phone shows after the app opened a URL in the default browser. */
+export interface BrowserFront {
+  front: 'in-front' | 'other' | 'unreadable'
+  /** What was on screen instead, for a failure or a Blocked reason. */
+  detail: string
+}
+
 /**
- * Which app is in front, as the hierarchy shows it: `shows` is on screen and
- * no node carries the app under test's own ids, so another app (the phone's
- * browser) holds the screen.
+ * The URL as Chrome's URL bar shows it: no scheme, no default port, and no
+ * `/` on an empty path.
+ */
+export function chromeBarForm(url: string): string {
+  const u = new URL(url)
+  const rest = u.pathname + u.search + u.hash
+  return u.host + (rest === '/' ? '' : rest)
+}
+
+/**
+ * Whether the URL bar's text names the opened URL: the same reduced form, or
+ * a prefix of it ending at a path, query or fragment boundary (Chrome may show
+ * only `host[:port]`). It always holds the host.
+ */
+export function barShows(bar: string, url: string): boolean {
+  const host = new URL(url).host
+  let shown = bar.trim().replace(/^https?:\/\//, '')
+  if (shown === host + '/') shown = host
+  const want = chromeBarForm(url)
+  if (shown === want) return true
+  if (shown.length < host.length || !want.startsWith(shown)) return false
+  return shown.endsWith('/') || '/?#'.includes(want.charAt(shown.length))
+}
+
+/**
+ * Which app holds the screen in one flattened Android hierarchy, after the
+ * app under test (`appId`) opened `url` in the phone's default browser. Page
+ * text matching `shows` with none of the app's ids wins first, whichever
+ * browser shows it; else Chrome's URL bar is compared with `url`.
+ */
+export function browserInFront(
+  nodes: readonly PublicNode[],
+  appId: string,
+  { url, shows }: { url: string; shows: string }
+): BrowserFront {
+  const pattern = new RegExp(shows)
+  const appPrefix = appId + ':id/'
+  if (nodes.some(node => node.id?.startsWith(appPrefix) === true))
+    return { front: 'other', detail: 'the app’s own screen (' + appId + ')' }
+  if (nodes.some(node => node.text != null && pattern.test(node.text)))
+    return { front: 'in-front', detail: 'page text matching ' + shows }
+  const bar = nodes.find(node => node.id === CHROME_URL_BAR)
+  if (bar != null) {
+    const text = bar.text?.trim() ?? ''
+    if (text === '')
+      return {
+        front: 'unreadable',
+        detail: 'Chrome’s URL bar has no text and no page text is readable'
+      }
+    return barShows(text, url)
+      ? { front: 'in-front', detail: 'Chrome’s URL bar showing ' + text }
+      : { front: 'other', detail: 'Chrome’s URL bar showing ' + text }
+  }
+  if (nodes.some(node => node.id === CHROME_TOOLBAR))
+    return {
+      front: 'unreadable',
+      detail: 'Chrome’s toolbar with no URL bar and no page text'
+    }
+  if (nodes.some(node => node.id?.startsWith(CHROME) === true))
+    return { front: 'other', detail: 'Chrome without its toolbar' }
+  const counts = new Map<string, number>()
+  for (const node of nodes) {
+    const pkg = /^([\w.]+):id\//.exec(node.id ?? '')?.[1]
+    if (pkg != null && !SYSTEM_PACKAGES.has(pkg))
+      counts.set(pkg, (counts.get(pkg) ?? 0) + 1)
+  }
+  const [top] = [...counts].sort((a, b) => b[1] - a[1])
+  if (top != null) return { front: 'other', detail: 'another app, ' + top[0] }
+  if (nodes.some(node => node.id != null || node.text != null))
+    return { front: 'other', detail: 'a screen with no app’s ids' }
+  return { front: 'unreadable', detail: 'a hierarchy with no ids or text' }
+}
+
+/**
+ * Waits until the phone's browser holds the screen with the opened page
+ * (`browserInFront`), and writes the last hierarchy read to `evidence` (a
+ * path in the run directory) however it ends. At the timeout, a browser whose
+ * content is unreadable is Blocked on Mason not exposing it; anything else in
+ * front fails, naming it.
  */
 export async function awayFromApp(
   m: MaestroDevice,
   appId: string,
-  shows: string,
-  timeoutMs = 12000
+  opened: { url: string; shows: string },
+  { evidence, timeoutMs = 12000 }: { evidence: string; timeoutMs?: number }
 ): Promise<void> {
-  const prefix = appId + ':id/'
   const until = Date.now() + timeoutMs
+  let last: unknown
+  let now: BrowserFront = { front: 'unreadable', detail: 'no hierarchy read' }
+  try {
+    for (;;) {
+      last = await m.hierarchy()
+      now = browserInFront(flattenPublicHierarchy(last), appId, opened)
+      if (now.front === 'in-front') return
+      if (Date.now() >= until) break
+      await delay(100)
+    }
+  } finally {
+    if (last !== undefined)
+      writeFileSync(evidence, JSON.stringify(last, null, 2) + '\n')
+  }
+  if (now.front === 'unreadable')
+    throw new BlockedError(
+      masonGap(
+        'android-chrome-content',
+        `${now.detail}, not page text or URL-bar text for ${opened.url}`
+      )
+    )
+  assert.fail(
+    `Expected the browser in front showing ${opened.url} (${opened.shows}), not ${now.detail}`
+  )
+}
+
+/**
+ * Whether the page the app left is covered once the opened tab is in front:
+ * hidden or unfocused within `readMs`. A browser that keeps a background tab
+ * visible and focused leaves nothing to check, so the row is Blocked.
+ */
+export async function oldPageCovered(
+  page: Pick<Page, 'evaluate'>,
+  readMs = 2000
+): Promise<void> {
+  const until = Date.now() + readMs
   for (;;) {
-    const nodes = flattenPublicHierarchy(await m.hierarchy())
-    const pattern = new RegExp(shows)
-    const showing = nodes.some(
-      node => node.text != null && pattern.test(node.text)
-    )
-    const inApp = nodes.some(node => node.id?.startsWith(prefix) === true)
-    if (showing && !inApp) return
-    assert(
-      Date.now() < until,
-      `Expected another app in front showing ${shows}, not ${appId}`
-    )
+    const state = await page.evaluate(() => ({
+      visibility: document.visibilityState,
+      focused: document.hasFocus()
+    }))
+    if (state.visibility === 'hidden' || !state.focused) return
+    if (Date.now() >= until)
+      throw new BlockedError(
+        masonGap(
+          'background-tab',
+          'the chat page stayed visible and focused with the opened tab in front'
+        )
+      )
     await delay(100)
   }
 }
 
 /**
  * Exercise the card itself and read the member's authoritative cursor while
- * it is covered. `appId` is the app under test and `shows` what the opened
- * page puts on screen, for the Android browser check.
+ * it is covered. `appId` is the app under test, `shows` what the opened
+ * page puts on screen and `evidence` where the Android browser check writes
+ * the hierarchy it read.
  */
 export async function checkCoveredPreview(
   m: MaestroDevice,
@@ -133,7 +267,8 @@ export async function checkCoveredPreview(
   peer: Awaited<ReturnType<typeof providerFor>>,
   received: MessageView,
   appId: string,
-  shows: string
+  shows: string,
+  evidence: string
 ): Promise<void> {
   const actor = await authenticatedActor(fixture, fixture.observer, 'provider')
   const cursor = async (): Promise<number> =>
@@ -154,10 +289,7 @@ export async function checkCoveredPreview(
     assert(tab != null)
     await tab.bringToFront()
     await m.switchTab({ url })
-    await web.page.waitForFunction(
-      () => document.hidden || !document.hasFocus(),
-      { timeout: 10000 }
-    )
+    await oldPageCovered(web.page)
   } else if (platform === 'android') {
     const box = androidScopedBounds(await m.hierarchy(), {
       id: 'chat-message-preview-thumbnail',
@@ -169,7 +301,7 @@ export async function checkCoveredPreview(
         ',' +
         Math.round(box.y + box.height / 2)
     })
-    await awayFromApp(m, appId, shows)
+    await awayFromApp(m, appId, { url, shows }, { evidence })
   } else {
     await m.tapOn({ id: 'chat-open-preview-with-thumbnail', childOf: row })
     await m.assertVisible({
