@@ -618,6 +618,18 @@ describe('division practice settings', () => {
     }
     expect(hasLabel(`${SHARE}: 4`)).equals(true)
     expect(stepperEnd(`Increase ${SHARE}`)).equals(true)
+    // The + faded to its end, and the − back from its own.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250))
+    })
+    expect(
+      ['Increase', 'Decrease'].map(
+        way =>
+          document.querySelector<HTMLElement>(
+            `[aria-label="${way} ${SHARE}"] > div`
+          )!.style.opacity
+      )
+    ).deep.equals(['0.35', '1'])
     await tapLabel(`Increase ${SHARE}`)
     expect(sent).length(4)
     await tapLabel(`Decrease ${SHARE}`)
