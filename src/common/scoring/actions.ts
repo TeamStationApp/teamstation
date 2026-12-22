@@ -22,8 +22,10 @@ import {
   asFielderRef,
   asLineupAction,
   asSessionId,
+  EMPTY_SPOT,
   type FielderRef,
   type GameState,
+  isEmptySpot,
   isPosition,
   LINEUP_KINDS,
   type Optional,
@@ -622,7 +624,8 @@ export function dictatedAction(
  * files the batter's row on a fielder's choice whose putout made the third
  * out. 8 plays a game by its rules: the count, two-strike calls, a hit
  * batter as a ball or strike, bunts, illegal pitches, the home-run and run
- * limits, the extra-inning runner the rules place, and whom he is charged to.
+ * limits, the extra-inning runner the rules place, and whom he is charged to,
+ * and the automatic outs of empty spots in the order.
  */
 export const FOLD_VERSION = 8
 
@@ -792,7 +795,7 @@ export function mapPlayers(
   for (const field of PLAYERS_FIELDS)
     if (Array.isArray(out[field]))
       out[field] = (out[field] as unknown[]).map(value =>
-        value == null ? value : map(value, field)
+        value == null || value === EMPTY_SPOT ? value : map(value, field)
       )
   if (out.choiceCall != null && typeof out.choiceCall === 'object')
     out.choiceCall = mapPlayers(
@@ -1205,7 +1208,8 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       'A change to a batting order, a position, or the players in the game. A pinch runner is kind pinchRunner: the side at bat, the base of the runner he runs for, and the player coming in, who takes that base.',
       {
         kind: oneOf(
-          LINEUP_KINDS,
+          // A spot is left empty from the roster, never by voice.
+          LINEUP_KINDS.filter(kind => kind !== 'vacate'),
           'What changed: substitute puts player in for replaces; pinchRunner puts player on base in place of the runner there; runner does the same and leaves the batting order as it is'
         ),
         side: oneOf(['away', 'home'], 'Which team'),
@@ -1349,12 +1353,16 @@ function initial(word: string): string {
 /** Who bats after the batter now up, for a sentence about two batters. */
 function nextBatter(state: GameState): PlayerRef | null {
   const line = state.liveData.linescore
-  const order =
+  const { battingOrder: order, battingIndex } =
     state.liveData.boxscore.teams[line.isTopInning ? 'away' : 'home']
-      .battingOrder
   const now = line.offense.batter?.id
   if (now == null || order.length === 0) return null
-  const id = order[(order.indexOf(now) + 1) % order.length]
+  // A batter who has left his spot empty finishes his at-bat from it.
+  const at = order.includes(now) ? order.indexOf(now) : battingIndex
+  const id = [...order.slice(at + 1), ...order.slice(0, at + 1)].find(
+    spot => !isEmptySpot(spot)
+  )
+  if (id == null) return null
   const player = state.gameData.players[id]
   return player == null ? null : { id, fullName: player.fullName }
 }

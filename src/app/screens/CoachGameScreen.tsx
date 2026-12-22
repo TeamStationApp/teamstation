@@ -38,7 +38,9 @@ import {
 import {
   ALL_POSITIONS,
   copyState,
+  EMPTY_SPOT,
   type GameState,
+  isEmptySpot,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -160,7 +162,9 @@ export function lineupsBody(
     side,
     base,
     players,
-    battingOrder: team.battingOrder.map(index).filter(at => at >= 0),
+    battingOrder: team.battingOrder
+      .filter(id => isEmptySpot(id) || index(id) >= 0)
+      .map(id => (isEmptySpot(id) ? EMPTY_SPOT : index(id))),
     defense,
     ...(nextBatter == null || index(nextBatter) < 0
       ? {}

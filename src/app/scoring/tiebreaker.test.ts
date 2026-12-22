@@ -7,7 +7,7 @@ import {
   tiebreakerSetupError
 } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { copyState } from '../../common/scoring/state'
+import { copyState, EMPTY_SPOT } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideHalf } from './overrideModel'
@@ -49,6 +49,15 @@ describe('tiebreaker setup', () => {
     const missing = copyState(state)
     missing.liveData.plays.currentPlay = null
     expect(tiebreakerSetupError(missing)).includes('next batter')
+  })
+
+  it('offers no empty spot as a runner', () => {
+    const state = copyState(initial().session)
+    const order = state.liveData.boxscore.teams.away.battingOrder
+    order[8] = EMPTY_SPOT
+    const ids = recentRunnerIds(state)
+    expect(ids).not.includes(EMPTY_SPOT)
+    expect(ids[0]).equals(order[7])
   })
 
   it('a first pitch blocks setup and Undo restores it', () => {

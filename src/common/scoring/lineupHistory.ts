@@ -28,6 +28,7 @@ import {
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
   type Lineups,
   lineupsOf,
   type Position,
@@ -49,6 +50,8 @@ export interface LineupPerson {
   /** The short name the scoring screen shows; never a full name. */
   name: string
   jersey: string
+  /** An empty spot in a batting order, which names nobody. */
+  empty?: true
 }
 
 export interface Lineup {
@@ -188,9 +191,17 @@ const asLineupPerson: Cleaner<LineupPerson> = asObject({
   jersey: asString
 })
 
+/** A place in a lineup's order: a person, or an empty spot. */
+const asLineupBatter: Cleaner<LineupPerson> = raw => {
+  const person = asLineupPerson(raw)
+  return (raw as { empty?: unknown }).empty === true
+    ? { ...person, empty: true }
+    : person
+}
+
 /** Checks a lineup: a team's default, or one the server sent. */
 export const asLineup: Cleaner<Lineup> = asObject({
-  batters: asArray(asLineupPerson),
+  batters: asArray(asLineupBatter),
   defense: asDefenseOf(asEither(asNull, asLineupPerson))
 })
 
@@ -275,6 +286,14 @@ export const NO_DEFAULT_LINEUP: DefaultLineup = {
   setAt: null
 }
 
+/** An empty spot in a lineup's order, which names nobody. */
+const EMPTY_BATTER: LineupPerson = {
+  gumboId: null,
+  name: '',
+  jersey: '',
+  empty: true
+}
+
 /** One side of the engine's lineups, naming each person as the game knows him. */
 export function lineupOf(
   lineups: Lineups,
@@ -291,7 +310,9 @@ export function lineupOf(
   }
   const own = lineups[side]
   return {
-    batters: own.battingOrder.map(person),
+    batters: own.battingOrder.map(id =>
+      isEmptySpot(id) ? { ...EMPTY_BATTER } : person(id)
+    ),
     defense: Object.fromEntries(
       positionsIn(own.defense).map(position => {
         const id = own.defense[position]
@@ -304,6 +325,7 @@ export function lineupOf(
 /** A person as two lineups compare him: his user id, or a placeholder's name. */
 function personKey(person: LineupPerson | null | undefined): string {
   if (person == null) return ''
+  if (person.empty === true) return 'empty'
   return person.gumboId != null
     ? `user:${person.gumboId}`
     : `name:${person.name}`
@@ -511,6 +533,10 @@ export function reconcileShownLineup(
     }
     const order: number[] = []
     for (const id of snap.battingOrder) {
+      if (isEmptySpot(id)) {
+        order.push(id)
+        continue
+      }
       const next = idOf(id)
       if (next != null && !order.includes(next)) order.push(next)
     }
@@ -528,14 +554,14 @@ export function reconcileShownLineup(
     }
     const roster = [...sides[side].players]
     for (const id of [
-      ...order,
+      ...order.filter(spot => !isEmptySpot(spot)),
       ...positions.map(position => defense[position])
     ])
       if (id != null && !roster.includes(id)) roster.push(id)
     sides[side] = {
       ...copyState(sides[side]),
       players: roster,
-      battingOrder: order,
+      battingOrder: order.every(isEmptySpot) ? [] : order,
       battingIndex: 0,
       defense
     }

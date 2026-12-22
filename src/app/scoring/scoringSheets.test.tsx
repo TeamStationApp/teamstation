@@ -1061,6 +1061,92 @@ describe('scoring slide-up sheets', function () {
     expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8, 2])
     await click('Cancel')
   })
+  it('draws empty spots, fills them, removes them, and leaves one mid-game', async function () {
+    this.timeout(8000)
+    const softball = (session: ScoringSessionState): void => {
+      const held = session.gameData.rules
+      session.gameData.rules = {
+        ...held,
+        rules: { ...held.rules, shortLineup: 'automaticOut' }
+      }
+    }
+    const slot = (index: number): string =>
+      document.querySelector(`[data-roster-target="lineup-${index}"]`)
+        ?.textContent ?? ''
+    await mount(session => {
+      softball(session)
+      const { away } = session.liveData.boxscore.teams
+      away.battingOrder = [1, -1, 3, -1, 5, 6, 7, 8, 9]
+    })
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    expect(slot(1)).includes('2. Empty — automatic out')
+    expect(slot(3)).includes('4. Empty — automatic out')
+    // Added, a player takes the first empty spot.
+    await click('Add Player 2 to Lineup')
+    expect(slot(1)).includes('Player 2')
+    // Dropped on one, he takes that one.
+    await drag(
+      '[data-roster-target="roster"] [data-roster-player="4"]',
+      'lineup-3'
+    )
+    expect(slot(3)).includes('Player 4')
+    expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    await click('Cancel')
+  })
+
+  it('takes an empty spot out before the first pitch, and leaves one after it', async function () {
+    this.timeout(8000)
+    await mount(session => {
+      const held = session.gameData.rules
+      session.gameData.rules = {
+        ...held,
+        rules: { ...held.rules, shortLineup: 'automaticOut' }
+      }
+      const { away } = session.liveData.boxscore.teams
+      away.battingOrder = [1, 2, 3, -1, 5, 6, 7, 8, 9]
+      // The home pitcher bats second, so the bat is not on his row.
+      const { home } = session.liveData.boxscore.teams
+      home.battingOrder = [11, 10, 12, 13, 14, 15, 16, 17, 18]
+    })
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    await click('Remove empty spot 4')
+    expect(lineupOrder()).deep.equals([1, 2, 3, 5, 6, 7, 8, 9])
+    expect(document.body.textContent).not.includes('Empty — automatic out')
+    await click('Add Player 4 to Lineup')
+    await click('Save Rosters')
+    await click('Called Strike')
+    await menu('Set Team Rosters')
+    await click('Lineup')
+    expect(document.querySelector('[aria-label="Remove empty spot 4"]')).equals(
+      null
+    )
+    const fielders = (): string[] =>
+      Array.from(
+        document.querySelectorAll(
+          '[data-roster-target^="defense-"][data-roster-player]'
+        )
+      ).map(node => node.getAttribute('data-roster-player')!)
+    await click('Player 3 left the game with no substitute')
+    expect(lineupOrder()).deep.equals([1, 2, 5, 6, 7, 8, 9, 4])
+    expect(
+      document.querySelector('[data-roster-target="lineup-2"]')!.textContent
+    ).includes('3. Empty — automatic out')
+    await click('Defense')
+    expect(fielders()).includes('2')
+    expect(fielders()).not.includes('3')
+    // The pitcher of the side in the field leaves too: his spot is named.
+    await click('Home Team')
+    await click('Lineup')
+    await click('Player 1 left the game with no substitute')
+    await click('Save Rosters')
+    expect(
+      document.querySelector('[aria-label="Undo Set team roster"]')
+    ).not.equals(null)
+    expect(document.body.textContent).includes('Assign a pitcher')
+  })
+
   it('validates override fields and player collisions, then reconciles the chosen half', async function () {
     await mount()
     await menu('Overrides')

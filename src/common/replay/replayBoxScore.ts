@@ -3,6 +3,7 @@ import { rulesOf } from '../scoring/gameRules'
 import {
   type GamePlay,
   type GameState,
+  isEmptySpot,
   SELF_PITCH,
   SELF_PITCH_ID,
   type Side
@@ -92,7 +93,9 @@ function playsOf(state: GameState): GamePlay[] {
  */
 function slots(state: GameState, side: Side): number[][] {
   const order = state.liveData.boxscore.teams[side].battingOrder
-  const chains = order.map(id => [id])
+  const chains = order.map((id, slot) =>
+    isEmptySpot(id) ? lastIn(state, side, slot) : [id]
+  )
   const changes = playsOf(state)
     .flatMap(play => play.playEvents)
     .filter(event => event.isSubstitution === true)
@@ -114,6 +117,20 @@ function slots(state: GameState, side: Side): number[][] {
     chain.unshift(replaced)
   }
   return chains
+}
+
+/**
+ * Who last held a place of the order that now stands empty, unless he holds
+ * another; nobody when it has been empty all game.
+ */
+function lastIn(state: GameState, side: Side, slot: number): number[] {
+  const order = state.liveData.boxscore.teams[side].battingOrder
+  const held = playsOf(state).findLast(play => {
+    const id = play.lineups?.opened[side].battingOrder[slot]
+    return id != null && !isEmptySpot(id) && !order.includes(id)
+  })
+  const id = held?.lineups?.opened[side].battingOrder[slot]
+  return id == null ? [] : [id]
 }
 
 /** The side's pitchers, first to take the mound first. */

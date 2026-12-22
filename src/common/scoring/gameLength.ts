@@ -1,6 +1,6 @@
 import type { RunAheadStep } from '../gameRules/types'
 import { rulesOf } from './gameRules'
-import type { GameState, Side } from './state'
+import { type GameState, isEmptySpot, type Side } from './state'
 
 /**
  * How long a game lasts under its rules: when a lead ends it, when it is a
@@ -108,7 +108,7 @@ export function asksAboutTie(state: GameState): boolean {
 
 /**
  * The player the rules put on second to start the half now up, or null: the
- * one before the leadoff batter in the order.
+ * one before the leadoff batter in the order, past any empty spots.
  */
 export function extraInningRunnerOf(state: GameState): number | null {
   const rule = rulesOf(state).rules.extraInningRunner
@@ -122,7 +122,7 @@ export function extraInningRunnerOf(state: GameState): number | null {
       battingOrder[
         (battingIndex - back + battingOrder.length) % battingOrder.length
       ]
-    if (id !== due) return id
+    if (id !== due && !isEmptySpot(id)) return id
   }
   return null
 }

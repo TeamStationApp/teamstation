@@ -1466,6 +1466,15 @@ export const enUs = {
     'Over the home-run limit — batter out, inning over.',
   scoring_rule_notice_hr_out: 'Over the home-run limit — batter out.',
   scoring_rule_notice_extra_runner: 'Extra-inning runner — %s on second.',
+  scoring_rule_notice_automatic_out: 'Empty spot — automatic out. %s outs.',
+  scoring_rule_notice_automatic_out_one: 'Empty spot — automatic out. 1 out.',
+  scoring_empty_spot: 'Empty — automatic out',
+  scoring_empty_spot_remove: 'Remove empty spot %s',
+  scoring_left_no_substitute: '%s left the game with no substitute',
+  scoring_lineup_short_one:
+    '%1$s in lineup. The empty spot is an automatic out.',
+  scoring_lineup_short:
+    '%1$s in lineup. The %2$s empty spots are automatic outs.',
   scoring_run_ahead_title: 'Run-ahead rule',
   scoring_run_ahead_question:
     '%1$s lead by %2$s. The run-ahead rule ends the game at a lead of %3$s after %4$s innings.',

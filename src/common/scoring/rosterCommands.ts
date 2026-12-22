@@ -24,6 +24,7 @@ import {
   copyState,
   type GamePlayer,
   type GameState,
+  isEmptySpot,
   type Position,
   positionsFor,
   type Side,
@@ -500,7 +501,7 @@ const APPLY: {
       state.liveData.linescore.offense.batter?.id ??
       team.battingOrder[team.battingIndex]
     const slot = due == null ? -1 : team.battingOrder.indexOf(due)
-    if (slot < 0) refuse('Nobody is due up')
+    if (slot < 0 || isEmptySpot(due)) refuse('Nobody is due up')
     team.battingOrder[slot] = player
     staging.nextBatter = player
     staging.lines.push(

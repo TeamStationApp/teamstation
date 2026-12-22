@@ -2,7 +2,9 @@ import { mapPlayers } from '../../common/scoring/actions'
 import { recordOf, type TeamStationRecord } from '../../common/scoring/gumbo'
 import type { StoredGame } from '../../common/scoring/session'
 import {
+  EMPTY_SPOT,
   type GameSetup,
+  isEmptySpot,
   positionsIn,
   SELF_PITCH_ID
 } from '../../common/scoring/state'
@@ -43,10 +45,12 @@ export class ScoringProjectionConflict extends Error {
 
 /**
  * A saved scoring id: an account's gumbo id, or the self-pitch stand-in
- * (`SELF_PITCH_ID`), which names nobody.
+ * (`SELF_PITCH_ID`) or an empty spot in an order (`EMPTY_SPOT`), which name
+ * nobody.
  */
 function asScoringId(raw: unknown): number {
-  return raw === SELF_PITCH_ID ? SELF_PITCH_ID : asGumboId(raw)
+  if (raw === SELF_PITCH_ID || raw === EMPTY_SPOT) return raw
+  return asGumboId(raw)
 }
 
 /**
@@ -76,15 +80,15 @@ function mapSaid(raw: unknown, resolve: (id: number) => number): unknown {
 
 /**
  * Change only scoring identity fields. Positions, counts, clocks and event
- * ids stay intact, and so does the self-pitch stand-in, which no account
- * resolves and no lookup is asked for.
+ * ids stay intact, and so do the self-pitch stand-in and an order's empty
+ * spots, which no account resolves and no lookup is asked for.
  */
 function mapDocument<T>(
   document: T,
   resolveAccount: (id: number) => number
 ): T {
   const resolve = (id: number): number =>
-    id === SELF_PITCH_ID ? id : resolveAccount(id)
+    id === SELF_PITCH_ID || isEmptySpot(id) ? id : resolveAccount(id)
   const setup = (held: GameSetup): GameSetup => {
     const players: GameSetup['players'] = {}
     const originals = new Map<number, GameSetup['players'][number]>()

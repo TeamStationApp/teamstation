@@ -10,7 +10,11 @@ import {
 } from '../../common/placeholderNames'
 import { recordOf } from '../../common/scoring/gumbo'
 import { appearedBySide } from '../../common/scoring/rosterAvailability'
-import type { GameSetup, SideLineup } from '../../common/scoring/state'
+import {
+  type GameSetup,
+  isEmptySpot,
+  type SideLineup
+} from '../../common/scoring/state'
 import { listsByTeam, teamsOfRow } from '../../common/teamLists'
 import { storedUnrostered } from '../../common/unroster'
 import { guardiansOf, guardiansWhoCanAct, openAddTeams } from '../access'
@@ -674,7 +678,7 @@ function placedOn(
   return [
     ...(replay == null ? [] : appearedBySide(replay.state)[side]),
     ...lineups.flatMap(lineup => [
-      ...lineup.battingOrder,
+      ...lineup.battingOrder.filter(id => !isEmptySpot(id)),
       ...Object.values(lineup.defense)
     ])
   ]

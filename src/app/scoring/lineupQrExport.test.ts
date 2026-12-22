@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asRosterEntry, type RosterEntry } from '../../common/api'
+import { EMPTY_SPOT } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { createDevelopmentSession } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -227,5 +228,59 @@ describe('lineup QR export', function () {
         away.defense[position] == null
       )
     expect(back.players).has.length(10)
+  })
+})
+
+describe('an empty spot in a lineup QR code', function () {
+  const short = (rules: 'automaticOut' | 'batPresent'): ScoringSessionState => {
+    const state = session()
+    const held = state.gameData.rules
+    state.gameData.rules = {
+      ...held,
+      rules: { ...held.rules, shortLineup: rules }
+    }
+    return state
+  }
+  it('comes back as one where the rules take an automatic out, and closes up elsewhere', async function () {
+    const state = short('automaticOut')
+    const team = state.liveData.boxscore.teams.away
+    const [first, , third] = team.battingOrder
+    team.battingOrder = [first, EMPTY_SPOT, third, EMPTY_SPOT]
+    const lineup = decodeLineupQr(encodeLineupQr(lineupQrOf(state, 'away')))
+    expect(lineup.h.map(player => player.f)).deep.equals([
+      'Mookie',
+      'Empty',
+      'Shohei',
+      'Empty'
+    ])
+    const back = await applyLineupQr(state, 'away', lineup, ROSTER, undefined)
+    expect(back.draft.liveData.boxscore.teams.away.battingOrder).deep.equals(
+      team.battingOrder
+    )
+    expect(back.added).deep.equals([])
+    // A lineup it is read over keeps nobody in an empty spot.
+    const over = await applyLineupQr(
+      short('automaticOut'),
+      'away',
+      lineup,
+      ROSTER,
+      undefined
+    )
+    expect(
+      over.draft.liveData.boxscore.teams.away.battingOrder.slice(0, 4)
+    ).deep.equals(team.battingOrder)
+    const closed = await applyLineupQr(
+      short('batPresent'),
+      'away',
+      lineup,
+      ROSTER,
+      undefined
+    )
+    expect(
+      closed.draft.liveData.boxscore.teams.away.battingOrder.slice(0, 2)
+    ).deep.equals([first, third])
+    expect(closed.draft.liveData.boxscore.teams.away.battingOrder).not.includes(
+      EMPTY_SPOT
+    )
   })
 })

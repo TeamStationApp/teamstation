@@ -3,7 +3,7 @@ import { Pressable, Text, useWindowDimensions, View } from 'react-native'
 
 import type { RosterEntry } from '../../common/api'
 import { rosterError as rulesRefusal } from '../../common/scoring/rules'
-import { setupOf } from '../../common/scoring/state'
+import { isEmptySpot, setupOf } from '../../common/scoring/state'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CancelAction } from '../components/CancelAction'
@@ -181,7 +181,7 @@ export function LineupShareSheet({
         ? nextBatter
         : current.awaitingBatter == null
           ? nextBatter
-          : order.find(id => !onBase.includes(id))
+          : order.find(id => !isEmptySpot(id) && !onBase.includes(id))
     return rulesRefusal(current, setupOf(candidate), next)
   }
   const read = async (code: string): Promise<void> => {

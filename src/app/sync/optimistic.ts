@@ -6,7 +6,7 @@ import {
   sameScoringMutation,
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
-import { positionsIn } from '../../common/scoring/state'
+import { EMPTY_SPOT, positionsIn } from '../../common/scoring/state'
 import { namesIn, withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 
@@ -57,7 +57,11 @@ export function appliedLineups(
   }
   const defense = objectOf(body.defense)
   const current = {
-    batters: arrayOf(body.battingOrder).map(person),
+    batters: arrayOf(body.battingOrder).map(at =>
+      at === EMPTY_SPOT
+        ? { gumboId: null, name: '', jersey: '', empty: true }
+        : person(at)
+    ),
     defense: Object.fromEntries(
       positionsIn(defense).map(position => [
         position,
@@ -629,7 +633,9 @@ export function withServerIds(
         raw.every(item => typeof item === 'number') &&
         raw.some(item => landed.has(item))
       )
-        return [...new Set(mapped)]
+        return mapped.filter(
+          (item, at) => item === EMPTY_SPOT || mapped.indexOf(item) === at
+        )
       return mapped
     }
     if (raw == null || typeof raw !== 'object') return raw

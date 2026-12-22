@@ -432,6 +432,7 @@ const BATTER_DID: Record<string, string> = {
   catcher_interf: "reaches on catcher's interference",
   batter_interference: 'is out on batter interference',
   ts_batter_out: 'is out',
+  ts_automatic_out: 'is an automatic out',
   ts_manual_placement: 'is placed on base'
 }
 

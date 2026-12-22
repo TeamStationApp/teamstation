@@ -59,8 +59,10 @@ import {
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import {
   ALL_POSITIONS,
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
+  isEmptySpot,
   positionsFor,
   setupOf,
   type Side
@@ -1112,7 +1114,9 @@ function sideActions(
     ids.push(id)
   }
   team.players = ids
-  team.battingOrder = body.battingOrder.map(index => ids[index])
+  team.battingOrder = body.battingOrder.map(index =>
+    isEmptySpot(index) ? EMPTY_SPOT : ids[index]
+  )
   team.defense = Object.fromEntries(
     positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
@@ -1183,7 +1187,8 @@ async function djBatters(
         person.gumboId == null ? [] : [person.gumboId]
       )
     )
-    return lineup.batters.map(person => {
+    const batters = lineup.batters.filter(person => person.empty !== true)
+    return batters.map(person => {
       const userId =
         person.gumboId == null ? null : accounts.get(person.gumboId)!
       return {

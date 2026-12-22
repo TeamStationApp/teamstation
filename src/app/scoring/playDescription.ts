@@ -502,7 +502,9 @@ export function describePlay(
                   ? `${player} to ${lineup.position}`
                   : lineup.kind === 'battingOrder'
                     ? 'Batting order changed'
-                    : 'Roster changed'
+                    : lineup.kind === 'vacate' && player != null
+                      ? `${player} out of the lineup, the spot left empty`
+                      : 'Roster changed'
     } else if (flow?.type === 'gameFlow') {
       const { outs: previousOuts, ...previousSetup } = overrideOf(before)
       const { outs, ...setup } = overrideOf(after)

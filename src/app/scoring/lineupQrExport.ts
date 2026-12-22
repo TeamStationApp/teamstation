@@ -1,5 +1,11 @@
+import { isEmptySpot } from '../../common/scoring/state'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
-import { packGameId, packPlayerId, packTeamId } from './lineupQrIds'
+import {
+  EMPTY_SPOT_ID,
+  packGameId,
+  packPlayerId,
+  packTeamId
+} from './lineupQrIds'
 import { FIELD_CODES } from './lineupQrImport'
 import type {
   Position,
@@ -51,7 +57,8 @@ function namesOf(player: ScoringPlayer): { f: string; l: string } {
  * One side's lineup as GameChanger's lineup QR code holds it: the batting
  * order with each batter's place on the field, and the fielders who do not
  * bat. A batter with no place is a DH for as many as there are fielders who
- * do not bat, and an EH after that. Bench players are left out, and an
+ * do not bat, and an EH after that. An empty spot keeps its place as a batter
+ * nobody is. Bench players are left out, and an
  * incomplete lineup is shared as it stands.
  */
 export function lineupQrOf(
@@ -76,6 +83,9 @@ export function lineupQrOf(
   )
   let designated = fielders.length
   const h = team.battingOrder.map(id => {
+    // A code names every batter it holds, so an empty spot says it is one.
+    if (isEmptySpot(id))
+      return { i: EMPTY_SPOT_ID, f: 'Empty', l: 'Spot', n: '', p: EH }
     const position = placeOf.get(id)
     if (position != null) return player(id, CODE_OF[position])
     if (designated > 0) {

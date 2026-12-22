@@ -1517,6 +1517,24 @@ describe("saving a side's lineup (U8)", function () {
     expect(await lineupNotifies(games.fresh)).equals(1)
   })
 
+  it('refuses an empty spot in a save where the rules take no automatic out', async function () {
+    const before = await gameRow(games.fresh)
+    const answer = await save(games.fresh, COACH, {
+      side: 'home',
+      base: '',
+      players: homePlayers.map((user, i) => ({
+        gumboId: user.userId,
+        fullName: `H${SURNAMES[i]}`,
+        jersey: String(i + 1)
+      })),
+      battingOrder: [0, -1, 1, 2],
+      defense: { P: 0 }
+    })
+    expect(answer.status, JSON.stringify(answer.body)).within(400, 409)
+    expect(JSON.stringify(answer.body)).includes('cannot leave a spot empty')
+    expect(await gameRow(games.fresh)).deep.equals(before)
+  })
+
   for (const scope of ['explicit', 'side', 'both'] as const)
     it(`lets an unchanged coach save cancel a deferred change (${scope})`, async function () {
       const gameId = makeId('game')

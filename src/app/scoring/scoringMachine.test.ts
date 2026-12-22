@@ -1173,8 +1173,15 @@ describe('a dictated sentence before the rule choices are answered', function ()
   it('keeps its prefix and reports "Answer the game\'s rule choices before scoring"', function () {
     const initial = scoringSession(gameFixture)
     initial.gameData.rules = rulesForGame({
-      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
-      awayRules: { presetId: 'ipride.A', rules: PRESETS['ipride.A'].rules },
+      // The fixture's nine are a full lineup: nothing else is left to accept.
+      homeRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fullLineup: 9 }
+      },
+      awayRules: {
+        presetId: 'ipride.A',
+        rules: { ...PRESETS['ipride.A'].rules, fullLineup: 9 }
+      },
       pair: {
         a: 'C',
         b: 'A',

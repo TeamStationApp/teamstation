@@ -5,6 +5,7 @@ import {
   ALL_POSITIONS,
   copyGame,
   type GameState,
+  isEmptySpot,
   setupOf
 } from '../../common/scoring/state'
 import type { OverrideDraft } from './scoringTypes'
@@ -33,14 +34,20 @@ export function overrideHalf(
   const original = overrideOf(state)
   const team = state.liveData.boxscore.teams[top ? 'away' : 'home']
   const bases = top === original.top ? original.bases : [null, null, null]
-  const due = team.battingOrder[team.battingIndex]
+  // An empty spot due up is out before anybody bats: the next batter is due.
+  const { battingOrder: order, battingIndex } = team
+  const ahead = [...order.slice(battingIndex), ...order.slice(0, battingIndex)]
+  const skipped = ahead.findIndex(id => !isEmptySpot(id))
+  const due = ahead.at(skipped < 0 ? 0 : skipped) ?? null
+  const dueIndex =
+    skipped < 0 ? battingIndex : (battingIndex + skipped) % order.length
   const restored = top === original.top ? overrideDraftOf(state) : undefined
   const batter = restored != null ? restored.batter : due
   return {
     ...draft,
     top,
-    batter: bases.includes(batter) ? null : (batter ?? null),
-    batterIndex: restored != null ? restored.batterIndex : team.battingIndex,
+    batter: bases.includes(batter) ? null : batter,
+    batterIndex: restored != null ? restored.batterIndex : dueIndex,
     pitcher: top === original.top ? original.pitcher : null,
     bases,
     pinchHitter: undefined

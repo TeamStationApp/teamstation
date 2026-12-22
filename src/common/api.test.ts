@@ -1389,7 +1389,10 @@ describe('api client', function () {
     expect(refused({ defense: { C: 5 } })).match(/Player 5/)
     expect(refused({ nextBatter: 2 })).match(/Player 2/)
     expect(refused({ runners: [{ base: '1B', player: 3 }] })).match(/Player 3/)
-    expect(refused({ battingOrder: [-1] })).match(/an index into players/)
+    // -1 is an empty spot, in the order only.
+    expect(refused({ battingOrder: [0, -1] })).equals('cleaned')
+    expect(refused({ battingOrder: [-2] })).match(/an index into players/)
+    expect(refused({ defense: { C: -1 } })).match(/an index into players/)
     expect(refused({ battingOrder: [0.5] })).match(/an index into players/)
     expect(refused({ runners: [{ base: 'home', player: 0 }] })).not.equals(
       'cleaned'

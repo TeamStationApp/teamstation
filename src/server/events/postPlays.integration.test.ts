@@ -32,6 +32,7 @@ import {
   type SessionContext
 } from '../../common/scoring/session'
 import {
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
   POSITIONS,
@@ -811,6 +812,74 @@ describe('the rules a game locks at its first pitch', function () {
     expect(await eventsOf('gam_rules_selfpitch_stored')).deep.equals(
       held.events
     )
+  })
+
+  it('saves and reads back an order with empty spots, each an automatic out', async function () {
+    await newGame('gam_rules_short', DIVISION_A)
+    const resolved = await resolvedRulesForGame(db, 'gam_rules_short')
+    expect(resolved.rules.shortLineup).equals('automaticOut')
+    const scorer = await open('gam_rules_short', { rules: resolved })
+    posting = resolved
+    const spots = (session: ScoringSession): number[] =>
+      session.state.liveData.boxscore.teams.away.battingOrder
+    await accepted(scorer, session => [
+      confirmed(session),
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [spots(session)[0], EMPTY_SPOT, ...spots(session).slice(1)]
+      },
+      ball,
+      ...walked,
+      ball
+    ])
+    expect(posts.map(post => post.status)).deep.equals(posts.map(() => 200))
+    const order = [...spots(scorer)]
+    scorer.close()
+    const next = await open('gam_rules_short', { rules: resolved })
+    expect(spots(next)).deep.equals(order)
+    expect(
+      next.state.liveData.plays.allPlays.map(play => play.result.eventType)
+    ).include('ts_automatic_out')
+    next.close()
+  })
+
+  it('refuses a record whose stored setup leaves a spot empty on a Baseball game', async function () {
+    await newGame('gam_rules_short_stored', DIVISION_X)
+    const scorer = await open('gam_rules_short_stored')
+    await accepted(scorer, session => [confirmed(session), ball, ...walked])
+    scorer.close()
+    const held = await eventsOf('gam_rules_short_stored')
+    expect(held.length).above(0)
+    const plays = held.map(event => {
+      const gumbo = structuredClone((event as [number, unknown])[1]) as {
+        teamStation: {
+          setupBefore: {
+            sides?: Record<Side, { battingOrder: number[] }>
+            teams?: Record<string, { battingOrder: number[] }>
+          }
+        }
+      }
+      const setup = gumbo.teamStation.setupBefore
+      const home = setup.sides?.home ?? setup.teams![TEAMS.home.id]
+      home.battingOrder[1] = EMPTY_SPOT
+      return gumbo
+    })
+    const refused: unknown = await postGamePlays(
+      db,
+      'gam_rules_short_stored',
+      asPostEventsBody({ plays, source: { system: 'teamstation' } })
+    ).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).status).equals(409)
+    expect((refused as HttpError).message).equals(
+      `${TEAMS.home.name} cannot leave a spot empty under this game's rules.`
+    )
+    expect(await eventsOf('gam_rules_short_stored')).deep.equals(held)
   })
 
   it('locks what the game resolves to for an API key’s post with no rules', async function () {

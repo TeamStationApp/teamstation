@@ -62,12 +62,21 @@ export interface RuleNotice {
  * The newest thing a game's rule did, as the notice strip says it: a half the
  * run limit or an inning-ending home run over the limit ended, a home run over
  * the limit that put the batter out, or the runner the rules put on second to
- * start the half. What a play did is said of the last filed play; the runner,
- * for the rest of his half. Keyed by the play or the half, so an Undo that
+ * start the half, or the out an empty spot took. What a play did is said of
+ * the last filed play; the runner, for the rest of his half; the automatic
+ * out, whatever is played after it. Keyed by the play or the half, so an Undo that
  * takes it back takes the notice with it.
  */
 export function ruleNoticeOf(state: GameState): RuleNotice | undefined {
-  return playNoticeOf(state) ?? runnerNoticeOf(state)
+  return [
+    playNoticeOf(state),
+    automaticOutNoticeOf(state),
+    runnerNoticeOf(state)
+  ].reduce(
+    (newest, notice) =>
+      notice != null && notice.at > (newest?.at ?? -1) ? notice : newest,
+    undefined
+  )
 }
 
 function playNoticeOf(state: GameState): RuleNotice | undefined {
@@ -94,6 +103,24 @@ function playNoticeOf(state: GameState): RuleNotice | undefined {
   if (play.result.eventType === 'ts_hr_over_limit')
     return said(lstrings.scoring_rule_notice_hr_out)
   return undefined
+}
+
+/** The last out an empty spot took. */
+function automaticOutNoticeOf(state: GameState): RuleNotice | undefined {
+  const play = state.liveData.plays.allPlays.findLast(
+    each => each.result.eventType === 'ts_automatic_out'
+  )
+  if (play == null) return undefined
+  const { atBatIndex } = play.about
+  const { outs } = play.count
+  return {
+    id: String(atBatIndex),
+    at: 2 * atBatIndex + 1,
+    text:
+      outs === 1
+        ? lstrings.scoring_rule_notice_automatic_out_one
+        : sprintf(lstrings.scoring_rule_notice_automatic_out, outs)
+  }
 }
 
 /** The runner the rules put on second to start the half now up. */

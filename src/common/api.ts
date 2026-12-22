@@ -223,7 +223,12 @@ import type {
   SessionLog,
   StoredGame
 } from './scoring/session'
-import { ALL_POSITIONS, type Position, type Side } from './scoring/state'
+import {
+  ALL_POSITIONS,
+  EMPTY_SPOT,
+  type Position,
+  type Side
+} from './scoring/state'
 import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
@@ -4304,6 +4309,7 @@ export interface SaveLineupsBody {
   side: Side
   base: string
   players: LineupPlayer[]
+  /** Indexes into `players`, or `EMPTY_SPOT` for a spot nobody fills. */
   battingOrder: number[]
   defense: Partial<Record<Position, number>>
   /** Who bats next, when it is not the batter due. */
@@ -4330,6 +4336,10 @@ const asIndex: Cleaner<number> = raw => {
   return index
 }
 
+/** A place in the order: an index, or an empty spot. */
+const asOrderIndex: Cleaner<number> = raw =>
+  raw === EMPTY_SPOT ? EMPTY_SPOT : asIndex(raw)
+
 const asSaveLineupsShape = asObject({
   side: asLiteral('away', 'home'),
   base: asString,
@@ -4340,7 +4350,7 @@ const asSaveLineupsShape = asObject({
       jersey: asString
     })
   ),
-  battingOrder: asArray(asIndex),
+  battingOrder: asArray(asOrderIndex),
   defense: asObject(
     Object.fromEntries(
       ALL_POSITIONS.map(position => [position, asOptional(asIndex)])

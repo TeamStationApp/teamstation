@@ -1,4 +1,5 @@
 import type { RosterEntry } from '../../common/api'
+import type { GameRules } from '../../common/gameRules/types'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { rulesOf } from '../../common/scoring/gameRules'
@@ -11,6 +12,7 @@ import {
 } from '../../common/scoring/startingSetup'
 import { copyState, isPosition } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
+import { lstrings, sprintf } from '../locales/strings'
 import { fieldingSide } from './scoringSelectors'
 import {
   ALL_POSITIONS,
@@ -108,7 +110,14 @@ export function lineupsUnaccepted(
 export function battingWarningKey(session: ScoringSessionState): string {
   return battingLineupKey(session)
 }
-export function lineupCountMessage(count: number): string {
+/**
+ * How short the lineup is of a full one, and what its rules make of each
+ * player missing.
+ */
+export function lineupCountMessage(
+  count: number,
+  rules: Pick<GameRules, 'fullLineup' | 'shortLineup'>
+): string {
   const words = [
     'zero',
     'one',
@@ -118,11 +127,17 @@ export function lineupCountMessage(count: number): string {
     'five',
     'six',
     'seven',
-    'eight'
+    'eight',
+    'nine'
   ]
-  return count === 0
-    ? 'No players in lineup'
-    : `Only ${words[count] ?? String(count)} ${count === 1 ? 'player' : 'players'} in lineup`
+  if (count === 0) return 'No players in lineup'
+  const only = `Only ${words[count] ?? String(count)} ${count === 1 ? 'player' : 'players'}`
+  const missing = rules.fullLineup - count
+  if (rules.shortLineup !== 'automaticOut' || missing < 1)
+    return `${only} in lineup`
+  return missing === 1
+    ? sprintf(lstrings.scoring_lineup_short_one, only)
+    : sprintf(lstrings.scoring_lineup_short, only, missing)
 }
 export function defensiveRosterName(player: ScoringPlayer): string {
   // Nonlocal labels come from the roster, which already wrote them.

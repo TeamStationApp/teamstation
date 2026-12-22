@@ -44,7 +44,7 @@ import {
   reconcileRoster,
   type ScoringRosterEntry
 } from '../../common/scoring/startingSetup'
-import { setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, isEmptySpot, setupOf } from '../../common/scoring/state'
 import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { Button } from '../components/Button'
@@ -825,6 +825,31 @@ export function RosterEditor({
       )
     })
   }
+  /** The first empty spot takes a player who is added; else the order's end. */
+  const add = (id: number): void => {
+    const empty = team.battingOrder.findIndex(isEmptySpot)
+    if (empty >= 0) replace(id, empty)
+    else place(id, team.battingOrder.length)
+  }
+  /**
+   * A batter leaves the game with no substitute: his slot is an out each time
+   * it comes up, and his position is empty, for the field to ask for.
+   */
+  const leaveGame = (index: number): void => {
+    edit(next => {
+      const list = next.liveData.boxscore.teams[side]
+      const id = list.battingOrder[index]
+      list.battingOrder[index] = EMPTY_SPOT
+      for (const position of ALL_POSITIONS)
+        if (list.defense[position] === id) list.defense[position] = null
+    })
+  }
+  const removeSpot = (index: number): void => {
+    edit(next => {
+      next.liveData.boxscore.teams[side].battingOrder.splice(index, 1)
+    })
+  }
+  const emptySpots = rulesOf(draft).rules.shortLineup === 'automaticOut'
   const remove = (id: number): void => {
     edit(next => {
       const list = next.liveData.boxscore.teams[side]
@@ -1062,18 +1087,19 @@ export function RosterEditor({
           <View style={{ gap: 6 }}>
             <Text style={text}>Choose Next Batter</Text>
             {draft.liveData.boxscore.teams[battingSide(draft)].battingOrder.map(
-              id => (
-                <ScoringPlayerCard
-                  key={id}
-                  label={`Next batter ${names[id].fullName}`}
-                  disabled={baseIds(draft).includes(id)}
-                  selected={nextBatter === id}
-                  name={names[id].fullName}
-                  onPress={() => {
-                    setNextBatter(id)
-                  }}
-                />
-              )
+              id =>
+                isEmptySpot(id) ? null : (
+                  <ScoringPlayerCard
+                    key={id}
+                    label={`Next batter ${names[id].fullName}`}
+                    disabled={baseIds(draft).includes(id)}
+                    selected={nextBatter === id}
+                    name={names[id].fullName}
+                    onPress={() => {
+                      setNextBatter(id)
+                    }}
+                  />
+                )
             )}
           </View>
         )}
@@ -1104,8 +1130,11 @@ export function RosterEditor({
                 onPlanChange?.(next)
               }}
               onDrop={(player, index, edge) => {
-                if (locked) replace(player, index)
-                else place(player, index + (edge === 'after' ? 1 : 0), true)
+                // The plan has no row for an empty spot.
+                const slot = team.battingOrder.indexOf(planBatters[index]?.id)
+                const at = slot < 0 ? index : slot
+                if (locked) replace(player, at)
+                else place(player, at + (edge === 'after' ? 1 : 0), true)
               }}
               onReorder={(id, delta) => {
                 place(id, team.battingOrder.indexOf(id) + delta)
@@ -1333,7 +1362,7 @@ export function RosterEditor({
                               defense
                                 ? undefined
                                 : () => {
-                                    place(id, team.battingOrder.length)
+                                    add(id)
                                   }
                             }
                           >
@@ -1423,54 +1452,97 @@ export function RosterEditor({
                 {/* The cards end at the margin, under Clear and Save Rosters. */}
                 <RosterScrollArea name="Batting lineup" inset={0}>
                   <>
-                    {team.battingOrder.map((id, index) => (
-                      <RosterDrag
-                        key={id}
-                        playerId={id}
-                        label={`Reorder ${names[id].fullName}`}
-                        targetId={`lineup-${index}`}
-                        insertion={locked ? undefined : 'row'}
-                        onDropPlayer={(player, edge) => {
-                          if (locked) replace(player, index)
-                          else
-                            place(
-                              player,
-                              index + (edge === 'after' ? 1 : 0),
-                              true
-                            )
-                        }}
-                        onReorder={delta => {
-                          place(id, index + delta)
-                        }}
-                      >
-                        <View style={row}>
-                          <RosterGrip
-                            label={`Drag ${names[id].fullName}`}
-                            color={text.color}
-                          />
-                          <RosterName
-                            player={names[id]}
-                            prefix={`${index + 1}.`}
-                            style={text}
-                          />
-                          {!locked ? (
-                            <RosterRemoveButton
-                              label={`Remove ${names[id].fullName}`}
-                              onPress={() => {
-                                remove(id)
+                    {team.battingOrder.map((id, index) =>
+                      isEmptySpot(id) ? (
+                        <RosterDrag
+                          key={`empty-${index}`}
+                          targetId={`lineup-${index}`}
+                          onDropPlayer={player => {
+                            replace(player, index)
+                          }}
+                        >
+                          <View style={row}>
+                            <Text
+                              style={{
+                                ...text,
+                                flex: 1,
+                                color: theme.secondaryTextColor
                               }}
+                            >
+                              {`${index + 1}. ${lstrings.scoring_empty_spot}`}
+                            </Text>
+                            {!locked && (
+                              <RosterRemoveButton
+                                label={sprintf(
+                                  lstrings.scoring_empty_spot_remove,
+                                  index + 1
+                                )}
+                                onPress={() => {
+                                  removeSpot(index)
+                                }}
+                              />
+                            )}
+                          </View>
+                        </RosterDrag>
+                      ) : (
+                        <RosterDrag
+                          key={id}
+                          playerId={id}
+                          label={`Reorder ${names[id].fullName}`}
+                          targetId={`lineup-${index}`}
+                          insertion={locked ? undefined : 'row'}
+                          onDropPlayer={(player, edge) => {
+                            if (locked) replace(player, index)
+                            else
+                              place(
+                                player,
+                                index + (edge === 'after' ? 1 : 0),
+                                true
+                              )
+                          }}
+                          onReorder={delta => {
+                            place(id, index + delta)
+                          }}
+                        >
+                          <View style={row}>
+                            <RosterGrip
+                              label={`Drag ${names[id].fullName}`}
+                              color={text.color}
                             />
-                          ) : index === team.battingIndex ? (
-                            <BatIcon
-                              label={`${names[id].fullName} bats`}
-                              color={theme.primaryTextColor}
+                            <RosterName
+                              player={names[id]}
+                              prefix={`${index + 1}.`}
+                              style={text}
                             />
-                          ) : (
-                            <View style={{ width: 32, height: 32 }} />
-                          )}
-                        </View>
-                      </RosterDrag>
-                    ))}
+                            {!locked ? (
+                              <RosterRemoveButton
+                                label={`Remove ${names[id].fullName}`}
+                                onPress={() => {
+                                  remove(id)
+                                }}
+                              />
+                            ) : index === team.battingIndex ? (
+                              <BatIcon
+                                label={`${names[id].fullName} bats`}
+                                color={theme.primaryTextColor}
+                              />
+                            ) : emptySpots ? (
+                              <RosterRemoveButton
+                                label={sprintf(
+                                  lstrings.scoring_left_no_substitute,
+                                  names[id].fullName
+                                )}
+                                onPress={() => {
+                                  leaveGame(index)
+                                }}
+                              />
+                            ) : (
+                              <View style={{ width: 32, height: 32 }} />
+                            )}
+                          </View>
+                        </RosterDrag>
+                      )
+                    )}
                     <RosterDrag
                       targetId="lineup-end"
                       insertion="end"

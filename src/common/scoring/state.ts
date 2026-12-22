@@ -82,6 +82,20 @@ export function asSessionId(raw: unknown): number {
 }
 
 /**
+ * An empty spot in a batting order: a side short of a full lineup, under
+ * rules that take an automatic out each time the spot comes up. It stands
+ * only in an order, never among a side's players or its fielders, and an
+ * order may hold several.
+ */
+export const EMPTY_SPOT = -1
+export const isEmptySpot = (id: number | null | undefined): boolean =>
+  id === EMPTY_SPOT
+/** A place in a batting order: a player, or an empty spot. */
+export function asBattingSpot(raw: unknown): number {
+  return raw === EMPTY_SPOT ? EMPTY_SPOT : asSessionId(raw)
+}
+
+/**
  * `asEither(asNull, cleaner)` that does not throw and catch for every value
  * that is not null. A record's setup and every play opened hold dozens of
  * them, and the exceptions were a third of what a save cost in a long game.
@@ -362,7 +376,7 @@ export function defensesWithin<
 const asDefense = asDefenseOf(asNullable(asSessionId))
 /** Each side's batting order and fielders at one moment of the game. */
 const asSideLineup = asObject({
-  battingOrder: asArray(asSessionId),
+  battingOrder: asArray(asBattingSpot),
   defense: asDefense
 })
 const asLineups = asObject({ away: asSideLineup, home: asSideLineup })
@@ -990,7 +1004,7 @@ export function exactly<T>(cleaner: Cleaner<T>): Cleaner<T> {
 
 const asSide = asObject({
   players: asArray(asSessionId),
-  battingOrder: asArray(asSessionId),
+  battingOrder: asArray(asBattingSpot),
   battingIndex: asNumber,
   defense: asDefense,
   pitchCounts: asObject(asNumber)
@@ -1064,7 +1078,8 @@ export const asGameSetup: Cleaner<GameSetup> = raw => {
       throw new Error('Invalid scoring player identity')
   }
   for (const side of Object.values(setup.sides)) {
-    for (const id of [...side.players, ...side.battingOrder]) asGumboId(id)
+    for (const id of side.players) asGumboId(id)
+    for (const id of side.battingOrder) if (!isEmptySpot(id)) asGumboId(id)
     // The self-pitch stand-in may hold P, and only P; it has no pitch count.
     for (const [position, id] of Object.entries(side.defense))
       if (id != null && !(position === 'P' && id === SELF_PITCH_ID))
@@ -1084,7 +1099,8 @@ export const LINEUP_KINDS = [
   'substitute',
   'pinchRunner',
   'batterSide',
-  'runner'
+  'runner',
+  'vacate'
 ] as const
 export type LineupKind = (typeof LINEUP_KINDS)[number]
 
@@ -1121,7 +1137,7 @@ export const asLineupAction = asObject({
   effectiveAtBat: asOptional(asNumber),
   effectiveSides: asOptional(asArray(asLiteral('away', 'home'))),
   nextBatter: asOptional(asSessionId),
-  order: asOptional(asArray(asSessionId)),
+  order: asOptional(asArray(asBattingSpot)),
   position: asOptional(asPosition),
   player: asOptional(asSessionId),
   replaces: asOptional(asSessionId),

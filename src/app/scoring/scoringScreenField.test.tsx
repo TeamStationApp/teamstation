@@ -18,7 +18,7 @@ import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { fadeDone } from '../../test/drawnFade'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
@@ -52,7 +52,7 @@ import {
   memoryStore,
   type ScoringSource
 } from './scoringSource'
-import { POSITIONS } from './scoringTypes'
+import { POSITIONS, type ScoringSessionState } from './scoringTypes'
 import { TagBaseLabels } from './TagBaseLabels'
 
 type Props = Parameters<typeof BaseballScreen>[0]
@@ -4159,10 +4159,15 @@ describe('a game’s length on the scoring screen', function () {
     inning: number,
     [away, home]: [number, number],
     change: Partial<GameRules> = {},
-    outs = 0
+    outs = 0,
+    begin: {
+      prepare?: (session: ScoringSessionState) => void
+      play?: ScoringAction[]
+    } = {}
   ): Promise<ScoringSession> => {
     const session = scoringSession(gameFixture)
-    const rules = { ...PRESETS['ipride.C'].rules, ...change }
+    // The fixture's nine bat, a full lineup unless `change` asks for more.
+    const rules = { ...PRESETS['ipride.C'].rules, fullLineup: 9, ...change }
     session.gameData.rules = rulesForGame({
       homeRules: { presetId: 'ipride.C', rules },
       awayRules: { presetId: 'ipride.C', rules }
@@ -4173,7 +4178,10 @@ describe('a game’s length on the scoring screen', function () {
     line.teams.away.runs = away
     line.teams.home.runs = home
     session.liveData.plays.currentPlay!.about.inning = inning
+    begin.prepare?.(session)
     const live = ScoringSession.start(memoryStore(), 'g1', session)
+    for (const action of begin.play ?? [])
+      expect(live.apply(action).problems).deep.equals([])
     await mount({ open: async () => live })
     return live
   }
@@ -4208,6 +4216,89 @@ describe('a game’s length on the scoring screen', function () {
     await press('End Game')
     expect(live.state.final).equals(true)
     expect(text()).not.includes(QUESTION)
+  })
+
+  it('accepts a short lineup with its empty spot', async function () {
+    const live = await open(1, [0, 0], { fullLineup: 10 })
+    // The rules card is read first.
+    expect(props().setupToast).equals(undefined)
+    await press('Dismiss')
+    expect(props().setupToast?.message).equals(
+      'Only nine players in lineup. The empty spot is an automatic out.'
+    )
+    expect(props().canPitch).equals(false)
+    await step(() => props().setupToast?.onAcceptLineup?.())
+    expect(live.state.liveData.boxscore.teams.away.battingOrder).deep.equals([
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      EMPTY_SPOT
+    ])
+    expect(props().canPitch).equals(true)
+  })
+
+  it('says the out an empty spot takes until Done, and again after an Undo', async function () {
+    const strikeOut: ScoringAction[] = [
+      { type: 'pitch', call: 'C' },
+      { type: 'pitch', call: 'C' }
+    ]
+    const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
+    // Eight have struck out: the ninth is up, with nobody on or out.
+    const live = await open(1, [0, 0], { fullLineup: 10 }, 0, {
+      prepare: session => {
+        session.liveData.boxscore.teams.away.battingOrder.push(EMPTY_SPOT)
+      },
+      play: [
+        { type: 'pitch', call: 'C' },
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        endHalf
+      ]
+    })
+    const line = (): ScoringSessionState['liveData']['linescore'] =>
+      live.state.liveData.linescore
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    const strike = async (): Promise<void> => {
+      await press('Called Strike')
+      await settle()
+    }
+    const NOTICE = 'Empty spot — automatic out. 2 outs.'
+    await strike()
+    await strike()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([1, 2])
+    expect(text()).includes(NOTICE)
+
+    // Undo takes the out back with the strikeout, and it is said again.
+    await step(() => {
+      props().onUndo()
+    })
+    await settle()
+    await fadeDone()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    expect(text()).not.includes('Empty spot')
+    await strike()
+    expect(text()).includes(NOTICE)
+
+    // It stays through the next batter's pitch.
+    await strike()
+    expect(text()).includes(NOTICE)
+    await press('Done')
+    expect(text()).not.includes('Empty spot')
   })
 
   it('names the runner a new extra half starts with, until Done', async function () {
@@ -4271,6 +4362,7 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     const session = scoringSession(gameFixture)
     const rules = {
       ...PRESETS['ipride.C'].rules,
+      fullLineup: 9,
       homeRunLimit: 0,
       overLimit: 'out' as const
     }

@@ -130,6 +130,27 @@ describe('a rule’s notice', function () {
     expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
   })
 
+  it('says an empty spot’s out until something newer, whatever is played after it', function () {
+    const session = filed('ts_automatic_out')
+    const plays = session.liveData.plays.allPlays
+    const said = (outs: number): string | undefined => {
+      Object.assign(plays[0], { count: { outs } })
+      return ruleNoticeOf(session)?.text
+    }
+    expect(said(1)).equals('Empty spot — automatic out. 1 out.')
+    expect(said(2)).equals('Empty spot — automatic out. 2 outs.')
+    const play = (atBatIndex: number, eventType: string): void => {
+      plays.push({
+        about: { atBatIndex },
+        result: { eventType }
+      } as unknown as GamePlay)
+    }
+    play(8, 'single')
+    expect(ruleNoticeOf(session)).deep.include({ id: '7', at: 15 })
+    play(9, 'ts_hr_over_limit')
+    expect(ruleNoticeOf(session)).deep.include({ id: '9', at: 19 })
+  })
+
   it('names the runner the rules put on second, for his half', function () {
     const session = scoringSession(gameFixture)
     session.liveData.linescore.currentInning = 8

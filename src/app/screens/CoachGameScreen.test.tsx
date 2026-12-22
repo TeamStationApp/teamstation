@@ -29,6 +29,7 @@ import {} from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
 import {
   copyState,
+  EMPTY_SPOT,
   type GameState,
   isPosition,
   POSITIONS,
@@ -3181,6 +3182,20 @@ describe('a coach’s lineup save', function () {
     )
     expect(other.nextBatter).equals(undefined)
     expect(other.runners).equals(undefined)
+  })
+
+  it('saves an empty spot in its place in the order', function () {
+    const draft = copyState(game)
+    const team = draft.liveData.boxscore.teams.away
+    const [first, , third] = team.battingOrder
+    team.battingOrder = [first, EMPTY_SPOT, third]
+    const body = lineupsBody(draft, 'away', 'd1')
+    expect(body.battingOrder).deep.equals([
+      team.players.indexOf(first),
+      EMPTY_SPOT,
+      team.players.indexOf(third)
+    ])
+    expect(body.players).has.length(team.players.length)
   })
 
   it('lists each side’s batting order by who bats, for the box score', function () {

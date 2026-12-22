@@ -13,7 +13,12 @@ import {
   rosterError,
   tiebreakerSetupError
 } from '../../common/scoring/rules'
-import { asGameState, setupOf } from '../../common/scoring/state'
+import {
+  asGameState,
+  copyState,
+  EMPTY_SPOT,
+  setupOf
+} from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideActions, overrideDraftOf, overrideHalf } from './overrideModel'
@@ -1009,5 +1014,22 @@ describe('override preview follows the scoring transaction', function () {
         event => event.details.code
       )
     ).deep.equals(['placed_runner'])
+  })
+})
+
+describe('an override over a short lineup', function () {
+  it('makes the batter after an empty spot due, in his own slot', function () {
+    const state = copyState(scoringSession(gameFixture))
+    const { home } = state.liveData.boxscore.teams
+    home.battingOrder[0] = EMPTY_SPOT
+    home.battingOrder[1] = EMPTY_SPOT
+    expect(overrideHalf(state, overrideOf(state), false)).deep.include({
+      batter: home.battingOrder[2],
+      batterIndex: 2
+    })
+    // Round the end of the order.
+    home.battingIndex = 8
+    home.battingOrder[8] = EMPTY_SPOT
+    expect(overrideHalf(state, overrideOf(state), false).batterIndex).equals(2)
   })
 })

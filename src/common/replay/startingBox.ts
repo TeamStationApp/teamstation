@@ -55,21 +55,23 @@ export function startingBox(
     const lineup = chosen[side]
     if (lineup === null) continue
     const known = box[side].batting
-    box[side].batting = lineup.batters.map(
-      (person, index) =>
-        known.find(row => row.id === person.gumboId) ?? {
-          id: -(index + 1),
-          name: person.name,
-          ab: 0,
-          r: 0,
-          h: 0,
-          rbi: 0,
-          bb: 0,
-          k: 0,
-          sub: false,
-          current: false
-        }
-    )
+    box[side].batting = lineup.batters
+      .filter(person => person.empty !== true)
+      .map(
+        (person, index) =>
+          known.find(row => row.id === person.gumboId) ?? {
+            id: -(index + 1),
+            name: person.name,
+            ab: 0,
+            r: 0,
+            h: 0,
+            rbi: 0,
+            bb: 0,
+            k: 0,
+            sub: false,
+            current: false
+          }
+      )
     const pitcher = lineup.defense.P
     if (pitcher?.gumboId === null)
       box[side].pitching = [

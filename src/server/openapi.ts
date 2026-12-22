@@ -3334,7 +3334,13 @@ export function openApiDocument(version: string): OpenApiDocument {
           properties: {
             gumboId: { type: ['integer', 'null'] },
             name: { type: 'string' },
-            jersey: { type: 'string' }
+            jersey: { type: 'string' },
+            empty: {
+              type: 'boolean',
+              description:
+                'True for an empty spot in a batting order, which takes an ' +
+                'automatic out; it names nobody'
+            }
           }
         },
         Lineup: {
@@ -7395,8 +7401,11 @@ export function openApiDocument(version: string): OpenApiDocument {
                     },
                     battingOrder: {
                       type: 'array',
-                      items: { type: 'integer', minimum: 0 },
-                      description: 'Indexes into `players`, leadoff first'
+                      items: { type: 'integer', minimum: -1 },
+                      description:
+                        'Indexes into `players`, leadoff first; -1 is an ' +
+                        'empty spot, which takes an automatic out under ' +
+                        'rules that have one'
                     },
                     defense: {
                       type: 'object',

@@ -75,5 +75,7 @@ export const packTeamId = (teamId: string): string =>
   packId('team', idBits(teamId))
 export const packGameId = (gamePk: string): string =>
   packId('game', idBits(gamePk))
+/** An empty spot in the order: the player id 0, which nobody has. */
+export const EMPTY_SPOT_ID = packId('player', 0n)
 export const packPlayerId = (gumboId: number): string =>
   packId('player', BigInt(asGumboId(gumboId)))

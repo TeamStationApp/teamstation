@@ -181,6 +181,15 @@ describe('TV replay statistics source', () => {
       startingBox({ ...game, rules: BASEBALL_GAME_RULES }, lineups)
     ).deep.equals(startingBox(game, lineups))
   })
+  it('gives an empty spot in a starting order no row', () => {
+    const short = structuredClone(lineups)
+    const { batters } = short.away.current!
+    const present = batters.map(person => person.gumboId)
+    batters.splice(1, 0, { gumboId: null, name: '', jersey: '', empty: true })
+    expect(
+      startingBox(game, short)!.away.batting.map(row => row.id)
+    ).deep.equals(present)
+  })
   it('keeps explicitly named unregistered starters without inventing an account', () => {
     const lineup = structuredClone(lineups)
     const batter = lineup.away.current!.batters[0]

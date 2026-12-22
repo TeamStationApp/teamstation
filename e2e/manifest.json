@@ -78433,6 +78433,79 @@
       "file": "e2e/tests/scoring/softball-rules/hr-limit.e2e.ts"
     },
     {
+      "id": "scoring/softball-rules/short-lineup#automatic-out",
+      "title": "Nine batters accepted for ten, and the empty spot’s automatic out with its notice until Done",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringNotice.ts",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/apply.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/short-lineup",
+      "file": "e2e/tests/scoring/softball-rules/short-lineup.e2e.ts"
+    },
+    {
       "id": "scoring/softball-rules/slowpitch-count#ipride-c",
       "title": "An iPride C game counts from 1-1 with a courtesy foul, shows its rules, menus and short fielder, and keeps a game override when its preset changes",
       "kind": "e2e",

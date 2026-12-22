@@ -81,12 +81,13 @@ function sources(dir) {
 // `withReaderNames` names a copy with the full names its reader may read, as
 // the Plays tab names the plays a socket edit adds. `importedRecord`'s
 // `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
+// `lineup`'s `withEmptySpots` answers a short order's full one, a new list.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
   gumbo: ['storedRecordOf', 'FINAL_INDEX'],
   scoringMutation: ['sameScoringMutation'],
-  lineup: ['ordinal', 'begun', 'pitchThrown'],
+  lineup: ['ordinal', 'begun', 'pitchThrown', 'withEmptySpots'],
   readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: ['revealedSides', 'confirmedSides'],

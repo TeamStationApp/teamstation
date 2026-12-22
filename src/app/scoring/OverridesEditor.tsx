@@ -3,12 +3,14 @@ import { Pressable, Text, View } from 'react-native'
 
 import { shortName } from '../../common/names'
 import { rulesOf } from '../../common/scoring/gameRules'
+import { isEmptySpot } from '../../common/scoring/state'
 import { BaseDiamond } from '../components/BaseDiamond'
 import { CancelAction } from '../components/CancelAction'
 import { ListCard } from '../components/ListCard'
 import { PickerDialog } from '../components/PickerDialog'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { Wheel } from '../components/Wheel'
+import { lstrings } from '../locales/strings'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
 import { BatIcon } from './BatIcon'
 import { OverrideCountSlider } from './OverrideCountSlider'
@@ -110,6 +112,17 @@ export function OverridesEditor({
     index: number,
     pinch = false
   ): React.ReactElement => {
+    if (isEmptySpot(id))
+      return (
+        <View
+          key={`order-${index}-empty`}
+          style={[rowStyle, { opacity: 0.45 }]}
+        >
+          <Text style={{ ...textStyle, flex: 1 }}>
+            {`${index + 1}. ${lstrings.scoring_empty_spot}`}
+          </Text>
+        </View>
+      )
     const player = session.gameData.players[id]
     const base = draft.bases.indexOf(id)
     const disabled = base >= 0 || (pinch && draft.batter == null)

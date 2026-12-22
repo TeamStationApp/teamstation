@@ -120,7 +120,7 @@ export function currentSetupError(
     state.liveData.boxscore.teams[battingSide(state)].battingOrder.length
   if (count === 0) return 'No players in lineup'
   if (
-    count < 9 &&
+    count < rulesOf(state).rules.fullLineup &&
     acceptedLineup !== undefined &&
     acceptedLineup !== battingLineupKey(state)
   )

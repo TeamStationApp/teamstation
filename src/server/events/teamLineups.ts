@@ -395,7 +395,9 @@ export async function resolvedDefaultOf(
  * and jersey, a placeholder with the name the team typed.
  */
 export function storedLineupOf(lineup: Lineup): StoredLineup {
-  return mapLineup(lineup, (person): StoredLineupPerson =>
+  // An empty spot is that game's, never the team's.
+  const batters = lineup.batters.filter(person => person.empty !== true)
+  return mapLineup({ ...lineup, batters }, (person): StoredLineupPerson =>
     person.gumboId == null
       ? { gumboId: null, name: person.name, jersey: person.jersey }
       : { gumboId: person.gumboId, jersey: person.jersey }

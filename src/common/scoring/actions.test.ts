@@ -435,7 +435,10 @@ describe('scoring actions', function () {
       'passed_ball',
       'balk'
     ])
-    expect(props('lineup').kind.enum).deep.equals(LINEUP_KINDS)
+    // A spot is left empty from the roster, never by voice.
+    expect(props('lineup').kind.enum).deep.equals(
+      LINEUP_KINDS.filter(kind => kind !== 'vacate')
+    )
     expect(props('lineup').position.enum).deep.equals(POSITIONS)
     // The lineup tool offers the positions the game fields.
     const tenFielders = toolSchema({
