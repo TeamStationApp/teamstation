@@ -15,6 +15,9 @@
 //   `canceled`. The environment's teardown does the same for every build
 //   still running.
 //
+// `solvePracticeWeek(request)` places one week of a practice build on the
+// caller's thread and answers its result JSON; only tests and scripts use it.
+//
 // The engine itself never throws; anything else that escapes the worker
 // rejects the promise.
 #include <pthread.h>
@@ -26,6 +29,7 @@
 #include <string>
 
 #include "../Engine.h"
+#include "../PracticeModel.h"
 #include "../phone/BuildControl.h"
 #include "napi.h"
 
@@ -206,6 +210,17 @@ Napi::Value Build(const Napi::CallbackInfo& info) {
   return handle;
 }
 
+Napi::Value SolvePracticeWeek(const Napi::CallbackInfo& info) {
+  const Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsString()) {
+    Napi::TypeError::New(env, "solvePracticeWeek(request) takes the request as JSON text")
+        .ThrowAsJavaScriptException();
+    return env.Undefined();
+  }
+  return Napi::String::New(
+      env, teamstation::scheduler::solvePracticeWeek(info[0].As<Napi::String>().Utf8Value()));
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   // This environment's builds. When it is torn down (a worker thread ends,
   // the process exits) each one still running is stopped, a paused one
@@ -221,6 +236,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
       },
       live);
   exports.Set("build", Napi::Function::New(env, Build, "build", live));
+  exports.Set("solvePracticeWeek",
+              Napi::Function::New(env, SolvePracticeWeek, "solvePracticeWeek"));
   return exports;
 }
 

@@ -83,6 +83,10 @@ export const USING_FIRST = 'Using the first schedule found'
 /** How many lines of the log the modal shows at once. */
 export const LOG_ROWS = 4
 
+/** When a scroll to the log's foot should be there, and how often it may go on. */
+const FOOT_MS = 400
+const FOOT_TRIES = 5
+
 /**
  * A build of the league's schedule, in a card in the middle of the screen:
  * its log in a box four lines high, as a terminal shows it (the first line
@@ -214,12 +218,32 @@ function BuildCard({
       atFoot.current = true
     else if (up) atFoot.current = false
   }
-  const onContentSizeChange = (): void => {
+  // A browser drops a smooth scroll when what it scrolls changes under it, as
+  // a line whose words are swapped does: one that stopped short goes on.
+  const contentHeight = useRef(0)
+  const finishing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const toFoot = (tries: number, animated = true): void => {
+    box.current?.scrollToEnd({ animated })
+    clearTimeout(finishing.current)
+    finishing.current = setTimeout(() => {
+      const foot = contentHeight.current - theme.rem(LINE_REM * LOG_ROWS)
+      if (tries > 0 && atFoot.current && scrolledY.current < foot - 1)
+        toFoot(tries - 1)
+    }, FOOT_MS)
+  }
+  useEffect(
+    () => () => {
+      clearTimeout(finishing.current)
+    },
+    []
+  )
+  const onContentSizeChange = (_width: number, height: number): void => {
+    contentHeight.current = height
     if (lines.length === scrolledTo.current && !atFoot.current) return
     scrolledTo.current = lines.length
     atFoot.current = true
     // A card first drawn with lines in its log starts at their foot.
-    box.current?.scrollToEnd({ animated: placed.current })
+    toFoot(FOOT_TRIES, placed.current)
     placed.current = true
   }
   const title = titleOf(state)
