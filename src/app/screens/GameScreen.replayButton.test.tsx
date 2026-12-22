@@ -284,6 +284,7 @@ describe('the game hero’s Live / Replay button on a game page', function () {
     sideways()
     await page(
       gameWith({
+        status: 'inProgress',
         videos: [video],
         canScore: true,
         assignedRoles: { away: [], home: ['scorekeeper'] }
