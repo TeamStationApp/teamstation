@@ -37,9 +37,13 @@ interface TimingConfig {
   reduceMotion: ReduceMotion
 }
 
-/** A frame at 60 a second, and how many of its first steps are held to one. */
-const FRAME_MS = 17
-const HELD_STEPS = 4
+/**
+ * The most each of an ease's first steps may play, in ms: up to one frame at
+ * 60 a second. An ease is steepest as it starts: one whole frame of `EASE_OUT`
+ * over 120 ms takes away half of what fades, and with it all of the last
+ * button of a card that closes over it, so the first steps are shorter still.
+ */
+const FIRST_STEPS_MS = [5, 10, 17, 17]
 
 /**
  * Starts a `withTiming`'s clock at the frame that first draws it. The web's
@@ -71,11 +75,11 @@ export function fromFirstFrame(timing: number): number {
         clock = now
         next.onStart(next, animation.current, clock, null)
       } else {
-        // An ease is steepest as it starts, and the frames that lay out what
-        // came are the slowest: each of these moves it on by a frame's worth
-        // at most, so a slow one holds it back rather than skipping its start.
+        // The frames that lay out what came are the slowest: each of these
+        // moves it on by its own step at most, so a slow one holds it back
+        // rather than skipping its start.
         const passed = now - last
-        clock += steps <= 2 + HELD_STEPS ? Math.min(passed, FRAME_MS) : passed
+        clock += Math.min(passed, FIRST_STEPS_MS[steps - 3] ?? passed)
       }
       last = now
       const finished = next.onFrame(next, clock)

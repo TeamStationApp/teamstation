@@ -13,6 +13,7 @@ import {
 } from 'react-native-reanimated'
 
 import {
+  EASE_OUT,
   fromFirstFrame,
   useMovedTransition,
   useReorderedTransition,
@@ -606,19 +607,47 @@ describe('fromFirstFrame', () => {
     const late = given(1003)
     for (const [now, value] of [
       [1001.5, 0],
-      // Four slow frames, each worth one at 60 a second, then real time.
-      [1041.5, 17],
-      [1081.5, 34],
-      [1121.5, 51],
-      [1161.5, 68],
-      [1191.5, 98]
+      // Four slow frames, each worth one at 60 a second at most, the first
+      // two less, then real time.
+      [1041.5, 5],
+      [1081.5, 15],
+      [1121.5, 32],
+      [1161.5, 49],
+      [1191.5, 79]
     ]) {
       expect([early.step(now), late.step(now)]).deep.equals([false, false])
       expect([...values.values()]).deep.equals([value, value])
     }
-    expect([early.step(1201.5), late.step(1201.5)]).deep.equals([true, true])
+    expect([early.step(1212.5), late.step(1212.5)]).deep.equals([true, true])
     expect([...values.values()]).deep.equals([100, 100])
     expect(ended).deep.equals([1000, 1003])
+  })
+
+  it('draws the steep start of a fade out and of a shrink, though its frames are at 60 a second or slower', () => {
+    for (const frame of [17, 40]) {
+      const drawn = (duration: number): number[] => {
+        const held = fromFirstFrame(
+          withTiming(0, {
+            duration,
+            easing: EASE_OUT,
+            reduceMotion: ReduceMotion.Never
+          })
+        ) as unknown as AnimationObject<number>
+        held.onStart(held, 1, 0, null)
+        return [0, 1, 2, 3].map(step => {
+          held.onFrame(held, step * frame)
+          return held.current!
+        })
+      }
+      // Its first step still shows what goes, before most of it has gone.
+      const opacity = drawn(120)
+      expect(opacity[1]).equals(1)
+      expect(opacity[2]).within(0.7, 0.95)
+      expect(opacity[3]).greaterThan(0.4)
+      // The last button of the build window's question is a third of what
+      // shrinks away: the shrink's first step leaves half of it at least.
+      expect(drawn(220)[2]).greaterThan(5 / 6)
+    }
   })
 })
 
