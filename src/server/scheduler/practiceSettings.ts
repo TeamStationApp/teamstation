@@ -34,19 +34,21 @@ export async function practiceSettingsOf(
       'blocks',
       'blackouts',
       'timed_blackouts',
-      'team_preferences'
+      'team_preferences',
+      'field_ranks'
     ])
     .where('division_id', '=', divisionId)
     .executeTakeFirst()
   return asPracticeSettings(
     row == null
-      ? {}
+      ? { fieldRanks: {} }
       : {
           fieldIds: row.field_ids,
           blocks: row.blocks,
           blackouts: datesOf(row.blackouts),
           timedBlackouts: row.timed_blackouts ?? [],
-          teamPreferences: row.team_preferences ?? {}
+          teamPreferences: row.team_preferences ?? {},
+          fieldRanks: row.field_ranks ?? {}
         }
   )
 }
@@ -148,10 +150,12 @@ async function listFields(
 /** Whether a save leaves out what this app always sends, as an older app's does. */
 function leavesOut({
   blocks,
-  teamPreferences
+  teamPreferences,
+  fieldRanks
 }: SubmittedPracticeSettings): boolean {
   return (
     teamPreferences == null ||
+    fieldRanks == null ||
     blocks.some(
       block =>
         block.practiceMinutes == null ||
@@ -252,6 +256,10 @@ export async function savePracticeSettings(
       blackouts: settings.blackouts,
       timed_blackouts: JSON.stringify(settings.timedBlackouts),
       team_preferences: JSON.stringify(settings.teamPreferences),
+      // Left out of the save, the stored numbers stay as they are.
+      ...(sent.fieldRanks === undefined
+        ? {}
+        : { field_ranks: JSON.stringify(sent.fieldRanks) }),
       updated_at: clock.now()
     }
     await trx

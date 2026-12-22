@@ -29,8 +29,9 @@ import {
   FADE_EASE,
   FADE_IN,
   FADE_OUT,
-  fromFirstFrame,
-  SIZE_EASE
+  SIZE_EASE,
+  withFirstFrameTiming,
+  withPacedTiming
 } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -308,6 +309,16 @@ export interface RevealProps {
    * shrinks, rather than jumping as the shorter one is laid out.
    */
   swaps?: boolean
+  /**
+   * One of many a heavy render moves at once, as a table's rows: on the web,
+   * its ease waits for the page to draw it (`withPacedTiming`).
+   */
+  paced?: boolean
+  /**
+   * Off for one that goes only with what holds it, which fades out whole: a
+   * fade of its own, with Reduce Motion on, would take it out of that.
+   */
+  fadesOut?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
@@ -338,6 +349,8 @@ export function Reveal({
   eases = false,
   resizes = false,
   swaps = false,
+  paced = false,
+  fadesOut = true,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -349,6 +362,10 @@ export function Reveal({
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
   const moving = (!reduced || eases) && !still
+  // On the web. Its callbacks say 'worklet' themselves: the worklets plugin
+  // prepares only those given to `withTiming` by name, and the phones run them
+  // on the UI thread.
+  const timing = paced ? withPacedTiming : withFirstFrameTiming
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -432,10 +449,10 @@ export function Reveal({
         'worklet'
         if (done === true && autoAtRest) height.value = AUTO
       }
-      const first = following ? (timing: number) => timing : fromFirstFrame
+      const timed = following && !paced ? withTiming : timing
       const easing =
         Platform.OS === 'web' || sizing.current
-          ? first(withTiming(to, SIZE, end))
+          ? timed(to, SIZE, end)
           : withPace(to, PHONE_SIZE, end)
       const wait = fadedAt.current - Date.now()
       height.value =
@@ -443,7 +460,7 @@ export function Reveal({
           ? withDelay(wait, easing, ReduceMotion.Never)
           : easing
     },
-    [height, autoAtRest]
+    [height, autoAtRest, paced, timing]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -493,12 +510,10 @@ export function Reveal({
       sizing.current = false
       natural.current = to
       opacity.value =
-        Platform.OS === 'web'
-          ? fromFirstFrame(withTiming(1, SHOW))
-          : withPace(1, PHONE_FADE)
+        Platform.OS === 'web' ? timing(1, SHOW) : withPace(1, PHONE_FADE)
       ease(to)
     },
-    [ease, opacity]
+    [ease, opacity, timing]
   )
 
   // With `swaps`, on the web, the box is held at the height it stands at
@@ -582,9 +597,7 @@ export function Reveal({
         // On again while it was going: back to its height.
         sizing.current = false
         opacity.value =
-          Platform.OS === 'web'
-            ? fromFirstFrame(withTiming(1, SHOW))
-            : withPace(1, PHONE_FADE)
+          Platform.OS === 'web' ? timing(1, SHOW) : withPace(1, PHONE_FADE)
         ease(now ?? natural.current!)
         return
       }
@@ -637,12 +650,8 @@ export function Reveal({
       'worklet'
       if (done === true) scheduleOnRN(gone)
     }
-    height.value = web
-      ? fromFirstFrame(withTiming(0, SIZE, end))
-      : withPace(0, PHONE_SIZE, end)
-    opacity.value = web
-      ? fromFirstFrame(withTiming(0, HIDE))
-      : withPace(0, PHONE_FADE)
+    height.value = web ? timing(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
+    opacity.value = web ? timing(0, HIDE) : withPace(0, PHONE_FADE)
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -695,7 +704,9 @@ export function Reveal({
       // holds it, such as a sheet that has closed, it would fade once more
       // over the page.
       exiting={
-        moving || (shown && Platform.OS === 'web') ? undefined : FADE_OUT
+        moving || !fadesOut || (shown && Platform.OS === 'web')
+          ? undefined
+          : FADE_OUT
       }
       layout={layout}
       aria-hidden={!shown}

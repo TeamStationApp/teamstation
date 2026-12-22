@@ -132,7 +132,8 @@ describe('scheduling setup routes', function () {
       blocks: [],
       blackouts: [],
       timedBlackouts: [],
-      teamPreferences: {}
+      teamPreferences: {},
+      fieldRanks: {}
     }
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
@@ -159,7 +160,8 @@ describe('scheduling setup routes', function () {
       ],
       blackouts: ['2026-12-25'],
       timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }],
-      teamPreferences: {}
+      teamPreferences: {},
+      fieldRanks: { [fieldId]: 4.9 }
     }
     expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
       saved
@@ -274,6 +276,70 @@ describe('scheduling setup routes', function () {
     >(await f.h.request('GET', path, undefined, 101))
     expect(selectedFields).deep.equals([])
     expect(read).deep.equals(older)
+  })
+
+  it('keeps each division’s field priorities for games and for practices, through a save that sends none', async () => {
+    const north = await venue('north', f.leagueA)
+    const games = { [north]: 5 }
+    const practices = { [north]: 2.5 }
+    const gamePath = `/divisions/${f.divisionA}/schedule-settings`
+    const practicePath = `/divisions/${f.divisionA}/practice-settings`
+    const older = { ...SETTINGS, fieldIds: [north] }
+    const olderPractices = { fieldIds: [north], blocks: [] }
+    for (const fieldRanks of [games, undefined])
+      expect(
+        (
+          await json<DivisionScheduleSettings>(
+            await f.h.request('PUT', gamePath, { ...older, fieldRanks }, 101)
+          )
+        ).settings.fieldRanks
+      ).deep.equals(games)
+    for (const fieldRanks of [practices, undefined])
+      expect(
+        (
+          await json<PracticeSettings>(
+            await f.h.request(
+              'PUT',
+              practicePath,
+              { ...olderPractices, fieldRanks },
+              101
+            )
+          )
+        ).fieldRanks
+      ).deep.equals(practices)
+    const setup = await json<ScheduleSetup>(
+      await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/schedule-setup`,
+        undefined,
+        101
+      )
+    )
+    const ranked = setup.divisions.find(({ id }) => id === f.divisionA)!
+    expect(ranked.settings.fieldRanks).deep.equals(games)
+    expect(ranked.practices).deep.equals({
+      fieldIds: [north],
+      fieldRanks: practices
+    })
+    expect(
+      setup.divisions.find(({ id }) => id !== f.divisionA)!.practices
+    ).deep.equals({ fieldIds: [], fieldRanks: {} })
+    for (const [path, body] of [
+      [gamePath, older],
+      [practicePath, olderPractices]
+    ] as const)
+      for (const rank of [0, 100, 2.55, '5'])
+        expect(
+          (
+            await f.h.request(
+              'PUT',
+              path,
+              { ...body, fieldRanks: { [north]: rank } },
+              101
+            )
+          ).status,
+          `${path} ${rank}`
+        ).equals(400)
   })
 
   it('answers whether the venue alone names each chosen field: its only live field, still named Main field', async () => {
@@ -480,7 +546,8 @@ describe('scheduling setup routes', function () {
         endsOn: '2027-05-31',
         blackouts: [],
         timedBlackouts: [],
-        windows: []
+        windows: [],
+        fieldRanks: {}
       }
     })
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
@@ -524,7 +591,8 @@ describe('scheduling setup routes', function () {
         windows: [
           { ...SETTINGS.windows[1], until: '2027-03-31' },
           { ...SETTINGS.windows[0], until: '2027-05-31' }
-        ]
+        ],
+        fieldRanks: {}
       }
     })
     // A period's end date is kept, and read back, and dates the division.
@@ -551,7 +619,10 @@ describe('scheduling setup routes', function () {
     ).deep.nested.include({ 'settings.windows': [] })
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
-    ).deep.equals({ ...saved, settings: { ...SETTINGS, windows: [] } })
+    ).deep.equals({
+      ...saved,
+      settings: { ...SETTINGS, windows: [], fieldRanks: {} }
+    })
     // A division outside any league can't be scheduled.
     expect(
       (
