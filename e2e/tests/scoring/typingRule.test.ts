@@ -22,33 +22,30 @@ const NOT_LANE_B = [
  * into through `typeIntoField` (e2e/core) or the scorer sheets' `input`,
  * which tap, clear, type and read the field back: on iOS 27 a field just
  * tapped drops the keys of a raw `inputText`. `typeIntoField` taps a field
- * by its id, else by its name, and catches a dropped key only where the
- * tree reports the field's value; the fields below have no id, share their
- * name with a label or header, or report no value on iOS.
+ * by its id (the app's testID; e2e/rigs/appFieldIds.ts lists the player
+ * and walk-up fields' ids), else by its label as a text field's id, else
+ * by its label's text, and catches a dropped key where the tree reports
+ * the field's value. A file stays below only for typing a tapped field
+ * cannot take (into whatever has focus, or a payload too long to retype),
+ * or for desktop Chrome, where keys do not drop.
  */
 const ALLOWED: Record<string, string> = {
   // Puppeteer-style keyboard adapters for a web page: they type at whatever
   // has focus, as page.keyboard.type does, not into a field they tap.
   'e2e/rigs/scoring/webScorer.ts': 'a page keyboard adapter',
-  // Its subject is keyboard focus movement: it types into the field the
-  // keyboard's Next or Enter, or the form's reset, has just focused. On iOS
-  // the tree gives its fields no value to read back, so it types a key at a
-  // time, its tapped First Name too.
+  // Its subject is keyboard focus movement: after the tapped First Name,
+  // typed through typeIntoField, it types into the field the keyboard's
+  // Next or Enter, or the form's reset, has just focused, which a tap
+  // would move. On iOS the tree it reads gives those fields no value, so
+  // it types them a key at a time.
   'e2e/tests/scoring/roster-field/defense-and-player-entry.e2e.ts':
-    'keyboard focus movement; no value to read back on iOS',
-  // Its fields have no id and share their names with their labels: it
-  // presses the field node itself, never the label, and types a key at a
-  // time, as iOS dropped letters of a whole name ("Jose" as "Je").
-  'e2e/tests/scoring/roster-edit/player-settings.e2e.ts':
-    'field node pressed, never its label',
+    'keyboard focus movement: Next, Enter and the reset focus the field typed',
   // A QR payload of hundreds of characters, typed in 48-character runs on
-  // iOS and Safari: whole, it can lose a character, and a key-at-a-time
-  // retry of the whole payload would take minutes. Android sets it by id.
-  'e2e/tests/scoring/lineup-qr/share-import.e2e.ts': 'a long payload in runs',
-  // The picker's Search field has no id and shares its name with the
-  // SEARCH header above it: it is pressed by its TextField node.
-  'e2e/tests/scoring/walk-up/song-picker-ios.e2e.ts':
-    'field node pressed, never the header',
+  // iOS and Safari into its field (testID lineupQrPayload): whole, it can
+  // lose a character, and typeIntoField's key-at-a-time retry, 2.5 s a
+  // key, would take minutes. Android sets it by its id.
+  'e2e/tests/scoring/lineup-qr/share-import.e2e.ts':
+    'a long payload in runs: a key-at-a-time retry would take minutes; Android sets it by its id',
   // Desktop Chrome only, where keys do not drop.
   'e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts':
     'web-chromium only',
