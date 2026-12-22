@@ -94,6 +94,13 @@ describe('scoring UI updates', () => {
       })
       const bottom = node('Bottom Finish at-bat')!
       const schedule = node('Home Plate Camera')!
+      // A pill's colour is an animated style, drawn a frame after its theme.
+      const fill = (pill: HTMLElement): string =>
+        style(pill.firstElementChild!).backgroundColor
+      for (let at = 0; at < 1000 && fill(bottom) !== fill(schedule); at += 20)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
       for (const property of [
         'borderRadius',
         'boxShadow',
