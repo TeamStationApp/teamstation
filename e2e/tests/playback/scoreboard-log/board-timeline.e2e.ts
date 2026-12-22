@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { WebSocket } from 'ws'
 
 import { NO_OVERRIDES } from '../../../../src/common/scoreboard'
+import { WORKER_HEADER } from '../../../../src/server/scoreboard/scoreboardHub'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import {
@@ -160,7 +161,7 @@ async function timelineAndNotices(
       listenerWorker = listener.worker
       if (listenerWorker == null) {
         throw new Error(
-          `${socketUrl}: the socket names no worker (no x-teamstation-worker header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
+          `${socketUrl}: the socket names no worker (no ${WORKER_HEADER} header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
         )
       }
       const viewer = await openOnWorker(socketUrl)
