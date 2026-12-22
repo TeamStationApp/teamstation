@@ -158,7 +158,7 @@ export interface PillFrame {
  * and button).
  */
 export const GAME_CARD = [
-  /^(FINAL|Live|live|Live now|Replay)$/,
+  /^(FINAL|IN PROGRESS|Live|live|Live now|Replay)$/,
   /^(game-hero-replay|settings-pill-tab)$/,
   /^\d+$/,
   /^(Home|Away) · /,
@@ -166,8 +166,12 @@ export const GAME_CARD = [
   /^(Cedar Creek Foxes|Pine Hollow Herons)( ★)?$/
 ]
 
-/** Boxes that draw nothing of their own: the section's, and the room under it. */
-export const BOXES = /^(eventTabContent|game-recap|pinnedSpacer)$/
+/**
+ * Boxes that draw nothing of their own: the section's, its wall's, and the
+ * room under it.
+ */
+export const BOXES =
+  /^(eventTabContent|game-recap|recap-members-only|statsMembershipAccess|pinnedSpacer)$/
 
 /** Every text of an article, as a motion report names them. */
 export const articleTexts = (document: {

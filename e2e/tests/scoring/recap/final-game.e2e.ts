@@ -42,6 +42,8 @@ import {
 
 const PHONE = { width: 402, height: 874 }
 const WAITING = 'Waiting for recap'
+/** How long the pills take to fade back in with Reduce Motion (`GlassTabs`). */
+const PILLS_FADE_IN_MS = 75
 const MEMBERS_ONLY =
   'You need to be a member of one of these teams to read the game recap.'
 
@@ -648,14 +650,19 @@ async function reopened(ctx: HarnessContext): Promise<void> {
         { ignore: GAME, strict: false }
       )
       // The next section is read as it comes, as on a tap of its pill, and
-      // draws what it read at once: that alone may appear whole.
+      // draws what it read at once: that alone may appear whole. Drawing it can
+      // hold one frame up for longer than the pills take to fade in, and they
+      // are then whole in the next: between two frames that far apart, a pill
+      // that appears says nothing about its fade.
       expect(
         reports.flatMap(({ flags }) =>
           flags
             .filter(
-              ({ kind, elements }) =>
+              ({ kind, elements, times: [before, after] }) =>
                 kind !== 'pop-in' ||
-                elements.some(name => /^(recap|glass-tab)/.test(name))
+                elements.some(name => name.startsWith('recap')) ||
+                (after - before < PILLS_FADE_IN_MS &&
+                  elements.some(name => name.startsWith('glass-tab')))
             )
             .map(({ detail }) => detail)
         )
