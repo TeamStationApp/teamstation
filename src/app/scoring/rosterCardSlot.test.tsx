@@ -300,8 +300,60 @@ describe('roster card slot', function () {
           await new Promise(resolve => setTimeout(resolve, 10))
         }
       })
-      expect(Math.min(...heights), 'it starts closed').to.be.below(30)
+      expect(heights[0], 'it is first drawn closed').equals(0)
       expect(heights.at(-1), 'and ends at its height').equals(58)
+    } finally {
+      restoreMotion()
+    }
+  })
+
+  it('first draws a dropped card with the room below it that the drag opened', async function () {
+    const restoreMotion = preferMotion(false)
+    try {
+      const engine = new RosterGesture(() => undefined)
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const list = (
+        source: string,
+        tap: RosterTap | null
+      ): React.ReactElement => (
+        <RosterContext.Provider value={engine}>
+          <RosterTapContext.Provider
+            value={{ tap, cardHeight: { current: 58 }, heights: new Map() }}
+          >
+            <RosterCardSlot
+              key={source}
+              source={source}
+              target="lineup-0"
+              player={1}
+            >
+              <span>{source}</span>
+            </RosterCardSlot>
+          </RosterTapContext.Provider>
+        </RosterContext.Provider>
+      )
+      await act(async () => {
+        root!.render(list('empty', null))
+        await Promise.resolve()
+      })
+      act(() => {
+        root!.render(
+          list('dropped', { kind: 'fill', target: 'lineup-0', played: false })
+        )
+      })
+      const slot = host.firstElementChild as HTMLElement
+      const margins: number[] = []
+      await act(async () => {
+        for (let frame = 0; frame < 30; frame++) {
+          margins.push(parseFloat(slot.style.marginBottom))
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      })
+      expect(margins[0]).equals(58 + ROSTER_CARD_GAP)
+      for (let i = 1; i < margins.length; i++)
+        expect(margins[i], 'it only closes').to.be.at.most(margins[i - 1])
+      expect(margins.at(-1)).equals(0)
     } finally {
       restoreMotion()
     }

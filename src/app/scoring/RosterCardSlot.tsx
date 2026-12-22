@@ -172,10 +172,18 @@ export function RosterCardSlot({
     height,
     reduced
   })
-  const slotHeight = useSharedValue(layout.height)
-  const top = useSharedValue(0)
-  const bottom = useSharedValue(0)
-  const fade = useSharedValue(1)
+  const tap = taps?.tap
+  // A slot a tap or a drop adds is first drawn where it starts from, never a
+  // frame at rest.
+  const [start] = useState(() =>
+    tap != null && !tap.played && tap.target === target
+      ? rosterTapStart(tap.kind, layout.height, reduced)
+      : {}
+  )
+  const slotHeight = useSharedValue(start.height ?? layout.height)
+  const top = useSharedValue(start.marginTop ?? 0)
+  const bottom = useSharedValue(start.marginBottom ?? 0)
+  const fade = useSharedValue(start.opacity ?? 1)
   /** Moved by a tap, its card not measured since. */
   const tapped = useRef(false)
   useEffect(() => {
@@ -226,7 +234,6 @@ export function RosterCardSlot({
     bottom
   ])
   // After the layout above is settled, so a tap's start stands over it.
-  const tap = taps?.tap
   useLayoutEffect(() => {
     if (tap == null || tap.played || tap.target !== target) return
     tap.played = true
