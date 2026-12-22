@@ -85,17 +85,17 @@ const PILLS = /^(glass-tab.*|Recap|Videos|Plays|Box score|Info)$/
  * - Videos is another layout with the card and the pills drawn in the same
  *   places: what leaves one and appears in the other in the same frame has
  *   not changed.
- * - Drawing that much can hold a frame up for most of the time that the pills
- *   take to fade (75 ms each way with Reduce Motion), and the fade's own
- *   clock runs on: after a frame that late, a pill that comes, goes or moves
- *   says nothing about how it eases.
+ * - Drawing that much can hold a frame up for most of the time that a motion
+ *   takes, whose own clock runs on: after a frame that late, what moved in it
+ *   says nothing about how it eases. The pills' shortest fade is 75 ms (each
+ *   way, with Reduce Motion), and the pages' slide 280 ms.
  */
 function snaps({ flags, report }: MotionReport): MotionFlag[] {
   const { samples } = JSON.parse(readFileSync(report, 'utf8')) as {
     samples: { frames: Array<{ t: number }> }
   }
-  const late = (frame: number): boolean =>
-    frame > 0 && samples.frames[frame].t - samples.frames[frame - 1].t >= 40
+  const late = (frame: number, ms: number): boolean =>
+    frame > 0 && samples.frames[frame].t - samples.frames[frame - 1].t >= ms
   const named = (flag: MotionFlag): string =>
     `${flag.frames.join()} ${flag.elements.join()}`
   const came = new Set(flags.filter(({ kind }) => kind === 'pop-in').map(named))
@@ -104,7 +104,8 @@ function snaps({ flags, report }: MotionReport): MotionFlag[] {
     const all = (names: RegExp): boolean =>
       flag.elements.every(name => names.test(name))
     if (all(/^(0-0|scoreboard-overlay|pill-band)$/)) return false
-    if (all(PILLS)) return !late(before) && !late(after)
+    if (all(PILLS)) return !late(before, 40) && !late(after, 40)
+    if (flag.kind === 'snap') return !late(before, 140) && !late(after, 140)
     if (flag.kind !== 'pop-in' && flag.kind !== 'pop-out') return true
     return flag.kind === 'pop-in' ? !all(/^(?!recap)/) : !came.has(named(flag))
   })
