@@ -89,3 +89,36 @@ export function useReorderedTransition(
   if (!changed || dropped) return undefined
   return reduced ? CROSS_FADE : SLIDE
 }
+
+/** What a row is drawn with, on an `Animated.View`, for it to move. */
+export interface RowMotion {
+  layout?: BaseAnimationBuilder
+  entering?: BaseAnimationBuilder
+  exiting?: BaseAnimationBuilder
+}
+
+/** The motion of a row whose box is drawn anew instead (`ReducedCrossFade`). */
+const NO_MOTION: RowMotion = {}
+
+/**
+ * The motion of the rows of a box that eases its own height as one joins or
+ * leaves (`Reveal` with `resizes`), all of which `order` names: one that
+ * joins fades in, one that leaves fades out where it stood, and those below
+ * slide to their new places inside the box. With Reduce Motion on they have
+ * none.
+ */
+export function useRowMotion(order: string): RowMotion {
+  const reduced = useMotionPreference(true)
+  const layout = useReorderedTransition(order, reduced)
+  // The rows of the first draw stand there at once.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  if (reduced) return NO_MOTION
+  return {
+    layout,
+    entering: drawn.current ? FADE_IN : undefined,
+    exiting: FADE_OUT
+  }
+}
