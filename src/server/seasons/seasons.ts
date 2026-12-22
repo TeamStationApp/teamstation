@@ -70,6 +70,7 @@ const COPIED_COLUMNS = [
   'playing_time_rules',
   'game_rules',
   'fence_distance_ft',
+  'hard_hit_mph',
   'era_innings',
   'spectator_access',
   'player_name_privacy'
