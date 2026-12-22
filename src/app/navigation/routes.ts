@@ -145,6 +145,16 @@ export type CreationRoute =
   /** A league's Auto-Scheduler, and its Field Manager. */
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
+  /**
+   * A league's field priorities, for its games or its practices, from the
+   * Auto-Scheduler of `leagueId`.
+   */
+  | {
+      name: 'schedulerRanks'
+      leagueId: string
+      rankLeagueId: string
+      kind: 'games' | 'practices'
+    }
   /** One division of a league's next schedule. */
   | { name: 'divisionPractices'; leagueId: string; divisionId: string }
   | { name: 'scheduleDivision'; leagueId: string; divisionId: string }
@@ -203,6 +213,7 @@ export function isCreationRoute(route: {
     'gameSettings',
     'autoScheduler',
     'fieldManager',
+    'schedulerRanks',
     'divisionPractices',
     'scheduleDivision',
     'practicePreview',
@@ -730,27 +741,37 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
       if (parts[3] === 'scheduler' && id === 'league')
         return parts[4] === 'fields'
           ? { name: 'fieldManager', leagueId: groupId }
-          : parts[4] === 'divisions' && parts[5] != null && parts[5] !== ''
+          : parts[4] === 'ranks' &&
+              (parts[5] === 'games' || parts[5] === 'practices') &&
+              parts[6] != null &&
+              parts[6] !== ''
             ? {
-                name:
-                  parts[6] === 'practices'
-                    ? 'divisionPractices'
-                    : 'scheduleDivision',
+                name: 'schedulerRanks',
                 leagueId: groupId,
-                divisionId: decodeURIComponent(parts[5])
+                rankLeagueId: decodeURIComponent(parts[6]),
+                kind: parts[5]
               }
-            : (parts[4] === 'previews' || parts[4] === 'practice-previews') &&
-                parts[5] != null &&
-                parts[5] !== ''
+            : parts[4] === 'divisions' && parts[5] != null && parts[5] !== ''
               ? {
                   name:
-                    parts[4] === 'practice-previews'
-                      ? 'practicePreview'
-                      : 'schedulePreview',
+                    parts[6] === 'practices'
+                      ? 'divisionPractices'
+                      : 'scheduleDivision',
                   leagueId: groupId,
-                  previewId: decodeURIComponent(parts[5])
+                  divisionId: decodeURIComponent(parts[5])
                 }
-              : { name: 'autoScheduler', leagueId: groupId }
+              : (parts[4] === 'previews' || parts[4] === 'practice-previews') &&
+                  parts[5] != null &&
+                  parts[5] !== ''
+                ? {
+                    name:
+                      parts[4] === 'practice-previews'
+                        ? 'practicePreview'
+                        : 'schedulePreview',
+                    leagueId: groupId,
+                    previewId: decodeURIComponent(parts[5])
+                  }
+                : { name: 'autoScheduler', leagueId: groupId }
       if (parts[3] === 'invite-administrator' && id === 'team')
         return { name: 'promoteExternal', id: groupId }
       if (parts[3] === 'create-game' && id !== 'league')
@@ -1162,6 +1183,8 @@ export function routePath(route: Route): string {
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/fields`
+    case 'schedulerRanks':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/ranks/${route.kind}/${encodeURIComponent(route.rankLeagueId)}`
     case 'divisionPractices':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/divisions/${encodeURIComponent(route.divisionId)}/practices`
     case 'scheduleDivision':

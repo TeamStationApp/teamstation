@@ -497,6 +497,15 @@ describe('division practice settings', () => {
     expect(read().fieldIds).deep.equals(['another', 'field'])
     expect(named).deep.equals([[], ['another'], ['field'], []])
   })
+  it('leaves the field priorities out of its saves, so one typed since it loaded stays', async () => {
+    const { client } = fixture({ ...ONE_WINDOW, fieldRanks: { field: 5 } })
+    const sent = recorded(client)
+    await show(client)
+    await tapLabel('Prefer same day each week')
+    expect(sent).length(1)
+    expect(sent[0][1]).not.property('fieldRanks')
+  })
+
   it('does not name a field it held from before as added, when an answer leaving it out comes while a later edit waits', async () => {
     const { client, read } = fixture({ ...ONE_WINDOW, fieldIds: ['field'] })
     const named: Array<string[] | undefined> = []

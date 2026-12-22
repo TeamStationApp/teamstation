@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Kysely, sql, type Transaction } from 'kysely'
 
+import { asFieldRanks } from '../../common/autoScheduler/fieldRanks'
 import { asTimedBlackouts } from '../../common/blackouts'
 import {
   asWindowPeriods,
@@ -23,7 +24,11 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
-import { divisionParticipants } from '../stats/divisionTeams'
+import {
+  divisionParticipants,
+  type SchedulingTeam,
+  schedulingTeamsOf
+} from '../stats/divisionTeams'
 import { byVenueSql } from '../venues/mainFields'
 import { claimCounts, leagueNames } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
@@ -179,7 +184,10 @@ export async function settingsOf(
           )
           return [
             division.id,
-            { saved: false, settings: { ...settings, fieldIds } }
+            {
+              saved: false,
+              settings: { ...settings, fieldIds, fieldRanks: {} }
+            }
           ]
         }
         return [
@@ -207,7 +215,8 @@ export async function settingsOf(
                 calendarDateText(row.ends_on)!
               ),
               blackouts: datesOf(row.blackouts),
-              timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? [])
+              timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
+              fieldRanks: asFieldRanks(row.field_ranks ?? {})
             }
           }
         ]
@@ -371,6 +380,9 @@ async function writeDivisionScheduleSettings(
       ? {}
       : { timed_blackouts: JSON.stringify(settings.timedBlackouts) }),
     windows: JSON.stringify(windows),
+    ...(settings.fieldRanks === undefined
+      ? {}
+      : { field_ranks: JSON.stringify(settings.fieldRanks) }),
     updated_at: new Date()
   }
   await db
@@ -406,23 +418,34 @@ export async function chosenDivisionIds(
   return ids.filter(id => own.some(division => division.id === id))
 }
 
-/**
- * The teams the scheduler gives a division's games: its active and
- * parent-managed teams, not merged away. Each is a participant; the setup
- * answers the exhibition flag for installed apps.
- */
+/** The teams the scheduler gives one division's games (`schedulingTeamsOf`). */
 export async function schedulingTeams(
   db: Db,
   divisionId: string
-): Promise<Array<{ id: string; name: string; exhibition: boolean }>> {
-  const { teams } = await divisionParticipants(db, divisionId)
-  return teams
-    .filter(team => team.activeMember || team.parentMember)
-    .map(team => ({
-      id: team.id,
-      name: team.name,
-      exhibition: team.exhibition
-    }))
+): Promise<SchedulingTeam[]> {
+  return (await schedulingTeamsOf(db, [divisionId])).get(divisionId)!
+}
+
+/** The fields each division practises on and its priority on each, by id. */
+async function practiceFieldsOf(
+  db: Db,
+  divisionIds: string[]
+): Promise<Map<string, NonNullable<SetupDivision['practices']>>> {
+  if (divisionIds.length === 0) return new Map()
+  const rows = await db
+    .selectFrom('division_practice_settings')
+    .select(['division_id', 'field_ids', 'field_ranks'])
+    .where('division_id', 'in', divisionIds)
+    .execute()
+  return new Map(
+    rows.map(row => [
+      row.division_id,
+      {
+        fieldIds: row.field_ids,
+        fieldRanks: asFieldRanks(row.field_ranks ?? {})
+      }
+    ])
+  )
 }
 
 /** Marks a team in a division as an exhibition team, or not. */
@@ -593,10 +616,11 @@ interface AnsweredSetup extends Omit<ScheduleSetup, 'divisions'> {
 }
 
 /**
- * A league's Auto-Scheduler setup: its divisions with their settings and team
- * counts; the fields of its venues, every field it added from another
- * venue, chosen or not, and any other field already chosen; and the divisions
- * and fields chosen for the next run.
+ * A league's Auto-Scheduler setup: its divisions with their settings, team
+ * counts and practice fields; the fields of its venues, every field it added
+ * from another venue, chosen or not, and any other field already chosen; and
+ * the divisions and fields chosen for the next run. Its reads are a fixed
+ * handful, however many divisions the league has.
  */
 export async function scheduleSetup(
   db: Db,
@@ -653,17 +677,16 @@ export async function scheduleSetup(
   )
   // A venue can become practice-only after a league saved its game choices.
   // Keep it in the registry for practices, and drop the stale game selections.
+  const allIds = divisions.map(division => division.id)
+  const teamsOf = await schedulingTeamsOf(db, allIds)
+  const practices = await practiceFieldsOf(db, allIds)
   const sendRows =
     divisions.length === 0
       ? []
       : await db
           .selectFrom('division_schedule_sends')
           .selectAll()
-          .where(
-            'division_id',
-            'in',
-            divisions.map(s => s.id)
-          )
+          .where('division_id', 'in', allIds)
           .execute()
   const sends = new Map(sendRows.map(row => [row.division_id, row]))
   const practiceOnlyIds = new Set(
@@ -683,37 +706,38 @@ export async function scheduleSetup(
         !practiceOnlyIds.has(id) &&
         fields.some(field => field.id === id && !field.deleted)
     ),
-    divisions: await Promise.all(
-      divisions.map(async division => {
-        const teams = await schedulingTeams(db, division.id)
-        const found = settings.get(division.id)!
-        return {
-          id: division.id,
-          name: division.name,
-          changedAt: sends.get(division.id)?.changed_at?.toISOString() ?? null,
-          sentAt: sends.get(division.id)?.sent_at?.toISOString() ?? null,
-          year: division.year,
-          timezone: division.timezone,
-          // Every active team is scheduled, flagged or not.
-          participants: teams.length,
-          exhibitionTeams: teams.filter(team => team.exhibition).length,
-          teams,
-          saved: found.saved,
-          settings: {
-            ...found.settings,
-            fieldIds: found.settings.fieldIds?.filter(
-              id => !practiceOnlyIds.has(id)
-            )
-          },
-          divisionDates: {
-            startsOn:
-              calendarDateText(division.starts_on) ?? `${division.year}-01-01`,
-            endsOn:
-              calendarDateText(division.ends_on) ?? `${division.year}-12-31`
-          }
+    divisions: divisions.map(division => {
+      const teams = teamsOf.get(division.id)!
+      const found = settings.get(division.id)!
+      return {
+        id: division.id,
+        name: division.name,
+        changedAt: sends.get(division.id)?.changed_at?.toISOString() ?? null,
+        sentAt: sends.get(division.id)?.sent_at?.toISOString() ?? null,
+        year: division.year,
+        timezone: division.timezone,
+        // Every active team is scheduled, flagged or not.
+        participants: teams.length,
+        exhibitionTeams: teams.filter(team => team.exhibition).length,
+        teams,
+        saved: found.saved,
+        settings: {
+          ...found.settings,
+          fieldIds: found.settings.fieldIds?.filter(
+            id => !practiceOnlyIds.has(id)
+          )
+        },
+        practices: practices.get(division.id) ?? {
+          fieldIds: [],
+          fieldRanks: {}
+        },
+        divisionDates: {
+          startsOn:
+            calendarDateText(division.starts_on) ?? `${division.year}-01-01`,
+          endsOn: calendarDateText(division.ends_on) ?? `${division.year}-12-31`
         }
-      })
-    ),
+      }
+    }),
     fields
   }
 }

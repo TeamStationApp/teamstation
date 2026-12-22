@@ -344,7 +344,10 @@ export function DivisionPracticesScreen({
     setSettings(next)
     setError('')
     count(1)
-    savePracticeDraft(client, target.divisionId, next, addedFieldIds).then(
+    // The field priorities are the priority table's own: left out, they stay
+    // as stored, whatever this screen last read.
+    const { fieldRanks: _kept, ...sent } = next
+    savePracticeDraft(client, target.divisionId, sent, addedFieldIds).then(
       saved => {
         count(-1)
         target.added = target.added.filter(id => !saved.fieldIds.includes(id))

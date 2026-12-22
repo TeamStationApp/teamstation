@@ -40,7 +40,8 @@ const SETTINGS: ScheduleSettings = {
       from: '2027-03-01',
       hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
     }
-  ]
+  ],
+  fieldRanks: { fld_one: 4.5 }
 }
 const SETUP: ScheduleSetup = {
   leagueId: 'lea/a',
@@ -56,7 +57,8 @@ const SETUP: ScheduleSetup = {
       participants: 7,
       teams: [{ id: 'tem_a', name: 'Demo Hawks' }],
       saved: true,
-      settings: SETTINGS
+      settings: SETTINGS,
+      practices: { fieldIds: ['fld_one'], fieldRanks: { fld_one: 2 } }
     }
   ],
   fields: [

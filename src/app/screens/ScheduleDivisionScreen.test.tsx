@@ -880,6 +880,19 @@ describe('a division of the next schedule', () => {
     expect(fake.saves.at(-1)?.blackouts).deep.equals(['2027-04-11'])
   })
 
+  it('leaves the field priorities out of its saves, so one typed since it loaded stays', async () => {
+    const fake = fakeClient({
+      ...DIVISION,
+      settings: { ...DIVISION.settings, fieldRanks: { fld_a: 5 } }
+    })
+    await show(fake.client)
+    await press('Add blackout dates')
+    await chooseDateRange('2027-04-02', '2027-04-05')
+    await settle(20)
+    expect(fake.saves).length(1)
+    expect(fake.saves[0]).not.property('fieldRanks')
+  })
+
   it('sets blackout days', async () => {
     const fake = fakeClient(DIVISION)
     await show(fake.client)

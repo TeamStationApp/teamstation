@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import { EASE_OUT, FADE_IN, FADE_OUT, withPacedTiming } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -138,6 +138,16 @@ export interface RevealProps {
    * leaves around them there.
    */
   resizes?: boolean
+  /**
+   * One of many a heavy render moves at once, as a table's rows: on the web,
+   * its ease waits for the page to draw it (`withPacedTiming`).
+   */
+  paced?: boolean
+  /**
+   * Off for one that goes only with what holds it, which fades out whole: a
+   * fade of its own, with Reduce Motion on, would take it out of that.
+   */
+  fadesOut?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /** The children's own look: padding and gaps. */
@@ -166,6 +176,8 @@ export function Reveal({
   appear = false,
   still = false,
   resizes = false,
+  paced = false,
+  fadesOut = true,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -177,6 +189,7 @@ export function Reveal({
 }: RevealProps): React.ReactElement | null {
   const reduced = useMotionPreference(true)
   const moving = !reduced && !still
+  const timing = paced ? withPacedTiming : withTiming
   const movingNow = useRef(moving)
   movingNow.current = moving
   // Standing, on the web it is as tall as its children, which an observer
@@ -243,11 +256,11 @@ export function Reveal({
   const ease = useCallback(
     (to: number) => {
       target.current = to
-      height.value = withTiming(to, SIZE, done => {
+      height.value = timing(to, SIZE, done => {
         if (done === true && autoAtRest) height.value = AUTO
       })
     },
-    [height, autoAtRest]
+    [height, autoAtRest, timing]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -282,10 +295,10 @@ export function Reveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
+      opacity.value = timing(1, SHOW)
       ease(to)
     },
-    [ease, opacity]
+    [ease, opacity, timing]
   )
 
   // Each render: whether it comes, goes or changes size.
@@ -341,7 +354,7 @@ export function Reveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
+        opacity.value = timing(1, SHOW)
         ease(now ?? natural.current!)
         return
       }
@@ -388,10 +401,10 @@ export function Reveal({
     sizing.current = false
     natural.current = from
     height.value = from
-    height.value = withTiming(0, SIZE, done => {
+    height.value = timing(0, SIZE, done => {
       if (done === true) scheduleOnRN(gone)
     })
-    opacity.value = withTiming(0, HIDE)
+    opacity.value = timing(0, HIDE)
   })
 
   // On the web, its children's height as each frame lays them out, before
@@ -438,7 +451,7 @@ export function Reveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      exiting={moving || !fadesOut ? undefined : FADE_OUT}
       layout={layout}
       aria-hidden={!shown}
       style={[
