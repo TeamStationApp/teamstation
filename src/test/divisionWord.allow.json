@@ -2995,6 +2995,8 @@
   "src/server/dev/fixtures/seasonlessLeague.ts:322",
   "src/server/dev/fixtures/seasonlessLeague.ts:323",
   "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:626",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:627",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:631",
   "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts:31",
   "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts:32",
   "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts:43",
