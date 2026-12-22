@@ -25,11 +25,13 @@ describe('the scoring notice', function () {
   type Input = Parameters<typeof line>[0]
   const rows: Array<[Input, string]> = [
     [{ held: 'Not sent: refused' }, 'Not sent: refused'],
+    // A failed save outranks a rule's notice: those plays will not go out
+    // unless the scorer acts. Offline and its waiting plays stay below it.
+    [{ status: { ...saved, problem: 'refused' } }, 'Not saved: refused'],
     [
       { rule: { id: '4', text: 'Run limit reached — 5 runs. Side retired.' } },
       'Run limit reached — 5 runs. Side retired.'
     ],
-    [{ status: { ...saved, problem: 'refused' } }, 'Not saved: refused'],
     [{ rosterConflict: true }, lstrings.scoring_roster_conflict],
     [{ event: 'Game reset.' }, 'Game reset.'],
     [{ phoneOffline: true }, OFFLINE_BANNER],
@@ -49,8 +51,8 @@ describe('the scoring notice', function () {
         }
         expect(line(input)).deep.equals({
           text,
-          kind: i === 0 ? 'held' : i === 1 ? 'rule' : 'report',
-          ...(i === 1 ? { id: '4' } : {})
+          kind: i === 0 ? 'held' : i === 2 ? 'rule' : 'report',
+          ...(i === 2 ? { id: '4' } : {})
         })
         expect(
           line({ ...input, status: { ...input.status, readOnly: true } })
@@ -127,12 +129,27 @@ describe('a rule’s notice', function () {
     expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
   })
 
-  it('comes after a held game and before every report', function () {
+  it('comes after a held game and a failed save, and before every other report', function () {
     const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
     expect(line({ held: 'Not sent', rule })?.kind).equals('held')
     expect(
       line({ rule, status: { ...saved, problem: 'refused' } })
+    ).deep.equals({ text: 'Not saved: refused', kind: 'report' })
+    expect(line({ rule, phoneOffline: true })).deep.equals({
+      ...rule,
+      kind: 'rule'
+    })
+    expect(
+      line({ rule, status: { ...saved, offline: true, pending: 2 } })
     ).deep.equals({ ...rule, kind: 'rule' })
-    expect(line({ rule, phoneOffline: true })?.kind).equals('rule')
+    expect(line({ rule, rosterConflict: true })?.kind).equals('rule')
+  })
+
+  it('brings the rule notice back once a failed save recovers, still waiting for its Done', function () {
+    const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
+    expect(
+      line({ rule, status: { ...saved, problem: 'refused' } })?.kind
+    ).equals('report')
+    expect(line({ rule })).deep.equals({ ...rule, kind: 'rule' })
   })
 })

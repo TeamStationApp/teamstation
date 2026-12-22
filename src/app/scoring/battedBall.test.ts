@@ -521,6 +521,42 @@ describe('a home run under a home-run limit', function () {
     ).equals(state)
   })
 
+  it('drops the stands’ landing height when one over the fence is confirmed inside the park', function () {
+    const start = limited(3)
+    const state = scoringReducer(
+      scoringReducer(start, { type: 'OUTCOME', outcome: 'Home Run' }),
+      {
+        type: 'LANDING',
+        point: OVER,
+        landingHeight: 4,
+        generation: start.generation
+      }
+    )
+    expect(state.pendingPlay?.landingHeight).equals(4)
+    const inPark = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: 'in-park',
+      generation: state.generation
+    })
+    expect(inPark.pendingPlay?.homeRunKind).equals('in-park')
+    expect(inPark.pendingPlay?.landingHeight).equals(undefined)
+    const filed = hit(inPark)
+    const play =
+      filed.session.liveData.plays.currentPlay ??
+      filed.session.liveData.plays.allPlays.at(-1)
+    const details = play?.source?.teamstation as
+      { homeRunKind?: string; landingHeight?: number } | undefined
+    expect(details?.homeRunKind).equals('in-park')
+    expect(details?.landingHeight).equals(undefined)
+    // Kept over the fence, it keeps its height.
+    const outOfPark = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: 'out-of-park',
+      generation: state.generation
+    })
+    expect(outOfPark.pendingPlay?.landingHeight).equals(4)
+  })
+
   it('confirms the out of one over the fence past the limit, filed as the rules make it', function () {
     const state = landed(limited(0))
     const kind = scoringReducer(state, {
