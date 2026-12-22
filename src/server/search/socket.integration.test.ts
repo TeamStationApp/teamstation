@@ -411,6 +411,47 @@ describe('search socket', function () {
     }
   })
 
+  it('answers mode adminLeagues with the leagues the reader administers alone, read once for a word typed', async () => {
+    let scopeReads = 0
+    const db = f.h.db.withPlugin({
+      transformQuery: ({ node }) => {
+        if (JSON.stringify(node).includes('"scope_roles"')) scopeReads++
+        return node
+      },
+      transformResult: async ({ result }) => await Promise.resolve(result)
+    })
+    mount({ jevDelayMs: 60_000 }, db)
+    const reader = await connect(bearer(f.h.tokens.get(101)!))
+    const read = async (
+      seq: number,
+      text: string,
+      client = reader
+    ): Promise<string[]> => {
+      search(client, seq, text, { mode: 'adminLeagues' })
+      const frame = await client.next()
+      if (frame.type !== 'results') throw new Error('Expected results')
+      expect(frame.locations).deep.equals([])
+      expect(frame.results.every(row => row.kind === 'league')).equals(true)
+      return names(frame)
+    }
+    // Every league is "Demo League"; 101 administers one of them.
+    const all = await (async () => {
+      search(reader, 1, 'demo league')
+      return names(await reader.next())
+    })()
+    expect(all.length).greaterThan(1)
+    scopeReads = 0
+    expect(await read(2, 'demo league')).deep.equals(['Demo League A'])
+    const once = scopeReads
+    for (const [index, text] of ['d', 'de', 'dem', 'demo'].entries())
+      expect(await read(3 + index, text)).deep.equals(['Demo League A'])
+    // Four more keystrokes read who the reader is no more.
+    expect(scopeReads).equals(once)
+    expect(await read(7, 'zzz')).deep.equals([])
+    const nobody = await connect()
+    expect(await read(1, 'demo league', nobody)).deep.equals([])
+  })
+
   it('answers a user API key as signed out, with organizations and no people, whatever it holds', async () => {
     const secret = 'tsk_search_every_area_000000000000'
     await f.h.db

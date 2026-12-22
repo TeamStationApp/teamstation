@@ -15,6 +15,7 @@ import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
 import {
   api,
   centerOnPhone,
+  fieldsRowCss,
   labelCss,
   labelled,
   literal,
@@ -124,7 +125,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await configureRun(web, ids.league, ids.division, field, from, until, false)
   const before = await api<VenueDetail>(web, 'GET', venue)
   await visit(stagePaths(ids).scheduler)
-  await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
+  await tapUncovered(web.m, fieldsRowCss(ids.league))
   // Each fixture stage has a park with this name. The admin's own is first.
   await tapUncovered(web.m, labelCss(`Open ${names.park}`))
   await web.page.waitForFunction(

@@ -32,9 +32,11 @@ import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
 import { type Approval, asApproval, asBuildsLink } from './distribution'
 import {
+  asCrossSchedule,
   asDivisionScheduleSettings,
   asScheduleSetup,
   asSetupField,
+  type CrossSchedule,
   type DivisionScheduleSettings,
   type ScheduleSettings,
   type ScheduleSetup,
@@ -6357,8 +6359,8 @@ export class TeamStationClient {
   }
 
   /**
-   * Venues for the Field Manager: a search, a list near a point, or the
-   * venues some leagues own. See `GET /venues`.
+   * Venues for the Field Manager: a search or a list near a point, with some
+   * leagues' own venues first (alone, without a search). See `GET /venues`.
    */
   async venues(
     options: {
@@ -6516,11 +6518,18 @@ export class TeamStationClient {
     )
   }
 
-  /** The league's Auto-Scheduler setup: its divisions, fields and choices. */
-  async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
+  /**
+   * The league's Auto-Scheduler setup: its divisions, fields and choices.
+   * With `seasonId`, only that season's divisions (null: those in no season).
+   */
+  async scheduleSetup(
+    leagueId: string,
+    options: { seasonId?: string | null } = {}
+  ): Promise<ScheduleSetup> {
+    const { seasonId } = options
     return await this.request(
       'GET',
-      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-setup${seasonId === undefined ? '' : `?seasonId=${encodeURIComponent(seasonId ?? 'none')}`}`,
       asScheduleSetup
     )
   }
@@ -6742,6 +6751,21 @@ export class TeamStationClient {
       asScheduleSetup,
       choice
     )
+  }
+
+  /** Saves what the league's next schedule takes in beside its own season. */
+  async saveCrossSchedule(
+    leagueId: string,
+    crossSchedule: CrossSchedule
+  ): Promise<CrossSchedule> {
+    return (
+      await this.request(
+        'PUT',
+        `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
+        asObject({ crossSchedule: asCrossSchedule }),
+        { crossSchedule }
+      )
+    ).crossSchedule
   }
 
   /**

@@ -160,6 +160,14 @@ export function stagePaths(ids: StageIds): {
   }
 }
 
+/**
+ * The Auto-Scheduler's step 3 row of a league, which opens that league's
+ * Field Manager.
+ */
+export function fieldsRowCss(leagueId: string): string {
+  return `[data-testid=${cssString(`run-fields-${leagueId}`)}] [role="button"]`
+}
+
 /** A stage opened in this machine's browser, signed in as its admin. */
 export interface StageWeb extends StageWorld {
   web: WebSession

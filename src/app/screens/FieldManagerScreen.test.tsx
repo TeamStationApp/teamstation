@@ -5,14 +5,19 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   fill,
   find,
   mount,
+  press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { CrossFade } from '../components/CrossFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FieldManagerScreen, getStyles } from './FieldManagerScreen'
 
@@ -25,6 +30,7 @@ const OWN: VenueSummary = {
   pendingClaim: false,
   claimed: true,
   group: 'yours',
+  league: false,
   distanceKm: null
 }
 
@@ -111,6 +117,7 @@ describe('the Field Manager', () => {
       pendingClaim: false,
       claimed: false,
       group: 'unclaimed',
+      league: false,
       distanceKm: null
     }))
     const client = {
@@ -134,6 +141,167 @@ describe('the Field Manager', () => {
     expect(text().indexOf('Example Park')).lessThan(
       text().indexOf('Demo Park 1')
     )
+  })
+})
+
+describe('one league’s Field Manager', () => {
+  afterEach(unmount)
+
+  const EAST = 'lea_east'
+  const venue = (
+    id: string,
+    name: string,
+    changes: Partial<VenueSummary>
+  ): VenueSummary => ({ ...OWN, id, name, owners: [], ...changes })
+  const EASTFIELD = venue('ven_east', 'East Park', {
+    group: 'claimed',
+    league: true
+  })
+  const LISTED = [
+    EASTFIELD,
+    // The person's other league's, claimed all the same.
+    venue('ven_west', 'West Park', { group: 'yours' }),
+    venue('ven_free', 'Free Park', { group: 'unclaimed', claimed: false })
+  ]
+  function fake(): {
+    client: TeamStationClient
+    asked: unknown[]
+    control: { fail: boolean }
+  } {
+    const asked: unknown[] = []
+    const control = { fail: false }
+    const client = {
+      group: async () => ({ group: { name: 'Eastside' } }),
+      venues: async (options: { query?: string }) => {
+        asked.push(options)
+        if (control.fail) throw new Error('down')
+        return options.query === ''
+          ? [EASTFIELD]
+          : options.query === 'zzz'
+            ? []
+            : LISTED
+      },
+      // The run it was opened from.
+      scheduleSetup: async (leagueId: string) => ({
+        leagueId,
+        divisions: [],
+        fields: [],
+        crossSchedule: {
+          leagues: [{ leagueId: EAST, seasonId: null }],
+          groups: [],
+          countInBoth: true
+        }
+      })
+    } as unknown as TeamStationClient
+    return { client, asked, control }
+  }
+  const show = async (
+    client: TeamStationClient,
+    opened: string[] = [],
+    runLeagueId: string | undefined = undefined
+  ): Promise<void> => {
+    await mount(
+      <FieldManagerScreen
+        client={client}
+        leagueId={EAST}
+        runLeagueId={runLeagueId}
+        locate={async () => null}
+        onOpenVenue={id => {
+          opened.push(id)
+        }}
+        onOpenPlace={() => undefined}
+      />
+    )
+    await settle(50)
+  }
+  const groupOf = (name: string): RevealProps | undefined =>
+    propsOf<RevealProps>(Reveal).find(
+      ({ testID }) => testID === `venues-${name}`
+    )
+  /** The "none" note's `Reveal`: the one that eases a change of its height. */
+  const note = (): RevealProps | undefined =>
+    propsOf<RevealProps>(Reveal).find(({ resizes }) => resizes === true)
+
+  it('names the league, and lists its venues alone until a search', async () => {
+    const { client, asked } = fake()
+    await show(client)
+    for (const options of asked)
+      expect(options).deep.equals({
+        query: '',
+        near: undefined,
+        leagueIds: [EAST]
+      })
+    expect(asked).not.length(0)
+    expect(text()).includes('Eastside venues')
+    expect(text()).includes('East Park')
+    expect(text()).not.includes('Allow location access')
+    expect(groupOf('claimed')?.shown).equals(false)
+    await fill('Search venues', 'Park')
+    await settle(400)
+    expect(['yours', 'claimed', 'unclaimed'].map(groupOf)).satisfies(
+      (groups: Array<RevealProps | undefined>) =>
+        groups.every(group => group?.shown === true)
+    )
+    const words = text()
+    const order = [
+      'Eastside venues',
+      'East Park',
+      'Claimed venues',
+      'West Park',
+      'Unclaimed venues',
+      'Free Park'
+    ].map(word => words.indexOf(word))
+    expect(order).deep.equals([...order].sort((a, b) => a - b))
+    // Cleared, the others go at once, before the next answer.
+    await fill('Search venues', '')
+    expect(groupOf('claimed')?.shown).equals(false)
+    expect(groupOf('unclaimed')?.shown).equals(false)
+    expect(groupOf('yours')?.shown).equals(true)
+  })
+
+  it('swaps what it says of an empty list where it stands', async () => {
+    const { client } = fake()
+    client.venues = async () => []
+    await show(client)
+    expect(note()?.shown).equals(true)
+    const said = (): string =>
+      propsAbove<{ id: string }>(
+        [...document.querySelectorAll('[dir="auto"]')].find(node =>
+          /^No (claimed )?venues/.test(node.textContent ?? '')
+        )!,
+        CrossFade
+      )[0].id
+    expect(said()).includes('No claimed venues yet.')
+    await fill('Search venues', 'zzz')
+    await settle(400)
+    expect(note()?.shown).equals(true)
+    expect(said()).includes('No venues match.')
+  })
+
+  it('says when the venues cannot be read, and reads them on Retry', async () => {
+    const { client, control } = fake()
+    control.fail = true
+    await show(client)
+    expect(text()).includes('Venues could not load.')
+    control.fail = false
+    await press('Retry')
+    await settle(50)
+    expect(text()).includes('East Park')
+  })
+
+  it('has the run it was opened from read the league again once a venue was opened', async () => {
+    const { client } = fake()
+    await openSchedulerRun(client, 'lea_west', undefined)
+    const opened: string[] = []
+    // The league's own Field Manager is no run's.
+    await show(client, opened)
+    await press('Open East Park')
+    expect(schedulerRun(client, 'lea_west').marks).equals(0)
+    await unmount()
+    await show(client, opened, 'lea_west')
+    await press('Open East Park')
+    expect(schedulerRun(client, 'lea_west').marks).equals(1)
+    expect(opened).deep.equals(['ven_east', 'ven_east'])
   })
 })
 

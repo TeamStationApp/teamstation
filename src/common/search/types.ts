@@ -182,10 +182,13 @@ export const asLocation: Cleaner<Location> = raw => {
 }
 
 /**
- * Who a search looks for: everything (`all`), or only people (`people`),
- * as Add Existing Player asks for a team and maybe a game.
+ * Who a search looks for: everything (`all`); only people (`people`), as Add
+ * Existing Player asks for a team and maybe a game; or only the leagues the
+ * reader administers (`adminLeagues`), as the Auto-Scheduler asks for the
+ * leagues to schedule with.
  */
-export type SearchMode = 'all' | 'people'
+export const SEARCH_MODES = ['all', 'people', 'adminLeagues'] as const
+export type SearchMode = (typeof SEARCH_MODES)[number]
 
 /** One search, as the engine answers it. */
 export interface SearchAsk {
@@ -379,7 +382,7 @@ const asSearchFrameShape = asObject({
   seq: asSeq,
   text: asText(SEARCH_TEXT_MAX),
   location: asNullable(asLocation),
-  mode: asLiteral('all', 'people'),
+  mode: asLiteral(...SEARCH_MODES),
   forTeam: asOptional(asWord(ID_MAX)),
   forGame: asOptional(asWord(ID_MAX))
 })

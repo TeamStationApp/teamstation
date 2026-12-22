@@ -1,9 +1,15 @@
 import { FIELD_RANK } from '../../common/autoScheduler/fieldRanks'
 import {
+  INTERLEAGUE_GAMES,
+  MAX_CROSS_GROUPS,
+  MAX_RUN_LEAGUES
+} from '../../common/divisionScheduling'
+import {
   MAX_SHARE_TEAMS,
   PRACTICE_MINUTES,
   WINDOW_PRACTICE
 } from '../../common/practiceSettings'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { FIELD_SIZES, MAX_VENUE_USE_FIELDS } from '../../common/venues'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
@@ -162,6 +168,66 @@ export const savedPractices = {
     'timedBlackouts',
     'teamPreferences'
   ]
+}
+
+/** What a league's run takes in beside its own season: `CrossSchedule`. */
+const crossSchedule = {
+  type: 'object',
+  description:
+    'The leagues added to the league’s next schedule, its division groups, and whether a game between divisions counts in both. Left out of it, leagues and groups are none and countInBoth is true.',
+  properties: {
+    leagues: {
+      type: 'array',
+      maxItems: MAX_RUN_LEAGUES - 1,
+      items: {
+        type: 'object',
+        required: ['leagueId', 'seasonId'],
+        properties: {
+          leagueId: { type: 'string' },
+          seasonId: {
+            type: ['string', 'null'],
+            description: 'The season it is scheduled in; null for none.'
+          }
+        }
+      }
+    },
+    groups: {
+      type: 'array',
+      maxItems: MAX_CROSS_GROUPS,
+      items: {
+        type: 'object',
+        required: [
+          'id',
+          'name',
+          'tint',
+          'divisionIds',
+          'interleagueGames',
+          'exhibition'
+        ],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string', minLength: 1, maxLength: 60 },
+          tint: { type: 'string', enum: [...TEAM_TINTS] },
+          divisionIds: {
+            type: 'array',
+            minItems: 2,
+            uniqueItems: true,
+            items: { type: 'string' },
+            description: 'A division is in one group at most.'
+          },
+          interleagueGames: {
+            type: 'integer',
+            minimum: INTERLEAGUE_GAMES.min,
+            maximum: INTERLEAGUE_GAMES.max,
+            description:
+              'Each team’s games against the group’s other divisions.'
+          },
+          exhibition: { type: 'boolean' }
+        }
+      }
+    },
+    countInBoth: { type: 'boolean', default: true }
+  }
 }
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
@@ -359,7 +425,7 @@ export function schedulingSetupPaths(
   const setup = {
     200: {
       description:
-        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league with its settings, team counts, practices (the fields it practises on, fieldIds, and its fieldRanks on them), and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
+        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields, and from a GET crossSchedule }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league, or of the season asked for, with its seasonId, its settings, team counts, practices (the fields it practises on, fieldIds, and its fieldRanks on them), and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
     },
     ...errors
   }
@@ -558,8 +624,18 @@ export function schedulingSetupPaths(
       get: {
         summary: 'Read the league’s Auto-Scheduler setup',
         security: [{ bearer: [] }],
-        description: 'For a league admin.',
-        parameters: [pathId('leagueId')],
+        description:
+          'For a league admin. Its crossSchedule is what the league’s run takes in beside its own season, less any league the caller does not administer, any division that is gone or no longer in its league’s season of the run, and any group those leave with fewer than two divisions.',
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'seasonId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'Only the divisions of this season of the league, by its id, or `none` for those in no season; omitted, every division.'
+          }
+        ],
         responses: setup
       },
       put: {
@@ -567,11 +643,15 @@ export function schedulingSetupPaths(
           'Choose the divisions and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. With crossSchedule, alone in the body, saves what the run takes in beside the league’s own season and answers { crossSchedule }. Otherwise: divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
           oneOf: [
+            {
+              required: ['crossSchedule'],
+              maxProperties: 1
+            },
             { required: ['divisionIds', 'fieldIds'] },
             {
               required: ['avoidHeadCoachConflicts'],
@@ -586,6 +666,12 @@ export function schedulingSetupPaths(
             }
           ],
           properties: {
+            crossSchedule,
+            seasonId: {
+              type: ['string', 'null'],
+              description:
+                'The season whose divisions divisionIds chooses and the answered setup lists; null for the divisions in no season. The divisions chosen in the league’s other seasons stay chosen. Omitted, every division.'
+            },
             divisionIds: {
               type: 'array',
               maxItems: 20,

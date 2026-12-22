@@ -357,19 +357,21 @@ export default defineHarness({
       })
       const paths = stagePaths(ids)
       await visit(paths.scheduler)
-      await pageHolds(web, 'Step 2: Select division schedule constraints')
+      await pageHolds(web, 'Step 4: Select division schedule constraints')
       await toTop(web)
       await ctx.checkpoint(
         'auto-scheduler-steps',
         {
           readBack: async () => {
             inOrder(await pageText(web), [
-              'Step 1: Select fields to use in your schedule',
-              'Field Manager',
-              'Step 2: Select division schedule constraints',
-              'Step 3: Rank fields for games (optional)',
-              'Step 4: Rank fields for practices (optional)',
-              'Step 5: Other constraints'
+              'Step 1: Pick other leagues to cross-schedule with (optional)',
+              'Search leagues',
+              'Step 2: Select season',
+              'Step 3: Select fields for your schedule',
+              'Step 4: Select division schedule constraints',
+              'Step 5: Rank fields for games (optional)',
+              'Step 6: Rank fields for practices (optional)',
+              'Step 7: Other constraints'
             ])
             // The Constraints column comes first after the divisions' names.
             const first = await web.page.evaluate(() => {

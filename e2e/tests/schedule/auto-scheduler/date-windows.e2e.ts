@@ -21,6 +21,7 @@ import {
 } from '../../../core/spec'
 import {
   api,
+  fieldsRowCss,
   labelCss,
   labelled,
   must,
@@ -464,7 +465,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   ).equals(false)
 
   await visit(paths.scheduler)
-  await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
+  await tapUncovered(web.m, fieldsRowCss(ids.league))
   await tapUncovered(web.m, labelCss(`Open ${stage.names.park}`))
   await tapLabel(web, 'Open Field 1')
   await labelled(web, `Remove Field hours from ${march}`)

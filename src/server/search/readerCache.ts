@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 
 import {
+  adminScopes,
   type FullNameGrants,
   fullNameGrants,
   guardedRows,
@@ -17,7 +18,8 @@ import { type SearchReach, searchReach } from './reach'
  * once a keystroke: their reach (`searchReach`, by `forTeam` and the game's
  * division), the rows they guard (`guardedRows`), what they may see
  * (`visibleScopes`), what `mayViewFullNames` reads about them
- * (`fullNameGrants`). The groups they follow are not kept: a Follow or
+ * (`fullNameGrants`), and the leagues they administer (`adminLeagueIds`),
+ * read only once a search asks for those. The groups they follow are not kept: a Follow or
  * Unfollow goes over REST, and the next search must show it, so each search
  * reads them (one indexed read).
  *
@@ -42,6 +44,8 @@ export interface ReaderReads {
   guarded: () => Promise<string[]>
   scopes: () => Promise<VisibleScopes>
   grants: () => Promise<FullNameGrants>
+  /** The leagues they administer; null is every league, a site admin's. */
+  adminLeagueIds: () => Promise<ReadonlySet<string> | null>
 }
 
 export interface ReaderCache {
@@ -106,6 +110,11 @@ export function readerCache(options: ReaderCacheOptions = {}): ReaderCache {
           await kept(
             'grants',
             async () => await fullNameGrants(db, actor.userId)
+          ),
+        adminLeagueIds: async () =>
+          await kept(
+            'adminLeagueIds',
+            async () => await adminLeagueIdsOf(db, actor)
           )
       }
     },
@@ -117,9 +126,18 @@ export function readerCache(options: ReaderCacheOptions = {}): ReaderCache {
   }
 }
 
+/** The leagues this reader administers; null is every league. */
+export async function adminLeagueIdsOf(
+  db: Kysely<Database>,
+  actor: Actor
+): Promise<ReadonlySet<string> | null> {
+  const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
+  return scopes.isAdmin ? null : scopes.leagueIds
+}
+
 /**
- * Starts every read a search of this reader makes, so that a socket opened
- * before the first keystroke has them by then. A read that fails is not
+ * Starts every read a search of mode `all` makes of this reader, so that a
+ * socket opened before the first keystroke has them by then. A read that fails is not
  * kept, and the search that needs it reads it again.
  */
 export function warmReader(reads: ReaderReads): void {

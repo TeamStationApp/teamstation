@@ -1401,6 +1401,11 @@ export interface LeagueScheduleSetupsTable {
   field_ids: Generated<string[]>
   /** Fields added from other venues, listed whether chosen or not. */
   added_field_ids: Generated<string[]>
+  /**
+   * What the league's next schedule takes in beside its own season
+   * (`147crossSchedule`): `CrossSchedule`, or `{}` until one is saved.
+   */
+  cross_schedule: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
   /**
    * A test server's limit on the device solver's time for this league's

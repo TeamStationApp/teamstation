@@ -1,33 +1,57 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CrossFade } from '../components/CrossFade'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { currentPosition, type Position } from '../platform/currentPosition'
+import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
-const GROUP_TITLES: Record<VenueSummary['group'], string> = {
+type Group = VenueSummary['group']
+const GROUPS = ['yours', 'claimed', 'unclaimed'] as const
+const GROUP_TITLES: Record<Group, string> = {
   yours: 'Your leagues’ venues',
   claimed: 'Claimed venues',
   unclaimed: 'Unclaimed venues'
 }
 
 /**
+ * The group a venue is listed in. For one league, its own venues are the
+ * first group, and any other venue is claimed or not, whoever claimed it.
+ */
+function groupOf(item: VenueSummary, forLeague: boolean): Group {
+  if (!forLeague) return item.group
+  if (item.league) return 'yours'
+  return item.group === 'unclaimed' ? 'unclaimed' : 'claimed'
+}
+
+const keyOf = (item: VenueSummary): string => item.id ?? item.placeId
+
+/**
  * Finds venues. It opens on the person's leagues' venues and the claimed
  * venues near them; a search adds unclaimed venues and places from Google
- * Maps after those.
+ * Maps after those. For one league (`leagueId`) it opens on the venues that
+ * league claims or uses alone, and a search adds the others.
  */
 export function FieldManagerScreen({
   client,
+  leagueId,
+  runLeagueId,
   onOpenVenue,
   onOpenPlace,
   locate = currentPosition
 }: {
   client: TeamStationClient
+  /** The league whose venues these are. */
+  leagueId?: string
+  /** The league whose Auto-Scheduler opened this, when it is another one. */
+  runLeagueId?: string
   onOpenVenue: (venueId: string) => void
   onOpenPlace: (placeId: string) => void
   /** Where the person is, for "nearby"; the device's position by default. */
@@ -35,9 +59,15 @@ export function FieldManagerScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const [query, setQuery] = useState('')
   const [position, setPosition] = useState<Position | null | undefined>()
-  const [items, setItems] = useState<VenueSummary[]>()
+  /** The last answer, and what was searched for. */
+  const [answer, setAnswer] = useState<{
+    query: string
+    items: VenueSummary[]
+  }>()
+  const [leagueName, setLeagueName] = useState('')
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const begin = useLatestRequest()
@@ -56,20 +86,38 @@ export function FieldManagerScreen({
       active = false
     }
   }, [locate])
+  useEffect(() => {
+    if (leagueId == null) return
+    let active = true
+    client.group({ kind: 'league', id: leagueId }).then(
+      ({ group }) => {
+        if (active) setLeagueName(group.name)
+      },
+      // Without it the page still works, unnamed.
+      () => undefined
+    )
+    return () => {
+      active = false
+    }
+  }, [client, leagueId])
   const load = useCallback(
     (search: string, near: Position | null) => {
       const current = begin()
       setError('')
       client
-        .venues({ query: search, near: near ?? undefined })
+        .venues({
+          query: search,
+          near: near ?? undefined,
+          ...(leagueId == null ? {} : { leagueIds: [leagueId] })
+        })
         .then(found => {
-          if (current()) setItems(found)
+          if (current()) setAnswer({ query: search.trim(), items: found })
         })
         .catch(() => {
           if (current()) setError('Venues could not load. Try again.')
         })
     },
-    [client, begin]
+    [client, leagueId, begin]
   )
   // Lists at once, without waiting for a location prompt the person may
   // never answer; a position, when it comes, sorts the list by distance. And
@@ -87,18 +135,46 @@ export function FieldManagerScreen({
       clearTimeout(timer.current)
     }
   }, [query, position, revision, reveals, load])
-  const groups = (['yours', 'claimed', 'unclaimed'] as const)
-    .map(group => ({
-      group,
-      rows: (items ?? []).filter(item => item.group === group)
-    }))
-    .filter(entry => entry.rows.length > 0)
+  const forLeague = leagueId != null
+  const items = answer?.items
+  const groups = useMemo(
+    () =>
+      GROUPS.map(group => ({
+        group,
+        rows: (items ?? []).filter(item => groupOf(item, forLeague) === group)
+      })),
+    [items, forLeague]
+  )
+  const searching = query.trim() !== ''
+  const titleOf = (group: Group): string =>
+    group === 'yours' && forLeague
+      ? leagueName === ''
+        ? 'The league’s venues'
+        : `${leagueName} venues`
+      : group === 'claimed' && !searching && position != null
+        ? 'Claimed venues nearby'
+        : GROUP_TITLES[group]
+  const open = (item: VenueSummary): void => {
+    // Whatever is changed there, the run reads that league's fields again.
+    if (leagueId != null && runLeagueId != null)
+      markLeagueChanged(client, leagueId)
+    if (item.id == null) onOpenPlace(item.placeId)
+    else onOpenVenue(item.id)
+  }
+  const none =
+    answer?.query === ''
+      ? 'No claimed venues yet. Search for a park, school or address to claim one.'
+      : 'No venues match. Try another name or an address.'
   return (
     <Screen>
       <View style={styles.page}>
-        <Text accessibilityRole="header" style={styles.title}>
-          Field Manager
-        </Text>
+        <View>
+          <Text accessibilityRole="header" style={styles.title}>
+            Field Manager
+          </Text>
+          {/* Its line is kept while it loads, so nothing below it moves. */}
+          {forLeague && <Text style={styles.note}>{leagueName}</Text>}
+        </View>
         <TextField
           label="Search venues"
           value={query}
@@ -107,58 +183,96 @@ export function FieldManagerScreen({
           leadingIcon="search"
           autoCapitalize="words"
         />
-        {position === null && query === '' && (
+        <Reveal
+          shown={!forLeague && position === null && query === ''}
+          gapBefore={gap}
+        >
           <Text style={styles.note}>
             Allow location access to see claimed venues near you. Your leagues’
             venues are listed either way.
           </Text>
-        )}
-        {error !== '' && (
-          <View style={styles.errorRow}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-            <Button
-              label="Retry"
-              kind="secondary"
-              small
-              onPress={() => {
-                setRevision(value => value + 1)
-              }}
-            />
-          </View>
-        )}
-        {items == null && error === '' && (
-          <ActivityIndicator accessibilityLabel="Loading venues" />
-        )}
-        {items?.length === 0 && (
-          <Text style={styles.note}>
-            {query === ''
-              ? 'No claimed venues yet. Search for a park, school or address to claim one.'
-              : 'No venues match. Try another name or an address.'}
+        </Reveal>
+        <Reveal shown={error !== ''} gapBefore={gap} style={styles.errorRow}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
           </Text>
-        )}
+          <Button
+            label="Retry"
+            kind="secondary"
+            small
+            onPress={() => {
+              setRevision(value => value + 1)
+            }}
+          />
+        </Reveal>
+        <Reveal
+          still
+          appear
+          shown={items == null && error === ''}
+          gapBefore={gap}
+        >
+          <ActivityIndicator accessibilityLabel="Loading venues" />
+        </Reveal>
+        <Reveal resizes shown={items?.length === 0} gapBefore={gap}>
+          <CrossFade id={none}>
+            <Text style={styles.note}>{none}</Text>
+          </CrossFade>
+        </Reveal>
         {groups.map(({ group, rows }) => (
-          <View key={group} style={styles.group}>
-            <Text accessibilityRole="header" style={styles.groupTitle}>
-              {group === 'claimed' && query === '' && position != null
-                ? 'Claimed venues nearby'
-                : GROUP_TITLES[group]}
-            </Text>
-            {rows.map(item => (
-              <VenueCard
-                key={item.id ?? item.placeId}
-                item={item}
-                onPress={() => {
-                  if (item.id == null) onOpenPlace(item.placeId)
-                  else onOpenVenue(item.id)
-                }}
-              />
-            ))}
-          </View>
+          <Reveal
+            key={group}
+            // One league's list holds other venues only for a search.
+            shown={
+              rows.length > 0 && (!forLeague || group === 'yours' || searching)
+            }
+            gapBefore={gap}
+            testID={`venues-${group}`}
+          >
+            <VenueGroup title={titleOf(group)} rows={rows} onOpen={open} />
+          </Reveal>
         ))}
       </View>
     </Screen>
+  )
+}
+
+/** A titled group of venues, each growing in and shrinking out of it. */
+function VenueGroup({
+  title,
+  rows,
+  onOpen
+}: {
+  title: string
+  rows: VenueSummary[]
+  onOpen: (item: VenueSummary) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { entries, gone } = useLeaving(rows, keyOf)
+  return (
+    <View style={styles.group}>
+      <Text accessibilityRole="header" style={styles.groupTitle}>
+        {title}
+      </Text>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          gapBefore={theme.rem(0.75)}
+          onGone={() => {
+            gone(key)
+          }}
+        >
+          <VenueCard
+            item={item}
+            onPress={() => {
+              onOpen(item)
+            }}
+          />
+        </Reveal>
+      ))}
+    </View>
   )
 }
 

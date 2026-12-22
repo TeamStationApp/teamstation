@@ -48,8 +48,8 @@ import {
  *
  * - `league-lists-seasonless`: Riverside LL's League pill, its tabs with no
  *   Teams, its Divisions tab interleaving its seasonless divisions and Spring
- *   2027 newest first with their team counts and the Auto-Scheduler row for
- *   its admin only; its People tab lists Admins and Staff alone.
+ *   2027 newest first with their team counts, and no Auto-Scheduler row,
+ *   which its admin has on Spring 2027's page; its People tab lists Admins and Staff alone.
  * - `add-and-remove-season`: Majors joins Spring 2027 from its settings and
  *   leaves it keeping the season's dates; 10U is refused, naming Owls; a
  *   rename's "Name saved" overlays the page; the picture sheet and the Add a
@@ -173,13 +173,14 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
   expect(counts[`Open ${n('10U')}`], '10U').includes('1 team')
   expect(counts[`Open ${n('Majors')}`], 'Majors').includes('0 teams')
   expect(counts[`Open ${n('Minors')}`], 'Minors').includes('1 team')
-  await labelled(admin.web, AUTO_SCHEDULER)
+  // The Auto-Scheduler is on each season's page, not here.
+  await labelled(admin.web, AUTO_SCHEDULER, false)
   await ctx.checkpoint('league-divisions', {
     expect: [
       { text: holding(n('10U')) },
       { text: holding(n('Majors')) },
       { text: holding(n('Minors')) },
-      { text: 'Auto-Scheduler' }
+      { text: AUTO_SCHEDULER, absent: true }
     ],
     readBack: async () => {
       const tabs = await tabsOnTop(admin.web)
@@ -188,6 +189,7 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
     }
   })
   await shot(admin, 'league-divisions-after.png')
+  await open(admin, `/seasons/${ids.spring2027}`, n('12U'))
   await pressNamed(admin.web, AUTO_SCHEDULER)
   await pathMatches(admin.web, /^\/groups\/league\/[^/]+\/scheduler/)
   motionClean(admin)

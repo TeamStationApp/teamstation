@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { RankKind } from '../../common/autoScheduler/fieldRanks'
 import type {
+  CrossSchedule,
   ScheduleSettings,
   ScheduleSetup,
   SetupDivision,
@@ -14,6 +15,7 @@ import {
   asPracticeSettings,
   type PracticeSettings
 } from '../../common/practiceSettings'
+import { propsOf } from '../../test/fiberProps'
 import {
   find,
   mount,
@@ -22,6 +24,8 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { schedulerRun } from '../scheduling/schedulerRun'
 import { FieldRanksScreen } from './FieldRanksScreen'
 import { fieldRanksSettled } from './fieldRankWrites'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
@@ -80,6 +84,13 @@ const DIVISIONS = [
   division('aa', 'AA')
 ]
 
+/** Westside's saved run, which schedules last season of the league ranked. */
+const RUN: CrossSchedule = {
+  leagues: [{ leagueId: 'lea_a', seasonId: 'szn_last' }],
+  groups: [],
+  countInBoth: true
+}
+
 type Save = [string, Record<string, number> | undefined]
 
 /** A server that keeps what it is sent, and refuses the saves `refuse` says. */
@@ -92,7 +103,10 @@ function fake(
   practices: Array<[string, PracticeSettings, string[] | undefined]>
   reads: () => number
   hold: { until?: Promise<void> }
+  /** Each setup read: its league and the season asked for. */
+  asked: Array<[string, string | null | undefined]>
 } {
+  const asked: Array<[string, string | null | undefined]> = []
   let setup = setupOf(divisions)
   let reads = 0
   const saves: Save[] = []
@@ -115,9 +129,13 @@ function fake(
     }
   }
   const client = {
-    scheduleSetup: async () => {
+    scheduleSetup: async (
+      leagueId: string,
+      { seasonId }: { seasonId?: string | null } = {}
+    ) => {
       reads++
-      return setup
+      asked.push([leagueId, seasonId])
+      return leagueId === 'lea_w' ? { ...setup, crossSchedule: RUN } : setup
     },
     group: async () => ({ group: { name: 'Demo League A' } }),
     saveScheduleSettings: async (id: string, settings: ScheduleSettings) => {
@@ -145,19 +163,21 @@ function fake(
       return settings
     }
   } as unknown as TeamStationClient
-  return { client, saves, practices, reads: () => reads, hold }
+  return { client, saves, practices, reads: () => reads, hold, asked }
 }
 
 let notices: Array<[string, string | undefined]> = []
 let backs = 0
 async function show(
   client: TeamStationClient,
-  kind: RankKind = 'games'
+  kind: RankKind = 'games',
+  run: { runLeagueId?: string; runSeasonId?: string } = {}
 ): Promise<void> {
   await mount(
     <FieldRanksScreen
       client={client}
       leagueId="lea_a"
+      {...run}
       kind={kind}
       onBack={() => {
         backs++
@@ -307,6 +327,51 @@ describe('a league’s field priorities', () => {
     await rank('juniors-p1', '4')
     expect(notices).deep.equals([[FAILED, 'error']])
     await waitForPracticeSettings(client, ['juniors'])
+  })
+
+  it('ranks an added league’s divisions in the season the run schedules, read with the run when opened by its address', async () => {
+    const { client, asked } = fake()
+    const run = { runLeagueId: 'lea_w', runSeasonId: 'szn_w' }
+    await show(client, 'games', run)
+    expect(asked).deep.equals([
+      ['lea_w', 'szn_w'],
+      ['lea_a', 'szn_last']
+    ])
+    expect(numbers('f1')).deep.equals(['1', '1', '1'])
+    // A save has the run read the league's settings again.
+    expect(schedulerRun(client, 'lea_w').marks).equals(0)
+    await rank('juniors-f1', '5')
+    expect(schedulerRun(client, 'lea_w').marks).equals(1)
+  })
+
+  it('ranks the run’s own league in the season of its address', async () => {
+    const { client, asked } = fake()
+    await show(client, 'games', {
+      runLeagueId: 'lea_a',
+      runSeasonId: 'szn_a'
+    })
+    expect(asked).deep.equals([['lea_a', 'szn_a']])
+  })
+
+  it('says when the league is no longer in the run, with Back, and no table', async () => {
+    const { client, asked } = fake()
+    client.scheduleSetup = async (leagueId, options) => {
+      asked.push([leagueId, options?.seasonId])
+      return {
+        ...setupOf(DIVISIONS),
+        crossSchedule: { ...RUN, leagues: [] }
+      }
+    }
+    await show(client, 'games', { runLeagueId: 'lea_w', runSeasonId: 'szn_w' })
+    expect(text()).includes('This league is no longer in the schedule.')
+    expect(cell('juniors-f1')).equals(null)
+    expect(asked).length(1)
+    const spinner = propsOf<RevealProps>(Reveal).find(
+      ({ still, shown }) => still === true && shown === false
+    )
+    expect(spinner).not.equals(undefined)
+    await press('Back')
+    expect(backs).equals(1)
   })
 
   it('has its saves waited for by what reads the league’s setup next, though it has gone', async () => {

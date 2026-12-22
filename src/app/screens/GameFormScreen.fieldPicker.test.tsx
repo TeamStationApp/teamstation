@@ -32,6 +32,7 @@ const park: VenueSummary = {
   pendingClaim: false,
   claimed: true,
   group: 'claimed',
+  league: false,
   distanceKm: null
 }
 

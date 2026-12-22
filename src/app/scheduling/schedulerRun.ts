@@ -1,0 +1,527 @@
+import { useCallback, useSyncExternalStore } from 'react'
+
+import type { TeamStationClient } from '../../common/api'
+import {
+  type CrossGroup,
+  type CrossSchedule,
+  MAX_RUN_LEAGUES,
+  type ScheduleSetup
+} from '../../common/divisionScheduling'
+import { gameCalendarDay } from '../../common/gameTime'
+import { localityLabel } from '../../common/locality'
+import {
+  currentSeason,
+  readEverySeason,
+  type SeasonSummary
+} from '../../common/seasons'
+
+/** A league added to another league's run. */
+export interface RunLeague {
+  leagueId: string
+  /** Empty until its page is read. */
+  name: string
+  imageUrl: string | null
+  /** Its city, or empty. */
+  detail: string
+  /**
+   * The season of it the run schedules: null for a league with none, and
+   * undefined until its current season is read.
+   */
+  seasonId: string | null | undefined
+  /** Newest-ending first; none until they are read. */
+  seasons?: SeasonSummary[]
+  /** Its setup in that season; none until it is read. */
+  setup?: ScheduleSetup
+  /** Why its seasons or its setup could not be read; empty when they were. */
+  error: string
+}
+
+/** What a league's next schedule takes in, as its Auto-Scheduler shows it. */
+export interface RunState {
+  /** Whether the run saved on the server has been read. */
+  loaded: boolean
+  /** The run's own league's season: null for none, undefined for every one. */
+  seasonId: string | null | undefined
+  /** The leagues added to it, in the order they were added. */
+  leagues: readonly RunLeague[]
+  groups: readonly CrossGroup[]
+  countInBoth: boolean
+  /** How many times one of its leagues was marked changed. */
+  marks: number
+  /** Why the run could not be saved; empty when it was. */
+  error: string
+}
+
+const EMPTY: RunState = {
+  loaded: false,
+  seasonId: undefined,
+  leagues: [],
+  groups: [],
+  countInBoth: true,
+  marks: 0,
+  error: ''
+}
+
+/** How long the run rests after a change before it is saved. */
+export const RUN_SAVE_MS = 600
+
+interface Entry {
+  state: RunState
+  listeners: Set<() => void>
+  /** The divisions of the run's own league in its season, once read. */
+  ownDivisions?: ReadonlySet<string>
+  /** The leagues whose settings another screen saved since they were read. */
+  changed: Set<string>
+  /** The latest read of each league, which alone is kept. */
+  reads: Map<string, object>
+  /** Counts the changes made here, and whether any is still to be saved. */
+  edits: number
+  dirty: boolean
+  timer?: ReturnType<typeof setTimeout>
+  writing?: Promise<void>
+  /** A read of the run's own setup on its way, for one season. */
+  opening?: { seasonId: string | null | undefined; read: Promise<unknown> }
+}
+
+/** Every run read this session, by its client and its own league. */
+const runs = new WeakMap<TeamStationClient, Map<string, Entry>>()
+
+function entryOf(client: TeamStationClient, leagueId: string): Entry {
+  const entries = runs.get(client) ?? new Map<string, Entry>()
+  runs.set(client, entries)
+  let entry = entries.get(leagueId)
+  if (entry == null) {
+    entry = {
+      state: EMPTY,
+      listeners: new Set(),
+      changed: new Set(),
+      reads: new Map(),
+      edits: 0,
+      dirty: false
+    }
+    entries.set(leagueId, entry)
+  }
+  return entry
+}
+
+function show(entry: Entry, changes: Partial<RunState>): void {
+  entry.state = { ...entry.state, ...changes }
+  for (const listener of [...entry.listeners]) listener()
+}
+
+function showLeague(
+  entry: Entry,
+  leagueId: string,
+  changes: Partial<RunLeague>
+): void {
+  show(entry, {
+    leagues: entry.state.leagues.map(league =>
+      league.leagueId === leagueId ? { ...league, ...changes } : league
+    )
+  })
+}
+
+/** The run of a league's next schedule, the same one on every screen of it. */
+export function useSchedulerRun(
+  client: TeamStationClient,
+  leagueId: string
+): RunState {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const { listeners } = entryOf(client, leagueId)
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    [client, leagueId]
+  )
+  const read = (): RunState => schedulerRun(client, leagueId)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+/** The run as it is now. */
+export function schedulerRun(
+  client: TeamStationClient,
+  leagueId: string
+): RunState {
+  return entryOf(client, leagueId).state
+}
+
+/** What is saved of a run; a league whose season is not read yet waits. */
+function savedRun({ leagues, groups, countInBoth }: RunState): CrossSchedule {
+  return {
+    leagues: leagues.flatMap(({ leagueId, seasonId }) =>
+      seasonId === undefined ? [] : [{ leagueId, seasonId }]
+    ),
+    groups: [...groups],
+    countInBoth
+  }
+}
+
+/** Saves the run as it is, and again while it changes: one save at a time. */
+async function write(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry
+): Promise<void> {
+  clearTimeout(entry.timer)
+  entry.timer = undefined
+  entry.writing ??= (async () => {
+    try {
+      while (entry.dirty) {
+        entry.dirty = false
+        await client.saveCrossSchedule(leagueId, savedRun(entry.state))
+      }
+      if (entry.state.error !== '') show(entry, { error: '' })
+    } catch {
+      // Sent again with the next change, or when the run is next read.
+      entry.dirty = true
+      show(entry, {
+        error: 'The leagues in this schedule could not be saved. Try again.'
+      })
+    } finally {
+      entry.writing = undefined
+    }
+  })()
+  await entry.writing
+}
+
+/** Shows a change made here, and saves the run once it rests. */
+function change(
+  client: TeamStationClient,
+  leagueId: string,
+  changes: Partial<RunState>
+): void {
+  const entry = entryOf(client, leagueId)
+  entry.edits++
+  entry.dirty = true
+  show(entry, changes)
+  clearTimeout(entry.timer)
+  entry.timer = setTimeout(() => {
+    write(client, leagueId, entry).catch(() => undefined)
+  }, RUN_SAVE_MS)
+}
+
+/** Groups without these divisions; one left with fewer than two dissolves. */
+function groupsOf(
+  groups: readonly CrossGroup[],
+  keeps: (divisionId: string) => boolean
+): readonly CrossGroup[] {
+  if (groups.every(group => group.divisionIds.every(keeps))) return groups
+  return groups
+    .map(group => ({ ...group, divisionIds: group.divisionIds.filter(keeps) }))
+    .filter(group => group.divisionIds.length > 1)
+}
+
+/**
+ * Drops from the groups every division outside the run's seasons, once each
+ * league's are read: a season can change after the run was saved.
+ */
+function keepRunDivisions(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry
+): void {
+  const { groups, leagues } = entry.state
+  if (entry.ownDivisions == null) return
+  const inRun = new Set(entry.ownDivisions)
+  for (const { setup } of leagues) {
+    if (setup == null) return
+    for (const division of setup.divisions) inRun.add(division.id)
+  }
+  const kept = groupsOf(groups, id => inRun.has(id))
+  if (kept !== groups) change(client, leagueId, { groups: kept })
+}
+
+/** Takes in the run the server answered, unless it is behind the one here. */
+function adopt(
+  client: TeamStationClient,
+  leagueId: string,
+  seasonId: string | null | undefined,
+  setup: ScheduleSetup,
+  since: number
+): void {
+  const entry = entryOf(client, leagueId)
+  entry.ownDivisions = new Set(setup.divisions.map(division => division.id))
+  const { leagues } = entry.state
+  const found = setup.crossSchedule
+  const behind =
+    found == null ||
+    entry.dirty ||
+    entry.edits !== since ||
+    leagues.some(league => league.seasonId === undefined)
+  show(entry, {
+    loaded: true,
+    seasonId,
+    ...(behind
+      ? {}
+      : {
+          leagues: found.leagues.map(({ leagueId: id, seasonId: season }) => {
+            const held = leagues.find(league => league.leagueId === id)
+            if (held == null)
+              return {
+                leagueId: id,
+                name: '',
+                imageUrl: null,
+                detail: '',
+                seasonId: season,
+                error: ''
+              }
+            return held.seasonId === season
+              ? held
+              : { ...held, seasonId: season, setup: undefined }
+          }),
+          groups: found.groups,
+          countInBoth: found.countInBoth
+        })
+  })
+  keepRunDivisions(client, leagueId, entry)
+}
+
+/**
+ * Reads the setup of the run's own league in its season, and the run saved
+ * with it. A change still to be saved goes first, so the answer holds it.
+ */
+export async function readSchedulerRun(
+  client: TeamStationClient,
+  leagueId: string,
+  seasonId: string | null | undefined
+): Promise<ScheduleSetup> {
+  const entry = entryOf(client, leagueId)
+  if (entry.dirty || entry.writing != null) await write(client, leagueId, entry)
+  const since = entry.edits
+  const read = client.scheduleSetup(leagueId, { seasonId })
+  const opening = { seasonId, read }
+  entry.opening = opening
+  try {
+    const setup = await read
+    if (entry.opening === opening)
+      adopt(client, leagueId, seasonId, setup, since)
+    return setup
+  } finally {
+    if (entry.opening === opening) entry.opening = undefined
+  }
+}
+
+/** Has the run read, for a screen of it opened by its address. */
+export async function openSchedulerRun(
+  client: TeamStationClient,
+  leagueId: string,
+  seasonId: string | undefined
+): Promise<RunState> {
+  const entry = entryOf(client, leagueId)
+  const opening = entry.opening
+  if (opening?.seasonId === seasonId && opening != null) await opening.read
+  if (!entry.state.loaded) await readSchedulerRun(client, leagueId, seasonId)
+  return entry.state
+}
+
+const today = (): string =>
+  gameCalendarDay(
+    new Date().toISOString(),
+    Intl.DateTimeFormat().resolvedOptions().timeZone
+  )
+
+/** The season a league is in today: null when it has none. */
+export function seasonToday(seasons: readonly SeasonSummary[]): string | null {
+  return currentSeason(seasons, today())?.id ?? null
+}
+
+/** Reads a league of the run: its name, its seasons and its season's setup. */
+async function readLeague(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry,
+  league: RunLeague
+): Promise<void> {
+  const id = league.leagueId
+  const token = {}
+  entry.reads.set(id, token)
+  entry.changed.delete(id)
+  const current = (): boolean => entry.reads.get(id) === token
+  try {
+    // Its season as the run holds it, read beside the rest.
+    const asked = league.seasonId
+    const early =
+      asked === undefined
+        ? undefined
+        : client.scheduleSetup(id, { seasonId: asked })
+    early?.catch(() => undefined)
+    const [seasons, page] = await Promise.all([
+      league.seasons ?? readEverySeason(client, id),
+      // Without it the league is still scheduled, unnamed.
+      league.name === ''
+        ? client.group({ kind: 'league', id }).catch(() => null)
+        : null
+    ])
+    if (!current()) return
+    // One it no longer has gives way to its current one.
+    const seasonId =
+      asked === null
+        ? asked
+        : (seasons.find(season => season.id === asked)?.id ??
+          seasonToday(seasons))
+    showLeague(entry, id, {
+      seasons,
+      ...(page == null
+        ? {}
+        : {
+            name: page.group.name,
+            imageUrl: page.group.imageUrl,
+            detail:
+              page.group.locality == null
+                ? ''
+                : localityLabel(page.group.locality)
+          })
+    })
+    if (seasonId !== asked) {
+      change(client, leagueId, {})
+      showLeague(entry, id, { seasonId })
+    }
+    const setup =
+      early != null && seasonId === asked
+        ? await early
+        : await client.scheduleSetup(id, { seasonId })
+    if (!current()) return
+    showLeague(entry, id, { setup, error: '' })
+    keepRunDivisions(client, leagueId, entry)
+  } catch {
+    if (current())
+      showLeague(entry, id, {
+        error: 'This league could not load. Try again.'
+      })
+  } finally {
+    if (current()) entry.reads.delete(id)
+  }
+}
+
+/**
+ * Reads the run's added leagues that need it: one not read yet, one whose
+ * last read failed, and one marked changed since. With `fresh`, all of them.
+ */
+export function readRunLeagues(
+  client: TeamStationClient,
+  leagueId: string,
+  { fresh = false }: { fresh?: boolean } = {}
+): void {
+  const entry = entryOf(client, leagueId)
+  for (const league of entry.state.leagues) {
+    const id = league.leagueId
+    if (
+      fresh ||
+      entry.changed.has(id) ||
+      (league.setup == null && !entry.reads.has(id))
+    )
+      readLeague(client, leagueId, entry, league).catch(() => undefined)
+  }
+}
+
+/**
+ * Another screen saved this league's settings: every run that takes it in
+ * reads its setup again the next time its Auto-Scheduler is on show.
+ */
+export function markLeagueChanged(
+  client: TeamStationClient,
+  leagueId: string
+): void {
+  for (const entry of runs.get(client)?.values() ?? []) {
+    if (!entry.state.leagues.some(league => league.leagueId === leagueId))
+      continue
+    entry.changed.add(leagueId)
+    show(entry, { marks: entry.state.marks + 1 })
+  }
+}
+
+/** Whether the run has room for one more league. */
+export function hasRunRoom({ leagues }: RunState): boolean {
+  return leagues.length < MAX_RUN_LEAGUES - 1
+}
+
+/** Adds a league to the run, in its current season; false when it is in. */
+export function addRunLeague(
+  client: TeamStationClient,
+  leagueId: string,
+  league: Pick<RunLeague, 'leagueId' | 'name' | 'imageUrl' | 'detail'>
+): boolean {
+  const { state } = entryOf(client, leagueId)
+  if (
+    league.leagueId === leagueId ||
+    !hasRunRoom(state) ||
+    state.leagues.some(item => item.leagueId === league.leagueId)
+  )
+    return false
+  change(client, leagueId, {
+    leagues: [...state.leagues, { ...league, seasonId: undefined, error: '' }]
+  })
+  readRunLeagues(client, leagueId)
+  return true
+}
+
+/** Takes a league out of the run, and its divisions out of every group. */
+export function removeRunLeague(
+  client: TeamStationClient,
+  leagueId: string,
+  removedId: string
+): void {
+  const entry = entryOf(client, leagueId)
+  const { leagues, groups } = entry.state
+  const removed = leagues.find(league => league.leagueId === removedId)
+  if (removed == null) return
+  entry.reads.delete(removedId)
+  entry.changed.delete(removedId)
+  change(client, leagueId, {
+    leagues: leagues.filter(league => league !== removed),
+    groups: withoutLeague(groups, removed)
+  })
+  keepRunDivisions(client, leagueId, entry)
+}
+
+/** Schedules another season of an added league. */
+export function chooseRunSeason(
+  client: TeamStationClient,
+  leagueId: string,
+  chosenId: string,
+  seasonId: string
+): void {
+  const entry = entryOf(client, leagueId)
+  const { leagues, groups } = entry.state
+  const chosen = leagues.find(league => league.leagueId === chosenId)
+  if (chosen == null || chosen.seasonId === seasonId) return
+  entry.reads.delete(chosenId)
+  change(client, leagueId, {
+    leagues: leagues.map(league =>
+      league === chosen
+        ? { ...league, seasonId, setup: undefined, error: '' }
+        : league
+    ),
+    groups: withoutLeague(groups, chosen)
+  })
+  readRunLeagues(client, leagueId)
+}
+
+function withoutLeague(
+  groups: readonly CrossGroup[],
+  { setup }: RunLeague
+): readonly CrossGroup[] {
+  const gone = new Set(setup?.divisions.map(division => division.id))
+  return groupsOf(groups, id => !gone.has(id))
+}
+
+/**
+ * The season of an added league the run schedules, for a screen of it opened
+ * by its address: undefined when the league is not in the run.
+ */
+export async function runSeasonOf(
+  client: TeamStationClient,
+  leagueId: string,
+  addedId: string,
+  runSeasonId: string | undefined
+): Promise<string | null | undefined> {
+  const { leagues } = await openSchedulerRun(client, leagueId, runSeasonId)
+  const league = leagues.find(item => item.leagueId === addedId)
+  if (league == null) return undefined
+  return league.seasonId === undefined
+    ? seasonToday(league.seasons ?? (await readEverySeason(client, addedId)))
+    : league.seasonId
+}

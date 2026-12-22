@@ -14,6 +14,8 @@ import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
 import { asCalendarDate, isRecord } from './groupCreation'
+import { isSeasonId } from './seasons'
+import { TEAM_TINTS } from './teamTints'
 import { asBlackouts, asFieldSize, type FieldSize, sizesLabel } from './venues'
 import { asWindowPeriods } from './windowPeriods'
 
@@ -309,12 +311,18 @@ function asScheduleStamp(raw: unknown): string | null | undefined {
   return raw === undefined ? undefined : asNullableString(raw)
 }
 
+function asSeasonStamp(raw: unknown): string | null | undefined {
+  return raw === undefined ? undefined : asNullableString(raw)
+}
+
 /** One of the league's divisions, as the setup lists them. */
 const asWireSetupDivision = asObject({
   changedAt: asScheduleStamp,
   sentAt: asScheduleStamp,
   id: asString,
   name: asString,
+  /** The league's season it is in; null for none. Absent from older servers. */
+  seasonId: asSeasonStamp,
   year: asNumber,
   timezone: asString,
   /** The teams the scheduler gives games: every active team, flagged or not. */
@@ -337,8 +345,9 @@ const asWireSetupDivision = asObject({
 })
 export type SetupDivision = Omit<
   ReturnType<typeof asWireSetupDivision>,
-  'divisionDates' | 'changedAt' | 'sentAt' | 'practices'
+  'divisionDates' | 'changedAt' | 'sentAt' | 'practices' | 'seasonId'
 > & {
+  seasonId?: string | null
   practices?: { fieldIds: string[]; fieldRanks: FieldRanks }
   changedAt?: string | null
   sentAt?: string | null
@@ -347,10 +356,11 @@ export type SetupDivision = Omit<
 
 /** Keep missing fields absent on setup responses from older servers. */
 export function asSetupDivision(raw: unknown): SetupDivision {
-  const { divisionDates, changedAt, sentAt, ...division } =
+  const { divisionDates, changedAt, sentAt, seasonId, ...division } =
     asWireSetupDivision(raw)
   return {
     ...division,
+    ...(seasonId === undefined ? {} : { seasonId }),
     ...(divisionDates == null ? {} : { divisionDates }),
     ...(changedAt === undefined ? {} : { changedAt }),
     ...(sentAt === undefined ? {} : { sentAt })
@@ -385,8 +395,141 @@ function asNullableString(raw: unknown): string | null {
   return asString(raw)
 }
 
+export const MAX_SETUP_DIVISIONS = 20
+
+/** The most leagues one run schedules, the league that opened it included. */
+export const MAX_RUN_LEAGUES = 8
+/** The most division groups one run has. */
+export const MAX_CROSS_GROUPS = 32
+export const INTERLEAGUE_GAMES = { min: 0, max: 40 } as const
+const GROUP_NAME_MAX = 60
+
+/** Divisions scheduled against one another, of one league or of several. */
+export interface CrossGroup {
+  id: string
+  name: string
+  /** One of `TEAM_TINTS`. */
+  tint: string
+  divisionIds: string[]
+  /** How many of each team's games are against the group's other divisions. */
+  interleagueGames: number
+  /** Whether those games are exhibitions. */
+  exhibition: boolean
+}
+
+/**
+ * What a league's next schedule takes in beside its own season: the leagues
+ * added to it, each with its season (null for a league with none), its
+ * division groups, and whether a game between divisions counts in both. It
+ * never holds the season of the league itself, which the Auto-Scheduler was
+ * opened on.
+ */
+export interface CrossSchedule {
+  leagues: Array<{ leagueId: string; seasonId: string | null }>
+  groups: CrossGroup[]
+  countInBoth: boolean
+}
+
+function asRunId(raw: unknown, what: string): string {
+  if (typeof raw !== 'string' || raw === '' || raw.length > 100)
+    throw new TypeError(`Choose a ${what}`)
+  return raw
+}
+
+/** A season to read or schedule: its id, or null for no season. */
+export function asRunSeason(raw: unknown): string | null {
+  if (raw === null || isSeasonId(raw)) return raw
+  throw new TypeError('Choose a season of this league.')
+}
+
+function asRunList<T>(
+  raw: unknown,
+  max: number,
+  refusal: string,
+  clean: (item: unknown) => T,
+  keyOf: (item: T) => string
+): T[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > max) throw new TypeError(refusal)
+  const items = raw.map(item => clean(item))
+  if (new Set(items.map(keyOf)).size !== items.length)
+    throw new TypeError(refusal)
+  return items
+}
+
+function asCrossGroup(raw: unknown): CrossGroup {
+  if (!isRecord(raw)) throw new TypeError('Choose division groups')
+  const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+  if (name === '' || name.length > GROUP_NAME_MAX)
+    throw new TypeError(
+      `Name each division group in 1 to ${GROUP_NAME_MAX} characters`
+    )
+  const tint = TEAM_TINTS.find(item => item === raw.tint)
+  if (tint == null) throw new TypeError('Choose a division group’s color')
+  const divisionIds = asRunList(
+    raw.divisionIds,
+    MAX_RUN_LEAGUES * MAX_SETUP_DIVISIONS,
+    'Choose each division of a group once',
+    item => asRunId(item, 'division'),
+    id => id
+  )
+  if (divisionIds.length < 2)
+    throw new TypeError('A division group needs two divisions')
+  const { interleagueGames } = raw
+  if (
+    typeof interleagueGames !== 'number' ||
+    !Number.isInteger(interleagueGames) ||
+    interleagueGames < INTERLEAGUE_GAMES.min ||
+    interleagueGames > INTERLEAGUE_GAMES.max
+  )
+    throw new TypeError(
+      `Choose ${INTERLEAGUE_GAMES.min} to ${INTERLEAGUE_GAMES.max} interleague games`
+    )
+  return {
+    id: asRunId(raw.id, 'division group'),
+    name,
+    tint,
+    divisionIds,
+    interleagueGames,
+    exhibition: asBoolean(raw.exhibition)
+  }
+}
+
+/** What a run takes in, checked; one never saved (`{}`) takes in nothing. */
+export function asCrossSchedule(raw: unknown): CrossSchedule {
+  if (!isRecord(raw)) throw new TypeError('Choose leagues and division groups')
+  const groups = asRunList(
+    raw.groups,
+    MAX_CROSS_GROUPS,
+    `Choose at most ${MAX_CROSS_GROUPS} division groups`,
+    asCrossGroup,
+    group => group.id
+  )
+  const grouped = groups.flatMap(group => group.divisionIds)
+  if (new Set(grouped).size !== grouped.length)
+    throw new TypeError('A division can be in one group')
+  return {
+    leagues: asRunList(
+      raw.leagues,
+      MAX_RUN_LEAGUES - 1,
+      `Choose at most ${MAX_RUN_LEAGUES - 1} other leagues, each once`,
+      item => {
+        if (!isRecord(item)) throw new TypeError('Choose a league')
+        return {
+          leagueId: asRunId(item.leagueId, 'league'),
+          seasonId: asRunSeason(item.seasonId)
+        }
+      },
+      league => league.leagueId
+    ),
+    groups,
+    countInBoth:
+      raw.countInBoth === undefined ? true : asBoolean(raw.countInBoth)
+  }
+}
+
 /** A league's Auto-Scheduler setup: the divisions and fields of its next run. */
-export const asScheduleSetup = asObject({
+const asWireScheduleSetup = asObject({
   avoidHeadCoachConflicts: asOptional(asBoolean, true),
   leagueId: asString,
   divisionIds: asArray(asString),
@@ -402,12 +545,24 @@ export const asScheduleSetup = asObject({
    * The fields of the league's venues, every added field and any other
    * field chosen.
    */
-  fields: asArray(asSetupField)
+  fields: asArray(asSetupField),
+  /** What its run takes in beside its own season; a read of it carries it. */
+  crossSchedule: asOptional(asCrossSchedule)
 })
 export type ScheduleSetup = Omit<
-  ReturnType<typeof asScheduleSetup>,
-  'avoidHeadCoachConflicts' | 'divisions'
-> & { avoidHeadCoachConflicts?: boolean; divisions: SetupDivision[] }
+  ReturnType<typeof asWireScheduleSetup>,
+  'avoidHeadCoachConflicts' | 'divisions' | 'crossSchedule'
+> & {
+  avoidHeadCoachConflicts?: boolean
+  divisions: SetupDivision[]
+  crossSchedule?: CrossSchedule
+}
+
+/** A setup, checked; one from an older server or a save has no run. */
+export function asScheduleSetup(raw: unknown): ScheduleSetup {
+  const { crossSchedule, ...setup } = asWireScheduleSetup(raw)
+  return crossSchedule == null ? setup : { ...setup, crossSchedule }
+}
 
 function asIdList(what: string, max: number): Cleaner<string[]> {
   return raw => {
@@ -421,16 +576,17 @@ function asIdList(what: string, max: number): Cleaner<string[]> {
   }
 }
 
-export const MAX_SETUP_DIVISIONS = 20
 export const MAX_SETUP_FIELDS = 100
 
-/** The divisions and fields a league admin chooses for the next run. */
 /**
  * The divisions and fields chosen for a run, and, when it is sent, the whole
- * list of fields added from other venues; left out, that list is kept.
+ * list of fields added from other venues; left out, that list is kept. With
+ * `seasonId`, the divisions chosen are that season's (null: those in none),
+ * the other seasons' choices stay, and the setup answered is that season's.
  */
 export type ScheduleSetupChoice =
   | {
+      seasonId?: string | null
       avoidHeadCoachConflicts?: boolean
       divisionIds: string[]
       fieldIds: string[]
@@ -442,6 +598,7 @@ export type ScheduleSetupChoice =
       removedFieldIds?: string[]
     }
   | {
+      seasonId?: string | null
       avoidHeadCoachConflicts: boolean
       divisionIds?: never
       fieldIds?: never
@@ -449,8 +606,22 @@ export type ScheduleSetupChoice =
       removedFieldIds?: never
     }
 
-export function asScheduleSetupChoice(raw: unknown): ScheduleSetupChoice {
+/** What a run takes in, saved alone. */
+export interface CrossScheduleChoice {
+  crossSchedule: CrossSchedule
+}
+
+export function asScheduleSetupChoice(
+  raw: unknown
+): ScheduleSetupChoice | CrossScheduleChoice {
   if (!isRecord(raw)) throw new TypeError('Choose divisions and fields')
+  if (raw.crossSchedule !== undefined) {
+    if (Object.keys(raw).length > 1)
+      throw new TypeError('Save the leagues and groups of a run on their own')
+    return { crossSchedule: asCrossSchedule(raw.crossSchedule) }
+  }
+  const season =
+    raw.seasonId === undefined ? {} : { seasonId: asRunSeason(raw.seasonId) }
   if (
     raw.divisionIds === undefined &&
     raw.fieldIds === undefined &&
@@ -458,8 +629,12 @@ export function asScheduleSetupChoice(raw: unknown): ScheduleSetupChoice {
     raw.removedFieldIds === undefined &&
     raw.avoidHeadCoachConflicts !== undefined
   )
-    return { avoidHeadCoachConflicts: asBoolean(raw.avoidHeadCoachConflicts) }
+    return {
+      ...season,
+      avoidHeadCoachConflicts: asBoolean(raw.avoidHeadCoachConflicts)
+    }
   const choice: ScheduleSetupChoice = {
+    ...season,
     divisionIds: asIdList('divisions', MAX_SETUP_DIVISIONS)(raw.divisionIds),
     fieldIds: asIdList('fields', MAX_SETUP_FIELDS)(raw.fieldIds)
   }

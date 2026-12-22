@@ -1,18 +1,26 @@
 import { expect } from 'chai'
 import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
+import { Client } from 'pg'
 
 import type {
+  CrossSchedule,
   DivisionScheduleSettings,
   ScheduleSettings,
   ScheduleSetup
 } from '../../common/divisionScheduling'
+import { makeId } from '../../common/ids'
 import type { PracticeSettings } from '../../common/practiceSettings'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration111ScheduleWeekParts } from '../../migrate/migrations/111scheduleWeekParts'
 import { withSeasonNames } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
-import { chosenDivisionIds, scheduleSetup } from '../scheduler/setup'
+import {
+  chosenDivisionIds,
+  saveCrossSchedule,
+  scheduleSetup
+} from '../scheduler/setup'
 import { CLAIM_WAIT_MS } from '../venues/ownership'
 
 const SETTINGS: ScheduleSettings = {
@@ -1473,6 +1481,350 @@ describe('scheduling setup routes', function () {
     expect(await usesOf('ven_harbor', 101)).deep.equals([
       { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [diamond] }
     ])
+  })
+
+  /** A league of 101's own, with a season of `divisions` and one before it. */
+  const seasonedLeague = async (
+    name: string,
+    divisions = 8
+  ): Promise<{ league: string; now: string; past: string; ids: string[] }> => {
+    const league = makeId('league')
+    await f.h.db.insertInto('leagues').values({ id: league, name }).execute()
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(101),
+        scope_type: 'league',
+        scope_id: league,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    const now = await season(league, 'Now', 2027)
+    const past = await season(league, 'Past', 2026)
+    const ids = await fill(league, now, 2027, divisions)
+    return { league, now, past, ids }
+  }
+  const season = async (
+    league: string,
+    name: string,
+    year: number
+  ): Promise<string> => {
+    const id = makeId('season')
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id,
+        league_id: league,
+        name,
+        starts_on: `${year}-03-01`,
+        ends_on: `${year}-05-31`,
+        timezone: 'UTC'
+      })
+      .execute()
+    return id
+  }
+  /** Divisions of a season, or of none, each with a team. */
+  const fill = async (
+    league: string,
+    seasonId: string | null,
+    year: number,
+    count: number
+  ): Promise<string[]> => {
+    const ids = Array.from({ length: count }, () => makeId('division'))
+    await f.h.db
+      .insertInto('divisions')
+      .values(
+        ids.map((id, index) => ({
+          id,
+          league_id: league,
+          season_id: seasonId,
+          name: `Division ${index}`,
+          year,
+          timezone: 'UTC',
+          starts_on: `${year}-03-01`,
+          ends_on: `${year}-05-31`
+        }))
+      )
+      .execute()
+    for (const id of ids) await activeTeam(makeId('team'), id)
+    return ids
+  }
+  const setupPath = (league: string, query = ''): string =>
+    `/leagues/${league}/schedule-setup${query}`
+  const group = (
+    ...divisionIds: string[]
+  ): CrossSchedule['groups'][number] => ({
+    id: 'grp_a',
+    name: 'Majors',
+    tint: TEAM_TINTS[0],
+    divisionIds,
+    interleagueGames: 2,
+    exhibition: false
+  })
+
+  it('reads one season’s divisions, or those in none, and refuses a season that is not one', async () => {
+    const west = await seasonedLeague('West', 2)
+    const past = await fill(west.league, west.past, 2026, 1)
+    const none = await fill(west.league, null, 2025, 1)
+    const read = async (query: string): Promise<ScheduleSetup> =>
+      await json(await f.h.request('GET', setupPath(west.league, query)))
+    const idsOf = ({ divisions }: ScheduleSetup): string[] =>
+      divisions.map(division => division.id).sort()
+    const now = await read(`?seasonId=${west.now}`)
+    expect(idsOf(now)).deep.equals([...west.ids].sort())
+    expect(now.divisions[0].seasonId).equals(west.now)
+    expect(idsOf(await read(`?seasonId=${west.past}`))).deep.equals(past)
+    expect(idsOf(await read('?seasonId=none'))).deep.equals(none)
+    expect(idsOf(await read(''))).deep.equals(
+      [...west.ids, ...past, ...none].sort()
+    )
+    for (const bad of ['sea_a', '', 'null'])
+      expect(
+        (await f.h.request('GET', setupPath(west.league, `?seasonId=${bad}`)))
+          .status,
+        bad
+      ).equals(400)
+  })
+
+  it('answers a save with its season’s setup, and leaves the other seasons’ choices', async () => {
+    const west = await seasonedLeague('West', 2)
+    const [past] = await fill(west.league, west.past, 2026, 1)
+    const save = async (body: unknown): Promise<ScheduleSetup> =>
+      await json(await f.h.request('PUT', setupPath(west.league), body))
+    await save({ divisionIds: [past], fieldIds: [], seasonId: west.past })
+    const chosen = await save({
+      divisionIds: [west.ids[0]],
+      fieldIds: [],
+      seasonId: west.now
+    })
+    expect(chosen.divisionIds).deep.equals([west.ids[0]])
+    expect(chosen.divisions).length(2)
+    expect(chosen).not.have.property('crossSchedule')
+    const coaches = await save({
+      avoidHeadCoachConflicts: false,
+      seasonId: west.now
+    })
+    expect(coaches.avoidHeadCoachConflicts).equals(false)
+    expect(coaches.divisions).length(2)
+    const whole = await json<ScheduleSetup>(
+      await f.h.request('GET', setupPath(west.league))
+    )
+    expect([...whole.divisionIds].sort()).deep.equals(
+      [past, west.ids[0]].sort()
+    )
+    // Choosing none of this season's keeps the other's too.
+    await save({ divisionIds: [], fieldIds: [], seasonId: west.now })
+    expect((await scheduleSetup(f.h.db, west.league)).divisionIds).deep.equals([
+      past
+    ])
+  })
+
+  it('keeps what a run takes in, and shows a reader only the leagues they administer and the divisions still in its seasons', async () => {
+    const [west, east, north] = [
+      await seasonedLeague('West', 2),
+      await seasonedLeague('East', 2),
+      await seasonedLeague('North', 1)
+    ]
+    const [last] = await fill(west.league, west.past, 2026, 1)
+    const run: CrossSchedule = {
+      leagues: [
+        { leagueId: east.league, seasonId: east.now },
+        { leagueId: north.league, seasonId: north.now }
+      ],
+      groups: [
+        group(west.ids[0], east.ids[0], north.ids[0]),
+        { ...group(last, east.ids[1]), id: 'grp_last' }
+      ],
+      countInBoth: false
+    }
+    const path = setupPath(west.league)
+    expect(
+      await json(await f.h.request('PUT', path, { crossSchedule: run }))
+    ).deep.equals({ crossSchedule: run })
+    const read = async (seasonId: string): Promise<CrossSchedule> =>
+      (
+        await json<ScheduleSetup>(
+          await f.h.request('GET', `${path}?seasonId=${seasonId}`)
+        )
+      ).crossSchedule!
+    // Last season's division is no member of this season's run, and is of
+    // last season's.
+    expect(await read(west.now)).deep.equals({
+      ...run,
+      groups: [run.groups[0]]
+    })
+    expect(await read(west.past)).deep.equals({
+      ...run,
+      groups: [group(east.ids[0], north.ids[0]), run.groups[1]]
+    })
+    // North is another's now, and East's division is gone.
+    await f.h.db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', north.league)
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: east.past })
+      .where('id', '=', east.ids[0])
+      .execute()
+    expect(await read(west.now)).deep.equals({
+      leagues: [run.leagues[0]],
+      groups: [],
+      countInBoth: false
+    })
+    // What was saved stays: only the answer leaves them out.
+    expect(
+      (await scheduleSetup(f.h.db, west.league)).crossSchedule
+    ).deep.equals(run)
+    for (const bad of [
+      { crossSchedule: { ...run, leagues: ['x'] } },
+      { crossSchedule: run, avoidHeadCoachConflicts: true }
+    ])
+      expect((await f.h.request('PUT', path, bad)).status).equals(400)
+    expect(
+      (await f.h.request('PUT', path, { crossSchedule: run }, 104)).status
+    ).equals(403)
+  })
+
+  /**
+   * The statements the server sends while `run` runs, but for a transaction's
+   * own and the audit row every write's request leaves.
+   */
+  const statements = async (run: () => Promise<unknown>): Promise<string[]> => {
+    const sent: string[] = []
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- put back, and called with its client
+    const query = Client.prototype.query
+    Client.prototype.query = function (this: Client, ...args: unknown[]) {
+      const [first] = args
+      const text =
+        typeof first === 'string' ? first : (first as { text: string }).text
+      if (
+        !/^(begin|commit|rollback|start transaction|insert into "audit_log")/i.test(
+          text
+        )
+      )
+        sent.push(text)
+      return (query as (...args: unknown[]) => unknown).apply(this, args)
+    } as typeof query
+    try {
+      await run()
+    } finally {
+      Client.prototype.query = query
+    }
+    return sent
+  }
+
+  it('reads a season’s setup in 15 statements, whatever the league’s history, by the function and over HTTP', async () => {
+    const leagues = [
+      await seasonedLeague('West'),
+      await seasonedLeague('East'),
+      await seasonedLeague('North')
+    ]
+    const [west, east, north] = leagues
+    // The most a setup reads: a field, whose venue's owners are read too, that
+    // the league chose for divisions whose settings were never saved.
+    for (const { league } of leagues) {
+      const field = await venue(`park_${league}`, league)
+      await f.h.db
+        .insertInto('league_schedule_setups')
+        .values({ league_id: league, field_ids: [field] })
+        .execute()
+    }
+    const older = async (): Promise<void> => {
+      for (const { league, past } of leagues) {
+        await fill(league, past, 2026, 20)
+        await fill(league, null, 2025, 20)
+      }
+    }
+    await saveCrossSchedule(f.h.db, west.league, {
+      leagues: [east, north].map(({ league, now }) => ({
+        leagueId: league,
+        seasonId: now
+      })),
+      groups: [group(west.ids[0], east.ids[0], north.ids[0])],
+      countInBoth: true
+    })
+    const counts = async (): Promise<Record<string, number>> => {
+      const measured: Record<string, number> = {}
+      const count = async (
+        name: string,
+        run: () => Promise<unknown>
+      ): Promise<void> => {
+        measured[name] = (await statements(run)).length
+      }
+      const ask = async (
+        league: string,
+        query: string,
+        status = 200
+      ): Promise<void> => {
+        await json(await f.h.request('GET', setupPath(league, query)), status)
+      }
+      // A refused season is read by nobody: the route's own checks alone.
+      await count('checks', async () => {
+        await ask(west.league, '?seasonId=bad', 400)
+      })
+      await count('PUT checks', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), { seasonId: 'bad' }),
+          400
+        )
+      })
+      for (const [name, { league, now }] of [
+        ['west', west],
+        ['east', east],
+        ['north', north]
+      ] as const) {
+        await count(`${name} setup`, async () => {
+          expect(
+            (await scheduleSetup(f.h.db, league, { seasonId: now })).divisions
+          ).length(8)
+        })
+        await count(`${name} GET`, async () => {
+          await ask(league, `?seasonId=${now}`)
+        })
+      }
+      await count('none GET', async () => {
+        await ask(east.league, '?seasonId=none')
+      })
+      await count('every GET', async () => {
+        await ask(east.league, '')
+      })
+      await count('coach PUT', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), {
+            avoidHeadCoachConflicts: true,
+            seasonId: east.now
+          })
+        )
+      })
+      await count('run PUT', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), {
+            crossSchedule: { leagues: [], groups: [], countInBoth: true }
+          })
+        )
+      })
+      return measured
+    }
+    await older()
+    const first = await counts()
+    console.log(`setup query counts: ${JSON.stringify(first)}`)
+    await older()
+    const second = await counts()
+    console.log(`with the older divisions doubled: ${JSON.stringify(second)}`)
+    expect(second).deep.equals(first)
+    const { checks } = first
+    for (const name of ['west', 'east', 'north'])
+      expect(first[`${name} setup`], name).equals(15)
+    for (const name of ['east GET', 'north GET', 'none GET', 'every GET'])
+      expect(first[name] - checks, name).equals(15)
+    // The run's own league reads who the reader is and where the divisions are.
+    expect(first['west GET'] - checks).equals(15 + 7)
+    // Its lock, what it read before, and its write.
+    expect(first['coach PUT'] - first['PUT checks']).equals(15 + 3)
+    expect(first['run PUT'] - first['PUT checks']).equals(1)
   })
 
   it('saves only the constraint after another administrator changes the run', async () => {

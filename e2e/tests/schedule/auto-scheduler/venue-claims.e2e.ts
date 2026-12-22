@@ -1,10 +1,10 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { fieldsRowCss } from '../../../rigs/schedule/divisionStages'
 import {
   at,
   byLabel,
-  containing,
   element,
   fill,
   holds,
@@ -16,6 +16,7 @@ import {
   STEP_MS,
   tapLabel,
   tapLast,
+  tapUncovered,
   visit,
   WORLD,
   worldNames
@@ -24,7 +25,7 @@ import {
 /**
  * A league claims a venue: found at Google from the Auto-Scheduler's Field
  * Manager, claimed, told to the site administrator, and approved once seven
- * days pass, with another league's claimed venue listed nearby. Another
+ * days pass, with another league's claimed venue found by a search. Another
  * league asks to co-own it, is declined, asks again and is approved by the
  * site administrator; both leave or are removed, and the venue is unclaimed
  * with its fields until the first league claims it again.
@@ -153,24 +154,20 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'baseAdmin')
       await admin.m.grantPermissions({ permissions: ['geolocation'] })
       await admin.m.setLocation(NEAR)
-      // The Auto-Scheduler is on the league's League page, under its
-      // Divisions tab.
-      await visit(ctx, admin, `/groups/league/${league}?tab=divisions`)
-      await ctx.checkpoint(
-        'league-page',
-        { expect: [containing('Auto-Scheduler'), containing(leagueName)] },
-        admin.m
-      )
-      await admin.m.takeScreenshot(ctx.artifact('league-page-after.png'))
-      await admin.m.tapOn({ text: 'Auto-Scheduler', timeout: STEP_MS })
-      await at(admin.page, /\/scheduler$/)
-      await admin.m.tapOn({ text: 'Field Manager', timeout: STEP_MS })
+      // A season's page opens the Auto-Scheduler; this league has none, so
+      // it is opened by its address.
+      await visit(ctx, admin, `/groups/league/${league}/scheduler`)
+      await tapUncovered(admin.m, fieldsRowCss(league))
       await at(admin.page, /\/scheduler\/fields$/)
+      // Another league's claimed venue is listed only for a search.
+      await shown(admin.page, 'No claimed venues yet.')
+      expect(await holds(admin.page, named.harbor)).equals(false)
+      await fill(admin.m, admin.page, 'Search venues', named.harbor)
       await ctx.checkpoint(
-        'nearby-claimed',
+        'claimed-by-search',
         {
           readBack: async () => {
-            await shown(admin.page, 'CLAIMED VENUES NEARBY')
+            await shown(admin.page, 'CLAIMED VENUES')
             await shown(admin.page, named.harbor)
           }
         },
@@ -226,8 +223,8 @@ export default defineHarness({
         'own-and-nearby',
         {
           readBack: async () => {
-            await shown(admin.page, 'YOUR LEAGUES’ VENUES')
-            await shown(admin.page, 'CLAIMED VENUES NEARBY')
+            await shown(admin.page, `${leagueName} venues`.toUpperCase())
+            expect(await holds(admin.page, 'CLAIMED VENUES')).equals(false)
           }
         },
         admin.m

@@ -282,7 +282,7 @@ export async function snapshot(
   clock: Clock
 ): Promise<Snapshot> {
   const now = clock.now()
-  const setup = await scheduleSetup(db, request.leagueId, clock)
+  const setup = await scheduleSetup(db, request.leagueId, {}, clock)
   const divisions = setup.divisions.filter(division =>
     setup.divisionIds.includes(division.id)
   )

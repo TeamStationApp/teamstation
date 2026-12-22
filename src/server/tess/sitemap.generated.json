@@ -1231,6 +1231,13 @@
       "settings": []
     },
     {
+      "name": "schedulerLeagues",
+      "path": "/groups/league/:leagueId/scheduler/leagues",
+      "title": "Scheduler leagues",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "schedulerRanks",
       "path": "/groups/league/:leagueId/scheduler/ranks/games/:rankLeagueId",
       "title": "Scheduler ranks",
@@ -1248,6 +1255,13 @@
           "path": "/groups/league/:leagueId/scheduler/ranks/practices/:rankLeagueId"
         }
       ],
+      "settings": []
+    },
+    {
+      "name": "schedulerSeasons",
+      "path": "/groups/league/:leagueId/scheduler/seasons/:seasonLeagueId",
+      "title": "Scheduler seasons",
+      "tabs": [],
       "settings": []
     },
     {

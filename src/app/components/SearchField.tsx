@@ -22,7 +22,9 @@ export function SearchField({
   onChangeText,
   place,
   disabled = false,
-  autoCapitalize = 'none'
+  autoCapitalize = 'none',
+  inputRef,
+  onKey
 }: {
   testID: string
   /** Also the input's accessibility label. */
@@ -33,6 +35,13 @@ export function SearchField({
   place?: { label: string; onRemove: () => void } | null
   disabled?: boolean
   autoCapitalize?: 'none' | 'words'
+  /** The input itself, to put the cursor in it. */
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
+  /**
+   * A key pressed in the field; true when it was taken, and the field then
+   * does nothing with it: Enter neither submits nor drops the cursor.
+   */
+  onKey?: (key: string) => boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -44,6 +53,7 @@ export function SearchField({
         <LocationPill label={place.label} onRemove={handleRemove} />
       )}
       <TextInput
+        ref={inputRef}
         testID="search-field-input"
         accessibilityLabel={placeholder}
         placeholder={place == null ? placeholder : undefined}
@@ -57,6 +67,7 @@ export function SearchField({
         onKeyPress={event => {
           if (event.nativeEvent.key === 'Backspace' && value === '')
             handleRemove?.()
+          if (onKey?.(event.nativeEvent.key) === true) event.preventDefault()
         }}
         autoCorrect={false}
         autoCapitalize={autoCapitalize}

@@ -30,6 +30,7 @@ const summary = (overrides: Partial<VenueSummary>): VenueSummary => ({
   pendingClaim: false,
   claimed: true,
   group: 'yours',
+  league: false,
   distanceKm: null,
   ...overrides
 })
@@ -181,6 +182,21 @@ function signedIn(canManage = true): void {
   proto.usePlace = async () => ({ venueId: 'ven_new', fieldId: 'fld_one' })
 }
 
+/** Types in the Field Manager's search, and waits for its answer. */
+async function search(words: string): Promise<void> {
+  const input = document.querySelector<HTMLInputElement>(
+    '[aria-label="Search venues"]'
+  )!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(input, words)
+    input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  await settle(500)
+}
+
 async function open(path: string): Promise<void> {
   window.history.replaceState(null, '', path)
   host = document.createElement('div')
@@ -263,7 +279,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
             })
           ]
         : [
-            summary({}),
+            summary({ league: true }),
             summary({
               id: 'ven_other',
               name: 'Example Field',
@@ -300,6 +316,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Auto-Scheduler, Fields, division settings and schedules')
     await settle()
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
+    expect(window.location.search).equals('?seasonId=szn_a')
     await press('Demo Regular: Set constraints')
     await settle(200)
     expect(window.location.pathname).equals(
@@ -308,30 +325,33 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).includes(
       'No date windows. No games can be scheduled.'
     )
+    expect(window.location.search).equals('?seasonId=szn_a')
     await press('Schedule practices')
     await settle(250)
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/divisions/sea_a/practices'
     )
+    expect(window.location.search).equals('?seasonId=szn_a')
     expect(document.body.textContent).includes('Preferred practice times')
     window.history.back()
     await settle(300)
     window.history.back()
     await settle(300)
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
-    await press(
-      'Field Manager, Find, claim and set up the venues and fields your league plays on'
-    )
+    await press('Demo League A, 0 fields')
     await settle(400)
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/fields'
     )
+    // The league's own venues alone, until a search.
+    expect(document.body.textContent).includes('Demo League A venues')
+    expect(document.body.textContent).not.includes('Claimed venues')
+    expect(document.body.textContent).not.includes('Allow location access')
+    await search('Example')
     const body = document.body.textContent!
-    expect(body).includes('Your leagues’ venues')
     expect(body).includes('Claimed venues')
     expect(body).includes('Claim pending')
     expect(body).includes('2.4 km')
-    expect(body).includes('Allow location access')
     await press('Open Example Park')
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_demo')
@@ -340,7 +360,11 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
     expect(window.location.search).equals('?leagueId=lea_a')
     expect(document.body.textContent).includes('League time windows')
-    expect(searches[0]).deep.equals({ query: '', near: undefined })
+    expect(searches[0]).deep.equals({
+      query: '',
+      near: undefined,
+      leagueIds: ['lea_a']
+    })
   })
 
   it('opens a league’s times for a field by their address over the field and its venue, and from the field’s list', async () => {
@@ -415,26 +439,9 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Retry')
     await settle(200)
     expect(document.body.textContent).includes('No claimed venues yet')
-    const input = document.querySelector<HTMLInputElement>(
-      '[aria-label="Search venues"]'
-    )!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        'value'
-      )!.set!.call(input, 'Nothing')
-      input.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await settle(500)
+    await search('Nothing')
     expect(document.body.textContent).includes('No venues match')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        'value'
-      )!.set!.call(input, 'Harbor')
-      input.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await settle(500)
+    await search('Harbor')
     expect(document.body.textContent).includes('Unclaimed venues')
     await press('Open Harbor Field')
     await settle(200)
@@ -483,7 +490,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
         })
       ]
       await open('/groups/league/lea_a/scheduler/fields')
-      await settle(200)
+      await search('Harbor')
       await press('Open Harbor Field')
       await settle(300)
       expect(window.location.pathname).equals('/venues/place/harbor-field')

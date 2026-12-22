@@ -232,6 +232,13 @@ const tsSuites = [
   // Field priorities (their rules are under the autoScheduler glob above) and
   // every division's teams in one batch.
   'src/migrate/migrations/146fieldRanks.integration.test.ts',
+  // The leagues, seasons and fields of a run.
+  'src/migrate/migrations/147crossSchedule.integration.test.ts',
+  'src/app/scheduling/schedulerRun.test.ts',
+  'src/common/seasons.test.ts',
+  'src/common/search/types.test.ts',
+  'src/server/search/gather.test.ts',
+  'src/server/search/readerCache.test.ts',
   'src/server/stats/divisionTeams.unit.test.ts'
 ]
 
@@ -336,7 +343,12 @@ const appSuites = [
   'src/app/components/Checkbox.test.tsx',
   // The field priority table, and its screen.
   'src/app/components/PriorityRankTable.test.tsx',
-  'src/app/screens/FieldRanksScreen.test.tsx'
+  'src/app/screens/FieldRanksScreen.test.tsx',
+  // The leagues, seasons and fields of a run.
+  'src/app/screens/LeagueSearchScreen.test.tsx',
+  'src/app/screens/SeasonPickScreen.test.tsx',
+  'src/app/screens/SeasonScreen.test.tsx',
+  'src/app/components/GroupSearchCard.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

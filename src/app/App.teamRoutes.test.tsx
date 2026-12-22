@@ -22,7 +22,7 @@ import { measureBoxes } from '../test/measureBoxes'
 import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { pageOfGames } from '../test/pageOf'
 import { App, stackFor } from './App'
-import type { Route } from './navigation/routes'
+import { parseRoute, type Route } from './navigation/routes'
 
 describe('team route frames', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
@@ -251,6 +251,72 @@ describe('team route frames', () => {
     ).deep.equals([
       { name: 'group', kind: 'team', id: 'demo_team' },
       { name: 'groupSettings', kind: 'team', id: 'demo_team' }
+    ])
+  })
+  it('puts a run’s league and Auto-Scheduler, on its season, under each screen of it', () => {
+    const under = (address: string): unknown[] => {
+      const [path, search = ''] = address.split('?')
+      return Object.values(stackFor(parseRoute(path, `?${search}`)))[0]
+    }
+    const league = { name: 'group', kind: 'league', id: 'W' }
+    const scheduler = {
+      name: 'autoScheduler',
+      leagueId: 'W',
+      seasonId: 'szn_S'
+    }
+    const at = '/groups/league/W/scheduler'
+    const run = { runLeagueId: 'W', runSeasonId: 'szn_S' }
+    expect(under(`${at}?seasonId=szn_S`)).deep.equals([league, scheduler])
+    expect(under(at)).deep.equals([
+      league,
+      { name: 'autoScheduler', leagueId: 'W' }
+    ])
+    for (const rest of [
+      'leagues',
+      'seasons/E',
+      'ranks/games/E',
+      'previews/p',
+      'practice-previews/p'
+    ]) {
+      const stack = under(`${at}/${rest}?seasonId=szn_S`)
+      expect(stack.slice(0, 2), rest).deep.equals([league, scheduler])
+      expect(stack, rest).length(3)
+    }
+    // Eastside's screens, opened from Westside's run.
+    expect(under(`${at}/fields?seasonId=szn_S&fieldsLeagueId=E`)).deep.equals([
+      league,
+      scheduler,
+      { name: 'fieldManager', leagueId: 'E', ...run }
+    ])
+    const set = {
+      name: 'scheduleDivision',
+      leagueId: 'E',
+      divisionId: 'd',
+      ...run
+    }
+    expect(
+      under(`${at}/divisions/d?seasonId=szn_S&divisionLeagueId=E`)
+    ).deep.equals([league, scheduler, set])
+    expect(
+      under(`${at}/divisions/d/practices?seasonId=szn_S&divisionLeagueId=E`)
+    ).deep.equals([
+      league,
+      scheduler,
+      set,
+      { ...set, name: 'divisionPractices' }
+    ])
+    // Its own division's practices sit over that division, as ever.
+    const own = {
+      name: 'scheduleDivision',
+      leagueId: 'W',
+      divisionId: 'd',
+      runSeasonId: 'szn_S'
+    }
+    expect(under(`${at}/divisions/d/practices?seasonId=szn_S`)).deep.equals([
+      league,
+      scheduler,
+      own,
+      { ...own, name: 'divisionPractices' }
     ])
   })
   it('retains ordinary group and game settings frame behavior', () => {

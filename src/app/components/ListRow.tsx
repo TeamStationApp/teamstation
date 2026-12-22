@@ -30,6 +30,11 @@ export interface ListRowProps {
   testID?: string
   accessibilityLabel?: string
   selected?: boolean
+  /**
+   * `radio` for one of several to choose from: it says whether it is the
+   * chosen one (`selected`), and has no chevron, its mark being in `end`.
+   */
+  accessibilityRole?: 'button' | 'radio'
   disabled?: boolean
   /** Opt-in muted text and navigation marks for unavailable rows. */
   muted?: boolean
@@ -95,6 +100,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getListRowStyles(theme)
+  const radio = props.accessibilityRole === 'radio'
 
   const content = (
     <>
@@ -146,7 +152,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
       {end}
-      {onPress != null && (
+      {onPress != null && !radio && (
         <ButtonIcon
           name="chevron_right"
           color={
@@ -164,12 +170,14 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   return (
     <Pressable
       testID={props.testID}
-      accessibilityRole="button"
-      aria-selected={props.selected}
-      accessibilityState={{
-        disabled: props.disabled,
-        selected: props.selected
-      }}
+      accessibilityRole={props.accessibilityRole ?? 'button'}
+      aria-selected={radio ? undefined : props.selected}
+      aria-checked={radio ? props.selected === true : undefined}
+      accessibilityState={
+        radio
+          ? { disabled: props.disabled, checked: props.selected === true }
+          : { disabled: props.disabled, selected: props.selected }
+      }
       disabled={props.disabled}
       accessibilityLabel={
         props.accessibilityLabel ??

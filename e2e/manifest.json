@@ -52577,6 +52577,132 @@
       "file": "e2e/tests/schedule/auto-scheduler/run-fields.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/run-leagues#search-and-remove",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/run-leagues#season-entry",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/run-leagues#seasons-and-fields",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/scheduler-steps#auto-scheduler-steps",
       "title": "The Auto-Scheduler, division constraints, practices, venues and fields number their steps, and photos change in place",
       "kind": "e2e",

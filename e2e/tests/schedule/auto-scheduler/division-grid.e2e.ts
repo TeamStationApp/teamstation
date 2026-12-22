@@ -30,7 +30,7 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-const SELECT_DIVISIONS = 'Step 2: Select division schedule constraints'
+const SELECT_DIVISIONS = 'Step 4: Select division schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {

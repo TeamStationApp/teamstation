@@ -1,0 +1,451 @@
+import { expect } from 'chai'
+
+import type {
+  CrossSchedule,
+  ScheduleSetup
+} from '../../../../src/common/divisionScheduling'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  filmed,
+  motion,
+  motionClean,
+  type Session,
+  session
+} from '../../../rigs/motionSession'
+import {
+  api,
+  fieldsRowCss,
+  labelCss,
+  labelled,
+  pageHolds
+} from '../../../rigs/schedule/divisionStages'
+import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+
+/**
+ * The leagues, seasons and fields of a schedule, on the `run-leagues` world:
+ * its `admin` runs Westside, Eastside and Northside, and not Southside.
+ *
+ * - `season-entry`: a season's page opens the Auto-Scheduler on that season,
+ *   which its address keeps; the League page has no row for it, and with no
+ *   season in the address it opens on the current one.
+ * - `search-and-remove`: the league search finds the administered leagues
+ *   alone; the arrows and Enter, or a tap, add one, and Remove takes it out.
+ * - `seasons-and-fields`: an added league's season and its own Field Manager,
+ *   and the run read back after each reload.
+ */
+
+const WORLD = 'run-leagues'
+const SIZE = { width: 1280, height: 900 }
+const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
+const FIELD = 'Search leagues you’re an admin of'
+
+interface World {
+  ids: Record<string, string>
+  nonce: string
+}
+
+const schedulerOf = (league: string): string =>
+  `/groups/league/${encodeURIComponent(league)}/scheduler`
+
+async function visit(s: Session, path: string): Promise<void> {
+  await s.web.m.openLink({ link: s.ctx.stack.origin + path })
+}
+
+/** What a league's row of a step says, once it says all of `words`. */
+async function rowSays(
+  s: Session,
+  step: 'run-season' | 'run-fields',
+  league: string,
+  ...words: string[]
+): Promise<void> {
+  await s.web.page.waitForFunction(
+    (css: string, wanted: string[]) => {
+      const row = document.querySelector(css)
+      return (
+        row !== null &&
+        wanted.every(word => String(row.textContent).includes(word))
+      )
+    },
+    { timeout: 20_000 },
+    `[data-testid="${step}-${league}"]`,
+    words
+  )
+}
+
+/** The run the server holds for a league, once it takes in `count` leagues. */
+async function savedRun(
+  s: Session,
+  league: string,
+  count: number
+): Promise<CrossSchedule> {
+  let run: CrossSchedule | undefined
+  for (let tries = 0; tries < 40; tries++) {
+    run = (
+      await api<ScheduleSetup>(
+        s.web,
+        'GET',
+        `/leagues/${encodeURIComponent(league)}/schedule-setup`
+      )
+    ).crossSchedule
+    if (run?.leagues.length === count) return run
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  throw new Error(`The saved run is ${JSON.stringify(run)}`)
+}
+
+/** Empties the league's run, so each pass starts from none. */
+async function emptyRun(s: Session, league: string): Promise<void> {
+  await api(
+    s.web,
+    'PUT',
+    `/leagues/${encodeURIComponent(league)}/schedule-setup`,
+    { crossSchedule: { leagues: [], groups: [], countInBoth: true } }
+  )
+}
+
+/** The path and query of the page. */
+async function address(s: Session): Promise<string> {
+  return await s.web.page.evaluate(() => location.pathname + location.search)
+}
+
+async function seasonEntry(ctx: HarnessContext): Promise<void> {
+  const { ids, nonce }: World = await ctx.fixture(WORLD)
+  const s = await session(ctx, 'admin', SIZE)
+  const { web } = s
+  const west = ids.westsideLeague
+  await visit(s, `/groups/league/${encodeURIComponent(west)}?tab=divisions`)
+  await labelled(web, 'Open Majors')
+  await labelled(web, AUTO_SCHEDULER, false)
+  await web.m.waitForAnimationToEnd()
+  await web.m.takeScreenshot(ctx.artifact('league-page-after.png'))
+
+  // A past season's page opens it on that season.
+  const past = ids.westsidePastSeason
+  await visit(s, `/seasons/${encodeURIComponent(past)}`)
+  await labelled(web, AUTO_SCHEDULER)
+  await tapUncovered(web.m, labelCss(AUTO_SCHEDULER))
+  await at(web.page, /\/scheduler$/)
+  expect(await address(s)).equals(`${schedulerOf(west)}?seasonId=${past}`)
+  const seasons = (
+    await api<{ seasons: Array<{ id: string; name: string }> }>(
+      web,
+      'GET',
+      `/seasons?league=${encodeURIComponent(west)}`
+    )
+  ).seasons
+  const nameOf = (id: string): string =>
+    seasons.find(season => season.id === id)!.name
+  await rowSays(s, 'run-season', west, `Westside ${nonce}`, nameOf(past))
+  await ctx.checkpoint('its-season', {
+    readBack: async () => {
+      // Its own season is fixed: the row opens nothing.
+      expect(
+        await web.page.evaluate(
+          (css: string) => document.querySelector(css) === null,
+          `[data-testid="run-season-${west}"] [role="button"]`
+        )
+      ).equals(true)
+    }
+  })
+
+  // With no season in its address, it opens on the current one.
+  await visit(s, schedulerOf(west))
+  await rowSays(
+    s,
+    'run-season',
+    west,
+    nameOf(ids.westsideCurrentSeason),
+    '2 divisions'
+  )
+}
+
+/** The names on the cards the search found, in order, and the lit one. */
+async function found(
+  s: Session
+): Promise<{ names: string[]; lit: string | null }> {
+  return await s.web.page.evaluate(() => {
+    const cards = Array.from(
+      document.querySelectorAll('[data-testid="group-search-card"]')
+    ).filter(card => card.closest('[aria-hidden="true"]') === null)
+    const nameOf = (card: Element): string => {
+      const row = card.querySelector('[role="button"]')
+      return row === null ? '' : String(row.getAttribute('aria-label'))
+    }
+    const lit = cards.find(
+      card => card.querySelector('[aria-selected="true"]') !== null
+    )
+    return {
+      names: cards.map(nameOf),
+      lit: lit === undefined ? null : nameOf(lit)
+    }
+  })
+}
+
+async function finds(s: Session, names: string[]): Promise<void> {
+  let last: string[] = []
+  for (let tries = 0; tries < 80; tries++) {
+    last = (await found(s)).names
+    if (JSON.stringify(last) === JSON.stringify(names)) return
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  expect(last).deep.equals(names)
+}
+
+/** Types in the search field, over what it holds. */
+async function search(s: Session, words: string): Promise<void> {
+  const css = `input[aria-label="${FIELD}"]`
+  await tapUncovered(s.web.m, css)
+  await s.web.page.evaluate((selector: string) => {
+    const field = document.querySelector(selector)
+    if (field instanceof HTMLInputElement) field.select()
+  }, css)
+  await s.web.m.inputText({ text: words })
+}
+
+const cursorInField = async (s: Session): Promise<boolean> =>
+  await s.web.page.evaluate(
+    (label: string) =>
+      document.activeElement !== null &&
+      document.activeElement.getAttribute('aria-label') === label,
+    FIELD
+  )
+
+async function searchAndRemove(ctx: HarnessContext): Promise<void> {
+  const { ids, nonce }: World = await ctx.fixture(WORLD)
+  const west = ids.westsideLeague
+  const east = `Eastside ${nonce}`
+  const north = `Northside ${nonce}`
+  const sessions: Session[] = []
+  for (const reduced of [false, true]) {
+    const s = await session(ctx, 'admin', SIZE, reduced)
+    const { web } = s
+    const changes = async (): Promise<void> => {
+      await emptyRun(s, west)
+      await visit(s, schedulerOf(west))
+      await pageHolds(web, 'Only your league is in this schedule')
+      await tapUncovered(web.m, '[data-testid="search-leagues"]')
+      await at(web.page, /\/scheduler\/leagues$/)
+      await pageHolds(web, 'Only leagues you administer are listed.')
+      expect(await cursorInField(s), 'the cursor as it opens').equals(true)
+      // Every league is some "side": Southside is not the admin's.
+      await search(s, `side ${nonce}`)
+      await finds(s, [`Add ${east}`, `Add ${north}`])
+      expect((await found(s)).lit).equals(`Add ${east}`)
+      await motion(s, 'highlight moved', async () => {
+        await web.page.keyboard.press('ArrowDown')
+        await web.page.waitForFunction(
+          (label: string) => {
+            const row = document.querySelector(`[aria-label="${label}"]`)
+            return row !== null && row.getAttribute('aria-selected') === 'true'
+          },
+          { timeout: 5000 },
+          `Add ${north}`
+        )
+      })
+      // Past the last one it stays.
+      await web.page.keyboard.press('ArrowDown')
+      expect((await found(s)).lit).equals(`Add ${north}`)
+      await motion(s, 'league added', async () => {
+        await web.page.keyboard.press('Enter')
+        await labelled(web, `Remove ${north}`)
+      })
+      await labelled(web, `${north}, added`)
+      expect(await cursorInField(s), 'the cursor after Enter').equals(true)
+      await motion(s, 'second league added', async () => {
+        await tapUncovered(web.m, labelCss(`Add ${east}`))
+        await labelled(web, `Remove ${east}`)
+      })
+      expect(await cursorInField(s), 'the cursor after a tap').equals(true)
+      expect(
+        (await savedRun(s, west, 2)).leagues.map(league => league.leagueId)
+      ).deep.equals([ids.northsideLeague, ids.eastsideLeague])
+      await motion(s, 'nothing found', async () => {
+        await search(s, 'zzz')
+        await pageHolds(web, 'No league you administer matches.')
+      })
+      await web.page.goBack()
+      await at(web.page, /\/scheduler$/)
+      await pageHolds(web, '2 leagues added')
+      await rowSays(s, 'run-season', ids.eastsideLeague, '2 divisions')
+      await motion(s, 'league removed', async () => {
+        await tapUncovered(web.m, labelCss(`Remove ${north}`))
+        await labelled(web, `Remove ${north}`, false)
+      })
+      await pageHolds(web, '1 league added')
+      expect(
+        (await savedRun(s, west, 1)).leagues.map(league => league.leagueId)
+      ).deep.equals([ids.eastsideLeague])
+    }
+    if (!reduced) await filmed(s, 'league-search.mp4', changes)
+    await changes()
+    // An added league's row opens its page.
+    await tapUncovered(web.m, labelCss(`Open ${east}`))
+    await at(web.page, new RegExp(`^/groups/league/${ids.eastsideLeague}$`))
+    sessions.push(s)
+  }
+  for (const s of sessions) motionClean(s)
+}
+
+async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
+  const { ids, nonce }: World = await ctx.fixture(WORLD)
+  const west = ids.westsideLeague
+  const east = ids.eastsideLeague
+  const at0 = `${schedulerOf(west)}?seasonId=${ids.westsideCurrentSeason}`
+  const park = `Eastside Park ${nonce}`
+  const sessions: Session[] = []
+  for (const reduced of [false, true]) {
+    const s = await session(ctx, 'admin', SIZE, reduced)
+    const { web } = s
+    const start = async (): Promise<void> => {
+      await api(
+        web,
+        'PUT',
+        `/leagues/${encodeURIComponent(west)}/schedule-setup`,
+        {
+          crossSchedule: {
+            leagues: [{ leagueId: east, seasonId: ids.eastsideCurrentSeason }],
+            groups: [],
+            countInBoth: true
+          }
+        }
+      )
+      await visit(s, at0)
+      await rowSays(s, 'run-season', east, '2 divisions')
+    }
+    const { seasons } = await api<{
+      seasons: Array<{ id: string; name: string; endsOn: string }>
+    }>(web, 'GET', `/seasons?league=${encodeURIComponent(east)}`)
+    const past = seasons.find(({ id }) => id === ids.eastsidePastSeason)!
+    const pastRow = `[role="radio"][aria-label^="${past.name}, "]`
+    const changes = async (): Promise<void> => {
+      await start()
+      await tapUncovered(
+        web.m,
+        `[data-testid="run-season-${east}"] [role="button"]`
+      )
+      await at(web.page, /\/scheduler\/seasons\/[^/]+$/)
+      await web.page.waitForSelector(pastRow, { timeout: 20_000 })
+      const listed = await web.page.evaluate(() =>
+        Array.from(document.querySelectorAll('[role="radio"]')).map(row => [
+          String(row.getAttribute('aria-label')).split(', ')[0],
+          row.getAttribute('aria-checked')
+        ])
+      )
+      expect(listed).deep.equals(
+        [...seasons]
+          .sort((a, b) => b.endsOn.localeCompare(a.endsOn))
+          .map(({ id, name }) => [
+            name,
+            String(id === ids.eastsideCurrentSeason)
+          ])
+      )
+      await motion(s, 'season chosen', async () => {
+        await tapUncovered(web.m, pastRow)
+        await at(web.page, /\/scheduler$/)
+        await rowSays(s, 'run-season', east, past.name, '2 divisions')
+      })
+      await rowSays(s, 'run-fields', east, '2 fields')
+      await tapUncovered(web.m, fieldsRowCss(east))
+      await at(web.page, /\/scheduler\/fields$/)
+      expect(await address(s)).equals(
+        `${schedulerOf(west)}/fields?seasonId=${ids.westsideCurrentSeason}&fieldsLeagueId=${east}`
+      )
+      await labelled(web, `Open ${park}`)
+      await pageHolds(web, `EASTSIDE ${nonce.toUpperCase()} VENUES`)
+      await labelled(web, `Open Westside Park ${nonce}`, false)
+      if (!reduced && s.filming !== true) {
+        await web.m.waitForAnimationToEnd()
+        await web.m.takeScreenshot(ctx.artifact('field-manager-after.png'))
+      }
+      const field = `input[aria-label="Search venues"]`
+      await motion(s, 'other venues found', async () => {
+        await tapUncovered(web.m, field)
+        await web.m.inputText({ text: `Park ${nonce}` })
+        await labelled(web, `Open Westside Park ${nonce}`)
+        await pageHolds(web, 'CLAIMED VENUES')
+      })
+      const order = await web.page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            '[data-scene-role="top"] [aria-label^="Open "]'
+          )
+        ).map(node => String(node.getAttribute('aria-label')))
+      )
+      const parks = order.filter(label => label.includes(`Park ${nonce}`))
+      expect(parks[0]).equals(`Open ${park}`)
+      expect(parks).length(4)
+      await motion(s, 'other venues gone', async () => {
+        await web.page.evaluate((css: string) => {
+          const input = document.querySelector(css)
+          if (input instanceof HTMLInputElement) {
+            input.focus()
+            input.select()
+          }
+        }, field)
+        await web.page.keyboard.press('Backspace')
+        await labelled(web, `Open Westside Park ${nonce}`, false)
+      })
+      await labelled(web, `Open ${park}`)
+    }
+    if (!reduced) await filmed(s, 'field-manager-groups.mp4', changes)
+    await changes()
+    sessions.push(s)
+
+    // Reloaded, Eastside's Field Manager is still Westside's run's.
+    await web.page.reload({ waitUntil: 'domcontentloaded' })
+    await labelled(web, `Open ${park}`)
+    await tapUncovered(web.m, labelCss('Back'))
+    await at(web.page, /\/scheduler$/)
+    expect(await address(s)).equals(at0)
+    await rowSays(s, 'run-season', east, past.name)
+    await web.page.reload({ waitUntil: 'domcontentloaded' })
+    await rowSays(s, 'run-season', east, past.name, '2 divisions')
+    await ctx.checkpoint(reduced ? 'run-kept-reduced' : 'run-kept', {
+      readBack: async () => {
+        expect((await savedRun(s, west, 1)).leagues).deep.equals([
+          { leagueId: east, seasonId: past.id }
+        ])
+      }
+    })
+  }
+  for (const s of sessions) motionClean(s)
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/run-leagues',
+  title:
+    'A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them',
+  kind: 'e2e',
+  covers: [
+    'src/app/scheduling/schedulerRun.ts',
+    'src/app/screens/AddedLeagues.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/screens/FieldManagerScreen.tsx',
+    'src/app/screens/LeagueSearchScreen.tsx',
+    'src/app/screens/SeasonPickScreen.tsx',
+    'src/app/screens/SeasonScreen.tsx',
+    'src/app/components/GroupSearchCard.tsx',
+    'src/server/scheduler/setup.ts',
+    'src/server/search/gather.ts',
+    'src/server/venues/venues.ts'
+  ],
+  stack: 'isolated',
+  fixtures: [WORLD],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 10,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'season-entry': seasonEntry,
+    'search-and-remove': searchAndRemove,
+    'seasons-and-fields': seasonsAndFields
+  }
+})

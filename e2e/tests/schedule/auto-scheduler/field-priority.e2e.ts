@@ -247,9 +247,9 @@ async function typing(ctx: HarnessContext): Promise<void> {
   const after = (id: string, { divisions }: World = world): string =>
     divisions[divisions.findIndex(division => division.id === id) + 1].id
   await world.visit(schedulerPath(world))
-  await pageHolds(web, 'Step 3: Rank fields for games (optional)')
-  await pageHolds(web, 'Step 4: Rank fields for practices (optional)')
-  await pageHolds(web, 'Step 5: Other constraints')
+  await pageHolds(web, 'Step 5: Rank fields for games (optional)')
+  await pageHolds(web, 'Step 6: Rank fields for practices (optional)')
+  await pageHolds(web, 'Step 7: Other constraints')
   await tapUncovered(web.m, '[data-testid="rank-games"]')
   await pageHolds(
     web,

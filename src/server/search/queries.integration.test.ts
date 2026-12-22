@@ -453,6 +453,52 @@ describe('search engine queries', function () {
     expect(cache.reads()).greaterThan(read)
   })
 
+  it(`reads the leagues a reader administers once in ${READER_CACHE_MS / 1000} s, and finds those alone`, async function () {
+    const { coach: reader, nonce: other } = await otherCoach()
+    const ids = ['kept', 'taken', 'foreign'].map(name => `lea_${name}_${other}`)
+    await f.h.db
+      .insertInto('leagues')
+      .values(ids.map((id, index) => ({ id, name: `Side ${index} ${other}` })))
+      .execute()
+    await f.h.db
+      .insertInto('scope_roles')
+      .values(
+        ids.slice(0, 2).map(id => ({
+          id: `srl_${id}`,
+          user_id: reader.userId,
+          scope_type: 'league' as const,
+          scope_id: id,
+          role: 'admin' as const,
+          granted_by: reader.userId
+        }))
+      )
+      .execute()
+    let clock = 1_000_000
+    const cache: ReaderCache = readerCache({ now: () => clock })
+    const found = async (person: Actor = reader): Promise<string[]> => {
+      const answer = await searchOnce(
+        f.h.db,
+        person,
+        ask(`side ${other}`, { mode: 'adminLeagues' }),
+        { ...deps, reader: cache }
+      )
+      return answer.results.map(row => (row.kind === 'league' ? row.id : ''))
+    }
+    expect(await found()).deep.equals(ids.slice(0, 2))
+    const read = cache.reads()
+    await f.h.db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', ids[1])
+      .execute()
+    clock += READER_CACHE_MS - 1
+    for (let key = 0; key < 4; key++)
+      expect(await found()).deep.equals(ids.slice(0, 2))
+    expect(cache.reads()).equals(read)
+    clock += 1
+    expect(await found()).deep.equals([ids[0]])
+    expect(cache.reads()).greaterThan(read)
+  })
+
   it("keeps one reader's reads at a time, and none that failed", async function () {
     const cache = readerCache()
     const failing = f.h.db.withPlugin({

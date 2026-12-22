@@ -1,11 +1,19 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import type { CompiledQuery } from 'kysely'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
 import type { FieldRanks } from '../../common/autoScheduler/fieldRanks'
+import type { CrossSchedule } from '../../common/divisionScheduling'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
 import {
+  readableCrossSchedule,
+  saveCrossSchedule,
   saveDivisionScheduleSettings,
+  saveScheduleSetup,
   scheduleSetup,
   schedulingTeams
 } from './setup'
@@ -218,4 +226,179 @@ it('reads a league’s setup in 15 statements, however many divisions it has had
     counts.push(statements)
   }
   expect(counts).deep.equals([15, 15, 15])
+})
+
+describe('one season of a league’s setup', () => {
+  /** The statement that reads the divisions, for this season. */
+  const divisionsRead = async (
+    seasonId: string | null | undefined
+  ): Promise<{
+    sql: string
+    parameters: readonly unknown[]
+    count: number
+  }> => {
+    const queries: CompiledQuery[] = []
+    await withQueryReplies(
+      query => {
+        queries.push(query)
+        return replies(query)
+      },
+      async db => {
+        await scheduleSetup(db, 'lg_a', { seasonId })
+      }
+    )
+    const { sql, parameters } = queries.find(query =>
+      query.sql.includes('from "divisions"')
+    )!
+    return { sql, parameters, count: queries.length }
+  }
+
+  it('is read by its own statement, for a season or for none, in as many as the whole', async () => {
+    const whole = await divisionsRead(undefined)
+    expect(whole.sql).not.includes('"season_id" =')
+    expect(whole.sql).not.includes('"season_id" is')
+    const season = await divisionsRead('szn_a')
+    expect(season.sql).includes('"league_id" = $1 and "season_id" = $2')
+    expect(season.parameters).deep.equals(['lg_a', 'szn_a'])
+    const none = await divisionsRead(null)
+    expect(none.sql).includes('"league_id" = $1 and "season_id" is null')
+    expect(none.parameters).deep.equals(['lg_a'])
+    expect([season.count, none.count]).deep.equals([whole.count, whole.count])
+  })
+})
+
+describe('what a run takes in', () => {
+  const run: CrossSchedule = {
+    leagues: [
+      { leagueId: 'lg_b', seasonId: 'szn_b' },
+      { leagueId: 'lg_c', seasonId: null }
+    ],
+    groups: [
+      {
+        id: 'grp_a',
+        name: 'Majors',
+        tint: TEAM_TINTS[0],
+        divisionIds: ['div_a', 'div_b', 'div_c'],
+        interleagueGames: 2,
+        exhibition: false
+      }
+    ],
+    countInBoth: false
+  }
+  const actor = { userId: 'reader', scopes: [], isAdmin: false }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('is saved in one statement of its own column, with no lock and no read', async () => {
+    await withQueryReplies(
+      [
+        [
+          'insert into "league_schedule_setups" ("league_id", "cross_schedule")',
+          [{ cross_schedule: run }],
+          query => {
+            expect(query.sql).includes('do update set "cross_schedule" = ')
+            expect(query.sql).not.includes('updated_at')
+            expect(query.parameters).includes(JSON.stringify(run))
+          }
+        ]
+      ],
+      async db => {
+        expect(await saveCrossSchedule(db, 'lg_a', run)).deep.equals(run)
+      }
+    )
+  })
+
+  /** What a reader who administers these leagues is shown. */
+  const shown = async (
+    leagueIds: string[],
+    divisions: Array<[string, string, string | null]>,
+    seasonId?: string | null,
+    isAdmin = false
+  ): Promise<CrossSchedule> => {
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(leagueIds),
+      isAdmin
+    }))
+    let answer = run
+    await withQueryReplies(
+      [
+        [
+          'from "divisions"',
+          divisions.map(([id, league, season]) => ({
+            id,
+            league_id: league,
+            season_id: season
+          }))
+        ]
+      ],
+      async db => {
+        answer = await readableCrossSchedule(db, actor, 'lg_a', run, seasonId)
+      }
+    )
+    mock.restoreAll()
+    return answer
+  }
+  const ALL: Array<[string, string, string | null]> = [
+    ['div_a', 'lg_a', 'szn_a'],
+    ['div_b', 'lg_b', 'szn_b'],
+    ['div_c', 'lg_c', null]
+  ]
+  const members = (answer: CrossSchedule): string[][] =>
+    answer.groups.map(group => group.divisionIds)
+
+  it('is shown whole to somebody who administers its leagues, in the season it was opened on or any', async () => {
+    for (const seasonId of ['szn_a', undefined])
+      expect(await shown(['lg_b', 'lg_c'], ALL, seasonId)).deep.equals(run)
+    expect(await shown([], ALL, 'szn_a', true)).deep.equals(run)
+  })
+
+  it('leaves out a league they do not administer, a division gone or of another season, and a group left with one', async () => {
+    const without = await shown(['lg_b'], ALL, 'szn_a')
+    expect(without.leagues).deep.equals([run.leagues[0]])
+    expect(members(without)).deep.equals([['div_a', 'div_b']])
+    // The run's own division is of last season.
+    expect(members(await shown(['lg_b', 'lg_c'], ALL, 'szn_now'))).deep.equals([
+      ['div_b', 'div_c']
+    ])
+    expect(
+      members(await shown(['lg_b', 'lg_c'], ALL.slice(1, 2), 'szn_a'))
+    ).deep.equals([])
+  })
+
+  it('reads nothing when it takes in nothing', async () => {
+    const nothing = { leagues: [], groups: [], countInBoth: true }
+    await withQueryReplies([], async db => {
+      expect(
+        await readableCrossSchedule(db, actor, 'lg_a', nothing, null)
+      ).equals(nothing)
+    })
+  })
+})
+
+it('keeps the divisions chosen in the league’s other seasons when one season’s are chosen', async () => {
+  let written: readonly unknown[] = []
+  await withQueryReplies(
+    query => {
+      const { sql } = query
+      if (sql.startsWith('insert into "league_schedule_setups"')) {
+        written = query.parameters
+        return []
+      }
+      // The chosen divisions of any other season.
+      if (sql.includes('season_id is distinct from')) {
+        expect(query.parameters).deep.equals(['lg_a', 'lg_a', 'szn_a'])
+        return [{ id: 'div_past' }]
+      }
+      return sql.includes('pg_advisory') ? [] : replies(query)
+    },
+    async db => {
+      await saveScheduleSetup(db, 'lg_a', {
+        seasonId: 'szn_a',
+        divisionIds: ['div_a'],
+        fieldIds: []
+      })
+    }
+  )
+  expect(written).deep.include(['div_past', 'div_a'])
 })

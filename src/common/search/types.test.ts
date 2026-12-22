@@ -54,6 +54,28 @@ describe('search socket constants', function () {
   })
 })
 
+describe('a search for the leagues the reader administers', function () {
+  const frame = {
+    type: 'search',
+    seq: 1,
+    text: 'side',
+    location: null,
+    mode: 'adminLeagues'
+  }
+
+  it('is a mode of its own, for no team or game', function () {
+    expect(askOfFrame(asSearchFrame(frame))).deep.equals({
+      text: 'side',
+      location: null,
+      mode: 'adminLeagues'
+    })
+    expect(() => asSearchFrame({ ...frame, forTeam: 'tem_a' })).throws(
+      'forTeam only in mode people'
+    )
+    expect(() => asSearchFrame({ ...frame, mode: 'leagues' })).throws()
+  })
+})
+
 describe('location ids', function () {
   it('writes each kind', function () {
     expect(cityLocationId('1')).equals('geonames:1')

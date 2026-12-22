@@ -2,6 +2,7 @@ import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import {
+  asRunSeason,
   asScheduleSettings,
   asScheduleSetupChoice
 } from '../../common/divisionScheduling'
@@ -22,6 +23,8 @@ import {
 import {
   divisionLeagueId,
   divisionScheduleSettings,
+  readableCrossSchedule,
+  saveCrossSchedule,
   saveDivisionScheduleSettings,
   saveScheduleSetup,
   saveVenueUse,
@@ -49,6 +52,11 @@ function clean<T>(fn: (value: unknown) => T, value: unknown): T {
     throw error
   }
 }
+/** The season a read names: its id, `none` for no season, or every one. */
+const seasonOf = (value: unknown): string | null | undefined =>
+  value === undefined
+    ? undefined
+    : clean(asRunSeason, value === 'none' ? null : (value ?? ''))
 const param = (value: unknown): string => {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
@@ -124,7 +132,18 @@ export function schedulingSetupRoutes(
     withAsync(async (req, res) => {
       const leagueId = param(req.params.leagueId)
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
-      res.json(await scheduleSetup(db, leagueId, clock))
+      const seasonId = seasonOf(req.query.seasonId)
+      const setup = await scheduleSetup(db, leagueId, { seasonId }, clock)
+      res.json({
+        ...setup,
+        crossSchedule: await readableCrossSchedule(
+          db,
+          actor(req),
+          leagueId,
+          setup.crossSchedule,
+          seasonId
+        )
+      })
     })
   )
   router.put(
@@ -134,7 +153,24 @@ export function schedulingSetupRoutes(
       const leagueId = param(req.params.leagueId)
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const choice = clean(asScheduleSetupChoice, req.body)
-      res.json(await saveScheduleSetup(db, leagueId, choice, clock))
+      if ('crossSchedule' in choice) {
+        res.json({
+          crossSchedule: await saveCrossSchedule(
+            db,
+            leagueId,
+            choice.crossSchedule
+          )
+        })
+        return
+      }
+      // What the run takes in is only a read's to answer, for its reader.
+      const { crossSchedule: _run, ...setup } = await saveScheduleSetup(
+        db,
+        leagueId,
+        choice,
+        clock
+      )
+      res.json(setup)
     })
   )
   // A league uses a venue it does not own through its fields: a write of

@@ -1412,3 +1412,98 @@ describe('a league’s field priorities', () => {
       ).deep.equals({ name: 'autoScheduler', leagueId: 'lea_1' })
   })
 })
+
+describe('the addresses of a run', () => {
+  const both = (address: string, route: Route): void => {
+    const [path, search] = address.split('?')
+    expect(routePath(route), address).equals(address)
+    expect(
+      parseRoute(path, search == null ? '' : `?${search}`),
+      address
+    ).deep.equals(route)
+  }
+
+  it('keep the season the Auto-Scheduler was opened on, and take no other id for one', () => {
+    both('/groups/league/L/scheduler?seasonId=szn_S', {
+      name: 'autoScheduler',
+      leagueId: 'L',
+      seasonId: 'szn_S'
+    })
+    both('/groups/league/L/scheduler', { name: 'autoScheduler', leagueId: 'L' })
+    expect(
+      parseRoute('/groups/league/L/scheduler', '?seasonId=sea_1')
+    ).deep.equals({ name: 'autoScheduler', leagueId: 'L' })
+  })
+
+  it('keep the run’s season on every screen of it', () => {
+    const run = { leagueId: 'W', runSeasonId: 'szn_S' }
+    const at = (rest: string): string =>
+      `/groups/league/W/scheduler/${rest}?seasonId=szn_S`
+    both(at('leagues'), { name: 'schedulerLeagues', ...run })
+    both(at('seasons/lea_E'), {
+      name: 'schedulerSeasons',
+      seasonLeagueId: 'lea_E',
+      ...run
+    })
+    both(at('ranks/games/lea_E'), {
+      name: 'schedulerRanks',
+      rankLeagueId: 'lea_E',
+      kind: 'games',
+      ...run
+    })
+    both(at('fields'), { name: 'fieldManager', ...run })
+    both(at('divisions/d'), {
+      name: 'scheduleDivision',
+      divisionId: 'd',
+      ...run
+    })
+    both(at('divisions/d/practices'), {
+      name: 'divisionPractices',
+      divisionId: 'd',
+      ...run
+    })
+    both(at('previews/p'), { name: 'schedulePreview', previewId: 'p', ...run })
+    both(at('practice-previews/p'), {
+      name: 'practicePreview',
+      previewId: 'p',
+      ...run
+    })
+    // With none, as before.
+    both('/groups/league/W/scheduler/leagues', {
+      name: 'schedulerLeagues',
+      leagueId: 'W'
+    })
+    // A league's seasons need a league.
+    expect(parseRoute('/groups/league/W/scheduler/seasons', '')).deep.equals({
+      name: 'autoScheduler',
+      leagueId: 'W'
+    })
+  })
+
+  it('name another league of the run beside it, and leave its own alone', () => {
+    const run = { leagueId: 'E', runLeagueId: 'W', runSeasonId: 'szn_S' }
+    both('/groups/league/W/scheduler/fields?seasonId=szn_S&fieldsLeagueId=E', {
+      name: 'fieldManager',
+      ...run
+    })
+    both(
+      '/groups/league/W/scheduler/divisions/d?seasonId=szn_S&divisionLeagueId=E',
+      { name: 'scheduleDivision', divisionId: 'd', ...run }
+    )
+    both(
+      '/groups/league/W/scheduler/divisions/d/practices?seasonId=szn_S&divisionLeagueId=E',
+      { name: 'divisionPractices', divisionId: 'd', ...run }
+    )
+    both('/groups/league/E/scheduler/fields', {
+      name: 'fieldManager',
+      leagueId: 'E'
+    })
+    for (const other of ['', 'W'])
+      expect(
+        parseRoute(
+          '/groups/league/W/scheduler/fields',
+          `?fieldsLeagueId=${other}`
+        )
+      ).deep.equals({ name: 'fieldManager', leagueId: 'W' })
+  })
+})

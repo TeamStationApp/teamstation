@@ -56,6 +56,7 @@ async function request(
     router(
       {
         url: path,
+        query: Object.fromEntries(new URL(path, 'http://demo').searchParams),
         method,
         body,
         headers: {},
@@ -199,6 +200,83 @@ describe('a league’s schedule setup, as installed apps read it', () => {
           name: 'Demo tem_x'
         })
       }
+    })
+  })
+})
+
+describe('a league’s schedule setup by season', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  const path = '/leagues/league/schedule-setup'
+  const run = {
+    leagues: [{ leagueId: 'other', seasonId: null }],
+    groups: [],
+    countInBoth: true
+  }
+
+  it('reads the season asked for, `none` for no season, or every division, and prunes the run against it', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const read = mock.method(setup, 'scheduleSetup', async () => ({
+      crossSchedule: run
+    }))
+    const prune = mock.method(setup, 'readableCrossSchedule', async () => ({
+      ...run,
+      leagues: []
+    }))
+    await withQueryReplies([], async db => {
+      const router = schedulingSetupRoutes(db)
+      for (const [query, seasonId] of [
+        ['', undefined],
+        ['?seasonId=szn_a', 'szn_a'],
+        ['?seasonId=none', null]
+      ] as const) {
+        expect(
+          await request(router, 'GET', undefined, true, path + query)
+        ).deep.equals({ crossSchedule: { ...run, leagues: [] } })
+        expect(read.mock.calls.at(-1)!.arguments.slice(1, 3)).deep.equals([
+          'league',
+          { seasonId }
+        ])
+        expect(prune.mock.calls.at(-1)!.arguments.slice(1)).deep.equals([
+          admin,
+          'league',
+          run,
+          seasonId
+        ])
+      }
+      for (const bad of ['sea_a', '', 'null'])
+        await assert.rejects(
+          request(router, 'GET', undefined, true, `${path}?seasonId=${bad}`),
+          { status: 400, message: 'Choose a season of this league.' }
+        )
+    })
+    expect(read.mock.callCount()).equals(3)
+  })
+
+  it('saves the run alone, and answers no run to any other save', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const saveRun = mock.method(
+      setup,
+      'saveCrossSchedule',
+      async (_db: unknown, _leagueId: string, value: unknown) => value
+    )
+    const save = mock.method(setup, 'saveScheduleSetup', async () => ({
+      leagueId: 'league',
+      crossSchedule: run
+    }))
+    await withQueryReplies([], async db => {
+      const router = schedulingSetupRoutes(db)
+      expect(
+        await request(router, 'PUT', { crossSchedule: run }, true, path)
+      ).deep.equals({ crossSchedule: run })
+      expect(save.mock.callCount()).equals(0)
+      const choice = { avoidHeadCoachConflicts: false, seasonId: 'szn_a' }
+      expect(await request(router, 'PUT', choice, true, path)).deep.equals({
+        leagueId: 'league'
+      })
+      expect(save.mock.calls[0].arguments[2]).deep.equals(choice)
+      expect(saveRun.mock.callCount()).equals(1)
     })
   })
 })

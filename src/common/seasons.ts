@@ -24,6 +24,11 @@ import {
  * server and in the app alike.
  */
 
+/** A league's season's id (`szn_`), the only id a season address or read takes. */
+export function isSeasonId(value: unknown): value is string {
+  return typeof value === 'string' && /^szn_[A-Za-z0-9_-]+$/.test(value)
+}
+
 const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
   asEither(asNull, cleaner)
 
@@ -107,6 +112,38 @@ export async function readEverySeason(
     seasons.push(...page.seasons)
     if (!page.more || page.seasons.length === 0) return seasons
   }
+}
+
+/**
+ * The season a league is in on `today` (`YYYY-MM-DD`): the one whose dates
+ * hold it; else the next to start; else the last to have ended. None for a
+ * league with no seasons. Of two that tie, the first given.
+ */
+export function currentSeason<
+  T extends Pick<SeasonSummary, 'startsOn' | 'endsOn'>
+>(seasons: readonly T[], today: string): T | undefined {
+  const best = (
+    among: readonly T[],
+    isBetter: (season: T, than: T) => boolean
+  ): T | undefined =>
+    among.reduce<T | undefined>(
+      (found, season) =>
+        found == null || isBetter(season, found) ? season : found,
+      undefined
+    )
+  return (
+    best(
+      seasons.filter(
+        ({ startsOn, endsOn }) => startsOn <= today && today <= endsOn
+      ),
+      (season, than) => season.startsOn > than.startsOn
+    ) ??
+    best(
+      seasons.filter(({ startsOn }) => startsOn > today),
+      (season, than) => season.startsOn < than.startsOn
+    ) ??
+    best(seasons, (season, than) => season.endsOn > than.endsOn)
+  )
 }
 
 /**
