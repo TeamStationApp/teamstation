@@ -63,14 +63,16 @@ export function UmpireSettingsCard({
       <ListCard>
         <ListRow
           title="Enable umpire management"
+          toggle
+          checked={settings?.management ?? false}
+          disabled={busy || settings == null}
+          onPress={() => {
+            update({ management: settings?.management !== true })
+          }}
           end={
             <Switch
-              accessibilityLabel="Enable umpire management"
               value={settings?.management ?? false}
               disabled={busy || settings == null}
-              onValueChange={management => {
-                update({ management })
-              }}
             />
           }
         />
@@ -128,15 +130,13 @@ export function UmpireSettingsCard({
           subtitleNumberOfLines={0}
           muted={disabled}
           disabled={disabled}
+          toggle
+          checked={settings?.credits ?? false}
+          onPress={() => {
+            update({ credits: settings?.credits !== true })
+          }}
           end={
-            <Switch
-              accessibilityLabel="Enable Team Credits"
-              value={settings?.credits ?? false}
-              disabled={disabled}
-              onValueChange={credits => {
-                update({ credits })
-              }}
-            />
+            <Switch value={settings?.credits ?? false} disabled={disabled} />
           }
         />
         {/* Each admin's own, so open before the league manages umpires. */}

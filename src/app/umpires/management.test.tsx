@@ -774,14 +774,60 @@ describe('management.test.tsx', () => {
     expect(settings).deep.equals({ management: true, credits: true })
     await press('Enable umpire management')
     expect(settings).deep.equals({ management: false, credits: true })
-    expect((target('Enable Team Credits') as HTMLInputElement).disabled).equals(
-      true
+    expect(target('Enable Team Credits').getAttribute('aria-checked')).equals(
+      'true'
     )
+    expect(target('Enable Team Credits').getAttribute('aria-disabled')).equals(
+      'true'
+    )
+    await press('Enable Team Credits')
+    expect(settings.credits).equals(true)
     await press('Manage Umpires')
     expect(opened).length(4)
     await press('Enable umpire management')
     expect(settings.credits).equals(true)
   })
+  for (const [label, saved] of [
+    ['Enable umpire management', { management: false }],
+    ['Enable Team Credits', { credits: true }]
+  ] as const)
+    it(`saves ${label} once however often its row is pressed`, async () => {
+      const f = fixture()
+      let settings = { management: true, credits: false }
+      const saves: unknown[] = []
+      let release!: () => void
+      f.client.umpireSettings = async () => settings
+      f.client.setUmpireSettings = async (_l, next) => {
+        saves.push(next)
+        await new Promise<void>(resolve => {
+          release = resolve
+        })
+        return (settings = { ...settings, ...next })
+      }
+      await mount(
+        <UmpireSettingsCard
+          client={f.client}
+          league="demo"
+          onOpen={() => undefined}
+        />
+      )
+      const was = target(label).getAttribute('aria-checked')
+      await press(label)
+      expect(target(label).getAttribute('aria-disabled')).equals('true')
+      await press(label)
+      await act(async () => {
+        target(label).dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+        )
+      })
+      expect(saves).deep.equals([saved])
+      await act(async () => {
+        release()
+      })
+      expect(target(label).getAttribute('aria-checked')).equals(
+        was === 'true' ? 'false' : 'true'
+      )
+    })
   it('ends with Send me notifications, under Enable Team Credits, open with management off', async () => {
     const f = fixture()
     f.client.umpireSettings = async () => ({
