@@ -44,6 +44,35 @@ function SplitLabel({ text }: { text: string }): React.ReactElement {
   )
 }
 
+/**
+ * Its children, drawn anew in place when what they show (`shows`) changes:
+ * the old fade out over the page as the new fade in, inside a
+ * `Reveal resizes` that eases the height between them. The first drawing
+ * stands there at once, and every later one fades in.
+ */
+function Redrawn({
+  shows,
+  children
+}: {
+  shows: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const fadeOut = useFadeOut()
+  return (
+    <Animated.View
+      key={shows}
+      entering={drawn.current ? FADE_IN : undefined}
+      exiting={fadeOut}
+    >
+      {children}
+    </Animated.View>
+  )
+}
+
 /** One row of a player's table: where it was played, and their line there. */
 interface SplitRow<T> {
   /** Null on the total. */
@@ -74,13 +103,6 @@ export function PlayerStatsTable(props: {
   const { stats, kind } = props
   const theme = useTheme()
   const total = stats[kind]
-  // Whether the table has been drawn: it stands there at once the first
-  // time, and every table that takes its place later fades in.
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
-  const fadeOut = useFadeOut()
   if (total == null) return null
   const by = stats.splits?.by ?? (isNarrowed(stats) ? 'game' : 'team')
   const rows: Array<SplitRow<BattingRow | PitchingRow>> =
@@ -102,11 +124,7 @@ export function PlayerStatsTable(props: {
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
         <Reveal resizes testID={`${kind}-stats-table`}>
-          <Animated.View
-            key={shownKey(stats, kind)}
-            entering={drawn.current ? FADE_IN : undefined}
-            exiting={fadeOut}
-          >
+          <Redrawn shows={shownKey(stats, kind)}>
             <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
               compact
               nameWidth={9.25}
@@ -146,12 +164,15 @@ export function PlayerStatsTable(props: {
                 )
               }}
             />
-          </Animated.View>
+          </Redrawn>
         </Reveal>
         {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
       </View>
       <Reveal resizes testID={`${kind}-stats-key-reveal`}>
-        <StatsKey kind={kind} flags={flags} />
+        {/* Its labels and AVG's meaning follow the flags alone. */}
+        <Redrawn shows={JSON.stringify(flags)}>
+          <StatsKey kind={kind} flags={flags} />
+        </Redrawn>
       </Reveal>
     </>
   )
@@ -196,23 +217,27 @@ function OpponentDivisionTable({
       resizes
       testID="opponent-division"
     >
-      <FrozenNameTable<OpponentDivisionSplit>
-        compact
-        nameWidth={9.25}
-        // Only a label with a division's name may wrap to a second line, as
-        // only a game's does in the table above.
-        rowHeight={
-          entries.some(entry => namesDivision(entry, entries))
-            ? 2.75
-            : undefined
-        }
-        heading={lstrings.player_stats_opponent_division}
-        rows={entries}
-        columns={columns}
-        rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
-        name={(entry, index) => <SplitLabel text={labels[index]} />}
-        rowLabel={(entry, index) => labels[index]}
-      />
+      <Redrawn
+        shows={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
+      >
+        <FrozenNameTable<OpponentDivisionSplit>
+          compact
+          nameWidth={9.25}
+          // Only a label with a division's name may wrap to a second line, as
+          // only a game's does in the table above.
+          rowHeight={
+            entries.some(entry => namesDivision(entry, entries))
+              ? 2.75
+              : undefined
+          }
+          heading={lstrings.player_stats_opponent_division}
+          rows={entries}
+          columns={columns}
+          rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
+          name={(entry, index) => <SplitLabel text={labels[index]} />}
+          rowLabel={(entry, index) => labels[index]}
+        />
+      </Redrawn>
     </Reveal>
   )
 }
