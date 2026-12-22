@@ -40,6 +40,7 @@ import {
 } from '../../../rigs/schedule/practiceRuns'
 import {
   atRest,
+  calendarOpen,
   calendarTo,
   DESKTOP,
   element,
@@ -53,6 +54,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function date(web: WebSession, day: string): Promise<void> {
+  await calendarOpen(web.page)
   const first = await web.page.evaluate(() =>
     Array.from(document.querySelectorAll('[aria-label]'))
       .map(el => String(el.getAttribute('aria-label')))
