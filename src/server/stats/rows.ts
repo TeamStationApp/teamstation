@@ -24,7 +24,12 @@ import {
   statDivisionJoin,
   statDivisionOn
 } from '../seasons/crossDivision'
-import { DEFAULT_ERA_INNINGS, type GameStatRule, type StatRow } from '../stats'
+import {
+  type AdvancedSide,
+  DEFAULT_ERA_INNINGS,
+  type GameStatRule,
+  type StatRow
+} from '../stats'
 
 /**
  * The stored stat lines, for whatever a screen is asking about.
@@ -63,6 +68,12 @@ export interface StatRowFilter {
   noCountedDivision?: boolean
   /** Games against a team of this division, as the game was locked. */
   opponentDivisionId?: string
+  /**
+   * Read the advanced counts of each row's batting, its pitching or both,
+   * for `advancedTotals`. They are most of the row, so a caller that draws
+   * none, or one side's alone, leaves the rest in the database.
+   */
+  advanced?: AdvancedSide | 'both'
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -248,6 +259,16 @@ export async function statRows(
       opponentDivisionId.as('opponentDivisionId'),
       'opponent_divisions.name as opponentDivisionName'
     ])
+    .$if(filter.advanced === 'batting' || filter.advanced === 'both', read =>
+      read.select(
+        sql`game_player_stats.advanced -> 'batting'`.as('advancedBatting')
+      )
+    )
+    .$if(filter.advanced === 'pitching' || filter.advanced === 'both', read =>
+      read.select(
+        sql`game_player_stats.advanced -> 'pitching'`.as('advancedPitching')
+      )
+    )
 
   if (filter.visibleGames != null) {
     const allowed = visibleGamesWhere(filter.visibleGames)

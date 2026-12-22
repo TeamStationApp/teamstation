@@ -83,6 +83,8 @@ function sources(dir) {
 // `lineup`'s `withEmptySpots` answers a short order's full one, a new list.
 // `sideSwap`'s `pregameRecord` tells whether a stored record is still before
 // the first pitch.
+// `park`'s `DIRT_EDGE` is where the drawn infield's dirt ends, as the stats
+// judge a ball that reached the outfield.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
@@ -99,7 +101,8 @@ const READ_ONLY_EXPORTS = {
   ],
   storedNames: ['namesIn', 'withNames'],
   importedRecord: ['isTurnAtBat'],
-  sideSwap: ['pregameRecord']
+  sideSwap: ['pregameRecord'],
+  park: ['DIRT_EDGE']
 }
 
 function imports(text) {

@@ -16,6 +16,12 @@ export const PARK: ParkProfile = {
   outfieldHalfAngle: Math.PI / 3.5
 }
 
+/**
+ * Outer edge of the skinned infield, where dirt meets outfield grass, in the
+ * same units as `PARK`.
+ */
+export const DIRT_EDGE = 47.5
+
 export type HomeRunKind = 'out-of-park' | 'in-park'
 
 /** The visible fence is the boundary: a ball on it stayed in play. */

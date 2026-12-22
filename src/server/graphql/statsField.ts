@@ -125,12 +125,12 @@ const Group = new GraphQLEnumType({
     SIDE: { value: 'side', description: 'Home or away' },
     OUTS: {
       value: 'outs',
-      description: 'Outs when the plate appearance began'
+      description: "Outs just before the plate appearance's result"
     },
     RUNNERS: {
       value: 'runners',
       description:
-        'Who was on base when it began: empty, first (first alone), scoringPosition (second or third, not loaded), loaded'
+        'Who was on base just before its result: empty, first (first alone), scoringPosition (second or third, not loaded), loaded'
     },
     FIRST_PITCH: {
       value: 'firstPitch',
@@ -191,7 +191,7 @@ const Filter = new GraphQLInputObjectType({
     outs: {
       type: new GraphQLList(new GraphQLNonNull(GraphQLInt)),
       description:
-        'Outs when the plate appearance began (0, 1 or 2), any of these; a plate appearance whose outs are not known matches none'
+        'Outs just before the result of the plate appearance (0, 1 or 2), any of these; a plate appearance whose outs are not known matches none'
     },
     runners: { type: Runners },
     firstPitch: { type: FirstPitch }
@@ -297,7 +297,7 @@ function splitType(types: Types): GraphQLObjectType {
           row.gameId == null ? null : { id: row.gameId }
       },
       side: { type: GraphQLString },
-      outs: { type: GraphQLInt, description: 'Outs when it began' },
+      outs: { type: GraphQLInt, description: 'Outs just before its result' },
       runners: { type: GraphQLString },
       firstPitch: { type: GraphQLString },
       games: count,
@@ -329,7 +329,7 @@ function splitType(types: Types): GraphQLObjectType {
       pitches: {
         ...count,
         description:
-          'Pitches seen by the batter, or thrown by the pitcher, outs on the bases ending an inning included'
+          'Pitches seen by the batter, or thrown by the pitcher, outs on the bases ending an inning included. Split by outs or runners, a pitcher’s are counted by those as each was thrown'
       },
       pitchedPa: {
         ...count,
@@ -404,7 +404,7 @@ export function statsField(
   return {
     type: new GraphQLList(new GraphQLNonNull(splitType(types))),
     description:
-      'Batting or pitching, split by player, team, opponent, division, game, home or away, the outs and runners each plate appearance began with, and its first pitch; filtered by any of them and by dates. Only games you may open count.',
+      'Batting or pitching, split by player, team, opponent, division, game, home or away, the outs and runners just before each plate appearance’s result, and its first pitch; filtered by any of them and by dates. Only games you may open count.',
     args: {
       perspective: {
         type: new GraphQLNonNull(Perspective),

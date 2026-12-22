@@ -14,6 +14,7 @@
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
 - changed: While scoring, Done over the pitch buttons fades in and out; on the phones so does the walk-up song button
 - changed: The box score beside the field grows as a team's lineup arrives late
+- changed: Stats queries split by outs or by runners on base count each plate appearance by the outs and runners just before its result, and a pitcher's pitches by those as each was thrown, as MLB does; pitches after a pitching change nobody recorded are the new pitcher's
 - changed: Tests: the conversation's light, dark and large text checks run on an iPhone, set through Mason, instead of being Blocked; all but the text size, which no command reads, are read back from the phone
 - changed: Tests: the paused game video is checked by its state, controls hidden and playhead still, and no longer against a picture
 - changed: Tests: the tab bar's dark appearance test sets an iPhone that is on a fixed light or dark appearance through Mason, and fails unless it is back as the test found it

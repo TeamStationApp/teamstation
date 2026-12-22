@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { captureException } from '@sentry/node'
 import type { Kysely } from 'kysely'
 
+import { exitVelocityOf } from '../../common/battedBall'
+import type { GumboPlay } from '../../common/gumboPlay'
 import type { RadarSettings } from '../../common/nodeSettings'
 import {
   type RadarReading,
@@ -14,6 +16,7 @@ import {
 import type { Database } from '../db/database'
 import { radarSettings } from '../nodeSettings'
 import { notifyPlaysChanged } from '../socket/gameChanges'
+import { requestGameStats } from '../statsBuilder/request'
 
 /** Query only the requested pitches' windows, using explicit packet metadata. */
 export async function radarReadings(
@@ -82,6 +85,7 @@ export async function refreshRadarSpeeds(
         ? withRadarSpeeds
         : withRadarSpeedsKeepingOwn
     let changed = false
+    let exitChanged = false
     for (const row of rows) {
       const gumbo = speeds(row.gumbo, readings, settings, row.gumbo)
       if (isDeepStrictEqual(gumbo, row.gumbo)) continue
@@ -91,6 +95,11 @@ export async function refreshRadarSpeeds(
         .where('id', '=', row.id)
         .execute()
       changed = true
+      if (
+        exitVelocityOf(gumbo as GumboPlay) !==
+        exitVelocityOf(row.gumbo as GumboPlay)
+      )
+        exitChanged = true
     }
     const currentPlay = withRadarSpeeds(
       game.currentPlay,
@@ -106,6 +115,10 @@ export async function refreshRadarSpeeds(
         .execute()
       await notifyPlaysChanged(trx, gameId)
     }
+    // A stored ball's exit velocity decides whether it was hard hit, and its
+    // game may already be built. No stat reads a pitch's speed, and the open
+    // at-bat's own post asks for its game.
+    if (exitChanged) await requestGameStats(trx, gameId)
   })
 }
 

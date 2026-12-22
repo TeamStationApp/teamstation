@@ -19,6 +19,7 @@ import {
   drain,
   earliestRetryAt
 } from './builder'
+import { ALL_GAMES } from './request'
 
 const MAX_TIMER_MS = 60_000
 
@@ -94,6 +95,13 @@ export async function runStatsBuilder(
   let stopped = false
   /** The first drain is over, however it went. */
   let started = false
+  /**
+   * A division's hard-hit speed may have changed since a drain last looked
+   * for games counted by an old one: at the start, after a gap in the feed,
+   * and on the notice a change sends. Looking reads every game a radar read,
+   * so no other drain does. A drain that fails leaves it due.
+   */
+  let speedsDue = true
   /** Only the latest scheduleTimer may arm a timeout. */
   let scheduleGen = 0
   /** Last delay passed to setTimeout; tests read this. */
@@ -163,7 +171,14 @@ export async function runStatsBuilder(
       try {
         do {
           pokedDuringDrain = false
-          await drain(db, clock, options.afterRead, () => stopped)
+          const speeds = speedsDue
+          speedsDue = false
+          try {
+            await drain(db, clock, options.afterRead, () => stopped, speeds)
+          } catch (error) {
+            speedsDue ||= speeds
+            throw error
+          }
           // eslint-disable-next-line no-unmodified-loop-condition -- stop() sets it while drain() is awaited
         } while (pokedDuringDrain && !stopped)
       } finally {
@@ -190,9 +205,14 @@ export async function runStatsBuilder(
   }
   // The first drain is below, once the channel is in place.
   const subscription = feed.subscribe('game_stats', {
-    onPayload: poke,
+    onPayload: payload => {
+      if (payload === ALL_GAMES) speedsDue = true
+      poke()
+    },
     onListening: first => {
-      if (!first) poke()
+      if (first) return
+      speedsDue = true
+      poke()
     }
   })
   await subscription.listening

@@ -5,6 +5,7 @@ import {
   isRecordedPitch,
   pitchCall,
   pitchStrike,
+  pitchSwing,
   strikeoutLooking
 } from './pitchStrike'
 
@@ -45,6 +46,40 @@ describe('strikes thrown', function () {
       expect(pitchStrike({ code }), code).equals(0)
     for (const code of [undefined, 3, '?'])
       expect(pitchStrike({ code })).equals(null)
+  })
+})
+
+describe('swings and misses', function () {
+  it('knows a swing, a miss and a pitch taken by the code', function () {
+    for (const code of ['S', 'W', 'T', 'M', 'O', 'Q'])
+      expect(pitchSwing({ code }), code).deep.equals({
+        swing: true,
+        miss: true
+      })
+    for (const code of ['F', 'L', 'R', 'X', 'D', 'E'])
+      expect(pitchSwing({ call: { code } }), code).deep.equals({
+        swing: true,
+        miss: false
+      })
+    for (const code of ['C', 'B', '*B', 'H', 'P', 'I'])
+      expect(pitchSwing({ code }), code).deep.equals({
+        swing: false,
+        miss: false
+      })
+  })
+  it('is unknown where the record cannot say, and for no pitch', function () {
+    for (const code of ['K', '?', undefined, 'VB', 'AC'])
+      expect(pitchSwing({ code }), String(code)).equals(null)
+    expect(pitchSwing({ isStrike: true })).equals(null)
+    // The scorer's dropped third strike never asks which it was.
+    expect(pitchSwing({ code: 'S' }, 'Dropped Third Strike')).equals(null)
+    expect(
+      pitchSwing({ code: 'S', description: 'Dropped Third Strike' })
+    ).equals(null)
+    expect(pitchSwing({ code: 'C' }, 'Dropped Third Strike')).deep.equals({
+      swing: false,
+      miss: false
+    })
   })
 })
 

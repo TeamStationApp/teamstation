@@ -163,7 +163,7 @@ async function seed(f: GuardianFixture): Promise<ApiFixture> {
 
   // The plate appearances behind Alfonso's lines and Ben's pitching in the
   // Hawks' home game, and Alfonso's in the Comets' game: the state each
-  // began in, and what came of it.
+  // one's result came in, and what it was.
   const pa = (
     atBatIndex: number,
     batter: number | null,
@@ -250,7 +250,40 @@ async function seed(f: GuardianFixture): Promise<ApiFixture> {
       firstPitchThrown: null,
       pitchesThrown: 2
     },
-    pa(6, null, 202, f.teamB, f.teamA, { outs: 2, first: 'ball' }, strikeout),
+    // Its first pitch came with one out and a runner on, caught stealing
+    // before the next: a row of its own.
+    {
+      ...pa(
+        6,
+        null,
+        202,
+        f.teamB,
+        f.teamA,
+        { outs: 2, first: 'ball' },
+        strikeout
+      ),
+      pitchesThrown: 2
+    },
+    {
+      ...pa(
+        6,
+        null,
+        202,
+        f.teamB,
+        f.teamA,
+        {
+          outs: 1,
+          on: ['1B'],
+          first: 'ball'
+        },
+        {}
+      ),
+      isPa: false,
+      ab: 0,
+      pitches: 0,
+      firstPitchThrown: null,
+      pitchesThrown: 1
+    },
     // Cody Decker comes in and picks a runner off: an out, and no batter.
     {
       ...pa(
