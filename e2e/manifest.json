@@ -53241,6 +53241,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53249,7 +53251,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53287,6 +53290,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53295,7 +53300,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53333,6 +53339,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53341,7 +53349,57 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-modal",
+      "file": "e2e/tests/schedule/auto-scheduler/build-modal.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-modal#named-passes",
+      "title": "A schedule build shows in a modal with its log, Cancel and the time limit, the Auto-Scheduler offers the previous preview, and a large preview publishes in seconds",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
+        "src/common/scheduler/**",
+        "src/server/autoScheduler/**",
+        "src/server/groups/rights.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "packed-league",
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53379,6 +53437,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53387,7 +53447,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53425,6 +53486,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53433,7 +53496,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53471,6 +53535,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53479,7 +53545,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
