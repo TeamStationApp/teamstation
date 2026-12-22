@@ -13,7 +13,7 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TimedBlackout } from '../../common/blackouts'
 import type { WindowPeriod } from '../../common/windowPeriods'
-import { CROSS_FADE } from './presenceMotion'
+import { CROSS_FADE, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 interface Scope {
@@ -150,8 +150,12 @@ export function useNudge(): () => void {
   return useContext(MoveScopeContext).nudge
 }
 
-/** Past the fade out of what the same press took away. */
+/**
+ * Past the fade out of what the same press took away, and past the move of
+ * what was below it, which the line's going would start again.
+ */
 const FADED_MS = 200
+const WEB_FADED_MS = MOVE_FADE_MS + 40
 
 /**
  * What a page's error line says. With Reduce Motion on, one that goes stays
@@ -165,9 +169,12 @@ export function useErrorLine(error: string): string {
   const going = reduced && error === '' && line !== ''
   useEffect(() => {
     if (!going) return
-    const timer = setTimeout(() => {
-      setLine('')
-    }, FADED_MS)
+    const timer = setTimeout(
+      () => {
+        setLine('')
+      },
+      Platform.OS === 'web' ? WEB_FADED_MS : FADED_MS
+    )
     return () => {
       clearTimeout(timer)
     }
@@ -193,6 +200,7 @@ export function useMovedAround(
 } {
   const reduced = useMotionPreference(true)
   const { arrangement } = useContext(MoveScopeContext)
+  const moveFade = Platform.OS === 'web' ? MOVE_FADE : CROSS_FADE
   // The arrangement and the sizes of the last commit.
   const last = useRef({ arrangement, sizes })
   // On the phones, what the last change gave, until the next frame.
@@ -222,7 +230,7 @@ export function useMovedAround(
     })
   })
   return {
-    moved: reduced && resized != null ? CROSS_FADE : undefined,
+    moved: reduced && resized != null ? moveFade : undefined,
     resized: resized ?? NOTHING
   }
 }

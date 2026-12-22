@@ -91,10 +91,10 @@ describe('what moves with a page', () => {
       expect(await told('')).equals(reduced ? 'Refused' : '')
       // Another one meanwhile takes its place at once, and stays.
       expect(await told('Refused again')).equals('Refused again')
-      await settle(260)
+      await settle(420)
       expect(find('line').textContent).equals('Refused again')
       await told('')
-      await settle(260)
+      await settle(420)
       expect(find('line').textContent).equals('')
       await unmount()
     }
