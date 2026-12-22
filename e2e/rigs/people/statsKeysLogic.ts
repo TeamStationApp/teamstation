@@ -188,6 +188,86 @@ export function lbfpScript(
   `
 }
 
+/** A figure a view must show: in `table`, in the row whose name holds `row`. */
+export interface ShownFigure {
+  table: 'batting-stats' | 'batting-risp' | 'pitching-stats' | 'pitching-risp'
+  row: string
+  label: string
+  figure: string
+}
+
+/** A column each view's table alone has. */
+const VIEW_LABELS = {
+  simple: { batting: 'OPS', pitching: 'ERA' },
+  advanced: { batting: 'QAB', pitching: 'LOO' }
+}
+
+/**
+ * Whether a team's or player's page shows both its sections in `view`: both
+ * pills offer the other one, each table has that view's columns, the
+ * scoring-position tables stand under the advanced ones alone, each key
+ * defines its tables' columns, no pitching table has LBFP where the view or
+ * the page has none, and `figures` are there. Then scrolls every table's
+ * figures to their last column, which must leave its names and its pill where
+ * they stood; at least one must have scrolled when `scrolls`.
+ */
+export function statsViewScript(
+  view: 'simple' | 'advanced',
+  figures: ShownFigure[] = [],
+  scrolls = false
+): string {
+  const other = view === 'simple' ? 'Advanced' : 'Simple'
+  return `
+    const labels = ${scriptLiteral(VIEW_LABELS)};
+    const figures = ${scriptLiteral(figures)};
+    const shown = node => !node.closest('[aria-hidden="true"],[inert]');
+    const one = id => {
+      const found = [...document.querySelectorAll('[data-testid="'+id+'"]')].filter(shown);
+      if (found.length !== 1) throw Error(found.length + ' of ' + id);
+      return found[0];
+    };
+    const read = id => {
+      const drawn = one(id + '-table').querySelectorAll('[data-testid="frozen-figures"]');
+      if (drawn.length !== 1) throw Error(drawn.length + ' tables in ' + id);
+      const lines = [...drawn[0].firstElementChild.firstElementChild.children].map(line => [...line.children].map(cell => cell.textContent));
+      const names = drawn[0].parentElement.querySelector('[data-testid="frozen-names"]');
+      return { scroller: drawn[0], names, head: lines[0], lines };
+    };
+    const place = node => { const box = node.getBoundingClientRect(); return [box.left, box.top, box.width].map(Math.round).join(' '); };
+    let scrolled = 0;
+    for (const kind of ['batting', 'pitching']) {
+      const pill = one(kind + '-stats-view');
+      if (pill.textContent !== ${scriptLiteral(other)}) throw Error(kind + ' pill reads ' + pill.textContent);
+      const table = read(kind + '-stats');
+      for (const [of, label] of Object.entries(labels).map(([of, own]) => [of, own[kind]]))
+        if (table.head.includes(label) !== (of === ${scriptLiteral(view)})) throw Error(kind + ' has ' + table.head);
+      const drawn = [table];
+      const risp = [...document.querySelectorAll('[data-testid="'+kind+'-risp-table"]')].filter(shown);
+      if (${String(view === 'advanced')}) drawn.push(read(kind + '-risp'));
+      else if (risp.length > 0) throw Error('A scoring-position table in the simple view');
+      const key = one(kind + '-stats-key').textContent;
+      for (const { head } of drawn)
+        for (const label of head) if (!key.includes(label + ' - ')) throw Error(kind + ' key lacks ' + label);
+      for (const { scroller, names } of drawn) {
+        const before = [place(pill), place(names)];
+        scroller.scrollLeft = scroller.scrollWidth;
+        if (scroller.scrollLeft > 0) scrolled++;
+        const after = [place(pill), place(names)];
+        if (String(before) !== String(after)) throw Error(kind + ' moved from ' + before + ' to ' + after);
+      }
+    }
+    if (${String(scrolls)} && scrolled === 0) throw Error('No table scrolled');
+    for (const { table, row, label, figure } of figures) {
+      const { head, lines, names } = read(table);
+      const at = [...names.children].findIndex((name, index) => index > 0 && name.textContent.includes(row));
+      if (at < 0) throw Error('No ' + row + ' in ' + table);
+      const got = lines[at][head.indexOf(label)];
+      if (got !== figure) throw Error(table + ' ' + row + ' ' + label + ' is ' + got);
+    }
+    return 'PASS';
+  `
+}
+
 /** Whether maestro-d's answer to one of these scripts is its PASS. */
 export function passed(result: unknown): boolean {
   return (JSON.stringify(result) ?? '').includes('PASS')

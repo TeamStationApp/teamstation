@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ScrollView,
   type StyleProp,
@@ -7,7 +7,15 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
-import Animated from 'react-native-reanimated'
+import Animated, {
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import {
   COMPACT_COLUMN_GAP_REM,
@@ -16,7 +24,8 @@ import {
   statColumnWidths
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import type { RowMotion } from './presenceMotion'
+import { afterDrawn } from './afterDrawn'
+import { EASE_OUT, type RowMotion } from './presenceMotion'
 import { usePaneWidth } from './useBreakpoint'
 
 /** Every stat table's row, the height of the team page's tables. */
@@ -52,7 +61,8 @@ export function FrozenNameTable<T>({
   nameMaxWidth,
   columnWidth,
   sideways,
-  motion
+  motion,
+  later
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -99,6 +109,15 @@ export function FrozenNameTable<T>({
    * leave (`useRowMotion`). A table given none draws each change at once.
    */
   motion?: RowMotion
+  /**
+   * For a long table drawn anew: its rows from the one at `from` on are held
+   * back until `drawn`. The table is as tall and its columns as wide without
+   * them, so they come in where they belong and move nothing: from under one
+   * view a half, in the colour of the `ground` the table stands on, which
+   * fades and goes. They are rows like the first ones, which a change of the
+   * rows keeps by their keys whichever side of `from` it takes them to.
+   */
+  later?: { from: number; drawn: boolean; ground: string }
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -164,6 +183,48 @@ export function FrozenNameTable<T>({
         {column.value(row)}
       </Text>
     ))
+  const first = later?.from ?? rows.length
+  const held = later?.drawn === false
+  // Whether they were held back as the table was first drawn, or never were.
+  const [covers] = useState(held)
+  // Both halves' covers fade by one value, so they are never apart.
+  const cover = useSharedValue(1)
+  useEffect(() => {
+    if (!covers || held) return
+    return afterDrawn(() => {
+      // The same with Reduce Motion on: nothing moves.
+      cover.value = withTiming(0, {
+        duration: 160,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.Never
+      })
+    })
+  }, [cover, covers, held])
+  /**
+   * One half's rows, with room as tall for those held back, then the cover
+   * they come in from under. Rows that join after that stand, as in any table.
+   */
+  const half = (
+    draw: (row: T, index: number) => React.ReactElement
+  ): React.ReactNode => (
+    <>
+      {(held ? rows.slice(0, first) : rows).map(draw)}
+      {held && rows.length > first && (
+        <View
+          testID="later-rows"
+          style={{ height: height.height * (rows.length - first) }}
+        />
+      )}
+      {covers && later?.drawn === true && (
+        <LaterCover
+          opacity={cover}
+          ground={later.ground}
+          top={height.height * (first + 1)}
+          height={height.height * Math.max(0, rows.length - first)}
+        />
+      )}
+    </>
+  )
   return (
     <View style={styles.table}>
       <View
@@ -189,7 +250,7 @@ export function FrozenNameTable<T>({
         <Row motion={motion} style={[nameRow, ...head]}>
           <Text style={headingStyle}>{heading}</Text>
         </Row>
-        {rows.map((row, index) => (
+        {half((row, index) => (
           <Row
             key={rowKey(row, index)}
             motion={motion}
@@ -246,7 +307,7 @@ export function FrozenNameTable<T>({
               </Text>
             ))}
           </Row>
-          {rows.map((row, index) => (
+          {half((row, index) => (
             <Row
               key={rowKey(row, index)}
               motion={motion}
@@ -280,6 +341,44 @@ function Row(props: {
     </Animated.View>
   )
 }
+
+/**
+ * The ground drawn over a half's later rows as they are first drawn, which
+ * fades to show them and is then gone. One view fades however many rows
+ * there are: on the phone, each frame of an animated view draws a copy of it
+ * and all it holds, and one that has settled goes on costing every commit.
+ */
+function LaterCover(props: {
+  opacity: SharedValue<number>
+  ground: string
+  top: number
+  height: number
+}): React.ReactElement | null {
+  const { opacity, ground, top, height } = props
+  const [gone, setGone] = useState(false)
+  useAnimatedReaction(
+    () => opacity.value === 0,
+    faded => {
+      if (faded) scheduleOnRN(setGone, true)
+    }
+  )
+  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  if (gone) return null
+  return (
+    <Animated.View
+      testID="later-cover"
+      aria-hidden
+      style={[COVER, { top, height, backgroundColor: ground }, fading]}
+    />
+  )
+}
+
+const COVER = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  pointerEvents: 'none'
+} satisfies ViewStyle
 
 const getStyles = cacheStyles((theme: Theme) => ({
   table: { flexDirection: 'row' },

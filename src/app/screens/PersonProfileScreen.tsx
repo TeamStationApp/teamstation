@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   PersonProfile,
@@ -8,7 +9,10 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { Role } from '../../common/roles'
-import { PersonMessageButton } from '../chat/PersonMessageButton'
+import {
+  type MessageRow,
+  PersonMessageButton
+} from '../chat/PersonMessageButton'
 import {
   Button,
   Card,
@@ -20,6 +24,7 @@ import {
 } from '../components'
 import { type RoleRowKind, RoleRows } from '../components/RoleRows'
 import { useSceneReveals } from '../components/sceneShown'
+import { useFadedChange } from '../components/useFadedChange'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -67,6 +72,10 @@ export function PersonProfileScreen(
   const [error, setError] = useState<string | undefined>()
   const [readError, setReadError] = useState<string>()
   const [savedUnavailable, setSavedUnavailable] = useState(false)
+  // What the Message row draws, and whether its last DM failed: told only
+  // with Reduce Motion on, when the page waits for both.
+  const [messageDrawn, setMessageDrawn] = useState<MessageRow>()
+  const [messageFailed, setMessageFailed] = useState<boolean>()
 
   const begin = useLatestRequest()
   const beginWrite = useLatestRequest()
@@ -208,6 +217,23 @@ export function PersonProfileScreen(
     }
   }
 
+  // With Reduce Motion on, the Message row and its failed line, which move all
+  // that is under the card, wait for the page to have faded out. The row it
+  // comes with (a button that waits for no answer) stands with it: what its
+  // button first tells is what is there already.
+  const page = useFadedChange(
+    { message: messageDrawn, messageFailed },
+    JSON.stringify([messageDrawn ?? 'none', messageFailed ?? false]),
+    `${kind}:${id}:${userId}:${String(profile != null)}:${String(messageDrawn == null)}`
+  )
+  // The button goes with the page, and the next one tells its own.
+  const drawnAt = profile != null
+  useEffect(() => {
+    if (drawnAt) return
+    setMessageDrawn(undefined)
+    setMessageFailed(undefined)
+  }, [drawnAt])
+
   if (profile == null)
     return (
       <Screen>
@@ -244,7 +270,7 @@ export function PersonProfileScreen(
   const name = person.fullName ?? person.shortName
   return (
     <Screen>
-      <View style={styles.page}>
+      <Animated.View style={[styles.page, page.style]}>
         <Card>
           <View style={styles.hero}>
             <PersonEmblem
@@ -263,15 +289,19 @@ export function PersonProfileScreen(
             </View>
           </View>
           {props.onOpenChat != null && (
-            <View style={styles.heroAction}>
-              <PersonMessageButton
-                key={person.userId}
-                client={client}
-                userId={person.userId}
-                name={name}
-                onOpenChat={props.onOpenChat}
-              />
-            </View>
+            <PersonMessageButton
+              key={person.userId}
+              client={client}
+              userId={person.userId}
+              name={name}
+              onOpenChat={props.onOpenChat}
+              // The card leaves no gap of its own: the row's look has it.
+              row={{ gapBefore: 0, style: styles.heroAction }}
+              onDrawn={setMessageDrawn}
+              shown={page.value.message}
+              onFailed={setMessageFailed}
+              failureShown={page.value.messageFailed}
+            />
           )}
         </Card>
 
@@ -364,7 +394,7 @@ export function PersonProfileScreen(
             />
           </View>
         ))}
-      </View>
+      </Animated.View>
     </Screen>
   )
 }
@@ -392,7 +422,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   heroText: { flex: 1, gap: theme.rem(theme.spaceXsRem) },
   // The Message pill, on a line of its own at the card's bottom right.
   heroAction: {
-    alignSelf: 'flex-end',
     marginTop: theme.rem(theme.spaceSmRem)
   },
   name: {
