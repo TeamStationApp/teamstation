@@ -303,6 +303,7 @@ export function basicScrub(options: BasicOptions): TargetedScenario {
           actions.shift()
           const watcher = scrubbed[due.watcher]
           let did: string
+          const beganAt = session.now()
           try {
             did = await act(watcher, due.action, random)
           } catch (error) {
@@ -320,7 +321,10 @@ export function basicScrub(options: BasicOptions): TargetedScenario {
             continue
           }
           const actedAt = session.now()
-          quiet.push([actedAt - 2000, actedAt + SETTLE_MS])
+          // Chrome's own from the action's start: a rapid scrub seeks for
+          // seconds before it is done. Nobody touches Chrome during another's.
+          const quietFrom = watcher === chrome ? beganAt : actedAt
+          quiet.push([quietFrom - 2000, actedAt + SETTLE_MS])
           const back = await waitFor(
             async () => {
               const look = await session.look(watcher)

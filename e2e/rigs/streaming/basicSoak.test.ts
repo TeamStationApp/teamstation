@@ -302,6 +302,63 @@ describe('the basic streaming soak', function () {
     )
   })
 
+  /**
+   * How Chrome's frames are judged when they stop for 1.2 s this long after
+   * each 8 s rapid scrub of this watcher begins.
+   */
+  const judgeStall = async (
+    stallAfterMs: number,
+    role = 'chrome'
+  ): Promise<string[]> => {
+    const fake = fakeSession()
+    const chrome = fake.session.watchers.find(w => w.role === 'chrome')!
+    const scrubbed = fake.session.watchers.find(w => w.role === role)!
+    const stalls: Array<[number, number]> = []
+    scrubbed.surface.rapidScrub = async () => {
+      const from = fake.clock.t + stallAfterMs
+      stalls.push([from, from + 1200])
+      fake.clock.t += 8000
+    }
+    let last = T0
+    chrome.evaluate = async script => {
+      if (script !== FRAME_DRAIN_SCRIPT) return 'installed'
+      const rows: unknown[] = []
+      for (; last < fake.clock.t; last += 33) {
+        if (stalls.some(([from, to]) => last > from && last < to)) continue
+        for (const angle of BASIC_ANGLES)
+          rows.push([angle, last, 0, last, last % 86_400_000])
+      }
+      return JSON.stringify(rows)
+    }
+    await basicScrub({
+      minutes: 6,
+      random: () => 0.5,
+      actions: ['rapidScrub'],
+      memory: false
+    }).run({
+      ...fake.session,
+      watchers: [...new Set([chrome, scrubbed])]
+    })
+    expect(stalls.length).greaterThan(0)
+    return fake.steps
+      .filter(s => s.step.startsWith('frames-'))
+      .map(s => s.verdict)
+  }
+
+  it('leaves out a stall inside Chrome’s own scrub however long the scrub takes, and counts one away from it', async function () {
+    expect(new Set(await judgeStall(1000))).deep.equals(new Set(['passed']))
+    expect(new Set(await judgeStall(40_000))).deep.equals(new Set(['failed']))
+  })
+
+  it('counts a stall in Chrome while another watcher is scrubbed, but for the last two seconds', async function () {
+    expect(new Set(await judgeStall(1000, 'iphone'))).deep.equals(
+      new Set(['failed'])
+    )
+    expect(new Set(await judgeStall(6500, 'iphone'))).deep.equals(
+      new Set(['passed'])
+    )
+  })
+
   it('keeps waiting through a look whose motion is unknown, and judges the next', async function () {
     const fake = fakeSession()
     const look = fake.session.look
