@@ -472,6 +472,17 @@ describe('stat lines by the game’s rules', function () {
       statLines(plays, { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 })
         .batting[1]
     ).includes({ pa: 1, k: 1 })
+    // A foul-out the rules count as no strikeout stays the pinch hitter's.
+    const fouled = structuredClone(plays)
+    const out = fouled.find(each => each.result.eventType === 'strikeout')!
+    out.source.teamstation.foulOut = true
+    const notK = statLines(fouled, {
+      ...BASEBALL_GAME_RULES.rules,
+      strikesForOut: 2,
+      foulOutIsStrikeout: false
+    })
+    expect(notK.batting[19]).includes({ pa: 1, ab: 1, k: 0 })
+    expect(notK.batting[1]).equals(undefined)
   })
 
   it('gives no pitcher an automatic out', function () {

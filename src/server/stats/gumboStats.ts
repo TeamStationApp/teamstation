@@ -590,9 +590,11 @@ export function gameStatLines(
     }
 
     // A strikeout completed by a pinch hitter sent in at two strikes is the
-    // batter's he replaced: its plate appearance, at-bat and strikeout.
+    // batter's he replaced: its plate appearance, at-bat and strikeout. A
+    // foul-out the rules count as no strikeout stays the pinch hitter's.
+    const isK = isPa && countsAsK(eventType, play, rules)
     let strikeoutId = batterId
-    if (isPa && STRIKEOUTS.has(eventType) && matchup.batter != null) {
+    if (isK && matchup.batter != null) {
       const replaced = strikeoutReplaced(
         play,
         matchup.batter,
@@ -626,7 +628,6 @@ export function gameStatLines(
     const allOuts = outsAfter - outsBefore
     const outsDelta = autoOut ? 0 : Math.max(0, allOuts - detail.outsAdded)
     outsBefore = outsAfter
-    const isK = isPa && countsAsK(eventType, play, rules)
 
     // An out made before a pitching change in the middle of a plate
     // appearance is the pitcher's who was on the mound at its event: the one

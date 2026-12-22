@@ -1847,6 +1847,54 @@ describe('gameStatLines counts by the game’s rules', function () {
     )
   })
 
+  it('leaves a pinch hitter’s foul-out with him where it is no strikeout', function () {
+    const play = detailed(
+      {
+        ...paPlay('strikeout', { batter: 2, isOut: true, outs: 1 }),
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: { eventType: 'strikeout', runner: { id: 2 } }
+          }
+        ],
+        playEvents: [
+          {
+            index: 1,
+            details: { eventType: 'offensive_substitution' },
+            count: { balls: 0, strikes: 1 },
+            player: { id: 2 },
+            replacedPlayer: { id: 1 }
+          }
+        ]
+      },
+      { foulOut: true }
+    )
+    const notK = gameStatLines(
+      [play],
+      teams,
+      known,
+      undefined,
+      withRules(IPRIDE_C, { strikesForOut: 2, foulOutIsStrikeout: false })
+    )
+    if (notK.kind !== 'lines') throw new Error(notK.detail)
+    expect(notK.lines.find(entry => entry.gumboId === 2)).deep.equals(
+      line(2, 'away', { pa: 1, ab: 1 })
+    )
+    expect(notK.lines.find(entry => entry.gumboId === 1)).equals(undefined)
+    const k = gameStatLines(
+      [play],
+      teams,
+      known,
+      undefined,
+      withRules(IPRIDE_C, { strikesForOut: 2, foulOutIsStrikeout: true })
+    )
+    if (k.kind !== 'lines') throw new Error(k.detail)
+    expect(k.lines.find(entry => entry.gumboId === 1)).deep.equals(
+      line(1, 'away', { pa: 1, ab: 1, k: 1 })
+    )
+    expect(k.lines.find(entry => entry.gumboId === 2)).equals(undefined)
+  })
+
   it('makes a sacrifice slap a plate appearance and no at-bat or bunt', function () {
     for (const [name, rules] of BOTH)
       expect(

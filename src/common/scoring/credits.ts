@@ -297,18 +297,18 @@ export function statLines(
     }
     const counts = battingCounts(type)
     if (!play.about.isComplete || !counts.pa) continue
-    const line = bat(
-      counts.k ? strikeoutBatter(play, rules.strikesForOut) : batter
-    )
+    // Only a play the rules count as a strikeout goes to the man a pinch
+    // hitter replaced; a foul-out that is no K stays the pinch hitter's.
+    const isK =
+      counts.k &&
+      (play.source.teamstation.foulOut !== true || rules.foulOutIsStrikeout)
+    const line = bat(isK ? strikeoutBatter(play, rules.strikesForOut) : batter)
     line.pa++
     if (counts.ab) line.ab++
     if (HITS.has(type)) {
       line.h++
       pitcher.h++
     }
-    const isK =
-      counts.k &&
-      (play.source.teamstation.foulOut !== true || rules.foulOutIsStrikeout)
     if (isK) {
       line.k++
       pitcher.k++
