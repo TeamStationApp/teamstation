@@ -3,7 +3,7 @@ import { describe, it } from 'mocha'
 
 import { HttpError } from '../../src/common/errors'
 import { GAME_SOCKET_PROTOCOL } from '../../src/common/gameSocket'
-import { SCORING_FEATURES } from '../../src/common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../src/common/scoring/actions'
 import {
   api,
   at,

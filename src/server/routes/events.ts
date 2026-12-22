@@ -30,8 +30,8 @@ import {
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
 import {
+  readsKeptBases,
   SCORING_FEATURE_HEADER,
-  SCORING_FEATURES,
   supportsScoringRecords
 } from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
@@ -56,6 +56,7 @@ import type { ImportedCounts } from '../events/importedWrite'
 import { addPlayEvents, asPlayEventsBody } from '../events/playEventTimes'
 import {
   documentOf,
+  holdsKeptBases,
   type PlayAsked,
   playJson,
   playsDigest,
@@ -350,30 +351,21 @@ export function eventRoutes(
             db,
             gameId,
             body,
-            async (trx, game) => {
-              const features = req.get(SCORING_FEATURE_HEADER)
-              if (features !== SCORING_FEATURES) {
-                // This callback runs with the game row locked, before writes.
-                const held = await trx
-                  .selectFrom('games')
-                  .select(['currentPlay', 'pregame'])
-                  .where('id', '=', gameId)
-                  .executeTakeFirstOrThrow()
-                const plays = await readPlays(trx, gameId)
-                if (
-                  !supportsScoringRecords(features, [
-                    held.currentPlay,
-                    { teamStation: held.pregame },
-                    ...plays.map(play => play.gumbo),
-                    body.currentPlay,
-                    ...body.plays,
-                    ...(body.scoringHistory ?? [])
-                  ])
+            async (trx, game, prior) => {
+              // What the post read under the game's lock, before its writes.
+              if (
+                !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), [
+                  prior.currentPlay,
+                  { teamStation: prior.pregame },
+                  ...prior.plays.map(play => play.gumbo),
+                  body.currentPlay,
+                  ...body.plays,
+                  ...(body.scoringHistory ?? [])
+                ])
+              )
+                throw conflict(
+                  'Update TeamStation to score this game; its scoring records require a newer app.'
                 )
-                  throw conflict(
-                    'Update TeamStation to score this game; its scoring records require a newer app.'
-                  )
-              }
               // A scorekeeper of either team, which an administrator of it is.
               const scorers = await roleScopes(trx, actor.userId, actor.isAdmin)
               if (
@@ -508,6 +500,16 @@ export function eventRoutes(
         throw replayOutdated('Update TeamStation to replay this game.')
       const asked = playAskedOf(req.query.play)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      const features = req.get(SCORING_FEATURE_HEADER)
+      const refuseOlder = (): never => {
+        throw conflict(
+          'Update TeamStation to open scoring for this game; its scoring records require a newer app.'
+        )
+      }
+      // An older build asks again on every change to the game: it is refused
+      // before the plays are read.
+      if (!readsKeptBases(features) && (await holdsKeptBases(db, gameId)))
+        refuseOlder()
       let teams: readonly string[] = []
       // Players' halves for whoever may save their lineups.
       const halvesIn =
@@ -551,14 +553,12 @@ export function eventRoutes(
                   )
               )
       if (
-        !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), [
+        !supportsScoringRecords(features, [
           result.answer.currentPlay,
           ...result.answer.plays.map(play => (play as { gumbo: unknown }).gumbo)
         ])
       )
-        throw conflict(
-          'Update TeamStation to open scoring for this game; its scoring records require a newer app.'
-        )
+        refuseOlder()
       // A game with nothing stored has no setup to hold anyone's halves, and
       // whoever may dictate still needs their first names.
       // Dictation's, so nothing Tess, who does not dictate, is told.

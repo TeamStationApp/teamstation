@@ -377,6 +377,11 @@ const actionCleaners = {
     batter: asOptional(asSessionId),
     batterIndex: asOptional(asNumber),
     pitcher: asOptional(asSessionId),
+    /**
+     * An override that leaves out `bases` keeps the runners in the same half.
+     * Absent on overrides saved before fold 8, which cleared them.
+     */
+    keepBases: asOptional(asBoolean),
     bases: asOptional(
       asArray((raw: unknown) => (raw == null ? null : asSessionId(raw)))
     )
@@ -538,9 +543,10 @@ export function dictatedAction(
  * half can keep its at-bat (`keepAtBat`). 5 reads explicit pitcher resets,
  * selected batting slots and their pinch-hit replacement relationship.
  * 7 files the batter's row on a fielder's choice whose putout made the third
- * out.
+ * out. 8 keeps the runners on an override that leaves out the bases
+ * (`keepBases`).
  */
-export const FOLD_VERSION = 7
+export const FOLD_VERSION = 8
 
 /** The first fold that preserves decisions tied to an earlier chain pitch. */
 export const RUNNER_CHAIN_SINCE = 6
@@ -595,6 +601,18 @@ export const KEEPS_AT_BAT_SINCE = 4
 export const OVERRIDE_SLOTS_SINCE = 5
 /** The fold that first files the batter's row on a third-out fielder's choice. */
 export const THIRD_OUT_CHOICE_SINCE = 7
+/** The fold that first keeps the runners on an override without bases. */
+export const KEEPS_BASES_SINCE = 8
+export const KEPT_BASES_FEATURE = 'kept-bases-v1'
+export const DEFERRED_LINEUPS_FEATURE = 'deferred-lineups-v1'
+export const LIVE_SCORING_FEATURE = 'live-scoring-v1'
+/** Every scoring record this build can replay, as its header names them. */
+export const SCORING_FEATURES = [
+  DEFERRED_LINEUPS_FEATURE,
+  LIVE_SCORING_FEATURE,
+  RUNNER_CHAIN_FEATURE,
+  KEPT_BASES_FEATURE
+].join(',')
 
 /**
  * Whether `action` is an end of the half that keeps the at-bat in progress:
@@ -605,6 +623,22 @@ export function keepsAtBat(action: unknown): boolean {
   if (action == null || typeof action !== 'object') return false
   const { type, kind, keepAtBat } = action as Record<string, unknown>
   return type === 'gameFlow' && kind === 'endHalf' && keepAtBat === true
+}
+
+/**
+ * Whether `action` is an override that keeps the runners because it leaves
+ * out the bases (`keepBases`). It reads a stored action as well as a cleaned
+ * one.
+ */
+export function usesKeptBases(action: unknown): boolean {
+  if (action == null || typeof action !== 'object') return false
+  const { type, kind, keepBases, bases } = action as Record<string, unknown>
+  return (
+    type === 'gameFlow' &&
+    kind === 'override' &&
+    keepBases === true &&
+    bases == null
+  )
 }
 
 /**
@@ -631,7 +665,8 @@ export function usesOverrideSlots(action: unknown): boolean {
 /**
  * A cleaned action a scorer said, as the game takes it from the screen: an
  * end of the half keeps the at-bat in progress (`keepAtBat`), as the End half
- * button's does. Dictation's server interpreter and `dictatedAction` both
+ * button's does, and an override that leaves out the bases keeps the runners
+ * (`keepBases`). Dictation's server interpreter and `dictatedAction` both
  * read a model's calls through it.
  */
 export function spokenAction<
@@ -639,8 +674,12 @@ export function spokenAction<
 >(cleaned: T): T {
   if ('problem' in cleaned) return cleaned
   const action = cleaned.action
-  if (action.type !== 'gameFlow' || action.kind !== 'endHalf') return cleaned
-  return { ...cleaned, action: { ...action, keepAtBat: true } }
+  if (action.type !== 'gameFlow') return cleaned
+  if (action.kind === 'endHalf')
+    return { ...cleaned, action: { ...action, keepAtBat: true } }
+  if (action.kind === 'override' && action.bases == null)
+    return { ...cleaned, action: { ...action, keepBases: true } }
+  return cleaned
 }
 
 /** The fields of an action that name one player, and those that name several. */

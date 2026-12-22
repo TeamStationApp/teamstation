@@ -3140,10 +3140,17 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     moved(ctx, movement)
     return
   }
-  const bases = action.bases ?? []
+  const { currentInning, isTopInning } = line(ctx)
+  const inning = action.inning ?? currentInning
+  const top = action.top ?? isTopInning
+  const sameHalf = inning === currentInning && top === isTopInning
+  // Without the mark, left-out bases are empty, as they were before fold 8.
+  const bases =
+    action.bases ??
+    (action.keepBases === true && sameHalf ? baseIds(state) : [])
   const applied = applyOverride(state, {
-    inning: action.inning ?? line(ctx).currentInning,
-    top: action.top ?? line(ctx).isTopInning,
+    inning,
+    top,
     awayScore: action.awayScore ?? line(ctx).teams.away.runs,
     homeScore: action.homeScore ?? line(ctx).teams.home.runs,
     balls: action.balls ?? line(ctx).balls,
@@ -3157,8 +3164,15 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
         : (action.pitcher ?? line(ctx).defense.P?.id ?? null),
     bases: [bases[0] ?? null, bases[1] ?? null, bases[2] ?? null]
   })
+  // With the batter due on base nobody is up, so an override that names no
+  // batter has none: what is missing is the lineup change, not his name.
   if (applied.state == null)
-    refuse('illegal', applied.error ?? 'Invalid game state')
+    refuse(
+      'illegal',
+      state.awaitingBatter != null && action.batter == null
+        ? BATTER_DUE_ON_BASE
+        : (applied.error ?? 'Invalid game state')
+    )
   ctx.state = applied.state
   const before = state.liveData.linescore
   const side = battingSide(ctx.state)
@@ -3192,6 +3206,9 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     batter: ctx.state.liveData.linescore.offense.batter?.id ?? null
   })
 }
+
+/** Why nothing is scored until the lineup says who bats. */
+const BATTER_DUE_ON_BASE = 'The batter due is on base: change the lineup first'
 
 const HANDLERS: {
   [K in ScoringAction['type']]: (
@@ -3292,7 +3309,7 @@ export function applyAction(
       action.type !== 'lineup' &&
       action.type !== 'gameFlow'
     )
-      refuse('notNow', 'The batter due is on base: change the lineup first')
+      refuse('notNow', BATTER_DUE_ON_BASE)
     if (
       requireCurrentSetup &&
       ctx.state.pending == null &&

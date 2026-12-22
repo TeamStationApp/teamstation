@@ -447,6 +447,42 @@ describe('the board timeline', function () {
       expect(timeline?.version).equals(await timelineVersion(db, gameId))
     })
 
+    it('shows the corrected outs and the same runners after an override that keeps them', async function () {
+      const gameId = await newGame()
+      const pitch = (call: 'B' | 'C'): ScoringAction => ({
+        type: 'pitch',
+        call
+      })
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      const walk = [...Array<ScoringAction>(4).fill(pitch('B')), close]
+      const actions: ScoringAction[] = [
+        ...Array<ScoringAction>(3).fill(pitch('C')),
+        close,
+        ...walk,
+        ...walk,
+        { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
+      ]
+      const score = await scorer(gameId, direct)
+      let state = freshGame(gameId, teams, setup)
+      for (const action of actions) {
+        clock += 100
+        await score(action)
+        state = applyAction(state, action).state
+      }
+      const order = setup.sides.away.battingOrder
+      const { outs, offense } = state.liveData.linescore
+      expect([outs, offense.first?.id, offense.second?.id]).deep.equals([
+        2,
+        order[2],
+        order[1]
+      ])
+      const last = (await computeBoardTimeline(db, gameId))?.steps.at(-1)
+      expect(last).deep.equals({
+        at: clock,
+        state: boardOf(scoreboardOfGame(state))
+      })
+    })
+
     it('builds a new board when anyone it can name is renamed, a bench player who has not batted too', async function () {
       const gameId = await newGame()
       const score = await scorer(gameId, direct)

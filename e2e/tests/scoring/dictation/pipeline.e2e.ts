@@ -12,11 +12,9 @@ import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
 } from '../../../../src/common/gameSocket'
+import { SCORING_FEATURES } from '../../../../src/common/scoring/actions'
 import { idOfTag } from '../../../../src/common/scoring/playerTags'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../../../src/common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../../../../src/common/scoring/teamRecord'
 import {
   type FixtureManifest,
   signInWithPassword

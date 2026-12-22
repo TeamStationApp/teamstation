@@ -164,6 +164,7 @@
 - fixed: Test infrastructure: the scoreboard log integration test leaves `TS_E2E_WORKER_HEADER` as it found it, and the scoreboard rigs use the server's worker header name
 - fixed: Test infrastructure: the merged chat fixes' end-to-end rows run again, and app-dictation's iOS row is switched off on #565
 - fixed: Test infrastructure: the iOS composer and Tess's microphone rows wait for the app: the composer test waits for the composer before measuring it, and Tess's hold presses and holds instead of swiping in place
+- fixed: Scoring: a dictated correction that does not mention the bases keeps the runners on base, and empties the bases only when it changes the inning or the half; a game holding such a correction asks an older app to update
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all

@@ -1,9 +1,7 @@
 import type { Request } from 'express'
 
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { bearerToken, cookieValue, SESSION_COOKIE } from '../auth/tokens'
 import {
   API_ADMISSION_HEADER,

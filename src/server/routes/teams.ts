@@ -14,6 +14,7 @@ import type { PlayerRsvpCounts } from '../../common/eventInfo'
 import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
 import { scoreboardOpen } from '../../common/scoreboard'
 import {
+  readsKeptBases,
   SCORING_FEATURE_HEADER,
   supportsScoringRecords
 } from '../../common/scoring/teamRecord'
@@ -52,6 +53,7 @@ import {
   schedulePageAsk
 } from '../events/eventListQuery'
 import { teamPlayerRsvps } from '../events/playerRsvps'
+import { holdsKeptBases } from '../events/postPlays'
 import {
   accessibleVideoGames,
   hasVideoFilter,
@@ -1178,6 +1180,21 @@ export function teamRoutes(
       // The board and line are the public timelines, whoever reads them;
       // playback names its reader's players as the box score does.
       if (historical !== null) {
+        // Only playback holds replay source, and an API key or a machine
+        // reads it whatever its records need.
+        const checksFeatures =
+          req.query.view === 'playback' &&
+          actor.apiKey == null &&
+          !isMachine(actor)
+        const features = req.get(SCORING_FEATURE_HEADER)
+        // An older build asks again on every change to the game: it is
+        // refused before the plays are read.
+        if (
+          checksFeatures &&
+          !readsKeptBases(features) &&
+          (await holdsKeptBases(db, gameId))
+        )
+          throw updateRequired('Update TeamStation to replay this game.')
         const answer =
           req.query.view === 'board'
             ? await playbackBoard(db, gameId, historical)
@@ -1190,9 +1207,8 @@ export function teamRoutes(
         // lacks; the protocol gate already ran at the top.
         if (
           'source' in answer &&
-          actor.apiKey == null &&
-          !isMachine(actor) &&
-          !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), [
+          checksFeatures &&
+          !supportsScoringRecords(features, [
             ...answer.source.plays,
             answer.source.currentPlay
           ])

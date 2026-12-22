@@ -559,14 +559,16 @@ describe('dictation interpreter', function () {
     ])
     const kept = await new Interpretation(config(set.fetch), 'ctx', 'x').start()
     expect(kept.kind === 'actions' && kept.actions).deep.equals([
-      { type: 'gameFlow', kind: 'override', outs: 2 }
+      { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
     ])
     // A flag an override does not act on, or one set false, changes nothing
-    // either: such an override would still clear the bases and lose the play.
+    // either, and keeping the runners changes nothing: such an override
+    // would still lose the play.
     for (const flags of [
       { clearPitcher: false },
       { keepAtBat: false },
       { keepAtBat: true },
+      { keepBases: true },
       { clearPitcher: false, keepAtBat: false }
     ]) {
       const flagged = provider([
@@ -579,8 +581,12 @@ describe('dictation interpreter', function () {
       ).start()
       expect(turn.kind, JSON.stringify(flags)).equals('error')
     }
-    // The bottom of the inning, or bases set empty, is something set.
-    for (const fields of [{ top: false }, { bases: [] }]) {
+    // The bottom of the inning, or bases set empty, is something set. Only
+    // the one that leaves the bases out is marked to keep the runners.
+    for (const [fields, mark] of [
+      [{ top: false }, { keepBases: true }],
+      [{ bases: [] }, {}]
+    ]) {
       const meant = provider([
         call('c1', 'gameFlow', { kind: 'override', ...fields })
       ])
@@ -592,7 +598,9 @@ describe('dictation interpreter', function () {
       expect(
         turn.kind === 'actions' && turn.actions,
         JSON.stringify(fields)
-      ).deep.equals([{ type: 'gameFlow', kind: 'override', ...fields }])
+      ).deep.equals([
+        { type: 'gameFlow', kind: 'override', ...fields, ...mark }
+      ])
     }
   })
 

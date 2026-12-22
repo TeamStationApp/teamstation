@@ -3,14 +3,15 @@ import { describe, it } from 'mocha'
 
 import { playForWire, playFromWire } from '../../server/events/wireRecords'
 import { game, TEAMS } from '../../test/scoringGames'
+import { SCORING_FEATURES, type ScoringAction } from './actions'
 import { recordOf } from './gumbo'
 import { setupOf } from './state'
 import {
   ownTeams,
+  readsKeptBases,
   recordByTeam,
   requiresDeferredLineups,
   retargetRecord,
-  SCORING_FEATURES,
   supportsScoringRecords
 } from './teamRecord'
 
@@ -149,6 +150,71 @@ describe('deferred lineup record compatibility', () => {
         supportsScoringRecords(SCORING_FEATURES, [{ teamStation: record }])
       ).equals(true)
     }
+  })
+
+  it('requires kept-bases replay only in records with an override that keeps the runners', () => {
+    const previous = 'deferred-lineups-v1,live-scoring-v1,runner-chain-v1'
+    const recordWith = (actions: ScoringAction[]): Record<string, unknown> =>
+      recordByTeam(
+        {
+          version: 2,
+          liveScoring: true,
+          setupBefore: setupOf(game()),
+          actions
+        },
+        TEAMS
+      )
+    const override = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 2
+    } as const
+    const marked = { ...override, keepBases: true }
+    const chain: ScoringAction = {
+      type: 'pitch',
+      call: 'B',
+      beforeErrors: [{ runners: [2], reason: 'Throwing Error', error: 'SS' }]
+    }
+    for (const action of [
+      { type: 'pitch', call: 'B' },
+      override,
+      { ...marked, bases: [null, 2, null] }
+    ] as ScoringAction[]) {
+      const record = recordWith([action])
+      expect(record).not.property('requiredFeatures')
+      expect(
+        supportsScoringRecords(previous, [{ teamStation: record }])
+      ).equals(true)
+    }
+    const kept = recordWith([marked])
+    expect(kept.requiredFeatures).deep.equals(['kept-bases-v1'])
+    const both = recordWith([marked, chain])
+    expect(both.requiredFeatures).deep.equals([
+      'runner-chain-v1',
+      'kept-bases-v1'
+    ])
+    for (const record of [
+      kept,
+      both,
+      { ...kept, requiredFeatures: undefined },
+      { ...kept, actions: [] }
+    ]) {
+      const plays = [{ teamStation: record }]
+      expect(supportsScoringRecords(previous, plays)).equals(false)
+      expect(supportsScoringRecords(SCORING_FEATURES, plays)).equals(true)
+    }
+    // Without the runner chain, only the record that needs both is refused.
+    const noChain = 'kept-bases-v1, live-scoring-v1, deferred-lineups-v1'
+    expect(supportsScoringRecords(noChain, [{ teamStation: kept }])).equals(
+      true
+    )
+    expect(supportsScoringRecords(noChain, [{ teamStation: both }])).equals(
+      false
+    )
+    expect(readsKeptBases(undefined)).equals(false)
+    expect(readsKeptBases(previous)).equals(false)
+    expect(readsKeptBases(noChain)).equals(true)
+    expect(readsKeptBases(SCORING_FEATURES)).equals(true)
   })
 
   it('leaves ordinary records compatible and recognizes earlier deferred envelopes', () => {

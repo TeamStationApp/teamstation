@@ -125,6 +125,21 @@ function game(
   }
   return state
 }
+describe('a dictated correction of the outs with runners on', () => {
+  it('says the outs alone changed when it keeps the runners, and that the game was corrected when it clears them', () => {
+    const before = game({ first: 2, second: 3 }).session
+    const unmarked: ScoringAction = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 2
+    }
+    const primary = (action: ScoringAction): string | undefined =>
+      describePlay(before, [action], applyAction(before, action).state)?.primary
+    expect(primary({ ...unmarked, keepBases: true })).equals('Set outs to 2')
+    expect(primary(unmarked)).equals('Game corrected')
+  })
+})
+
 /** Dictates the actions and describes what they did, as the Undo line would. */
 function told(
   before: ScoringState,

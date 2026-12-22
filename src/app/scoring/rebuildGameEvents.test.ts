@@ -340,4 +340,23 @@ describe('rebuilding a save a build queued from the log it kept', function () {
     }
     expect(failure).property('message', 'offline')
   })
+  it('keeps the runners through an override that leaves out the bases', async function () {
+    const server = memoryStore()
+    const scorer = await ScoringSession.open(server, game.id, context)
+    applied(scorer, [...strikeout, ...walk, ...walk])
+    await scorer.flush()
+    const served = copied(server.games.get(game.id)!)
+    const queued = await phoneQueues(served, [
+      { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true },
+      ball
+    ])
+    const rebuilt = await rebuildGameEvents(game.id, queued.log!, reads(served))
+    expect(rebuilt).not.equals(null)
+    const landed = memoryStore(new Map([[game.id, copied(served)]]))
+    await landed.save(game.id, copied(rebuilt!))
+    const { state } = await ScoringSession.open(landed, game.id, context)
+    const { outs, offense } = state.liveData.linescore
+    expect(outs).equals(2)
+    expect([offense.first?.id, offense.second?.id]).deep.equals([103, 102])
+  })
 })
