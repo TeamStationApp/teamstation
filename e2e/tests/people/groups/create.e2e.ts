@@ -2,7 +2,13 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { motionPass } from '../../../rigs/app-shell/stateMotion'
+import {
+  answerNext,
+  judged,
+  motionPass,
+  scriptRequests,
+  textBox
+} from '../../../rigs/app-shell/stateMotion'
 import {
   answer,
   apiAs,
@@ -212,7 +218,7 @@ async function pressSeason(page: CreationPage, name: string): Promise<void> {
   const role = await until(
     `the season "${name}"`,
     async () =>
-      await page.web.page.evaluate(
+      await page.web.web.evaluate(
         (label: string) =>
           ['radio', 'tab'].find(
             at =>
@@ -230,7 +236,7 @@ async function pressSeason(page: CreationPage, name: string): Promise<void> {
 async function seasonRows(
   page: CreationPage
 ): Promise<{ names: Array<string | null>; checked: Array<string | null> }> {
-  return await page.web.page.evaluate(() => {
+  return await page.web.web.evaluate(() => {
     const all = [
       ...document.querySelectorAll('[role="radiogroup"] [role="radio"]')
     ]
@@ -256,9 +262,9 @@ async function timeFrameSeasons(ctx: HarnessContext): Promise<void> {
       ...PINNED,
       reducedMotion: reduced
     })
-    const { moves, clean } = motionPass(ctx, page.web, reduced)
+    const { moves, done } = motionPass(ctx, page.web, reduced)
     const monthHeight = async (): Promise<number> =>
-      await page.web.page.evaluate(() => {
+      await page.web.web.evaluate(() => {
         const grid = document.querySelector('[data-testid="calendar-month"]')
         return grid === null ? 0 : grid.getBoundingClientRect().height
       })
@@ -318,7 +324,7 @@ async function timeFrameSeasons(ctx: HarnessContext): Promise<void> {
       })
       expect((await seasonRows(page)).checked).deep.equals([])
       // Brought into reach first, so that the press scrolls nothing.
-      await page.web.page.evaluate(() => {
+      await page.web.web.evaluate(() => {
         const button = [
           ...document.querySelectorAll<HTMLElement>('[role="button"]')
         ].find(node => node.textContent === 'Use this range')
@@ -354,7 +360,145 @@ async function timeFrameSeasons(ctx: HarnessContext): Promise<void> {
           },
           page.m
         )
-      clean()
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/** What a scripted refusal says. */
+const REFUSED = 'Refused by the test'
+const NOTE = 'Editing this reference time frame does not move scheduled games.'
+
+/**
+ * A division's refused saves: a time frame's and a season's line each under
+ * its own row, on the row's inset, and the name's at the foot with Retry
+ * settings. Each grows in, and collapses on the save that goes through.
+ */
+async function timeFrameRefused(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const { ids, accounts } = world
+  const api = await apiAs(ctx, accounts.leagueAdmin)
+  const season = `Demo Season ${world.nonce}`
+  await answer(
+    await api('POST', '/seasons', {
+      idempotencyKey: `season-${world.nonce}`,
+      leagueId: ids.leagueA,
+      name: season,
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'UTC'
+    }),
+    201,
+    'Creating the season'
+  )
+  for (const reduced of [false, true]) {
+    const id = reduced ? ids.playoffs : ids.divisionA
+    const page = await openPage(ctx, 'leagueAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { web, m } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    const refuse = async (): Promise<void> => {
+      await answerNext(web, {
+        method: 'PUT',
+        path: `/groups/division/${id}$`,
+        status: 500
+      })
+    }
+    const pickFall = async (): Promise<void> => {
+      await m.tapOn({ css: '[role="button"][aria-label^="Time frame: "]' })
+      await pressSeason(page, 'Fall 2027')
+      await page.text('September 2027')
+    }
+    const chooseSeason = async (): Promise<void> => {
+      await m.tapOn({ text: 'Add to season' })
+      await page.present(`[aria-label^="${season}"]`)
+      await m.waitForAnimationToEnd()
+    }
+    try {
+      await scriptRequests(web)
+      await page.go(`/groups/division/${id}/settings`)
+      await page.present('[role="button"][aria-label^="Time frame: "]')
+
+      await pickFall()
+      await refuse()
+      await moves('time-frame-error', async () => {
+        await page.press('Use this range')
+      })
+      await page.text(REFUSED)
+      await m.waitForAnimationToEnd()
+      if (!reduced) await m.takeScreenshot(ctx.artifact('time-frame-error.png'))
+      const frame = {
+        title: await textBox(web, 'Time frame'),
+        note: await textBox(web, NOTE),
+        line: await textBox(web, REFUSED)
+      }
+      await pickFall()
+      // The row's name, which is only read out, changes with its dates.
+      await moves(
+        'time-frame-saved',
+        async () => {
+          await page.press('Use this range')
+        },
+        [/^Time frame: /]
+      )
+      await page.textGone(REFUSED)
+
+      await chooseSeason()
+      await refuse()
+      await moves('season-refused', async () => {
+        await m.tapOn({ css: `[aria-label^="${season}"]` })
+      })
+      await page.text(REFUSED)
+      await m.waitForAnimationToEnd()
+      if (!reduced) await m.takeScreenshot(ctx.artifact('season-refused.png'))
+      const moved = {
+        title: await textBox(web, 'Add to season'),
+        note: await textBox(web, 'Reports to its league with no season'),
+        line: await textBox(web, REFUSED)
+      }
+      await chooseSeason()
+      await moves(
+        'season-saved',
+        async () => {
+          await m.tapOn({ css: `[aria-label^="${season}"]` })
+        },
+        [/^Time frame: /]
+      )
+      await page.textGone(REFUSED)
+      await page.text('Remove from season')
+
+      const name = `Demo Renamed ${reduced ? 'Still' : 'Moving'} ${world.nonce}`
+      await page.fill('Name', name)
+      await refuse()
+      await moves('division-error', async () => {
+        await page.press('Save name')
+      })
+      await page.text('Retry settings')
+      await moves('division-error-gone', async () => {
+        await page.press('Save name')
+      })
+      await page.textGone('Retry settings')
+
+      for (const [what, { title, note, line }] of Object.entries({
+        frame,
+        moved
+      })) {
+        expect(Math.abs(note.left - title.left), `${what} note`).lessThan(1.5)
+        expect(Math.abs(line.left - title.left), `${what} line`).lessThan(1.5)
+      }
+      // The row's own 1 rem of padding, give or take the lines' leading.
+      expect(frame.line.top - frame.note.bottom).within(12, 20)
+      const [stored] = await rows(
+        ctx,
+        'SELECT name, starts_on::text AS first, season_id IS NOT NULL AS placed FROM divisions WHERE id = $1',
+        [id]
+      )
+      expect(stored).deep.include({ name, placed: true })
+      done()
     } finally {
       await page.close()
     }
@@ -534,6 +678,7 @@ export default defineHarness({
     team,
     'settings-reload': settingsReload,
     'public-discovery': publicDiscovery,
-    'time-frame-seasons': timeFrameSeasons
+    'time-frame-refused': judged(timeFrameRefused),
+    'time-frame-seasons': judged(timeFrameSeasons)
   }
 })
