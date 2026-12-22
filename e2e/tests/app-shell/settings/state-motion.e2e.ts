@@ -15,6 +15,7 @@ import {
   answer,
   apiAs,
   CREATION_CLOCK,
+  type CreationPage,
   openPage,
   rows,
   STAND_IN_CITY
@@ -353,6 +354,240 @@ async function seasonSettings(ctx: HarnessContext): Promise<void> {
   }
 }
 
+/** Brings what `css` names to the middle of its screen, clear of its bars. */
+async function centre(page: CreationPage, css: string): Promise<void> {
+  await page.present(css)
+  await page.web.page.evaluate((wanted: string) => {
+    const node = document.querySelector(wanted)
+    if (node !== null) node.scrollIntoView({ block: 'center' })
+  }, css)
+  await page.m.waitForAnimationToEnd()
+}
+
+const REFUSED = 'Refused by the test'
+
+/**
+ * The Umpire Management card: its rows' words fade as management flips, both
+ * ways, and a refused save's line comes and goes, moving what is below.
+ */
+async function umpireCard(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const league = world.ids.leagueA
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'leagueAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { moves, done } = motionPass(ctx, page.web, reduced)
+    const saves = `/leagues/${league}/umpire-settings$`
+    try {
+      await scriptRequests(page.web)
+      await page.go(`/leagues/${league}/manage`)
+      await centre(page, '[aria-label="Enable umpire management"]')
+      await moves('umpire-on', async () => {
+        await page.press('Enable umpire management', 'switch')
+      })
+      await page.present(
+        '[aria-label="Manage Umpire Types"]:not([aria-disabled="true"])'
+      )
+      await centre(page, '[aria-label="Enable Team Credits"]')
+      await answerNext(page.web, { method: 'PUT', path: saves, status: 500 })
+      await moves('umpire-error', async () => {
+        await page.press('Enable Team Credits', 'switch')
+      })
+      await page.text(REFUSED)
+      await moves('umpire-error-gone', async () => {
+        await page.press('Enable Team Credits', 'switch')
+      })
+      await page.textGone(REFUSED)
+      await centre(page, '[aria-label="Enable umpire management"]')
+      await moves('umpire-off', async () => {
+        await page.press('Enable umpire management', 'switch')
+      })
+      await page.present(
+        '[aria-label="Manage Umpire Types"][aria-disabled="true"]'
+      )
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/**
+ * The Auto-Scheduler's constraint switch: a slow save takes no second press,
+ * and its refusal puts the switch back and brings a line, gone by the next.
+ */
+async function schedulerConstraint(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const league = world.ids.leagueA
+  const label = 'Avoid manager/head coach double bookings'
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'leagueAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    const checked = async (): Promise<string | null> =>
+      await web.page.evaluate((named: string) => {
+        const row = document.querySelector(`[aria-label="${named}"]`)
+        return row === null ? null : row.getAttribute('aria-checked')
+      }, label)
+    try {
+      await scriptRequests(web)
+      await page.go(`/groups/league/${league}/scheduler`)
+      await page.present(`[aria-label="${label}"]`)
+      await page.m.waitForAnimationToEnd()
+      const was = await checked()
+      await answerNext(web, {
+        method: 'PUT',
+        path: `/leagues/${league}/schedule-setup$`,
+        hold: true,
+        status: 500
+      })
+      await page.press(label, 'switch')
+      await page.present(`[aria-label="${label}"][aria-disabled="true"]`)
+      expect(await checked(), 'the switch goes at once').not.equals(was)
+      // A second press while that save is out sends nothing.
+      await web.page.evaluate((named: string) => {
+        const row = document.querySelector<HTMLElement>(
+          `[aria-label="${named}"]`
+        )
+        if (row !== null) row.click()
+      }, label)
+      expect(await web.page.evaluate('window.__held.length')).equals(1)
+      await web.page.evaluate('window.scrollTo(0, 0)')
+      await moves('scheduler-error', async () => {
+        await release(web)
+      })
+      await page.text(REFUSED)
+      expect(await checked(), 'the switch goes back').equals(was)
+      await moves('scheduler-error-gone', async () => {
+        await page.press(label, 'switch')
+      })
+      await page.textGone(REFUSED)
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/** Node administration: account emails refused, and the Jev key's changes. */
+async function nodeAdmin(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const field = 'input[aria-label="Jev API key"]'
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'siteAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    try {
+      await scriptRequests(web)
+      await page.go('/node')
+      await page.present('[aria-label="Find an account"]')
+      await centre(page, '[aria-label="Find an account"]')
+      await answerNext(web, { method: 'PUT', path: '/node/mail$', status: 500 })
+      // The switch stands far above the line its refusal brings.
+      const mail = async (): Promise<void> => {
+        await web.page.evaluate(() => {
+          const row = document.querySelector<HTMLElement>(
+            '[aria-label="Account emails"]'
+          )
+          if (row !== null) row.click()
+        })
+      }
+      await moves('node-mail-error', mail)
+      await page.text(REFUSED)
+      await moves('node-mail-error-gone', mail)
+      await page.textGone(REFUSED)
+
+      await centre(page, field)
+      await page.fill('Jev API key', `e2e-jev-${world.nonce}`)
+      await answerNext(web, {
+        method: 'PUT',
+        path: '/node/jev-key$',
+        status: 500
+      })
+      // The button gives its words up to its own spinner while it saves.
+      await moves(
+        'node-jev-error',
+        async () => {
+          await page.press('Set')
+        },
+        ['Set']
+      )
+      await page.text(REFUSED)
+      await moves(
+        'node-jev-set',
+        async () => {
+          await page.press('Set')
+        },
+        ['Set', 'Jev API key']
+      )
+      await page.text('A key is set.')
+      await moves('node-jev-remove', async () => {
+        await page.press('Remove')
+      })
+      await page.text('No key is set.')
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/** SafeSport's question leaves by either answer; a refused save says so. */
+async function safesport(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const league = world.ids.leagueA
+  const label = 'SafeSport Local Affiliated Organization'
+  const row = `[aria-label="${label}"]`
+  const sheet = '[data-testid="safesport-confirm"]'
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'leagueAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    const flip = async (): Promise<void> => {
+      await page.m.tapOn({ css: row })
+    }
+    try {
+      await scriptRequests(web)
+      await page.go(`/leagues/${league}/manage`)
+      await centre(page, row)
+      await moves('safesport-open', flip)
+      await page.present(sheet)
+      await moves('safesport-cancel', async () => {
+        await page.m.tapOn({ id: 'safesport-confirm-cancel' })
+      })
+      await page.gone(sheet)
+      await flip()
+      await page.present(sheet)
+      await page.m.waitForAnimationToEnd()
+      await moves('safesport-on', async () => {
+        await page.m.tapOn({ id: 'safesport-confirm-ok' })
+      })
+      await page.gone(sheet)
+      await page.present(`${row}[aria-checked="true"], ${row}:checked`)
+      const saves = `/manage/league/${league}/safesport$`
+      await answerNext(web, { method: 'PUT', path: saves, status: 500 })
+      await moves('safesport-error', flip)
+      await page.text('That didn’t save.')
+      await moves('safesport-error-gone', flip)
+      await page.textGone('That didn’t save.')
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
 export default defineHarness({
   id: 'app-shell/settings/state-motion',
   title:
@@ -361,13 +596,20 @@ export default defineHarness({
   covers: [
     'src/app/components/CrossFade.tsx',
     'src/app/components/GroupPictureChooser.tsx',
+    'src/app/components/ListRow.tsx',
+    'src/app/components/MutedText.tsx',
     'src/app/components/RadioMark.tsx',
     'src/app/components/RadioRows.tsx',
     'src/app/components/Reveal.tsx',
     'src/app/components/RowError.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/CreateGroupScreen.tsx',
+    'src/app/screens/NodeAdministrationScreen.tsx',
+    'src/app/screens/NodeSettingsCard.tsx',
     'src/app/screens/ParentChooser.tsx',
-    'src/app/screens/SeasonSettingsScreen.tsx'
+    'src/app/screens/SafesportRow.tsx',
+    'src/app/screens/SeasonSettingsScreen.tsx',
+    'src/app/umpires/UmpireSettingsCard.tsx'
   ],
   stack: 'isolated',
   fixtures: [WORLD],
@@ -385,6 +627,10 @@ export default defineHarness({
   scenarios: {
     'create-flow': judged(createFlow),
     'create-team': judged(createTeam),
-    'season-settings': judged(seasonSettings)
+    'node-admin': judged(nodeAdmin),
+    safesport: judged(safesport),
+    'scheduler-constraint': judged(schedulerConstraint),
+    'season-settings': judged(seasonSettings),
+    'umpire-card': judged(umpireCard)
   }
 })

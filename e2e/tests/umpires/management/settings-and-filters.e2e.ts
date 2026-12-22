@@ -133,6 +133,8 @@ export default defineHarness({
         const details = leaf('LEAGUE DETAILS')
         const umpire = leaf('UMPIRE MANAGEMENT')
         const section = umpire.parentElement!.parentElement!
+        // The box that moves the section as SafeSport's row above it grows.
+        const placed = section.parentElement!
         return {
           last:
             leaf('LEAGUE MANAGEMENT').compareDocumentPosition(umpire) &
@@ -143,10 +145,10 @@ export default defineHarness({
           // From the section above it: SafeSport's, since the league's
           // SafeSport switch came between League Management and it.
           sectionGap:
-            section.getBoundingClientRect().top -
-            section.previousElementSibling!.getBoundingClientRect().bottom,
+            placed.getBoundingClientRect().top -
+            placed.previousElementSibling!.getBoundingClientRect().bottom,
           expectedSectionGap: parseFloat(
-            getComputedStyle(section.parentElement!).gap
+            getComputedStyle(placed.parentElement!).gap
           ),
           rowColor: getComputedStyle(leaf('Manage Umpire Levels')).color
         }

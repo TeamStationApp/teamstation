@@ -5,15 +5,20 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { NodeAccount } from '../../common/nodeAdministration'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { NodeAdministrationScreen } from './NodeAdministrationScreen'
 
 const admin: NodeAccount = {
@@ -161,6 +166,42 @@ describe('compact node access', () => {
     expect(text()).includes('Mail offline')
     expect(row().getAttribute('aria-checked')).equals('true')
   })
+  it(
+    'grows a refused save’s line in with its Retry, and collapses both as the next starts',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const f = fixture()
+        f.client.setAccountMail = async () => {
+          throw new Error('Mail offline')
+        }
+        await open(f)
+        await press('Account emails')
+        await settle()
+        // The settings card's own refused read is an alert too.
+        const said = (): Element | undefined =>
+          [...document.querySelectorAll('[role="alert"]')].find(
+            node => node.textContent === 'Mail offline'
+          )
+        const line = said()!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        expect(
+          propsAbove<RevealProps>(find('Retry accounts')!, Reveal)[0]
+        ).equals(held())
+        await layOutAll()
+        await settle(300)
+        f.client.setAccountMail = async () => {}
+        await press('Account emails')
+        expect(held().shown).equals(false)
+        expect(line.textContent).equals('Mail offline')
+        await settle(500)
+        expect(said()).equals(undefined)
+      } finally {
+        putBack()
+      }
+    })
+  )
   it('shows no matches, blocks suspended additions and recovers lookup failures', async () => {
     const f = fixture()
     f.users[1].suspended = true

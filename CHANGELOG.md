@@ -229,6 +229,7 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+- changed: Settings: the umpire rows fade as Umpire Management is switched on or off, and a refused save's line eases in and out on the umpire, SafeSport, Auto-Scheduler and node administration screens.
 - changed: Each form has one filled button: the age sheet's I'm 18 or Older, Reject on a request, Cancel in the SafeSport question, the Jev key's Set and Replace, and Open TeamStation and Open in browser are quiet beside it.
 - fixed: Division and season settings: the words under Time frame line up with its title, and a time frame or season that could not be saved is explained right under its own row, with no line drawn between them.
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
