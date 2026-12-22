@@ -33,6 +33,7 @@ import {
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
+  atRest,
   calendarTo,
   DESKTOP,
   element,
@@ -147,6 +148,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   // A window starts with every day on, all day.
   const sunday = `${blockCss(1)} [data-testid="week-day-sun"]`
   await element(web.page, `${sunday}[aria-checked="true"]`)
+  await atRest(web.page, sunday)
   await tapUncovered(web.m, sunday)
   await element(web.page, `${sunday}[aria-checked="false"]`)
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
