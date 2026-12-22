@@ -30,15 +30,18 @@ const chosen = asPracticeSettings({
   timedBlackouts: [{ date: '2027-02-01', start: '16:00', end: '17:30' }],
   teamPreferences: {
     hawks: [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
-  }
+  },
+  fieldRanks: { diamond: 4.9 }
 })
+const nothing = asPracticeSettings({ fieldRanks: {} })
 const stored = {
   field_ids: chosen.fieldIds,
   blocks: chosen.blocks,
   // A date column can answer with dates, in any order.
   blackouts: [new Date(2027, 0, 19), '2027-01-18'],
   timed_blackouts: chosen.timedBlackouts,
-  team_preferences: chosen.teamPreferences
+  team_preferences: chosen.teamPreferences,
+  field_ranks: chosen.fieldRanks
 }
 
 describe('practice settings storage', () => {
@@ -51,12 +54,12 @@ describe('practice settings storage', () => {
         query => {
           expect(query.parameters).deep.equals(['division'])
           expect(query.sql).includes('"blackouts", "timed_blackouts"')
-          expect(query.sql).includes('"team_preferences"')
+          expect(query.sql).includes('"team_preferences", "field_ranks"')
           return saved ? [stored] : []
         },
         async db => {
           expect(await practiceSettingsOf(db, 'division')).deep.equals(
-            saved ? chosen : asPracticeSettings({})
+            saved ? chosen : nothing
           )
         }
       )
@@ -68,7 +71,7 @@ describe('practice settings storage', () => {
       'requireGroupAdmin',
       async () => undefined
     )
-    for (const selected of [chosen, asPracticeSettings({})]) {
+    for (const selected of [chosen, nothing]) {
       const steps: string[] = []
       await withQueryReplies(
         query => {
@@ -109,10 +112,12 @@ describe('practice settings storage', () => {
           ) {
             expect(query.sql).includes('on conflict ("division_id") do update')
             expect(query.parameters).includes(JSON.stringify(selected.blocks))
-            // Both blackout lists and the preferred times are written whole,
+            // Both blackout lists, the preferred times and the field
+            // priorities are written whole,
             // empty ones too, in a new row and over a stored one alike.
             const lists = {
               team_preferences: JSON.stringify(selected.teamPreferences),
+              field_ranks: JSON.stringify(selected.fieldRanks),
               blackouts: selected.blackouts,
               timed_blackouts: JSON.stringify(selected.timedBlackouts)
             }
@@ -167,6 +172,8 @@ describe('practice settings storage', () => {
       shareTeams: 1,
       blocks: [bare, later]
     }
+    /** The last save's write. */
+    let written = ''
     /** What a save answers, over the stored settings, and its settings reads. */
     const save = async (raw: unknown): Promise<[PracticeSettings, number]> => {
       let reads = 0
@@ -179,6 +186,8 @@ describe('practice settings storage', () => {
             reads++
             return [stored]
           }
+          if (query.sql.startsWith('insert into "division_practice_settings"'))
+            written = query.sql
           if (query.sql.includes('from "division_teams"'))
             return [{ team_id: 'hawks' }]
           return []
@@ -196,6 +205,11 @@ describe('practice settings storage', () => {
       { ...later, practiceMinutes: 60, sameSlot: true, shareTeams: 1 }
     ])
     expect(filled.teamPreferences).deep.equals(chosen.teamPreferences)
+    // It sends no field priorities: the stored ones are answered, unwritten.
+    expect(filled.fieldRanks).deep.equals(chosen.fieldRanks)
+    expect(written)
+      .includes('"team_preferences"')
+      .and.not.includes('field_ranks')
     // With nothing sent for the division either, a new window has the defaults.
     const [fresh] = await save({ blocks: [later] })
     expect(fresh.blocks).deep.equals([
@@ -210,6 +224,7 @@ describe('practice settings storage', () => {
       teamPreferences: { hawks: wednesday, strangers: wednesday }
     })
     expect(none).equals(0)
+    expect(written).includes('"field_ranks"')
     expect(whole.blocks[0].shareTeams).equals(0)
     expect(whole.teamPreferences).deep.equals({ hawks: wednesday })
   })
