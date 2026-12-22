@@ -1,8 +1,14 @@
 import type { PracticeResult } from '../../common/practicePreviews'
 import {
-  buildPractices,
-  type PracticeInput
+  type PracticeInput,
+  runPracticeBuild
 } from '../../common/practiceScheduler/buildPractices'
+import type { PracticeLimit } from '../../common/schedulePreviews'
+import {
+  type EngineDecision,
+  type EngineFailure,
+  EngineFailureError
+} from '../../common/scheduler/wire'
 
 /**
  * The web's scheduler: a worker the page starts only when it builds a
@@ -18,17 +24,27 @@ import {
  * time, each after the one before has answered. A module that traps (out
  * of memory) answers `failed`: the page drops this worker and starts
  * another for the next build.
+ *
+ * A practice build has a worker of its own (`practiceScheduler/device.web.ts`):
+ * it keeps the calendars here and solves each week through the same module in
+ * one call that never suspends. It tells the page each week as it comes to it
+ * and how many models it solved, and at the time limit it waits for
+ * `practice-decide`.
  */
 
 export type SchedulerRequest =
   | { type: 'build-practices'; input: PracticeInput }
+  | { type: 'practice-decide'; choice: EngineDecision }
   | { type: 'init'; bytes: ArrayBuffer }
   | { type: 'build'; id: number; request: string }
   | { type: 'decide'; id: number; choice: 'continue' | 'use' | 'cancel' }
 
 export type SchedulerReply =
   | { type: 'practices'; result: PracticeResult }
-  | { type: 'practice-failed'; reason: string }
+  | { type: 'practice-week'; week: number; weeks: number }
+  | { type: 'practice-solved'; week: number; solves: number }
+  | { type: 'practice-limit'; limit: PracticeLimit }
+  | { type: 'practice-failed'; reason: string; failure?: EngineFailure }
   | { type: 'ready' }
   | { type: 'failed'; reason: string }
   | { type: 'progress'; id: number; event: string }
@@ -48,6 +64,8 @@ export interface SchedulerModule {
     values: [number],
     options: { async: true }
   ) => number | Promise<number>
+  /** Places one week of practices; it never suspends. */
+  _scheduler_solve_practice_week: (request: number) => number
   _scheduler_free: (answer: number) => void
   _free: (pointer: number) => void
   /** Each event of the running build, as the engine's JSON. */
@@ -92,6 +110,8 @@ export function schedulerWorker(
   /** The paused build's wait for its answer, or an answer said early. */
   let waiting: ((choice: number) => void) | undefined
   let early: number | undefined
+  /** The practice build's wait at its limit. */
+  let practiceAnswer: ((choice: EngineDecision) => void) | undefined
   /** Builds in turn: Asyncify runs one at a time. */
   let queue: Promise<void> = Promise.resolve()
   const answer = async (request: unknown, post: Post): Promise<void> => {
@@ -104,17 +124,17 @@ export function schedulerWorker(
       choice?: unknown
     } | null
     if (message?.type === 'build-practices' && message.input != null) {
-      try {
-        post({ type: 'practices', result: buildPractices(message.input) })
-      } catch (error) {
-        post({
-          type: 'practice-failed',
-          reason:
-            error instanceof Error
-              ? error.message
-              : 'Could not build the practices.'
-        })
-      }
+      const { input } = message
+      const turn = queue.then(async () => {
+        await practices(input, post)
+      })
+      queue = turn
+      await turn
+      return
+    }
+    if (message?.type === 'practice-decide') {
+      const choice = message.choice as EngineDecision
+      if (choice in CHOICES) practiceAnswer?.(choice)
       return
     }
     if (message?.type === 'decide') {
@@ -176,6 +196,65 @@ export function schedulerWorker(
     await turn
   }
 
+  /** The answer at `pointer`, which is then freed. */
+  const answerText = (loaded: SchedulerModule, pointer: number): string => {
+    if (pointer === 0) throw new Error('The scheduler ran out of memory')
+    const text = loaded.UTF8ToString(pointer)
+    loaded._scheduler_free(pointer)
+    return text
+  }
+
+  const practices = async (input: PracticeInput, post: Post): Promise<void> => {
+    const loaded = module
+    if (loaded == null) {
+      post({
+        type: 'practice-failed',
+        failure: 'noSolver',
+        reason: 'The scheduler module is not loaded'
+      })
+      return
+    }
+    const solve = (request: string): string => {
+      const pointer = loaded.stringToNewUTF8(request)
+      let answered: number
+      try {
+        answered = loaded._scheduler_solve_practice_week(pointer)
+      } catch (error) {
+        // A trap leaves the module unusable: this worker is done.
+        module = undefined
+        throw error
+      }
+      loaded._free(pointer)
+      return answerText(loaded, answered)
+    }
+    try {
+      const result = await runPracticeBuild(input, solve, {
+        onProgress: event => {
+          if (event.kind === 'phase-start' && event.phase === 'practices')
+            post({ type: 'practice-week', ...event.detail! })
+        },
+        onSolved: (week, solves) => {
+          post({ type: 'practice-solved', week, solves })
+        },
+        onLimit: async limit =>
+          await new Promise<EngineDecision>(resolve => {
+            practiceAnswer = resolve
+            post({ type: 'practice-limit', limit: limit as PracticeLimit })
+          })
+      })
+      post({ type: 'practices', result })
+    } catch (error) {
+      post({
+        type: 'practice-failed',
+        failure: error instanceof EngineFailureError ? error.failure : 'broken',
+        reason:
+          error instanceof Error
+            ? error.message
+            : 'Could not build the practices.'
+      })
+    }
+  }
+
   const build = async (
     id: number,
     request: string,
@@ -216,9 +295,7 @@ export function schedulerWorker(
       } finally {
         loaded._free(pointer)
       }
-      if (answered === 0) throw new Error('The scheduler ran out of memory')
-      text = loaded.UTF8ToString(answered)
-      loaded._scheduler_free(answered)
+      text = answerText(loaded, answered)
     } catch (error) {
       // A trap leaves the module unusable: this worker is done.
       module = undefined

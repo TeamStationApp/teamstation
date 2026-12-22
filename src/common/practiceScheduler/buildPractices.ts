@@ -1,9 +1,12 @@
+import { priorityLevels } from '../autoScheduler/fieldRanks'
 import { finishSteps } from '../autoScheduler/steps'
 import { addDays, daysBetween } from '../calendarDates'
 import { weekdayOf } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
 import { checkPracticeHorizon } from '../practiceSettings'
-import { wallInstant } from '../weeklyHours'
+import type { BuildSession, PracticeLimit } from '../schedulePreviews'
+import { type EngineDecision, EngineFailureError } from '../scheduler/wire'
+import { wallInstant, wallMinutes } from '../weeklyHours'
 import {
   BusyTimes,
   fieldFree,
@@ -21,6 +24,13 @@ import type {
   PracticeResult,
   PracticeShortfall
 } from './types'
+import {
+  type PracticeWeekAnswer,
+  type PracticeWeekRequest,
+  readPracticeWeek,
+  type WireDemand,
+  type WireSlot
+} from './wire'
 
 export type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
 
@@ -173,6 +183,11 @@ class PracticeCalendar {
         ? 'free'
         : 'soft'
     return held !== null && joinable(held, window) ? 'join' : undefined
+  }
+
+  /** How many published practices hold this very slot. */
+  teamsIn(slot: Slot): number {
+    return this.fields.meets(slot.fieldId, slot.start, slot.end)?.teams ?? 0
   }
 
   free(team: string, slot: Slot, window: SlotWindow): boolean {
@@ -331,70 +346,6 @@ function* publishedPreferences(
   return preferences
 }
 
-function* chooseSlot(
-  week: PracticeWeek,
-  team: string,
-  ordinal: number,
-  history: Preferences,
-  calendar: PracticeCalendar
-): Generator<void, Slot | undefined> {
-  const { sameSlot } = week.block
-  const anchor = sameSlot ? history.anchors[ordinal] : undefined
-  let best: Slot | undefined
-  let bestAnchor = Infinity
-  let bestTime = Infinity
-  let bestDay = Infinity
-  // A slot another team of the division holds is joined only when the week has
-  // no free one left: the anchor's first, then the earliest.
-  let join: Slot | undefined
-  let joinAnchor = Infinity
-  // A slot over another league's booking only when neither is left.
-  let soft: Slot | undefined
-  let softAnchor = Infinity
-  for (const [index, slot] of week.slots.entries()) {
-    if (index % 128 === 0) yield
-    const taking = calendar.taking(team, slot, week)
-    if (taking === undefined) continue
-    const sameTime =
-      anchor?.weekday === slot.weekday && slot.minute === anchor.minute
-    const anchorRank = sameTime ? (slot.fieldId === anchor.fieldId ? 0 : 1) : 2
-    if (taking === 'join') {
-      if (anchorRank < joinAnchor) {
-        join = slot
-        joinAnchor = anchorRank
-      }
-      continue
-    }
-    if (taking === 'soft') {
-      if (anchorRank < softAnchor) {
-        soft = slot
-        softAnchor = anchorRank
-      }
-      continue
-    }
-    const timeCount = sameSlot
-      ? 0
-      : slot.minute < LATE_START
-        ? history.early
-        : history.late
-    const dayCount = sameSlot ? 0 : history.weekdays[slot.weekday]
-    if (
-      anchorRank < bestAnchor ||
-      (anchorRank === bestAnchor &&
-        (timeCount < bestTime ||
-          (timeCount === bestTime && dayCount < bestDay)))
-    ) {
-      best = slot
-      bestAnchor = anchorRank
-      bestTime = timeCount
-      bestDay = dayCount
-      // Slots are in date, local time and field order, giving stable ties.
-      if (anchorRank === 0 || (sameSlot && anchor === undefined)) break
-    }
-  }
-  return best ?? join ?? soft
-}
-
 function* shortage(
   week: PracticeWeek,
   calendar: PracticeCalendar
@@ -409,90 +360,206 @@ function* shortage(
   return 'noFieldTime'
 }
 
+/** What a team still wants in one part of a week. */
 interface Demand {
   week: PracticeWeek
   team: string
-  available: number
-  rotation: number
+  history: Preferences
+  /** The weekly placements still to fill, by their place in the week. */
+  open: number[]
+  wanted: number
+  /** The slots it may take, beside the request's list of them. */
+  slots: Slot[]
 }
 
-function* demands(
-  weeks: PracticeWeek[],
-  calendar: PracticeCalendar
-): Generator<void, Demand[]> {
-  const result: Demand[] = []
-  const teamIds = [...new Set(weeks.flatMap(w => w.division.teamIds))].sort()
-  // Count calendar weeks from a fixed Monday so rebuilding later keeps the same turn.
-  const rotation = daysBetween('1970-01-05', weeks[0].weekOf) / 7
-  const ranks = new Map(
-    teamIds.map((id, i) => [
-      id,
-      (i - (rotation % teamIds.length) + teamIds.length) % teamIds.length
-    ])
-  )
-  for (const week of weeks) {
-    for (const team of week.division.teamIds) {
-      let available = 0
-      yield
-      for (const [index, slot] of week.slots.entries()) {
-        if (index % 128 === 0) yield
-        if (calendar.free(team, slot, week)) available++
-      }
-      result.push({ team, week, available, rotation: ranks.get(team)! })
-    }
+/** Costs of leaving a team's usual slot: another field, or another time. */
+const OTHER_FIELD = 8
+const OTHER_TIME = 16
+
+/**
+ * What each slot costs the team: with the same day preferred, how far it is
+ * from the usual slots still to fill, a team with none yet having no cost;
+ * otherwise the bands of the day and the weekdays it has practiced more than
+ * the least of those it may take, the band first.
+ */
+function habits({ week, history, open, slots }: Demand): number[] {
+  if (week.block.sameSlot) {
+    const anchors = open.flatMap(ordinal => history.anchors[ordinal] ?? [])
+    if (anchors.length === 0) return slots.map(() => 0)
+    return slots.map(slot =>
+      Math.min(
+        ...anchors.map(anchor =>
+          anchor.weekday !== slot.weekday || anchor.minute !== slot.minute
+            ? OTHER_TIME
+            : anchor.fieldId === slot.fieldId
+              ? 0
+              : OTHER_FIELD
+        )
+      )
+    )
   }
-  return result.sort((a, b) => {
-    if (a.available !== b.available) return a.available - b.available
-    if (a.rotation !== b.rotation) return a.rotation - b.rotation
-    return a.week.division.id.localeCompare(b.week.division.id, 'en')
+  const bands = slots.map(({ minute }) =>
+    minute < LATE_START ? history.early : history.late
+  )
+  const days = slots.map(({ weekday }) => history.weekdays[weekday])
+  const band = Math.min(...bands)
+  const day = Math.min(...days)
+  return slots.map(
+    (_, i) => 8 * Math.min(bands[i] - band, 9) + Math.min(days[i] - day, 7)
+  )
+}
+
+/**
+ * How far each slot is from the team's preferred times: 0 inside one, 1 on
+ * its day outside it, 2 on another day. A team with none on has no cost.
+ */
+function preferred({ week, team, slots }: Demand): number[] {
+  const { settings } = week.division
+  const days = new Map(
+    (settings.teamPreferences[team] ?? []).flatMap(day =>
+      day.on ? [[day.weekday, day] as const] : []
+    )
+  )
+  if (days.size === 0) return slots.map(() => 0)
+  return slots.map(({ weekday, minute }) => {
+    const day = days.get(weekday)
+    if (day === undefined) return 2
+    return wallMinutes(day.start) <= minute &&
+      minute + week.block.practiceMinutes <= wallMinutes(day.end)
+      ? 0
+      : 1
   })
 }
 
-/** Place each team's weekly practices, prioritizing teams with fewer legal times. */
-export function buildPractices(input: PracticeInput): PracticeResult {
-  return finishSteps(buildPracticeSteps(input))
+/** Each division's priority level on a field, 0 the highest; -1 for none. */
+function fieldLevels(input: PracticeInput): {
+  count: number
+  of: (division: Division, fieldId: string) => number
+} {
+  const levels = priorityLevels(
+    input.divisions.map(({ fieldRanks = {} }) =>
+      Object.fromEntries(
+        Object.entries(fieldRanks).map(([id, tenths]) => [id, tenths / 10])
+      )
+    )
+  )
+  const byRank = new Map(
+    levels.flatMap((ranks, level) => ranks.map(rank => [rank, level] as const))
+  )
+  return {
+    count: levels.length,
+    of: ({ fieldRanks }, fieldId) =>
+      byRank.get(fieldRanks?.[fieldId] ?? NaN) ?? -1
+  }
 }
 
+/** Numbers for the names a request sends, in the order they come. */
+function numbered(): (name: string) => number {
+  const numbers = new Map<string, number>()
+  return name => {
+    let number = numbers.get(name)
+    if (number === undefined) {
+      number = numbers.size
+      numbers.set(name, number)
+    }
+    return number
+  }
+}
+
+/** Ask the device to solve a week, the `week`th of the build's `weeks`. */
+export interface PracticeWeekStep {
+  week: number
+  weeks: number
+  /** The practices of the weeks before it. */
+  placed: number
+  request: Omit<PracticeWeekRequest, 'limitMs'>
+}
+
+/** A solved week, handed back to the build. */
+export interface PracticeWeekDone extends Pick<
+  PracticeWeekAnswer,
+  'chosen' | 'stage'
+> {
+  /** Its time limit was reached and the build ends with it. */
+  stopped: boolean
+}
+
+type BuildSteps<T> = Generator<
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
+  void | PracticeWeekStep,
+  T,
+  PracticeWeekDone | undefined
+>
+
+/**
+ * Builds the practices a week at a time: the calendars stay here, and each
+ * week's slots go to the solver, whose answer comes back into the step after.
+ */
 export function* buildPracticeSteps(
   input: PracticeInput
-): Generator<void, PracticeResult> {
+): BuildSteps<PracticeResult> {
   const calendar = new PracticeCalendar(input)
   yield* calendar.load()
   const weeks = yield* practiceWeekSteps(input, calendar.fields)
   const practices: PlannedPractice[] = []
   const shortfalls: PracticeShortfall[] = []
   const preferences = yield* publishedPreferences(input)
-  for (let begin = 0; begin < weeks.length;) {
-    let until = begin + 1
-    while (until < weeks.length && weeks[until].weekOf === weeks[begin].weekOf)
-      until++
-    for (const { week, team } of yield* demands(
-      weeks.slice(begin, until),
-      calendar
-    )) {
-      let placed = week.scheduled.get(team) ?? 0
-      if (placed >= week.wanted) continue
-      const history = preferencesFor(
-        preferences,
-        week.division.id,
-        week.block.from,
-        week.part,
-        team
-      )
-      const occupied = new Set(
-        occupiedOrdinals(
-          history.anchors,
-          history.published.get(week.weekOf) ?? [],
-          placed
-        )
-      )
-      for (let ordinal = 0; ordinal < week.wanted; ordinal++) {
-        if (occupied.has(ordinal)) continue
-        const slot = yield* chooseSlot(week, team, ordinal, history, calendar)
-        if (slot === undefined) break
+  const levels = fieldLevels(input)
+  // The zones a team's days are told apart in: those of its divisions.
+  const zones = new Map<string, string[]>()
+  for (const { teamIds, timezone } of input.divisions)
+    for (const team of teamIds) {
+      const list = zones.get(team)
+      if (list === undefined) zones.set(team, [timezone])
+      else if (!list.includes(timezone)) list.push(timezone)
+    }
+  const groups: PracticeWeek[][] = []
+  for (const week of weeks) {
+    const last = groups.at(-1)
+    if (last?.[0].weekOf === week.weekOf) last.push(week)
+    else groups.push([week])
+  }
+  let stopped = false
+  for (const [index, group] of groups.entries()) {
+    const demands = demandsOf(group, preferences)
+    if (stopped) {
+      for (const { week, team, wanted } of demands)
+        shortfalls.push({
+          ...shortfallOf(week, team, wanted),
+          cause: 'noFieldTime',
+          timeLimit: true
+        })
+      continue
+    }
+    const request = yield* weekRequest(demands, calendar, levels, zones, input)
+    const done = yield {
+      week: index + 1,
+      weeks: groups.length,
+      placed: practices.length,
+      request
+    }
+    if (done === undefined) throw new Error('A practice week was not solved')
+    stopped = done.stopped
+    for (const [i, demand] of demands.entries()) {
+      const { week, team, history, open } = demand
+      const slots = done.chosen[i]
+        .map(choice => demand.slots[choice])
+        .sort((a, b) => a.start - b.start)
+      demand.wanted -= slots.length
+      // Each usual night takes its own placement; the rest fill what is left.
+      const left = [...open]
+      const places = slots.map(slot => {
+        const own = left.findIndex(ordinal => {
+          const anchor = history.anchors[ordinal]
+          return (
+            anchor?.weekday === slot.weekday && anchor.minute === slot.minute
+          )
+        })
+        return own < 0 ? undefined : left.splice(own, 1)[0]
+      })
+      for (const [n, slot] of slots.entries()) {
         calendar.reserve(team, slot, week.division)
-        placed++
-        history.anchors[ordinal] ??= slot
+        history.anchors[places[n] ?? left.shift()!] ??= slot
         countStart(history, slot.weekday, slot.minute)
         const startAt = new Date(slot.start).toISOString()
         practices.push({
@@ -504,18 +571,17 @@ export function* buildPracticeSteps(
           endAt: new Date(slot.end).toISOString()
         })
       }
-      if (placed < week.wanted)
-        shortfalls.push({
-          divisionId: week.division.id,
-          teamId: team,
-          weekOf: week.weekOf,
-          part: week.part,
-          wanted: week.wanted,
-          placed,
-          cause: yield* shortage(week, calendar)
-        })
     }
-    begin = until
+    for (const { week, team, wanted } of demands)
+      if (wanted > 0)
+        shortfalls.push({
+          ...shortfallOf(week, team, wanted),
+          // Stopped before its most practices were known: time, not the
+          // calendar, is why it is short.
+          ...(stopped && done.stage === 0
+            ? { cause: 'noFieldTime', timeLimit: true }
+            : { cause: yield* shortage(week, calendar) })
+        })
   }
   practices.sort((a, b) => {
     if (a.startAt !== b.startAt) return a.startAt < b.startAt ? -1 : 1
@@ -523,6 +589,266 @@ export function* buildPracticeSteps(
     return a.key.localeCompare(b.key, 'en')
   })
   return { practices, shortfalls }
+}
+
+/** A team's line for a week part it is `missing` this many practices of. */
+function shortfallOf(
+  week: PracticeWeek,
+  team: string,
+  missing: number
+): Omit<PracticeShortfall, 'cause'> {
+  return {
+    divisionId: week.division.id,
+    teamId: team,
+    weekOf: week.weekOf,
+    part: week.part,
+    wanted: week.wanted,
+    placed: week.wanted - missing
+  }
+}
+
+/** What each team still wants of a week, in the week's turn. */
+function demandsOf(
+  weeks: PracticeWeek[],
+  preferences: Map<string, Preferences>
+): Demand[] {
+  const teamIds = [...new Set(weeks.flatMap(w => w.division.teamIds))].sort()
+  // Count calendar weeks from a fixed Monday so rebuilding later keeps the same turn.
+  const rotation = daysBetween('1970-01-05', weeks[0].weekOf) / 7
+  const turns = new Map(
+    teamIds.map((id, i) => [
+      id,
+      (i - (rotation % teamIds.length) + teamIds.length) % teamIds.length
+    ])
+  )
+  const demands = weeks.flatMap(week =>
+    week.division.teamIds.flatMap((team): Demand[] => {
+      const scheduled = week.scheduled.get(team) ?? 0
+      const wanted = week.wanted - scheduled
+      if (wanted <= 0) return []
+      const history = preferencesFor(
+        preferences,
+        week.division.id,
+        week.block.from,
+        week.part,
+        team
+      )
+      const occupied = new Set(
+        occupiedOrdinals(
+          history.anchors,
+          history.published.get(week.weekOf) ?? [],
+          scheduled
+        )
+      )
+      const open = Array.from({ length: week.wanted }, (_, i) => i).filter(
+        ordinal => !occupied.has(ordinal)
+      )
+      return [{ week, team, history, open, wanted, slots: [] }]
+    })
+  )
+  return demands.sort((a, b) => {
+    const turn = turns.get(a.team)! - turns.get(b.team)!
+    return turn === 0
+      ? a.week.division.id.localeCompare(b.week.division.id, 'en')
+      : turn
+  })
+}
+
+/** The slots each demand may take, noted on it, and the week as it is sent. */
+function* weekRequest(
+  demands: Demand[],
+  calendar: PracticeCalendar,
+  levels: ReturnType<typeof fieldLevels>,
+  zones: Map<string, string[]>,
+  input: PracticeInput
+): Generator<void, PracticeWeekStep['request']> {
+  const slots: WireSlot[] = []
+  const sent = new Map<Slot, number>()
+  const teamOf = numbered()
+  const coachOf = numbered()
+  const fieldOf = numbered()
+  const dayOf = numbered()
+  const wire: WireDemand[] = []
+  for (const demand of demands) {
+    const { week, team, wanted } = demand
+    const taken: number[] = []
+    for (const [index, slot] of week.slots.entries()) {
+      if (index % 128 === 0) yield
+      const taking = calendar.taking(team, slot, week)
+      if (taking === undefined) continue
+      let number = sent.get(slot)
+      if (number === undefined) {
+        number = slots.length
+        sent.set(slot, number)
+        slots.push([
+          fieldOf(slot.fieldId),
+          slot.start,
+          slot.end,
+          1 + week.block.shareTeams - calendar.teamsIn(slot),
+          taking === 'join' ? 1 : 0,
+          taking === 'soft' ? 1 : 0,
+          levels.of(week.division, slot.fieldId)
+        ])
+      }
+      taken.push(number)
+      demand.slots.push(slot)
+    }
+    const coach = input.headCoaches[team]
+    wire.push({
+      team: teamOf(team),
+      coach: coach === undefined ? -1 : coachOf(coach),
+      wanted,
+      slots: taken,
+      days: zones
+        .get(team)!
+        .map(zone =>
+          demand.slots.map(slot =>
+            dayOf(
+              zone +
+                ' ' +
+                (zone === slot.timezone
+                  ? slot.date
+                  : gameCalendarDay(new Date(slot.start).toISOString(), zone))
+            )
+          )
+        ),
+      preference: preferred(demand),
+      habit: habits(demand)
+    })
+  }
+  return { slots, demands: wire, levels: levels.count }
+}
+
+/** Solves one week's request JSON, answering its JSON. */
+export type SolvePracticeWeek = (request: string) => string | Promise<string>
+
+/** What a build tells the device's screen, and asks it. */
+export interface PracticeBuildSession extends BuildSession {
+  /** A week is settled, in this many solves. */
+  onSolved?: (week: number, solves: number) => void
+  /** Milliseconds on a steady clock. */
+  now?: () => number
+}
+
+/** How long a build may solve when its server says nothing of it. */
+const DEFAULT_LIMIT_MS = 120_000
+
+const canceled = (): EngineFailureError =>
+  new EngineFailureError('canceled', 'Practice build canceled')
+
+/** The session's answer to a limit: `use` without `onLimit`, `cancel` when it fails. */
+export async function answerPracticeLimit(
+  limit: PracticeLimit,
+  { onProgress, onLimit, signal }: BuildSession
+): Promise<EngineDecision> {
+  onProgress?.(limit)
+  if (onLimit == null) return 'use'
+  let stop = (): void => undefined
+  try {
+    return await Promise.race([
+      onLimit(limit),
+      new Promise<EngineDecision>(resolve => {
+        stop = () => {
+          resolve('cancel')
+        }
+        signal?.addEventListener('abort', stop, { once: true })
+        if (signal?.aborted === true) stop()
+      })
+    ])
+  } catch {
+    return 'cancel'
+  } finally {
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
+/**
+ * Runs a build on this device: its own steps in short turns, so the page or
+ * the phone stays free, and each week through `solve`. The weeks share one
+ * time limit. At it the build asks: continue gives the week in progress a new
+ * limit from where it stopped, use keeps what it has and solves no later week,
+ * and cancel, as the session's abort, is the `canceled` failure.
+ */
+export async function runPracticeBuild(
+  input: PracticeInput,
+  solve: SolvePracticeWeek,
+  session: PracticeBuildSession = {}
+): Promise<PracticeResult> {
+  const {
+    onProgress,
+    onSolved,
+    signal,
+    now = () => performance.now()
+  } = session
+  const limitMs = input.solverLimitMs ?? DEFAULT_LIMIT_MS
+  let left = limitMs
+  let solvedMs = 0
+  const checkAbort = (): void => {
+    if (signal?.aborted === true) throw canceled()
+  }
+  const solved = async ({
+    week,
+    weeks,
+    placed,
+    request
+  }: PracticeWeekStep): Promise<PracticeWeekDone> => {
+    onProgress?.({
+      kind: 'phase-start',
+      phase: 'practices',
+      detail: { week, weeks }
+    })
+    let from: Pick<PracticeWeekRequest, 'stage' | 'start'> = {}
+    let solves = 0
+    for (;;) {
+      const started = now()
+      const answer = readPracticeWeek(
+        await solve(JSON.stringify({ ...request, ...from, limitMs: left }))
+      )
+      const took = now() - started
+      left = Math.max(0, left - took)
+      solvedMs += took
+      solves += answer.solves
+      checkAbort()
+      const { chosen, stage } = answer
+      let stopped = false
+      if (answer.limited) {
+        const choice = await answerPracticeLimit(
+          {
+            kind: 'limit',
+            stage: 'practices',
+            placed: placed + chosen.reduce((sum, list) => sum + list.length, 0),
+            week,
+            weeks,
+            solvedMs: Math.round(solvedMs)
+          },
+          session
+        )
+        if (choice === 'cancel') throw canceled()
+        if (choice === 'continue') {
+          left = limitMs
+          from = { stage, start: chosen }
+          continue
+        }
+        stopped = true
+      }
+      onSolved?.(week, solves)
+      return { chosen, stage, stopped }
+    }
+  }
+  const steps = buildPracticeSteps(input)
+  let done: PracticeWeekDone | undefined
+  for (;;) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    checkAbort()
+    const until = now() + 8
+    for (let i = 0; i < 64; i++) {
+      const step = steps.next(done)
+      done = undefined
+      if (step.done === true) return step.value
+      if (typeof step.value === 'object') done = await solved(step.value)
+      if (now() >= until) break
+    }
+  }
 }
 
 /** Check the proposed times themselves against the current calendar. Other legal schedules can exist. */
