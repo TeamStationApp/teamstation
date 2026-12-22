@@ -1,5 +1,12 @@
 import { expect } from 'chai'
-import { Kysely, PostgresDialect, type Selectable, sql } from 'kysely'
+import {
+  CompiledQuery,
+  createQueryId,
+  Kysely,
+  PostgresDialect,
+  type Selectable,
+  sql
+} from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -1372,48 +1379,65 @@ describe('statsBuilder drain', function () {
       expect(await requestOutdated(db, wall)).equals(0)
     })
 
-    it('counts a radar-read game again when its division’s speed changes, whatever state it is in', async function () {
-      const divisionId = makeId('division')
+    /** A division of its own, at the default hard-hit speed. */
+    async function makeDivision(): Promise<string> {
+      const id = makeId('division')
       await db
         .insertInto('divisions')
         .values({
-          id: divisionId,
+          id,
           name: 'Demo Division',
           year: 2026,
           starts_on: '2026-03-01',
           ends_on: '2026-05-31'
         })
         .execute()
-      const grounder = {
-        ...paPlay(batter, pitcher, { eventType: 'field_out' }),
-        playEvents: [
-          {
-            index: 0,
-            isPitch: true,
-            details: { code: 'X' },
-            hitData: {
-              trajectory: 'ground_ball',
-              location: '6',
-              launchSpeed: 55
-            }
+      return id
+    }
+    const moveTo = async (divisionId: string, ids: string[]): Promise<void> => {
+      await db
+        .updateTable('games')
+        .set({ division_id: divisionId })
+        .where('id', 'in', ids)
+        .execute()
+    }
+    const speedOf = async (
+      divisionId: string,
+      mph: number | null
+    ): Promise<void> => {
+      await db
+        .updateTable('divisions')
+        .set({ hard_hit_mph: mph })
+        .where('id', '=', divisionId)
+        .execute()
+    }
+    /** A ground ball to short that a radar read at 55 mph: hard by speed alone. */
+    const readGrounder = (): GumboPlay => ({
+      ...paPlay(batter, pitcher, { eventType: 'field_out' }),
+      playEvents: [
+        {
+          index: 0,
+          isPitch: true,
+          details: { code: 'X' },
+          hitData: {
+            trajectory: 'ground_ball',
+            location: '6',
+            launchSpeed: 55
           }
-        ]
-      }
+        }
+      ]
+    })
+
+    it('counts a radar-read game again when its division’s speed changes, whatever state it is in', async function () {
+      const divisionId = await makeDivision()
+      const grounder = readGrounder()
       const [read, unread] = [
         ...(await finals(1, [grounder])),
         ...(await finals(1))
       ]
-      await db
-        .updateTable('games')
-        .set({ division_id: divisionId })
-        .where('id', 'in', [read, unread])
-        .execute()
+      await moveTo(divisionId, [read, unread])
       const setSpeed = async (mph: number | null): Promise<string[]> => {
-        await db
-          .updateTable('divisions')
-          .set({ hard_hit_mph: mph })
-          .where('id', '=', divisionId)
-          .execute()
+        await speedOf(divisionId, mph)
         const { built, hook } = watched()
         await drain(db, wall, hook)
         // Asked for once, however often the builder looks.
@@ -1463,6 +1487,113 @@ describe('statsBuilder drain', function () {
         counting: COUNTING
       })
       expect(await setSpeed(75)).deep.equals([])
+    })
+
+    it('counts by the speed a game’s division has now: one changed during a build, or another division’s', async function () {
+      const [first, second] = [await makeDivision(), await makeDivision()]
+      const [moving, other] = await finals(2, [readGrounder()])
+      await moveTo(first, [moving])
+      await moveTo(second, [other])
+      type Advanced = NonNullable<
+        NonNullable<
+          Awaited<ReturnType<typeof statRows>>[number]['extra']
+        >['advanced']
+      >
+      const advancedOf = async (
+        gameId: string,
+        id: number
+      ): Promise<Advanced | null | undefined> =>
+        (await statRows(db, { gameId, advanced: true })).find(
+          row => row.gumboId === id
+        )?.extra?.advanced
+      // Changed once the first build has read its plays and its speed.
+      const during = watched(async (_, gameId) => {
+        if (gameId === moving) await speedOf(first, 60)
+      })
+      await drain(db, wall, during.hook)
+      expect(during.built.filter(id => id === moving)).length(2)
+      expect(during.built.filter(id => id === other)).length(1)
+      expect((await stateOf(moving)).hard_hit_mph).equals(60)
+      // The ball is hard by no speed of 60, so what follows it goes too.
+      expect(await advancedOf(moving, batter)).nested.include({
+        'batting.hhb': 0,
+        'batting.qab': 0
+      })
+      expect(await advancedOf(moving, pitcher)).nested.include({
+        'pitching.hhb': 0,
+        'pitching.hardKnown': 1
+      })
+      expect(await advancedOf(other, batter)).nested.include({
+        'batting.hhb': 1,
+        'batting.qab': 1
+      })
+
+      await moveTo(second, [moving])
+      const { built, hook } = watched()
+      await drain(db, wall, hook)
+      expect(built).deep.equals([moving])
+      expect(await advancedOf(moving, batter)).nested.include({
+        'batting.hhb': 1,
+        'batting.qab': 1
+      })
+      expect(await advancedOf(moving, pitcher)).nested.include({
+        'pitching.hhb': 1,
+        'pitching.hardKnown': 1
+      })
+    })
+
+    it('finds what to count again by its two indexes, over 5,000 counted games', async function () {
+      const [model] = await finals(1)
+      await drain(db, wall)
+      const texts: Array<{ sql: string; parameters: readonly unknown[] }> = []
+      const undone = new Error('undone')
+      const run = db.transaction().execute(async trx => {
+        await sql`
+          insert into games
+          select copy.* from games, generate_series(1, 5000) n,
+            jsonb_populate_record(
+              games, jsonb_build_object('id', 'gam_recount' || n)
+            ) copy
+          where games.id = ${model}
+        `.execute(trx)
+        await sql`
+          insert into game_stats_state
+          select copy.* from game_stats_state state, generate_series(1, 5000) n,
+            jsonb_populate_record(
+              state,
+              jsonb_build_object(
+                'game_id', 'gam_recount' || n,
+                'hard_hit_mph', case when n <= 100 then 50 end
+              )
+            ) copy
+          where state.game_id = ${model}
+        `.execute(trx)
+        await sql`analyze games, game_stats_state, divisions`.execute(trx)
+        const spied = trx.withPlugin({
+          transformQuery: ({ node }) => {
+            const { sql, parameters } = trx
+              .getExecutor()
+              .compileQuery(node, createQueryId())
+            texts.push({ sql, parameters })
+            return node
+          },
+          transformResult: async ({ result }) => result
+        })
+        expect(await requestOutdated(spied, wall)).equals(0)
+        const plans: string[] = []
+        for (const { sql, parameters } of texts) {
+          const { rows } = await trx.executeQuery<Record<string, string>>(
+            CompiledQuery.raw(`explain ${sql}`, [...parameters])
+          )
+          plans.push(rows.map(row => row['QUERY PLAN']).join('\n'))
+        }
+        expect(plans).length(2)
+        expect(plans[0]).includes('game_stats_state_counting')
+        expect(plans[1]).includes('game_stats_state_hard_hit')
+        throw undone
+      })
+      const outcome: unknown = await run.catch((error: unknown) => error)
+      if (outcome !== undone) throw outcome
     })
   })
 
