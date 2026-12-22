@@ -320,6 +320,16 @@ describe('api client for Tess', () => {
       'markdown'
     )
     expect(tessUploadType('notes.TXT', undefined)?.kind).equals('text')
+    // A game's plays are JSON, which she reads as text.
+    for (const [name, type] of [
+      ['game.json', undefined],
+      ['game.json', 'application/octet-stream'],
+      ['game', 'application/json']
+    ] as const)
+      expect(tessUploadType(name, type), name).deep.equals({
+        kind: 'text',
+        mediaType: 'text/plain'
+      })
     expect(tessUploadType('scores.pdf', 'application/pdf')).equals(null)
     expect(tessUploadType('README', null)).equals(null)
     // A picture's base64 is at most the 5 MB the model takes.
@@ -328,11 +338,13 @@ describe('api client for Tess', () => {
       'image/*',
       '.csv',
       '.txt',
+      '.json',
       '.md',
       '.markdown',
       'text/csv',
       'text/plain',
-      'text/markdown'
+      'text/markdown',
+      'application/json'
     ])
   })
 

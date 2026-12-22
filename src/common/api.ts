@@ -3367,6 +3367,12 @@ export const TESS_MAX_TEXT_BYTES = 1024 * 1024
 /** The most attachments one message may name. */
 export const TESS_MAX_ATTACHMENTS = 5
 
+/**
+ * What stands in place of a one-time code or an API key wherever Tess's
+ * conversation and its changes are stored or shown.
+ */
+export const TESS_HIDDEN = '[hidden]'
+
 /** The media types Tess reads, and what each is to her. */
 const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
   'image/png': 'image',
@@ -3382,6 +3388,8 @@ const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
 const TESS_TYPE_ALIASES: Readonly<Record<string, string>> = {
   'image/jpg': 'image/jpeg',
   'application/csv': 'text/csv',
+  // A whole game's plays, or any other JSON, is text to her.
+  'application/json': 'text/plain',
   'text/comma-separated-values': 'text/csv',
   'text/x-markdown': 'text/markdown'
 }
@@ -3395,6 +3403,7 @@ const TESS_EXTENSIONS: Readonly<Record<string, string>> = {
   webp: 'image/webp',
   csv: 'text/csv',
   txt: 'text/plain',
+  json: 'text/plain',
   md: 'text/markdown',
   markdown: 'text/markdown'
 }
@@ -3407,7 +3416,8 @@ export const TESS_ACCEPT = [
       .filter(extension => TESS_TYPES[TESS_EXTENSIONS[extension]] !== 'image')
       .map(extension => `.${extension}`)
   ),
-  ...Object.keys(TESS_TYPES).filter(type => !type.startsWith('image/'))
+  ...Object.keys(TESS_TYPES).filter(type => !type.startsWith('image/')),
+  'application/json'
 ].join(',')
 
 /**

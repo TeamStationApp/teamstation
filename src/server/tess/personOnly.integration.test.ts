@@ -1,10 +1,13 @@
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
 import { type TessWorld, tessWorld } from '../../test/tessFakes'
+import { hashToken, makeToken } from '../auth/tokens'
 import { currentActor } from '../groups/rights'
 import { TESS_HEADER } from '../middleware/withAuth'
 import { activeHuman } from '../oauth/provider'
+import { apiKeyRoutes } from '../routes/apiKeys'
 import { deviceEventControlRoutes } from '../routes/deviceEventControl'
 import { locationRoutes } from '../routes/location'
 import { meRoutes } from '../routes/me'
@@ -38,6 +41,7 @@ describe('Routes for the person alone, asked by Tess', function () {
           })
         )
         app.use('/api/v1', onboardingRoutes(db, media))
+        app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'k'.repeat(32) }))
         app.use('/api/v1', pictureRoutes(db, media.space))
         app.use(
           '/api/v1',
@@ -67,28 +71,34 @@ describe('Routes for the person alone, asked by Tess', function () {
     await w?.close()
   })
 
+  /** A request of the person's, sent by them or by Tess. */
+  const sent = async (
+    tess: boolean,
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<Response> =>
+    await fetch(`${w.h.origin}/api/v1${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${w.h.tokens.get(101) ?? ''}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(tess ? { [TESS_HEADER]: '1' } : {})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+  const statusOf = async (
+    ...request: Parameters<typeof sent>
+  ): Promise<number> => (await sent(...request)).status
   /** The status a request answers as the person, and as Tess. */
   const statuses = async (
     method: string,
     path: string,
     body?: unknown
-  ): Promise<{ person: number; tess: number }> => {
-    const send = async (tess: boolean): Promise<number> =>
-      (
-        await fetch(`${w.h.origin}/api/v1${path}`, {
-          method,
-          headers: {
-            authorization: `Bearer ${w.h.tokens.get(101) ?? ''}`,
-            ...(body === undefined
-              ? {}
-              : { 'content-type': 'application/json' }),
-            ...(tess ? { [TESS_HEADER]: '1' } : {})
-          },
-          body: body === undefined ? undefined : JSON.stringify(body)
-        })
-      ).status
-    return { person: await send(false), tess: await send(true) }
-  }
+  ): Promise<{ person: number; tess: number }> => ({
+    person: await statusOf(false, method, path, body),
+    tess: await statusOf(true, method, path, body)
+  })
 
   it('keeps the device key and the test builds link, which ask activeHuman, from Tess', async () => {
     expect(await statuses('GET', '/device-event-control/key')).deep.equals({
@@ -110,19 +120,99 @@ describe('Routes for the person alone, asked by Tess', function () {
     )
   })
 
-  it('keeps the account and its first-run setup from Tess', async () => {
-    expect(await statuses('GET', '/me/account')).deep.equals({
-      person: 200,
-      tess: 403
-    })
-    expect(await statuses('GET', '/me/onboarding')).deep.equals({
-      person: 200,
-      tess: 401
-    })
-    // The picture is checked before anything is chosen, so neither changes.
+  it('gives Tess the account and its first-run setup, and a machine token neither', async () => {
+    const token = makeToken()
+    await w.h.db
+      .insertInto('api_tokens')
+      .values({
+        id: makeId('apiToken'),
+        user_id: w.userId(101),
+        label: 'Distributor',
+        token_hash: hashToken(token)
+      })
+      .execute()
+    for (const [method, path, body, answers, machine] of [
+      ['GET', '/me/account', undefined, 200, 403],
+      ['GET', '/me/onboarding', undefined, 200, 401],
+      // Nothing is chosen, so the picture stays as it is.
+      ['PUT', '/me/account/catalog-picture', {}, 400, 401],
+      ['PUT', '/me/account/name', {}, 400, 403],
+      ['PUT', '/me/account/photo', {}, 400, 403],
+      ['POST', '/me/account/emails/request', {}, 400, 403],
+      ['PUT', '/me/onboarding/photo', {}, 400, 401]
+    ] as const) {
+      expect(await statuses(method, path, body), path).deep.equals({
+        person: answers,
+        tess: answers
+      })
+      expect(
+        (await w.h.request(method, path, body, token)).status,
+        `${path} by a machine`
+      ).equals(machine)
+    }
+  })
+
+  it('tells Tess nothing of how the password is kept, whatever she asks of the account', async () => {
+    const answered = async (
+      tess: boolean,
+      method: string,
+      path: string,
+      body?: unknown
+    ): Promise<Record<string, unknown>> => {
+      const response = await sent(tess, method, path, body)
+      expect(response.status, path).equals(200)
+      return (await response.json()) as Record<string, unknown>
+    }
+    const { emails, user } = (await answered(false, 'GET', '/me/account')) as {
+      emails: Array<{ id: string }>
+      user: { displayName: string }
+    }
+    for (const [method, path, body] of [
+      ['GET', '/me/account', undefined],
+      ['PUT', '/me/account/name', { displayName: user.displayName }],
+      ['PUT', '/me/account/emails/primary', { emailId: emails[0].id }]
+    ] as const) {
+      const {
+        passwordParameters,
+        newPasswordSalt: salt,
+        ...rest
+      } = await answered(false, method, path, body)
+      expect(passwordParameters, path).not.equals(undefined)
+      expect(salt, path).a('string')
+      // All the rest of it, and neither of these.
+      expect(await answered(true, method, path, body), path).deep.equals(rest)
+    }
+  })
+
+  it('refuses her the password, the person’s own age, deletion and API keys on the server too', async () => {
+    const before = await w.h.db
+      .selectFrom('users')
+      .selectAll()
+      .where('id', '=', w.userId(101))
+      .executeTakeFirstOrThrow()
+    for (const [method, path, body] of [
+      ['PUT', '/me/account/password', { salt: 'demo', hash: 'demo' }],
+      ['POST', '/me/account/password/reset', {}],
+      ['GET', '/me/account/age', undefined],
+      ['PUT', '/me/account/age', { birthDate: '1990-01-01' }],
+      ['DELETE', '/me/account', {}],
+      ['GET', '/me/api-keys', undefined],
+      ['POST', '/me/api-keys', { name: 'Demo', permissions: ['schedule:read'] }]
+    ] as const) {
+      expect([401, 403], `${method} ${path}`).includes(
+        await statusOf(true, method, path, body)
+      )
+    }
     expect(
-      (await statuses('PUT', '/me/account/catalog-picture', {})).tess
-    ).equals(401)
+      await w.h.db
+        .selectFrom('users')
+        .selectAll()
+        .where('id', '=', w.userId(101))
+        .executeTakeFirstOrThrow()
+    ).deep.equals(before)
+    expect(
+      await w.h.db.selectFrom('user_api_keys').select('id').execute()
+    ).deep.equals([])
   })
 
   it('gives Tess the built-in city catalogue, never the paid suggestions', async () => {

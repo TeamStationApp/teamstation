@@ -2,6 +2,7 @@ import type { TessChange, TessScreen } from '../../common/api'
 import { badRequest, HttpError, tooLarge } from '../../common/errors'
 import { ownedAttachments, pruneAttachments } from './attachments'
 import {
+  clearExpiredChanges,
   expirePendingChanges,
   restoreExpiredChanges,
   runChange,
@@ -27,6 +28,7 @@ import {
   type StoredBlock,
   TOOL_LIMIT_NOTICE
 } from './conversation'
+import { whileLive } from './liveUser'
 import type { Credentials } from './loopback'
 import {
   type ContentBlock,
@@ -45,6 +47,7 @@ import {
   type ToolUseBlock
 } from './messagesApi'
 import { systemBlocks } from './prompt'
+import { Secrets, secretsGiven } from './secrets'
 import { openSourceIndex, sourceIndexPath } from './sourceTools'
 import { stepLabel } from './stepLabels'
 import { runTool, type ToolOutcome, TOOLS } from './tools'
@@ -164,9 +167,25 @@ export async function runTurn(
     deps.db,
     user.userId,
     input.clientId,
-    async signal =>
-      await turn(deps, user, input, text, attachments, signal, onEvent)
+    async (signal, startedAt) =>
+      await turn(
+        deps,
+        user,
+        input,
+        text,
+        attachments,
+        { signal, startedAt },
+        onEvent
+      )
   )
+}
+
+/** The claim a turn runs under: what stops it, and when it began. */
+interface Claim {
+  signal: AbortSignal
+  startedAt: string
+  /** It answers a confirmation, which is never taken back. */
+  confirms?: boolean
 }
 
 async function turn(
@@ -175,7 +194,7 @@ async function turn(
   input: TurnInput,
   text: string,
   attachments: ReadonlyArray<{ id: string }>,
-  signal: AbortSignal,
+  claim: Claim,
   onEvent?: TurnEvents
 ): Promise<number> {
   await pruneAttachments(
@@ -199,16 +218,24 @@ async function turn(
   const [id] = await appendMessages(deps.db, user.userId, [
     { role: 'user', content }
   ])
+  // Once the message stands, what it expired stays so. The sweep clears what
+  // this could not.
+  const clear = async (): Promise<void> => {
+    await clearExpiredChanges(deps.db, user.userId, expired).catch(
+      () => undefined
+    )
+  }
   try {
     await onEvent?.({ type: 'stored', fromId: id })
-    await respond(deps, user, system, signal, onEvent)
+    await respond(deps, user, system, claim, onEvent)
   } catch (error) {
     if (await takeBack(deps, user.userId, id)) {
       await restoreExpiredChanges(deps.db, user.userId, expired)
       await onEvent?.({ type: 'takenBack' })
-    }
+    } else await clear()
     throw error
   }
+  await clear()
   return id
 }
 
@@ -253,27 +280,38 @@ export async function confirmTurn(
   onEvent?: TurnEvents,
   clientId?: string
 ): Promise<{ change: TessChange; fromId: number }> {
-  return await withTurn(deps.db, user.userId, clientId, async signal => {
-    const { change, note } = await runChange(
-      deps,
-      user.userId,
-      user.credentials,
-      changeId
-    )
-    const [fromId] = await appendMessages(deps.db, user.userId, [
-      {
-        role: 'user',
-        content: [{ type: 'confirmation', changeId, text: note }]
+  return await withTurn(
+    deps.db,
+    user.userId,
+    clientId,
+    async (signal, startedAt) => {
+      const { change, note } = await runChange(
+        deps,
+        user.userId,
+        user.credentials,
+        changeId
+      )
+      const [fromId] = await appendMessages(deps.db, user.userId, [
+        {
+          role: 'user',
+          content: [{ type: 'confirmation', changeId, text: note }]
+        }
+      ])
+      try {
+        await onEvent?.({ type: 'stored', fromId, change })
+        await respond(
+          deps,
+          user,
+          await systemFor(deps, user),
+          { signal, startedAt, confirms: true },
+          onEvent
+        )
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error
       }
-    ])
-    try {
-      await onEvent?.({ type: 'stored', fromId, change })
-      await respond(deps, user, await systemFor(deps, user), signal, onEvent)
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error
+      return { change, fromId }
     }
-    return { change, fromId }
-  })
+  )
 }
 
 /**
@@ -297,30 +335,46 @@ export async function confirmAllTurn(
   onEvent?: TurnEvents,
   clientId?: string
 ): Promise<{ changes: TessChange[]; fromId: number }> {
-  return await withTurn(deps.db, user.userId, clientId, async signal => {
-    // Up to `MAX_BATCH` requests run before the note is stored: the stream
-    // opens first, so its keep-alive covers them.
-    await onEvent?.({ type: 'preparing' })
-    const ran = await runChanges(deps, user.userId, user.credentials, changeIds)
-    const changes = ran.map(({ change }) => change)
-    const [fromId] = await appendMessages(deps.db, user.userId, [
-      {
-        role: 'user',
-        content: ran.map(({ change, note }) => ({
-          type: 'confirmation' as const,
-          changeId: change.id,
-          text: note
-        }))
+  return await withTurn(
+    deps.db,
+    user.userId,
+    clientId,
+    async (signal, startedAt) => {
+      // Up to `MAX_BATCH` requests run before the note is stored: the stream
+      // opens first, so its keep-alive covers them.
+      await onEvent?.({ type: 'preparing' })
+      const ran = await runChanges(
+        deps,
+        user.userId,
+        user.credentials,
+        changeIds
+      )
+      const changes = ran.map(({ change }) => change)
+      const [fromId] = await appendMessages(deps.db, user.userId, [
+        {
+          role: 'user',
+          content: ran.map(({ change, note }) => ({
+            type: 'confirmation' as const,
+            changeId: change.id,
+            text: note
+          }))
+        }
+      ])
+      try {
+        await onEvent?.({ type: 'stored', fromId, changes })
+        await respond(
+          deps,
+          user,
+          await systemFor(deps, user),
+          { signal, startedAt, confirms: true },
+          onEvent
+        )
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error
       }
-    ])
-    try {
-      await onEvent?.({ type: 'stored', fromId, changes })
-      await respond(deps, user, await systemFor(deps, user), signal, onEvent)
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error
+      return { changes, fromId }
     }
-    return { changes, fromId }
-  })
+  )
 }
 
 async function systemFor(
@@ -450,12 +504,16 @@ async function guard(
  * not yet run are answered as not run. What she was saying when stopped is
  * dropped, and a reply that is only the mark of a stop takes its place, so
  * the turn ends as one that answered, and is never taken back.
+ *
+ * A code or a key she proposes a change with, refused or not, is in the
+ * requests of this turn alone: what is stored of it has it hidden
+ * (`secrets.ts`).
  */
 async function respond(
   deps: TessDeps,
   user: TessUser,
   system: SystemBlock[],
-  signal: AbortSignal,
+  { signal, startedAt, confirms }: Claim,
   onEvent?: TurnEvents
 ): Promise<void> {
   const { db, settings } = deps
@@ -510,7 +568,22 @@ async function respond(
   let last: MessagesResponse
   // The changes the turn has proposed, which one hold confirms together.
   const proposals = { count: 0 }
+  const secrets = new Secrets()
   const source = openSourceIndex(deps.sourceIndex ?? sourceIndexPath())
+  // However the turn ends: a change that was refused stored nothing, so it
+  // hid nothing. Until then she may try again with what the person gave.
+  // Failing, it changes nothing of how the turn ended.
+  const hideGiven = async (): Promise<void> => {
+    if (secrets.empty) return
+    await whileLive(db, userId, async trx => {
+      await secrets.hideStored(trx, userId)
+    }).catch((error: unknown) => {
+      // By its name alone: a database's words may quote what it was sent.
+      console.error(
+        `Tess could not hide what a turn was given: ${error instanceof Error ? error.name : 'unknown'}`
+      )
+    })
+  }
   try {
     for (let round = 1; ; round += 1) {
       const response = await call(round > MAX_TOOL_ROUNDS ? 'none' : undefined)
@@ -518,8 +591,10 @@ async function respond(
       const calls = response.content.filter(
         (block): block is ToolUseBlock => block.type === 'tool_use'
       )
+      // Of every call, run or not, since every call is stored.
+      secrets.add(calls.flatMap(secretsGiven))
       if (response.stopReason !== 'tool_use' || calls.length === 0) {
-        await storeAnswer(deps, userId, response)
+        await storeAnswer(deps, userId, response, secrets)
         break
       }
       if (round > MAX_TOOL_ROUNDS) {
@@ -532,14 +607,14 @@ async function respond(
         }))
         for (const call of calls) await step(call.id, stepLabel(call), 'failed')
         await appendMessages(db, userId, [
-          { role: 'assistant', content: response.content },
+          { role: 'assistant', content: secrets.hideBlocks(response.content) },
           { role: 'user', content: results }
         ])
         known = sizeAfter(response, results)
         request = withExchange(request, response.content, results)
         const closing = await call('none')
         last = closing
-        await storeAnswer(deps, userId, closing)
+        await storeAnswer(deps, userId, closing, secrets)
         break
       }
       const context = {
@@ -549,6 +624,7 @@ async function respond(
         origin: deps.origin(),
         now: deps.now?.() ?? new Date(),
         proposals,
+        startedAt,
         source
       }
       const outcomes: ToolOutcome[] = []
@@ -597,10 +673,16 @@ async function respond(
       // It is stored as a mark, so a summary never credits it to the person.
       const closing = round === MAX_TOOL_ROUNDS
       await appendMessages(db, userId, [
-        { role: 'assistant', content: [...response.content, ...changes] },
+        {
+          role: 'assistant',
+          content: [...secrets.hideBlocks(response.content), ...changes]
+        },
         {
           role: 'user',
-          content: closing ? [...results, { type: 'tool_limit' }] : results
+          content: [
+            ...secrets.hideBlocks(results),
+            ...(closing ? [{ type: 'tool_limit' as const }] : [])
+          ]
         }
       ])
       known = sizeAfter(response, results)
@@ -613,6 +695,10 @@ async function respond(
       )
     }
   } catch (error) {
+    // A message no round of which was stored is handed back as it was, its
+    // files too.
+    if (error instanceof TessStopped || known > 0 || confirms === true)
+      await hideGiven()
     // Still too long once compacted: the next message compacts again first.
     const size = isTooLong(error) ? Math.max(known, compactAbove + 1) : known
     if (size > 0) await saveContextTokens(db, userId, size)
@@ -622,6 +708,7 @@ async function respond(
     ])
     return
   }
+  await hideGiven()
   const tokens = inputOf(last) + last.usage.outputTokens
   await saveContextTokens(db, userId, tokens)
   if (tokens <= compactAbove) return
@@ -668,12 +755,15 @@ function relayOf(
 async function storeAnswer(
   deps: TessDeps,
   userId: string,
-  response: MessagesResponse
+  response: MessagesResponse,
+  secrets: Secrets
 ): Promise<void> {
-  const content = response.content.filter(
-    block =>
-      block.type !== 'tool_use' &&
-      !(block.type === 'text' && block.text.trim() === '')
+  const content = secrets.hideBlocks(
+    response.content.filter(
+      block =>
+        block.type !== 'tool_use' &&
+        !(block.type === 'text' && block.text.trim() === '')
+    )
   )
   if (content.length === 0) return
   await appendMessages(deps.db, userId, [{ role: 'assistant', content }])

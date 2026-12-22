@@ -279,7 +279,7 @@ describe("Tess's agent loop", function () {
   it('answers a refused or malformed tool call with an error the model reads', async () => {
     model.reply(
       callTools([
-        { name: 'api_get', input: { path: '/me/account' }, id: 'toolu_a' },
+        { name: 'api_get', input: { path: '/me/api-keys' }, id: 'toolu_a' },
         { name: 'api_get', input: { route: '/teams' }, id: 'toolu_b' },
         { name: 'confirmChange', input: { method: 'GET' }, id: 'toolu_c' },
         { name: 'sing', input: {}, id: 'toolu_d' },
@@ -307,8 +307,8 @@ describe("Tess's agent loop", function () {
           name: 'confirmChange',
           input: {
             method: 'POST',
-            path: '/me/account/emails/request',
-            summary: 'Add an address'
+            path: '/me/account/password/reset',
+            summary: 'Reset the password'
           },
           id: 'toolu_h'
         }
@@ -320,14 +320,14 @@ describe("Tess's agent loop", function () {
     expect(results.map(result => result.is_error)).deep.equals(
       Array(8).fill(true)
     )
-    expect(results[0].content).includes('account')
+    expect(results[0].content).includes('API keys')
     expect(results[1].content).includes('api_get takes')
     expect(results[2].content).includes('confirmChange takes')
     expect(results[3].content).includes('no tool called sing')
     expect(results[4].content).match(/^HTTP 404/)
     expect(results[5].content).includes('summary')
     expect(results[6].content).includes('too large')
-    expect(results[7].content).includes('account')
+    expect(results[7].content).includes('password')
     expect(
       await w.h.db.selectFrom('tess_changes').select('id').execute()
     ).deep.equals([])
@@ -1341,7 +1341,7 @@ describe("Tess's agent loop", function () {
         type: 'tool_use',
         id: 'toolu_refused',
         name: 'api_get',
-        input: { path: '/me/account' }
+        input: { path: '/me/api-keys' }
       }
     ]
     const last = [
@@ -1386,8 +1386,8 @@ describe("Tess's agent loop", function () {
     expect(steps.map(step => step.type === 'step' && step.label)).deep.equals([
       reading,
       reading,
-      'Not allowed: Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes.',
-      'Not allowed: Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes.'
+      'Not allowed: Tess may not read, make or revoke API keys.',
+      'Not allowed: Tess may not read, make or revoke API keys.'
     ])
     expect(JSON.stringify(events)).not.contains('secret')
     // Every call of the turn is streamed, with summarized thinking.
@@ -1696,7 +1696,7 @@ describe("Tess's agent loop", function () {
       model.reply(
         callTools([
           { name: 'api_get', input: { path: '/me/roles' }, id: 'toolu_s1' },
-          { name: 'api_get', input: { path: '/me/account' }, id: 'toolu_s2' }
+          { name: 'api_get', input: { path: '/me/api-keys' }, id: 'toolu_s2' }
         ])
       )
       const steps: string[] = []

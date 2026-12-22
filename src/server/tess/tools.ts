@@ -1,17 +1,22 @@
 import { asObject, asOptional, asString, asUnknown } from 'cleaners'
 import type { Kysely } from 'kysely'
 
+import { TESS_HIDDEN } from '../../common/api'
 import { asLiteral } from '../../common/asLiteral'
+import { asPostEventsBody } from '../../common/gumboPlay'
 import type { Database } from '../db/database'
+import { asPlayEventsBody } from '../events/playEventTimes'
 import { graphqlOutline } from '../graphql/schema'
-import { MAX_BATCH, proposeChange } from './changes'
-import { checkApiRequest, GRAPHQL_PATH } from './denyList'
+import { playsFile } from './attachments'
+import { MAX_BATCH, proposeChange, writesPlays } from './changes'
+import { type ApiMethod, checkApiRequest, GRAPHQL_PATH } from './denyList'
 import { apiCall, type Credentials } from './loopback'
 import type {
   ToolDefinition,
   ToolResultBlock,
   ToolUseBlock
 } from './messagesApi'
+import { bodyOf, hideFields, Secrets, secretsOf } from './secrets'
 import { isSourceTool, SOURCE_TOOLS, type SourceIndex } from './sourceTools'
 
 /**
@@ -34,6 +39,8 @@ export const TOO_MANY_CHANGES = `This reply already proposes ${MAX_BATCH} change
 /** The largest body a proposed change may carry, as JSON. */
 const MAX_CHANGE_BODY = 100000
 const MAX_SUMMARY = 500
+/** The most of a cleaner's reason for refusing a file that is passed on. */
+const MAX_REASON = 500
 /** A change's plain-language details: this many rows at most, each this long. */
 export const MAX_DETAILS = 8
 export const MAX_DETAIL_LABEL = 40
@@ -88,7 +95,7 @@ export const TOOLS: ToolDefinition[] = [
   },
   {
     name: 'confirmChange',
-    description: `Proposes one change to TeamStation for the person to confirm. Nothing changes now: the person sees it as a row of a table, with the other changes of your reply, and it runs only if they hold Confirm. Propose one change per item: each game, each player, each date its own change, up to ${MAX_BATCH} in one reply. Never use it for live scoring.`,
+    description: `Proposes one change to TeamStation for the person to confirm. Nothing changes now: the person sees it as a row of a table, with the other changes of your reply, and it runs only if they hold Confirm. Propose one change per item: each game, each player, each date its own change, up to ${MAX_BATCH} in one reply. It records plays too: POST or PATCH /games/{gameId}/events. For a whole game from a file the person attached, name the file in bodyAttachment instead of writing a body.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -101,10 +108,15 @@ export const TOOLS: ToolDefinition[] = [
         body: {
           description: 'The JSON body, as the API index describes it'
         },
+        bodyAttachment: {
+          type: 'string',
+          description:
+            'In place of body, for POST and PATCH /games/{gameId}/events only: the exact name of a plays file the person attached, whose whole JSON is sent as the body'
+        },
         summary: {
           type: 'string',
           description:
-            'One sentence saying in plain words what the change does, such as "Schedule a game against Demo Eagles on Saturday at 10:00". No ids and no JSON.'
+            'One sentence saying in plain words what the change does, such as "Schedule a game against Demo Eagles on Saturday at 10:00". No ids, no JSON, and never a code or an API key.'
         },
         details: {
           type: 'object',
@@ -129,6 +141,7 @@ const asConfirmChange = asObject({
   method: asLiteral('POST', 'PUT', 'PATCH', 'DELETE'),
   path: asString,
   body: asOptional(asUnknown),
+  bodyAttachment: asOptional(asString),
   summary: asString,
   details: asOptional(asObject(asUnknown))
 })
@@ -170,6 +183,11 @@ export interface ToolContext {
   now: Date
   /** How many changes this turn has proposed so far, over all its rounds. */
   proposals: { count: number }
+  /**
+   * When the turn began, by the database's clock, as text: a file uploaded
+   * since is not one the person's message could mean.
+   */
+  startedAt: string
   /** Read-only release index; holds no user or per-turn state. */
   source?: SourceIndex
 }
@@ -178,6 +196,65 @@ export interface ToolContext {
 export interface ToolOutcome {
   result: ToolResultBlock
   changeId?: string
+}
+
+/**
+ * The body of a change that names a file in place of one: a whole game's
+ * plays, checked as the route itself checks them, or the reason it cannot be
+ * proposed, for her to tell the person.
+ */
+async function wholeGameBody(
+  context: ToolContext,
+  method: ApiMethod,
+  path: string,
+  name: string
+): Promise<{ body: unknown; plays: number } | string> {
+  if (!writesPlays(method, path))
+    return 'bodyAttachment is only for POST and PATCH /games/{gameId}/events. Write the body for any other change.'
+  const file = await playsFile(
+    context.db,
+    context.userId,
+    name.trim(),
+    context.startedAt
+  )
+  if (file == null)
+    return `The person has no plays file called ${name.trim()}. A plays file is JSON, an object with a plays list. Ask them to attach it again.`
+  try {
+    if (method === 'POST') asPostEventsBody(file.body)
+    else asPlayEventsBody(file.body)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'Malformed body'
+    return `${name.trim()} cannot be posted to a game: ${reason.slice(0, MAX_REASON)}`
+  }
+  return file
+}
+
+/**
+ * Why a change may not carry its code or key as given, or null. It belongs
+ * in that field alone: the summary, the details, the path and the rest of
+ * the body are kept and shown after the change ends.
+ */
+function misplacedSecret(
+  body: unknown,
+  path: string,
+  words: readonly string[]
+): string | null {
+  const values = secretsOf(body)
+  if (values.includes(TESS_HIDDEN))
+    return `${TESS_HIDDEN} stands for a value that is no longer kept. Ask the person for it again.`
+  const secrets = new Secrets(values)
+  if (words.some(word => secrets.in(word)))
+    return 'Never repeat the code or the API key in the summary or the details. Propose it again without.'
+  return secrets.in(path) ||
+    secrets.in(JSON.stringify(hideFields(body) ?? null))
+    ? "Give the code or the API key only in the body's own field for it."
+    : null
+}
+
+/** Whether the database refused a value it cannot keep as JSON. */
+function unstorable(error: unknown): boolean {
+  const { code } = error as { code?: unknown }
+  return code === '22P05' || code === '22P02'
 }
 
 /** Runs one tool call. */
@@ -273,7 +350,7 @@ export async function runTool(
       input = asConfirmChange(call.input)
     } catch {
       return fail(
-        'confirmChange takes {method: POST|PUT|PATCH|DELETE, path, body?, summary, details?}'
+        'confirmChange takes {method: POST|PUT|PATCH|DELETE, path, body? or bodyAttachment?, summary, details?}'
       )
     }
     const checked = checkApiRequest(input.method, input.path)
@@ -285,22 +362,51 @@ export async function runTool(
       return fail(
         `Give a summary of one sentence, up to ${MAX_SUMMARY} characters`
       )
-    if (JSON.stringify(input.body ?? null).length > MAX_CHANGE_BODY)
-      return fail('That body is too large to propose')
     const details = detailsOf(input.details)
     if (typeof details === 'string') return fail(details)
-    const changeId = await proposeChange(
-      context.db,
-      context.userId,
-      {
-        method: input.method,
-        path: `${checked.path}${checked.search}`,
-        body: input.body,
+    const path = `${checked.path}${checked.search}`
+    let body: { body: unknown; plays?: number }
+    if (input.bodyAttachment == null) {
+      if (JSON.stringify(input.body ?? null).length > MAX_CHANGE_BODY)
+        return fail('That body is too large to propose')
+      body = { body: bodyOf(input.body) }
+    } else {
+      if (input.body != null)
+        return fail('Give a body or a bodyAttachment, not both')
+      const file = await wholeGameBody(
+        context,
+        input.method,
+        checked.path,
+        input.bodyAttachment
+      )
+      if (typeof file === 'string') return fail(file)
+      body = file
+    }
+    if (body.plays == null) {
+      const misplaced = misplacedSecret(body.body, path, [
         summary,
-        ...(details == null ? {} : { details })
-      },
-      context.now
-    )
+        ...(details ?? []).flatMap(({ label, value }) => [label, value])
+      ])
+      if (misplaced != null) return fail(misplaced)
+    }
+    let changeId: string
+    try {
+      changeId = await proposeChange(
+        context.db,
+        context.userId,
+        {
+          method: input.method,
+          path,
+          ...body,
+          summary,
+          ...(details == null ? {} : { details })
+        },
+        context.now
+      )
+    } catch (error) {
+      if (!unstorable(error)) throw error
+      return fail('That body holds a character TeamStation cannot store')
+    }
     context.proposals.count += 1
     return {
       result: { type: 'tool_result', tool_use_id: call.id, content: PROPOSED },

@@ -23,47 +23,105 @@ export interface ApiPath {
   search: string
 }
 
+/** A route no tool may reach, by method, and what the model is told of it. */
+export interface Denied {
+  /** Every method when absent. */
+  methods?: readonly ApiMethod[]
+  route: RegExp
+  why: string
+}
+
+const WRITES: readonly ApiMethod[] = ['POST', 'PUT', 'PATCH', 'DELETE']
+
+const ON_ACCOUNT = 'The person does this themselves on the Account page.'
+const THEIR_DEVICES = "The person's own devices do this."
+
 /**
- * Routes no tool may reach, for any method. These belong to a signed-in
- * person and never to a machine acting for them: signing in and out, OAuth
- * approvals, Tess herself, the dictation socket, the account's own settings
- * (deletion, password, addresses and name), its API keys and its first-run
- * setup, the key
- * the person's devices share for event control, the devices' push
- * registrations, and the link to test builds. The server refuses each of
- * them to Tess as well (`isMachine`); listed here, she is told why without
- * asking.
+ * Everything Tess may not reach. An API key with every permission reaches
+ * none of it either (`KEPT_REFUSED` in `auth/apiKeyFamilies.ts`), and
+ * `denyList.test.ts` holds this list to that one. These belong to the person
+ * and never to a machine acting for them: how they sign in, their own age,
+ * deleting the account, its keys, and what their devices do. Everything
+ * else is open to her as it is to them: each route's own checks decide, and
+ * each change waits for their Confirm.
  */
-const ANY_METHOD: readonly RegExp[] = [
-  /^\/auth(\/|$)/,
-  /^\/oauth(\/|$)/,
-  /^\/me\/tess/,
-  /^\/dictation(\/|$)/,
-  /^\/me\/account/,
-  /^\/me\/api-keys(\/|$)/,
-  /^\/me\/onboarding(\/|$)/,
-  /^\/me\/builds(\/|$)/,
-  /^\/device-event-control(\/|$)/,
-  // Who signed in where and when: for a node administrator's own eyes.
-  /^\/node\/(logins|sessions)(\/|$)/,
-  // Another person's account, as a node administrator changes it.
-  /^\/users\/[^/]+\/account(\/|$)/,
-  /^\/push(\/|$)/,
-  /^\/me\/push-registrations(\/|$)/
+export const DENIED: readonly Denied[] = [
+  {
+    route: /^\/auth(\/|$)/,
+    why: 'Tess may not sign anybody in or out, or pair a TV. The person does this themselves in the app.'
+  },
+  {
+    route: /^\/oauth(\/|$)/,
+    why: 'Tess may not approve another app. The person does this themselves on the page that asks.'
+  },
+  {
+    route: /^\/me\/tess(\/|$)/,
+    why: "Tess may not use her own routes. The person's app does this."
+  },
+  {
+    route: /^\/dictation(\/|$)/,
+    why: 'Tess may not dictate a game. The person does this on the scoring screen.'
+  },
+  {
+    route: /^\/me\/account\/password(\/|$)/,
+    why: `Tess may not change or reset a password. ${ON_ACCOUNT}`
+  },
+  {
+    route: /^\/me\/account\/age$/,
+    why: `Tess may not read or set the person's own age. ${ON_ACCOUNT}`
+  },
+  {
+    methods: ['DELETE'],
+    route: /^\/me\/account$/,
+    why: `Tess may not delete an account. ${ON_ACCOUNT}`
+  },
+  {
+    route: /^\/me\/api-keys(\/|$)/,
+    why: `Tess may not read, make or revoke API keys. ${ON_ACCOUNT}`
+  },
+  {
+    route: /^\/me\/builds$/,
+    why: 'Tess may not read the test builds link. The person finds it in the app.'
+  },
+  {
+    route: /^\/device-event-control(\/|$)/,
+    why: `Tess may not read the device event-control key. ${THEIR_DEVICES}`
+  },
+  {
+    route: /^\/(push|me\/push-registrations)(\/|$)/,
+    why: `Tess may not register a device for push notifications. ${THEIR_DEVICES}`
+  },
+  {
+    // The Director's own app claims a game and reports on it as it films.
+    methods: WRITES,
+    route: /^\/director\/events(\/|$)/,
+    why: "Tess may not act as TS Director's camera. The person films with TS Director."
+  },
+  {
+    // Who signed in where and when: for a node administrator's own eyes.
+    route: /^\/node\/(logins|sessions)$/,
+    why: 'Tess may not read sign-ins or sessions. A node administrator does this themselves in the app.'
+  },
+  {
+    route: /^\/users\/[^/]+\/account(\/|$)/,
+    why: "Tess may not read or change another person's account. A node administrator does this themselves in User Management."
+  },
+  {
+    // Changing their node role is not refused.
+    methods: ['GET'],
+    route: /^\/users\/[^/]+\/administration$/,
+    why: "Tess may not read another person's account. A node administrator does this themselves in User Management."
+  }
 ]
 
 /** User Management's people search: the `/users` collection's directory view. */
 const DIRECTORY = /(^|[?&])view=directory(&|$)/
 
-/** One person, as User Management reads them; changing their node role is not. */
-const PERSON = /^\/users\/[^/]+\/administration$/
-
-/** Who is on the node, and everything of one of them, as User Management reads it. */
-function readsPeople(method: ApiMethod, checked: ApiPath): boolean {
-  const path = checked.path.replace(/\/$/, '').toLowerCase()
-  if (method === 'GET' && PERSON.test(path)) return true
+/** Everyone on the node, as User Management reads them. */
+function readsDirectory(checked: ApiPath): boolean {
   return (
-    path === '/users' && DIRECTORY.test(checked.search.slice(1).toLowerCase())
+    checked.path.replace(/\/$/, '').toLowerCase() === '/users' &&
+    DIRECTORY.test(checked.search.slice(1).toLowerCase())
   )
 }
 
@@ -79,58 +137,11 @@ export const ALLOWED_PERSON_ROUTES: readonly string[] = [
   // suggestions, which are paid for per person.
   'GET /locations',
   'GET /locations/{id}',
-  // Replay reads exempt machines from the installed app's protocol floor.
+  // Replay reads and scoring posts exempt machines from the installed app's
+  // protocol floor.
   'GET /games/{gameId}/events',
+  'POST /games/{gameId}/events',
   'GET /games/{gameId}/box-score'
-]
-
-/**
- * Writes that are live scoring or live video. A game's plays and its live
- * lineup state change only from the scoring screen; streams and the
- * Director's claims and uploads only from a camera.
- */
-const WRITES: readonly RegExp[] = [
-  // Gumbo plays, posted and rewritten.
-  /^\/games\/[^/]+\/events(\/|$)/,
-  // `saveSide` appends lineup plays to the game.
-  /^\/games\/[^/]+\/lineups(\/|$)/,
-  /^\/games\/[^/]+\/unroster(\/|$)/,
-  /^\/games\/[^/]+\/guest-players(\/|$)/,
-  // An outside scorer's players become accounts: the importer's, not Tess's.
-  /^\/games\/[^/]+\/guests\/external$/,
-  // The scoring screen's home/away exchange, which rewrites the open
-  // at-bat's lineups.
-  /^\/games\/[^/]+\/swap-sides(\/|$)/,
-  /^\/games\/[^/]+\/live-streams(\/|$)/,
-  /^\/director(\/|$)/
-]
-
-/**
- * The writes under `/games/:gameId/` that are not scoring, and which Tess
- * may therefore propose. Every mounted write under a game is either matched
- * by `WRITES` or listed here, and `denyList.test.ts` fails on one that is
- * neither, so a new scoring route cannot slip through by being new.
- */
-export const ALLOWED_GAME_WRITES: readonly string[] = [
-  // A coach's plan, which the scoring screen applies itself between innings.
-  'PUT /games/{gameId}/plans/{teamId}',
-  'DELETE /games/{gameId}/tags/{targetId}',
-  'PUT /games/{gameId}/tags/{targetId}',
-  'POST /games/{gameId}/umpire-slots',
-  'DELETE /games/{gameId}/umpire-slots',
-  'PUT /games/{gameId}/field',
-  'PUT /games/{gameId}/umpire-notes/{typeId}',
-  'POST /games/{gameId}/withdrawals'
-]
-
-/**
- * Routes an API key may call and Tess may not yet: she has no instructions
- * for them.
- */
-const NOT_YET: readonly RegExp[] = [
-  /^\/videos\/[^/]+\/download(\/|$)/,
-  /^\/me\/merges(\/|$)/,
-  /^\/member-merges(\/|$)/
 ]
 
 /**
@@ -184,13 +195,12 @@ export function refusalOf(method: ApiMethod, path: string): string | null {
     return 'That path is not correctly encoded'
   }
   const route = decoded.toLowerCase().replace(/\/$/, '')
-  if (ANY_METHOD.some(rule => rule.test(route)))
-    return 'Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes. The person can do this themselves in the app.'
-  if (method !== 'GET' && WRITES.some(rule => rule.test(route)))
-    return 'Tess may not change live scoring, lineups during a game, live video or the Director. The person scores on the scoring screen.'
-  if (NOT_YET.some(rule => rule.test(route)))
-    return 'Tess may not download a recording or merge accounts or player records. The person can do this with an API key.'
-  return null
+  return (
+    DENIED.find(
+      ({ methods, route: denied }) =>
+        denied.test(route) && (methods == null || methods.includes(method))
+    )?.why ?? null
+  )
 }
 
 /**
@@ -204,7 +214,7 @@ export function checkApiRequest(
   const checked = apiPathOf(raw)
   if (typeof checked === 'string') return checked
   // A view of a collection is in its query, which the path rules never see.
-  if (readsPeople(method, checked))
+  if (readsDirectory(checked))
     return 'Tess may not search every account. A node administrator can do this themselves in User Management.'
   return refusalOf(method, checked.path) ?? checked
 }

@@ -103,6 +103,43 @@ describe("Tess's attachments", function () {
     }
   })
 
+  it('takes a .json file as plain text, and counts the plays of one that is a game’s', async () => {
+    const playsOf = async (
+      name: string,
+      mediaType: string,
+      text: string
+    ): Promise<number | null> => {
+      const { id, kind } = await store({ name, mediaType, data: base64(text) })
+      expect(kind).equals('text')
+      const row = await h.db
+        .selectFrom('tess_attachments')
+        .select(['plays', 'media_type'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+      expect(row.media_type).equals('text/plain')
+      return row.plays
+    }
+    const game = '{"plays":[{"atBatIndex":0},{"atBatIndex":1}]}'
+    for (const [name, mediaType] of [
+      ['game.json', 'application/json'],
+      ['game.json', ''],
+      ['game', 'application/json'],
+      ['game.txt', 'text/plain']
+    ] as const)
+      expect(await playsOf(name, mediaType, game), name).equals(2)
+    expect(await playsOf('a.json', '', ' \n{"plays":[]}')).equals(0)
+    expect(await playsOf('a.json', '', '\ufeff{"plays":[1]}')).equals(1)
+    for (const text of [
+      'Bring water',
+      '[{"plays":[]}]',
+      '{"plays":3}',
+      '{"games":[]}',
+      '{"plays":[1',
+      '{not json}'
+    ])
+      expect(await playsOf('other.json', '', text), text).equals(null)
+  })
+
   it('reads the type from the extension when the browser sent none, and takes a data URL', async () => {
     expect(
       (await store({ name: 'Runs.CSV', mediaType: '', data: base64('a,b') }))
@@ -158,6 +195,11 @@ describe("Tess's attachments", function () {
         { name: 'a.pdf', mediaType: 'application/pdf', data: base64('%PDF') },
         'unsupportedMedia',
         'PNG'
+      ],
+      [
+        { name: 'a.xml', mediaType: 'text/xml', data: base64('<plays/>') },
+        'unsupportedMedia',
+        'CSV, plain text, Markdown and JSON files'
       ],
       [
         {
@@ -378,7 +420,9 @@ describe("Tess's attachments", function () {
         media_type: 'image/png',
         kind: 'image',
         data: PNG,
-        description: null
+        description: null,
+        plays: null,
+        bytes: PNG.length
       })
     ).deep.equals({
       type: 'image',
@@ -390,7 +434,9 @@ describe("Tess's attachments", function () {
         media_type: 'text/csv',
         kind: 'csv',
         data: Buffer.from('game,runs'),
-        description: null
+        description: null,
+        plays: null,
+        bytes: 9
       })
     ).deep.equals({
       type: 'text',
@@ -402,7 +448,9 @@ describe("Tess's attachments", function () {
         media_type: 'text/csv',
         kind: 'csv',
         data: null,
-        description: 'Runs per game: 4, 2'
+        description: 'Runs per game: 4, 2',
+        plays: null,
+        bytes: null
       })
     ).deep.equals({
       type: 'text',

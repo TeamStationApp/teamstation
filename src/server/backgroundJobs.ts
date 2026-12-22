@@ -25,6 +25,8 @@ export interface BackgroundJobs<Child extends Stoppable> {
   startChatAttachmentPurge: () => void
   startChatReconciler: () => void
   startRosterBumpPrune: () => void
+  /** Clears what Tess's changes past their time still hold. */
+  startTessClearing: () => void
   /**
    * The sponsor sweeps (`sponsors/sweeps.ts`), once a node: answers how to
    * stop their timers and close their own scoreboard store's connection.
@@ -62,6 +64,7 @@ export function startBackgroundJobs<Child extends Stoppable>(
   jobs.startChatAttachmentPurge()
   jobs.startChatReconciler()
   jobs.startRosterBumpPrune()
+  jobs.startTessClearing()
   const children = [
     reminders,
     digests,

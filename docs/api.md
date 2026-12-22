@@ -180,6 +180,20 @@ screen refresh. They must not derive it from `status`, scoring fields or the
 device clock. Missing flags from older servers are treated as false. The existing
 `isLive` field describes a video stream, not game scoring.
 
+## Scoring a game a play at a time
+
+`GET /games/:gameId/events` answers every stored play, which in a long game is
+most of a megabyte. `?play=last` answers what the next live post follows on
+from and no more: `scoringMutation` (the post's `scoringBase`), `generation`,
+`lineupsDigest` (its `lineupsBase`), `currentPlay`, and in `plays` the last
+finished play alone. `?play=12` gives the play with that `atBatIndex` in its
+place, and no play when the game has none there. The digests of the whole game,
+`scoringAuthorship` and `swap` are left out, and `lineupsDigest` is null for a
+game whose plays no live post wrote. Any other value is a 400.
+
+`POST /games/:gameId/events?answer=edits` answers a live post with what it
+wrote, in place of every play.
+
 ## Public video previews and membership requests
 
 Game metadata and `/videos/:videoId/highlights` expose posters and signed stills

@@ -12,7 +12,7 @@ import {
   unproven
 } from '../account/mergeAccounts'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
-import { isMachine } from '../auth/sessions'
+import { isApiToken } from '../auth/sessions'
 import type { Database } from '../db/database'
 import type { MergedAccount } from '../email/sendMail'
 import { addressOf } from '../invites/grants'
@@ -52,9 +52,10 @@ const proofRules = (caller: string, email?: string): LimitRule[] => [
 /**
  * Merging people. The person merges another account of theirs into the one
  * they are signed in to, showing that both are theirs with a full-access API
- * key of the other or a code mailed to its address. They do it signed in or
- * with a key holding `merge:write`, never through a machine token or Tess.
- * The owner of each account is told by mail, when the node sends account mail.
+ * key of the other or a code mailed to its address. They do it signed in, with
+ * a key holding `merge:write` or by confirming what Tess proposed, never
+ * through a machine token. The owner of each account is told by mail, when the
+ * node sends account mail.
  *
  * Two player records, which nobody signs in to, are merged by somebody who
  * speaks for both.
@@ -161,6 +162,6 @@ export function mergeRoutes(
 /** The account that survives: the person's own, by session or by key. */
 function personOf(req: Request): string {
   if (req.actor == null) throw unauthorized()
-  if (isMachine(req.actor)) throw forbidden('Sign in to merge your accounts')
+  if (isApiToken(req.actor)) throw forbidden('Sign in to merge your accounts')
   return req.actor.userId
 }

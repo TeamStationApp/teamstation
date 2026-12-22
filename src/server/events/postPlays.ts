@@ -1434,6 +1434,26 @@ export async function readPlays(
     .execute()
 }
 
+/** One of a game's plays: its last, or the one at an index. */
+export type PlayAsked = 'last' | number
+
+/** One stored play, and nothing of the others. */
+export async function readPlay(
+  db: Trx,
+  gameId: string,
+  asked: PlayAsked
+): Promise<StoredPlay | undefined> {
+  const plays = db
+    .selectFrom('events')
+    .select(PLAY_COLUMNS)
+    .where('gameId', '=', gameId)
+  return await (
+    asked === 'last'
+      ? plays.orderBy('atBatIndex', 'desc').limit(1)
+      : plays.where('atBatIndex', '=', asked)
+  ).executeTakeFirst()
+}
+
 /**
  * A game's stored plays after a live post, reading again only those it wrote:
  * in a long game the rest are most of what the post would otherwise read, and

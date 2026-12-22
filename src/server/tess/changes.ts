@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto'
 
-import type { Kysely, Selectable } from 'kysely'
+import {
+  type Kysely,
+  type Selectable,
+  type SelectQueryBuilder,
+  sql
+} from 'kysely'
 
 import type { TessChange } from '../../common/api'
 import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
+import { skipWhileRunning } from '../backgroundJobs'
 import type { Database, TessChangesTable } from '../db/database'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
-import { isUuid } from './attachments'
-import { type ApiMethod, checkApiRequest } from './denyList'
+import { isUuid, playsText } from './attachments'
+import { type ApiMethod, type ApiPath, checkApiRequest } from './denyList'
 import { whileLive } from './liveUser'
 import {
   apiCall,
@@ -15,6 +21,14 @@ import {
   type Credentials,
   LOOPBACK_DEADLINE_MS
 } from './loopback'
+import {
+  CLEARED,
+  hideFields,
+  holdsSecret,
+  safeAnswer,
+  Secrets,
+  secretsOf
+} from './secrets'
 
 /**
  * The changes Tess proposes. She never runs one: `confirmChange` stores the
@@ -24,6 +38,11 @@ import {
  * credentials, through the same API and the same permission checks as a
  * tap. A change not confirmed within 30 minutes, or before the person's next
  * message, expires.
+ *
+ * A body can hold what must not outlive its change: a one-time code, an API
+ * key (`secrets.ts`), or a whole game's plays. Such a change is marked
+ * `clears`, and the update that ends it clears the body (`CLEARED`); one
+ * that nobody confirms or answers is cleared by a sweep once its time is up.
  */
 
 export const CHANGE_TTL_MS = 30 * 60 * 1000
@@ -45,6 +64,27 @@ export const UNKNOWN_CHANGE =
   'This change may or may not have run. Check whether it happened before asking Tess again.'
 
 type ChangeRow = Selectable<TessChangesTable>
+
+/**
+ * A change as every read but the run itself takes it: a whole game's body
+ * stays in the database, since `plays` says all that is shown of it.
+ */
+const SHOWN = [
+  'id',
+  'user_id',
+  'method',
+  'path',
+  sql`case when plays is null then body end`.as('body'),
+  'summary',
+  'status',
+  'result',
+  'created_at',
+  'expires_at',
+  'started_at',
+  'details',
+  'plays',
+  'clears'
+] as const
 export type WriteMethod = Exclude<ApiMethod, 'GET'>
 
 export interface ProposedChange {
@@ -52,6 +92,8 @@ export interface ProposedChange {
   /** The checked path, below `/api/v1`, with any query. */
   path: string
   body?: unknown
+  /** How many plays the body holds, when it is a whole game's. */
+  plays?: number
   summary: string
   /** What it sets, label by label, in plain words, in the model's order. */
   details?: ChangeDetail[]
@@ -64,7 +106,8 @@ export interface ChangeDetail {
 
 /**
  * Stores a change to be confirmed, and answers its id; once the person's
- * account is deleted, 410.
+ * account is deleted, 410. A code or a key its body holds is hidden, in the
+ * same transaction, wherever else the conversation is stored.
  */
 export async function proposeChange(
   db: Kysely<Database>,
@@ -82,18 +125,23 @@ export async function proposeChange(
         method: change.method,
         path: change.path,
         body: change.body === undefined ? null : JSON.stringify(change.body),
+        plays: change.plays ?? null,
+        clears: change.plays != null || holdsSecret(change.body),
         summary: change.summary,
         details: change.details == null ? null : JSON.stringify(change.details),
         expires_at: new Date(now.getTime() + CHANGE_TTL_MS)
       })
       .execute()
+    if (change.plays == null)
+      await new Secrets(secretsOf(change.body)).hideStored(trx, userId)
   })
   return id
 }
 
 /**
  * Expires every change the person has not confirmed: they moved on. Answers
- * the ids it expired.
+ * the ids it expired. Their bodies stay until the message that expired them
+ * stands (`clearExpiredChanges`): one taken back makes them pending again.
  */
 export async function expirePendingChanges(
   db: Kysely<Database>,
@@ -129,6 +177,110 @@ export async function restoreExpiredChanges(
     .execute()
 }
 
+/** Clears the changes a message expired, once that message stands. */
+export async function clearExpiredChanges(
+  db: Kysely<Database>,
+  userId: string,
+  ids: readonly string[]
+): Promise<void> {
+  if (ids.length === 0) return
+  await db
+    .updateTable('tess_changes')
+    .set(CLEARED)
+    .where('user_id', '=', userId)
+    .where('id', 'in', ids)
+    .where('status', '=', 'expired')
+    .where('clears', '=', true)
+    .execute()
+}
+
+/** How often the background jobs clear what is past its time. */
+export const CLEAR_INTERVAL_MS = 60 * 1000
+/** The most changes one update of the sweep clears. */
+export const CLEAR_BATCH = 500
+
+/**
+ * The next changes the sweep clears: marked, past their time, and not of a
+ * person whose turn is running, since a batch confirmed in time may still be
+ * running past it. Read through `tess_changes_clears`, which a cleared
+ * change has left.
+ */
+export function changesToClear(
+  db: Kysely<Database>,
+  limit = CLEAR_BATCH
+): SelectQueryBuilder<Database, 'tess_changes', { id: string }> {
+  return (
+    db
+      .selectFrom('tess_changes')
+      .select('id')
+      .where('clears', '=', sql.lit(true))
+      .where('expires_at', '<', sql<Date>`now()`)
+      // One read by its key for each change, however many people there are.
+      .where(
+        sql<boolean>`coalesce((
+        select c.turn_until from tess_conversations c
+        where c.user_id = tess_changes.user_id
+      ) <= now(), true)`
+      )
+      .orderBy('expires_at')
+      .limit(limit)
+      .forUpdate()
+      .skipLocked()
+  )
+}
+
+/**
+ * Clears every change past its time, and expires one still pending. Answers
+ * how many. A turn that starts meanwhile finds its change expired by its own
+ * clock, or already so.
+ */
+export async function clearPastChanges(
+  db: Kysely<Database>,
+  batch = CLEAR_BATCH
+): Promise<number> {
+  let cleared = 0
+  for (;;) {
+    const { numUpdatedRows } = await db
+      .updateTable('tess_changes')
+      .set({
+        ...CLEARED,
+        status: sql<
+          ChangeRow['status']
+        >`case status when 'pending' then 'expired' when 'running' then 'unknown' else status end`
+      })
+      .where('id', 'in', changesToClear(db, batch))
+      .executeTakeFirstOrThrow()
+    cleared += Number(numUpdatedRows)
+    if (Number(numUpdatedRows) < batch) return cleared
+  }
+}
+
+/**
+ * Clears what is past its time on the way up and then every `intervalMs`, as
+ * one of the background jobs, so only one node does it. Answers what stops
+ * it.
+ */
+export function startTessClearing(
+  db: Kysely<Database>,
+  log: (message: string) => void,
+  intervalMs = CLEAR_INTERVAL_MS
+): () => void {
+  const clear = skipWhileRunning(async () => {
+    try {
+      const cleared = await clearPastChanges(db)
+      if (cleared > 0) log(`cleared ${cleared} of Tess's unconfirmed changes`)
+    } catch (error) {
+      log(`clearing Tess's changes: ${String(error)}`)
+    }
+  })
+  clear()
+  const timer = setInterval(clear, intervalMs)
+  ;(timer as { unref?: () => void }).unref?.()
+  return () => {
+    clearInterval(timer)
+  }
+}
+
 /** Whether a change has been running so long at `now` that it was lost. */
 function lost(row: ChangeRow, now: Date): boolean {
   return (
@@ -155,7 +307,9 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
  * details, when Tess gave any, are its row of the table. A pending one says
  * when it expires, and how long it has left as of `now`, which the app
  * counts from when it receives it, so it stops waiting for its hold then
- * whatever its own clock says.
+ * whatever its own clock says. Its body is the request, but for what a card
+ * never shows: a code or a key is hidden, and a whole game is its number of
+ * plays, before the change runs and after.
  */
 export function changeView(row: ChangeRow, now = new Date()): TessChange {
   const details = storedDetails(row.details)
@@ -166,7 +320,10 @@ export function changeView(row: ChangeRow, now = new Date()): TessChange {
     summary: row.summary,
     method: row.method,
     path: row.path,
-    body: row.body ?? null,
+    body:
+      row.plays == null
+        ? (hideFields(row.body) ?? null)
+        : { plays: playsText(row.plays) },
     status,
     ...(details == null ? {} : { details }),
     ...(status === 'pending' && retryAt != null && retryAt > now.getTime()
@@ -194,7 +351,7 @@ export async function changesById(
   if (ids.length === 0) return new Map()
   const rows = await db
     .selectFrom('tess_changes')
-    .selectAll()
+    .select(SHOWN)
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
@@ -234,7 +391,7 @@ export async function runChange(
   if (!isUuid(changeId)) throw notFound('No such change')
   const found = await deps.db
     .selectFrom('tess_changes')
-    .selectAll()
+    .select(SHOWN)
     .where('id', '=', changeId)
     .where('user_id', '=', userId)
     .executeTakeFirst()
@@ -242,7 +399,7 @@ export async function runChange(
   if (found.status === 'pending' && new Date(found.expires_at) <= now) {
     await deps.db
       .updateTable('tess_changes')
-      .set({ status: 'expired' })
+      .set({ status: 'expired', ...CLEARED })
       .where('id', '=', changeId)
       .where('status', '=', 'pending')
       .execute()
@@ -251,7 +408,7 @@ export async function runChange(
   if (lost(found, now)) {
     await deps.db
       .updateTable('tess_changes')
-      .set({ status: 'unknown' })
+      .set({ status: 'unknown', ...CLEARED })
       .where('id', '=', changeId)
       .where('status', '=', 'running')
       .execute()
@@ -282,7 +439,7 @@ export async function runChange(
           credentials,
           running.method,
           `${checked.path}${checked.search}`,
-          undefined,
+          answerQuery(running.method, checked, running.body),
           running.body ?? undefined,
           deps.loopback
         )
@@ -296,11 +453,13 @@ export async function runChange(
       .set({
         status: expiresBeforeRetry ? 'expired' : 'pending',
         started_at: null,
-        result: expiresBeforeRetry ? null : JSON.stringify({ retryAt })
+        result: expiresBeforeRetry ? null : JSON.stringify({ retryAt }),
+        // Pending again, it still needs its body.
+        ...(expiresBeforeRetry ? CLEARED : {})
       })
       .where('id', '=', changeId)
       .where('status', '=', 'running')
-      .returningAll()
+      .returning(SHOWN)
       .executeTakeFirstOrThrow()
     return {
       change: changeView(saved, at),
@@ -310,16 +469,26 @@ export async function runChange(
     }
   }
   const unanswered = answer.status === 0
-  const succeeded = answer.status >= 200 && answer.status < 300
-  const result = resultOf(answer.body)
+  const superseded = answer.superseded === true
+  const succeeded = answer.status >= 200 && answer.status < 300 && !superseded
+  const result = superseded
+    ? { superseded }
+    : resultOf(
+        safeAnswer(
+          running.path,
+          answer.body,
+          new Secrets(running.plays == null ? secretsOf(running.body) : [])
+        )
+      )
   const ended = await deps.db
     .updateTable('tess_changes')
     .set({
       status: unanswered ? 'unknown' : succeeded ? 'done' : 'failed',
-      result: JSON.stringify({ status: answer.status, body: result })
+      result: JSON.stringify({ status: answer.status, body: result }),
+      ...CLEARED
     })
     .where('id', '=', changeId)
-    .returningAll()
+    .returning(SHOWN)
     .executeTakeFirstOrThrow()
   const text = typeof result === 'string' ? result : JSON.stringify(result)
   const confirmed = `The user confirmed the change "${running.summary}" (${running.method} ${running.path})`
@@ -327,7 +496,9 @@ export async function runChange(
     change: changeView(ended),
     note: unanswered
       ? `${confirmed}; the server gave no answer, so it may or may not have happened. Tell them to check whether it did before asking for it again.`
-      : `${confirmed}; the server answered ${answer.status}: ${text}`
+      : superseded
+        ? `${confirmed}; ${SUPERSEDED}`
+        : `${confirmed}; the server answered ${answer.status}: ${text}`
   }
 }
 
@@ -359,7 +530,7 @@ export async function runChanges(
   const now = deps.now?.() ?? new Date()
   const rows = await deps.db
     .selectFrom('tess_changes')
-    .selectAll()
+    .select(SHOWN)
     .where('user_id', '=', userId)
     .where('id', 'in', [...changeIds])
     .execute()
@@ -370,7 +541,7 @@ export async function runChanges(
   if (late.length > 0) {
     await deps.db
       .updateTable('tess_changes')
-      .set({ status: 'expired' })
+      .set({ status: 'expired', ...CLEARED })
       .where(
         'id',
         'in',
@@ -384,7 +555,7 @@ export async function runChanges(
   if (gone.length > 0) {
     await deps.db
       .updateTable('tess_changes')
-      .set({ status: 'unknown' })
+      .set({ status: 'unknown', ...CLEARED })
       .where(
         'id',
         'in',
@@ -437,11 +608,11 @@ async function brokenOff(
   try {
     const failed = await db
       .updateTable('tess_changes')
-      .set({ status: 'failed' })
+      .set({ status: 'failed', ...CLEARED })
       .where('id', '=', row.id)
       .where('user_id', '=', userId)
       .where('status', '=', 'pending')
-      .returningAll()
+      .returning(SHOWN)
       .executeTakeFirst()
     if (failed != null)
       return {
@@ -450,7 +621,7 @@ async function brokenOff(
       }
     await db
       .updateTable('tess_changes')
-      .set({ status: 'unknown' })
+      .set({ status: 'unknown', ...CLEARED })
       .where('id', '=', row.id)
       .where('user_id', '=', userId)
       .where('status', '=', 'running')
@@ -462,6 +633,38 @@ async function brokenOff(
     change: { ...changeView(row, now), status: 'unknown' },
     note: `${named} may or may not have run: ${UNKNOWN_CHANGE}`
   }
+}
+
+/** What becomes of a post of plays that a newer one had overtaken. */
+const SUPERSEDED =
+  'nothing was recorded: the game was scored again after you read it. Read it again with `play=last`, and propose it again if it still applies.'
+
+/** Whether a change posts or patches a game's plays. */
+export function writesPlays(method: ApiMethod, path: string): boolean {
+  return (
+    (method === 'POST' || method === 'PATCH') &&
+    /^\/games\/[^/]+\/events\/?$/i.test(decodeURIComponent(path))
+  )
+}
+
+/**
+ * The query a confirmed change is sent with besides its own. A live post of
+ * plays is asked for what it wrote (`answer=edits`): without it the route
+ * names and answers every play of the game, of which `MAX_CHANGE_RESULT`
+ * characters are kept.
+ */
+export function answerQuery(
+  method: ApiMethod,
+  { path, search }: ApiPath,
+  body: unknown
+): Record<string, string> | undefined {
+  if (
+    writesPlays(method, path) &&
+    method === 'POST' &&
+    (body as { mode?: unknown } | null)?.mode === 'live' &&
+    !new URLSearchParams(search).has('answer')
+  )
+    return { answer: 'edits' }
 }
 
 /** The server's answer, as JSON when it is JSON, cut to a few thousand characters. */

@@ -790,7 +790,7 @@ describe('merging your own accounts', function () {
     expect(await merge({ email, code })).equals(200)
   })
 
-  it('refuses a machine token, Tess and nobody', async function () {
+  it('refuses a machine token and nobody, and lets Tess merge for the person', async function () {
     const machine = makeToken()
     await h.db
       .insertInto('api_tokens')
@@ -809,19 +809,25 @@ describe('merging your own accounts', function () {
     ] as const) {
       expect((await h.request('POST', route, body, machine)).status).equals(403)
       expect((await h.request('POST', route, body, null)).status).equals(401)
-      const tess = await fetch(`${h.origin}/api/v1${route}`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${h.tokens.get(101)}`,
-          'content-type': 'application/json',
-          [TESS_HEADER]: '1'
-        },
-        body: JSON.stringify(body)
-      })
-      expect(tess.status).equals(403)
     }
     expect(await mergedInto(GEHRIG)).equals(null)
     expect([...codes]).deep.equals([])
+
+    const asTess = async (route: string, body: unknown): Promise<number> =>
+      (
+        await fetch(`${h.origin}/api/v1${route}`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${h.tokens.get(101)}`,
+            'content-type': 'application/json',
+            [TESS_HEADER]: '1'
+          },
+          body: JSON.stringify(body)
+        })
+      ).status
+    expect(await asTess('/me/merges/codes', { email })).equals(204)
+    expect(await asTess('/me/merges', { apiKey })).equals(200)
+    expect(await mergedInto(GEHRIG)).equals(RUTH)
   })
 
   it('answers an address nobody has like any other, and sends nothing', async function () {

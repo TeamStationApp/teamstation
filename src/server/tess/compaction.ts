@@ -1,7 +1,11 @@
 import { sql } from 'kysely'
 
 import { TESS_MAX_ATTACHMENTS, TESS_MAX_IMAGE_BYTES } from '../../common/api'
-import { attachmentBlock, type AttachmentInfo } from './attachments'
+import {
+  attachmentBlock,
+  type AttachmentInfo,
+  playsFileText
+} from './attachments'
 import {
   attachmentIdsOf,
   attachmentInfoById,
@@ -19,10 +23,11 @@ import { MAX_TOKENS, type MessagesResponse } from './messagesApi'
 
 /**
  * Keeps a conversation under the model's window. Above its threshold it is
- * compacted: every attachment it holds is described and its bytes dropped,
- * and everything before its last three turns is summarized into the
- * conversation's summary, which every later request starts with. A request
- * reserves room for the answer within the model's window.
+ * compacted: every attachment it holds, but a plays file, is described and
+ * its bytes dropped, and everything before its last three turns is
+ * summarized into the conversation's summary, which every later request
+ * starts with. A request reserves room for the answer within the model's
+ * window.
  *
  * Pictures are cheap in tokens but not in bytes, and the provider refuses a
  * request body over 32 MB. So the pictures a request carries are kept to one
@@ -92,7 +97,7 @@ export const DESCRIBE_SYSTEM =
   'You describe a file a TeamStation user gave Tess, their assistant, so that the description can stand in for the file later in the conversation. Keep every fact, number, name, date and table row a later question about it may need. Write plain text, at most 400 words.'
 
 export const SUMMARY_SYSTEM =
-  'You write the summary that replaces the earlier part of a conversation between a TeamStation user and Tess, their assistant, so that the conversation can go on without it. Keep every fact a later answer may need: the teams, games, people and ids looked up and what was found, the changes proposed and what the server answered, what the person asked for and what is still open. Leave out greetings. Write plain text, at most 600 words.'
+  'You write the summary that replaces the earlier part of a conversation between a TeamStation user and Tess, their assistant, so that the conversation can go on without it. Keep every fact a later answer may need: the teams, games, people and ids looked up and what was found, the changes proposed and what the server answered, what the person asked for and what is still open, and the exact name of each plays file they attached. Leave out greetings. Write plain text, at most 600 words.'
 
 /**
  * Compacts the person's conversation, then measures it with `measure` and
@@ -174,7 +179,8 @@ export async function fitPictures(
  * Describes each attachment the conversation still holds the bytes of, or
  * each of `ids`, one Messages call each, then drops the bytes. The
  * description is written in the same statement that clears the data, so
- * each has one or the other.
+ * each has one or the other. A plays file is left as it is: its block is
+ * small already, and it may still be posted to a game.
  */
 export async function describeAttachments(
   deps: ModelDeps,
@@ -187,7 +193,7 @@ export async function describeAttachments(
     ids ?? attachmentIdsOf((await loadConversation(deps.db, userId)).messages)
   )
   for (const row of attachments.values()) {
-    if (row.data == null) continue
+    if (row.data == null || row.plays != null) continue
     const response = await callModel(deps, userId, {
       system: [{ text: DESCRIBE_SYSTEM }],
       messages: [
@@ -281,7 +287,10 @@ export async function summarizeBefore(
 /** Messages written out as lines for the summary: who said or did what. */
 export function transcriptOf(
   messages: readonly StoredMessage[],
-  attachments: ReadonlyMap<string, Pick<AttachmentInfo, 'name' | 'description'>>
+  attachments: ReadonlyMap<
+    string,
+    Pick<AttachmentInfo, 'name' | 'description' | 'plays' | 'bytes'>
+  >
 ): string {
   const lines: string[] = []
   for (const message of messages) {
@@ -292,7 +301,11 @@ export function transcriptOf(
       else if (block.type === 'attachment') {
         const row = attachments.get(block.id)
         lines.push(
-          `Person attached ${row?.name ?? 'a file'}: ${row?.description ?? 'not described'}`
+          `Person attached ${row?.name ?? 'a file'}: ${
+            row?.plays == null
+              ? (row?.description ?? 'not described')
+              : playsFileText(row)
+          }`
         )
       } else if (block.type === 'confirmation')
         lines.push(`Note: ${block.text}`)

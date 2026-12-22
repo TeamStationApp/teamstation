@@ -1077,6 +1077,13 @@ describe('the API document', function () {
       '#/components/schemas/GumboPlay'
     )
 
+    // One play of it, without what is of the whole game.
+    const get = paths['/games/{gameId}/events'].get
+    expect(
+      get.parameters.find((param: { name: string }) => param.name === 'play')
+    ).deep.include({ in: 'query', required: false })
+    expect(read.required).deep.equals(['plays', 'currentPlay', 'lineupsDigest'])
+
     // Every reference names a schema the document has.
     const refs = JSON.stringify(document).match(/#\/components\/schemas\/\w+/g)
     for (const ref of refs ?? [])

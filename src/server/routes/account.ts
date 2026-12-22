@@ -44,7 +44,7 @@ import {
   sameCredential
 } from '../auth/passwords'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
-import { isMachine } from '../auth/sessions'
+import { isApiToken, isMachine } from '../auth/sessions'
 import { recheckDmsOf } from '../chat/dms'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -146,6 +146,25 @@ async function lockAccount(
   return user.password_hash
 }
 
+/**
+ * The caller's own account, as they are answered it. Tess can never change a
+ * password, so she is told whether there is one and nothing of how it is
+ * kept.
+ */
+async function readOwnAccount(
+  db: Kysely<Database>,
+  req: Request,
+  options: PictureStore
+): Promise<
+  Omit<AccountSettings, 'newPasswordSalt' | 'passwordParameters'> &
+    Partial<AccountSettings>
+> {
+  const account = await readAccount(db, accountId(req), options)
+  if (req.actor?.viaTess !== true) return account
+  const { passwordParameters: _kept, newPasswordSalt: _new, ...told } = account
+  return told
+}
+
 /** A person's age as they hold it (`GET /me/account/age`). */
 async function readAge(
   db: Kysely<Database>,
@@ -180,7 +199,18 @@ async function readAge(
   }
 }
 
+/** The account its person manages, or Tess for them once they confirm. */
 function accountId(req: Request): string {
+  if (req.actor == null) throw unauthorized()
+  if (isApiToken(req.actor)) throw forbidden('Sign in to manage your account')
+  return req.actor.userId
+}
+
+/**
+ * The account, for what its person does only themselves: their password,
+ * their own age and deleting the account.
+ */
+function personId(req: Request): string {
   if (req.actor == null) throw unauthorized()
   if (isMachine(req.actor)) throw forbidden('Sign in to manage your account')
   return req.actor.userId
@@ -264,7 +294,12 @@ async function limit(
   await recordAttempts(db, rules, cost)
 }
 
-/** These endpoints are for a signed-in person, never a machine acting for them. */
+/**
+ * A signed-in person's own account, and never a machine token's. Tess may
+ * read and change it for them, once they confirm (`accountId`), but not their
+ * password or their own age, nor delete it (`personId`). A node
+ * administrator's changes to somebody else's are for a person alone.
+ */
 export function accountRoutes(
   db: Kysely<Database>,
   options: AccountOptions
@@ -274,7 +309,7 @@ export function accountRoutes(
   router.get(
     '/me/account',
     withAsync(async (req, res) => {
-      res.json(await readAccount(db, accountId(req), options))
+      res.json(await readOwnAccount(db, req, options))
     })
   )
   router.get(
@@ -293,7 +328,7 @@ export function accountRoutes(
   router.delete(
     '/me/account',
     withAsync(async (req, res) => {
-      const userId = accountId(req)
+      const userId = personId(req)
       // Read in the delete's own transaction, before the rows are emptied:
       // a public picture's name does not say whose it is.
       let pictures: string[] = []
@@ -318,7 +353,7 @@ export function accountRoutes(
     [
       string,
       (req: Request) => Promise<string>,
-      (userId: string) => Promise<AccountSettings>,
+      (userId: string, req: Request) => Promise<Partial<AccountSettings>>,
       // An account closed under the request: the person's own session
       // ended, or for an administrator, a person no longer there.
       () => Error
@@ -327,7 +362,7 @@ export function accountRoutes(
     [
       '/me/account',
       async req => accountId(req),
-      async userId => await readAccount(db, userId, options),
+      async (_userId, req) => await readOwnAccount(db, req, options),
       unauthorized
     ],
     [
@@ -361,7 +396,7 @@ export function accountRoutes(
           await notifyLiveGamesRenamed(tx, { users: [userId] })
         })
         setAudit(res.locals, { entityType: 'user', entityId: userId })
-        res.json(await read(userId))
+        res.json(await read(userId, req))
       })
     )
     router.put(
@@ -384,7 +419,7 @@ export function accountRoutes(
             .execute()
         })
         setAudit(res.locals, { entityType: 'user', entityId: userId })
-        res.json(await read(userId))
+        res.json(await read(userId, req))
       })
     )
     router.delete(
@@ -414,14 +449,14 @@ export function accountRoutes(
           await releaseReplacedPicture(tx, options.space, before?.avatar_path)
         })
         setAudit(res.locals, { entityType: 'user', entityId: userId })
-        res.json(await read(userId))
+        res.json(await read(userId, req))
       })
     )
   }
   router.get(
     '/me/account/age',
     withAsync(async (req, res) => {
-      res.json(await readAge(db, accountId(req), new Date()))
+      res.json(await readAge(db, personId(req), new Date()))
     })
   )
   /**
@@ -433,7 +468,7 @@ export function accountRoutes(
   router.put(
     '/me/account/age',
     withAsync(async (req, res) => {
-      const userId = accountId(req)
+      const userId = personId(req)
       const now = new Date()
       const body = cleanBody(raw => asMyAgeBody(raw, now), req.body)
       if (outsideAppleRange(body, now)) {
@@ -486,7 +521,7 @@ export function accountRoutes(
   router.put(
     '/me/account/password',
     withAsync(async (req, res) => {
-      const userId = accountId(req)
+      const userId = personId(req)
       const body = cleanBody(asAccountPasswordBody, req.body)
       const invalidAuthorization = (): Error =>
         badRequest(
@@ -570,7 +605,7 @@ export function accountRoutes(
   router.post(
     '/me/account/password/reset',
     withAsync(async (req, res) => {
-      const userId = accountId(req)
+      const userId = personId(req)
       const pending = await db.transaction().execute(async tx => {
         const held = await lockAccount(tx, userId)
         await limit(tx, userId, 'passwordReset', 5)
@@ -646,7 +681,7 @@ export function accountRoutes(
       // Whatever the new address was added to while nobody held it applies.
       await applyWaitingInvitations(db, userId)
       setAudit(res.locals, { entityType: 'user', entityId: userId })
-      res.json(await readAccount(db, userId, options))
+      res.json(await readOwnAccount(db, req, options))
     })
   )
   router.put(
@@ -659,7 +694,7 @@ export function accountRoutes(
         await selectPrimaryEmail(tx, userId, body.emailId)
       })
       setAudit(res.locals, { entityType: 'user', entityId: userId })
-      res.json(await readAccount(db, userId, options))
+      res.json(await readOwnAccount(db, req, options))
     })
   )
   return router

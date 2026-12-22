@@ -5,8 +5,9 @@ import type { Database } from '../db/database'
 import type { TessSettings } from '../serverConfig'
 import {
   attachmentBlock,
+  type AttachmentContent,
   type AttachmentInfo,
-  type AttachmentRow
+  PLAYS_HEAD_BYTES
 } from './attachments'
 import { holdLiveUser, whileLive } from './liveUser'
 import {
@@ -302,19 +303,35 @@ export function attachmentIdsOf(
   ]
 }
 
+/** Of a plays file, only the head the model is sent; of any other, all. */
+const contentBytes = sql<Buffer | null>`case
+  when plays is null then data
+  else substring(data from 1 for ${sql.lit(PLAYS_HEAD_BYTES)})
+end`
+
 /**
- * The person's attachments with these ids, by id, with their bytes: for a
- * request to the model, which sends them.
+ * The person's attachments with these ids, by id, with the bytes a request
+ * to the model sends. A plays file's stay in the database past its head, so
+ * a request does not grow with it.
  */
 export async function attachmentsById(
   db: Kysely<Database>,
   userId: string,
   ids: readonly string[]
-): Promise<Map<string, AttachmentRow>> {
+): Promise<Map<string, AttachmentContent>> {
   if (ids.length === 0) return new Map()
   const rows = await db
     .selectFrom('tess_attachments')
-    .selectAll()
+    .select([
+      'id',
+      'name',
+      'media_type',
+      'kind',
+      'description',
+      'plays',
+      contentBytes.as('data'),
+      sql<number | null>`octet_length(data)`.as('bytes')
+    ])
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
@@ -339,7 +356,9 @@ export async function attachmentInfoById(
       'name',
       'kind',
       'description',
-      sql<boolean>`data is null`.as('described')
+      'plays',
+      sql<boolean>`data is null`.as('described'),
+      sql<number | null>`octet_length(data)`.as('bytes')
     ])
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
@@ -359,7 +378,7 @@ export function requestMessages(
     role: 'user' | 'assistant'
     content: StoredBlock[]
   }>,
-  attachments: ReadonlyMap<string, AttachmentRow>
+  attachments: ReadonlyMap<string, AttachmentContent>
 ): MessageParam[] {
   const out: MessageParam[] = []
   const push = (role: 'user' | 'assistant', content: ContentBlock[]): void => {

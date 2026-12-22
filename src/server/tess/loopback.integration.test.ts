@@ -2,6 +2,10 @@ import { expect } from 'chai'
 import type { Request } from 'express'
 import { after, before, describe, it } from 'mocha'
 
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import { API_ADMISSION_HEADER } from '../middleware/apiRateLimits'
@@ -23,6 +27,10 @@ const requestWith = (headers: Record<string, string>, ip?: string): Request =>
 describe("Tess's loopback to the API", function () {
   this.timeout(60000)
   let h: AccountHarness
+  let leaveVideo: (() => void) | undefined
+  const videoLeft = new Promise<void>(resolve => {
+    leaveVideo = resolve
+  })
 
   before(async () => {
     h = await accountHarness(undefined, undefined, '127.0.0.1', app => {
@@ -69,6 +77,14 @@ describe("Tess's loopback to the API", function () {
       })
       app.get('/api/v1/__hang', () => {
         // Never answers.
+      })
+      // A joined recording, which goes on for as long as somebody reads it.
+      app.get('/api/v1/__video', (_req, res) => {
+        res.type('video/mp4')
+        res.write('x'.repeat(1000))
+        res.once('close', () => {
+          leaveVideo?.()
+        })
       })
       // A still in storage, as the media routes answer one: signed, elsewhere.
       app.get('/api/v1/__moved', (_req, res) => {
@@ -185,6 +201,20 @@ describe("Tess's loopback to the API", function () {
     })
   })
 
+  it('says a recording is one, and does not read it', async () => {
+    const answer = await apiCall(
+      h.origin,
+      { authorization: `Bearer ${h.tokens.get(101) ?? ''}` },
+      'GET',
+      '/__video'
+    )
+    expect(answer.status).equals(200)
+    expect(answer.truncated).equals(false)
+    expect(answer.body).includes('a video file').includes('the link')
+    // The rest is not asked for.
+    await videoLeft
+  })
+
   it('answers a redirect with where it points, and does not follow it', async () => {
     const still = await apiCall(h.origin, {}, 'GET', '/__moved')
     expect(still).deep.equals({
@@ -216,7 +246,7 @@ describe("Tess's loopback to the API", function () {
     for (const [method, path] of [
       ['DELETE', '/me/./account'],
       ['DELETE', '/me/%2e/account'],
-      ['POST', '/games/g1/%2E/events'],
+      ['PUT', '/me/%2E/account/age'],
       ['POST', '/./director/events/g1/claim'],
       ['GET', '/./oauth/approvals/abc'],
       ['GET', '/me/tess'],
@@ -248,6 +278,73 @@ describe("Tess's loopback to the API", function () {
       }
     )
     expect(sent).deep.equals(['http://127.0.0.1:9/api/v1/games/g1/events'])
+  })
+
+  it('says which scoring records it knows on a game’s events, and on nothing else', async () => {
+    const sent: Array<[string, string | null]> = []
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      sent.push([
+        `${init?.method ?? ''} ${(url as URL).pathname}`,
+        new Headers(init?.headers).get(SCORING_FEATURE_HEADER)
+      ])
+      return new Response('{}', { status: 200 })
+    }
+    for (const [method, path] of [
+      ['GET', '/games/g1/events'],
+      ['POST', '/games/g1/events'],
+      ['PATCH', '/games/g1/events'],
+      ['GET', '/games/g1/events/5'],
+      ['GET', '/games/g1'],
+      ['GET', '/teams/events']
+    ] as const)
+      await apiCall(
+        'http://127.0.0.1:9',
+        {},
+        method,
+        path,
+        undefined,
+        method === 'GET' ? undefined : {},
+        { fetch }
+      )
+    expect(sent).deep.equals([
+      ['GET /api/v1/games/g1/events', SCORING_FEATURES],
+      ['POST /api/v1/games/g1/events', SCORING_FEATURES],
+      ['PATCH /api/v1/games/g1/events', SCORING_FEATURES],
+      ['GET /api/v1/games/g1/events/5', SCORING_FEATURES],
+      ['GET /api/v1/games/g1', null],
+      ['GET /api/v1/teams/events', null]
+    ])
+  })
+
+  it('says a post of plays was superseded only when its answer does', async () => {
+    const long = JSON.stringify({
+      plays: 'x'.repeat(MAX_RESULT_CHARS),
+      superseded: true
+    })
+    for (const [method, path, body, status, expected] of [
+      ['POST', '/games/g1/events', '{"superseded":true}', 200, true],
+      // Asked of the whole answer, before it is cut for the model.
+      ['POST', '/games/g1/events', long, 200, true],
+      ['POST', '/games/g1/events', '{"superseded":false}', 200, undefined],
+      ['POST', '/games/g1/events', 'null', 200, undefined],
+      ['POST', '/games/g1/events', 'not JSON', 200, undefined],
+      ['POST', '/games/g1/events', '{"superseded":true}', 409, undefined],
+      ['GET', '/games/g1/events', '{"superseded":true}', 200, undefined],
+      ['POST', '/teams', '{"superseded":true}', 200, undefined]
+    ] as const) {
+      const answer = await apiCall(
+        'http://127.0.0.1:9',
+        {},
+        method,
+        path,
+        undefined,
+        method === 'GET' ? undefined : {},
+        { fetch: async () => new Response(body, { status }) }
+      )
+      const what = `${method} ${path} ${body.slice(0, 20)} ${status}`
+      expect(answer.status, what).equals(status)
+      expect(answer.superseded, what).equals(expected)
+    }
   })
 
   it('marks a write safe to retry only on a confirmed admission refusal with a delay', async () => {

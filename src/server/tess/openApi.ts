@@ -18,7 +18,10 @@ const change = {
       description:
         'What the server runs on confirmation, below /api/v1, as stored: show this rather than the summary'
     },
-    body: { description: 'The JSON body it runs with, or null' },
+    body: {
+      description:
+        'The JSON body it runs with, or null. A `code` or an `apiKey` in it is `[hidden]`, and a whole game posted from an attached file is `{"plays": "312 plays"}`'
+    },
     status: {
       type: 'string',
       enum: ['pending', 'running', 'done', 'failed', 'expired', 'unknown'],
@@ -280,8 +283,10 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
         description:
           'PNG, JPEG, GIF or WebP pictures up to 3.75 MB (5 MB of base64, ' +
           'the most the model takes), and CSV, plain text ' +
-          'or Markdown up to 1 MB of UTF-8, in base64. With no media type ' +
-          'the kind is read from a .csv, .txt or .md name. A picture must be ' +
+          'or Markdown up to 1 MB of UTF-8, in base64. JSON is read as ' +
+          'plain text, and an object with a `plays` list is a whole game Tess ' +
+          'can post. With no media type the kind is read from a .csv, .txt, ' +
+          '.json or .md name. A picture must be ' +
           'the image it says it is. The body may be up to 8 MB. Uploads ' +
           'no message names are held for one: up to 25 MB a person, past ' +
           'which an upload is 413, and each for a day, after which it is ' +

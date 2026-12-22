@@ -91,7 +91,7 @@ describe('AttachPanel', function () {
       }
     ])
     expect(errors).deep.equals([
-      'Tess reads images, CSV, plain text and Markdown files.'
+      'Tess reads images, CSV, plain text, Markdown and JSON files.'
     ])
     expect(closed).deep.equals([1])
   })
@@ -125,7 +125,7 @@ describe('AttachPanel', function () {
       document.body.querySelector<HTMLInputElement>('input[type="file"]')!
     expect(input.multiple).equals(true)
     expect(input.accept).equals(
-      'image/*,.csv,.txt,.md,.markdown,text/csv,text/plain,text/markdown'
+      'image/*,.csv,.txt,.json,.md,.markdown,text/csv,text/plain,text/markdown,application/json'
     )
     expect(input.style.display).equals('none')
     let opened = 0

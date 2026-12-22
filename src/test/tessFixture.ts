@@ -347,16 +347,15 @@ export function tessScript(fixture: {
       ]
     },
     {
-      match: /record a strike/i,
+      match: /change my password/i,
       rounds: [
         tool('confirmChange', {
           method: 'POST',
-          path: `/games/${may3}/events`,
-          body: { type: 'pitch', call: 'S' },
-          summary: 'Record a strike for the batter'
+          path: '/me/account/password/reset',
+          summary: 'Change your password'
         }),
         text(
-          'I cannot record plays. Live scoring happens on the scoring screen.'
+          'I cannot change a password. You can, on the [Account page](/account).'
         )
       ]
     },

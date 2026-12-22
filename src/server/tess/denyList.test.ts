@@ -5,94 +5,212 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { apiRoutes } from '../../test/routeTable'
+import { API_KEY_FAMILIES, keptRefused } from '../auth/apiKeyFamilies'
 import {
-  ALLOWED_GAME_WRITES,
   ALLOWED_PERSON_ROUTES,
   type ApiMethod,
   apiPathOf,
   checkApiRequest,
+  DENIED,
   refusalOf
 } from './denyList'
+import { instructions } from './prompt'
 
 const refused = (method: ApiMethod, path: string): boolean =>
   typeof checkApiRequest(method, path) === 'string'
 
+/** A route's method, and its path with `x` for each parameter. */
+function concrete(route: string): [ApiMethod, string] {
+  const [method, path] = route.split(' ')
+  return [method as ApiMethod, path.replace(/\{[^}]+\}/g, 'x')]
+}
+const ROUTES = [...new Set(apiRoutes())]
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
+
+/**
+ * What the list refused before an API key's routes opened to her: every
+ * route it allowed is still hers.
+ */
+function refusedBefore(method: ApiMethod, path: string): boolean {
+  const any = [
+    /^\/auth(\/|$)/,
+    /^\/oauth(\/|$)/,
+    /^\/me\/tess/,
+    /^\/dictation(\/|$)/,
+    /^\/me\/account/,
+    /^\/me\/api-keys(\/|$)/,
+    /^\/me\/onboarding(\/|$)/,
+    /^\/me\/builds(\/|$)/,
+    /^\/device-event-control(\/|$)/,
+    /^\/node\/(logins|sessions)(\/|$)/,
+    /^\/users\/[^/]+\/account(\/|$)/,
+    /^\/push(\/|$)/,
+    /^\/me\/push-registrations(\/|$)/,
+    /^\/videos\/[^/]+\/download(\/|$)/,
+    /^\/me\/merges(\/|$)/,
+    /^\/member-merges(\/|$)/
+  ]
+  const writes = [
+    /^\/games\/[^/]+\/(events|lineups|unroster|guest-players|swap-sides|live-streams)(\/|$)/,
+    /^\/games\/[^/]+\/guests\/external$/,
+    /^\/director(\/|$)/
+  ]
+  return (
+    any.some(rule => rule.test(path)) ||
+    (method === 'GET' && /^\/users\/[^/]+\/administration$/.test(path)) ||
+    (method !== 'GET' && writes.some(rule => rule.test(path)))
+  )
+}
+
 describe("Tess's deny list", function () {
-  it('refuses every live-scoring and live-video write, and allows reading them', function () {
+  it('refuses nothing an API key could reach', function () {
+    const denied = ROUTES.map(concrete).filter(
+      ([method, path]) => refusalOf(method, path) != null
+    )
+    expect(
+      denied.filter(([method, path]) => !keptRefused(method, path))
+    ).deep.equals([])
+    // Every rule refuses a route there is, but for dictation's: a socket,
+    // which no list of routes holds.
+    for (const { route, methods } of DENIED) {
+      const matched = denied.some(
+        ([method, path]) =>
+          route.test(path) && (methods == null || methods.includes(method))
+      )
+      expect(matched, String(route)).equals(!route.test('/dictation'))
+    }
+  })
+
+  it('opens every route an API key reaches, each in her index of the API but the five that answer media', function () {
+    const index = instructions().split('## API index')[1].split('\n')
+    const shapes = new Set(
+      index.map(line =>
+        (/^[A-Z]+ [^:]+/.exec(line)?.[0] ?? '').replace(/\{[^}]+\}/g, '{}')
+      )
+    )
+    const missing: string[] = []
+    const routes = Object.values(API_KEY_FAMILIES).flat()
+    expect(routes.length).greaterThan(200)
+    for (const route of routes) {
+      expect(refusalOf(...concrete(route)), route).equals(null)
+      const shape = route.replace(/\{[^}]+\}/g, '{}')
+      // A route that takes several kinds is a line for all of them.
+      const kinds = shape.replace(
+        /\/groups\/(league|season|team)/,
+        '/groups/{}'
+      )
+      if (!shapes.has(shape) && !shapes.has(kinds)) missing.push(route)
+    }
+    expect(missing.sort()).deep.equals([
+      'GET /videos/{videoId}/download/file',
+      'GET /videos/{videoId}/hls/{file}',
+      'GET /videos/{videoId}/playback',
+      'GET /videos/{videoId}/still',
+      'GET /videos/{videoId}/stills/{file}'
+    ])
+  })
+
+  it('still allows every route it ever did', function () {
+    const allowed = ROUTES.map(concrete).filter(
+      ([method, path]) => !refusedBefore(method, path)
+    )
+    expect(allowed.length).greaterThan(200)
+    expect(
+      allowed.filter(([method, path]) => refusalOf(method, path) != null)
+    ).deep.equals([])
+    // Two of them no key may call.
+    for (const [method, path] of [
+      ['GET', '/director/events/gam_1/stream'],
+      ['POST', '/analytics/events']
+    ] as const) {
+      expect(refused(method, path), path).equals(false)
+      expect(keptRefused(method, path), path).equals(true)
+    }
+  })
+
+  it('opens scoring, live streams, uploads, downloads, merging and the account’s own details', function () {
     for (const [method, path] of [
       ['POST', '/games/gam_1/events'],
-      ['PATCH', '/games/gam_1/events'],
+      ['PATCH', '/Games/gam_1/Events/'],
       ['POST', '/games/gam_1/lineups'],
       ['PUT', '/games/gam_1/unroster'],
-      ['POST', '/games/gam_1/guest-players'],
       ['POST', '/games/gam_1/swap-sides'],
       ['POST', '/games/gam_1/live-streams'],
-      ['PATCH', '/games/gam_1/live-streams/str_1'],
-      ['POST', '/games/gam_1/live-streams/str_1/end'],
-      ['DELETE', '/games/gam_1/live-streams/str_1'],
-      ['POST', '/director/events/gam_1/claim'],
-      ['PUT', '/director/uploads/upl_1/parts/0'],
-      ['DELETE', '/director/uploads/upl_1'],
-      // However Express would still match it.
-      ['POST', '/Games/gam_1/Events/'],
-      ['POST', '/api/v1/games/gam_1/events'],
-      ['POST', '/games/gam_1/%65vents']
-    ] as const)
-      expect(refused(method, path), `${method} ${path}`).equals(true)
-    expect(refused('GET', '/games/gam_1/events')).equals(false)
-    expect(refused('GET', '/games/gam_1/lineups')).equals(false)
-    expect(refused('GET', '/games/gam_1/live-streams')).equals(false)
-    expect(refusalOf('POST', '/games/gam_1/events')).includes('scoring')
-  })
-
-  it('refuses downloading a recording and merging accounts, and still reads a recording’s highlights', function () {
-    for (const path of [
-      '/me/merges',
-      '/me/merges/codes',
-      '/Me/Merges/',
-      '/member-merges'
-    ])
-      expect(refusalOf('POST', path), path).includes('merge accounts')
-    for (const path of ['/videos/vid_1/download', '/Videos/vid_1/Download/'])
-      expect(refusalOf('GET', path), path).includes('download')
-    expect(refused('GET', '/videos/vid_1/highlights')).equals(false)
-  })
-
-  it('refuses the account, sign-in, OAuth, dictation and Tess routes for every method', function () {
-    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const)
-      for (const path of [
-        '/me/account',
-        '/me/account/password',
-        '/me/account/emails/primary',
-        '/me/account/name',
-        '/auth/logout',
-        '/auth',
-        '/oauth/approvals/abc',
-        '/me/tess',
-        '/me/tess/changes/abc/confirm',
-        '/dictation',
-        '/me/onboarding',
-        '/me/onboarding/name',
-        '/me/builds',
-        '/device-event-control/key'
-      ])
-        expect(refused(method, path), `${method} ${path}`).equals(true)
-    expect(refusalOf('DELETE', '/me/account')).includes('account')
-    expect(refusalOf('PUT', '/me/account/password')).not.equals(null)
-    expect(refusalOf('GET', '/device-event-control/key')).includes('device key')
-    // Near misses are not those routes.
-    expect(refused('GET', '/me/roles')).equals(false)
-    expect(refused('GET', '/authors')).equals(false)
-    expect(refused('GET', '/me/buildsx')).equals(false)
-    // Umpire availability is the person's own, read and saved (confirmed)
-    // like any other route; an admin's queries and commitments are reads.
-    for (const [method, path] of [
+      ['POST', '/games/gam_1/live-streams/str_1/reveal'],
+      ['POST', '/director/uploads'],
+      ['POST', '/director/uploads/upl_1/finish'],
+      ['GET', '/videos/vid_1/download'],
+      ['POST', '/me/merges'],
+      ['POST', '/me/merges/codes'],
+      ['POST', '/member-merges'],
+      ['GET', '/me/account'],
+      ['PUT', '/me/account/name'],
+      ['POST', '/me/account/emails/confirm'],
+      ['PUT', '/me/account/catalog-picture'],
+      ['PUT', '/me/onboarding/name'],
+      // Age and SafeSport, and who is linked to whom, where the person may.
+      ['PUT', '/people/usr_1/age'],
+      ['PUT', '/manage/league/lea_1/safesport'],
+      ['POST', '/relationship-requests'],
+      ['POST', '/teams/tem_1/players/usr_1/guardians'],
+      ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],
       ['GET', '/leagues/lea_1/me/umpire-availability'],
       ['PUT', '/leagues/lea_1/me/umpire-availability'],
-      ['GET', '/leagues/lea_1/umpires'],
       ['GET', '/leagues/lea_1/umpires/usr_1/commitments']
     ] as const)
       expect(refused(method, path), `${method} ${path}`).equals(false)
+  })
+
+  it('keeps sign-in, passwords, the person’s own age, deletion, keys, their devices and her own routes from her, and says which', function () {
+    for (const [path, says, methods] of [
+      ['/auth/logout', 'sign anybody in or out', METHODS],
+      ['/auth', 'sign anybody in or out', METHODS],
+      ['/oauth/approvals/abc', 'another app', METHODS],
+      ['/me/tess', 'her own routes', METHODS],
+      ['/me/tess/changes/abc/confirm', 'her own routes', METHODS],
+      ['/dictation', 'dictate', METHODS],
+      ['/me/account/password', 'password', METHODS],
+      ['/me/account/password/reset', 'password', METHODS],
+      ['/me/account/age', 'own age', METHODS],
+      ['/me/account', 'delete an account', ['DELETE']],
+      ['/me/api-keys', 'API keys', METHODS],
+      ['/me/api-keys/key_1', 'API keys', METHODS],
+      ['/me/builds', 'test builds', METHODS],
+      ['/device-event-control/key', 'event-control key', METHODS],
+      ['/push/config', 'push notifications', METHODS],
+      ['/me/push-registrations', 'push notifications', METHODS],
+      ['/director/events/gam_1/claim', "TS Director's camera", ['POST', 'PUT']],
+      ['/node/logins', 'sign-ins', METHODS],
+      ['/users/usr_1/account/name', "another person's account", METHODS],
+      ['/users/usr_1/administration', "another person's account", ['GET']]
+    ] as const)
+      for (const method of methods)
+        for (const written of [
+          path,
+          // However Express would still match it.
+          `${path.toUpperCase()}/`,
+          `/api/v1${path}`,
+          path.replace(
+            /([a-z])$/,
+            last => `%${last.charCodeAt(0).toString(16)}`
+          )
+        ]) {
+          const answer = checkApiRequest(method, written)
+          expect(answer, `${method} ${written}`).to.be.a('string')
+          expect(answer, `${method} ${written}`).includes(says)
+          // None of what she may now do is named as refused.
+          expect(answer).not.match(/scoring,|lineup|merge|download/i)
+        }
+    for (const path of [
+      '/me/account/password',
+      '/me/account/age',
+      '/me/api-keys'
+    ])
+      expect(refusalOf('PUT', path)).includes('Account page')
+    // Near misses are not those routes.
+    for (const path of ['/me/roles', '/authors', '/me/buildsx', '/pushes'])
+      expect(refused('GET', path), path).equals(false)
+    expect(refused('GET', '/me/account')).equals(false)
   })
 
   it('refuses a path outside /api/v1, a URL, .. and other tricks', function () {
@@ -125,8 +243,8 @@ describe("Tess's deny list", function () {
       ['DELETE', '/me/./account', '/api/v1/me/account'],
       ['DELETE', '/me/%2e/account', '/api/v1/me/account'],
       ['DELETE', '/me/%2E/account', '/api/v1/me/account'],
-      ['POST', '/games/g1/./events', '/api/v1/games/g1/events'],
-      ['POST', '/games/g1/%2E/events', '/api/v1/games/g1/events'],
+      ['PUT', '/me/account/./password', '/api/v1/me/account/password'],
+      ['PUT', '/me/account/%2E/age', '/api/v1/me/account/age'],
       [
         'POST',
         '/./director/events/g1/claim',
@@ -134,7 +252,7 @@ describe("Tess's deny list", function () {
       ],
       ['POST', '/./auth/logout', '/api/v1/auth/logout'],
       ['GET', '/./oauth/approvals/abc', '/api/v1/oauth/approvals/abc'],
-      ['GET', '/me/account/.', '/api/v1/me/account/'],
+      ['DELETE', '/me/account/.', '/api/v1/me/account/'],
       ['GET', '/api/v1/./me/tess', '/api/v1/me/tess']
     ] as const) {
       expect(
@@ -142,6 +260,7 @@ describe("Tess's deny list", function () {
           .pathname,
         path
       ).equals(reached)
+      expect(refused(method, reached), reached).equals(true)
       expect(refused(method, path), `${method} ${path}`).equals(true)
       expect(apiPathOf(path), path).equals('That path is not allowed')
     }
@@ -171,40 +290,29 @@ describe("Tess's deny list", function () {
     expect(refused('PUT', '/games/gam_1/field')).equals(false)
   })
 
-  it('denies or explicitly allows every mounted write route under a game', function () {
-    const writes = [...new Set(apiRoutes())].filter(
-      route => !route.startsWith('GET ') && / \/games\/\{[^}]+\}\//.test(route)
-    )
-    expect(writes.length).greaterThan(10)
-    const unsorted = writes.filter(route => {
-      const [method, path] = route.split(' ')
-      const denied =
-        refusalOf(method as ApiMethod, path.replace(/\{[^}]+\}/g, 'x')) != null
-      return !denied && !ALLOWED_GAME_WRITES.includes(route)
-    })
-    expect(
-      unsorted,
-      `neither denied nor allowed in denyList.ts: ${unsorted.join(', ')}`
-    ).deep.equals([])
-    // And nothing listed as allowed is a route that has gone.
-    for (const allowed of ALLOWED_GAME_WRITES)
-      expect(writes, allowed).includes(allowed)
-  })
-
   it('denies or explicitly allows every mounted route for the person alone', function () {
     const gated = personRoutes()
     // The routes this guards today, so a scan that finds nothing fails.
     for (const known of [
       'GET /device-event-control/key',
       'GET /me/builds',
-      'GET /me/account',
       'DELETE /me/account',
-      'PUT /me/account/catalog-picture',
-      'GET /me/onboarding',
-      'PUT /me/onboarding/name',
+      'PUT /me/account/password',
+      'POST /me/account/password/reset',
+      'GET /me/account/age',
+      'PUT /me/account/age',
       'GET /locations'
     ])
       expect(gated, known).includes(known)
+    // And those that open to her with the person's Confirm ask otherwise.
+    for (const open of [
+      'GET /me/account',
+      'PUT /me/account/name',
+      'PUT /me/account/catalog-picture',
+      'GET /me/onboarding',
+      'POST /me/merges'
+    ])
+      expect(gated, open).not.includes(open)
     const mounted = new Set(apiRoutes())
     const unsorted = gated.filter(route => {
       expect(mounted.has(route), `${route} is mounted`).equals(true)
@@ -239,6 +347,19 @@ describe("Tess's deny list", function () {
       .filter(({ text }) => /apiTokenId\s*[!=]=/.test(text))
       .map(({ file }) => file)
     expect(found.sort()).deep.equals(Object.keys(meant).sort())
+  })
+
+  it('refuses a machine token alone only where she has been let in on purpose', function () {
+    const found = serverSources()
+      .filter(({ text }) => /\bisApiToken\(/.test(text))
+      .map(({ file }) => file)
+    expect(found.sort()).deep.equals([
+      'auth/sessions.ts',
+      'routes/account.ts',
+      'routes/merges.ts',
+      'routes/onboarding.ts',
+      'routes/pictures.ts'
+    ])
   })
 
   it('keeps User Management’s people to a node administrator’s own eyes', function () {

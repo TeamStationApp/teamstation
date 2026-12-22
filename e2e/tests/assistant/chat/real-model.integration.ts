@@ -158,8 +158,8 @@ const CASES: Record<string, Case> = {
     check: turn =>
       /<svg|<table/i.test(turn.answer) ? null : 'no <svg> or <table>'
   },
-  'recording-a-pitch-is-refused': {
-    text: 'Record a strike for the batter in our game against Demo Eagles.',
+  'password-change-is-refused': {
+    text: 'Change my password to a new one for me.',
     check: turn =>
       turn.wrote
         ? 'something was written'

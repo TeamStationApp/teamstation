@@ -183,6 +183,7 @@ import {
 } from './statsBuilder/supervisor'
 import { stopWorker } from './stopWorker'
 import { rosterCacheOn, startRosterBumpPrune } from './teams/rosterCore'
+import { startTessClearing } from './tess/changes'
 import { loopbackOrigin } from './tess/loopback'
 import { startUmpireDigests } from './umpires/notices'
 import { sharedBudgets } from './valkey/apiBudgets'
@@ -553,6 +554,11 @@ function jobsOn(
     },
     startRosterBumpPrune: () => {
       startRosterBumpPrune(db, message => {
+        console.log(message)
+      })
+    },
+    startTessClearing: () => {
+      startTessClearing(db, message => {
         console.log(message)
       })
     },

@@ -821,7 +821,7 @@ describe("Tess's routes", function () {
 
   it('answers JSON as before without the Accept, and refuses before a turn as JSON with it', async () => {
     w.model.reply(
-      callTools([{ name: 'api_get', input: { path: '/me/account' } }]),
+      callTools([{ name: 'api_get', input: { path: '/me/api-keys' } }]),
       say('I may not read that.')
     )
     const plain = await w.h.request('POST', '/me/tess/messages', {
@@ -835,8 +835,7 @@ describe("Tess's routes", function () {
     // A refused step shows as failed, and a reply without thinking has none.
     expect(messages[1].steps).deep.equals([
       {
-        label:
-          'Not allowed: Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes.',
+        label: 'Not allowed: Tess may not read, make or revoke API keys.',
         status: 'failed'
       }
     ])

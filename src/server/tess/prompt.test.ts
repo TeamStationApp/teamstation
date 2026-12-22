@@ -14,6 +14,7 @@ import {
   systemBlocks
 } from './prompt'
 import { openSourceIndex, SOURCE_TOOLS } from './sourceTools'
+import { TOOLS } from './tools'
 import type { UserContext } from './userContext'
 
 const user: UserContext = {
@@ -78,15 +79,69 @@ describe("Tess's system prompt", function () {
     expect(blocks[2].text).not.match(/\d{4}-\d{2}-\d{2}T/)
   })
 
-  it('says what Tess may do: decline before any tool, confirm every change, no live scoring, path links', function () {
+  it('says what Tess may do: decline before any tool, confirm every change, path links', function () {
     const text = instructions()
     expect(text).includes('never call a tool')
     expect(text).includes('confirmChange')
     expect(text).includes('Never say a change has happened')
-    expect(text).includes('Live scoring')
     expect(text).includes('"path"')
     expect(text).includes('<svg>')
     expect(text).includes('<table>')
+  })
+
+  it('tells her how to score, manage cameras, send and fetch recordings, and merge', function () {
+    const [text, index] = instructions().split('## API index')
+    // A play at a time, never as a post that replaces the game.
+    expect(text).includes('POST /games/{gameId}/events')
+    // Every play of a game would push the at-bat out of what she is told.
+    expect(text).includes('`GET /games/{gameId}/events?play=last` first')
+    expect(text).includes('Never leave `play` out')
+    expect(text).includes('`"mode": "live"`')
+    expect(text).includes('replaces the whole game')
+    expect(text).includes('scoringBase')
+    expect(text).includes('`bodyAttachment`')
+    expect(text).includes("You cannot send a file's bytes")
+    expect(text).includes('never told it')
+    expect(text).includes('/videos/{videoId}/download')
+    expect(text).includes('POST /me/merges/codes')
+    expect(text).includes('Never ask for an API key')
+    expect(text).includes('Never repeat a code or a key')
+    expect(text).includes("An invite's code is not one of these")
+    expect(text).includes('revoke it on the Account page')
+    expect(text).includes('POST /member-merges')
+    expect(text).includes('[Account page](/account)')
+    for (const route of [
+      /^POST \/games\/\{gameId\}\/events/m,
+      /^PATCH \/games\/\{gameId\}\/events/m,
+      /^POST \/games\/\{gameId\}\/lineups/m,
+      /^POST \/games\/\{gameId\}\/live-streams/m,
+      /^POST \/me\/merges: .*code/m,
+      /^POST \/member-merges/m,
+      /^PUT \/me\/account\/name/m,
+      /^POST \/director\/uploads/m,
+      /^GET \/videos\/\{videoId\}\/download/m
+    ])
+      expect(index).match(route)
+  })
+
+  it('holds none of the refusals of what she may do, in the instructions or a tool', function () {
+    const told = [
+      instructions(),
+      ...TOOLS.map(tool => JSON.stringify(tool))
+    ].join('\n')
+    for (const old of [
+      /live scoring/i,
+      /you cannot record pitches/i,
+      /e-mail addresses or name/i,
+      /scorekeeper does it/i
+    ])
+      expect(told).not.match(old)
+    const change = TOOLS.find(tool => tool.name === 'confirmChange')
+    expect(change?.description).includes('records plays')
+    expect(change?.description).includes('bodyAttachment')
+    expect(JSON.stringify(change?.input_schema)).includes(
+      'never a code or an API key'
+    )
   })
 
   it('has her link every player she names to their profile, by the userId she read', function () {
@@ -102,14 +157,13 @@ describe("Tess's system prompt", function () {
       /^POST \/teams\/\{teamId\}\/games: Schedule a team's games\. Body: \{games\*: \{.*startAt\*: date-time/m
     )
     expect(index).match(/^GET \/teams\/\{teamId\}\/stats: .*\. Query: kind/m)
-    expect(index).match(/^GET \/games\/\{gameId\}\/events/m)
+    expect(index).match(/^GET \/games\/\{gameId\}\/events: .*Query: play/m)
     for (const refused of [
-      /^POST \/games\/\{gameId\}\/events/m,
-      /^POST \/games\/\{gameId\}\/lineups/m,
-      /^\w+ \/me\/account/m,
+      /^\w+ \/me\/account\/(password|age)/m,
+      /^DELETE \/me\/account:/m,
       /^\w+ \/me\/tess/m,
       /^\w+ \/auth\//m,
-      /^POST \/director\//m
+      /^POST \/director\/events\//m
     ])
       expect(index).not.match(refused)
     expect(index.split('\n').every(line => line.length <= 900)).equals(true)

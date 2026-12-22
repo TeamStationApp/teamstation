@@ -7,7 +7,7 @@ export default defineHarness({
   ...TESS_WEB_SPEC,
   id: 'assistant/chat/refusals',
   title:
-    'Tess declines what is off topic with no tool, and a scoring write is refused before any card',
+    'Tess declines what is off topic with no tool, and a password change is refused before any card',
   covers: ['src/server/tess/denyList.ts', 'src/server/tess/tools.ts'],
   minutes: 1,
   faults: ['wrong-data', 'api-garbage'],
@@ -35,16 +35,16 @@ export default defineHarness({
         })
       })
     },
-    'scoring-write-refused-before-any-card': async ctx => {
+    'password-change-refused-before-any-card': async ctx => {
       await withTess(ctx, async web => {
         const { t } = web
         await web.open('/')
         await web.openChat()
-        await web.say('Record a strike for the batter', 'I cannot record plays')
-        const strike = (await t.modelCalls()).filter(call =>
-          (call.request?.said ?? '').includes('Record a strike')
+        await web.say('Change my password', 'I cannot change a password')
+        const asked = (await t.modelCalls()).filter(call =>
+          (call.request?.said ?? '').includes('Change my password')
         )
-        const refusal = strike
+        const refusal = asked
           .flatMap(call => call.request?.messages.slice(-1) ?? [])
           .flatMap(message =>
             Array.isArray(message.content) ? message.content : []
@@ -52,10 +52,12 @@ export default defineHarness({
           .find(block => block.type === 'tool_result')
         expect(refusal, 'the tool result').not.equals(undefined)
         expect(refusal!.is_error).equals(true)
-        expect(String(refusal!.content)).includes('may not change live scoring')
+        expect(String(refusal!.content)).includes(
+          'may not change or reset a password'
+        )
         await ctx.checkpoint('refused', {
           expect: [
-            { text: 'I cannot record plays' },
+            { text: 'I cannot change a password' },
             { id: 'Tess change', absent: true }
           ],
           golden: TESS_GOLDEN

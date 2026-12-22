@@ -573,6 +573,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/tess/openApi.js',
   'server/tess/playerLinks.js',
   'server/tess/prompt.js',
+  'server/tess/secrets.js',
   'server/tess/sitemapCli.js',
   'server/tess/sitemapGenerator.js',
   'server/tess/sourceIndex/build.js',

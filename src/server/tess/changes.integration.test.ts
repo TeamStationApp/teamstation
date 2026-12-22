@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 
 import { expect } from 'chai'
 import type { Response as ExpressResponse } from 'express'
+import { sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import {
   asTessConfirmation,
   asTessConfirmations,
   asTessConversation,
+  TESS_HIDDEN,
   type TessChange
 } from '../../common/api'
 import {
@@ -22,12 +24,15 @@ import { API_ADMISSION_HEADER } from '../middleware/apiRateLimits'
 import {
   CHANGE_TTL_MS,
   changesById,
+  changesToClear,
   changeView,
+  clearPastChanges,
   LOST_AFTER_MS,
   MAX_BATCH,
   proposeChange,
   runChange,
   runChanges,
+  startTessClearing,
   UNKNOWN_CHANGE
 } from './changes'
 import { MAX_DETAIL_VALUE, MAX_DETAILS, TOO_MANY_CHANGES } from './tools'
@@ -301,28 +306,28 @@ describe("Tess's changes", function () {
     ).includes('the server answered 404')
   })
 
-  it('refuses a live-scoring write when it is proposed, so no card is shown', async () => {
+  it('refuses a password change when it is proposed, so no card is shown', async () => {
     w.model.reply(
       callTools([
         {
           name: 'confirmChange',
           input: {
-            method: 'POST',
-            path: '/games/gam_1/events',
-            body: { plays: [] },
-            summary: 'Record a strike'
+            method: 'PUT',
+            path: '/me/account/password',
+            body: { salt: 'demo', hash: 'demo' },
+            summary: 'Change your password'
           }
         }
       ]),
-      say('I cannot record plays; the scorekeeper does that.')
+      say('I cannot change a password. You can, on the Account page.')
     )
     await w.h.request('POST', '/me/tess/messages', {
-      text: 'Record a strike for the batter'
+      text: 'Change my password'
     })
     const result = (w.model.messageCalls()[1].messages.at(-1) as Block)
       .content[0]
     expect(result.is_error).equals(true)
-    expect(result.content).includes('scoring')
+    expect(result.content).includes('password')
     expect(
       await w.h.db.selectFrom('tess_changes').select('id').execute()
     ).deep.equals([])
@@ -336,7 +341,7 @@ describe("Tess's changes", function () {
     const change = await propose(follow)
     await w.h.db
       .updateTable('tess_changes')
-      .set({ path: '/me/account/name' })
+      .set({ path: '/me/account/password' })
       .execute()
     w.model.reply(say('That change was refused.'))
     const confirmed = asTessConfirmation(
@@ -381,7 +386,12 @@ describe("Tess's changes", function () {
     const id = await proposeChange(
       w.h.db,
       w.userId(101),
-      { method: 'PUT', path: '/me/slow-write', summary: 'Save the lineup' },
+      {
+        method: 'PUT',
+        path: '/me/slow-write',
+        body: { code: '482913', lineup: 'A' },
+        summary: 'Save the lineup'
+      },
       new Date()
     )
     const { change, note } = await runChange(
@@ -396,10 +406,13 @@ describe("Tess's changes", function () {
     expect(note).includes('gave no answer, so it may or may not have happened')
     const row = await w.h.db
       .selectFrom('tess_changes')
-      .select(['status', 'result'])
+      .select(['status', 'result', 'body', 'clears'])
       .where('id', '=', id)
       .executeTakeFirstOrThrow()
     expect(row.status).equals('unknown')
+    // It has ended all the same, so its code goes.
+    expect(row.body).deep.equals({ code: TESS_HIDDEN, lineup: 'A' })
+    expect(row.clears).equals(false)
     expect((row.result as { status: number }).status).equals(0)
     // A hold now is refused, and runs nothing again.
     const again = await confirm(id)
@@ -1001,5 +1014,287 @@ describe("Tess's changes", function () {
       'The change "Follow Demo Hawks" (PUT /me/follows/team/tem_account) did not run: something went wrong before it could.'
     )
     expect(await statusOf(ids[1])).equals('failed')
+  })
+
+  describe('clearing what must not outlive a change', function () {
+    const CODE = { email: 'casey@example.com', code: '482913' }
+    const HIDDEN = { ...CODE, code: TESS_HIDDEN }
+    const past = new Date(Date.now() - CHANGE_TTL_MS - 60000)
+
+    /** A change to user `gumbo`'s with a code in it, proposed at `at`. */
+    const coded = async (at = new Date(), gumbo = 101): Promise<string> =>
+      await proposeChange(
+        w.h.db,
+        w.userId(gumbo),
+        {
+          method: 'PUT',
+          path: '/me/retry-write',
+          body: CODE,
+          summary: 'Merge the other account'
+        },
+        at
+      )
+    const rowOf = async (
+      id: string
+    ): Promise<{ status: string; body: unknown; clears: boolean }> =>
+      await w.h.db
+        .selectFrom('tess_changes')
+        .select(['status', 'body', 'clears'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+
+    it('keeps the body of a change returned to pending, runs it, and clears it then', async () => {
+      const id = await coded()
+      const run = async (now: Date): Promise<TessChange> =>
+        (
+          await runChange(
+            { ...w.deps(), now: () => now },
+            w.userId(101),
+            w.user(101).credentials,
+            id
+          )
+        ).change
+      limitedWrite = true
+      writes = 0
+      expect((await run(new Date())).status).equals('pending')
+      expect(await rowOf(id)).deep.equals({
+        status: 'pending',
+        body: CODE,
+        clears: true
+      })
+      limitedWrite = false
+      const done = await run(new Date(Date.now() + 10000))
+      expect(done.status).equals('done')
+      expect(done.body).deep.equals(HIDDEN)
+      expect(writes).equals(1)
+      expect(await rowOf(id)).deep.equals({
+        status: 'done',
+        body: HIDDEN,
+        clears: false
+      })
+    })
+
+    it('clears a change refused as past its time, and one lost mid-run', async () => {
+      const late = await coded(past)
+      expect((await confirm(late)).status).equals(409)
+      expect(await rowOf(late)).deep.equals({
+        status: 'expired',
+        body: HIDDEN,
+        clears: false
+      })
+      const batch = await coded(past)
+      expect(
+        (
+          await w.h.request('POST', '/me/tess/changes/confirm', {
+            changeIds: [batch]
+          })
+        ).status
+      ).equals(409)
+      expect((await rowOf(batch)).body).deep.equals(HIDDEN)
+      for (const route of ['confirm one', 'confirm all']) {
+        const gone = await coded()
+        await w.h.db
+          .updateTable('tess_changes')
+          .set({
+            status: 'running',
+            started_at: new Date(Date.now() - LOST_AFTER_MS - 1000)
+          })
+          .where('id', '=', gone)
+          .execute()
+        const answer =
+          route === 'confirm one'
+            ? await confirm(gone)
+            : await w.h.request('POST', '/me/tess/changes/confirm', {
+                changeIds: [gone]
+              })
+        expect(answer.status, route).equals(409)
+        expect(await rowOf(gone), route).deep.equals({
+          status: 'unknown',
+          body: HIDDEN,
+          clears: false
+        })
+      }
+    })
+
+    it('sweeps what is past its time, in batches, and passes over a person whose turn is running', async () => {
+      const waiting = await coded(past)
+      const more = [await coded(past), await coded(past)]
+      const lost = await coded(past)
+      const game = await proposeChange(
+        w.h.db,
+        w.userId(101),
+        {
+          method: 'POST',
+          path: '/games/gam_1/events',
+          body: { plays: [1, 2] },
+          plays: 2,
+          summary: 'Post the game'
+        },
+        past
+      )
+      const inTime = await coded()
+      const theirs = await coded(past, 102)
+      const set = async (
+        id: string,
+        status: 'expired' | 'running'
+      ): Promise<void> => {
+        await w.h.db
+          .updateTable('tess_changes')
+          .set({ status })
+          .where('id', '=', id)
+          .execute()
+      }
+      await set(more[0], 'expired')
+      await set(lost, 'running')
+      const turn = async (until: string | null): Promise<void> => {
+        await w.h.db
+          .insertInto('tess_conversations')
+          .values({ user_id: w.userId(102) })
+          .onConflict(on => on.column('user_id').doNothing())
+          .execute()
+        await w.h.db
+          .updateTable('tess_conversations')
+          .set({
+            turn_until:
+              until == null
+                ? null
+                : sql<Date>`now() + ${sql.lit(until)}::interval`
+          })
+          .where('user_id', '=', w.userId(102))
+          .execute()
+      }
+      await turn('1 minute')
+      expect(await clearPastChanges(w.h.db, 2)).equals(5)
+      for (const id of [waiting, ...more])
+        expect(await rowOf(id)).deep.equals({
+          status: 'expired',
+          body: HIDDEN,
+          clears: false
+        })
+      expect(await rowOf(lost)).deep.equals({
+        status: 'unknown',
+        body: HIDDEN,
+        clears: false
+      })
+      expect(await rowOf(game)).deep.equals({
+        status: 'expired',
+        body: null,
+        clears: false
+      })
+      const kept = { status: 'pending', body: CODE, clears: true }
+      expect(await rowOf(inTime)).deep.equals(kept)
+      expect(await rowOf(theirs)).deep.equals(kept)
+      expect(await clearPastChanges(w.h.db)).equals(0)
+
+      // A turn whose worker died has let go once its claim lapses.
+      await turn('-1 second')
+      expect(await clearPastChanges(w.h.db)).equals(1)
+      expect((await rowOf(theirs)).status).equals('expired')
+    })
+
+    it('reads none of the changes an earlier sweep cleared, however many there are', async () => {
+      interface Node {
+        'Node Type': string
+        'Index Name'?: string
+        'Relation Name'?: string
+        'Actual Rows': number
+        'Rows Removed by Filter'?: number
+        Plans?: Node[]
+      }
+      /** The rows the sweep's own read takes from the table, and through what. */
+      const scan = async (): Promise<{ index?: string; rows: number }> => {
+        await sql`analyze tess_changes`.execute(w.h.db)
+        const [answer] = await changesToClear(w.h.db).explain<{
+          'QUERY PLAN': Array<{ Plan: Node }>
+        }>('json', sql`analyze`)
+        const nodes = (node: Node): Node[] => [
+          node,
+          ...(node.Plans ?? []).flatMap(nodes)
+        ]
+        const found = nodes(answer['QUERY PLAN'][0].Plan).filter(
+          node => node['Relation Name'] === 'tess_changes'
+        )
+        expect(found.length).equals(1)
+        return {
+          index: found[0]['Index Name'],
+          rows:
+            found[0]['Actual Rows'] + (found[0]['Rows Removed by Filter'] ?? 0)
+        }
+      }
+      for (const count of [300, 3000]) {
+        await sql`
+          insert into tess_changes
+            (id, user_id, method, path, body, summary, expires_at, clears)
+          select gen_random_uuid(), ${w.userId(101)}, 'PUT', '/me/retry-write',
+            ${JSON.stringify(CODE)}::jsonb, 'Merge', ${past}, true
+          from generate_series(1, ${sql.lit(count)})
+        `.execute(w.h.db)
+        expect((await scan()).rows).greaterThan(0)
+        expect(await clearPastChanges(w.h.db)).equals(count)
+        expect(await scan()).deep.equals({
+          index: 'tess_changes_clears',
+          rows: 0
+        })
+      }
+    })
+
+    it('sweeps as it starts and then again and again, says what it did, and goes on after an error', async () => {
+      const first = await coded(past)
+      const said: string[] = []
+      const stop = startTessClearing(
+        w.h.db,
+        message => {
+          said.push(message)
+        },
+        20
+      )
+      try {
+        const cleared = async (id: string): Promise<boolean> =>
+          !(await rowOf(id)).clears
+        await eventually(
+          'the first sweep',
+          async () => await cleared(first),
+          v => v
+        )
+        const second = await coded(past)
+        await eventually(
+          'a later sweep',
+          async () => await cleared(second),
+          v => v
+        )
+      } finally {
+        stop()
+      }
+      await eventually(
+        'both told',
+        async () => said.length,
+        n => n >= 2
+      )
+      expect(said).deep.equals([
+        "cleared 1 of Tess's unconfirmed changes",
+        "cleared 1 of Tess's unconfirmed changes"
+      ])
+
+      const failures: string[] = []
+      const broken = {
+        updateTable: () => {
+          throw new Error('no database')
+        }
+      }
+      const stopBroken = startTessClearing(
+        broken as never,
+        message => {
+          failures.push(message)
+        },
+        5
+      )
+      await eventually(
+        'two failures',
+        async () => failures.length,
+        n => n >= 2
+      )
+      stopBroken()
+      expect(failures[0]).equals("clearing Tess's changes: Error: no database")
+    })
   })
 })

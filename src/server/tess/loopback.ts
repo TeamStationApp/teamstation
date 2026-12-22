@@ -1,5 +1,9 @@
 import type { Request } from 'express'
 
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../common/scoring/teamRecord'
 import { bearerToken, cookieValue, SESSION_COOKIE } from '../auth/tokens'
 import {
   API_ADMISSION_HEADER,
@@ -44,6 +48,12 @@ export interface ApiAnswer {
   truncated: boolean
   /** Present only when the API admission gate confirmed the write never began. */
   retryAfterSec?: number
+  /**
+   * Present only when a post of plays wrote nothing, since the game had been
+   * scored after the version it follows on from. Read before `body` is cut:
+   * the answer says so after every play of the game.
+   */
+  superseded?: true
 }
 
 /** The credentials a request to Tess carried, as `withActor` read them. */
@@ -132,6 +142,7 @@ export async function apiCall(
   if (credentials.cookie != null) headers.cookie = credentials.cookie
   if (credentials.forwardedFor != null)
     headers['x-forwarded-for'] = credentials.forwardedFor
+  if (scores(url)) headers[SCORING_FEATURE_HEADER] = SCORING_FEATURES
   const sendsBody = method !== 'GET' && body !== undefined
   if (sendsBody) headers['content-type'] = 'application/json'
   const controller = new AbortController()
@@ -154,10 +165,18 @@ export async function apiCall(
         truncated: false
       }
     }
-    const answer: ApiAnswer = {
-      status: response.status,
-      ...cut(await response.text())
+    if (isVideo(response)) {
+      await response.body?.cancel()
+      return {
+        status: response.status,
+        body: 'That is a video file, which was not read. Give the person the link to it.',
+        truncated: false
+      }
     }
+    const text = await response.text()
+    const answer: ApiAnswer = { status: response.status, ...cut(text) }
+    if (method === 'POST' && response.ok && scores(url) && saysSuperseded(text))
+      answer.superseded = true
     if (
       response.status === 429 &&
       response.headers.get(API_ADMISSION_HEADER) === 'refused'
@@ -187,6 +206,33 @@ function refusalAt(method: ApiMethod, url: URL): string | null {
     return 'That path is not allowed'
   const checked = checkApiRequest(method, pathname)
   return typeof checked === 'string' ? checked : null
+}
+
+/**
+ * Whether the request reads or writes a game's plays, which the API gives
+ * only a client that says it knows every scoring record it may meet. The
+ * model reads the plays as they are stored, so it does. As Express matches:
+ * decoded, and in any case.
+ */
+function scores(url: URL): boolean {
+  return /^\/api\/v1\/games\/[^/]+\/events(\/|$)/i.test(
+    decodeURIComponent(url.pathname)
+  )
+}
+
+/** Whether the answer is a recording, which can be gigabytes. */
+function isVideo(response: Response): boolean {
+  return response.headers.get('content-type')?.startsWith('video/') === true
+}
+
+/** Whether the answer to a post of plays says the post was not taken. */
+function saysSuperseded(text: string): boolean {
+  try {
+    const answer = JSON.parse(text) as { superseded?: unknown } | null
+    return answer?.superseded === true
+  } catch {
+    return false
+  }
 }
 
 /**

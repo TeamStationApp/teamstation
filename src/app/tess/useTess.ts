@@ -8,7 +8,7 @@ import {
   useSyncExternalStore
 } from 'react'
 
-import { TessTurnError } from '../../common/api'
+import { TESS_HIDDEN, TessTurnError } from '../../common/api'
 import { type ErrorCode, HttpError } from '../../common/errors'
 import type { UserTopicEvent } from '../../common/gameSocket'
 import { useUserTopicSocket } from '../hooks/useUserTopic'
@@ -235,9 +235,32 @@ async function settledConversation(
   }
 }
 
+/**
+ * The messages the server answered, with the person's own words kept as they
+ * are shown. The server stores a code or a key they gave as `[hidden]`, and
+ * nothing they wrote changes on the screen they wrote it on.
+ */
+function withOwnWords(
+  shown: readonly TessMessage[],
+  answered: TessMessage[]
+): TessMessage[] {
+  return answered.map(message => {
+    if (message.role !== 'user' || !message.text.includes(TESS_HIDDEN))
+      return message
+    const own = shown.find(
+      each =>
+        each.id === message.id ||
+        (each.clientId != null && each.clientId === message.clientId)
+    )
+    return own == null ? message : { ...message, text: own.text }
+  })
+}
+
 /** Messages the server answered, over the ones already shown. */
 function merged(shown: TessMessage[], answered: TessMessage[]): TessMessage[] {
-  const byId = new Map(answered.map(message => [message.id, message]))
+  const byId = new Map(
+    withOwnWords(shown, answered).map(message => [message.id, message])
+  )
   const kept = shown.map(message => byId.get(message.id) ?? message)
   const known = new Set(shown.map(message => message.id))
   return [...kept, ...answered.filter(message => !known.has(message.id))]
@@ -504,7 +527,7 @@ export function useTess(
         settledConversation(api, mounted, waiter.current, conversation).then(
           settled => {
             if (settled != null && mounted.current)
-              setMessages(settled.messages)
+              setMessages(current => withOwnWords(current, settled.messages))
             ended()
           },
           ended
@@ -531,7 +554,8 @@ export function useTess(
       seen = store.unseen
       beginWatching()
       settledConversation(api, mounted, waiter.current).then(settled => {
-        if (settled != null && mounted.current) setMessages(settled.messages)
+        if (settled != null && mounted.current)
+          setMessages(current => withOwnWords(current, settled.messages))
         endWatching()
       }, endWatching)
     })
@@ -606,7 +630,7 @@ export function useTess(
                 pendingExpired(
                   current.filter(message => message.id !== optimistic.id)
                 ),
-                event.messages
+                withOwnWords(current, event.messages)
               )
             })
           })
@@ -618,7 +642,7 @@ export function useTess(
               pendingExpired(
                 current.filter(message => message.id !== optimistic.id)
               ),
-              replied
+              withOwnWords(current, replied)
             )
           )
         return true
@@ -661,7 +685,7 @@ export function useTess(
           takeBack()
           return false
         }
-        setMessages(conversation.messages)
+        setMessages(current => withOwnWords(current, conversation.messages))
         const at = conversation.messages.findIndex(
           message => message.clientId === clientId
         )
@@ -863,7 +887,8 @@ export function useTess(
           waiter.current
         )
         if (!mounted.current) return
-        if (conversation != null) setMessages(conversation.messages)
+        if (conversation != null)
+          setMessages(current => withOwnWords(current, conversation.messages))
         else if (!told) setStatuses('pending')
       } finally {
         if (answered != null) stopTelling(answered)

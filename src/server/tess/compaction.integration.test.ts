@@ -427,7 +427,8 @@ describe("Tess's compaction", function () {
         content: [
           { type: 'text', text: 'Hello' },
           { type: 'text', text: ' ' },
-          { type: 'attachment', id: 'att_gone' }
+          { type: 'attachment', id: 'att_gone' },
+          { type: 'attachment', id: 'att_game' }
         ]
       },
       {
@@ -484,12 +485,23 @@ describe("Tess's compaction", function () {
         content: [{ type: 'stopped' }]
       }
     ]
-    const lines = transcriptOf(messages, new Map()).split('\n')
+    const lines = transcriptOf(
+      messages,
+      new Map([
+        [
+          'att_game',
+          { name: 'game.json', description: null, plays: 312, bytes: 1048576 }
+        ]
+      ])
+    ).split('\n')
     expect(lines[0]).equals('Person: Hello')
     expect(lines[1]).equals('Person attached a file: not described')
-    expect(lines[2]).match(/^Tess used api_get \{"path":"x+…$/)
-    expect(lines[2].length).lessThan(1600)
-    expect(lines.slice(3)).deep.equals([
+    expect(lines[2]).equals(
+      "Person attached game.json: a game's plays file of 1 MB with 312 plays"
+    )
+    expect(lines[3]).match(/^Tess used api_get \{"path":"x+…$/)
+    expect(lines[3].length).lessThan(1600)
+    expect(lines.slice(4)).deep.equals([
       'Tool error: HTTP 404',
       'Tool result: rows [image]',
       // The tool-limit notice is a note, never something the person said.

@@ -1471,6 +1471,8 @@ export interface TessAttachmentsTable {
   kind: 'image' | 'csv' | 'text' | 'markdown'
   data: Buffer | null
   description: string | null
+  /** How many plays a whole game's file holds; null for any other file. */
+  plays: number | null
   created_at: Generated<Date>
 }
 
@@ -1492,6 +1494,10 @@ export interface TessChangesTable {
   started_at: Timestamp | null
   /** Label and value pairs in plain words, for the person (106tessCacheUsage). */
   details: Json | null
+  /** How many plays the body holds, when it is a whole game's. */
+  plays: number | null
+  /** The body holds something to drop once the change ends (`secrets.ts`). */
+  clears: Generated<boolean>
 }
 
 /**

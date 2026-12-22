@@ -425,6 +425,7 @@ describe('Tess indexed source tools', function () {
       origin: 'http://example.test',
       now: new Date(),
       proposals: { count: 0 },
+      startedAt: '2026-05-02T15:00:00Z',
       source: index
     }
     const inputs = [

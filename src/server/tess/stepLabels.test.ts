@@ -54,8 +54,14 @@ describe("Tess's step labels", function () {
   })
 
   it('says what a refused call may not do, in the refusal’s first sentence', () => {
-    expect(read('/me/account')).equals(
-      'Not allowed: Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes.'
+    expect(read('/me/api-keys')).equals(
+      'Not allowed: Tess may not read, make or revoke API keys.'
+    )
+    expect(read('/me/account/age')).equals(
+      "Not allowed: Tess may not read or set the person's own age."
+    )
+    expect(read('/users/usr_1/administration')).equals(
+      "Not allowed: Tess may not read another person's account."
     )
     // A reason of one sentence without its stop gets one.
     expect(read('/teams/../me/account')).equals(
@@ -64,23 +70,41 @@ describe("Tess's step labels", function () {
     expect(read('https://example.test/teams')).equals(
       'Not allowed: Give a path under /api/v1, starting with /, such as /teams, not a URL.'
     )
-    expect(
-      stepLabel({
-        name: 'confirmChange',
-        input: { method: 'POST', path: '/games/gam_1/events', summary: 'x' }
-      })
-    ).equals(
-      'Not allowed: Tess may not change live scoring, lineups during a game, live video or the Director.'
-    )
+    for (const [method, path, says] of [
+      [
+        'PUT',
+        '/me/account/password',
+        'Not allowed: Tess may not change or reset a password.'
+      ],
+      [
+        'POST',
+        '/director/events/gam_1/claim',
+        "Not allowed: Tess may not act as TS Director's camera."
+      ],
+      ['DELETE', '/me/account', 'Not allowed: Tess may not delete an account.']
+    ])
+      expect(
+        stepLabel({
+          name: 'confirmChange',
+          input: { method, path, summary: 'x' }
+        })
+      ).equals(says)
   })
 
-  it('labels a proposed change, and a tool there is not', () => {
-    expect(
-      stepLabel({
-        name: 'confirmChange',
-        input: { method: 'POST', path: '/teams/tem_1/games', summary: 'Add' }
-      })
-    ).equals(PREPARING_CHANGE)
+  it('labels a proposed change, a play and a merge among them, and a tool there is not', () => {
+    for (const path of [
+      '/teams/tem_1/games',
+      '/games/gam_1/events',
+      '/games/gam_1/live-streams',
+      '/me/merges'
+    ])
+      expect(
+        stepLabel({
+          name: 'confirmChange',
+          input: { method: 'POST', path, summary: 'Add' }
+        }),
+        path
+      ).equals(PREPARING_CHANGE)
     expect(
       stepLabel({ name: 'confirmChange', input: { method: 'GET', path: 1 } })
     ).equals(PREPARING_CHANGE)
@@ -93,7 +117,16 @@ describe("Tess's step labels", function () {
       read(`/teams/${secret}/games`, { season: 'sea_secret_9f3c' }),
       read(`/teams/${secret}/games?season=sea_secret_9f3c`),
       read(`/no/${secret}`),
-      read(`/me/account/${secret}`),
+      read(`/me/api-keys/${secret}`),
+      stepLabel({
+        name: 'confirmChange',
+        input: {
+          method: 'POST',
+          path: '/me/merges',
+          body: { email: 'casey@example.test', code: secret },
+          summary: `Merge ${secret}`
+        }
+      }),
       stepLabel({
         name: 'confirmChange',
         input: {

@@ -280,7 +280,7 @@ const legacyClientHashesSchema = {
 
 const accountResponse = {
   description:
-    'The account identity, password status and accepted email addresses',
+    'The account identity, password status and accepted email addresses. An answer to Tess leaves out `passwordParameters` and `newPasswordSalt`',
   content: {
     'application/json': {
       schema: {
@@ -448,7 +448,7 @@ const mergePaths = {
       security: [{ bearer: [] }],
       summary: 'Mail a code for merging another account into yours',
       description:
-        'Sends six digits, good for 15 minutes and once, to `email` when an account signs in with it. The answer is 204 either way. Limited per caller and per address. A machine token and Tess are refused; an API key needs `merge:write`.',
+        'Sends six digits, good for 15 minutes and once, to `email` when an account signs in with it. The answer is 204 either way. Limited per caller and per address. A machine token is refused; an API key needs `merge:write`.',
       requestBody: {
         required: true,
         content: {
@@ -465,7 +465,7 @@ const mergePaths = {
         204: { description: 'Sent, if an account has the address' },
         400: { description: 'Not an email address' },
         401: { description: 'Not signed in' },
-        403: { description: 'A machine token, Tess, or a key without `merge`' },
+        403: { description: 'A machine token, or a key without `merge`' },
         429: { description: 'Too many codes asked for recently' }
       }
     }
@@ -475,7 +475,7 @@ const mergePaths = {
       security: [{ bearer: [] }],
       summary: 'Merge another account of yours into this one',
       description:
-        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission, or the code `POST /me/merges/codes` sent to its address. A machine token and Tess are refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
+        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission, or the code `POST /me/merges/codes` sent to its address. A machine token is refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
       requestBody: {
         required: true,
         content: {
@@ -526,7 +526,7 @@ const mergePaths = {
         401: { description: 'Not signed in' },
         403: {
           description:
-            'The proof opens no account; or the account is a site administrator’s or of somebody known to be under 13; or the caller is known to be under 13, or known to be 13 to 17 and the account is a guardian or adult family member of a player; or the caller is a machine token, Tess, or a key without `merge`'
+            'The proof opens no account; or the account is a site administrator’s or of somebody known to be under 13; or the caller is known to be under 13, or known to be 13 to 17 and the account is a guardian or adult family member of a player; or the caller is a machine token, or a key without `merge`'
         },
         409: {
           description:
@@ -6493,9 +6493,10 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         },
         get: {
-          summary: "A game's plays",
+          summary:
+            "A game's plays, or with `play` only what scoring its next play needs",
           description:
-            'The stored plays in `atBatIndex` order. ' +
+            'The stored plays in `atBatIndex` order. With `play`, what the next live post of the game follows on from, and that play alone, however long the game is. ' +
             scoringCompatibility +
             ' Every replay read (this one, and a box-score read with view=playback) requires x-teamstation-protocol 7 or newer; an older or missing version receives 503 with reason replayOutdated, before the game is read. API keys and machine actors are exempt from that protocol-version check.',
           security: [{ bearer: [] }],
@@ -6509,6 +6510,28 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'integer' },
               description:
                 'Version 7 or newer for every replay read (events, and box-score with view=playback); older or missing versions receive 503 replayOutdated before the game is read. API keys and machine actors are exempt.'
+            },
+            {
+              name: 'play',
+              in: 'query',
+              required: false,
+              schema: {
+                oneOf: [
+                  { type: 'string', enum: ['last'] },
+                  { type: 'integer', minimum: 0 }
+                ]
+              },
+              description:
+                'Optional. `last`, or a play’s `atBatIndex`: answers ' +
+                '`scoringMutation`, `generation`, `lineupsDigest` and ' +
+                '`currentPlay`, all that a live post names or follows on ' +
+                'from, and in `plays` only the last stored play, or the one ' +
+                'at that index (none when there is no such play). ' +
+                '`playsDigest`, `namesDigest`, `scoringAuthorship` and ' +
+                '`swap`, which are of the whole game, are left out, and ' +
+                '`lineupsDigest` is null for a game whose plays no live post ' +
+                'wrote. Left out, every play is answered. Any other value ' +
+                'is 400.'
             }
           ],
           responses: {
@@ -6546,12 +6569,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: [
-                      'plays',
-                      'currentPlay',
-                      'playsDigest',
-                      'lineupsDigest'
-                    ],
+                    required: ['plays', 'currentPlay', 'lineupsDigest'],
                     properties: {
                       plays: {
                         type: 'array',
@@ -6571,11 +6589,17 @@ export function openApiDocument(version: string): OpenApiDocument {
                           { type: 'null' }
                         ]
                       },
-                      playsDigest: { type: 'string' },
+                      playsDigest: {
+                        type: 'string',
+                        description: 'Always there, unless `play` is given'
+                      },
                       namesDigest: { type: 'string' },
                       scoringMutation: scoringMutationSchema,
                       scoringAuthorship: scoringAuthorshipSchema,
-                      lineupsDigest: { type: 'string' },
+                      lineupsDigest: {
+                        type: ['string', 'null'],
+                        description: 'Null only with `play`'
+                      },
                       generation: { type: 'integer' },
                       swap: {
                         type: 'string',
@@ -6591,6 +6615,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 }
               }
             },
+            400: errorResponse,
             401: errorResponse,
             404: errorResponse,
             409: errorResponse,

@@ -367,6 +367,68 @@ describe('useTess and the chat', function () {
     expect(holds()).equals(1)
   })
 
+  it('keeps the words of a message whose code the server has hidden, however its copy comes back', async function () {
+    const words = 'The code is 123 456'
+    const hidden = (clientId?: string): TessMessage[] => [
+      message('3', 'user', 'The code is [hidden]', { clientId }),
+      message('4', 'assistant', 'Hold Confirm to merge it.')
+    ]
+    const api = new FakeTess()
+    await render(<Harness api={api} />)
+    await loaded(api, [])
+    // Answered after the server told it stored the message.
+    await type(words)
+    const { clientId } = api.sends[0].request
+    await act(async () => {
+      api.sends[0].tell({
+        type: 'stored',
+        messages: [message('3', 'user', words, { clientId })]
+      })
+      api.sends[0].answer.resolve(hidden(clientId))
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    expect(texts('Tess reply')[0]).includes('Hold Confirm to merge it.')
+    await unmount()
+
+    // Answered at once, known by the id it was sent with alone.
+    const second = new FakeTess()
+    await render(<Harness api={second} />)
+    await loaded(second, [])
+    await type(words)
+    await act(async () => {
+      second.sends[0].answer.resolve(hidden(second.sends[0].request.clientId))
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    await unmount()
+
+    // The answer lost on the way, and the conversation read again.
+    const third = new FakeTess()
+    await render(<Harness api={third} />)
+    await loaded(third, [])
+    await type(words)
+    await act(async () => {
+      third.sends[0].answer.reject('offline')
+    })
+    await act(async () => {
+      third.loads[1].resolve({
+        available: true,
+        messages: hidden(third.sends[0].request.clientId),
+        contextTokens: 10
+      })
+    })
+    await settle()
+    expect(texts('Tess user message')).deep.equals([words])
+    await unmount()
+
+    // Opened again, the chat has only what is stored.
+    const reopened = new FakeTess()
+    await render(<Harness api={reopened} />)
+    await loaded(reopened, hidden())
+    expect(texts('Tess user message')).deep.equals(['The code is [hidden]'])
+  })
+
   it('leaves the changes on hold when a message fails', async function () {
     const api = new FakeTess()
     await render(<Harness api={api} />)
