@@ -320,21 +320,35 @@ describe('the hierarchy', function () {
     expect(rectOf({ text: 'nowhere' })).equals(undefined)
   })
 
-  it('finds the hero actions in reading order, the button over its text', function () {
+  it('finds the hero actions in reading order, the buttons not their texts', function () {
     const tree = {
       children: [
         {
+          type: 'Button',
           accessibilityText: 'Coach',
           bounds: { x: 120, y: 300, width: 90, height: 48 }
         },
-        { text: 'Coach', bounds: { x: 130, y: 312, width: 40, height: 20 } },
         {
+          type: 'StaticText',
+          text: 'Coach',
+          bounds: { x: 130, y: 312, width: 40, height: 20 }
+        },
+        {
+          type: 'Button',
           accessibilityText: 'Score',
           bounds: { x: 20, y: 300.5, width: 90, height: 48 }
         },
-        { text: 'DJ', bounds: { x: 20, y: 360, width: 90, height: 48 } },
-        { text: 'Score', bounds: { x: 0, y: 0, width: 0, height: 0 } },
-        { text: 'Record' },
+        {
+          type: 'Link',
+          text: 'DJ',
+          bounds: { x: 20, y: 360, width: 90, height: 48 }
+        },
+        {
+          type: 'Button',
+          text: 'Score',
+          bounds: { x: 0, y: 0, width: 0, height: 0 }
+        },
+        { type: 'Button', text: 'Record' },
         { text: 'Box score', bounds: { x: 0, y: 0, width: 9, height: 9 } },
         // Under the section pills the page lists a coach as "Coach".
         {
@@ -366,6 +380,54 @@ describe('the hierarchy', function () {
     ).deep.equals([])
   })
 
+  it('counts only buttons on the screen, with or without the section pills', function () {
+    // An administrator on a 393 × 852 Safari screen whose hierarchy has no
+    // section pills: the attendance's "Coach" text below the screen is not
+    // an action, and neither is a text on it or a button past its bottom.
+    const screen = { x: 0, y: 0, width: 393, height: 852 }
+    expect(
+      shownActions({
+        bounds: screen,
+        children: [
+          {
+            type: 'StaticText',
+            text: 'Coach',
+            bounds: { x: 87, y: 1226, width: 43, height: 19 }
+          },
+          {
+            type: 'StaticText',
+            text: 'Score',
+            bounds: { x: 40, y: 300, width: 43, height: 19 }
+          },
+          {
+            type: 'Button',
+            accessibilityText: 'DJ',
+            bounds: { x: 20, y: 830, width: 90, height: 48 }
+          }
+        ]
+      })
+    ).deep.equals([])
+    // The same screen with its actions: a button whose bottom is the
+    // screen's is on it.
+    expect(
+      shownActions({
+        bounds: screen,
+        children: [
+          {
+            type: 'Button',
+            accessibilityText: 'Score',
+            bounds: { x: 33, y: 300, width: 76.4, height: 48 }
+          },
+          {
+            type: 'Button',
+            accessibilityText: 'Coach',
+            bounds: { x: 116, y: 804, width: 77.6, height: 48 }
+          }
+        ]
+      }).map(action => action.label)
+    ).deep.equals(['Score', 'Coach'])
+  })
+
   it('judges the actions a phone shows', function () {
     const at = (
       label: string,
@@ -394,6 +456,22 @@ describe('the hierarchy', function () {
         76
       ).filter(problem => problem.includes('wide'))
     ).deep.equals([])
+    // Safari's fractions: 76.4 and 77.6 are 1.2 apart, the same width.
+    expect(
+      shownActionProblems(
+        [at('Score', 120, 76.4), at('Coach', 197, 77.6)],
+        ['Score', 'Coach'],
+        393
+      )
+    ).deep.equals([])
+    // 76 and 78 are 2 apart: not the same width.
+    expect(
+      shownActionProblems(
+        [at('Score', 119, 76), at('Coach', 197, 78)],
+        ['Score', 'Coach'],
+        393
+      )
+    ).deep.equals(['Coach is 78 wide, not 76'])
     expect(
       shownActionProblems([at('Coach', 380, 80, 40)], ['Score'], 402, 90)
     ).deep.equals([
