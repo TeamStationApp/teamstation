@@ -145,9 +145,18 @@ export const HOLD_VARIANT = 'holdInputStrip'
  * Which link host a phone build claims: `develop` (the standing develop
  * server's, as before) or `seat`, the development seat's own host, so a seat
  * running a branch serves the well-known files the build verifies against.
- * `seat` takes a numbered seat (1–8): each registers its own origin in its
- * server's `appLinks.apps`, which a stack at a host name does not, so a build
- * claiming one would find no files there and be refused its sign-in codes.
+ * `seat` takes a numbered seat (1–8), never a stack at a host name.
+ *
+ * The seat must be prepared first. A deployed seat's `appLinks.apps` names
+ * `https://develop.teamstation.app` and not the seat, so its server config
+ * needs a copy of that entry whose origin is `https://developN.teamstation.app`.
+ * Without it the seat's host serves no link files, and its server refuses
+ * the build's sign-in codes (src/MOBILE.md, "Sign-in links").
+ *
+ * Such a build cannot scan a TV's sign-in QR code from its own seat: every
+ * develop server issues the code on `https://develop.teamstation.app`
+ * (`defaultTvAppOrigin`), and the scanner takes only the build's own app
+ * origin. Typing the TV's eight letters works.
  */
 export const LINK_HOST_PARAM = {
   type: 'string',
