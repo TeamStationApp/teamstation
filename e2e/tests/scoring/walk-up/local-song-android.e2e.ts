@@ -7,6 +7,7 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
+import { WALK_UP_SEARCH } from '../../../rigs/appFieldIds'
 import {
   clearSignInLimits,
   flatten,
@@ -302,9 +303,10 @@ export default defineHarness({
         await m.takeScreenshot({ path: ctx.artifact('e21-allowed.png') })
 
         // Search, jog the window to 0:05–0:20, Play, Save.
+        // Search by its testID; Android reads it by the placeholder it shows.
         await typeIntoField(
           m,
-          { id: 'Music on this phone', name: 'Music on this phone' },
+          { id: WALK_UP_SEARCH.id, name: 'Music on this phone' },
           'walkup fixture'
         )
         await m.hideKeyboard()
