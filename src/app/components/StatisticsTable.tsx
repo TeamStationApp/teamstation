@@ -8,10 +8,16 @@ import { FrozenNameTable } from './FrozenNameTable'
 export function StatisticsTable<
   T extends { userId: string | null; shortName?: string; openable?: boolean }
 >({
+  heading = 'Player',
+  nameWidth,
   rows,
   columns,
   onOpen
 }: {
+  /** The name column's head. */
+  heading?: string
+  /** The name column's floor in rem, for a head longer than the names. */
+  nameWidth?: number
   rows: T[]
   columns: Array<StatColumn<T>>
   /** Only a line that stands for somebody opens. */
@@ -20,7 +26,8 @@ export function StatisticsTable<
   const theme = useTheme()
   return (
     <FrozenNameTable
-      heading="Player"
+      heading={heading}
+      nameWidth={nameWidth}
       compact
       rows={rows}
       columns={columns}

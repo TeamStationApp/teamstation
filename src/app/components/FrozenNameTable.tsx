@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import {
   ScrollView,
   type StyleProp,
@@ -16,6 +16,7 @@ import {
   statColumnWidths
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { useComesIn } from './ComesIn'
 import type { RowMotion } from './presenceMotion'
 import { usePaneWidth } from './useBreakpoint'
 
@@ -52,7 +53,8 @@ export function FrozenNameTable<T>({
   nameMaxWidth,
   columnWidth,
   sideways,
-  motion
+  motion,
+  later
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -99,6 +101,14 @@ export function FrozenNameTable<T>({
    * leave (`useRowMotion`). A table given none draws each change at once.
    */
   motion?: RowMotion
+  /**
+   * For a long table drawn anew: its rows from the one at `from` on are held
+   * back until `drawn`. The table is as tall and its columns as wide without
+   * them, so they fade in where they belong and move nothing. Drawn, they are
+   * rows like the first ones, which a change of the rows keeps by their keys
+   * whichever side of `from` it takes them to.
+   */
+  later?: { from: number; drawn: boolean }
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -164,6 +174,31 @@ export function FrozenNameTable<T>({
         {column.value(row)}
       </Text>
     ))
+  const first = later?.from ?? rows.length
+  const held = later?.drawn === false
+  // The rows held back fade in as one, in the commit that draws them. One
+  // that joins after that stands, as in any table.
+  const wasHeld = useRef(held)
+  useLayoutEffect(() => {
+    wasHeld.current = held
+  })
+  const comingIn = useComesIn(held, !held)
+  const coming = (index: number): RowFade | undefined =>
+    !held && wasHeld.current && index >= first ? comingIn : undefined
+  /** One half's rows, with room as tall for those held back. */
+  const half = (
+    draw: (row: T, index: number) => React.ReactElement
+  ): React.ReactNode => (
+    <>
+      {(held ? rows.slice(0, first) : rows).map(draw)}
+      {held && rows.length > first && (
+        <View
+          testID="later-rows"
+          style={{ height: height.height * (rows.length - first) }}
+        />
+      )}
+    </>
+  )
   return (
     <View style={styles.table}>
       <View
@@ -189,10 +224,11 @@ export function FrozenNameTable<T>({
         <Row motion={motion} style={[nameRow, ...head]}>
           <Text style={headingStyle}>{heading}</Text>
         </Row>
-        {rows.map((row, index) => (
+        {half((row, index) => (
           <Row
             key={rowKey(row, index)}
             motion={motion}
+            coming={coming(index)}
             style={[nameRow, height, names]}
           >
             {name(row, index)}
@@ -246,10 +282,11 @@ export function FrozenNameTable<T>({
               </Text>
             ))}
           </Row>
-          {rows.map((row, index) => (
+          {half((row, index) => (
             <Row
               key={rowKey(row, index)}
               motion={motion}
+              coming={coming(index)}
               style={[figureRow, height]}
             >
               {figures(row, false, rowLabel?.(row, index))}
@@ -266,16 +303,24 @@ export function FrozenNameTable<T>({
   )
 }
 
-/** Half a row: a plain view in a table that does not move its rows. */
+type RowFade = ReturnType<typeof useComesIn>
+
+/**
+ * Half a row: a plain view in a table that does not move its rows, but for
+ * one that comes in (`coming`). Which it is, it stays from its first draw.
+ */
 function Row(props: {
   motion?: RowMotion
+  coming?: RowFade
   style: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
   const { motion, style, children } = props
-  if (motion == null) return <View style={style}>{children}</View>
+  const [fade] = useState(props.coming)
+  if (motion == null && fade == null)
+    return <View style={style}>{children}</View>
   return (
-    <Animated.View {...motion} style={style}>
+    <Animated.View {...motion} style={[style, fade]}>
       {children}
     </Animated.View>
   )
