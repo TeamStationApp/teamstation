@@ -163,6 +163,8 @@ export interface PitchingLine {
   hbp: number
   strikes: number | null
   pitches: number
+  /** Of those, the ones to the last batter he threw to. */
+  toLastBatter: number
   outs: number
   h: number
   r: number
@@ -174,7 +176,17 @@ function blankBatting(): BattingLine {
   return { pa: 0, ab: 0, r: 0, h: 0, rbi: 0, bb: 0, k: 0, hbp: 0 }
 }
 function blankPitching(): PitchingLine {
-  return { pitches: 0, outs: 0, h: 0, r: 0, bb: 0, k: 0, hbp: 0, strikes: 0 }
+  return {
+    pitches: 0,
+    toLastBatter: 0,
+    outs: 0,
+    h: 0,
+    r: 0,
+    bb: 0,
+    k: 0,
+    hbp: 0,
+    strikes: 0
+  }
 }
 
 /**
@@ -274,6 +286,8 @@ export function statLines(
   const pitching: Record<number, PitchingLine> = Object.create(null)
   const bat = (id: number): BattingLine => (batting[id] ??= blankBatting())
   const pitch = (id: number): PitchingLine => (pitching[id] ??= blankPitching())
+  /** The play each pitcher last threw a pitch in. */
+  const lastThrownIn = new Map<PitchingLine, GamePlay>()
   for (const play of plays) {
     const type = storedEventType(
       play.result.eventType,
@@ -285,6 +299,9 @@ export function statLines(
       if (!event.isPitch || !isRecordedPitch(event.details)) continue
       const owner = pitch(event.player?.id ?? play.matchup.pitcher.id)
       owner.pitches++
+      owner.toLastBatter =
+        lastThrownIn.get(owner) === play ? owner.toLastBatter + 1 : 1
+      lastThrownIn.set(owner, play)
       owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
     }
     const automaticOut = type === 'ts_automatic_out'

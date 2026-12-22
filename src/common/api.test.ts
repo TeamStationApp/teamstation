@@ -8,6 +8,7 @@ import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { testPasswordParameters } from '../test/passwordFixtures'
 import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
 import { asAccountSettings } from './accountSettings'
+import { emptyAdvancedStats } from './advancedStats'
 import {
   asAccountAffiliations,
   asChatBlock,
@@ -3937,6 +3938,111 @@ describe('api client', function () {
     }).teamPitchingStatsTable('tem_1')
     expect(olderPitchingTable).deep.include({ statFlags: BASEBALL_STAT_FLAGS })
     expect(olderPitchingTable.lines[0].ilp).equals(null)
+  })
+
+  it('asks for advanced lines, and reads an older server’s answer as having none', async function () {
+    const PLAYER = userIdOfGumbo(1)
+    const { batting: bat, pitching: pit } = emptyAdvancedStats()
+    const line = { userId: PLAYER, teamId: 'tem_1', rates: {} }
+    const batting = {
+      ...line,
+      ...Object.fromEntries(
+        'g pa ab h singles doubles triples hr bb k r hbp rbi sb cs sf sh'
+          .split(' ')
+          .map(key => [key, 1])
+      ),
+      shortName: 'Demo P'
+    }
+    const pitching = {
+      ...line,
+      ...Object.fromEntries(
+        'g outs bf h hr hbp r er bb k'.split(' ').map(key => [key, 1])
+      ),
+      ip: '0.1',
+      shortName: 'Demo P'
+    }
+    const answering = (
+      body: unknown
+    ): { client: TeamStationClient; urls: () => string[] } => {
+      const stub = stubFetch(200, body)
+      return {
+        client: new TeamStationClient({
+          baseUrl: 'http://x/api/v1',
+          fetch: stub.fetch
+        }),
+        urls: () => stub.calls.map(call => call.url)
+      }
+    }
+    const advancedBatting = {
+      ...bat,
+      qab: 2,
+      ci: 0,
+      xbh: 1,
+      tb: 4,
+      rates: { qabPct: 0.5 },
+      risp: { ...bat.risp, tb: 0, rates: {} }
+    }
+    const advancedPitching = {
+      ...pit,
+      fps: 3,
+      rates: { fpsPct: 0.75 },
+      risp: { ...pit.risp, rates: {} }
+    }
+
+    const batters = answering({
+      lines: [{ ...batting, advanced: advancedBatting }, batting],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    const { lines } = await batters.client.teamStatsTable('tem_1', undefined, {
+      advanced: true
+    })
+    expect(lines.map(row => row.advanced)).deep.equals([advancedBatting, null])
+    expect(batters.urls()).deep.equals([
+      'http://x/api/v1/teams/tem_1/stats?withFlags=true&advanced=true'
+    ])
+
+    const pitchers = answering({
+      lines: [
+        { ...pitching, lbfp: 41, advanced: advancedPitching },
+        { ...pitching, advanced: null },
+        pitching
+      ],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    const table = await pitchers.client.teamPitchingStatsTable(
+      'tem_1',
+      'div_1',
+      { advanced: true }
+    )
+    expect(table.lines.map(row => row.advanced)).deep.equals([
+      advancedPitching,
+      null,
+      null
+    ])
+    expect(table.lines.map(row => row.lbfp)).deep.equals([41, null, null])
+    expect(pitchers.urls()).deep.equals([
+      'http://x/api/v1/teams/tem_1/stats?kind=pitching&withFlags=true&divisionId=div_1&advanced=true'
+    ])
+
+    const player = answering({
+      userId: PLAYER,
+      filter: { divisionId: null, teamId: null, year: null },
+      games: 1,
+      batting: { ...batting, advanced: advancedBatting },
+      pitching,
+      options: { divisions: [], teams: [], years: [] }
+    })
+    const stats = await player.client.playerStats(PLAYER, {
+      year: 2026,
+      advanced: true
+    })
+    expect(stats.batting?.advanced).deep.equals(advancedBatting)
+    expect(stats.pitching?.advanced).equals(null)
+    await player.client.playerStats(PLAYER, { advanced: false })
+    expect(player.urls()).deep.equals([
+      `http://x/api/v1/players/${PLAYER}/stats?year=2026&advanced=true`,
+      `http://x/api/v1/players/${PLAYER}/stats`
+    ])
   })
 
   it('reads a box score’s flags and Team lines, and an older server’s as Baseball’s with none', async function () {

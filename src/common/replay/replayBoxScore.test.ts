@@ -18,6 +18,7 @@ import {
 import type { ScoringAction } from '../scoring/actions'
 import { statLines } from '../scoring/credits'
 import type { Position } from '../scoring/state'
+import { asReplayBoxScore } from './replayBoxSchema'
 import {
   battingTotals,
   pitchingTotals,
@@ -90,6 +91,49 @@ describe('replay box score', function () {
       strikes: null
     })
     expect(pitchingTotals(partial.home.pitching).strikes).equals(null)
+  })
+
+  it('gives LBFP part way and at the end, from the whole count when it began part way', async function () {
+    const timeline = replayTimelineOf(await finalGame(), context)
+    const id = home(8)
+    const lineIn = (state: typeof timeline.end): ReplayPitchingLine =>
+      replayBoxScore(state).home.pitching.find(line => line.id === id)!
+    // Nobody has thrown before the first pitch.
+    expect(lineIn(timeline.start).lbfp).equals(null)
+    let thrown = 0
+    for (let count = 1; count <= timeline.steps.length; count++) {
+      const state = stateAfterSteps(timeline, count)
+      const line = lineIn(state)
+      if (line.pc == null || line.pc === 0) continue
+      const { allPlays, currentPlay } = state.liveData.plays
+      const faced = [...allPlays, ...(currentPlay == null ? [] : [currentPlay])]
+        .filter(play => play.matchup.pitcher.id === id)
+        .map(play => play.playEvents.filter(event => event.isPitch).length)
+        .filter(pitches => pitches > 0)
+      expect(line.lbfp, `step ${count}`).equals(line.pc - faced.at(-1)! + 1)
+      thrown++
+    }
+    expect(thrown).greaterThan(5)
+
+    const recorded = lineIn(timeline.end)
+    const seeded = structuredClone(timeline.end)
+    seeded.liveData.boxscore.teams.home.pitchCounts[id] += 40
+    expect(lineIn(seeded).lbfp).equals(recorded.lbfp! + 40)
+    // Seeded and yet to throw: his last batter is not on record.
+    const waiting = structuredClone(timeline.start)
+    waiting.liveData.boxscore.teams.home.pitchCounts[id] = 40
+    expect(lineIn(waiting)).includes({ pc: 40, lbfp: null })
+  })
+
+  it('reads the box of a server older than LBFP as unknown', async function () {
+    const timeline = replayTimelineOf(await finalGame(), context)
+    const box = replayBoxScore(timeline.end)
+    const older = JSON.parse(JSON.stringify(box))
+    for (const side of [older.away, older.home])
+      for (const line of side.pitching) delete line.lbfp
+    expect(asReplayBoxScore(JSON.parse(JSON.stringify(box)))).deep.equals(box)
+    for (const line of asReplayBoxScore(older).home.pitching)
+      expect(line.lbfp).equals(null)
   })
 
   it('puts substitutes under the slot they entered and pitchers in the order they pitched', async function () {
@@ -271,6 +315,7 @@ describe('the replay box score totals', function () {
     bb: 1,
     k: 2,
     pc: 20,
+    lbfp: 18,
     hbp: 1,
     strikes: 12,
     current: false,
