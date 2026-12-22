@@ -1,0 +1,282 @@
+import React, { useMemo, useRef } from 'react'
+import { Text, type TextInput, View } from 'react-native'
+
+import { groupBalance } from '../../common/autoScheduler/groups'
+import {
+  BUFFER_MINUTES,
+  type CrossGroup,
+  GAME_MINUTES,
+  INTERLEAGUE_GAMES,
+  MINUTE_STEP
+} from '../../common/divisionScheduling'
+import { fieldSizeLabel } from '../../common/venues'
+import { Checkbox } from '../components/Checkbox'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { MovedReveal } from '../components/MovedReveal'
+import { Reveal } from '../components/Reveal'
+import {
+  SpreadsheetCell,
+  type SpreadsheetColumn,
+  type SpreadsheetHandle,
+  type SpreadsheetRow,
+  SpreadsheetTable,
+  useCellCursor
+} from '../components/SpreadsheetTable'
+import { WarningLines } from '../components/WarningLines'
+import type { GroupSettings } from '../scheduling/schedulerRun'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+/** A division group as the table lists it. */
+export interface ScheduledGroup {
+  group: CrossGroup
+  /** What its divisions play at; undefined until one of them is read. */
+  settings?: GroupSettings
+  /** Whether every division of it is read: until then nothing here is changed. */
+  ready: boolean
+  /** What its divisions differ in, as after a save that only some took. */
+  uneven?: ReadonlyArray<keyof GroupSettings>
+}
+
+/** A number of the table: the group's own, or its divisions' settings'. */
+export type GroupNumber = 'gameMinutes' | 'bufferMinutes' | 'interleagueGames'
+
+/** What each number takes. */
+const NUMBERS: Record<GroupNumber, { min: number; max: number; step: number }> =
+  {
+    gameMinutes: { ...GAME_MINUTES, step: MINUTE_STEP },
+    bufferMinutes: { ...BUFFER_MINUTES, step: MINUTE_STEP },
+    interleagueGames: { ...INTERLEAGUE_GAMES, step: 1 }
+  }
+const isNumber = (column: string): column is GroupNumber => column in NUMBERS
+
+const COLUMNS: SpreadsheetColumn[] = [
+  { id: 'fieldSize', title: 'Field size', widthRem: 6 },
+  { id: 'gameMinutes', title: 'Game minutes', widthRem: 6.5 },
+  { id: 'bufferMinutes', title: 'Between-game mins', widthRem: 7.5 },
+  { id: 'interleagueGames', title: 'Number interleague games', widthRem: 8.5 },
+  { id: 'exhibition', title: 'Make interleague exhibition', widthRem: 8.5 }
+]
+const COLUMN_IDS = COLUMNS.map(column => column.id)
+
+/** A division of the run, as a group's warning names it. */
+export interface GroupMember {
+  id: string
+  /** Its name, with its league's where the run has several. */
+  name: string
+  teams: ReadonlyArray<{ id: string; name: string }>
+}
+
+const games = (count: number): string =>
+  `${count} interleague game${count === 1 ? '' : 's'}`
+
+/**
+ * Why a group's teams can't all pair up, a line for each reason: none until
+ * the run's divisions are read.
+ */
+export function balanceLines(
+  group: CrossGroup,
+  members: ReadonlyMap<string, GroupMember> | undefined
+): string[] {
+  if (members == null) return []
+  const teams = Object.fromEntries(
+    group.divisionIds.map(id => [
+      id,
+      (members.get(id)?.teams ?? []).map(team => team.id)
+    ])
+  )
+  const { odd, short } = groupBalance(group, teams)
+  const lines = short.map(
+    ({ divisionId, wanted, available }) =>
+      `${group.name} can’t pair up: ${members.get(divisionId)?.name ?? 'A division'} needs ${games(wanted)}, and the other divisions can play ${available}.`
+  )
+  // A division that needs more than the others can play says it all.
+  if (odd == null || lines.length > 0) return lines
+  const count = Object.values(teams).reduce((sum, ids) => sum + ids.length, 0)
+  const name = members
+    .get(odd.divisionId)
+    ?.teams.find(team => team.id === odd.teamId)?.name
+  return [
+    `${group.name} can’t pair up: ${count} teams × ${games(group.interleagueGames)} is odd. ${name ?? 'One team'} plays ${group.interleagueGames - 1}.`
+  ]
+}
+
+interface Row extends SpreadsheetRow {
+  tint: string
+}
+
+/**
+ * The run's division groups, a row each, typed in place: what every division
+ * of the group plays at, and how many of each team's games are against the
+ * group's other divisions. A group whose teams can't all pair up is named in
+ * the yellow card under the table.
+ */
+export function GroupScheduleTable({
+  groups,
+  members,
+  emptyNote,
+  gap,
+  onChooseSize,
+  onSave,
+  onExhibition,
+  scrollToKeyboard,
+  handle
+}: {
+  groups: readonly ScheduledGroup[]
+  /** The run's divisions, by id; undefined until every league is read. */
+  members: ReadonlyMap<string, GroupMember> | undefined
+  /** What stands in the table's place without a group. */
+  emptyNote: string
+  /** The gap the page leaves before each part. */
+  gap: number
+  onChooseSize: (groupId: string) => void
+  onSave: (groupId: string, column: GroupNumber, value: number) => void
+  onExhibition: (groupId: string, exhibition: boolean) => void
+  scrollToKeyboard?: (
+    input: React.ComponentRef<typeof TextInput>,
+    gap: number
+  ) => void
+  handle?: React.Ref<SpreadsheetHandle>
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  // The table goes whole with its last group, drawn as it was.
+  const kept = useRef(groups)
+  if (groups.length > 0) kept.current = groups
+  const listed = kept.current
+  const named = JSON.stringify(
+    listed.map(({ group: { id, name, tint } }) => ({ id, name, tint }))
+  )
+  const rows = useMemo(() => JSON.parse(named) as Row[], [named])
+  const cursor = useCellCursor(
+    rows.map(row => row.id),
+    COLUMN_IDS,
+    ({ rowId, columnId }) =>
+      isNumber(columnId) &&
+      listed.some(({ group, ready }) => ready && group.id === rowId)
+  )
+  return (
+    <>
+      <MovedReveal shown={groups.length === 0} gapBefore={gap}>
+        <Text style={styles.note}>{emptyNote}</Text>
+      </MovedReveal>
+      {/* The table takes the page's move by itself. */}
+      <Reveal shown={groups.length > 0} gapBefore={gap}>
+        <SpreadsheetTable
+          testID="group-schedule-table"
+          handle={handle}
+          nameTitle="Group"
+          rows={rows}
+          columns={COLUMNS}
+          scrollToKeyboard={scrollToKeyboard}
+          cell={(row, column) => {
+            const found = listed.find(({ group }) => group.id === row.id)
+            if (found == null) return null
+            const { group, settings, ready, uneven } = found
+            const width = theme.rem(column.widthRem)
+            const at = { rowId: row.id, columnId: column.id }
+            const { id } = column
+            // What can't be changed yet fades into what can.
+            const fading = (cell: React.ReactElement): React.ReactElement => (
+              <InPlaceFade id={ready ? 'ready' : 'unread'}>{cell}</InPlaceFade>
+            )
+            if (id === 'exhibition')
+              return fading(
+                <View style={[styles.check, { width }]}>
+                  <Checkbox
+                    hideLabel
+                    label={`${group.name}: ${column.title}`}
+                    checked={group.exhibition}
+                    disabled={!ready}
+                    onPress={() => {
+                      onExhibition(group.id, !group.exhibition)
+                    }}
+                  />
+                </View>
+              )
+            if (!isNumber(id))
+              return fading(
+                <SpreadsheetCell
+                  testID={`group-cell-${group.id}-${id}`}
+                  label={`${group.name} ${column.title}`}
+                  text={
+                    settings == null ? '' : fieldSizeLabel(settings.fieldSize)
+                  }
+                  disabled={!ready}
+                  open={false}
+                  width={width}
+                  onOpen={() => {
+                    onChooseSize(group.id)
+                  }}
+                  onCommit={() => undefined}
+                  onCancel={() => undefined}
+                />
+              )
+            const { min, max, step } = NUMBERS[id]
+            const value =
+              id === 'interleagueGames'
+                ? group.interleagueGames
+                : settings?.[id]
+            return fading(
+              <SpreadsheetCell
+                testID={`group-cell-${group.id}-${id}`}
+                label={`${group.name} ${column.title}`}
+                text={String(value ?? '')}
+                disabled={!ready}
+                open={cursor.isOpen(row.id, id)}
+                width={width}
+                keyboardType="number-pad"
+                accepts={text => /^\d{0,3}$/.test(text)}
+                onOpen={() => {
+                  cursor.open(at)
+                }}
+                onCommit={(text, move) => {
+                  const next = Number(text)
+                  if (
+                    text === '' ||
+                    next < min ||
+                    next > max ||
+                    next % step !== 0
+                  )
+                    return `${column.title}: choose ${min} to ${max}${step === 1 ? '' : `, in ${step}-minute steps`}.`
+                  // Typed again, it goes to those that have yet to take it.
+                  if (
+                    next !== value ||
+                    uneven?.some(item => item === id) === true
+                  )
+                    onSave(group.id, id, next)
+                  cursor.move(at, move)
+                  return undefined
+                }}
+                onCancel={() => {
+                  cursor.close()
+                }}
+              />
+            )
+          }}
+        />
+      </Reveal>
+      <WarningLines
+        testID="group-warnings"
+        gap={gap}
+        lines={groups.flatMap(({ group }) =>
+          balanceLines(group, members).map((text, index) => ({
+            key: `${group.id}:${index}`,
+            text
+          }))
+        )}
+      />
+    </>
+  )
+}
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  note: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.secondaryTextColor
+  },
+  // The box's touch target, 48 points, is wider than its square of 24: moved
+  // left, the square starts under the heading, where the other cells' values
+  // do.
+  check: { left: theme.rem(0.375) - (48 - 24) / 2 }
+}))

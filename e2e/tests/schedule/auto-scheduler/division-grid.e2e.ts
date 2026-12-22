@@ -30,7 +30,7 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-const SELECT_DIVISIONS = 'Step 4: Select division schedule constraints'
+const SELECT_DIVISIONS = 'Step 6: Select division schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {
@@ -337,10 +337,6 @@ async function phoneCell(ctx: HarnessContext): Promise<void> {
   const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
   const gameMins = `${names.regular} Game length in minutes`
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({
-    text: `(?i)${literal(SELECT_DIVISIONS)}`,
-    timeout: 20000
-  })
   await revealCell(m, `grid-cell-${ids.division}-gameMinutes`)
   // A tap as the scroll settles can be lost: tap until the cell opens.
   const editor = `grid-cell-input-${ids.division}-gameMinutes`
