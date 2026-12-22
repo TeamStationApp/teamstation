@@ -216,4 +216,52 @@ describe('resolving an opponent by name', function () {
       .executeTakeFirst()
     expect(row).equals(undefined)
   })
+
+  it('never takes the TBD placeholder of a game, and finds it once it is renamed', async function () {
+    const placeholder = makeId('team')
+    const manual = makeId('team')
+    const resolve = async (name: string): Promise<unknown> =>
+      await resolveOpponent(db!, name, {
+        seasonTeams: [],
+        createdFrom: 'import',
+        dryRun: true
+      })
+    await db!
+      .insertInto('teams')
+      .values({
+        id: placeholder,
+        name: 'TBD',
+        kind: 'external',
+        created_from: 'openSide',
+        created_at: new Date('2026-01-01T00:00:00Z')
+      })
+      .execute()
+    expect(await resolve('TBD')).deep.include({ found: 'created' })
+    // One a person made of that name is found, though it is the newer.
+    await db!
+      .insertInto('teams')
+      .values({
+        id: manual,
+        name: 'TBD',
+        kind: 'external',
+        created_from: 'manual',
+        created_at: new Date('2026-02-02T00:00:00Z')
+      })
+      .execute()
+    expect(await resolve('TBD')).deep.equals({
+      id: manual,
+      name: 'TBD',
+      found: 'external'
+    })
+    await db!
+      .updateTable('teams')
+      .set({ name: 'Hawks' })
+      .where('id', '=', placeholder)
+      .execute()
+    expect(await resolve('Hawks')).deep.equals({
+      id: placeholder,
+      name: 'Hawks',
+      found: 'external'
+    })
+  })
 })
