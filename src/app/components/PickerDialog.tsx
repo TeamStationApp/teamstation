@@ -1,8 +1,45 @@
-import React from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import React, { useCallback, useState } from 'react'
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  type StyleProp,
+  type ViewStyle
+} from 'react-native'
+import Animated, { type AnimatedStyle } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+
+/** A dialog that leaves as it came (`useKeptDialog`). */
+export interface KeptDialog {
+  /**
+   * Which opening this is, the dialog's `key`, so each starts afresh, even
+   * while the last is still leaving. 0 before the first, when there is no
+   * dialog to draw.
+   */
+  opening: number
+  visible: boolean
+  handleOpen: () => void
+  handleClose: () => void
+}
+
+/**
+ * A dialog drawn from its first opening on and closed by turning `visible`
+ * off, so it leaves as it came rather than vanishing as it is unmounted.
+ */
+export function useKeptDialog(): KeptDialog {
+  const [opening, setOpening] = useState(0)
+  const [visible, setVisible] = useState(false)
+  const handleOpen = useCallback(() => {
+    setOpening(count => count + 1)
+    setVisible(true)
+  }, [])
+  const handleClose = useCallback(() => {
+    setVisible(false)
+  }, [])
+  return { opening, visible, handleOpen, handleClose }
+}
 
 /**
  * The dialog a picker opens in, over the dimmed screen: a calendar, a time or
@@ -21,6 +58,8 @@ export function PickerDialog(props: {
    * as it faded in.
    */
   visible?: boolean
+  /** The panel's own look while it changes, over the dimmed screen. */
+  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   children: React.ReactNode
 }): React.ReactElement {
   const {
@@ -28,6 +67,7 @@ export function PickerDialog(props: {
     maxWidthRem = 28,
     scrollable = true,
     visible = true,
+    panelStyle,
     children
   } = props
   const theme = useTheme()
@@ -53,9 +93,13 @@ export function PickerDialog(props: {
               : undefined
         }
       >
-        <View
+        <Animated.View
           accessibilityViewIsModal
-          style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+          style={[
+            styles.dialog,
+            { maxWidth: theme.rem(maxWidthRem) },
+            panelStyle
+          ]}
         >
           {scrollable ? (
             <ScrollView
@@ -67,7 +111,7 @@ export function PickerDialog(props: {
           ) : (
             children
           )}
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   )

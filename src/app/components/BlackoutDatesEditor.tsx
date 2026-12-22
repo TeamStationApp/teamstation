@@ -1,5 +1,18 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import {
   BLACKOUT_STEP_MINUTES,
@@ -18,13 +31,25 @@ import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionList, ActionRow } from './ActionRow'
 import { Button } from './Button'
+import { CrossFade } from './CrossFade'
 import { DangerText } from './DangerText'
 import { DateRangePicker } from './DateRangePicker'
 import { Modal } from './Modal'
-import { PickerDialog } from './PickerDialog'
+import {
+  Moved,
+  nextFrame,
+  useListOrder,
+  useMoved,
+  useMovedAround,
+  useNudge
+} from './Moved'
+import { PickerDialog, useKeptDialog } from './PickerDialog'
+import { EASE_OUT, useReorderedTransition } from './presenceMotion'
 import { RadioMark } from './RadioMark'
+import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import { settingRowStyles } from './settings/settingRowStyles'
 import { SettingToggleRow } from './settings/SettingToggleRow'
+import { useMotionPreference } from './useMotionPreference'
 
 const LONG_DATE = new Intl.DateTimeFormat('en', {
   timeZone: 'UTC',
@@ -92,10 +117,104 @@ function useKeptList<T>(
   return kept
 }
 
+/** One blackout as its card shows it. */
+interface BlackoutItem {
+  id: string
+  title: string
+  detail: string
+  spoken: string
+  /** The days it closes: a timed one's, its only one. */
+  days: string[]
+  range?: DateRange
+  span?: TimedBlackout
+}
+
+type BlackoutWords = Omit<BlackoutItem, 'id'>
+
+const itemKey = (item: BlackoutItem): string => item.id
+
+/** The blackouts in calendar order, the whole-day ones joined into ranges. */
+function blackoutWords(
+  dates: readonly string[],
+  spans: readonly TimedBlackout[]
+): BlackoutWords[] {
+  return [
+    ...blackoutRanges(dates).map(range => ({
+      key: range.from,
+      words: {
+        ...blackoutRangeLabel(range),
+        days: rangeDates(range.from, range.to),
+        range
+      }
+    })),
+    ...spans.map(span => {
+      const times = `${clockLabel(span.start)} – ${clockLabel(span.end)}`
+      return {
+        key: `${span.date}/${span.start}/${span.end}`,
+        words: {
+          title: `${monthDay(span.date)}, ${times}`,
+          detail: span.date.slice(0, 4),
+          spoken: `${dateLabel(span.date)}, ${times}`,
+          days: [span.date],
+          span
+        }
+      }
+    })
+  ]
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map(row => row.words)
+}
+
+/** Whether two blackouts that share a day are one that changed. */
+function sameBlackout(a: BlackoutWords, b: BlackoutWords): boolean {
+  if (a.span == null || b.span == null) return a.span === b.span
+  return a.span.start <= b.span.end && b.span.start <= a.span.end
+}
+
+/**
+ * Each blackout with the card it is drawn on. A range's start changes as
+ * ranges join and part, so a card follows its days: a blackout takes the
+ * first card of its kind that shares a day with it and is not taken, one on
+ * show before one still leaving, and otherwise gets a card of its own.
+ */
+function withCards(
+  next: readonly BlackoutWords[],
+  drawn: ReadonlyArray<LeavingEntry<BlackoutItem>>,
+  mint: () => string
+): BlackoutItem[] {
+  const ids = new Map<BlackoutWords, string>()
+  const taken = new Set<string>()
+  for (const live of [true, false]) {
+    const byDay = new Map<string, BlackoutItem[]>()
+    for (const { item, shown } of drawn)
+      if (shown === live)
+        for (const day of item.days) {
+          const there = byDay.get(day)
+          if (there == null) byDay.set(day, [item])
+          else there.push(item)
+        }
+    for (const words of next) {
+      if (ids.has(words)) continue
+      for (const day of words.days) {
+        const found = byDay
+          .get(day)
+          ?.find(item => !taken.has(item.id) && sameBlackout(item, words))
+        if (found == null) continue
+        taken.add(found.id)
+        ids.set(words, found.id)
+        break
+      }
+    }
+  }
+  return next.map(words => ({ id: ids.get(words) ?? mint(), ...words }))
+}
+
 interface BlackoutRangeListProps {
   dates: readonly string[]
   timedValue?: readonly TimedBlackout[]
   disabled?: boolean
+  /** Can't be removed while a write is out, and look as they did. */
+  busy?: boolean
   onRemove?: (range: DateRange) => void
   onRemoveTimed?: (span: TimedBlackout) => void
 }
@@ -106,7 +225,19 @@ interface BlackoutRangeListProps {
  * A host drawing again with lists that say the same draws no card, and a
  * Remove or an add draws only the cards whose words change.
  */
-export function BlackoutRangeList({
+export function BlackoutRangeList(
+  props: BlackoutRangeListProps
+): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View style={styles.list}>
+      <KeptBlackoutCards {...props} />
+    </View>
+  )
+}
+
+/** The cards alone, for a stack with the gap they each leave after them. */
+function KeptBlackoutCards({
   dates,
   timedValue = NO_SPANS,
   ...props
@@ -120,57 +251,80 @@ export function BlackoutRangeList({
   )
 }
 
-/** The cards, drawn only when a list, the lock or a remove changes. */
+/**
+ * The cards, drawn only when a list, the lock, a remove or the page's
+ * arrangement changes. One that comes grows in and one that goes shrinks out,
+ * inert meanwhile.
+ */
 const BlackoutCards = React.memo(function BlackoutCards({
   dates,
   timedValue = NO_SPANS,
   disabled = false,
+  busy = false,
   onRemove,
   onRemoveTimed
 }: BlackoutRangeListProps): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const rows = [
-    ...blackoutRanges(dates).map(range => ({
-      key: range.from,
-      ...blackoutRangeLabel(range),
-      remove: onRemove?.bind(null, range)
-    })),
-    ...timedValue.map(span => {
-      const times = `${clockLabel(span.start)} – ${clockLabel(span.end)}`
-      return {
-        key: `${span.date}/${span.start}/${span.end}`,
-        title: `${monthDay(span.date)}, ${times}`,
-        detail: span.date.slice(0, 4),
-        spoken: `${dateLabel(span.date)}, ${times}`,
-        remove: onRemoveTimed?.bind(null, span)
-      }
-    })
-  ].sort((a, b) => a.key.localeCompare(b.key))
-  // Each card's Remove is the one callback below, given the card's key, so a
-  // card draws again only when its own words or the lock change.
-  const removes = useRef<ReadonlyMap<string, () => void>>(undefined)
-  removes.current = new Map(
-    rows.flatMap(row =>
-      row.remove == null ? [] : [[row.key, row.remove] as const]
-    )
+  const gap = useTheme().rem(1)
+  const minted = useRef(0)
+  // The cards of the last commit, the ones still leaving included.
+  const drawn = useRef<ReadonlyArray<LeavingEntry<BlackoutItem>>>([])
+  const items = useMemo(
+    () =>
+      withCards(blackoutWords(dates, timedValue), drawn.current, () =>
+        String(++minted.current)
+      ),
+    [dates, timedValue]
   )
-  const [remove] = useState(() => (key: string): void => {
-    removes.current?.get(key)?.()
+  const cards = useLeaving(items, itemKey)
+  // Each card's Remove is the one callback below, given the card's id, so a
+  // card draws again only when its own words or the lock change. One that is
+  // leaving is not among them.
+  const steps = useRef<(id: string) => void>(undefined)
+  steps.current = id => {
+    const item = items.find(one => one.id === id)
+    if (item?.range != null) onRemove?.(item.range)
+    if (item?.span != null) onRemoveTimed?.(item.span)
+  }
+  useLayoutEffect(() => {
+    drawn.current = cards.entries
   })
+  const [remove] = useState(() => (id: string): void => {
+    steps.current?.(id)
+  })
+  const { order } = useListOrder(items.map(itemKey))
+  const reordered = useReorderedTransition(order, false)
+  const moved = useMoved()
   return (
-    <View style={styles.list}>
-      {rows.map(row => (
-        <BlackoutCard
-          key={row.key}
-          id={row.key}
-          title={row.title}
-          detail={row.detail}
-          spoken={row.spoken}
-          disabled={disabled}
-          onRemove={row.remove == null ? undefined : remove}
-        />
+    <>
+      {cards.entries.map(({ key, item, shown, fresh }) => (
+        <Reveal
+          key={key}
+          shown={shown}
+          appear={fresh}
+          gapAfter={gap}
+          layout={shown ? (moved ?? reordered) : undefined}
+          onGone={() => {
+            nextFrame(() => {
+              cards.gone(key)
+            })
+          }}
+        >
+          <BlackoutCard
+            id={key}
+            title={item.title}
+            detail={item.detail}
+            spoken={item.spoken}
+            disabled={disabled}
+            busy={busy}
+            onRemove={
+              (item.span == null ? onRemove : onRemoveTimed) == null
+                ? undefined
+                : remove
+            }
+          />
+        </Reveal>
       ))}
-    </View>
+    </>
   )
 })
 
@@ -181,6 +335,7 @@ const BlackoutCard = React.memo(function BlackoutCard({
   detail,
   spoken,
   disabled,
+  busy,
   onRemove
 }: {
   id: string
@@ -188,6 +343,7 @@ const BlackoutCard = React.memo(function BlackoutCard({
   detail: string
   spoken: string
   disabled: boolean
+  busy: boolean
   onRemove?: (id: string) => void
 }): React.ReactElement {
   return (
@@ -195,12 +351,14 @@ const BlackoutCard = React.memo(function BlackoutCard({
       <ActionRow
         title={title}
         detail={detail}
+        fades
         end={
           onRemove != null && (
             <DangerText
               label="Remove"
               accessibilityLabel={`Remove blackout ${spoken}`}
-              disabled={disabled}
+              disabled={disabled || busy}
+              style={!disabled && busy && LIT}
               onPress={() => {
                 onRemove(id)
               }}
@@ -211,6 +369,9 @@ const BlackoutCard = React.memo(function BlackoutCard({
     </ActionList>
   )
 })
+
+/** A control that can't be pressed only while a write is out keeps its look. */
+const LIT = { opacity: 1 }
 
 /** Blackout times are local wall times. Midnight closes the day at 24:00. */
 const halfHours = Array.from(
@@ -232,14 +393,14 @@ function BlackoutTimeRow({
   options: string[]
   onChoose: (time: string) => void
 }): React.ReactElement {
-  const [open, setOpen] = useState(false)
+  const list = useKeptDialog()
+  const reduced = useMotionPreference(true)
+  // The time the list opened with, whose mark stays while the list leaves.
+  const [marked, setMarked] = useState(time)
   const theme = useTheme()
   const styles = getStyles(theme)
   const row = settingRowStyles(theme)
   const insets = useInsets()
-  const close = (): void => {
-    setOpen(false)
-  }
   return (
     <>
       <Pressable
@@ -247,18 +408,24 @@ function BlackoutTimeRow({
         accessibilityLabel={`Blackout ${which.toLowerCase()} time`}
         style={row.row}
         onPress={() => {
-          setOpen(true)
+          setMarked(time)
+          list.handleOpen()
         }}
       >
         <Text style={[row.title, row.text]}>{which} time</Text>
-        <Text style={styles.time}>{clockLabel(time)}</Text>
+        <CrossFade id={time} anchor="end">
+          <Text style={styles.time} numberOfLines={1}>
+            {clockLabel(time)}
+          </Text>
+        </CrossFade>
       </Pressable>
-      {open && (
+      {list.opening > 0 && (
         <Modal
-          visible
-          animationType="slide"
+          key={list.opening}
+          visible={list.visible}
+          animationType={reduced ? 'fade' : 'slide'}
           presentationStyle="fullScreen"
-          onRequestClose={close}
+          onRequestClose={list.handleClose}
         >
           <View
             style={[
@@ -275,7 +442,7 @@ function BlackoutTimeRow({
                 accessibilityLabel="Cancel blackout time"
                 kind="text"
                 textColor={theme.dangerColor}
-                onPress={close}
+                onPress={list.handleClose}
               />
             </View>
             <ScrollView>
@@ -284,17 +451,18 @@ function BlackoutTimeRow({
                   key={option}
                   accessibilityRole="button"
                   accessibilityLabel={clockLabel(option)}
-                  accessibilityState={{ selected: option === time }}
+                  accessibilityState={{ selected: option === marked }}
                   style={[row.row, styles.option]}
                   onPress={() => {
+                    if (!list.visible) return
                     onChoose(option)
-                    close()
+                    list.handleClose()
                   }}
                 >
                   <Text style={[row.title, row.text]}>
                     {clockLabel(option)}
                   </Text>
-                  <RadioMark on={option === time} />
+                  <RadioMark on={option === marked} />
                 </Pressable>
               ))}
             </ScrollView>
@@ -302,6 +470,116 @@ function BlackoutTimeRow({
         </Modal>
       )}
     </>
+  )
+}
+
+/** What the add dialog gives: a range of whole days, or one day's times. */
+interface BlackoutChoice {
+  startsOn: string
+  endsOn: string
+  times?: { start: string; end: string }
+}
+
+// The viewer's setting chose this fade, so Reanimated must not skip it too.
+const PANEL_OUT = {
+  duration: 120,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const PANEL_IN = { ...PANEL_OUT, duration: 160 }
+
+/**
+ * The dialog that adds a blackout: a calendar, "All day", and the times of a
+ * blackout that is not. Turned, "All day" grows the time rows in or shrinks
+ * them out. With Reduce Motion on the switch turns at once, and the panel
+ * fades out, changes its layout while it can't be seen, and fades in.
+ */
+function AddBlackoutDialog({
+  visible,
+  timed,
+  today,
+  onChoose,
+  onClose
+}: {
+  visible: boolean
+  /** Whether a blackout can close part of a day. */
+  timed: boolean
+  today?: string
+  onChoose: (choice: BlackoutChoice) => void
+  onClose: () => void
+}): React.ReactElement {
+  const gap = useTheme().rem(1)
+  const reduced = useMotionPreference(true)
+  const [allDay, setAllDay] = useState(true)
+  // What it is laid out for: behind `allDay` while the panel fades out.
+  const [laidOut, setLaidOut] = useState(true)
+  const [start, setStart] = useState('09:00')
+  const [end, setEnd] = useState('17:00')
+  const wanted = useRef(true)
+  const opacity = useSharedValue(1)
+  const panelStyle = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const layOut = useCallback(() => {
+    setLaidOut(wanted.current)
+  }, [])
+  useLayoutEffect(() => {
+    opacity.value = withTiming(1, PANEL_IN)
+  }, [laidOut, opacity])
+  const turn = (on: boolean): void => {
+    wanted.current = on
+    setAllDay(on)
+    if (!reduced) setLaidOut(on)
+    // Turned back before the layout changed: in again, as it was.
+    else if (on === laidOut) opacity.value = withTiming(1, PANEL_IN)
+    else
+      opacity.value = withTiming(0, PANEL_OUT, done => {
+        if (done === true) scheduleOnRN(layOut)
+      })
+  }
+  const times = (
+    <>
+      <BlackoutTimeRow
+        which="Start"
+        time={start}
+        options={halfHours.slice(0, -1)}
+        onChoose={time => {
+          setStart(time)
+          if (time >= end) setEnd(halfHours[halfHours.indexOf(time) + 1])
+        }}
+      />
+      <BlackoutTimeRow
+        which="End"
+        time={end}
+        options={halfHours.filter(time => time > start)}
+        onChoose={setEnd}
+      />
+    </>
+  )
+  return (
+    <PickerDialog visible={visible} panelStyle={panelStyle} onClose={onClose}>
+      <DateRangePicker
+        singleDay={!allDay}
+        singleDayLayout={!laidOut}
+        now={today == null ? undefined : new Date(`${today}T12:00:00`)}
+        onChoose={range => {
+          // Already closed, it is only fading out.
+          if (!visible) return
+          onClose()
+          onChoose(allDay ? range : { ...range, times: { start, end } })
+        }}
+        onCancel={onClose}
+      >
+        {timed && (
+          <SettingToggleRow label="All day" value={allDay} onChange={turn} />
+        )}
+        {reduced ? (
+          !laidOut && times
+        ) : (
+          <Reveal shown={!laidOut} gapBefore={gap} style={{ gap }}>
+            {times}
+          </Reveal>
+        )}
+      </DateRangePicker>
+    </PickerDialog>
   )
 }
 
@@ -316,6 +594,7 @@ export function BlackoutDatesEditor({
   timedValue = NO_SPANS,
   onTimedChange,
   disabled = false,
+  busy = false,
   empty = 'No blackout days.',
   today
 }: {
@@ -325,26 +604,37 @@ export function BlackoutDatesEditor({
   onTimedChange?: (spans: TimedBlackout[]) => void
   /** Dims each Remove and the add pill, which then do nothing. */
   disabled?: boolean
+  /**
+   * A write that locks the screen is out: nothing can be pressed, and
+   * everything looks as it did.
+   */
+  busy?: boolean
   empty?: string
   /** Where the calendar opens; today when left out. */
   today?: string
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const [adding, setAdding] = useState(false)
-  const [allDay, setAllDay] = useState(true)
-  const [start, setStart] = useState('09:00')
-  const [end, setEnd] = useState('17:00')
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
+  const adding = useKeptDialog()
+  const nudge = useNudge()
   const [error, setError] = useState('')
+  /** Shows why a blackout can't be added, or takes it away. */
+  const say = (message: string): void => {
+    if (message === error) return
+    setError(message)
+    nudge()
+  }
   // The list's removes are kept for the editor's life, so the list draws only
   // for its lists; each acts on the editor's lists as they are now.
   const steps = {
     removeRange: ({ from, to }: DateRange): void => {
-      setError('')
+      say('')
       onChange(value.filter(date => date < from || date > to))
     },
     // By its value: the span drawn may be an equal one of an earlier answer.
     removeSpan: (span: TimedBlackout): void => {
-      setError('')
+      say('')
       onTimedChange?.(timedValue.filter(item => !sameSpan(item, span)))
     }
   }
@@ -358,106 +648,81 @@ export function BlackoutDatesEditor({
       latest.current.removeSpan(span)
     }
   }))
+  const add = ({ startsOn, endsOn, times }: BlackoutChoice): void => {
+    if (times != null && onTimedChange != null) {
+      const next = unionTimedBlackouts(timedValue, [
+        { date: startsOn, ...times }
+      ])
+      if (next.length > MAX_BLACKOUT_DAYS)
+        say(`Choose at most ${MAX_BLACKOUT_DAYS} timed blackouts.`)
+      else {
+        say('')
+        onTimedChange(next)
+      }
+      return
+    }
+    const next = [
+      ...new Set([...value, ...rangeDates(startsOn, endsOn)])
+    ].sort()
+    if (next.length > MAX_BLACKOUT_DAYS)
+      say(`Blackouts can cover at most ${MAX_BLACKOUT_DAYS} days.`)
+    else {
+      say('')
+      onChange(next)
+    }
+  }
+  const none = value.length === 0 && timedValue.length === 0
+  const { moved, resized } = useMovedAround(new Map([[ERROR, error]]))
   return (
     <View style={styles.list}>
-      {value.length === 0 && timedValue.length === 0 ? (
+      <Reveal shown={none} gapAfter={gap} layout={none ? moved : undefined}>
         <Text style={styles.empty}>{empty}</Text>
-      ) : (
-        <BlackoutRangeList
-          dates={value}
-          timedValue={timedValue}
-          disabled={disabled}
-          onRemoveTimed={onTimedChange == null ? undefined : removes.handleSpan}
-          onRemove={removes.handleRange}
-        />
-      )}
-      {error !== '' && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      )}
-      <View style={styles.add}>
+      </Reveal>
+      <KeptBlackoutCards
+        dates={value}
+        timedValue={timedValue}
+        disabled={disabled}
+        busy={busy}
+        onRemoveTimed={onTimedChange == null ? undefined : removes.handleSpan}
+        onRemove={removes.handleRange}
+      />
+      <Reveal
+        resizes
+        shown={error !== ''}
+        gapAfter={gap}
+        layout={error === '' || resized.has(ERROR) ? undefined : moved}
+      >
+        <CrossFade id={error} hold>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        </CrossFade>
+      </Reveal>
+      <Moved style={styles.add}>
         <Button
           label="Add blackout dates"
           kind="dark"
-          disabled={disabled}
-          onPress={() => {
-            setAllDay(true)
-            setStart('09:00')
-            setEnd('17:00')
-            setAdding(true)
-          }}
+          disabled={disabled || busy}
+          style={!disabled && busy && LIT}
+          onPress={adding.handleOpen}
         />
-      </View>
-      {adding && (
-        <PickerDialog
-          onClose={() => {
-            setAdding(false)
-          }}
-        >
-          <DateRangePicker
-            singleDay={!allDay}
-            now={today == null ? undefined : new Date(`${today}T12:00:00`)}
-            onChoose={({ startsOn, endsOn }) => {
-              setAdding(false)
-              setError('')
-              if (!allDay && onTimedChange != null) {
-                const next = unionTimedBlackouts(timedValue, [
-                  { date: startsOn, start, end }
-                ])
-                if (next.length > MAX_BLACKOUT_DAYS)
-                  setError(
-                    `Choose at most ${MAX_BLACKOUT_DAYS} timed blackouts.`
-                  )
-                else onTimedChange(next)
-                return
-              }
-              const next = [
-                ...new Set([...value, ...rangeDates(startsOn, endsOn)])
-              ].sort()
-              if (next.length > MAX_BLACKOUT_DAYS)
-                setError(
-                  `Blackouts can cover at most ${MAX_BLACKOUT_DAYS} days.`
-                )
-              else onChange(next)
-            }}
-            onCancel={() => {
-              setAdding(false)
-            }}
-          >
-            {onTimedChange != null && (
-              <SettingToggleRow
-                label="All day"
-                value={allDay}
-                onChange={setAllDay}
-              />
-            )}
-            {!allDay && (
-              <>
-                <BlackoutTimeRow
-                  which="Start"
-                  time={start}
-                  options={halfHours.slice(0, -1)}
-                  onChoose={time => {
-                    setStart(time)
-                    if (time >= end)
-                      setEnd(halfHours[halfHours.indexOf(time) + 1])
-                  }}
-                />
-                <BlackoutTimeRow
-                  which="End"
-                  time={end}
-                  options={halfHours.filter(time => time > start)}
-                  onChoose={setEnd}
-                />
-              </>
-            )}
-          </DateRangePicker>
-        </PickerDialog>
+      </Moved>
+      {adding.opening > 0 && (
+        <AddBlackoutDialog
+          key={adding.opening}
+          visible={adding.visible}
+          timed={onTimedChange != null}
+          today={today}
+          onChoose={add}
+          onClose={adding.handleClose}
+        />
       )}
     </View>
   )
 }
+
+/** The error line's key among what may change its own height. */
+const ERROR = 'error'
 
 const getStyles = cacheStyles((theme: Theme) => ({
   scene: { flex: 1, backgroundColor: theme.backgroundColor },

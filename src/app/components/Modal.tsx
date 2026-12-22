@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
 import {
@@ -41,6 +41,7 @@ export function Modal(props: AppModalProps): React.ReactElement {
   const claimed = useScreenClaimed()
   const shown = visible && (claims || !claimed)
   const dismissing = useHeldUntilDismissed(presence, shown, claims)
+  useFocusGivenBack(shown)
   return (
     <NativeModal
       {...rest}
@@ -51,6 +52,27 @@ export function Modal(props: AppModalProps): React.ReactElement {
       }}
     />
   )
+}
+
+/**
+ * In a browser, gives the focus back to what had it before the modal, as soon
+ * as the modal starts to leave, and without scrolling to it: react-native-web
+ * gives it back only once the modal has gone, bringing into view a control
+ * that what was chosen may have moved off the screen since.
+ */
+function useFocusGivenBack(shown: boolean): void {
+  const opener = useRef<HTMLElement | null>(null)
+  // Before react-native-web's own effect takes the focus into the modal.
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' && shown)
+      opener.current = document.activeElement as HTMLElement | null
+  }, [shown])
+  // And after its effect that keeps it there has let go.
+  useEffect(() => {
+    if (shown) return
+    opener.current?.focus({ preventScroll: true })
+    opener.current = null
+  }, [shown])
 }
 
 /**

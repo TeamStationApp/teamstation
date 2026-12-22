@@ -14,11 +14,19 @@ import { FIELD_SIZES, MAIN_FIELD } from '../../common/venues'
 import {
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  boxIn,
+  errorComesAndGoes,
+  layOutEach,
+  stackAround,
+  visibleOf
+} from '../../test/revealDom'
 import { lineOf } from '../../test/sectionHeadersDom'
 import {
   addDateWindow,
@@ -42,6 +50,7 @@ import {
   weekBusy,
   weekProps
 } from '../../test/weekDom'
+import { ChoiceSheet } from '../components/ChoiceSheet'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -685,10 +694,11 @@ describe('a division of the next schedule', () => {
     )
     const row = copy.parentElement!
     expect(getComputedStyle(row).alignItems).equals('center')
-    // Its row follows the editor's, whose last part is the pill's row.
-    const editor = pill.parentElement!.parentElement!
-    expect(editor.lastElementChild).equals(pill.parentElement)
-    expect(editor.nextElementSibling).equals(row)
+    // Its row heads what follows the editor, whose last part is the pill.
+    const group = row.parentElement!
+    const editor = group.previousElementSibling!
+    expect(group.firstElementChild).equals(row)
+    expect(editor.lastElementChild!.contains(pill)).equals(true)
   })
 
   it('replaces a short window with a longer copy, bounded by the division’s own dates', async () => {
@@ -1054,6 +1064,117 @@ describe('a division of the next schedule', () => {
     expect(notices.at(-1)).equals('Game windows copied from Demo Summer.')
     expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
     expect(day('Saturday')).equals('Closed')
+  })
+
+  it('brings a copy’s windows in new cards as the old leave, the sheet keeping its words as it goes', async () => {
+    const summer: SetupDivision = {
+      ...DIVISION,
+      id: 'sea_summer',
+      name: 'Demo Summer',
+      settings: {
+        ...DIVISION.settings,
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+      }
+    }
+    const undo = [preferMotion(false), layOutEach(() => 60)]
+    try {
+      const { client, saves } = heldClient(TUESDAYS, [summer])
+      await show(client)
+      const live = (): HTMLElement => {
+        const remove = [
+          ...document.querySelectorAll(`[aria-label="Remove ${WEEK}"]`)
+        ].find(node => node.closest('[aria-hidden="true"]') == null)!
+        const pill = find('Add date window')!
+        let editor = remove.parentElement!
+        while (!editor.contains(pill)) editor = editor.parentElement!
+        return boxIn(editor, remove)
+      }
+      const old = live()
+      await tapText('Copy from another division')
+      await tapLabel('Demo Summer')
+      const replace = find('Replace game windows')!
+      await act(async () => {
+        replace.click()
+      })
+      expect(visibleOf(ChoiceSheet)).deep.equals([false])
+      expect(text()).includes('Replace this division’s game windows?')
+      await act(async () => {
+        replace.click()
+      })
+      expect(saves).length(1)
+      const copied = live()
+      expect(copied).not.equals(old)
+      expect(old.getAttribute('aria-hidden')).equals('true')
+      await settle(400)
+      expect(old.isConnected).equals(false)
+      // Refused, the windows come back in cards of their own.
+      await saves[0].answer(new Error('Copy refused'))
+      expect(live()).not.equals(copied)
+      await settle(400)
+      expect(copied.isConnected).equals(false)
+      expect(day('Tuesday')).equals('5:30 PM to 9:00 PM')
+    } finally {
+      await unmount()
+      for (const one of undo.reverse()) one()
+    }
+  })
+
+  it('spaces its sections evenly, and brings and takes a refused save’s error', async () => {
+    const { client, saves } = heldClient({
+      ...TUESDAYS,
+      settings: { ...TUESDAYS.settings, blackouts: ['2027-04-04'] }
+    })
+    await show(client)
+    const page = stackAround(find('Add blackout dates')!)
+    expect(getComputedStyle(page).paddingBottom).equals('96px')
+    for (const section of page.children)
+      expect(section.innerHTML).not.equals('')
+    const remove = async (failure?: Error): Promise<void> => {
+      await press('Remove blackout Sunday, April 4, 2027')
+      await saves.at(-1)!.answer(failure)
+    }
+    await errorComesAndGoes(
+      'Save refused',
+      async () => {
+        await show(client)
+      },
+      async () => {
+        await remove(new Error('Save refused'))
+      },
+      async () => {
+        await remove()
+      }
+    )
+  })
+
+  it('keeps the look of its date controls while a blackout save is out, their presses doing nothing', async () => {
+    const { client, saves } = heldClient({
+      ...TUESDAYS,
+      settings: { ...TUESDAYS.settings, blackouts: ['2027-04-04'] }
+    })
+    await show(client)
+    const controls = (): HTMLElement[] => [
+      find(`Remove ${WEEK}`)!,
+      datesRow(WEEK),
+      find('Add date window')!,
+      find('Add blackout dates')!
+    ]
+    const before = controls()
+    await press('Remove blackout Sunday, April 4, 2027')
+    expect(saves).length(1)
+    expect(controls()).deep.equals(before)
+    for (const control of before) {
+      expect(control.getAttribute('aria-disabled')).equals('true')
+      expect(['', '1']).includes(getComputedStyle(control).opacity)
+      await act(async () => {
+        control.click()
+      })
+    }
+    expect(saves).length(1)
+    expect(hasLabel('Use this range')).equals(false)
+    await saves[0].answer()
+    expect(controls()).deep.equals(before)
+    expect(before[0].getAttribute('aria-disabled')).not.equals('true')
   })
 
   it('drops a time still being typed when a copy replaces the windows, then and on leaving', async () => {

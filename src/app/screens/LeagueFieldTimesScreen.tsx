@@ -23,6 +23,12 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import {
+  dateArrangement,
+  GoesWhole,
+  Moved,
+  MoveScope
+} from '../components/Moved'
+import {
   FADE_IN,
   FADE_OUT,
   useMovedTransition
@@ -134,8 +140,8 @@ export function LeagueFieldTimesScreen({
   // they come for each part they answer unchanged.
   const [stale, setStale] = useState(false)
   const held = useRef<Held>(undefined)
-  // Counts the reloads that dropped a held change: the editors are drawn
-  // afresh from the answer, which a week's own typing would otherwise outlast.
+  // Counts the reloads that dropped a held change: the windows come in new
+  // cards from the answer, which a week's own typing would otherwise outlast.
   const [redrawn, setRedrawn] = useState(0)
   const staleNow = useRef(false)
   // Every write, each the whole record built from the last answer as it
@@ -247,9 +253,11 @@ export function LeagueFieldTimesScreen({
   // What can come and go above the spinner, the week and the blackouts.
   const above = `${headed} ${usesFieldTimes === true} ${record?.windows == null}`
   const moved = useMovedTransition(above)
-  // The blackouts move too as the week's height changes with its windows,
-  // while the week, changing size where it stands, takes no move of its own.
-  const movedBelow = useMovedTransition(`${above} ${record?.windows?.length}`)
+  const arrangement = `${above}\n${dateArrangement({
+    windows: record?.windows ?? [],
+    blackouts: record?.blackouts ?? [],
+    timedBlackouts: record?.timedBlackouts
+  })}`
   const steps = stepNumbers(editable ? (['windows', 'blackouts'] as const) : [])
   const save = (change: Partial<Times>): void => {
     if (staleNow.current) {
@@ -356,33 +364,32 @@ export function LeagueFieldTimesScreen({
         <Reveal shown={record!.windows == null} gapBefore={gap} layout={moved}>
           <Text style={styles.sentence}>{leagueWindowsEmpty(null)}</Text>
         </Reveal>
-        <Reveal
-          shown={record!.windows != null}
-          gapBefore={gap}
-          layout={moved}
-          resizes
-        >
+        {/* The editor's own cards and pill move and ease their heights. */}
+        <Reveal shown={record!.windows != null} gapBefore={gap}>
           {record!.windows != null && (
-            <DateWindowsEditor
-              key={redrawn}
-              label="League hours"
-              value={record!.windows}
-              empty={NO_LEAGUE_WINDOWS}
-              saving={league.pending != null && 'windows' in league.pending}
-              scrollToKeyboard={scrollToKeyboard}
-              onChange={windows => {
-                // Once Use league hours is off, a save its week asks is
-                // dropped.
-                if (league.snapshot()?.windows == null) return
-                save({ windows })
-              }}
-            />
+            <GoesWhole>
+              <DateWindowsEditor
+                replaced={redrawn}
+                label="League hours"
+                value={record!.windows}
+                empty={NO_LEAGUE_WINDOWS}
+                saving={league.pending != null && 'windows' in league.pending}
+                scrollToKeyboard={scrollToKeyboard}
+                onChange={windows => {
+                  // Once Use league hours is off, a save its week asks is
+                  // dropped.
+                  if (league.snapshot()?.windows == null) return
+                  save({ windows })
+                }}
+              />
+            </GoesWhole>
           )}
         </Reveal>
-        <Animated.View layout={movedBelow} style={styles.page}>
-          <StepHeader step={steps.blackouts} title="Blackout dates" />
+        <View style={styles.page}>
+          <Moved>
+            <StepHeader step={steps.blackouts} title="Blackout dates" />
+          </Moved>
           <BlackoutDatesEditor
-            key={redrawn}
             value={record!.blackouts}
             timedValue={record!.timedBlackouts}
             empty={NO_LEAGUE_BLACKOUTS}
@@ -393,13 +400,13 @@ export function LeagueFieldTimesScreen({
               save({ timedBlackouts })
             }}
           />
-        </Animated.View>
+        </View>
       </Animated.View>
     )
   })()
   return (
     <Screen scrollRef={page} onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
+      <MoveScope style={styles.page} arrangement={arrangement}>
         <Reveal shown={headed} gapAfter={gap}>
           {header}
         </Reveal>
@@ -409,7 +416,7 @@ export function LeagueFieldTimesScreen({
           <ActivityIndicator accessibilityLabel="Loading league times" />
         </Reveal>
         {body}
-      </View>
+      </MoveScope>
     </Screen>
   )
 }
