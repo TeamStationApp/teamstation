@@ -195,7 +195,7 @@ describe('the stack’s catalogue and generated media', function () {
           sent.push(body as Record<string, unknown>)
           const { action } = body as { action: string }
           if (action === 'media-job') return jobs.shift()
-          if (action === 'test-pattern' || action === 'recording')
+          if (['test-pattern', 'recording', 'copy-video'].includes(action))
             return { job: 'mj1' }
           return { path: '/x', bytes: 1, id: 'tp1' }
         }
@@ -232,6 +232,16 @@ describe('the stack’s catalogue and generated media', function () {
     })
     expect(sent[1]).deep.equals({ action: 'media-job', id: 'mj1' })
     expect(sent.find(one => one.action === 'recording')).deep.include({
+      wait: false
+    })
+    jobs.push(job({ state: 'done', result: { videoId: 'vid_4', copied: 7 } }))
+    expect(
+      await media.copyVideo({ videoId: 'vid_3', toVideoId: 'vid_4' })
+    ).deep.equals({ videoId: 'vid_4', copied: 7 })
+    expect(sent.find(one => one.action === 'copy-video')).deep.equals({
+      action: 'copy-video',
+      videoId: 'vid_3',
+      toVideoId: 'vid_4',
       wait: false
     })
 
