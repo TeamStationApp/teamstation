@@ -12,6 +12,7 @@ import {
   fieldHolds,
   keyboardTop,
   keysOf,
+  noKeyboard,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -826,6 +827,16 @@ describe('typeIntoField when no keyboard comes up', function () {
     }
     expect(failure).equals('LEASE_EXPIRED')
     expect(calls).deep.equals(['tap'])
+  })
+
+  it("tells the driver's no-keyboard refusal from any other failure", function () {
+    expect(noKeyboard(new Error(NO_KEYBOARD))).equals(true)
+    expect(noKeyboard(NO_KEYBOARD)).equals(true)
+    expect(noKeyboard(new Error('LEASE_EXPIRED'))).equals(false)
+    expect(noKeyboard(new Error('eraseText: keyboard is covering it'))).equals(
+      false
+    )
+    expect(noKeyboard(undefined)).equals(false)
   })
 })
 

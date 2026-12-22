@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
+import { type FocusNode, focusOf, noKeyboard } from '../../../core/typeInto'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { safeSwipe } from '../../../rigs/scoring/phoneScorer'
 import {
@@ -24,6 +25,7 @@ import {
   SCORER_ROLE,
   SIGN_IN_HEADING,
   textOf,
+  timing,
   until
 } from '../../../rigs/scoring/scorerSheets'
 import { playerSheetTop } from '../../../rigs/scoring/sheetHeader'
@@ -277,10 +279,19 @@ async function reach(run: Roster, label: string): Promise<void> {
       ? nodes.find(node => textOf(node) === 'Lineup' && node.bounds != null)
           ?.bounds
       : undefined
+    // The roster's list scrolls under its pinned "Tap player to edit." hint:
+    // a row whose middle is still behind it takes a tap on the hint (Safari,
+    // Jose Ramirez's row at y 171-249 under a hint ending at 220).
+    const hint = playerForm
+      ? undefined
+      : nodes.find(
+          node => textOf(node) === 'Tap player to edit.' && node.bounds != null
+        )?.bounds
     const lower = Math.max(
       130,
       (segment?.y ?? 0) + (segment?.height ?? 0) + 8,
-      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0
+      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0,
+      (hint?.y ?? 0) + (hint?.height ?? 0) + 8
     )
     const centre = target == null ? undefined : target.y + target.height / 2
     if (centre != null && centre > lower && centre < limit - 8) return
@@ -434,11 +445,21 @@ async function keyboardGone(run: Roster): Promise<void> {
   assert(await keyboardSettles(run), 'The keyboard went away')
 }
 
+/** Presses of a field, the first included, before typing into it gives up. */
+const FIELD_PRESSES = 3
+
 /**
  * Types `value` into the field named `label`. A field with its own Clear is
  * emptied by it, as its text set from outside the page comes back on the
  * next render; and on iOS a whole string typed at once can lose letters
  * ("Jose" arrived as "Je" and "Jse"), so it is typed a key at a time.
+ *
+ * After the refused save ("Enter a player name.") no field may hold focus
+ * though one was pressed (L99), so focus is confirmed before the first key:
+ * where the tree reports focus, a press it says landed elsewhere is made
+ * again; where it reports none (Safari), the first keyboard call is the
+ * check, and a "no keyboard appeared" refusal presses the field again and
+ * retries the erase and every key. Each is tried up to two more presses.
  */
 async function typeInto(
   run: Roster,
@@ -446,23 +467,52 @@ async function typeInto(
   value: string
 ): Promise<void> {
   const { s } = run
-  const nodes = await s.nodes()
-  const field = nodes
-    .filter(
-      node =>
-        (textOf(node) === label || node.id === label) &&
-        /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
-    )
-    .at(-1)?.bounds
-  if (field == null) throw new Error(`No field ${label}`)
-  const clear = nodes.find(
-    node => textOf(node) === `Clear ${label}` && node.bounds != null
-  )?.bounds
-  if (clear != null)
-    await s.point(clear.x + clear.width / 2, clear.y + clear.height / 2)
-  await s.point(field.x + field.width / 2, field.y + field.height / 2)
-  if (clear == null) await s.m.eraseText({ characters: 200 })
-  for (const key of value) await s.m.inputText({ text: key })
+  const isField = (node: FocusNode): boolean =>
+    (textOf(node) === label || node.id === label) &&
+    /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
+  // Presses the field (its Clear first, when drawn); whether it must be
+  // erased, having no Clear: TextField draws Clear only for a value.
+  const press = async (): Promise<boolean> => {
+    const nodes = await s.nodes()
+    const field = nodes.filter(isField).at(-1)?.bounds
+    if (field == null) throw new Error(`No field ${label}`)
+    const clear = nodes.find(
+      node => textOf(node) === `Clear ${label}` && node.bounds != null
+    )?.bounds
+    if (clear != null)
+      await s.point(clear.x + clear.width / 2, clear.y + clear.height / 2)
+    await s.point(field.x + field.width / 2, field.y + field.height / 2)
+    return clear == null
+  }
+  const focusTiming = { focusMs: timing.focus, anyFocusMs: timing.anyFocus }
+  // Presses until the tree does not say another field holds focus.
+  const focused = async (): Promise<boolean> => {
+    for (let presses = 1; ; presses++) {
+      const erase = await press()
+      if ((await focusOf(s.m, isField, focusTiming)) !== 'elsewhere')
+        return erase
+      if (presses >= FIELD_PRESSES)
+        throw new Error(
+          `${label} never took focus in ${presses} presses: another field kept it`
+        )
+    }
+  }
+  for (let attempt = 1; ; attempt++) {
+    const erase = await focused()
+    try {
+      if (erase) await s.m.eraseText({ characters: 200 })
+      for (const key of value) await s.m.inputText({ text: key })
+      return
+    } catch (error) {
+      if (!noKeyboard(error)) throw error
+      if (attempt >= FIELD_PRESSES)
+        throw new Error(
+          `${label} never took focus in ${attempt} presses: no keyboard came up (${
+            error instanceof Error ? error.message : String(error)
+          })`
+        )
+    }
+  }
 }
 
 /** Types into a settings field, then puts the keyboard away. */
