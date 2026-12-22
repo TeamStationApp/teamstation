@@ -151,7 +151,8 @@ export function RosterCardSlot({
   const [height, setHeight] = useState(
     (lineup ? taps?.cardHeight.current : undefined) ?? 48
   )
-  const reduced = useMotionPreference()
+  // A tap mounts a new slot, which moves on its first frame.
+  const reduced = useMotionPreference(true)
   const layout = rosterSlotLayout({
     preview,
     source,

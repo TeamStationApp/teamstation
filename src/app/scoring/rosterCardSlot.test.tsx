@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { preferMotion } from '../../test/gameFormDom'
 import {
   RosterCardSlot,
   rosterSlotCardStyle,
@@ -241,6 +242,61 @@ describe('roster card slot', function () {
     expect(elsewhere.played).equals(false)
     expect(here.played).equals(true)
     expect(host.textContent).equals('One')
+  })
+
+  it('opens a slot a tap adds from nothing, though it is new', async function () {
+    const restoreMotion = preferMotion(false)
+    try {
+      const engine = new RosterGesture(() => undefined)
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const list = (
+        tap: RosterTap | null,
+        ...cards: string[]
+      ): React.ReactElement => (
+        <RosterContext.Provider value={engine}>
+          <RosterTapContext.Provider
+            value={{ tap, cardHeight: { current: 58 } }}
+          >
+            {cards.map((name, index) => (
+              <div key={name} data-slot={name}>
+                <RosterCardSlot
+                  source={name}
+                  target={`lineup-${index}`}
+                  player={index + 1}
+                >
+                  <span>{name}</span>
+                </RosterCardSlot>
+              </div>
+            ))}
+          </RosterTapContext.Provider>
+        </RosterContext.Provider>
+      )
+      // The slots already there have heard that motion is wanted.
+      await act(async () => {
+        root!.render(list(null, 'a'))
+        await Promise.resolve()
+      })
+      act(() => {
+        root!.render(
+          list({ kind: 'open', target: 'lineup-1', played: false }, 'a', 'b')
+        )
+      })
+      const slot = host.querySelector('[data-slot="b"]')!
+        .firstElementChild as HTMLElement
+      const heights: number[] = []
+      await act(async () => {
+        for (let frame = 0; frame < 30; frame++) {
+          heights.push(parseFloat(slot.style.height))
+          await new Promise(resolve => setTimeout(resolve, 10))
+        }
+      })
+      expect(Math.min(...heights), 'it starts closed').to.be.below(30)
+      expect(heights.at(-1), 'and ends at its height').equals(58)
+    } finally {
+      restoreMotion()
+    }
   })
 
   it('leaves the card’s fade alone while a drag moves over it', async function () {
