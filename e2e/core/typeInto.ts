@@ -503,9 +503,47 @@ async function tapUncovered(device: any, selector: object): Promise<void> {
   throw covered
 }
 
+/** The tree's kinds of text field, on each surface, which a label's own static text is not. */
+const TEXT_FIELD_TYPE =
+  /TextField|SecureTextField|TextView|SearchField|EditText|textbox/i
+
 /**
- * Taps `field` by its id when the tree has a node with it, else by its
- * label, and where the tree reports focus waits for the field to hold it.
+ * How to tap `field` in `nodes`, and how to know the tapped node: by its id
+ * where a node has it; else, where a text field's id is the label (Safari
+ * names a web field by its label, never its testID), by that id at the
+ * text field's place among the nodes with it, as a node with no id is
+ * named by its label, and the static label drawn above the field comes
+ * first; else by its label's text.
+ */
+export function fieldTap(
+  nodes: FocusNode[],
+  field: FieldRef
+): { selector: object; isField: (node: FocusNode) => boolean } {
+  if (nodes.some(node => node.id === field.id))
+    return {
+      selector: { id: field.id },
+      isField: node => node.id === field.id
+    }
+  const isLabelField = (node: FocusNode): boolean =>
+    node.id === field.name && TEXT_FIELD_TYPE.test(node.type ?? '')
+  const index = nodes
+    .filter(node => node.id === field.name)
+    .findIndex(isLabelField)
+  if (index >= 0)
+    return { selector: { id: field.name, index }, isField: isLabelField }
+  return {
+    selector: { text: field.name },
+    isField: node =>
+      node.id === field.name ||
+      node.accessibilityText === field.name ||
+      node.text === field.name
+  }
+}
+
+/**
+ * Taps `field` by `fieldTap`'s selector: its id when the tree has a node
+ * with it, else its label used as a text field's id, else its label's
+ * text; and where the tree reports focus waits for the field to hold it.
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
  * tree gives a field no value to read back, so this is its only check.
@@ -516,14 +554,7 @@ async function focusField(
   field: FieldRef,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
 ): Promise<void> {
-  const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
-  const selector = byId ? { id: field.id } : { text: field.name }
-  const isField = (node: FocusNode): boolean =>
-    byId
-      ? node.id === field.id
-      : node.id === field.name ||
-        node.accessibilityText === field.name ||
-        node.text === field.name
+  const { selector, isField } = fieldTap((await treeOf(device)) ?? [], field)
   for (let tap = 1; tap <= 2; tap++) {
     await tapUncovered(device, selector)
     if ((await focusOf(device, isField, timing)) !== 'elsewhere') {

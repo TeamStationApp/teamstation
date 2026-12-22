@@ -35,6 +35,13 @@ export interface ExistingEntry {
 
 const HAND_LETTER = { left: 'L', right: 'R', switch: 'S' } as const
 
+/** Each name field's test id, which end-to-end tests find and read it by. */
+const FIELD_TEST_IDS = {
+  firstName: 'playerEntryFirstName',
+  lastName: 'playerEntryLastName',
+  jersey: 'playerEntryJersey'
+} as const
+
 export function PlayerEntrySheet({
   onClose,
   onCancel = onClose,
@@ -323,6 +330,7 @@ export function PlayerEntrySheet({
                         key === (fromJersey ? 'jersey' : 'firstName')
                       }
                       accessibilityLabel={label}
+                      testID={FIELD_TEST_IDS[key]}
                       editable={
                         (existing == null && !ownIdentity) || key === 'jersey'
                       }

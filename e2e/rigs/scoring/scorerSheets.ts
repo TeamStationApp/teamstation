@@ -13,6 +13,7 @@ import {
   typeKeys
 } from '../../core/typeInto'
 import { appLink } from '../app/pointAtStack'
+import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
 import { safeSwipe } from '../swipeSafety'
@@ -532,9 +533,15 @@ export function scorerOn(
     }
     throw new Error(`${label} never came clear on screen`)
   }
-  /** Whether `node` is the text field `label` names. */
+  /**
+   * Whether `node` is the text field `label` names: by its label, its label
+   * used as its id, or the id the app gives the field (`fieldRef`), which
+   * names an iOS field in place of its label.
+   */
   const fieldNamed = (node: Node, label: string): boolean =>
-    (textOf(node) === label || node.id === label) &&
+    (textOf(node) === label ||
+      node.id === label ||
+      node.id === fieldRef(label).id) &&
     /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
   /** The field `label` where the tree draws it now. */
   const fieldOf = async (label: string): Promise<Node | undefined> =>
@@ -582,14 +589,17 @@ export function scorerOn(
   /**
    * What the field holds once it reads `value`, or by the deadline; nothing
    * where the surface gives a field no value (Android, the web's tree).
+   * Read by the field's id, and by its label where the tree has no id.
    */
   const settled = async (
     label: string,
     value: string
   ): Promise<string | undefined> => {
+    const { id } = fieldRef(label)
     const until = Date.now() + timing.readBack
     for (;;) {
-      const actual = await readTextField(m, label)
+      const actual =
+        (await readTextField(m, id)) ?? (await readTextField(m, label))
       if (actual == null || actual === value || Date.now() >= until)
         return actual
       await pause(Math.min(timing.step, 100))
@@ -604,7 +614,9 @@ export function scorerOn(
   /**
    * Puts back any other field that typing `label` changed from what it held
    * in `before`: text typed while a Return's focus move is under way goes
-   * to the field losing focus.
+   * to the field losing focus. `before` keys each field by the name the tree
+   * gives it, its id where the app sets one and else its label, so `label`
+   * is passed over by either.
    */
   const restoreStrays = async (
     label: string,
@@ -612,9 +624,10 @@ export function scorerOn(
   ): Promise<void> => {
     if (before == null) return
     const after = await readTextFields(m)
+    const { id } = fieldRef(label)
     for (const [name, held] of before) {
       const now = after?.get(name)
-      if (name === label || now == null || now === held) continue
+      if (name === label || name === id || now == null || now === held) continue
       if ((await fieldOf(name))?.bounds == null)
         throw new Error(
           `${name} went from ${JSON.stringify(held)} to ${JSON.stringify(now)} while typing ${label}`

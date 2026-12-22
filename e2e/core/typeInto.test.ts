@@ -6,6 +6,7 @@ import { afterEach, beforeEach } from 'mocha'
 import { markCloudPhone } from './cloudPhone'
 import {
   CLOUD_READ_BACK_MS,
+  fieldTap,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -208,6 +209,105 @@ describe('typeIntoField', function () {
       ['erase'],
       ['type', { text: 'alex@example.com' }]
     ])
+  })
+
+  it('taps the text field whose id is its label, never the static label that shares it, where no node has the id', async function () {
+    // Safari names the web field by its label, and the label drawn above it
+    // too, first in the tree.
+    const tree = {
+      children: [
+        { id: 'E-mail address', type: 'StaticText', text: 'E-mail address' },
+        { id: 'E-mail address', type: 'TextField' }
+      ]
+    }
+    const taps: unknown[] = []
+    await typeIntoField(
+      {
+        hierarchy: async () => tree,
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        eraseText: async () => undefined,
+        inputText: async () => undefined
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps).deep.equals([{ id: 'E-mail address', index: 1 }])
+    const { selector, isField } = fieldTap(tree.children, FIELD)
+    expect(selector).deep.equals({ id: 'E-mail address', index: 1 })
+    expect(isField(tree.children[0])).equals(false)
+    expect(isField(tree.children[1])).equals(true)
+    expect(isField({ id: 'E-mail address' })).equals(false)
+  })
+
+  it('waits for focus on the text field its label names, not on the static label', async function () {
+    let looks = 0
+    const calls: unknown[] = []
+    await typeIntoField(
+      {
+        // The static label reports focus first; the field takes it a look later.
+        hierarchy: async () => {
+          looks++
+          return {
+            children: [
+              { id: 'E-mail address', type: 'StaticText', focused: looks < 3 },
+              {
+                id: 'E-mail address',
+                type: 'XCUIElementTypeTextField',
+                focused: looks >= 3
+              }
+            ]
+          }
+        },
+        tapOn: async (selector: unknown) => {
+          calls.push(['tap', selector])
+        },
+        eraseText: async () => {
+          calls.push(['erase'])
+        },
+        inputText: async () => {
+          calls.push(['type'])
+        }
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 1000, anyFocusMs: 1000, stillMs: 0 }
+    )
+    expect(calls).deep.equals([
+      ['tap', { id: 'E-mail address', index: 1 }],
+      ['erase'],
+      ['type']
+    ])
+  })
+
+  it('picks the id over the label, and the label text where no node has either', function () {
+    const both = [
+      { id: 'E-mail address', type: 'TextField' },
+      { id: 'login-email', type: 'TextField' }
+    ]
+    expect(fieldTap(both, FIELD).selector).deep.equals({ id: 'login-email' })
+    expect(fieldTap(both, FIELD).isField(both[1])).equals(true)
+    expect(fieldTap(both, FIELD).isField(both[0])).equals(false)
+    // A label whose id is the field's name but no text field has it.
+    const staticOnly = [
+      { id: 'E-mail address', type: 'StaticText', text: 'E-mail address' }
+    ]
+    const { selector, isField } = fieldTap(staticOnly, FIELD)
+    expect(selector).deep.equals({ text: 'E-mail address' })
+    expect(isField({ accessibilityText: 'E-mail address' })).equals(true)
+    expect(isField({ text: 'E-mail address' })).equals(true)
+    expect(isField({ id: 'other' })).equals(false)
+    expect(fieldTap([], FIELD).selector).deep.equals({
+      text: 'E-mail address'
+    })
+    // An Android EditText and a web textbox are text fields too.
+    for (const type of ['android.widget.EditText', 'textbox'])
+      expect(
+        fieldTap([{ id: 'E-mail address', type }], FIELD).selector,
+        type
+      ).deep.equals({ id: 'E-mail address', index: 0 })
   })
 
   it('taps by label where the build has no id, and reads the value back by label', async function () {

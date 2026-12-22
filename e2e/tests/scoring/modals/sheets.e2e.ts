@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { recordOf } from '../../../../src/common/scoring/gumbo'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessScenario } from '../../../core/spec'
+import { PLAYER_ENTRY, recordFieldNodes } from '../../../rigs/appFieldIds'
 import { turnWheel, wheelAt, wheelValue } from '../../../rigs/iosWheel'
 import {
   begin,
@@ -129,6 +130,13 @@ export async function behavior(run: Sheets): Promise<void> {
   await s.input('First Name', 'Jose')
   await s.input('Last Name', 'Ramirez')
   await s.input('Jersey Number', '11')
+  // Which id each surface's tree gives the three fields, and what each reads
+  // back by it: the proof that the rig's read-back by id is not blind.
+  await recordFieldNodes(
+    s.m,
+    Object.values(PLAYER_ENTRY),
+    run.ctx.artifact('field-nodes.json')
+  )
   await s.finishKeyboard()
   for (const label of [
     'Player position P',
