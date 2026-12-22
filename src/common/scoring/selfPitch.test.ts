@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { importedStatistics } from '../../server/scoring/historicalStatistics'
 import {
   projectScoringGame,
   scoringIdsIn
@@ -12,6 +13,7 @@ import { rulesForGame } from '../gameRules/forGame'
 import { PRESETS } from '../gameRules/presets'
 import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
+import { replayBoxScore } from '../replay/replayBoxScore'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { rulesOf } from './gameRules'
@@ -183,6 +185,41 @@ describe('a team pitching to itself', function () {
       teamId: TEAMS.home.id,
       pitch_r: 1
     })
+  })
+
+  it("puts its run on the replay box score's Team line, which the pitching totals count", function () {
+    const box = replayBoxScore(selfPitched().state)
+    const team = box.home.pitching.at(-1)!
+    expect(team).includes({
+      id: SELF_PITCH_ID,
+      name: SELF_PITCH.fullName,
+      r: 1,
+      outs: 0,
+      pc: null
+    })
+    // Nobody else on the home side is charged the run.
+    expect(box.home.pitching.slice(0, -1).map(line => line.r)).deep.equals(
+      box.home.pitching.slice(0, -1).map(() => 0)
+    )
+    expect(box.away.pitching.map(line => line.id)).not.includes(SELF_PITCH_ID)
+  })
+
+  it('puts its run on the Team line of a box score counted from its stored plays', function () {
+    const { box } = importedStatistics(
+      {
+        id: 'game-self-pitch',
+        awayTeamId: TEAMS.away.id,
+        homeTeamId: TEAMS.home.id,
+        awayTeamName: TEAMS.away.name,
+        homeTeamName: TEAMS.home.name,
+        rules: IPRIDE_C
+      },
+      stored(selfPitched().state)
+    )
+    expect(box!.home.pitching.at(-1)).includes({ id: SELF_PITCH_ID, r: 1 })
+    expect(
+      box!.home.pitching.filter(line => line.id === SELF_PITCH_ID)
+    ).to.have.length(1)
   })
 
   it('leaves a runner who reached against a real pitcher charged to him when the stand-in takes over', function () {

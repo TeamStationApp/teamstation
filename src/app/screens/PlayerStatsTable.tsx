@@ -1,14 +1,47 @@
-import React from 'react'
-import { Text } from 'react-native'
+import React, { useEffect, useRef } from 'react'
+import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
-import type { BattingRow, PitchingRow, PlayerStats } from '../../common/api'
+import type {
+  BattingRow,
+  OpponentDivisionSplit,
+  PitchingRow,
+  PlayerStats
+} from '../../common/api'
 import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
-import { lstrings } from '../locales/strings'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { shortDateNoWeekday } from './format'
-import { battingColumns, pitchingColumns, type StatColumn } from './statColumns'
+import {
+  average,
+  battingColumnsFor,
+  count,
+  pitchingColumnsFor,
+  type StatColumn
+} from './statColumns'
 import { StatsKey } from './StatsKey'
+
+/** A row's label in a player's tables: two lines at most, in the body font. */
+function SplitLabel({ text }: { text: string }): React.ReactElement {
+  const theme = useTheme()
+  return (
+    <Text
+      numberOfLines={2}
+      style={{
+        flex: 1,
+        fontFamily: theme.regularTextFont,
+        fontSize: theme.rem(0.875),
+        color: theme.primaryTextColor
+      }}
+    >
+      {text}
+    </Text>
+  )
+}
 
 /** One row of a player's table: where it was played, and their line there. */
 interface SplitRow<T> {
@@ -27,6 +60,11 @@ interface SplitRow<T> {
  * shown. The labels are short — a team, or a date and an opponent — and wrap
  * to a second line rather than lose the opponent or the team that tells two
  * rows apart.
+ *
+ * A filter change redraws it in place, with the tab showing: the old table
+ * fades out as the new one fades in, whether its columns, its rows or only
+ * its figures changed, and the table, the "Opponent division" table and the
+ * key each ease to their new height, moving what is below them (`Reveal`).
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
@@ -35,6 +73,12 @@ export function PlayerStatsTable(props: {
   const { stats, kind } = props
   const theme = useTheme()
   const total = stats[kind]
+  // Whether the table has been drawn: it stands there at once the first
+  // time, and every table that takes its place later fades in.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
   if (total == null) return null
   const by = stats.splits?.by ?? (isNarrowed(stats) ? 'game' : 'team')
   const rows: Array<SplitRow<BattingRow | PitchingRow>> =
@@ -47,68 +91,201 @@ export function PlayerStatsTable(props: {
       row => row.split
     )
   )
+  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
   const columns = (
-    kind === 'batting' ? battingColumns : pitchingColumns
+    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
   ) as Array<StatColumn<BattingRow | PitchingRow>>
-  const label = (text: string): React.ReactElement => (
-    <Text
-      numberOfLines={2}
-      style={{
-        flex: 1,
-        fontFamily: theme.regularTextFont,
-        fontSize: theme.rem(0.875),
-        color: theme.primaryTextColor
-      }}
-    >
-      {text}
-    </Text>
-  )
   return (
     <>
-      <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
-        compact
-        nameWidth={9.25}
-        // A game's label may wrap to a second line, which a team's does not.
-        rowHeight={by === 'game' ? 2.75 : undefined}
-        heading={
-          by === 'team'
-            ? lstrings.player_stats_team
-            : lstrings.player_stats_game
-        }
-        rows={rows}
-        columns={columns.map(column => ({
-          ...column,
-          value: row => column.value(row.line),
-          accessibilityValue:
-            column.accessibilityValue == null
-              ? undefined
-              : row => column.accessibilityValue!(row.line)
-        }))}
-        rowKey={(row, index) =>
-          `${row.split!.gameId ?? ''}:${row.split!.teamId ?? index}`
-        }
-        name={(row, index) => label(labels[index])}
-        rowLabel={(row, index) => labels[index]}
-        total={{
-          row: { split: null, line: total },
-          label: lstrings.player_stats_total,
-          name: (
-            <Text
-              style={{
-                fontFamily: theme.boldTextFont,
-                fontWeight: '700',
-                fontSize: theme.rem(0.875),
-                color: theme.primaryTextColor
+      {/* The gap the "Opponent division" table comes and goes with. */}
+      <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
+        <Reveal resizes testID={`${kind}-stats-table`}>
+          <Animated.View
+            key={shownKey(stats, kind)}
+            entering={drawn.current ? FADE_IN : undefined}
+            exiting={FADE_OUT}
+          >
+            <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
+              compact
+              nameWidth={9.25}
+              // A game's label may wrap to a second line, which a team's does not.
+              rowHeight={by === 'game' ? 2.75 : undefined}
+              heading={
+                by === 'team'
+                  ? lstrings.player_stats_team
+                  : lstrings.player_stats_game
+              }
+              rows={rows}
+              columns={columns.map(column => ({
+                ...column,
+                value: row => column.value(row.line),
+                accessibilityValue:
+                  column.accessibilityValue == null
+                    ? undefined
+                    : row => column.accessibilityValue!(row.line)
+              }))}
+              rowKey={(row, index) => splitKey(row.split!, index)}
+              name={(row, index) => <SplitLabel text={labels[index]} />}
+              rowLabel={(row, index) => labels[index]}
+              total={{
+                row: { split: null, line: total },
+                label: lstrings.player_stats_total,
+                name: (
+                  <Text
+                    style={{
+                      fontFamily: theme.boldTextFont,
+                      fontWeight: '700',
+                      fontSize: theme.rem(0.875),
+                      color: theme.primaryTextColor
+                    }}
+                  >
+                    {lstrings.player_stats_total}
+                  </Text>
+                )
               }}
-            >
-              {lstrings.player_stats_total}
-            </Text>
-          )
-        }}
-      />
-      <StatsKey kind={kind} />
+            />
+          </Animated.View>
+        </Reveal>
+        {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
+      </View>
+      <Reveal resizes testID={`${kind}-stats-key-reveal`}>
+        <StatsKey kind={kind} flags={flags} />
+      </Reveal>
     </>
   )
+}
+
+/**
+ * The player's batting split by the opponent's division class, where his
+ * games span more than one: a row each, with no total, since the batting
+ * table above holds it. Drawn only with the split, so a player without one
+ * gets no gap either. A filter that gains or drops the split grows it in or
+ * shrinks it out, its gap with it (`Reveal`).
+ */
+function OpponentDivisionTable({
+  stats
+}: {
+  stats: PlayerStats
+}): React.ReactElement {
+  const theme = useTheme()
+  const entries = stats.byOpponentDivision ?? []
+  const labels = opponentDivisionLabels(entries)
+  const mba = battingColumnsFor(stats.statFlags ?? BASEBALL_STAT_FLAGS).find(
+    column => column.label === 'MBA'
+  )
+  const columns: Array<StatColumn<OpponentDivisionSplit>> = [
+    { label: 'AB', value: entry => count(entry.ab) },
+    { label: 'H', value: entry => count(entry.h) },
+    { label: 'ROE', value: entry => count(entry.roe) },
+    ...(mba == null
+      ? []
+      : [
+          {
+            label: mba.label,
+            sample: mba.sample,
+            value: (entry: OpponentDivisionSplit) => average(entry.mba)
+          }
+        ])
+  ]
+  return (
+    <Reveal
+      shown={entries.length > 0}
+      gapBefore={theme.rem(theme.spaceMdRem)}
+      resizes
+      testID="opponent-division"
+    >
+      <FrozenNameTable<OpponentDivisionSplit>
+        compact
+        nameWidth={9.25}
+        // Only a label with a division's name may wrap to a second line, as
+        // only a game's does in the table above.
+        rowHeight={
+          entries.some(entry => namesDivision(entry, entries))
+            ? 2.75
+            : undefined
+        }
+        heading={lstrings.player_stats_opponent_division}
+        rows={entries}
+        columns={columns}
+        rowKey={entry => `${entry.class}:${entry.divisionId ?? ''}`}
+        name={(entry, index) => <SplitLabel text={labels[index]} />}
+        rowLabel={(entry, index) => labels[index]}
+      />
+    </Reveal>
+  )
+}
+
+/**
+ * Whether an entry's label carries its division's name: another entry has
+ * the same class in another division.
+ */
+function namesDivision(
+  entry: OpponentDivisionSplit,
+  entries: OpponentDivisionSplit[]
+): boolean {
+  return (
+    entry.divisionName != null &&
+    entries.some(
+      other =>
+        other !== entry &&
+        other.class === entry.class &&
+        other.divisionId !== entry.divisionId
+    )
+  )
+}
+
+/**
+ * Each entry's label: "vs C", with the division's name where another entry
+ * has the same class, then numbered in the order they were played where
+ * labels still read the same, as `splitLabels` tells rows apart.
+ */
+function opponentDivisionLabels(entries: OpponentDivisionSplit[]): string[] {
+  const label = (entry: OpponentDivisionSplit, mark: string): string => {
+    const base = `${sprintf(lstrings.player_stats_vs_class, entry.class)}${mark}`
+    return namesDivision(entry, entries)
+      ? `${base} · ${entry.divisionName ?? ''}`
+      : base
+  }
+  const played = [...entries].sort((a, b) =>
+    (a.startAt ?? '').localeCompare(b.startAt ?? '')
+  )
+  const alike = new Map<string, OpponentDivisionSplit[]>()
+  for (const entry of played) {
+    const same = alike.get(label(entry, '')) ?? []
+    same.push(entry)
+    alike.set(label(entry, ''), same)
+  }
+  return entries.map(entry => {
+    const same = alike.get(label(entry, '')) ?? []
+    return label(entry, same.length > 1 ? ` (${same.indexOf(entry) + 1})` : '')
+  })
+}
+
+/**
+ * What a player's table shows, as a key: the games the filter covers, the
+ * columns their rules call for, and the rows. Any change of it is a new
+ * table, which fades in over the old.
+ */
+export function shownKey(
+  stats: PlayerStats,
+  kind: 'batting' | 'pitching'
+): string {
+  const { divisionId, teamId, year } = stats.filter
+  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
+  const columns =
+    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
+  const rows = stats.splits?.[kind] ?? []
+  return [
+    `${divisionId ?? ''}:${teamId ?? ''}:${year ?? ''}`,
+    stats.splits?.by ?? '',
+    columns.map(column => column.label).join(' '),
+    rows.map((row, index) => splitKey(row.split, index)).join(' ')
+  ].join('|')
+}
+
+/** A row's key: its game, or its team. */
+function splitKey(split: StatSplit, index: number): string {
+  return `${split.gameId ?? ''}:${split.teamId ?? index}`
 }
 
 function isNarrowed(stats: PlayerStats): boolean {

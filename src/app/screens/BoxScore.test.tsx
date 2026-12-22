@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
@@ -10,9 +11,12 @@ import {
   type BattingRow,
   type LineScoreSide,
   type PitchingRow,
+  type TeamLine,
   TeamStationClient
 } from '../../common/api'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -23,6 +27,13 @@ import { GameScreen } from './GameScreen'
 let root: Root | undefined
 let host: HTMLElement | undefined
 
+/* eslint-disable @typescript-eslint/unbound-method -- Kept to put back. */
+const reduceMotionQuery = AccessibilityInfo.isReduceMotionEnabled
+const reduceMotionListener = AccessibilityInfo.addEventListener
+/* eslint-enable @typescript-eslint/unbound-method */
+/** Whether a test answered Reduce Motion itself (`prefer`). */
+let preferred = false
+
 afterEach(async function () {
   await act(async () => {
     root?.unmount()
@@ -30,7 +41,41 @@ afterEach(async function () {
   root = undefined
   host?.remove()
   host = undefined
+  AccessibilityInfo.isReduceMotionEnabled = reduceMotionQuery
+  AccessibilityInfo.addEventListener = reduceMotionListener
+  // The next test's views start from the platform's own answer again.
+  if (preferred) await settleMotionPreference()
+  preferred = false
 })
+
+/**
+ * Answers Reduce Motion as asked. The last answer is remembered, so a view
+ * drawn after this starts from it, as one drawn after the app's first does.
+ */
+async function prefer(reduced: boolean): Promise<void> {
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  preferred = true
+  await settleMotionPreference()
+}
+
+/** Has a view ask the setting, which every view drawn after it remembers. */
+async function settleMotionPreference(): Promise<void> {
+  const settling = createRoot(document.createElement('div'))
+  await act(async () => {
+    settling.render(<ReducedCrossFade shows="">{null}</ReducedCrossFade>)
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await act(async () => {
+    settling.unmount()
+  })
+}
+
+/** A view's own opacity, as Reanimated last drew it. */
+function opacityOf(node: Element): number {
+  const value = (node as HTMLElement).style.opacity
+  return value === '' ? 1 : Number(value)
+}
 
 /** `#F5F7F1` → `rgb(245, 247, 241)`, as the computed style reports it. */
 function rgb(hex: string): string {
@@ -1174,5 +1219,274 @@ describe('a forfeited game’s box score', function () {
     })
     expect(official()).equals(null)
     expect(text).not.includes('forfeit')
+  })
+})
+
+describe('the box score by the game’s rules', function () {
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const pitcher = (
+    id: number,
+    name: string,
+    teamId: string,
+    ilp: number
+  ): PitchingRow =>
+    asPitchingRow({
+      ...BLAIR,
+      userId: userIdOfGumbo(id),
+      gumboId: id,
+      shortName: name,
+      teamId,
+      ilp
+    })
+  const hitter = (id: number, name: string, teamId: string): BattingRow =>
+    asBattingRow({
+      userId: userIdOfGumbo(id),
+      gumboId: id,
+      shortName: name,
+      teamId,
+      pa: 3,
+      ab: 3,
+      h: 1,
+      singles: 1,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 1,
+      hbp: 0,
+      rbi: 0,
+      rates: {}
+    })
+  // The fixture's home side is `home`, its visitors `away`.
+  const pitching = [
+    pitcher(21, 'Pat V', 'home', 1),
+    pitcher(22, 'Robin Q', 'home', 0)
+  ]
+  const batting = [hitter(23, 'Sam T', 'away')]
+  /** A table's head, read across: the frozen cell, then its figures' labels. */
+  const head = (name: string): string[] => rowAcross(host!, name, 0)
+
+  it('shows ILP and no HBP under iPride’s flags, and a key to match', async function () {
+    await moduleBoxScore({
+      box: {
+        batting,
+        pitching,
+        stats: undefined,
+        statFlags: IPRIDE,
+        teamLines: []
+      }
+    })
+    expect(head('Pat V')).includes('ILP').and.not.includes('HBP')
+    expect(head('Sam T')).not.includes('HBP')
+    // ILP sums over the pitchers: 1 + 0.
+    const totals = rowAcross(host!, 'Pat V', 3)
+    expect(totals[0]).equals('Totals')
+    expect(totals[head('Pat V').indexOf('ILP')]).equals('1')
+    const key = document.querySelector('[data-testid="box-stats-key"]')!
+    expect(key.textContent).includes('ILP - Illegal pitches')
+    expect(key.textContent).includes(
+      'AVG - Batting average; a home run over the limit is an at-bat and an out'
+    )
+  })
+
+  it('shows today’s columns under Baseball’s flags, and without any', async function () {
+    for (const statFlags of [BASEBALL_STAT_FLAGS, undefined]) {
+      await moduleBoxScore({
+        box: { batting, pitching, stats: undefined, statFlags }
+      })
+      expect(head('Pat V')).includes('HBP').and.not.includes('ILP')
+      expect(head('Sam T')).includes('HBP')
+      expect(
+        document.querySelector('[data-testid="box-stats-key"]')!.textContent
+      ).not.includes('over the limit')
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('ends the home pitching with the Team line: its R and ER, a dash elsewhere, in the totals', async function () {
+    await moduleBoxScore({
+      box: {
+        batting,
+        pitching,
+        stats: undefined,
+        statFlags: IPRIDE,
+        teamLines: [
+          { teamId: 'home', r: 2, er: 1, autoOuts: 0 },
+          { teamId: 'away', r: 0, er: 0, autoOuts: 1 }
+        ]
+      }
+    })
+    const labels = head('Pat V')
+    const team = rowAcross(host!, 'Team')
+    const at = (label: string): string => team[labels.indexOf(label)]
+    expect(team[0]).equals('Team')
+    expect([at('R'), at('ER')]).deep.equals(['2', '1'])
+    for (const label of ['IP', 'BF', 'H', 'BB', 'SO', 'HR', 'ILP', '#P', 'S'])
+      expect(at(label), label).equals('—')
+    const { names } = tableOf(frozen(host!, 'Team')[0])
+    expect(names.at(-2)!.textContent).equals('Team')
+    expect(names.at(-1)!.textContent).equals('Totals')
+    // The pitchers' R 1 and 1, ER 1 and 1, and the Team line's.
+    const totals = rowAcross(host!, 'Totals', names.length - 1)
+    expect([
+      totals[labels.indexOf('R')],
+      totals[labels.indexOf('ER')]
+    ]).deep.equals(['4', '3'])
+    // A plain name, no button, and its figures spoken as the Team's.
+    const cell = frozen(host!, 'Team')[0]
+    expect(cell.closest('[role="button"]')).equals(null)
+    expect(host!.querySelector('[role="button"][aria-label="Team"]')).equals(
+      null
+    )
+    const spoken = [...host!.querySelectorAll('[aria-label]')]
+      .map(node => node.getAttribute('aria-label') ?? '')
+      .filter(label => label.startsWith('Team'))
+    expect(spoken.length).greaterThan(0)
+    // The visitors' Team line has no runs: no row.
+    expect(frozen(host!, 'Team')).has.length(1)
+  })
+
+  it('draws no Team row without Team lines', async function () {
+    await moduleBoxScore({
+      box: { batting, pitching, stats: undefined, statFlags: IPRIDE }
+    })
+    expect(frozen(host!, 'Team')).has.length(0)
+  })
+
+  it('draws a Team line that joins a live box inside its side’s Reveal, the same one, which eases to its new height', async function () {
+    await prefer(false)
+    const game = {
+      ...gameFixture,
+      linescore: {
+        away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    }
+    const draw = async (teamLines: TeamLine[]): Promise<void> => {
+      const view = (
+        <ThemeProvider>
+          <BoxScore
+            game={game}
+            box={{
+              batting,
+              pitching: [...pitching, pitcher(24, 'Lee A', 'away', 0)],
+              stats: undefined,
+              statFlags: IPRIDE,
+              teamLines
+            }}
+            theme={tsBallpark}
+            sideBySide={false}
+            first="home"
+          />
+        </ThemeProvider>
+      )
+      if (root == null) {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await act(async () => {
+        root!.render(view)
+      })
+    }
+    const side = (key: string): HTMLElement =>
+      host!.querySelector<HTMLElement>(`[data-testid="box-side-${key}"]`)!
+    await draw([])
+    const tables = host!.querySelector('[data-testid="box-tables"]')!
+    const home = side('home')
+    const away = side('away')
+    const awayBefore = away.textContent
+    expect(home.contains(frozen(host!, 'Pat V')[0])).equals(true)
+    expect(frozen(host!, 'Team')).has.length(0)
+    // Coach Game reads the box again as a play charges a run to the team.
+    await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
+    expect(side('home')).equals(home)
+    expect(side('away')).equals(away)
+    expect(host!.querySelector('[data-testid="box-tables"]')).equals(tables)
+    expect(opacityOf(tables)).equals(1)
+    const [team] = frozen(host!, 'Team')
+    expect(team, 'the Team row').not.equals(undefined)
+    expect(home.contains(team)).equals(true)
+    // The side without a Team line draws as before.
+    expect(side('away').textContent).equals(awayBefore)
+  })
+  it('with Reduce Motion on, fades the box out where it stood as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
+    await prefer(true)
+    const game = {
+      ...gameFixture,
+      linescore: {
+        away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    }
+    const draw = async (teamLines: TeamLine[]): Promise<void> => {
+      const view = (
+        <ThemeProvider>
+          <BoxScore
+            game={game}
+            box={{
+              batting,
+              pitching: [...pitching, pitcher(24, 'Lee A', 'away', 0)],
+              stats: undefined,
+              statFlags: IPRIDE,
+              teamLines
+            }}
+            theme={tsBallpark}
+            sideBySide={false}
+            first="home"
+          />
+        </ThemeProvider>
+      )
+      if (root == null) {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await act(async () => {
+        root!.render(view)
+      })
+    }
+    const tables = (): Element =>
+      host!.querySelector('[data-testid="box-tables"]')!
+    await draw([])
+    const before = tables()
+    const key = before.querySelector('[data-testid="box-stats-key"]')
+    expect(key, 'the box key').not.equals(null)
+    expect(opacityOf(before)).equals(1)
+    // A play that changes no row draws the box where it stands.
+    await draw([])
+    expect(tables()).equals(before)
+    // Coach Game reads the box again as a play charges a run to the team.
+    await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
+    const coming = tables()
+    expect(coming).not.equals(before)
+    expect(opacityOf(coming)).lessThan(1)
+    // The key below comes with the new box, rather than moving.
+    const comingKey = coming.querySelector('[data-testid="box-stats-key"]')
+    expect(comingKey).not.equals(null)
+    expect(comingKey).not.equals(key)
+    // The old box fades out where it stood, over the page.
+    expect(before.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(before).position).equals('absolute')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    expect(before.isConnected).equals(false)
+    expect(opacityOf(tables())).equals(1)
+    expect(frozen(host!, 'Team')).has.length(1)
+    expect(tables().contains(frozen(host!, 'Team')[0])).equals(true)
   })
 })

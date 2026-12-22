@@ -1,3 +1,7 @@
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall } from '../../common/pitchStrike'
 import type { GameTeams } from '../events/eventWrite'
@@ -6,8 +10,7 @@ import {
   gameStatLines,
   HIT_TYPES,
   SAC_BUNTS,
-  SAC_FLIES,
-  STRIKEOUTS
+  SAC_FLIES
 } from './gumboStats'
 
 /**
@@ -197,12 +200,19 @@ function basesBefore(plays: GumboPlay[]): Array<Map<Base, string> | null> {
 export function plateAppearances(
   plays: GumboPlay[],
   teams: GameTeams,
-  known: ReadonlySet<number>
+  known: ReadonlySet<number>,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
 ): PlateAppearance[] {
   const charged: ChargedPlay[] = []
-  const result = gameStatLines(plays, teams, known, play => {
-    charged.push(play)
-  })
+  const result = gameStatLines(
+    plays,
+    teams,
+    known,
+    play => {
+      charged.push(play)
+    },
+    rules
+  )
   // A game whose plays do not add up has no lines, and so no rows either.
   return result.kind === 'lines' ? rowsOf(plays, charged) : []
 }
@@ -300,7 +310,7 @@ export function rowsOf(
           triples: eventType === 'triple' ? 1 : 0,
           hr: eventType === 'home_run' ? 1 : 0,
           bb: eventType === 'walk' || eventType === 'intent_walk' ? 1 : 0,
-          k: STRIKEOUTS.has(eventType) ? 1 : 0,
+          k: charged.isK ? 1 : 0,
           hbp: eventType === 'hit_by_pitch' ? 1 : 0,
           ci: eventType === 'catcher_interf' ? 1 : 0,
           sf: SAC_FLIES.has(eventType) ? 1 : 0,

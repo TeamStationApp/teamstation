@@ -6,12 +6,14 @@ import {
   type StatSplitBy
 } from '../../common/playerStatSplits'
 import { inningsPitched } from '../../common/statExtras'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import type { Database } from '../db/database'
 import {
   type BattingLine,
   battingLines,
   type BattingRates,
   battingRates,
+  mbaCounts,
   type PitchingLine,
   pitchingLines,
   type PitchingRates,
@@ -48,7 +50,8 @@ export interface PlayerSplits {
 export async function playerSplits(
   db: Kysely<Database>,
   rows: readonly StatRowWithGame[],
-  by: StatSplitBy
+  by: StatSplitBy,
+  flags: StatFlags = BASEBALL_STAT_FLAGS
 ): Promise<PlayerSplits> {
   const groups = new Map<string, StatRowWithGame[]>()
   for (const row of rows) {
@@ -120,7 +123,14 @@ export async function playerSplits(
     if (battingLine != null) {
       batting.push({
         split,
-        line: { ...battingLine, rates: battingRates(battingLine) }
+        line: {
+          ...battingLine,
+          rates: battingRates(
+            battingLine,
+            flags,
+            mbaCounts(group).get(battingLine.userId)
+          )
+        }
       })
     }
     const [pitchingLine] = pitchingLines(group)

@@ -1,4 +1,5 @@
 import type { GamesPageQuery, Page } from '../common/api'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import { pageOfGames } from './pageOf'
 /**
@@ -398,11 +399,18 @@ export function teamScheduleAnswer(
       }
     case `/teams/${TEAM_ID}/roster`:
       return { status: 200, body: ROSTER }
-    case `/teams/${TEAM_ID}/stats`:
+    case `/teams/${TEAM_ID}/stats`: {
+      const lines =
+        url.searchParams.get('kind') === 'pitching' ? PITCHING : BATTING
       return {
         status: 200,
-        body: url.searchParams.get('kind') === 'pitching' ? PITCHING : BATTING
+        // The app asks with withFlags; an older one, without, has the array.
+        body:
+          url.searchParams.get('withFlags') === 'true'
+            ? { lines, statFlags: BASEBALL_STAT_FLAGS }
+            : lines
       }
+    }
     case '/events':
       // The nav bar's Schedule: the same division, as division games.
       return {

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import {
+  asBattingRow,
   asDivisionGame,
   asDivisionSummary,
   type GamesPageQuery,
@@ -16,6 +17,8 @@ import {
   type GroupDetail
 } from '../../common/publicGroups'
 import type { SponsoredRow } from '../../common/sponsors/types'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
+import { userIdOfGumbo } from '../../common/userId'
 import {
   chatAgeSheet,
   pillTabs,
@@ -164,6 +167,94 @@ describe('entity chat division sections', function () {
       })
       expect(chatAgeSheet()).equals(null)
       expect(pillTabs().selected).not.equals('Chats')
+    }
+  })
+})
+
+describe('a division’s stats tables by the games’ rules', function () {
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const batting = asBattingRow({
+    userId: userIdOfGumbo(41),
+    shortName: 'Casey M',
+    teamId: 'tem_hawks',
+    pa: 4,
+    ab: 4,
+    h: 2,
+    singles: 2,
+    doubles: 0,
+    triples: 0,
+    hr: 0,
+    bb: 0,
+    k: 1,
+    hbp: 0,
+    rbi: 0,
+    rates: { avg: 0.5, mba: 0.75 }
+  })
+
+  async function statsUnder(statFlags?: StatFlags): Promise<string> {
+    const stats = new Proxy(
+      {},
+      {
+        get: (_, name) =>
+          name === 'divisionStats'
+            ? async (divisionId: string) => ({
+                divisionId,
+                ...(statFlags == null ? {} : { statFlags }),
+                batting: [batting],
+                pitching: []
+              })
+            : name === 'group'
+              ? async () => {
+                  throw new Error('offline')
+                }
+              : async () => []
+      }
+    ) as TeamStationClient
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <DivisionPresentation
+            client={stats}
+            division={division}
+            initialTab="stats"
+            onOpenGame={() => undefined}
+            onOpenTeam={() => undefined}
+          />
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+    return document.body.textContent ?? ''
+  }
+
+  it('takes its columns and key from the division’s flags', async function () {
+    const text = await statsUnder(IPRIDE)
+    expect(text).includes('MBA').and.includes('.750')
+    expect(text).includes('MBA - Modified batting average')
+    expect(text).not.includes('SB%')
+  })
+
+  it('draws Baseball’s columns for Baseball’s flags, and for an older server’s answer without any', async function () {
+    for (const flags of [BASEBALL_STAT_FLAGS, undefined]) {
+      const text = await statsUnder(flags)
+      expect(text).includes('SB%').and.not.includes('MBA')
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
     }
   })
 })

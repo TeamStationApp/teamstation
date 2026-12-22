@@ -1,3 +1,7 @@
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import { normalizeEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import {
@@ -16,7 +20,9 @@ import {
   emptyLine,
   eventTypeCounts,
   gameStatLines,
+  HR_OVER_LIMIT,
   type PlayerGameLine,
+  SAC_SLAPS,
   type TeamGameLine
 } from './gumboStats'
 
@@ -45,15 +51,22 @@ export function expandedGameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
-  charged?: (play: ChargedPlay) => void
+  charged?: (play: ChargedPlay) => void,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
 ):
   | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
   const charges = new Map<GumboPlay, ChargedPlay>()
-  const base = gameStatLines(plays, teams, knownGumboIds, entry => {
-    charges.set(plays[entry.playIndex], entry)
-    charged?.(entry)
-  })
+  const base = gameStatLines(
+    plays,
+    teams,
+    knownGumboIds,
+    entry => {
+      charges.set(plays[entry.playIndex], entry)
+      charged?.(entry)
+    },
+    rules
+  )
   if (base.kind === 'incomplete') return base
   const lines = new Map<number, ExpandedGameLine>(
     base.lines.map(line => [
@@ -199,6 +212,8 @@ export function expandedGameStatLines(
       batter.extra.firstPa ??= atBatIndex
       if (outcome === 'field_error') batter.extra.roe!++
       if (choice) batter.extra.fc!++
+      if (outcome === HR_OVER_LIMIT) batter.extra.hrx++
+      if (SAC_SLAPS.has(outcome)) batter.extra.sacSlap++
     }
     // A replaced batter can own the completed strikeout. Record their earlier
     // turn too, so that charged line does not fall to the end of the box score.
@@ -223,7 +238,9 @@ export function expandedGameStatLines(
       pitcher.pitches = null
       pitcher.strikes = null
     }
-    if (counts?.k === true) {
+    // A strikeout that is no K under the game's rules (a foul-out where it
+    // is not one) is no K-L either.
+    if (charges.get(play)?.isK === true) {
       const looking = strikeoutLooking(
         doc(pitches[pitches.length - 1]?.details),
         play.result.description
@@ -245,7 +262,9 @@ export function expandedGameStatLines(
           ? 'wp'
           : type === 'balk' || type === 'forced_balk'
             ? 'bk'
-            : null
+            : type === 'illegal_pitch'
+              ? 'ilp'
+              : null
       if (field == null) return
       // Runner detail can omit its event index. The indexed battery events
       // already establish the count; that detail is not another occurrence.
@@ -393,7 +412,13 @@ export function expandedGameStatLines(
     // may describe the same event in both its result and runner entries.
     if (
       !Array.from(battery).some(key =>
-        key.startsWith(outcome === 'wild_pitch' ? 'wp:' : 'bk:')
+        key.startsWith(
+          outcome === 'wild_pitch'
+            ? 'wp:'
+            : outcome === 'illegal_pitch'
+              ? 'ilp:'
+              : 'bk:'
+        )
       )
     )
       batteryEvent(outcome, null, finalPitcher)
