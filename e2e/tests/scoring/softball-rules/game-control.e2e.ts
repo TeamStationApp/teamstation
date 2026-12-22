@@ -171,11 +171,14 @@ async function extraRunner(
   await runnerPlaced(ctx, sw, f, 'Bottom')
 
   await f.app.open(`games/${sw.ids.ownRules}?tab=boxScore`)
-  await f.shown(/^Pitching — Hosts C/, 45000)
-  await f.app.m.scrollUntilVisible({
-    element: { text: '^Team$' },
-    direction: 'DOWN'
-  })
+  // The pitching table is below the fold, where a phone lists nothing.
+  await f.shown(/^Batting — Hosts C/, 45000)
+  for (const text of ['^Pitching — Hosts C.*', '^Team$'])
+    await f.app.m.scrollUntilVisible({
+      element: { text },
+      direction: 'DOWN',
+      centerElement: true
+    })
   await ctx.checkpoint('team-line', {
     expect: [{ text: '^Team$' }],
     readBack: async () => {
