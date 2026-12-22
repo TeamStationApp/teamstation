@@ -23,6 +23,7 @@ import {
   isRecord
 } from '../../common/groupCreation'
 import { asParentActions } from '../../common/groupLinks'
+import { asHardHitChoice, asHardHitMph } from '../../common/hardHit'
 import { isId } from '../../common/idPrefixes'
 import { makeId } from '../../common/ids'
 import { asLocality } from '../../common/locality'
@@ -101,6 +102,7 @@ import {
 } from '../seasons/divisionConflict'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
+import { wakeGameStats } from '../statsBuilder/request'
 import { followMerges } from '../teams/followMerges'
 import { outsideSpoken } from '../users/readerNames'
 import { inviteUrl } from './invites'
@@ -1228,6 +1230,50 @@ export function groupRoutes(
             })
             .where('id', '=', ref.id)
             .execute()
+        }
+        if (Object.hasOwn(req.body ?? {}, 'hardHitMph')) {
+          if (ref.kind !== 'division')
+            throw badRequest('A hard-hit speed belongs to a division')
+          // Null is the default.
+          const mph =
+            req.body.hardHitMph === null
+              ? null
+              : clean(asHardHitMph, req.body.hardHitMph)
+          const choice =
+            req.body.hardHitChoice == null
+              ? null
+              : clean(asHardHitChoice, req.body.hardHitChoice)
+          // A choice its page has made another after is dropped, however late
+          // it arrives: the later one has been taken. Recorded even when the
+          // speed is the stored one, which an older choice would change.
+          const taken =
+            choice == null ||
+            (
+              await trx
+                .updateTable('divisions')
+                .set({
+                  hard_hit_page: choice.page,
+                  hard_hit_choice: choice.nth
+                })
+                .where('id', '=', ref.id)
+                .where(eb =>
+                  eb.or([
+                    eb('hard_hit_page', 'is distinct from', choice.page),
+                    eb('hard_hit_choice', '<', choice.nth)
+                  ])
+                )
+                .executeTakeFirst()
+            ).numUpdatedRows > 0n
+          if (taken) {
+            const changed = await trx
+              .updateTable('divisions')
+              .set({ hard_hit_mph: mph, updated_at: clock.now() })
+              .where('id', '=', ref.id)
+              .where('hard_hit_mph', 'is distinct from', mph)
+              .executeTakeFirst()
+            // Its games with a radar reading were counted by the old speed.
+            if (changed.numUpdatedRows > 0n) await wakeGameStats(trx)
+          }
         }
         if (Object.hasOwn(req.body ?? {}, 'gameRules')) {
           // A league's, a division's or a team's preset and overrides,

@@ -94,6 +94,7 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import type { HardHitChoice } from './hardHit'
 import {
   asLeagueFieldWindows,
   type LeagueFieldWindows
@@ -3913,6 +3914,8 @@ export interface RequestOptions {
   background?: boolean
   /** Cancels the call; a cancelled call is not the network going away. */
   signal?: AbortSignal
+  /** The browser finishes sending it after its page has closed. */
+  keepalive?: boolean
   /**
    * Gives up as `offline` once `REQUEST_DEADLINE_MS` pass with no answer
    * begun, as if the request never left the device. On by default for a
@@ -6108,6 +6111,10 @@ export class TeamStationClient {
        * team follows its division's again.
        */
       playingTimeRules?: PlayingTimeRules | null
+      /** A division's own hard-hit speed, in mph; null is the default. */
+      hardHitMph?: number | null
+      /** Which of its page's choices that speed is: an older one is dropped. */
+      hardHitChoice?: HardHitChoice
       /**
        * Moves a division into another season of its league, for the league's
        * admins; null takes it out of its season, back to its league. Dates
@@ -6118,13 +6125,15 @@ export class TeamStationClient {
       datesOverridden?: false
       /** A league's, division's or team's stored Game Rules; null clears them. */
       gameRules?: StoredGameRules | null
-    }
+    },
+    options?: RequestOptions
   ): Promise<PublicGroup> {
     return await this.request(
       'PUT',
       `/groups/${ref.kind}/${encodeURIComponent(ref.id)}`,
       asPublicGroup,
-      fields
+      fields,
+      options
     )
   }
 
@@ -9969,6 +9978,7 @@ export class TeamStationClient {
         // development.
         credentials: 'include',
         body: bytes != null ? new Uint8Array(bytes) : json,
+        ...(options.keepalive === true ? { keepalive: true } : {}),
         ...(signal == null ? {} : { signal })
       })
       if (deadline == null) response = await sent

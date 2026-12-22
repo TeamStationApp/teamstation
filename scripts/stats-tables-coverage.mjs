@@ -85,9 +85,14 @@ const tsSuites = [
   'src/server/stats/plateAppearances.test.ts',
   'src/server/stats/rows.integration.test.ts',
   'src/server/statsBuilder/builder.integration.test.ts',
+  'src/server/statsBuilder/request.integration.test.ts',
   'src/server/statsBuilder/main.integration.test.ts',
   'src/server/events/radarSpeeds.integration.test.ts',
-  'src/app/field/fieldModel.test.ts'
+  'src/app/field/fieldModel.test.ts',
+  'src/common/hardHit.test.ts',
+  'src/server/groups/hardHitSpeed.integration.test.ts',
+  'src/server/groups/publicSummary.integration.test.ts',
+  'src/server/routes/seasons.integration.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */
@@ -138,7 +143,14 @@ const appSuites = [
   'src/app/screens/teamRoster.test.tsx',
   'src/app/screens/PlayerScreen.advanced.test.tsx',
   'src/app/chat/GuardianPickerModal.test.tsx',
-  'src/app/chat/PersonMessageButton.test.tsx'
+  'src/app/chat/PersonMessageButton.test.tsx',
+  // A division's hard-hit speed, and what comes and goes on its settings.
+  'src/app/screens/GroupSettingsScreen.test.tsx',
+  'src/app/screens/GroupSettingsScreen.hardHit.test.tsx',
+  'src/app/screens/settingsPeople.test.tsx',
+  'src/app/screens/relationshipAccess.test.tsx',
+  'src/app/screens/DivisionPracticesScreen.test.tsx',
+  'src/app/screens/PlayingTimeRulesScreen.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
