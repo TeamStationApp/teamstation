@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { ExistingPlayerAnswer, RosterEntry } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { ExistingRosterPlayer } from '../../common/playerSettings'
 import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
 import { candidate, FakeCandidateClient } from '../../test/fakeCandidateClient'
@@ -85,8 +87,10 @@ async function open({
   roster = async () => ({ entry: entryOf(9001), noticeId: 'req_1' }),
   guest = async () => ({ entry: entryOf(9002), noticeId: null }),
   withClient = true,
-  dismissMs = 0
+  dismissMs = 0,
+  session = scoringSession(gameFixture)
 }: {
+  session?: ScoringSessionState
   rights?: Record<string, boolean>
   roster?: () => Promise<ExistingPlayerAnswer>
   guest?: () => Promise<ExistingPlayerAnswer>
@@ -108,7 +112,7 @@ async function open({
       <ThemeProvider>
         <ModalPresenceProvider presence={presence}>
           <RosterEditor
-            state={initialScoringState(scoringSession(gameFixture))}
+            state={initialScoringState(session)}
             {...(rights == null ? {} : { canEditTeams: rights })}
             {...(withClient ? { client: fake.client } : {})}
             onAddExistingRosterPlayer={async (teamId, body) => {

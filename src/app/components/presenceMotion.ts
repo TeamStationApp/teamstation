@@ -13,6 +13,8 @@ import {
   type AnimationObject,
   type BaseAnimationBuilder,
   type ComplexAnimationBuilder,
+  type CSSTransitionProperties,
+  cubicBezier,
   defineAnimation,
   Easing,
   type EasingFunctionFactory,
@@ -442,6 +444,26 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
     },
     [reduced]
   )
+}
+
+/**
+ * A look that changes where it stands (a toggle's colours, a row dimmed while
+ * its pick is sent): a Reanimated CSS transition of the properties named,
+ * `FADE_IN_MS` on `EASE_OUT`'s curve, on the UI thread natively and as a CSS
+ * transition on the web. It only blends, so it is the motion with Reduce
+ * Motion on as well. For an `Animated` view's style.
+ */
+export function stateTransition(
+  ...properties: Array<'opacity' | 'backgroundColor' | 'borderColor' | 'color'>
+): CSSTransitionProperties {
+  return {
+    // `color` is a text's own, which Reanimated's type of a property common
+    // to every style leaves out; it transitions on a text all the same.
+    transitionProperty:
+      properties as CSSTransitionProperties['transitionProperty'],
+    transitionDuration: FADE_IN_MS,
+    transitionTimingFunction: cubicBezier(0.2, 0.9, 0.3, 1)
+  }
 }
 
 /**

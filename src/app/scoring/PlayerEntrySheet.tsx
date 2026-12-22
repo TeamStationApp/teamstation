@@ -20,6 +20,7 @@ import { RosterSelector } from './RosterSelector'
 import { ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { ScoringTextInput } from './ScoringTextInput'
+import type { Position } from './scoringTypes'
 import { HeldSheet } from './useHeldSheet'
 
 /** What Add to Roster and Add as Pool Player send for an existing player. */
@@ -55,6 +56,7 @@ export function PlayerEntrySheet({
   existing,
   ownIdentity = false,
   ownBats = null,
+  offeredPositions,
   onAdd
 }: {
   onClose: () => void
@@ -74,6 +76,8 @@ export function PlayerEntrySheet({
   ownIdentity?: boolean
   /** Their own bat side, unknown included: a draft's is a guess for scoring. */
   ownBats?: 'left' | 'right' | 'switch' | null
+  /** The fielding positions the game offers (its rules'); the nine by default. */
+  offeredPositions?: readonly Position[]
   /** Create Player and Edit Player; unused with `existing`. */
   onAdd?: (draft: PlayerDraft) => void | Promise<void>
 }): React.ReactElement {
@@ -411,6 +415,9 @@ export function PlayerEntrySheet({
             </Text>
             <PlayerPositionField
               positions={draft.positions}
+              {...(offeredPositions == null
+                ? {}
+                : { offered: offeredPositions })}
               onToggle={position => {
                 setDraft(previous => ({
                   ...previous,

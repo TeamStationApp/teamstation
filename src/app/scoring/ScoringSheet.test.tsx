@@ -5,9 +5,18 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context'
 
+import { endModalAnimations } from '../../test/heldSheets'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { NOTICE_TEXT_AREA } from './scoringControlStyle'
-import { ScoringNoticeBand, ScoringSheet } from './ScoringSheet'
+import {
+  ScoringNoticeBand,
+  ScoringSheet,
+  ScoringSheetPresence
+} from './ScoringSheet'
 
 interface Fiber {
   memoizedProps: Record<string, unknown> | null
@@ -273,5 +282,73 @@ describe('the scoring sheet’s notice slot', function () {
       )
     })
     expect(probed().band).equals(0)
+  })
+})
+
+describe('a scoring sheet put away by no longer drawing it', function () {
+  let host: HTMLDivElement
+  let root: Root
+  beforeEach(function () {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+  })
+  // Under a shell whose modals take their time to go, as the app's do: a
+  // sheet goes once its modal says it has gone (`ended`), not at once.
+  const presence = createModalPresence(1000)
+  const draw = async (open: boolean, words: string): Promise<void> => {
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <ModalPresenceProvider presence={presence}>
+            <ScoringSheetPresence open={open}>
+              {() => (
+                <ScoringSheet title="All rules" onClose={() => undefined}>
+                  <Text>{words}</Text>
+                </ScoringSheet>
+              )}
+            </ScoringSheetPresence>
+          </ModalPresenceProvider>
+        </ThemeProvider>
+      )
+    })
+  }
+  /** The modal's slide out ends, as a browser says and jsdom does not. */
+  const ended = async (): Promise<void> => {
+    await act(async () => {
+      endModalAnimations()
+    })
+  }
+  const words = (): string => document.body.textContent ?? ''
+
+  it('stays drawn as it was last open while it goes, then is taken away', async function () {
+    await draw(true, 'Run limit 5')
+    expect(words()).contains('Run limit 5')
+    // Closed: the sheet stays as it last stood while its modal leaves.
+    await draw(false, 'Run limit 7')
+    expect(words()).contains('Run limit 5')
+    expect(words()).not.contains('Run limit 7')
+    await ended()
+    expect(words()).not.contains('Run limit 5')
+  })
+
+  it('comes back when it is opened again as it goes', async function () {
+    await draw(true, 'Run limit 5')
+    await draw(false, 'Run limit 5')
+    await draw(true, 'Run limit 6')
+    expect(words()).not.contains('Run limit 6')
+    await ended()
+    expect(words()).contains('Run limit 6')
+  })
+
+  it('draws nothing while it was never open', async function () {
+    await draw(false, 'Run limit 5')
+    expect(words()).not.contains('Run limit 5')
   })
 })

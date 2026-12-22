@@ -32,6 +32,8 @@ export interface SetupToast {
   message?: string
   onSetLineup?: () => void
   onAcceptLineup?: () => void
+  /** The filled button's words in place of "Set Lineup": "Answer", say. */
+  actionLabel?: string
 }
 interface InstructionToastProps {
   setup?: SetupToast
@@ -42,8 +44,11 @@ interface InstructionToastProps {
   remainingMs?: number
   canFinish?: boolean
   onFinish?: () => void
-  bounds?: ScoreboardBounds
   compact?: boolean
+}
+
+interface InstructionToastProps extends ToastBodyProps {
+  bounds?: ScoreboardBounds
   /** The highest the toast may start, clear of ☰: 62 on the web. */
   minTop?: number
   /** Keeps the toast below whatever sits above it — the dictation log. */
@@ -349,7 +354,7 @@ function LineupMessage({
                 fontFamily: theme.semiBoldTextFont
               }}
             >
-              Set Lineup
+              {setup.actionLabel ?? 'Set Lineup'}
             </Text>
           </Pressable>
         </View>

@@ -34,6 +34,7 @@ describe('the scoring notice bar', function () {
   let reduced: boolean
   let stands: boolean
   let presence: ReturnType<typeof createModalPresence>
+  const done: string[] = []
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
@@ -64,6 +65,9 @@ describe('the scoring notice bar', function () {
                   : undefined
               }
               onSettled={() => undefined}
+              onRuleDone={id => {
+                done.push(id)
+              }}
             />
           </ThemeProvider>
         </ModalPresenceProvider>
@@ -348,5 +352,113 @@ describe('the scoring notice bar', function () {
       if (slot != null)
         expect(slot.parentElement?.lastElementChild).equals(slot)
     }
+  })
+
+  const ruleText = (): HTMLElement | null =>
+    host.querySelector<HTMLElement>('[data-testid="scoringRuleNoticeText"]')
+  /** The Done pill on show, not one in words that gave way to the next. */
+  const donePill = (): HTMLElement | null =>
+    [
+      ...host.querySelectorAll<HTMLElement>(
+        '[data-testid="scoring-rule-notice-done"]'
+      )
+    ].find(node => node.closest('[aria-hidden="true"]') == null) ?? null
+
+  it('holds a rule notice with its Done pill at the right, its text clear of the pill, until Done', async () => {
+    done.splice(0)
+    await draw({
+      kind: 'rule',
+      id: '7',
+      text: 'Run limit reached — 5 runs. Side retired.'
+    })
+    const pill = donePill()!
+    expect(pill.textContent).equals('Done')
+    // 320 less the 72-point pill and an 8-point gap each side of it.
+    expect(ruleText()!.style.width).equals('232px')
+    expect(ruleText()!.textContent).includes('Run limit reached')
+    // The strip passes touches through only around its button (box-none).
+    expect(strip().className).not.equals('')
+    expect(getComputedStyle(pill).pointerEvents).not.equals('none')
+    await act(async () => {
+      pill.click()
+    })
+    expect(done).deep.equals(['7'])
+    // A report has no button and takes no touch.
+    await draw(report('Saving…'))
+    expect(donePill()).equals(null)
+    expect(getComputedStyle(bar()!).pointerEvents).equals('none')
+  })
+
+  const rule: ScoringNotice = {
+    kind: 'rule',
+    id: '9',
+    text: 'Over the home-run limit — batter out, inning over.'
+  }
+
+  it('slides a rule notice away after Done as it came, its text and Done pill where they stood, hidden and untouched', async () => {
+    reduced = false
+    done.splice(0)
+    await draw(rule)
+    // It comes up through the strip, not in one jump.
+    expect(below()).greaterThan(20)
+    await settle(50)
+    expect(below()).greaterThan(0).and.lessThan(40)
+    await settle(250)
+    expect(below()).equals(0)
+    await draw(null)
+    // Going, it is drawn as it was: the text clear of the Done pill.
+    expect(ruleText()?.style.width).equals('232px')
+    expect(ruleText()?.textContent).includes('Over the home-run limit')
+    const pill = host.querySelector<HTMLElement>(
+      '[data-testid="scoring-rule-notice-done"]'
+    )!
+    expect(pill.textContent).equals('Done')
+    expect(getComputedStyle(pill).pointerEvents).equals('none')
+    expect(strip().getAttribute('aria-hidden')).equals('true')
+    await act(async () => {
+      pill.click()
+    })
+    expect(done).deep.equals([])
+    // It slides down the way it came, and goes once it is below the strip.
+    await settle(40)
+    expect(below()).greaterThan(0).and.lessThan(40)
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+
+  it('with Reduce Motion on, fades a rule notice in and out where it stands, rather than sliding, and lets it go when its fade ends', async () => {
+    reduced = true
+    await draw(rule)
+    await settle(40)
+    // No slide: it stands in the strip, fading in from nothing.
+    expect(Number(strip().style.opacity)).greaterThan(0).and.lessThan(1)
+    expect(below()).equals(0)
+    await settle(250)
+    expect(strip().style.opacity).equals('1')
+    await draw(null)
+    // Going, it is drawn as it was, read by nobody and untouched.
+    expect(strip().getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(strip()).pointerEvents).equals('none')
+    await settle(30)
+    expect(Number(strip().style.opacity)).lessThan(1)
+    expect(below()).equals(0)
+    expect(host.textContent).includes('Over the home-run limit')
+    await settle(250)
+    expect(host.textContent).equals('')
+  })
+
+  it('keeps a rule notice and its Done pill in the text area, clear of a 48-point bottom inset', async () => {
+    await draw(
+      { kind: 'rule', id: '8', text: 'Over the home-run limit — batter out.' },
+      48
+    )
+    const row = ruleText()!.parentElement!
+    // The row is the 40-point text area at the strip's top; the inset under
+    // it is where Android's navigation buttons take a tap.
+    expect(getComputedStyle(row).height).equals('40px')
+    expect(getComputedStyle(row).flexGrow).not.equals('1')
+    expect(
+      row.querySelector('[data-testid="scoring-rule-notice-done"]')
+    ).not.equals(null)
   })
 })

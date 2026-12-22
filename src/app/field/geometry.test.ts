@@ -98,8 +98,9 @@ describe('stadium depth and camera regression', function () {
         expect(lamp.instance.rotation.y).equals(0)
         expect(Math.abs(lamp.instance.position.x) + 0.675).lessThan(7.5)
       }
+      // Two per template: the nine, the three runners and SF.
       const numbers = renderer.scene.findAllByProps({ name: 'jersey-number' })
-      expect(numbers.length).equals(24)
+      expect(numbers.length).equals(26)
       expect(
         renderer.scene.findAll(
           node =>

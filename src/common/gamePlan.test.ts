@@ -277,6 +277,22 @@ describe('game plan model', function () {
       expect(planHasPositions({ rows: [] })).equals(false)
     })
 
+    it('counts only the positions the team fields: a Baseball plan of SF alone is off, a ten-fielder plan’s SF counts', function () {
+      const sfOnly = plan([[ruth, ['SF', '', 'EF']]])
+      expect(planHasPositions(sfOnly)).equals(false)
+      expect(planHasPositions(sfOnly, TEN)).equals(true)
+      expect(planHasPositions(plan([[ruth, ['', 'EF']]]), TEN)).equals(false)
+      expect(planHasPositions(plan([[ruth, ['', 'EF']]]), ELEVEN)).equals(true)
+      expect(asGamePlan({ ...sfOnly, enabled: true }).enabled).equals(false)
+      expect(planColumn(sfOnly, 1)).deep.equals([])
+      expect(planColumn(sfOnly, 1, TEN)).deep.equals([
+        { player: ruth, cell: 'SF' }
+      ])
+      const column = [{ player: ruth, cell: 'SF' as const }]
+      expect(columnPlan(column).enabled).equals(false)
+      expect(columnPlan(column, TEN).enabled).equals(true)
+    })
+
     it('keeps a stored SF or EF cell', function () {
       expect(
         asGamePlan(sent([['SF', 'EF', 'P']], true)).rows[0].cells

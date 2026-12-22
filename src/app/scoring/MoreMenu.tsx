@@ -1,15 +1,20 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { menuTime } from './controlDim'
 import type { Point } from './menuAim'
+import { MenuPanel, settledTop } from './MenuPanel'
 import {
+  HIT_BATTER,
   MORE_GROUPS,
-  type MoreAction,
   moreEligibility,
-  type MoreInput
+  moreInputOf,
+  moreShown
 } from './moreActions'
 import type { MoreMenuProps } from './moreMenuProps'
+import { moreLabel } from './ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_HEIGHT,
@@ -24,15 +29,7 @@ import { useEdgeScroll } from './useEdgeScroll'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
-/** The rows that open a submenu to their right. */
-const SUBMENUS: readonly string[] = [BASE]
-
-/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
-function inputOf(key: string): MoreInput {
-  const base = Number(key)
-  if ([1, 2, 3].includes(base)) return { action: BASE, base }
-  return { action: key as MoreAction }
-}
+const inputOf = moreInputOf
 
 /**
  * More's menu in the browser: a tap or a press dragged up opens it over the
@@ -47,6 +44,11 @@ export function MoreMenu({
   onChoose
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
+  const rules = rulesOf(state.session).rules
+  // The rows that open a submenu to their right: a hit batter's too, where
+  // the rules count him a ball or a strike.
+  const SUBMENUS: readonly string[] =
+    rules.hitBatter === 'ballOrStrike' ? [BASE, HIT_BATTER] : [BASE]
   const [open, setOpen] = useState(false)
   const { drawn, opening, neverDrawn, gone } = useDrawnPanels(open, onPanels)
   /** The row whose submenu is open, if one is. */

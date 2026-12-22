@@ -19,6 +19,8 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GamePlan, PlanCell } from '../../common/gamePlan'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
@@ -70,7 +72,12 @@ import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
+import {
+  battingOrders,
+  CoachGameScreen,
+  lineupsBody,
+  planContextOf
+} from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
 let root: Root | undefined
@@ -4127,5 +4134,30 @@ describe('leaving Coach Game with changes not saved', function () {
     expect(
       document.querySelector('[data-testid="Unsaved changes"]')!.textContent
     ).not.includes(lstrings.dictation_working)
+  })
+})
+
+describe('the Plan tab’s context', function () {
+  it('carries how many the team fields under the game’s rules', function () {
+    const session = createDevelopmentSession(
+      gameFixture,
+      roster('away'),
+      roster('home')
+    )
+    expect(planContextOf(HOME_PLAN, session).fielders).equals(9)
+    const ipride = resolveGameRules([
+      { level: 'division', stored: { preset: 'ipride.C' } }
+    ])
+    const softball: GameState = {
+      ...session,
+      gameData: {
+        ...session.gameData,
+        rules: rulesForGame({ homeRules: ipride, awayRules: ipride })
+      }
+    }
+    expect(planContextOf(HOME_PLAN, softball)).deep.include({
+      fielders: 10,
+      status: 'scheduled'
+    })
   })
 })

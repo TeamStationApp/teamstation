@@ -3,22 +3,32 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import {
   type DictatedAction as ScoringAction,
   namesFieldersById,
+  promptContext,
   type ScoringAction as EngineAction,
   toolSchema
 } from '../../common/scoring/actions'
 import { depthOf } from '../../common/scoring/dictatedDepth'
+import { playerRef } from '../../common/scoring/lineup'
 import { writtenTag } from '../../common/scoring/playerTags'
 import {
   type PlayerSaid,
+  rosterPrompt,
   rosterToolSchema,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import type { GameState } from '../../common/scoring/state'
 import { placePhrases } from '../../test/dictationPlacePhrases'
 import { choiceRelayPhrases } from '../../test/fieldersChoicePhrases'
+import { gameFixture } from '../../test/gameFixture'
+import { scoringSession } from '../../test/scoringSession'
 import { Interpretation, type Turn } from './interpreter'
 
 /**
@@ -2043,5 +2053,136 @@ const BLAKE = 2
           dumped
         ).equals(false)
       })
+  }
+)
+
+/**
+ * An iPride Division C game as the app sends it: its own tools
+ * (`toolSchema` of its rules, no steal), its rules in the context
+ * (`promptContext`'s rules lines) and its count starting 1-1, one courtesy
+ * foul with two strikes and a foul after it an out.
+ */
+const IPRIDE_C = rulesForGame({
+  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+})
+
+function iprideGame(input: {
+  strikes?: number
+  runnerOnFirst?: boolean
+}): GameState {
+  const state = scoringSession(gameFixture)
+  state.gameData.rules = IPRIDE_C
+  const line = state.liveData.linescore
+  line.balls = IPRIDE_C.rules.startBalls
+  line.strikes = input.strikes ?? IPRIDE_C.rules.startStrikes
+  if (input.runnerOnFirst === true) line.offense.first = playerRef(state, 5)
+  return state
+}
+
+async function sayIpride(state: GameState, said: string): Promise<Turn> {
+  const endpoint = keys
+  if (endpoint == null) throw new Error('no key')
+  const ask = async (): Promise<Turn> =>
+    await new Interpretation(
+      {
+        apiKey: endpoint.apiKey,
+        model: 'claude-haiku-5-5',
+        api: 'messages',
+        baseUrl: endpoint.baseUrl,
+        tools: toolSchema(IPRIDE_C).filter(tool => tool.name !== 'lineup'),
+        rosterTools: rosterToolSchema(IPRIDE_C),
+        rules: IPRIDE_C
+      },
+      `${promptContext(state)}\nROSTERS\n${rosterPrompt(state, ['away', 'home'])}`,
+      said
+    ).start()
+  const first = await ask()
+  return scoreable(first) ? first : await ask()
+}
+
+;(live ? describe : describe.skip)(
+  'dictation prompt cases: an iPride Division C game, Haiku 5.5',
+  function () {
+    this.timeout(180_000)
+
+    it('scores "Foul ball, he\'s out." with two strikes as the foul, not a caught foul or a ball in play', async function () {
+      const turn = await sayIpride(
+        iprideGame({ strikes: 2 }),
+        "Foul ball, he's out."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(action => action.type === 'pitch' && action.call === 'F'),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'ballInPlay' ||
+            (action.type === 'result' && action.foulCaught === true)
+        ),
+        dumped
+      ).equals(false)
+    })
+
+    it('scores "Courtesy foul." with two strikes as one foul and nothing more', async function () {
+      const turn = await sayIpride(iprideGame({ strikes: 2 }), 'Courtesy foul.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.map(action =>
+          action.type === 'pitch' ? `pitch ${action.call}` : action.type
+        ),
+        dumped
+      ).deep.equals(['pitch F'])
+    })
+
+    it('scores "Illegal pitch." as the illegal pitch, not a balk', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        'Illegal pitch.'
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'batteryEvent' && action.kind === 'illegal_pitch'
+        ),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action => action.type === 'batteryEvent' && action.kind === 'balk'
+        ),
+        dumped
+      ).equals(false)
+    })
+
+    it('answers "He steals second." with "Stealing is off in this game." and scores no steal', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        'He steals second.'
+      )
+      const dumped = JSON.stringify(turn)
+      const actions = turn.kind === 'actions' ? turn.actions : []
+      // No steal survives, whether the model called one or not.
+      expect(
+        actions.some(
+          action =>
+            action.type === 'baseRunning' &&
+            (action.kind === 'steal' || action.kind === 'caught_stealing')
+        ),
+        dumped
+      ).equals(false)
+      // A steal the model did call comes back dropped with the game's words.
+      if (turn.kind === 'actions' && turn.dropped.length > 0)
+        expect(
+          turn.dropped.map(item => item.message),
+          dumped
+        ).includes('Stealing is off in this game.')
+    })
   }
 )

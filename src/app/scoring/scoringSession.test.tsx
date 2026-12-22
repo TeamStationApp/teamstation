@@ -1330,9 +1330,9 @@ describe('swapping from the scoring menu', function () {
     }
   })
 
-  it('offers no swap of a game scored outside TeamStation or withdrawn, and says why', async function () {
+  it('offers no swap of a game not scored play by play in TeamStation or withdrawn, and says why', async function () {
     for (const [openedSwap, subtext] of [
-      ['scoredElsewhere', 'scored outside TeamStation'],
+      ['scoredElsewhere', 'not scored play by play in TeamStation'],
       ['withdrawn', 'game was withdrawn']
     ] as const) {
       const screen = await swappable({ openedSwap })
@@ -1542,7 +1542,7 @@ describe('the scoring open, from what the phone stored', function () {
         batters: people,
         defense: Object.fromEntries(
           POSITIONS.map((position, index) => [position, people[index]])
-        ) as Lineup['defense']
+        )
       }
     }
     let told: ((change: StoredChange) => void) | undefined

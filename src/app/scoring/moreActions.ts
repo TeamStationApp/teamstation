@@ -1,5 +1,11 @@
 import { shortName } from '../../common/scoring/actions'
-import { moreEligibility as gameEligibility } from '../../common/scoring/rules'
+import { rulesOf } from '../../common/scoring/gameRules'
+import {
+  moreEligibility as gameEligibility,
+  RULED_OUT
+} from '../../common/scoring/rules'
+import { lstrings } from '../locales/strings'
+import { OWN_BALL } from './ruleLabels'
 import { moreEvents } from './scoringContract'
 import { accepted, act, settleRunners } from './scoringFlow'
 import { checkpointsFor, draftAt } from './scoringMachine'
@@ -14,7 +20,7 @@ import type { ScoringEvent, ScoringState } from './scoringTypes'
  * Play's menus (`doublePlay`), not here.
  */
 export const MORE_GROUPS = [
-  { label: 'Between pitches', actions: ['Balk'] },
+  { label: 'Between pitches', actions: ['Balk', 'Illegal Pitch'] },
   {
     label: "Didn't see it",
     actions: [
@@ -29,31 +35,88 @@ export const MORE_GROUPS = [
       'Hit by Pitch',
       'Intentional Walk',
       "Catcher's Interference",
-      'Dropped Third Strike'
+      'Dropped Third Strike',
+      OWN_BALL
     ]
   }
 ] as const
-export type MoreAction = keyof typeof moreEvents
+/** A More row: an engine play, or the batter hit by his own ball. */
+export type MoreAction = keyof typeof moreEvents | typeof OWN_BALL
 export interface MoreInput {
   action: MoreAction
   base?: number
   playerId?: number
   destinations?: Record<number, number>
+  /** A hit batter who takes a ball or a strike: the pitch was in his zone. */
+  inZone?: boolean
 }
+/**
+ * Why a More row cannot be chosen now, or undefined when it can. The own-ball
+ * row, which the engine does not name, is ruled out unless the game's rules
+ * strike a two-strike batter out on it; the engine answers every other row.
+ */
 export function moreEligibility(
   state: ScoringState,
   action: MoreAction
 ): string | undefined {
+  if (
+    action === OWN_BALL &&
+    !rulesOf(state.session).rules.ownBallStrikeWithTwoStrikes
+  )
+    return RULED_OUT
   if (!playSettled(state)) return 'Finish the current play first'
+  if (action === OWN_BALL)
+    return state.session.liveData.plays.currentPlay == null
+      ? 'Choose the next batter first'
+      : undefined
   return gameEligibility(state.session, action)
+}
+const BASE = 'Put Batter on Base'
+/** The row a hit batter's Ball / Strike submenu hangs from. */
+export const HIT_BATTER = 'Hit by Pitch'
+/**
+ * What a More menu key asks for: an action, a base for Put Batter on Base
+ * (`1`–`3`), or a hit batter's ball or strike (`hit-ball`, `hit-strike`).
+ */
+export function moreInputOf(key: string): MoreInput {
+  const base = Number(key)
+  if ([1, 2, 3].includes(base)) return { action: BASE, base }
+  if (key === 'hit-ball' || key === 'hit-strike')
+    return { action: HIT_BATTER, inZone: key === 'hit-strike' }
+  return { action: key as MoreAction }
+}
+/** Whether a More row is drawn: rows the game's rules turn off are not. */
+export function moreShown(state: ScoringState, action: MoreAction): boolean {
+  return moreEligibility(state, action) !== RULED_OUT
 }
 export function moreReducer(
   state: ScoringState,
   event: Extract<ScoringEvent, { type: 'MORE' }>
 ): ScoringState {
-  const { action, base, playerId } = event.input
-  if (!(action in moreEvents) || moreEligibility(state, action) != null)
+  const { action, base, playerId, inZone } = event.input
+  if (
+    (!(action in moreEvents) && action !== OWN_BALL) ||
+    moreEligibility(state, action) != null
+  )
     return state
+  // Pitches, not plays: the batter hit by his own ball, and a hit batter
+  // the rules count a ball or a strike.
+  if (action === OWN_BALL)
+    return accepted(state, action, next => {
+      act(next, { type: 'pitch', call: 'U' })
+      settleRunners(next)
+    })
+  if (action === 'Hit by Pitch' && inZone != null)
+    return accepted(
+      state,
+      inZone
+        ? lstrings.scoring_more_hit_strike
+        : lstrings.scoring_more_hit_ball,
+      next => {
+        act(next, { type: 'result', eventType: 'hit_by_pitch', inZone })
+        settleRunners(next)
+      }
+    )
   if (action === 'Wild Pitch' || action === 'Passed Ball')
     return {
       ...state,
@@ -87,6 +150,8 @@ export function moreReducer(
       return
     }
     if (action === 'Balk') act(next, { type: 'batteryEvent', kind: 'balk' })
+    else if (action === 'Illegal Pitch')
+      act(next, { type: 'batteryEvent', kind: 'illegal_pitch' })
     else if (action === 'Put Batter on Base')
       act(next, {
         type: 'result',

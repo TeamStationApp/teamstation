@@ -8,7 +8,12 @@ import {
   keepsAtBat,
   type ScoringAction
 } from '../../common/scoring/actions'
-import { overrideOf, trajectoryOf } from '../../common/scoring/rules'
+import { rulesOf } from '../../common/scoring/gameRules'
+import {
+  countAfterPitch,
+  overrideOf,
+  trajectoryOf
+} from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
 import {
   ALL_POSITIONS,
@@ -76,7 +81,8 @@ const PITCHES: Record<string, string> = {
   S: 'swinging strike',
   F: 'foul',
   T: 'foul tip',
-  L: 'foul bunt'
+  L: 'foul bunt',
+  U: 'hit by own ball'
 }
 
 function capital(text: string): string {
@@ -147,28 +153,65 @@ function pitchWords(
   return capital(words.join(', '))
 }
 
+/** A batter's count as the history reads it: balls, strikes and courtesy fouls used. */
+interface BatterCount {
+  balls: number
+  strikes: number
+  courtesyFoulsUsed?: number
+}
+
 /**
- * The batter's own event, when the pitches alone end his turn: ball four or
- * strike three, counted from the game before the edit.
+ * The count a batter's turn is read from: the game's own count when he is
+ * the one at bat before the edit, otherwise the game's start count with no
+ * courtesy foul used.
+ */
+function countFor(
+  before: GameState,
+  batter: number | undefined,
+  current: number | undefined
+): BatterCount {
+  if (batter === current) return before.liveData.linescore
+  const { startBalls, startStrikes } = rulesOf(before).rules
+  return { balls: startBalls, strikes: startStrikes, courtesyFoulsUsed: 0 }
+}
+
+/**
+ * The batter's own event, when the pitches alone end his turn: a walk at the
+ * game's balls for a walk or a strikeout at its strikes for an out, counted
+ * from the game before the edit by the game's own pitch rules. A foul-out,
+ * a two-strike own ball or a foul after the courtesy fouls "strikes out".
  */
 function pitchEnding(
-  count: { balls: number; strikes: number },
+  game: GameState,
+  count: BatterCount,
   pitches: ReadonlyArray<Extract<ScoringAction, { type: 'pitch' }>>
-): 'walks' | 'strikes out swinging' | 'strikes out looking' | undefined {
+):
+  | 'walks'
+  | 'strikes out'
+  | 'strikes out swinging'
+  | 'strikes out looking'
+  | undefined {
+  const rules = rulesOf(game).rules
   let { balls, strikes } = count
+  let courtesyFoulsUsed = count.courtesyFoulsUsed ?? 0
   for (const pitch of pitches) {
-    if (pitch.call === 'B') {
+    const counted = countAfterPitch(
+      { strikes, courtesyFoulsUsed },
+      pitch.call,
+      rules
+    )
+    if (counted.courtesyFoulUsed === true) courtesyFoulsUsed++
+    if (counted.add === 'ball') {
       balls++
-      if (balls === 4) return 'walks'
-    } else if (pitch.call === 'C' || pitch.call === 'S' || pitch.call === 'T') {
+      if (balls >= rules.ballsForWalk) return 'walks'
+    } else if (counted.add === 'strike') {
       strikes++
-      if (strikes === 3)
-        return pitch.call === 'C'
-          ? 'strikes out looking'
-          : 'strikes out swinging'
-    } else if ((pitch.call === 'F' && strikes < 2) || pitch.call === 'L') {
-      strikes = Math.min(3, strikes + 1)
-      if (strikes === 3) return 'strikes out swinging'
+      if (strikes >= rules.strikesForOut)
+        return counted.detail != null
+          ? 'strikes out'
+          : pitch.call === 'C'
+            ? 'strikes out looking'
+            : 'strikes out swinging'
     }
   }
   return undefined
@@ -210,6 +253,19 @@ function runnerWords(
     }
   }
   return lines
+}
+
+/**
+ * Whether the play `batter` batted in, in the game after the edit, is a home
+ * run past his team's limit (`ts_hr_over_limit`): the latest play he batted
+ * in, read from the end.
+ */
+function overTheLimit(after: GameState, batter: number): boolean {
+  const { currentPlay, allPlays } = after.liveData.plays
+  let play = currentPlay?.matchup.batter.id === batter ? currentPlay : undefined
+  for (let i = allPlays.length - 1; play == null && i >= 0; i--)
+    if (allPlays[i].matchup.batter.id === batter) play = allPlays[i]
+  return play?.result.eventType === 'ts_hr_over_limit'
 }
 
 /**
@@ -279,7 +335,11 @@ export function describePlay(
         : words.direction(fielder)
     const to = direction == null ? '' : ` to ${direction}`
     const hit = HITS[result.eventType]
-    if (hit != null) {
+    if (overTheLimit(after, batter)) {
+      // The engine makes a home run past the team's limit the batter's out,
+      // whatever was posted, as the narration and the rule notice say.
+      primary = `${name} out, home run over the limit`
+    } else if (hit != null) {
       primary = `${name} ${trajectory == null ? '' : `${trajectory} `}${hit}${to}`
       // Thrown out stretching it.
       if (batterOut != null) {
@@ -356,14 +416,11 @@ export function describePlay(
       ) ?? actions.find(action => action.type === 'lineup')
     const flow = actions.find(action => action.type === 'gameFlow')
     // A walk or strikeout the pitches came to leads, with the running after.
-    const count =
-      batter === words.batter()
-        ? before.liveData.linescore
-        : { balls: 0, strikes: 0 }
+    const count = countFor(before, batter, words.batter())
     const pitchEnd =
       batter == null || pitches.length === 0
         ? undefined
-        : pitchEnding(count, pitches)
+        : pitchEnding(before, count, pitches)
     if (running?.type === 'baseRunning') {
       const told = (
         action: Extract<ScoringAction, { type: 'baseRunning' }>
@@ -409,12 +466,9 @@ export function describePlay(
           secondary.push(`on ${pitchWords(pitches).toLowerCase()}`)
       }
     } else if (pitches.length > 0) {
-      // A new batter's count starts at nothing.
-      const count =
-        batter === words.batter()
-          ? before.liveData.linescore
-          : { balls: 0, strikes: 0 }
-      const ending = batter == null ? undefined : pitchEnding(count, pitches)
+      // A new batter's count starts at the game's start count.
+      const ending =
+        batter == null ? undefined : pitchEnding(before, count, pitches)
       if (ending != null && batter != null) {
         primary = `${words.name(batter)} ${ending}`
         if (includePitchClause && pitches.length > 1)

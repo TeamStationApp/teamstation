@@ -13,6 +13,7 @@ import {
   homeRunLanding,
   OUTFIELD_RADIUS
 } from '../field/stadiumBoundary'
+import { homeRunQuestion } from './battedBall'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { scoringFieldPlayers } from './scoringMotion'
@@ -37,6 +38,19 @@ function homer(state: ScoringState, outside: boolean): ScoringState {
     landingHeight: outside ? 7.75 : undefined,
     generation: state.generation
   })
+  // Under a home-run limit the scorer says the kind the landing gave, and
+  // confirms the out of one past the limit.
+  if (homeRunQuestion(state) === 'kind')
+    state = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: state.pendingPlay!.homeRunKind!,
+      generation: state.generation
+    })
+  if (homeRunQuestion(state) === 'overLimit')
+    state = scoringReducer(state, {
+      type: 'HOME_RUN_OVER_LIMIT',
+      generation: state.generation
+    })
   return scoringReducer(state, {
     type: 'TRAJECTORY',
     angle: 45,

@@ -46,6 +46,7 @@ import {
   type SetupToast
 } from '../scoring/InstructionToast'
 import type { RemoteScoringUpdatesProps } from '../scoring/RemoteScoringUpdates'
+import { pitchLabels } from '../scoring/ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_DECK_HEIGHT,
@@ -107,6 +108,11 @@ export interface BaseballScreenProps {
   >
   suspended?: boolean
   setupToast?: SetupToast
+  /**
+   * The game's limit chips, drawn under the board while no instruction
+   * toast lies over it.
+   */
+  ruleChips?: React.ReactNode
   field: FieldCanvasProps
   onMenu: () => void
   /**
@@ -672,6 +678,15 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
+  // The limit chips go while the instruction toast lies over the board;
+  // `ChipsRow` keeps them drawn as they fade out.
+  const chipsUp =
+    props.instruction == null &&
+    props.remainingMs == null &&
+    props.onFinish == null
+  // The pitch buttons' names under the game's rules (a two-strike foul's).
+  const pitchFaces =
+    props.boxState == null ? undefined : pitchLabels(props.boxState)
   const insets = useFieldInsets()
   const lift = topLift(insets.top, Platform.OS)
   const offset = -lift
@@ -884,6 +899,23 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
             props.onDismissHint?.()
           }}
         />
+        {props.ruleChips != null && frame?.side !== true && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: bounds == null ? 75 : bounds.y + bounds.height + 4,
+              left: bounds?.x ?? 12,
+              right: bounds == null ? 12 : undefined,
+              width: bounds?.width
+            }}
+          >
+            {/* The chips fade out where they stand as the toast comes over
+                the board, and back in as it goes: the row never changes its
+                size or place. */}
+            <ChipsRow up={chipsUp}>{props.ruleChips}</ChipsRow>
+          </View>
+        )}
         {props.children}
         <View
           pointerEvents="box-none"
@@ -990,6 +1022,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                         : `Undo ${props.historyLabel}`
                     }
                     ref={undoButton}
+                    testID="scoring-undo"
                     disabled={props.historyLabel == null}
                     delayLongPress={500}
                     onPressIn={handleUndoPressIn}
@@ -1182,6 +1215,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           row={row}
           updates={props.remoteUpdates}
           state={props.boxState}
+          ruleChips={props.ruleChips}
         />
       )}
     </View>

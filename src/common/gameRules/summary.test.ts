@@ -46,6 +46,30 @@ describe('game rules summary', function () {
     )
   })
 
+  it("names each side's home-run limit when a game's two differ", function () {
+    const rules = PRESETS['ipride.C'].rules
+    const hr = (home: number | null, away: number | null): string =>
+      rulesSummary({ ...rules, homeRunLimit: home }, { home, away })
+        .split(' · ')
+        .find(part => part.startsWith('HR limit')) ?? ''
+    expect(hr(2, 2)).equals('HR limit 2, extra HR ends the inning')
+    expect(hr(2, 5)).equals('HR limit 2 home, 5 away, extra HR ends the inning')
+    expect(hr(2, null)).equals(
+      'HR limit 2 home, none away, extra HR ends the inning'
+    )
+    // A visitor's limit alone still makes the summary's HR part.
+    expect(hr(null, 5)).equals(
+      'HR limit none home, 5 away, extra HR ends the inning'
+    )
+    expect(hr(null, null)).equals('')
+    expect(
+      rulesSummary(
+        { ...rules, homeRunLimit: 3, overLimit: 'out' },
+        { home: 3, away: 0 }
+      )
+    ).includes('HR limit 3 home, 0 away, extra HR is an out')
+  })
+
   it('gives the stat columns their switches', function () {
     expect(statFlags(PRESETS.baseball.rules)).deep.equals({
       stealing: true,

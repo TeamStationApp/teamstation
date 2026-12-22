@@ -1458,23 +1458,17 @@ export function promptContext(state: GameState): string {
 
 /**
  * A game's rules as a model is told them: none for baseball's. Its summary,
- * the away team's home-run limit where it differs from the home team's, and
- * the baseball plays the rules turn off.
+ * which names each team's home-run limit where they differ, and the baseball
+ * plays the rules turn off.
  */
 function rulesLines(rules: GameRulesForGame): string[] {
-  const summary = rulesSummary(rules.rules)
+  const summary = rulesSummary(rules.rules, rules.homeRunLimit)
   const off = ruledOut(rules.rules)
   const { home, away } = rules.homeRunLimit
   if (summary === 'Baseball rules' && off.length === 0 && away === home)
     return []
-  const awayLimit =
-    away === home
-      ? ''
-      : away == null
-        ? ' Away team has no HR limit.'
-        : ` Away team HR limit ${away}.`
   return [
-    `Rules: ${summary}.${awayLimit}`,
+    `Rules: ${summary}.`,
     ...(off.length === 0 ? [] : [`Not in this game: ${off.join(', ')}.`])
   ]
 }

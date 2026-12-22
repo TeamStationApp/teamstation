@@ -1,6 +1,10 @@
 import { rulesOf } from '../../common/scoring/gameRules'
 import { canField, DID_NOT_TAG_UP } from '../../common/scoring/rules'
-import { type Position, positionsFor } from '../../common/scoring/state'
+import {
+  type Position,
+  positionsFor,
+  SELF_PITCH_ID
+} from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
 import { BASES, type GroundPoint, tagBaseAt } from '../field/fieldModel'
 import { lstrings } from '../locales/strings'
@@ -85,7 +89,11 @@ export function doublePlayPositions(kind: DoublePlayKind): Position[] {
   return kind.split('-').map(number => NUMBERED[number])
 }
 
-/** The rows the menu shows now: none with two outs or the bases empty. */
+/**
+ * The rows the menu shows now: none with two outs or the bases empty, and
+ * none the pitcher starts while the self-pitch stand-in pitches, since it
+ * fields nothing.
+ */
 export function doublePlayChoices(state: ScoringState): DoublePlayKind[] {
   const { session } = state
   const line = session.liveData.linescore
@@ -98,10 +106,12 @@ export function doublePlayChoices(state: ScoringState): DoublePlayKind[] {
   )
     return []
   const occupied = baseIds(session).map(id => id != null)
+  const standIn = line.defense.P?.id === SELF_PITCH_ID
   return DOUBLE_PLAYS.filter(kind =>
     kind === 'caught'
       ? occupied.includes(true)
-      : GROUND_PLAYS[kind].needs.every(base => occupied[base - 1])
+      : GROUND_PLAYS[kind].needs.every(base => occupied[base - 1]) &&
+        !(standIn && kind.startsWith('1-'))
   )
 }
 

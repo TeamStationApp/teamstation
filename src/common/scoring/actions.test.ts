@@ -755,11 +755,11 @@ describe('scoring actions', function () {
     expect(lines.slice(0, 5)).deep.equals(baseball.split('\n').slice(0, 5))
     softball.gameData.rules = rulesOf('ipride.C', 'ipride.A')
     expect(promptContext(softball).split('\n').at(-2)).equals(
-      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1, extra HR ends the inning · 10 fielders. Away team HR limit 5.'
+      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1 home, 5 away, extra HR ends the inning · 10 fielders.'
     )
     softball.gameData.rules = rulesOf('ipride.C', 'baseball')
     expect(promptContext(softball).split('\n').at(-2)).equals(
-      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1, extra HR ends the inning · 10 fielders. Away team has no HR limit.'
+      'Rules: Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1 home, none away, extra HR ends the inning · 10 fielders.'
     )
   })
 

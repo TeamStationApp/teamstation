@@ -6,9 +6,18 @@ const plural = (count: number, word: string): string =>
 /**
  * The short list the screens and Tess show: the headline rules that differ
  * from Baseball, such as "Count starts 1-1 · 1 courtesy foul · No stealing
- * · HR limit 1, extra HR ends the inning · 10 fielders".
+ * · HR limit 1, extra HR ends the inning · 10 fielders". A game's summary
+ * passes both teams' home-run limits: where they differ it names each
+ * side's, "HR limit 2 home, 5 away" ("none" for a side without one), since
+ * one number would read as the game's.
  */
-export function rulesSummary(rules: GameRules): string {
+export function rulesSummary(
+  rules: GameRules,
+  limits: { home: number | null; away: number | null } = {
+    home: rules.homeRunLimit,
+    away: rules.homeRunLimit
+  }
+): string {
   const parts: string[] = []
   if (rules.startBalls !== 0 || rules.startStrikes !== 0) {
     parts.push(`Count starts ${rules.startBalls}-${rules.startStrikes}`)
@@ -25,10 +34,14 @@ export function rulesSummary(rules: GameRules): string {
     parts.push(plural(foul.courtesyFouls, 'courtesy foul'))
   }
   if (!rules.stealing) parts.push('No stealing')
-  if (rules.homeRunLimit != null) {
+  if (limits.home != null || limits.away != null) {
     const extra =
       rules.overLimit === 'inningEndingOut' ? 'ends the inning' : 'is an out'
-    parts.push(`HR limit ${rules.homeRunLimit}, extra HR ${extra}`)
+    const limit =
+      limits.home === limits.away
+        ? String(limits.home)
+        : `${limits.home ?? 'none'} home, ${limits.away ?? 'none'} away`
+    parts.push(`HR limit ${limit}, extra HR ${extra}`)
   }
   if (rules.fielders !== 9) parts.push(`${rules.fielders} fielders`)
   return parts.length === 0 ? 'Baseball rules' : parts.join(' · ')
