@@ -18,6 +18,8 @@ import type {
 } from '../../common/api'
 import type { Side } from '../../common/scoring/state'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { MovedView } from '../components/MovedView'
+import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
@@ -105,21 +107,37 @@ export type BattingLine = Omit<BattingRow, 'userId'> & {
  * A coach reads his own team's first (`first`), whatever the width, and
  * before the game an empty line score over "The game has not started", so
  * his first look is never a blank page.
+ *
+ * A game's box is read again as it is scored, reopened and ended. The line
+ * score, each table and the key then grow in and shrink away, one that goes
+ * with its last lines, and what follows moves with them.
  */
 export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
+
+  const notStarted =
+    first != null && game.linescore == null && !game.nonMemberView
+  const lined = game.linescore != null || notStarted
+  const lineScore = (
+    <Reveal shown={lined} gapAfter={gap}>
+      {lined && <LineScore game={game} theme={theme} empty={notStarted} />}
+    </Reveal>
+  )
 
   // The innings and the runs are a non-member's; each side's lines are not.
   if (game.nonMemberView) {
     return (
       <View style={styles.boxScore}>
-        <LineScore game={game} theme={theme} />
-        {props.membershipAccess ?? (
-          <Text accessibilityRole="alert" style={styles.notice}>
-            {lstrings.box_score_members_only}
-          </Text>
-        )}
+        {lineScore}
+        <MovedView arrangement={String(lined)}>
+          {props.membershipAccess ?? (
+            <Text accessibilityRole="alert" style={styles.notice}>
+              {lstrings.box_score_members_only}
+            </Text>
+          )}
+        </MovedView>
       </View>
     )
   }
@@ -137,85 +155,148 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     { key: 'home', teamId: game.homeTeamId, name: game.homeTeamName }
   ] as const
 
-  const tables = (side: (typeof sides)[number]): React.ReactElement => {
-    const batting = battingOrder(
+  const linesOf = (side: (typeof sides)[number]): SideLines => ({
+    batting: battingOrder(
       box.batting.filter(row => row.teamId === side.teamId),
       lineups?.[side.key],
       side.teamId
-    )
-    const pitching = box.pitching.filter(row => row.teamId === side.teamId)
-    const open =
-      onOpenPlayer == null
-        ? undefined
-        : (userId: string, name: string) => {
-            onOpenPlayer(userId, name, {
-              seasonId: game.seasonId ?? undefined,
-              teamId: side.teamId,
-              onTeam: side.teamId
-            })
-          }
+    ),
+    pitching: box.pitching.filter(row => row.teamId === side.teamId)
+  })
+  const shown =
+    first == null
+      ? // One long column rather than a row of pills. Four tables of nine
+        // rows is a scroll, not a decision, and a pill for each is four taps
+        // to read what one thumb can.
+        sideBySide
+        ? [...sides]
+        : [...sides].reverse()
+      : [...sides].sort((a, b) =>
+          a.key === first ? -1 : b.key === first ? 1 : 0
+        )
+  const lines = shown.map(linesOf)
+  const tables = (index: number): React.ReactElement => {
+    const side = shown[index]
     return (
-      <View style={styles.boxSide}>
-        <BattingTable
-          name={side.name}
-          rows={batting}
-          theme={theme}
-          onOpenPlayer={open}
-        />
-        <PitchingTable
-          name={side.name}
-          rows={pitching}
-          theme={theme}
-          onOpenPlayer={open}
-        />
-      </View>
+      <SideTables
+        name={side.name}
+        lines={lines[index]}
+        theme={theme}
+        onOpenPlayer={
+          onOpenPlayer == null
+            ? undefined
+            : (userId, name) => {
+                onOpenPlayer(userId, name, {
+                  seasonId: game.seasonId ?? undefined,
+                  teamId: side.teamId,
+                  onTeam: side.teamId
+                })
+              }
+        }
+      />
     )
   }
 
-  const notStarted = first != null && game.linescore == null
+  // What is above each block, which names the move it makes when that changes.
+  const over = `${lined} ${notStarted}`
+  const drawn = lines.map(
+    side => `${side.batting.length > 0} ${side.pitching.length > 0}`
+  )
+  const keyed =
+    box.batting.length > 0 || box.pitching.length > 0 || first != null
   return (
     <View style={styles.boxScore}>
-      <LineScore game={game} theme={theme} empty={notStarted} />
-      {notStarted && (
+      {lineScore}
+      <Reveal shown={notStarted} gapBefore={gap}>
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>
-      )}
+      </Reveal>
 
-      {first != null ? (
-        <View style={styles.boxSide}>
-          {[...sides]
-            .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
-            .map(side => (
-              <View key={side.key}>{tables(side)}</View>
+      <MovedView arrangement={over}>
+        {first == null && sideBySide ? (
+          <View style={styles.boxColumns}>
+            {shown.map((side, index) => (
+              <View key={side.key} style={styles.boxColumn}>
+                {tables(index)}
+              </View>
             ))}
-        </View>
-      ) : sideBySide ? (
-        <View style={styles.boxColumns}>
-          {sides.map(side => (
-            <View key={side.key} style={styles.boxColumn}>
-              {tables(side)}
-            </View>
-          ))}
-        </View>
-      ) : (
-        // One long column rather than a row of pills. Four tables of nine
-        // rows is a scroll, not a decision, and a pill for each is four taps
-        // to read what one thumb can.
-        <View style={styles.boxSide}>
-          {[...sides].reverse().map(side => (
-            <View key={side.key}>{tables(side)}</View>
-          ))}
-        </View>
-      )}
-      {(box.batting.length > 0 || box.pitching.length > 0 || first != null) && (
-        <StatsKey
-          kind="box"
-          columns={[
-            ...battingColumns.map(column => column.label),
-            ...pitchingColumns.map(column => column.label),
-            'E'
-          ]}
-        />
-      )}
+          </View>
+        ) : (
+          <View style={styles.boxSide}>
+            {shown.map((side, index) => (
+              <MovedView
+                key={side.key}
+                arrangement={index === 0 ? '' : drawn[index - 1]}
+              >
+                {tables(index)}
+              </MovedView>
+            ))}
+          </View>
+        )}
+      </MovedView>
+      <Reveal shown={keyed} gapBefore={gap}>
+        <MovedView arrangement={[over, ...drawn].join()} carried>
+          <StatsKey
+            kind="box"
+            columns={[
+              ...battingColumns.map(column => column.label),
+              ...pitchingColumns.map(column => column.label),
+              'E'
+            ]}
+          />
+        </MovedView>
+      </Reveal>
+    </View>
+  )
+}
+
+/** A side's lines in the box. */
+interface SideLines {
+  batting: BattingLine[]
+  pitching: PitchingRow[]
+}
+
+/** One side's batting, then its pitching, each while it has a line. */
+function SideTables({
+  name,
+  lines,
+  theme,
+  onOpenPlayer
+}: {
+  name: string
+  lines: SideLines
+  theme: Theme
+  onOpenPlayer?: (userId: string, name: string) => void
+}): React.ReactElement {
+  const { batting, pitching } = lines
+  const both = batting.length > 0 && pitching.length > 0
+  return (
+    <View>
+      <Reveal shown={batting.length > 0}>
+        {batting.length > 0 && (
+          <BattingTable
+            name={name}
+            rows={batting}
+            theme={theme}
+            onOpenPlayer={onOpenPlayer}
+          />
+        )}
+      </Reveal>
+      {/* Between the two, whichever of them comes or goes. */}
+      <Reveal shown={both}>
+        <View style={{ height: theme.rem(theme.spaceMdRem) }} />
+      </Reveal>
+      <Reveal shown={pitching.length > 0}>
+        {pitching.length > 0 && (
+          <MovedView arrangement={String(batting.length > 0)} carried>
+            <PitchingTable
+              name={name}
+              rows={pitching}
+              theme={theme}
+              onOpenPlayer={onOpenPlayer}
+            />
+          </MovedView>
+        )}
+      </Reveal>
     </View>
   )
 }
@@ -384,6 +465,7 @@ function LineScore(props: {
         nameWidth={LINE_NAME_MIN_REM}
         nameMaxWidth={(LINE_NAME_MAX_SHARE * paneWidth) / theme.rem(1)}
         columnWidth={2}
+        eases
         headBackground={theme.cardBackgroundColor}
         nameBackground={theme.cardBackgroundColor}
         name={row => (
@@ -454,9 +536,8 @@ function BattingTable(props: {
   rows: BattingLine[]
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { name, rows, theme, onOpenPlayer } = props
-  if (rows.length === 0) return null
   const styles = getStyles(theme)
   // The server preserves each side’s first plate-appearance order.
   return (
@@ -472,6 +553,7 @@ function BattingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{
@@ -506,9 +588,8 @@ function PitchingTable(props: {
   rows: PitchingRow[]
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { name, rows, theme, onOpenPlayer } = props
-  if (rows.length === 0) return null
   const styles = getStyles(theme)
   return (
     <View style={styles.table}>
@@ -523,6 +604,7 @@ function PitchingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{

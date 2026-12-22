@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 import { Text } from 'react-native'
 
-import { render, unmount, windowSize } from '../../test/tessTestKit'
+import { render, rerender, unmount, windowSize } from '../../test/tessTestKit'
 import type { StatColumn } from '../screens/statColumns'
 import { FrozenNameTable, scaledSize } from './FrozenNameTable'
 import { StatisticsTable } from './StatisticsTable'
@@ -305,5 +305,57 @@ describe('the frozen names column, with a total', () => {
     )
     expect(labelled).includes('Demo Hawks, R, 31')
     expect(labelled).includes('Total, R, 55')
+  })
+
+  it('eased, fades a figure that changes in its own cell, and nothing on its first draw', async () => {
+    const read = (value: number): Row[] => [
+      { name: 'Demo Hawks', runs: value },
+      rows[1]
+    ]
+    const drawn = (): HTMLElement[] => {
+      const scroller = document.querySelector<HTMLElement>(
+        '[data-testid="frozen-figures"]'
+      )!
+      return [
+        ...scroller.firstElementChild!.firstElementChild!.children
+      ] as HTMLElement[]
+    }
+    const show = async (
+      value: number,
+      eases: boolean,
+      draw: (view: React.ReactElement) => Promise<unknown> = rerender
+    ): Promise<void> => {
+      await draw(
+        <FrozenNameTable
+          rows={read(value)}
+          columns={[runs]}
+          rowKey={row => row.name}
+          name={row => <Text>{row.name}</Text>}
+          eases={eases}
+        />
+      )
+    }
+    const fades = (): number =>
+      document.querySelectorAll(
+        '[data-testid="frozen-figures"] [aria-hidden="true"]'
+      ).length
+    await show(31, true, render)
+    expect(fades()).equals(0)
+    const width = getComputedStyle(drawn()[1].firstElementChild!).width
+    await show(4, true)
+    expect(fades()).equals(1)
+    const [cell] = drawn()[1].children
+    // Both in one cell, which keeps its width; the row beside it stands.
+    expect(cell.textContent).equals('314')
+    expect(drawn()[1].children).length(1)
+    expect(getComputedStyle(cell).width).equals(width)
+    expect(drawn()[2].textContent).equals('24')
+    await unmount()
+    // Without it, the figure is replaced at once, in a plain cell.
+    await show(31, false, render)
+    await show(4, false)
+    expect(fades()).equals(0)
+    expect(drawn()[1].textContent).equals('4')
+    expect(drawn()[1].firstElementChild!.childElementCount).equals(0)
   })
 })
