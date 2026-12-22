@@ -28,6 +28,14 @@ describe('expanded statistic details', function () {
     for (const key of ['ilp', 'hrx', 'sacSlap'])
       expect(() => asStatExtras({ ...older, [key]: -1 }), key).throws()
   })
+  it('reads a row built before LBFP as unknown', function () {
+    const { lbfp, ...older } = emptyStatExtras()
+    expect(lbfp).equals(null)
+    expect(asStatExtras(older)).deep.include({ lbfp: null })
+    const counted = { ...older, lbfp: 41 }
+    expect(asStatExtras(counted)).deep.equals(counted)
+    expect(() => asStatExtras({ ...older, lbfp: -1 })).throws()
+  })
   it('propagates unknown totals', function () {
     expect(addStatCount(2, 3)).equals(5)
     expect(addStatCount(null, 3)).equals(null)
