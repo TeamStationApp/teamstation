@@ -585,7 +585,8 @@ describe('U17 what is below a line that comes or goes on settings', function () 
       ) && 'joined'
     ].filter(line => line !== false)
     const moves = below.map(node => layoutAbove(node!) != null)
-    return `${lines.join(' ') || 'none'}: ${[...new Set(moves)].join(' ')}`
+    const shown = lines.length === 0 ? 'none' : lines.join(' ')
+    return `${shown}: ${[...new Set(moves)].join(' ')}`
   }
   async function open(reduced: boolean): Promise<Settings> {
     const f = new Settings('division', { canChangeSeason: true })

@@ -20,13 +20,10 @@ import {
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { ComesIn } from '../components/ComesIn'
+import { CrossFade } from '../components/CrossFade'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { LocationRow } from '../components/LocationRow'
-import {
-  FADE_IN,
-  FADE_OUT,
-  useMovedTransition
-} from '../components/presenceMotion'
+import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -369,11 +366,7 @@ export function GroupSettingsScreen({
                 )}
                 {kind === 'division' && detail.canChangeSeason && (
                   // The row's words cross-fade when the division moves.
-                  <Animated.View
-                    key={inSeason ? 'remove' : 'add'}
-                    entering={FADE_IN}
-                    exiting={FADE_OUT}
-                  >
+                  <CrossFade id={inSeason ? 'remove' : 'add'}>
                     <ListRow
                       title={inSeason ? 'Remove from season' : 'Add to season'}
                       subtitle={
@@ -384,7 +377,7 @@ export function GroupSettingsScreen({
                       disabled={busy}
                       onPress={chooseSeason}
                     />
-                  </Animated.View>
+                  </CrossFade>
                 )}
                 {kind === 'division' &&
                   seasonErrors.entries.map(entry => (

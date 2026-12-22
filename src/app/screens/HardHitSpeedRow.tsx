@@ -36,7 +36,7 @@ export function HardHitSpeedRow(props: {
   /** Told of a refused save, after the page has closed too. */
   onRefused: (message: string) => void
 }): React.ReactElement {
-  const { stored } = props
+  const { client, divisionId, stored, onSaved, onRefused } = props
   const theme = useTheme()
   const row = settingRowStyles(theme)
   const styles = getStyles(theme)
@@ -44,8 +44,9 @@ export function HardHitSpeedRow(props: {
   const [chosen, setChosen] = useState<number>()
   const saved = stored ?? DEFAULT_HARD_HIT_MPH
   const shown = chosen ?? saved
-  const now = useRef({ props, saved })
-  now.current = { props, saved }
+  const latest = { client, divisionId, onSaved, onRefused, saved }
+  const now = useRef(latest)
+  now.current = latest
   /** The figure to save next. */
   const waiting = useRef<number | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -61,7 +62,7 @@ export function HardHitSpeedRow(props: {
     while (waiting.current != null && timer.current == null) {
       const mph = waiting.current
       waiting.current = undefined
-      const { client, divisionId, onSaved, onRefused } = now.current.props
+      const { client, divisionId, onSaved, onRefused } = now.current
       try {
         if (mph !== now.current.saved) {
           await client.updateGroup(

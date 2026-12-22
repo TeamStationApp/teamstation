@@ -13,7 +13,7 @@ describe('I6 a division’s hard-hit speed', function () {
   let f: GroupFixture
   let listener: Client
   /** What the stats builder was woken with. */
-  let woken: string[] = []
+  const woken: string[] = []
   let settled: (() => void) | undefined
 
   const put = async (
