@@ -135,15 +135,15 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
       <View style={styles.right}>
         {noteActions.map(pill('note'))}
         {note != null && (
-          <View testID="settings-pill-count" style={styles.note}>
-            {/* The old count leaves at its own width, from the pill's right
-                edge, which cuts what the new one is too narrow to hold. */}
-            <CarriedFade id={note} anchor="end" hold>
+          // Each count in a pill of its own width, the old one leaving from
+          // the same right edge: one pill would change its width in a frame.
+          <CarriedFade id={note} anchor="end" hold>
+            <View testID="settings-pill-count" style={styles.note}>
               <Text style={styles.noteLabel} numberOfLines={1}>
                 {note}
               </Text>
-            </CarriedFade>
-          </View>
+            </View>
+          </CarriedFade>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable

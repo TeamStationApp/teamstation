@@ -134,7 +134,7 @@ describe('the count beside a section’s title', function () {
     ['10', '9'],
     ['2 · 1 pending', '2']
   ])
-    it(`cross-fades from ${before} to ${after}, the old one at its own width at the pill’s right edge`, async function () {
+    it(`cross-fades from ${before} to ${after}, each in a pill of its own width, from one right edge`, async function () {
       let show: (note: string) => void = () => undefined
       // Each copy of the count that fades out: its text and where it is drawn.
       const seen: Array<[string, string, string]> = []
@@ -144,19 +144,18 @@ describe('the count beside a section’s title', function () {
         return <SectionHeader title="Owners" note={note} />
       }
       await mount(<Header />)
-      const pill = (): HTMLElement =>
-        document.querySelector<HTMLElement>(
+      const pills = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
           '[data-testid="settings-pill-count"]'
-        )!
-      const copies = (): HTMLElement[] =>
-        [...pill().firstElementChild!.children] as HTMLElement[]
-      expect(copies()).length(1)
+        )
+      ]
+      expect(pills()).length(1)
       expect(motionAbove(title(before)).props.entering).equals(undefined)
       await layOutAll(24)
-      // Reanimated fades a copy of the old text, which it makes from the
-      // text's own view as that goes.
+      // Reanimated fades a copy of the old pill, which it makes from the
+      // pill's own view as that goes.
       HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
-        if (pill().contains(this))
+        if (this.querySelector('[data-testid="settings-pill-count"]') != null)
           seen.push([
             this.textContent!,
             this.style.width,
@@ -174,6 +173,5 @@ describe('the count beside a section’s title', function () {
       const old = seen.find(([note]) => note === before)
       expect(old).deep.equals([before, '300px', '0px'])
       expect(motionAbove(title(after)).props.entering).equals(FADE_IN)
-      expect(getComputedStyle(pill()).overflowX).equals('hidden')
     })
 })
