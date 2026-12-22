@@ -301,11 +301,8 @@ export async function withTessNative(
       const size = await screen()
       const x = (100 * (node.bounds.x + node.bounds.width / 2)) / size.width
       const y = (100 * (node.bounds.y + node.bounds.height / 2)) / size.height
-      await m.swipe({
-        start: `${x}%,${y}%`,
-        end: `${x}%,${y}%`,
-        duration: ms
-      })
+      // A zero-distance swipe never reached the app as a hold on iOS.
+      await m.holdOn({ point: `${x}%,${y}%`, duration: ms })
     },
     headerOrder: async () =>
       (await nodes())
