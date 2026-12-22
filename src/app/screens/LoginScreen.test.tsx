@@ -116,6 +116,21 @@ describe('Sign-in screen', () => {
     ).not.equals(null)
   })
 
+  it('sends no code when a password manager submits the address alone', async () => {
+    const f = client()
+    await mount(<LoginScreen client={f.client} onSignedIn={() => undefined} />)
+    await fill('E-mail address', 'synthetic@example.com')
+    await submitForm()
+    expect(f.codesSent).deep.equals([])
+    expect(document.querySelector('input[aria-label="Sign-in code"]')).equals(
+      null
+    )
+    // Enter still asks for the code.
+    await pressEnter('E-mail address')
+    expect(f.codesSent).deep.equals(['synthetic@example.com'])
+    input('Sign-in code')
+  })
+
   it('holds the address and the password in one form on the web', async () => {
     const f = client()
     await mount(<LoginScreen client={f.client} onSignedIn={() => undefined} />)
@@ -229,6 +244,12 @@ describe('Sign-in screen', () => {
     await pressEnter('Sign-in code')
     expect(codeSignIns).deep.equals([])
     await fill('Sign-in code', '123456')
+    // With the address cleared, neither the button nor Enter signs in.
+    await fill('E-mail address', '')
+    await press('Sign in')
+    await pressEnter('Sign-in code')
+    expect(codeSignIns).deep.equals([])
+    await fill('E-mail address', 'synthetic@example.com')
     await pressEnter('Sign-in code')
     expect(codeSignIns).deep.equals(['123456'])
   })
