@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   rmSync,
   statSync,
@@ -10,7 +12,12 @@ import path from 'node:path'
 import { BuildValidationFailure, type ValidationCheck } from './failure'
 import { appDirectory, buildEnvironment, prepare } from './prepare'
 import { type BuildContext, type BuiltPackage, nativeNumber } from './runner'
-import { sentryCliEnvironment, sentryRelease, sentryUploader } from './sentry'
+import {
+  sentryCliEnvironment,
+  sentryCrashDsn,
+  sentryRelease,
+  sentryUploader
+} from './sentry'
 import { noSymlinks } from './state'
 
 /** Where React Native's Gradle plugin leaves the release bundle and its Hermes map. */
@@ -18,6 +25,8 @@ export const ANDROID_BUNDLE =
   'app/build/generated/assets/react/release/index.android.bundle'
 export const ANDROID_SOURCE_MAP =
   'app/build/generated/sourcemaps/react/release/index.android.bundle.map'
+/** Where R8 leaves a release build's mapping, which de-obfuscates its Java frames. */
+export const ANDROID_MAPPING = 'app/build/outputs/mapping/release/mapping.txt'
 /** Where a Kotlin app's release build leaves its native libraries with their symbols. */
 export const ANDROID_NATIVE_LIBS =
   'app/build/intermediates/merged_native_libs/release'
@@ -126,8 +135,37 @@ export async function android(context: BuildContext): Promise<BuiltPackage> {
   await prepare(context)
   const init = path.join(directory, '.deploy', 'signing.gradle')
   writeFileSync(init, androidOverride, { mode: 0o600 })
+  // R8 obfuscates the release build. A build that reports to Sentry packs a
+  // fresh ProGuard UUID (android/app/build.gradle reads the directory) and
+  // uploads its mapping under it, so its Java frames read as the source.
+  // Mason's `androidMapping` (Masonfile.ts) does the same and must agree on
+  // the file and its key; it only warns on a failed upload, as Mason saves
+  // the mapping for a later upload, where this runner throws.
+  const proguardUuid = randomUUID()
+  const debugMeta = path.join(directory, '.deploy', 'sentry-debug-meta')
+  if (upload != null) {
+    mkdirSync(debugMeta, { recursive: true })
+    writeFileSync(
+      path.join(debugMeta, 'sentry-debug-meta.properties'),
+      `io.sentry.ProguardUuids=${proguardUuid}\n`
+    )
+  }
+  // Crashes go to the Sentry project the mapping is uploaded to, as Mason's
+  // builds do (TS_SENTRY_CRASH_DSN in Masonfile.ts), but only from a build
+  // that reports at all (`sentryCrashDsn`). A branch's log DSN names its
+  // seat's collector, which cannot use the mapping: R8 frames all read
+  // `SourceFile` there, which it drops.
+  const crashDsn = sentryCrashDsn(
+    sentry,
+    context.branch,
+    context.settings.apps[context.target.app].apiOrigin
+  )
   const env = {
     ...buildEnvironment(context),
+    ...(upload == null ? {} : { TS_SENTRY_DEBUG_META_DIR: debugMeta }),
+    ...(upload == null || crashDsn == null
+      ? {}
+      : { TS_SENTRY_CRASH_DSN: crashDsn }),
     ...(context.target.app === 'app.teamstation.app'
       ? { GOOGLE_MAPS_ANDROID_API_KEY: process.env.GOOGLE_MAPS_ANDROID_API_KEY }
       : {}),
@@ -195,6 +233,10 @@ export async function android(context: BuildContext): Promise<BuiltPackage> {
     if (upload != null && context.target.kind === 'kotlin') {
       context.reportStage?.('sentry.native-libraries')
       await upload.nativeLibraries(path.join(project, ANDROID_NATIVE_LIBS))
+    }
+    if (upload != null) {
+      context.reportStage?.('sentry.r8-mapping')
+      await upload.proguard(proguardUuid, path.join(project, ANDROID_MAPPING))
     }
     return { file, buildNumber: nativeNumber('android', context.buildNumber) }
   } finally {

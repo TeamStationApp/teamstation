@@ -41,4 +41,25 @@ describe('root Metro cache key', () => {
     })
     expect(new Set([none, one, other]).size).equals(3)
   })
+
+  it('changes with the crash DSN Babel inlines', () => {
+    const api = 'https://api.example.test/api/v1'
+    const log = 'https://develop@api.example.test/101'
+    const none = cacheVersionWith({
+      TS_API_BASE_URL: api,
+      TS_SENTRY_DSN: log,
+      TS_SENTRY_CRASH_DSN: undefined
+    })
+    const one = cacheVersionWith({
+      TS_API_BASE_URL: api,
+      TS_SENTRY_DSN: log,
+      TS_SENTRY_CRASH_DSN: 'https://crash@sentry.example.test/2'
+    })
+    const other = cacheVersionWith({
+      TS_API_BASE_URL: api,
+      TS_SENTRY_DSN: log,
+      TS_SENTRY_CRASH_DSN: 'https://crash@sentry.example.test/3'
+    })
+    expect(new Set([none, one, other]).size).equals(3)
+  })
 })

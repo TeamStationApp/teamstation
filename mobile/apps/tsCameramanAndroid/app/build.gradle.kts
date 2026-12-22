@@ -44,9 +44,14 @@ android {
         buildConfigField("String", "TS_APP_ORIGIN", "\"${appOrigin.replace("\"", "")}\"")
         manifestPlaceholders["appLinkHost"] = appLinkHost
 
-        // Where crashes are reported; empty, the usual local build, reports nothing.
+        // Where app logs are sent, and crashes in a build without a crash DSN; empty, the usual
+        // local build, sends none.
         val sentryDsn = (System.getenv("TS_SENTRY_DSN") ?: "").trim()
         buildConfigField("String", "TS_SENTRY_DSN", "\"${sentryDsn.replace("\"", "")}\"")
+        // Where error and crash events go (one Sentry project); empty sends them to TS_SENTRY_DSN.
+        // App logs keep TS_SENTRY_DSN.
+        val sentryCrashDsn = (System.getenv("TS_SENTRY_CRASH_DSN") ?: "").trim()
+        buildConfigField("String", "TS_SENTRY_CRASH_DSN", "\"${sentryCrashDsn.replace("\"", "")}\"")
         // The `sentryTest` launch extra works only in a build made for testing it
         // (TS_SENTRY_TESTS=1): the launcher activity is exported, and a shipped build must not
         // let another app crash it.
@@ -80,7 +85,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         getByName("release") {
-            isMinifyEnabled = false
+            // R8 shrinks, optimizes and obfuscates the release build; Mason uploads the
+            // mapping to Sentry so crash stacks read as the original code.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -99,6 +107,10 @@ android {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
             java.srcDirs("../../common/android/observability/src/main/kotlin")
+            // A release build whose mapping is uploaded to Sentry packs the ProGuard UUID it was
+            // uploaded under, from a directory outside the source tree (Masonfile.ts,
+            // scripts/deploy/android.ts), so the SDK puts it on events.
+            System.getenv("TS_SENTRY_DEBUG_META_DIR")?.takeIf { it.isNotBlank() }?.let { assets.srcDir(it) }
         }
         getByName("test") {
             java.srcDirs("src/test/kotlin")

@@ -276,7 +276,9 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
           TS_API_BASE_URL: 'https://devhost1.example-ts.test/api/v1',
           TS_MEDIA_ORIGINS:
             'https://devhost1.example-ts.test https://dev-media-bucket.sfo3.digitaloceanspaces.com https://*.mzstatic.com',
-          TS_SENTRY_DSN: 'https://0123abcd@logs.example-ts.test/102'
+          TS_SENTRY_DSN: 'https://0123abcd@logs.example-ts.test/102',
+          // Set, to show the web build defines it away rather than reading it.
+          TS_SENTRY_CRASH_DSN: 'https://crash@sentry.example.test/2'
         },
         maxBuffer: 1 << 24
       })
@@ -361,6 +363,20 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       expect(readFileSync('src/app/scoring/microphone.ts', 'utf8')).contains(
         `WORKLET_URL = '/pcm16kWorklet.js'`
       )
+    })
+
+    it('defines the crash DSN away in the web bundle', function () {
+      const scripts = readdirSync(once).filter(name => name.endsWith('.js'))
+      expect(scripts.some(name => /^app-[A-Z0-9]+\.js$/i.test(name))).equals(
+        true
+      )
+      for (const name of scripts) {
+        const text = readFileSync(join(once, name), 'utf8')
+        // No `process.env` read survives into the browser `iife`, and the
+        // phone's crash DSN never reaches the web.
+        expect(text, name).not.includes('TS_SENTRY_CRASH_DSN')
+        expect(text, name).not.includes('sentry.example.test')
+      }
     })
 
     it('ships the scheduler as a worker and a module of their own that build with no network', async function () {

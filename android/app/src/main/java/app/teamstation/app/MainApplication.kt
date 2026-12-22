@@ -66,7 +66,15 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
-    NativeSentryPrivacy.start(this, BuildConfig.TS_SENTRY_DSN, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString())
+    // A build without a crash DSN sends its crashes to the log DSN, as the JS
+    // SDK does (src/app/sentry.ts): the JS SDK sends through this native SDK.
+    NativeSentryPrivacy.start(
+      this,
+      BuildConfig.TS_SENTRY_CRASH_DSN.ifEmpty { BuildConfig.TS_SENTRY_DSN },
+      BuildConfig.VERSION_NAME,
+      BuildConfig.VERSION_CODE.toString(),
+      environment = NativeSentryPrivacy.environment(BuildConfig.TS_API_HOST),
+    )
     registerFonts()
     // Live viewers wait out a phone's absence instead of failing (LivePlaylistPatience).
     LivePlaylistPatience.register()
