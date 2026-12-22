@@ -169,7 +169,7 @@ describe('Season settings', () => {
     await press(`Time frame: ${seasonPeriodLabel('2027-03-01', '2027-05-31')}`)
     await act(async () => {
       document
-        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
         .click()
     })
     await press('Use this range')

@@ -12,6 +12,7 @@ import {
   endLeavingDialogs,
   fill,
   find,
+  finishModals,
   mount,
   press,
   settle,
@@ -140,7 +141,7 @@ describe('a division’s time frame', () => {
   async function chooseDivision(label: string): Promise<void> {
     await act(async () => {
       document
-        .querySelector<HTMLElement>(`[role="tab"][aria-label="${label}"]`)!
+        .querySelector<HTMLElement>(`[role="radio"][aria-label="${label}"]`)!
         .click()
     })
   }
@@ -161,6 +162,7 @@ describe('a division’s time frame', () => {
     expect(f.calls).deep.equals([])
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(f.calls).deep.equals([
       [division, { startsOn: '2027-09-01', endsOn: '2027-11-30' }]
     ])
@@ -172,6 +174,7 @@ describe('a division’s time frame', () => {
     await press('2027-09-20')
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(f.calls[1]).deep.equals([
       division,
       { startsOn: '2027-09-07', endsOn: '2027-09-20' }
@@ -212,6 +215,7 @@ describe('a division’s time frame', () => {
     await press('Time frame: Spring 2027')
     await chooseDivision('Fall 2027')
     await press('Use this range')
+    await finishModals()
     expect(timeFrameRow()!.getAttribute('aria-disabled')).equals('true')
     await endLeavingDialogs()
     await press('Time frame: Spring 2027')
@@ -1495,11 +1499,12 @@ describe('a division moved into and out of a season', () => {
     await press('Time frame: Spring 2027')
     await act(async () => {
       document
-        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
         .click()
     })
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(alerts()).deep.equals(['The division could not be saved'])
     expect(drawnProps(CardDivider).length).equals(dividers + 1)
     // The next good save clears it.
@@ -1507,11 +1512,12 @@ describe('a division moved into and out of a season', () => {
     await press('Time frame: Spring 2027')
     await act(async () => {
       document
-        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
         .click()
     })
     await press('Use this range')
     await settle(500)
+    await finishModals()
     expect(alerts()).deep.equals([])
     expect(drawnProps(CardDivider).length).equals(dividers)
     expect(stackedDividers()).equals(0)

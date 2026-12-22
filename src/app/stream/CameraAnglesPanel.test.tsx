@@ -3877,7 +3877,11 @@ describe('a camera’s row coming and going', function () {
     for (const come of [limit, details])
       expect(down.some(box => box.contains(come))).equals(false)
 
-    // It goes, and they with it.
+    // It goes, and they with it, once the fade that took the others down is
+    // over: moved again within it, they come back in that one.
+    await act(async () => {
+      await delay(420)
+    })
     fake.mine = [first, third]
     fake.canAdd = 1
     await poll()

@@ -534,7 +534,7 @@ export default defineHarness({
         await tap(web, 'Continue')
         if (kind === 'division') {
           const label = await evaluate(web, () =>
-            [...document.querySelectorAll<HTMLElement>('[role="button"]')]
+            [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
               .map(node => {
                 const named = node.getAttribute('aria-label')
                 return named === null
@@ -546,7 +546,7 @@ export default defineHarness({
               .find(text => /^(Spring|Summer|Fall|Winter) 20/.test(text))
           )
           expect(label, 'division preset exists').not.equals(undefined)
-          await tap(web, label!)
+          await tap(web, label!, 'radio')
         } else if (
           await exists(web, '[aria-label="Location not set, Add a city"]')
         ) {

@@ -389,6 +389,7 @@ export function GroupSettingsScreen({
                     <DateRangeRow
                       title="Time frame"
                       seasons
+                      animated
                       startsOn={detail.group.startsOn}
                       endsOn={detail.group.endsOn}
                       emptyText="Not set"

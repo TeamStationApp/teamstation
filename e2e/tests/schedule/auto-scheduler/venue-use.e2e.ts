@@ -3251,7 +3251,7 @@ async function unclaimedPlaceMotion(ctx: HarnessContext): Promise<void> {
       strips: ['unclaimed-place-use', 'unclaimed-place-claim'],
       ignore: (name, reduced) =>
         // With Reduce Motion, the frame that brings a claimed venue's
-        // sections can outlast the 60 ms Map fades out in.
+        // sections can outlast the 80 ms Map fades out in.
         reduced && /-claim(-unused|-for-chosen)?$/.test(name)
           ? ['Map', 'pin-map']
           : []

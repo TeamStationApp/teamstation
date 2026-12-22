@@ -1,5 +1,6 @@
 import React, { useId } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
@@ -78,6 +79,8 @@ export interface ListRowProps {
   trailing?: string
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
+  /** The chevron's `layout`, for a row that changes height in place. */
+  chevronLayout?: BaseAnimationBuilder
   onPress?: () => void
   /** False for a row that opens on a tap but draws no chevron. */
   chevron?: boolean
@@ -189,14 +192,16 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         end
       )}
       {onPress != null && !toggle && props.chevron !== false && (
-        <ButtonIcon
-          name="chevron_right"
-          color={
-            props.muted === true
-              ? theme.tertiaryTextColor
-              : theme.secondaryTextColor
-          }
-        />
+        <Animated.View layout={props.chevronLayout}>
+          <ButtonIcon
+            name="chevron_right"
+            color={
+              props.muted === true
+                ? theme.tertiaryTextColor
+                : theme.secondaryTextColor
+            }
+          />
+        </Animated.View>
       )}
     </>
   )

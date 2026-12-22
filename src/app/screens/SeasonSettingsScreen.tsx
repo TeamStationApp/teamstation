@@ -190,6 +190,7 @@ export function SeasonSettingsScreen({
                   <DateRangeRow
                     title="Time frame"
                     seasons
+                    animated
                     startsOn={season.startsOn}
                     endsOn={season.endsOn}
                     emptyText="Not set"
