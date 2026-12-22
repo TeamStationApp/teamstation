@@ -86,5 +86,22 @@ export function tessSettings(
   }
 }
 
+/** What a recap is written with. Never sent to a client. */
+export interface RecapSettings {
+  apiKey: string
+  baseUrl: string
+}
+
+/** The recaps' settings, or null when they have no key of their own. */
+export function recapSettings(
+  config: Pick<ServerConfig, 'recap'>
+): RecapSettings | null {
+  const { recap } = config
+  const apiKey = recap?.apiKey?.trim() ?? ''
+  return recap == null || apiKey === ''
+    ? null
+    : { apiKey, baseUrl: recap.baseUrl }
+}
+
 /** The same name again with no port, which is what a stream URL names. */
 export const primaryHost: string = hostOf(primaryAuthority)

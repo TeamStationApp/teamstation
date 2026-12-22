@@ -459,6 +459,19 @@ export const asServerConfig = asObject({
   ),
 
   /**
+   * Written recaps of final games: Anthropic's Messages API. `apiKey` is this
+   * feature's own, and no other feature's stands in for it: with none, no
+   * recap is written and everything else works. `baseUrl` exists so a test
+   * can point it somewhere else.
+   */
+  recap: asOptional(
+    asObject({
+      apiKey: asOptional(asString),
+      baseUrl: asOptional(asString, 'https://api.anthropic.com/v1')
+    })
+  ),
+
+  /**
    * Notifications on phones and browsers (`src/server/push/config.ts`).
    *
    * Each service is off until its keys are here, and the devices registered

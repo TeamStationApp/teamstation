@@ -11,7 +11,7 @@ const { writeFileSync } = require('node:fs')
 
 /**
  * Dollars per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
- * (2026-12-19): input, 5-minute cache write, 1-hour cache write, cache read,
+ * (2026-12-21): input, 5-minute cache write, 1-hour cache write, cache read,
  * output. Haiku 5.5 is priced by prompt length: `over` holds the prices of a
  * request whose prompt (input, cache writes and cache reads) is over 100,000
  * tokens.
@@ -33,6 +33,13 @@ const PRICES = {
     }
   },
   'claude-sonnet-5-5': {
+    input: 2,
+    write5m: 2.5,
+    write1h: 4,
+    read: 0.1,
+    output: 10
+  },
+  'claude-sonnet-5-6': {
     input: 2,
     write5m: 2.5,
     write1h: 4,
