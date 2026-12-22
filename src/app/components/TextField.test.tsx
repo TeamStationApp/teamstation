@@ -258,6 +258,25 @@ describe('a locked username', function () {
     expect(inputProps().accessibilityHint).equals(undefined)
   })
 
+  it('is not drawn as the field being typed in when it takes focus, on Android', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    const before = geometry()
+    await act(async () => {
+      input().focus()
+    })
+    expect(document.activeElement).equals(input())
+    expect(geometry()).deep.equals(before)
+    await unmount()
+    // A field that can be typed in is.
+    await mount(<Typed initial="jose@example.com" />)
+    const editable = geometry()
+    await act(async () => {
+      input().focus()
+    })
+    expect(geometry()).not.deep.equals(editable)
+  })
+
   it('is disabled on Android as any other locked field', async function () {
     Platform.OS = 'android'
     await mount(locked('email'))

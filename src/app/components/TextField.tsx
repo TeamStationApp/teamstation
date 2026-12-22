@@ -263,7 +263,9 @@ export function TextField(props: TextFieldProps): React.ReactElement {
         // Room for the Clear disc whether or not it shows, so the field
         // keeps its size as the first key lands and when it is cleared.
         props.locked !== true && styles.inputWithClear,
-        focused && styles.inputFocused,
+        // Android's locked username can still take focus, from a hardware
+        // keyboard or a screen reader, but has no caret and takes no typing.
+        focused && !lockedUsername && styles.inputFocused,
         error != null && styles.inputError,
         props.locked === true && styles.inputLocked
       ]}
