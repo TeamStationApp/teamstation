@@ -8,11 +8,14 @@ import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
+import { propsAbove } from '../../test/fiberProps'
 import {
   fill,
   find,
   finishModals,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
@@ -23,7 +26,7 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { PickerScene } from '../components/PickerScene'
 import { PictureSheet } from '../components/PictureSheet'
-import { Reveal } from '../components/Reveal'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -211,6 +214,7 @@ describe('a division’s time frame', () => {
     await open(f, () => {
       changed++
     })
+    const dividers = drawnProps(CardDivider).length
     await press('Time frame: Spring 2027')
     await chooseDivision('Fall 2027')
     await press('Use this range')
@@ -238,6 +242,9 @@ describe('a division’s time frame', () => {
     expect(getComputedStyle(alerts[0].parentElement!).paddingLeft).equals(
       '16px'
     )
+    // In the row's own place in the card: no divider, and no second gap.
+    expect(getComputedStyle(alerts[0].parentElement!).paddingTop).equals('0px')
+    expect(drawnProps(CardDivider).length).equals(dividers)
     expect(find('Retry settings')).equals(undefined)
     expect(timeFrame()).equals('Time frame: Spring 2027')
     expect(timeFrameRow()!.getAttribute('aria-disabled')).not.equals('true')
@@ -364,6 +371,47 @@ describe('the league age cutoff in settings', () => {
       ).eq(null)
       await unmount()
     }
+  })
+})
+
+describe('a refused save, with motion', () => {
+  let putBack: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    putBack?.()
+    putBack = undefined
+  })
+
+  it('grows the page’s error and its Retry in as one, and collapses them out together', async () => {
+    putBack = preferMotion(false)
+    const f = fixture()
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'canonical' }}
+      />
+    )
+    await settle()
+    f.controls.fail = true
+    await fill('Name', 'Demo Owls')
+    await press('Save name')
+    await settle()
+    const alert = document.querySelector('[role="alert"]')!
+    const words = alert.textContent
+    const holding = (): RevealProps[] =>
+      [alert, find('Retry settings')!].map(
+        node => propsAbove<RevealProps>(node, Reveal)[0]
+      )
+    expect(holding().map(props => props.shown)).deep.equals([true, true])
+    expect(holding()[0]).equals(holding()[1])
+    await layOutAll()
+    f.controls.fail = false
+    await press('Save name')
+    expect(holding()[0].shown).equals(false)
+    expect(alert.textContent, 'it goes with its words').equals(words)
+    await settle(500)
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(find('Retry settings')).equals(undefined)
   })
 })
 
@@ -1457,8 +1505,9 @@ describe('a division moved into and out of a season', () => {
     expect(
       underSeasonRow('Owls already plays in 12U this season', 'Add to season')
     ).equals(true)
-    expect(drawnProps(CardDivider).length).equals(dividers + 1)
-    // The next change clears it; once its Reveal has gone it leaves the card.
+    // In the season row's own place in the card, with no divider between.
+    expect(drawnProps(CardDivider).length).equals(dividers)
+    // The next change clears it.
     f.refuse.message = undefined
     await press('Add to season')
     expect(alerts()).deep.equals([])
@@ -1489,7 +1538,7 @@ describe('a division moved into and out of a season', () => {
     ])
   })
 
-  it('lets a time frame refusal go from the card once its Reveal has gone', async () => {
+  it('says a time frame refusal in the row’s own place in the card, until the next good save', async () => {
     const f = seasonFixture()
     await open(f)
     const dividers = drawnProps(CardDivider).length
@@ -1504,7 +1553,8 @@ describe('a division moved into and out of a season', () => {
     await settle()
     await finishModals()
     expect(alerts()).deep.equals(['The division could not be saved'])
-    expect(drawnProps(CardDivider).length).equals(dividers + 1)
+    // No divider between the row and why it was refused.
+    expect(drawnProps(CardDivider).length).equals(dividers)
     // The next good save clears it.
     f.refuse.message = undefined
     await press('Time frame: Spring 2027')

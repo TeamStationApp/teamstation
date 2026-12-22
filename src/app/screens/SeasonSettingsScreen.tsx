@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
@@ -15,10 +16,14 @@ import { DangerText } from '../components/DangerText'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { Expanding } from '../components/Expanding'
 import { InPlaceFade } from '../components/InPlaceFade'
+import { useMovedTransition } from '../components/presenceMotion'
+import { RowError } from '../components/RowError'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { useFadeThrough } from '../components/useFadeThrough'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
+import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface SeasonSettingsScreenProps {
@@ -52,6 +57,8 @@ export function SeasonSettingsScreen({
   /** Why the season could not be read: then nothing here is offered. */
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
+  /** Why the dates were refused, said under their row. */
+  const [frameError, setFrameError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const working = useRef(false)
@@ -72,6 +79,7 @@ export function SeasonSettingsScreen({
       lastName.current = read.name
       setLoadError('')
       setError('')
+      setFrameError('')
     } catch (caught) {
       if (current())
         setLoadError(
@@ -82,16 +90,20 @@ export function SeasonSettingsScreen({
     }
   }, [begin, client, seasonId])
   useNoticedRead(load)
-  const run = async (change: () => Promise<void>): Promise<void> => {
+  const run = async (
+    change: () => Promise<void>,
+    refused: (message: string) => void = setError
+  ): Promise<void> => {
     if (working.current) return
     working.current = true
     setBusy(true)
     setError('')
+    setFrameError('')
     setNotice('')
     try {
       await change()
     } catch (caught) {
-      setError(
+      refused(
         caught instanceof Error ? caught.message : 'That was not saved. Retry.'
       )
     } finally {
@@ -109,6 +121,10 @@ export function SeasonSettingsScreen({
           ? 'settings'
           : 'refused'
   const alert = loadError === '' ? error : loadError
+  // The row takes new dates, which may be of more lines, while faded out.
+  const { style: frameSeen, through } = useFadeThrough()
+  // With Reduce Motion, what the line moves cross-fades to its new place.
+  const deleteMoved = useMovedTransition(frameError)
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -187,33 +203,40 @@ export function SeasonSettingsScreen({
                       </Text>
                     </Expanding>
                   </View>
-                  <DateRangeRow
-                    title="Time frame"
-                    seasons
-                    animated
-                    startsOn={season.startsOn}
-                    endsOn={season.endsOn}
-                    emptyText="Not set"
-                    busy={busy}
-                    onChoose={range => {
-                      run(async () => {
-                        setSeason(await client.updateSeason(seasonId, range))
-                        setNotice('Dates saved')
-                      }).catch(() => undefined)
-                    }}
-                  />
+                  <Animated.View style={frameSeen}>
+                    <DateRangeRow
+                      title="Time frame"
+                      seasons
+                      animated
+                      startsOn={season.startsOn}
+                      endsOn={season.endsOn}
+                      emptyText="Not set"
+                      busy={busy}
+                      notes={[lstrings.season_dates_note]}
+                      onChoose={range => {
+                        run(async () => {
+                          const saved = await client.updateSeason(
+                            seasonId,
+                            range
+                          )
+                          through(true, () => {
+                            setSeason(saved)
+                            setNotice('Dates saved')
+                          })
+                        }, setFrameError).catch(() => undefined)
+                      }}
+                    />
+                    <RowError message={frameError} />
+                  </Animated.View>
                 </ListCard>
-                <Text style={styles.hint}>
-                  Its divisions take these dates, unless one overrides them.
-                  Editing them does not move scheduled games.
-                </Text>
               </View>
-              <View style={styles.section}>
+              <Animated.View layout={deleteMoved} style={styles.section}>
                 <DangerText
                   label="Delete season"
                   disabled={busy || confirm.busy || !empty}
                   onPress={() => {
                     setError('')
+                    setFrameError('')
                     setNotice('')
                     confirm.open({
                       title: `Delete ${season.name}?`,
@@ -233,7 +256,7 @@ export function SeasonSettingsScreen({
                     Move or remove its divisions first
                   </Text>
                 )}
-              </View>
+              </Animated.View>
             </View>
           )}
         </InPlaceFade>

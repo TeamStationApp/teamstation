@@ -5,9 +5,11 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   answerNext,
+  judged,
   motionPass,
   release,
-  scriptRequests
+  scriptRequests,
+  textBox
 } from '../../../rigs/app-shell/stateMotion'
 import {
   answer,
@@ -40,7 +42,7 @@ async function createFlow(ctx: HarnessContext): Promise<void> {
       ...PINNED,
       reducedMotion: reduced
     })
-    const { moves, clean } = motionPass(ctx, page.web, reduced)
+    const { moves, done } = motionPass(ctx, page.web, reduced)
     try {
       // The league's details wait, then fail.
       await scriptRequests(page.web, [
@@ -111,7 +113,7 @@ async function createFlow(ctx: HarnessContext): Promise<void> {
         [name]
       )
       expect(made).deep.equals({ first: '2026-09-01', last: '2026-11-30' })
-      clean()
+      done()
     } finally {
       await page.close()
     }
@@ -156,7 +158,7 @@ async function createTeam(ctx: HarnessContext): Promise<void> {
       reducedMotion: reduced
     })
     const { m } = page
-    const { moves, clean } = motionPass(ctx, page.web, reduced)
+    const { moves, done } = motionPass(ctx, page.web, reduced)
     const pick = async (photo: string): Promise<void> => {
       await page.press('Add Photo')
       await m.uploadFile({ css: PHOTO_INPUT, path: photo, timeout: 15000 })
@@ -226,7 +228,125 @@ async function createTeam(ctx: HarnessContext): Promise<void> {
       expect(
         await rows(ctx, 'SELECT 1 FROM teams WHERE name = $1', [name])
       ).length(1)
-      clean()
+      done()
+    } finally {
+      await page.close()
+    }
+  }
+}
+
+/**
+ * Season settings: a refused read and its Retry, refused dates on a line
+ * under their row, a refused name in the page's alert, and the saved line.
+ */
+async function seasonSettings(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture(WORLD)
+  const api = await apiAs(ctx, world.accounts.leagueAdmin)
+  const { id } = await answer<{ id: string }>(
+    await api('POST', '/seasons', {
+      idempotencyKey: `season-${world.nonce}`,
+      leagueId: world.ids.leagueA,
+      name: `Demo Season ${world.nonce}`,
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'UTC'
+    }),
+    201,
+    'Creating the season'
+  )
+  const refused = 'Refused by the test'
+  const note =
+    'Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.'
+  const seasons = ['Fall 2027', 'Summer 2027']
+  for (const reduced of [false, true]) {
+    const page = await openPage(ctx, 'leagueAdmin', {
+      ...PINNED,
+      reducedMotion: reduced
+    })
+    const { m, web } = page
+    const { moves, done } = motionPass(ctx, web, reduced)
+    const refuse = async (): Promise<void> => {
+      await answerNext(web, {
+        method: 'PUT',
+        path: `/seasons/${id}$`,
+        status: 500
+      })
+    }
+    const pick = async (): Promise<void> => {
+      await m.tapOn({ css: '[role="button"][aria-label^="Time frame: "]' })
+      await page.present('[aria-label="Year 2027"]')
+      await m.tapOn({ css: `[aria-label="${seasons[reduced ? 1 : 0]}"]` })
+      await m.waitForAnimationToEnd()
+    }
+    try {
+      await scriptRequests(web, [
+        { method: 'GET', path: `/seasons/${id}$`, hold: true, status: 500 }
+      ])
+      await page.go(`/seasons/${id}/settings`)
+      await page.text('Loading…')
+      await moves('season-settings-refused', async () => {
+        await release(web)
+      })
+      await page.text('Retry season')
+      await moves('season-settings-retry', async () => {
+        await page.press('Retry season')
+      })
+      await page.present('[role="button"][aria-label^="Time frame: "]')
+      if (!reduced) await m.takeScreenshot(ctx.artifact('season-settings.png'))
+      const title = await textBox(web, 'Time frame')
+      const noted = await textBox(web, note)
+
+      await pick()
+      await refuse()
+      await moves('season-settings-error', async () => {
+        await page.press('Use this range')
+      })
+      await page.text(refused)
+      await m.waitForAnimationToEnd()
+      if (!reduced)
+        await m.takeScreenshot(ctx.artifact('season-settings-error.png'))
+      const line = await textBox(web, refused)
+      const under = await textBox(web, note)
+      await pick()
+      // The row's name, which is only read out, changes with its dates. The
+      // refusal collapses as the save starts and the saved line grows in once
+      // it lands, so what is below goes up, then down.
+      await moves(
+        'season-settings-saved',
+        async () => {
+          await page.press('Use this range')
+        },
+        [/^Time frame: /, 'Delete season']
+      )
+      await page.text('Dates saved')
+      await page.textGone(refused)
+
+      const name = `Demo Renamed ${reduced ? 'Still' : 'Moving'} ${world.nonce}`
+      await page.fill('Season name', name)
+      await refuse()
+      await moves('season-settings-alert', async () => {
+        await page.press('Save name')
+      })
+      await page.text(refused)
+      await moves('season-settings-alert-gone', async () => {
+        await page.press('Save name')
+      })
+      await page.text('Name saved')
+      await page.textGone(refused)
+
+      expect(Math.abs(noted.left - title.left), 'the note').lessThan(1.5)
+      expect(Math.abs(line.left - title.left), 'the line').lessThan(1.5)
+      expect(line.top - under.bottom, 'under the row').within(12, 20)
+      const [stored] = await rows(
+        ctx,
+        'SELECT name, starts_on::text AS first FROM seasons WHERE id = $1',
+        [id]
+      )
+      expect(stored).deep.equals({
+        name,
+        first: reduced ? '2027-06-01' : '2027-09-01'
+      })
+      done()
     } finally {
       await page.close()
     }
@@ -244,8 +364,10 @@ export default defineHarness({
     'src/app/components/RadioMark.tsx',
     'src/app/components/RadioRows.tsx',
     'src/app/components/Reveal.tsx',
+    'src/app/components/RowError.tsx',
     'src/app/screens/CreateGroupScreen.tsx',
-    'src/app/screens/ParentChooser.tsx'
+    'src/app/screens/ParentChooser.tsx',
+    'src/app/screens/SeasonSettingsScreen.tsx'
   ],
   stack: 'isolated',
   fixtures: [WORLD],
@@ -261,7 +383,8 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
-    'create-flow': createFlow,
-    'create-team': createTeam
+    'create-flow': judged(createFlow),
+    'create-team': judged(createTeam),
+    'season-settings': judged(seasonSettings)
   }
 })
