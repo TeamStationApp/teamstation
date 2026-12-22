@@ -599,7 +599,7 @@ describe('the C++ engine: building options', function () {
         expect(row?.regularGames, team).equals(4)
       }
       expect(option.games).length(12)
-      expect(option.score).length(9)
+      expect(option.score).length(10)
       expect(replay(run, option.games).violations).deep.equals([])
     }
   })
@@ -2379,6 +2379,7 @@ describe('the C++ engine’s wrapper', function () {
     const names = input().teamNames
     const lines = [
       reasonLine({ term: 'unplaced', more: 2 }, names),
+      reasonLine({ term: 'fieldRank' }, names),
       reasonLine({ term: 'doubleheaders', more: 1 }, names),
       reasonLine({ term: 'preference' }, names),
       reasonLine(
@@ -2405,6 +2406,7 @@ describe('the C++ engine’s wrapper', function () {
     ]
     expect(lines).deep.equals([
       '2 more games left unplaced',
+      'uses lower-priority fields',
       '1 more doubleheader',
       'More games fall outside the preferred part of the week',
       'Demo Hawks plays 3 of its 3 games in the evening',
@@ -2712,3 +2714,144 @@ const CANCELED_RESULT = {
   failure: 'canceled',
   message: 'The build was canceled'
 }
+
+describe('the C++ engine: field priorities', function () {
+  const saturday = hoursOn([6], '08:00', '09:40')
+  const oak = (id: string, name: string): EngineInput['fields'][number] =>
+    field({
+      id,
+      name,
+      availability: { ...field().availability, hours: saturday }
+    })
+  // 10U Majors and 12U Majors, a game each, with one slot on each field.
+  const majors = (
+    id: string,
+    participants: string[],
+    fieldRanks?: Record<string, number>
+  ): EngineInput['divisions'][number] =>
+    division(
+      {
+        fieldIds: ['fld_north', 'fld_south'],
+        regularGames: 1,
+        startsOn: '2027-03-06',
+        endsOn: '2027-03-06',
+        windows: [{ from: '2027-03-06', hours: saturday }],
+        ...(fieldRanks != null && { fieldRanks })
+      },
+      { id, name: id, participants }
+    )
+  const run = (
+    tens?: Record<string, number>,
+    twelves?: Record<string, number>
+  ): EngineInput =>
+    input({
+      divisions: [
+        majors('sea_10u', ['tem_hawks', 'tem_owls'], tens),
+        majors('sea_12u', ['tem_foxes', 'tem_bears'], twelves)
+      ],
+      fields: [oak('fld_north', 'Oak North'), oak('fld_south', 'Oak South')]
+    })
+
+  it('10U and 12U Majors: the higher number has Oak North, with as many games', async function () {
+    const equal = await build(run())
+    const tens = await build(
+      run({ fld_north: 50, fld_south: 40 }, { fld_north: 20, fld_south: 10 })
+    )
+    const twelves = await build(
+      run({ fld_north: 20, fld_south: 10 }, { fld_north: 50, fld_south: 40 })
+    )
+    const placed = ({ options: [best] }: Built): Record<string, string> =>
+      Object.fromEntries(
+        best.games.map(game => [game.divisionId, String(game.fieldId)])
+      )
+    expect(equal.options[0].games).length(2)
+    expect(placed(tens)).deep.equals({
+      sea_10u: 'fld_north',
+      sea_12u: 'fld_south'
+    })
+    expect(placed(twelves)).deep.equals({
+      sea_10u: 'fld_south',
+      sea_12u: 'fld_north'
+    })
+  })
+
+  it('paused in the priorities: every game placed, going on to the same fields, used once and said', async function () {
+    // Three Saturdays of six slots a field for the 24 games of two divisions.
+    const long = hoursOn([6], '08:00', '18:00')
+    const teams = (id: string): string[] =>
+      Array.from({ length: 8 }, (_, i) => `tem_${id}_${i}`)
+    const league = (
+      id: string,
+      fieldRanks: Record<string, number>
+    ): EngineInput['divisions'][number] =>
+      division(
+        {
+          fieldIds: ['fld_north', 'fld_south'],
+          regularGames: 3,
+          startsOn: '2027-03-06',
+          endsOn: '2027-03-20',
+          windows: [{ from: '2027-03-06', hours: long }],
+          fieldRanks
+        },
+        { id, name: id, participants: teams(id) }
+      )
+    const wide = (id: string): EngineInput['fields'][number] =>
+      field({
+        id,
+        name: id,
+        availability: { ...field().availability, hours: long }
+      })
+    const request = input({
+      divisions: [
+        league('sea_10u', { fld_north: 50, fld_south: 10 }),
+        league('sea_12u', { fld_north: 40, fld_south: 30 })
+      ],
+      fields: [wide('fld_north'), wide('fld_south')]
+    })
+    const northern = ({ options: [best] }: Built): number =>
+      best.games.filter(
+        game => game.divisionId === 'sea_10u' && game.fieldId === 'fld_north'
+      ).length
+    const free = await build(request)
+    expect(free.options[0].games).length(24)
+    expect(northern(free)).equals(12)
+    // No time at all: every check of the solver's is a limit.
+    const answered = async (
+      used: boolean
+    ): Promise<{ built: Built; events: EngineEvent[] }> => {
+      const events: EngineEvent[] = []
+      const result = await buildSchedule(
+        { input: request, limitMs: 0 },
+        {
+          onProgress: event => events.push(event),
+          onLimit: ({ stage }) =>
+            used && stage === 'fieldPriority' ? 'use' : 'continue'
+        }
+      )
+      if (result.kind !== 'options') throw new Error(result.message)
+      return { built: result, events }
+    }
+    const asked = (events: EngineEvent[]): EngineLimit[] =>
+      events.flatMap(event =>
+        event.kind === 'limit' && event.stage === 'fieldPriority' ? [event] : []
+      )
+    const unfinished = (events: EngineEvent[]): string[] =>
+      events.flatMap(event =>
+        event.kind === 'phase' && event.detail?.unfinished === true
+          ? [event.phase]
+          : []
+      )
+    const going = await answered(false)
+    expect(going.built.options[0].games).length(24)
+    expect(northern(going.built)).equals(12)
+    expect(asked(going.events).length).greaterThan(0)
+    for (const limit of asked(going.events))
+      expect(limit).include({ bestGames: 24, boundGames: 24 })
+    expect(unfinished(going.events)).deep.equals([])
+    const used = await answered(true)
+    expect(used.built.options[0].games).length(24)
+    expect(used.built.provenOptimal).equals(true)
+    expect(asked(used.events)).length(1)
+    expect(unfinished(used.events)).deep.equals(['fieldPriority'])
+  })
+})
