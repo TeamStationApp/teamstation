@@ -268,9 +268,16 @@ export function emptySpotRefusal(
 }
 
 /**
- * `sides` without the empty spots `rules` take no automatic out for: a lineup
- * saved before the game, under rules it no longer has. Whoever was due stays
- * due.
+ * The most empty spots an order may hold, well past any real one: each is a
+ * play every time it comes up.
+ */
+const MAX_EMPTY_SPOTS = 25
+
+/**
+ * `sides` without the empty spots the game cannot take as outs: those of a
+ * lineup saved under rules that are no longer the game's, and those of an
+ * order with no batter or too many of them, which a replay would never play
+ * through (`validateRoster` refuses it). Whoever was due stays due.
  */
 export function withAllowedSpots(
   sides: GameSetup['sides'],
@@ -279,6 +286,12 @@ export function withAllowedSpots(
   const allowed = (side: GameSetup['sides'][Side]): typeof side => {
     const { battingOrder, battingIndex } = side
     const order = battingOrder.filter(id => !isEmptySpot(id))
+    const empty = battingOrder.length - order.length
+    const played =
+      rules.rules.shortLineup === 'automaticOut' &&
+      order.length > 0 &&
+      empty <= MAX_EMPTY_SPOTS
+    if (empty === 0 || played) return side
     const ahead = battingOrder.slice(0, battingIndex).filter(isEmptySpot).length
     return {
       ...side,
@@ -286,17 +299,27 @@ export function withAllowedSpots(
       battingIndex: (battingIndex - ahead) % Math.max(1, order.length)
     }
   }
-  return rules.rules.shortLineup === 'automaticOut' ||
-    ![...sides.away.battingOrder, ...sides.home.battingOrder].some(isEmptySpot)
-    ? sides
-    : { away: allowed(sides.away), home: allowed(sides.home) }
+  return { away: allowed(sides.away), home: allowed(sides.home) }
 }
 
 /**
- * The most empty spots an order may hold, well past any real one: each is a
- * play every time it comes up.
+ * `order` with a newcomer put in at `index`, between the batters there: he
+ * takes up one empty spot, the next after him or else the last before, so the
+ * order keeps its number of places. `closed` is where that spot was.
  */
-const MAX_EMPTY_SPOTS = 25
+export function withNewcomer(
+  order: readonly number[],
+  player: number,
+  index: number
+): { order: number[]; closed: number | null } {
+  const next = [...order]
+  next.splice(index, 0, player)
+  const after = next.findIndex((id, at) => at > index && isEmptySpot(id))
+  const spot = after >= 0 ? after : next.findLastIndex(isEmptySpot)
+  if (spot < 0) return { order: next, closed: null }
+  next.splice(spot, 1)
+  return { order: next, closed: spot }
+}
 
 /** Why a setup cannot be played, or undefined when it can. */
 export function validateRoster(

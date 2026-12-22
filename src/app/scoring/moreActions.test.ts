@@ -5,6 +5,7 @@ import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
 import type { GameRules } from '../../common/gameRules/types'
 import { RULED_OUT } from '../../common/scoring/rules'
+import { EMPTY_SPOT } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -52,6 +53,26 @@ describe('More local scoring actions', function () {
     expect(
       more(state, { action: 'Double Play' } as unknown as MoreInput)
     ).equals(state)
+  })
+  it('takes a play as the first of a game an empty spot leads off', function () {
+    const state = initial()
+    const { rules } = state.session.gameData
+    state.session.gameData.rules = {
+      ...rules,
+      rules: { ...rules.rules, shortLineup: 'automaticOut' }
+    }
+    const away = state.session.liveData.boxscore.teams.away
+    away.battingOrder = [EMPTY_SPOT, ...away.battingOrder.slice(1)]
+    state.session.liveData.plays.currentPlay = null
+    expect(moreEligibility(state, 'Hit by Pitch')).equals(undefined)
+    const hit = more(state, { action: 'Hit by Pitch' })
+    const { allPlays } = hit.session.liveData.plays
+    expect(allPlays[0].result.eventType).equals('ts_automatic_out')
+    expect(hit.session.liveData.linescore.outs).equals(1)
+    expect(hit.session.pending).not.equals(null)
+    expect(hit.session.liveData.plays.currentPlay?.matchup.batter.id).equals(
+      away.battingOrder[1]
+    )
   })
   for (const action of [
     'Hit by Pitch',

@@ -115,6 +115,7 @@ export {
   untouchedAutomaticRunner,
   withAutomaticOutsTaken
 } from './apply'
+export { withNewcomer } from './lineup'
 
 // Prior-play corrections use the same session boundary as other scoring edits.
 export {

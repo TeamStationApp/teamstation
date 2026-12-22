@@ -1,4 +1,10 @@
-import React, { useContext, useEffect, useLayoutEffect, useState } from 'react'
+import React, {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import { View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
@@ -140,7 +146,10 @@ export function RosterCardSlot({
   const engine = useRosterGesture()
   const [preview, setPreview] = useState<RosterPreview | null>(engine.preview)
   const taps = useContext(RosterTapContext)
-  const [height, setHeight] = useState(taps?.cardHeight.current ?? 48)
+  const lineup = target?.startsWith('lineup') === true
+  const [height, setHeight] = useState(
+    (lineup ? taps?.cardHeight.current : undefined) ?? 48
+  )
   const reduced = useMotionPreference()
   const layout = rosterSlotLayout({
     preview,
@@ -154,15 +163,32 @@ export function RosterCardSlot({
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
   const fade = useSharedValue(1)
+  /** Moved by a tap, its card not measured since. */
+  const tapped = useRef(false)
   useEffect(() => {
     engine.listeners.add(setPreview)
     return () => {
       engine.listeners.delete(setPreview)
     }
   }, [engine])
+  // A drag settles its slots itself.
+  const dragging = preview != null
+  useLayoutEffect(() => {
+    if (dragging) tapped.current = false
+  }, [dragging])
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
+    // A tapped slot's own card may be a line taller than the one it guessed
+    // from: it goes on to that height, its tap still moving.
+    if (tapped.current) {
+      tapped.current = false
+      slotHeight.value = withTiming(layout.height, {
+        duration: TAP_MS,
+        reduceMotion: ReduceMotion.Never
+      })
+      return
+    }
     const move = (value: number): number =>
       layout.duration === 0
         ? value
@@ -187,6 +213,7 @@ export function RosterCardSlot({
   useLayoutEffect(() => {
     if (tap == null || tap.played || tap.target !== target) return
     tap.played = true
+    tapped.current = !reduced
     const start = rosterTapStart(tap.kind, layout.height, reduced)
     const run = (
       value: typeof fade,
@@ -224,7 +251,7 @@ export function RosterCardSlot({
         onLayout={event => {
           const measured = event.nativeEvent.layout.height
           setHeight(measured)
-          if (taps != null && player != null && measured > 0)
+          if (taps != null && lineup && player != null && measured > 0)
             taps.cardHeight.current = measured
         }}
         style={{

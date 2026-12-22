@@ -36,7 +36,7 @@ import {
   runDecision,
   scoredOnError
 } from './earnedRuns'
-import { extraInningRunnerOf, halfUnbegun } from './gameLength'
+import { extraInningRunnerOf, halfUnbegun, wonByLastPlay } from './gameLength'
 import { rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -4096,7 +4096,9 @@ export function applyAction(
       if (started) placeAutomaticRunner(ctx)
       rechargePlacedRunners(ctx)
     }
-    if (started) takeAutomaticOuts(ctx)
+    // A spot due after the hit that won the game waits for the scorer to play
+    // on: its out could end the half the game was won in.
+    if (started && !wonByLastPlay(ctx.state)) takeAutomaticOuts(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
     // `keepCharges` puts the batter's charge back on his entries: one against
     // the self-pitch stand-in is the team's.

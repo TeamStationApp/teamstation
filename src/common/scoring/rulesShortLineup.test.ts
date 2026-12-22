@@ -38,6 +38,7 @@ import {
   type SegmentedPlay,
   segmentsAfter
 } from './gumbo'
+import { leftOnBase } from './linescore'
 import {
   battingSide,
   emptySpotRefusal,
@@ -633,6 +634,21 @@ describe('an empty spot due as a half opens', function () {
     expect(untouchedAutomaticRunner(after(state, ball))).equals(null)
   })
 
+  it('counts only the man who stood in as left on base', function () {
+    const state = withOrder([1, 2, 3, 4, 5, E], RUNNER)
+    state.liveData.boxscore.teams.away.battingIndex = 5
+    const half = [endHalf, endHalf]
+    const left = (...actions: ScoringAction[]): number | null =>
+      leftOnBase(
+        saved(state, [...half, ...actions, ...strikeout, close, ball, endHalf])
+          .plays
+      )
+    expect(left()).equals(1)
+    expect(left(placed(4, '2B'))).equals(1)
+    expect(left(placed(4, '1B'))).equals(2)
+    expect(left(placed(5, '1B'))).equals(1)
+  })
+
   it('lets an override put another man in his place, charged as he was', function () {
     const state = withOrder([1, 2, 3], RUNNER)
     const extra = after(state, endHalf, endHalf)
@@ -709,6 +725,49 @@ describe('a game that ends where an empty spot came up', function () {
     ).includes('ts_automatic_out')
   })
 
+  it('ends in the half the winning hit was made in', function () {
+    const visitors = game().liveData.boxscore.teams.away.defense
+    const homer: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing', fielder: visitors.CF! },
+      { type: 'result', eventType: 'home_run' }
+    ]
+    const bottom = (away: number, change: Partial<GameRules>): GameState => {
+      const state = after(withOrder([1, 2], change), endHalf)
+      state.liveData.linescore.teams.away.runs = away
+      state.liveData.linescore.outs = 2
+      const { home } = state.liveData.boxscore.teams
+      home.battingOrder = [home.battingOrder[0], E, home.battingOrder[2]]
+      return state
+    }
+    const half = (state: GameState): unknown[] => {
+      const { currentInning, isTopInning } = state.liveData.linescore
+      return [currentInning, isTopInning, outs(state)]
+    }
+    const last = { scheduledInnings: 1 }
+    const won = after(bottom(0, last), ...homer, close)
+    expect(types(won)).deep.equals(['home_run'])
+    const ended = after(won, endGame)
+    expect(types(ended)).deep.equals(['home_run'])
+    expect(half(ended)).deep.equals([1, false, 2])
+    // The scorer who plays on has the out, as he does with the game not won.
+    expect(types(after(won, ball))).deep.equals([
+      'home_run',
+      'ts_automatic_out'
+    ])
+    for (const state of [
+      bottom(1, last),
+      bottom(0, { scheduledInnings: 7 }),
+      bottom(0, { scheduledInnings: null })
+    ])
+      expect(half(after(state, ...homer, close))).deep.equals([2, true, 0])
+    const ahead = { runAhead: [{ afterInning: 1, lead: 1 }] }
+    const mercy = after(bottom(0, ahead), ...homer, close)
+    expect(half(mercy)).deep.equals([1, false, 2])
+    expect(
+      half(after(mercy, { type: 'gameFlow', kind: 'dismissRunAhead' }))
+    ).deep.equals([2, true, 0])
+  })
+
   it('hands the actions of an out it takes back to the ending', function () {
     const start = withOrder([1, 2, 3])
     const { segments } = saved(start, [
@@ -774,6 +833,35 @@ describe('an empty spot at the edges', function () {
     expect(fresh.liveData.boxscore.teams.away.battingIndex).equals(1)
   })
 
+  it('is dropped from a stored setup a replay could never play through', function () {
+    const state = withOrder([1, 2, 3])
+    const opened = (away: number[], home: number[]): GameState => {
+      const setup = copyState(setupOf(state))
+      setup.sides.away.battingOrder = away
+      setup.sides.home.battingOrder = home
+      return replayPlays(
+        { plays: [], currentPlay: null },
+        {
+          gamePk: 'gam_short',
+          setup,
+          teams: state.gameData.teams,
+          rules: state.gameData.rules
+        }
+      ).state
+    }
+    // With nobody to bat on either side, the outs would never end.
+    const nobody = opened([E], [E, E])
+    expect(order(nobody)).deep.equals([])
+    expect(applyAction(nobody, ball).problems).to.have.length(1)
+    const home = state.liveData.boxscore.teams.home.battingOrder
+    const spots = (count: number): number[] => [
+      1,
+      ...Array<number>(count).fill(E)
+    ]
+    expect(order(opened(spots(26), home))).deep.equals([1])
+    expect(order(opened(spots(25), home))).deep.equals(spots(25))
+  })
+
   it('is passed over for the first batter of a lineup', function () {
     const state = withOrder([E, 2, 3])
     const lineup = lineupOf(lineupsOf(state), 'away', state.gameData.players)
@@ -825,5 +913,50 @@ describe('an empty spot at the edges', function () {
     const { details } = changed.liveData.plays.currentPlay!.runners[0]
     expect(details.responsiblePitcher?.id).equals(pitching)
     expect(details).not.to.have.property('chargedToTeam')
+  })
+
+  it('charges whoever stands in for the runner to the new pitcher', function () {
+    const state = withOrder([1, 2, 3], {
+      extraInningRunner: { fromInning: 1 },
+      tiebreakerRunChargedToTeam: false
+    })
+    const half = after(state, endHalf, endHalf)
+    const { defense } = half.liveData.boxscore.teams.home
+    const pitching = Object.values(defense).find(
+      id => id != null && id !== defense.P
+    )!
+    const ways: ScoringAction[] = [
+      { type: 'gameFlow', kind: 'placeRunner', runner: 2, base: '2B' },
+      { type: 'gameFlow', kind: 'override', bases: [null, 2, null] }
+    ]
+    for (const way of ways) {
+      const changed = after(half, way, {
+        type: 'lineup',
+        kind: 'position',
+        side: 'home',
+        position: 'P',
+        player: pitching
+      })
+      const { offense } = changed.liveData.linescore
+      expect(offense.second?.id).equals(2)
+      expect(offense.responsiblePitcher?.second?.id).equals(pitching)
+    }
+  })
+
+  it('leaves out of the box score whoever left before the first pitch', function () {
+    const loaded = withOrder([1, 2, 3, 4])
+    const first = after(loaded, {
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'away',
+      order: [1, 2, 4]
+    })
+    const { lineups } = after(first, ball).liveData.plays.currentPlay!
+    lineups!.opened = lineupsOf(loaded)
+    const played = after(first, ...strikeout, close)
+    played.liveData.plays.allPlays[0].lineups!.opened = lineupsOf(loaded)
+    expect(replayBoxScore(played).away.batting.map(row => row.id)).deep.equals([
+      1, 2, 4
+    ])
   })
 })

@@ -94,6 +94,35 @@ export function runAheadReached(state: GameState): RunAheadStep | null {
 }
 
 /**
+ * The last play finished won the game for the home side as it batted: it took
+ * the lead in the last scheduled inning or later, or a lead the run-ahead rule
+ * ends the game at. Nothing is played after it unless the scorer plays on.
+ */
+export function wonByLastPlay(state: GameState): boolean {
+  const { currentInning, isTopInning } = state.liveData.linescore
+  const last = state.liveData.plays.allPlays.at(-1)
+  const ahead = leader(state)
+  if (
+    isTopInning ||
+    ahead?.side !== 'home' ||
+    last?.about.inning !== currentInning ||
+    last.about.halfInning !== 'bottom'
+  )
+    return false
+  const scored = last.runners.filter(
+    row => row.movement.runScored === true
+  ).length
+  const { scheduledInnings } = rulesOf(state).rules
+  const step = runAheadReached(state)
+  return (
+    (scheduledInnings != null &&
+      currentInning >= scheduledInnings &&
+      ahead.lead <= scored) ||
+    (step != null && ahead.lead - scored < step.lead)
+  )
+}
+
+/**
  * Whether a game ended now is a regulation game, or null when its rules set
  * no such length. The home side's lead counts once the visitors have batted.
  */

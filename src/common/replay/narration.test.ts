@@ -111,6 +111,12 @@ describe('what a game’s rules do on their own', function () {
     )
   })
 
+  it('says it before the pitch that closes the play ahead of it', function () {
+    expect(say(after(short([1, E, 3]), ...OUT), ball).text).match(
+      /^An empty spot in the order is an automatic out\. Two outs\. .* steps in\. .*Ball one/
+    )
+  })
+
   it('says the third out once, as the half ends', function () {
     const two = after(short([1, 2, E, 4]), ...OUT, ...OUT)
     expect(say(two, close).text).match(

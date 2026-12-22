@@ -39,6 +39,7 @@ import {
   type StagedRunner
 } from '../../common/scoring/rosterCommands'
 import { rosterError } from '../../common/scoring/rules'
+import { withNewcomer } from '../../common/scoring/session'
 import {
   appearedIn,
   reconcileRoster,
@@ -809,6 +810,19 @@ export function RosterEditor({
   }, [draft, side, team.battingOrder, names])
   const place = (id: number, index: number, boundary = false): void => {
     if (!team.players.includes(id)) return
+    if (!team.battingOrder.includes(id)) {
+      const { order, closed: spot } = withNewcomer(
+        team.battingOrder,
+        id,
+        Math.max(0, Math.min(index, team.battingOrder.length))
+      )
+      // The empty spot he takes up closes where it stood.
+      if (spot != null) tapped('close', spot < order.length ? spot : 'end')
+      edit(next => {
+        next.liveData.boxscore.teams[side].battingOrder = order
+      })
+      return
+    }
     edit(next => {
       const order = next.liveData.boxscore.teams[side].battingOrder
       const old = order.indexOf(id)

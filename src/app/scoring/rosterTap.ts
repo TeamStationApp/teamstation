@@ -13,7 +13,7 @@ export interface RosterTap {
   played: boolean
 }
 
-/** The editor's last tap, and the height of the card last measured in a list. */
+/** The editor's last tap, and the height of the lineup card last measured. */
 export interface RosterTaps {
   tap: RosterTap | null
   cardHeight: { current: number }

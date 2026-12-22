@@ -319,6 +319,10 @@ const ON_BASE = new Set(['1B', '2B', '3B'])
  * Only a half whose every play carries a `teamStation` record lists every
  * runner, and an override sets the bases without writing an entry, so any
  * other half is null: an imported one, or one with an override.
+ *
+ * A runner is only ever placed on an empty base, so one last there is gone
+ * without an entry of his own: the automatic runner the scorer replaced, once
+ * the play he was placed in is finished.
  */
 export function leftOnBase(plays: GumboPlay[]): number | null {
   if (!plays.every(scoredWhole)) return null
@@ -337,6 +341,8 @@ export function leftOnBase(plays: GumboPlay[]): number | null {
         movement != null && typeof movement === 'object'
           ? (movement as { end?: unknown; isOut?: unknown })
           : { end: undefined, isOut: undefined }
+      if (runner.details?.eventType === 'runner_placed')
+        for (const [other, was] of last) if (was.end === end) last.delete(other)
       last.set(key, { end, isOut })
     }
   let left = 0

@@ -4,6 +4,7 @@ import {
   moreEligibility as gameEligibility,
   RULED_OUT
 } from '../../common/scoring/rules'
+import { withAutomaticOutsTaken } from '../../common/scoring/session'
 import { lstrings } from '../locales/strings'
 import { OWN_BALL } from './ruleLabels'
 import { moreEvents } from './scoringContract'
@@ -65,11 +66,13 @@ export function moreEligibility(
   )
     return RULED_OUT
   if (!playSettled(state)) return 'Finish the current play first'
+  // An empty spot that leads off is out before the play.
+  const session = withAutomaticOutsTaken(state.session)
   if (action === OWN_BALL)
-    return state.session.liveData.plays.currentPlay == null
+    return session.liveData.plays.currentPlay == null
       ? 'Choose the next batter first'
       : undefined
-  return gameEligibility(state.session, action)
+  return gameEligibility(session, action)
 }
 const BASE = 'Put Batter on Base'
 /** The row a hit batter's Ball / Strike submenu hangs from. */
@@ -138,7 +141,8 @@ export function moreReducer(
       ? `Place ${runner == null ? `Player ${playerId}` : (runner.fullName ?? shortName(runner))} on ${bases[base! - 1]}`
       : action
   return accepted(state, label, next => {
-    const batter = next.session.liveData.plays.currentPlay!.matchup.batter.id
+    const batter = withAutomaticOutsTaken(next.session).liveData.plays
+      .currentPlay!.matchup.batter.id
     if (action === 'Place a Runner (Tiebreaker)') {
       act(next, {
         type: 'gameFlow',

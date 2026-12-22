@@ -556,21 +556,26 @@ export function narrateStep(
     before.liveData.plays.allPlays.length
   )
   const half = before.liveData.linescore
-  const automaticIn = (same: boolean): string[] =>
+  const ownPlay = (): GamePlay | undefined => batterPlay(after, batterId)
+  // Those before the play of the batter the step is about came up first.
+  const own =
+    delivery == null && played.at(0)?.result.eventType !== 'ts_automatic_out'
+      ? -1
+      : (ownPlay()?.about.atBatIndex ?? Infinity)
+  const automaticIn = (same: boolean, when?: 'before' | 'after'): string[] =>
     played
       .filter(
         ({ about, result }) =>
           result.eventType === 'ts_automatic_out' &&
+          (when == null || (when === 'before') === about.atBatIndex < own) &&
           same ===
             (about.inning === half.currentInning &&
               about.halfInning === (half.isTopInning ? 'top' : 'bottom'))
       )
       .map(automaticOutSentence)
-  const first = played.at(0)?.result.eventType === 'ts_automatic_out'
-  if (first) said.parts.push(...automaticIn(true))
+  said.parts.push(...automaticIn(true, 'before'))
   if (delivery?.type === 'pitch' && firstPitch)
     said.parts.push(`${batter} steps in.`)
-  const ownPlay = (): GamePlay | undefined => batterPlay(after, batterId)
   if (delivery?.type === 'pitch') {
     const out = transitions.some(
       t => t.type === 'outRecorded' && t.runner === batterId && t.from === 0
@@ -627,7 +632,7 @@ export function narrateStep(
     said.excited = true
     said.parts.push(teamSaying(after))
   }
-  if (!first) said.parts.push(...automaticIn(true))
+  said.parts.push(...automaticIn(true, 'after'))
   for (const transition of transitions)
     if (transition.type === 'halfEnded' && !after.final)
       said.parts.push(halfSentence(transition, after))

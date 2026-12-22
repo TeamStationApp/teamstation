@@ -435,6 +435,24 @@ describe('roster commands: an order with empty spots', function () {
       'Soto',
       ''
     ])
+    // Between two batters he takes up the next empty spot, or the last one
+    // before him: the order keeps its places.
+    expect(spoken(state, put('Betts', 1))).deep.equals([
+      'Betts',
+      'Judge',
+      'Soto',
+      ''
+    ])
+    expect(spoken(short('Judge', '', 'Soto'), put('Betts', 3))).deep.equals([
+      'Judge',
+      'Betts',
+      'Soto'
+    ])
+    expect(spoken(short('Judge', 'Soto'), put('Betts', 2))).deep.equals([
+      'Judge',
+      'Betts',
+      'Soto'
+    ])
     // A batter already in the order moves, and every empty spot stays.
     expect(spoken(state, put('Judge', 'end'))).deep.equals([
       '',

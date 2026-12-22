@@ -128,11 +128,23 @@ function slots(state: GameState, side: Side): number[][] {
   return chains
 }
 
+/**
+ * The lineups a play opened on. The game's first opened on those it was loaded
+ * with, before any change made ahead of the first pitch: it began on the ones
+ * that played.
+ */
+function firstShown(
+  play: GamePlay,
+  index: number
+): NonNullable<GamePlay['lineups']>['began'] | undefined {
+  return index === 0 ? play.lineups?.began : play.lineups?.opened
+}
+
 /** Everyone who held a place of the order in a play so far, first to last. */
 function heldBefore(state: GameState, side: Side, slot: number): number[] {
   const held = playsOf(state)
-    .flatMap(({ lineups }) =>
-      lineups == null ? [] : [lineups.opened, lineups.began]
+    .flatMap((play, index) =>
+      play.lineups == null ? [] : [firstShown(play, index)!, play.lineups.began]
     )
     .map(lineups => lineups[side].battingOrder.at(slot))
     .filter((id): id is number => id != null && !isEmptySpot(id))
@@ -145,11 +157,11 @@ function heldBefore(state: GameState, side: Side, slot: number): number[] {
  */
 function lastIn(state: GameState, side: Side, slot: number): number[] {
   const order = state.liveData.boxscore.teams[side].battingOrder
-  const held = playsOf(state).findLast(play => {
-    const id = play.lineups?.opened[side].battingOrder[slot]
-    return id != null && !isEmptySpot(id) && !order.includes(id)
-  })
-  const id = held?.lineups?.opened[side].battingOrder[slot]
+  const id = playsOf(state)
+    .map((play, index) => firstShown(play, index)?.[side].battingOrder[slot])
+    .findLast(
+      held => held != null && !isEmptySpot(held) && !order.includes(held)
+    )
   return id == null ? [] : [id]
 }
 
