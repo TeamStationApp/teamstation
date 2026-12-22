@@ -18,7 +18,7 @@ import {
   stackSql
 } from '../../../rigs/umpires/seed'
 import { moved, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
-import { focus, tapCss, until } from '../../../rigs/umpires/web'
+import { evaluate, focus, tapCss, until } from '../../../rigs/umpires/web'
 
 /**
  * The league's season order (#348) on the requirements screen: Sort at the
@@ -76,7 +76,7 @@ async function openOrder(ctx: HarnessContext): Promise<Opened> {
 
 /** The season list's names, top to bottom. */
 async function seasonNames(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() =>
+  return await evaluate(web, () =>
     Array.from(
       document.querySelectorAll<HTMLElement>(
         '[data-testid^="season-requirements-"]'
@@ -118,7 +118,7 @@ async function readMode(web: WebSession): Promise<void> {
 
 /** Fall Minors, by its grip, onto the top edge of the first row. */
 async function dragFallToTop(web: WebSession): Promise<void> {
-  const points = await web.page.evaluate(() => {
+  const points = await evaluate(web, () => {
     const grip = document
       .querySelector('[aria-label="Drag Fall Minors"]')!
       .closest('[data-roster-grip]')!
@@ -189,7 +189,7 @@ export default defineHarness({
       expect(await priorities(opened)).deep.equals(
         READ_ORDER.map(n => [n, null])
       )
-      const place = await web.page.evaluate(() => {
+      const place = await evaluate(web, () => {
         const sort = document
           .querySelector('[data-testid="season-priority-sort"]')!
           .getBoundingClientRect()
@@ -215,7 +215,7 @@ export default defineHarness({
       expect(place.listTop).at.most(place.firstTop)
       expect(Math.abs(place.sortRight - place.listRight)).at.most(2)
       await reorderMode(web)
-      const mode = await web.page.evaluate(() => {
+      const mode = await evaluate(web, () => {
         const sort = document.querySelector<HTMLElement>(
           '[data-testid="season-priority-sort"]'
         )!
@@ -304,7 +304,7 @@ export default defineHarness({
           `[data-testid="umpire-game-${opened.fallGames[0]}"]`
         )
         return (
-          await web.page.evaluate(() =>
+          await evaluate(web, () =>
             Array.from(
               document.querySelectorAll<HTMLElement>(
                 '[data-testid^="umpire-game-"]'

@@ -34,6 +34,7 @@ import {
 import {
   address,
   contains,
+  evaluate,
   fitsWidth,
   reveal,
   script,
@@ -143,7 +144,8 @@ export default defineHarness({
       const opened = await openGrid(ctx)
       const { web, color, contact, grid, g1 } = opened
       expect(
-        await web.page.evaluate(
+        await evaluate(
+          web,
           () =>
             document.querySelector(
               'input[data-testid^="umpire-note-input-"]'
@@ -321,9 +323,8 @@ export default defineHarness({
       expect((await address(web)).searchParams.get('days')).equals('5')
       await standIn(web, NOTE_WRITES(false))
       await web.m.back()
-      await web.page.waitForFunction(
-        () => !new URL(location.href).searchParams.has('days'),
-        { polling: 100 }
+      await web.web.waitFor(
+        () => !new URL(location.href).searchParams.has('days')
       )
       await openNote(web, g1(color))
       await type(web, 'Link saved')
@@ -336,10 +337,7 @@ export default defineHarness({
       await standIn(web, NOTE_WRITES(false))
       await reveal(web, '[aria-label="Open Demo Hawks"]')
       await tap(web, 'Open Demo Hawks', 'link')
-      await web.page.waitForFunction(
-        () => location.pathname.startsWith('/teams/'),
-        { polling: 100 }
-      )
+      await web.web.waitFor(() => location.pathname.startsWith('/teams/'))
       await ctx.checkpoint(
         'link-saved',
         {

@@ -250,7 +250,7 @@ export default defineHarness({
       await tap(web, 'Bobby L')
       await tapCss(web, '[aria-label="Open profile for Bobby L"]')
       await tap(web, 'Cancel')
-      expect(web.page.url()).contains('/umpires')
+      expect(await web.web.url()).contains('/umpires')
       await tapCss(web, '[aria-label="Open profile for Bobby L"]')
       await tap(web, 'Save and open profile')
       await until(web, () => location.pathname.includes('/people/'))

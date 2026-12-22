@@ -27,6 +27,7 @@ import {
   chooseTime,
   contains,
   element,
+  evaluate,
   fill,
   fitsWidth,
   tap,
@@ -124,7 +125,7 @@ export default defineHarness({
         path: `/groups/league/${world.ids.league}/settings`
       })
       await element(web, toggle)
-      const layout = await web.page.evaluate(() => {
+      const layout = await evaluate(web, () => {
         const leaf = (text: string): HTMLElement =>
           [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
             n => n.textContent === text
@@ -169,14 +170,20 @@ export default defineHarness({
       ])
         expect(await disabled(web, label)).equals('true')
       expect(
-        await web.page.$eval(
-          '[aria-label="Enable Team Credits"]',
-          n => (n as HTMLInputElement).disabled
+        await evaluate(
+          web,
+          (css: string) =>
+            document.querySelector<HTMLInputElement>(css)!.disabled,
+          '[aria-label="Enable Team Credits"]'
         )
       ).equals(true)
-      const muted = await web.page.$eval(
-        '[aria-label="Manage Umpire Levels"]',
-        n => getComputedStyle(n.firstElementChild!.firstElementChild!).color
+      const muted = await evaluate(
+        web,
+        (css: string) =>
+          getComputedStyle(
+            document.querySelector(css)!.firstElementChild!.firstElementChild!
+          ).color,
+        '[aria-label="Manage Umpire Levels"]'
       )
       expect(muted).not.equals(layout.rowColor)
       await tapCss(web, toggle)
@@ -188,16 +195,18 @@ export default defineHarness({
           )!.disabled
       )
       expect(
-        await web.page.$eval(
-          '[aria-label="Enable Team Credits"]',
-          n => (n as HTMLInputElement).checked
+        await evaluate(
+          web,
+          (css: string) =>
+            document.querySelector<HTMLInputElement>(css)!.checked,
+          '[aria-label="Enable Team Credits"]'
         )
       ).equals(true)
       // E2: the level editor, narrow.
       await tap(web, 'Manage Umpire Levels')
       await web.resize(NARROW)
       await element(web, '[aria-label="Remove majors"]')
-      const editor = await web.page.evaluate(() => {
+      const editor = await evaluate(web, () => {
         const remove = document.querySelector<HTMLElement>(
           '[aria-label="Remove majors"]'
         )!
@@ -272,18 +281,29 @@ export default defineHarness({
       })
       const season = '[aria-label="Select Demo Regular"]'
       await element(web, season)
-      const check = await web.page.$eval(season, n => ({
-        text: n.textContent,
-        target: n.getBoundingClientRect().width,
-        box: n
-          .querySelector('[data-testid="checkbox-square"]')!
-          .getBoundingClientRect().width
-      }))
+      const check = await evaluate(
+        web,
+        (css: string) => {
+          const n = document.querySelector(css)!
+          return {
+            text: n.textContent,
+            target: n.getBoundingClientRect().width,
+            box: n
+              .querySelector('[data-testid="checkbox-square"]')!
+              .getBoundingClientRect().width
+          }
+        },
+        season
+      )
       expect(check).deep.equals({ text: '', target: 48, box: 24 })
-      const padded = await web.page.$eval(season, n => {
-        const r = n.getBoundingClientRect()
-        return { x: Math.round(r.x + 2), y: Math.round(r.y + r.height / 2) }
-      })
+      const padded = await evaluate(
+        web,
+        (css: string) => {
+          const r = document.querySelector(css)!.getBoundingClientRect()
+          return { x: Math.round(r.x + 2), y: Math.round(r.y + r.height / 2) }
+        },
+        season
+      )
       await web.m.tapOnPoint(tapPoint(padded))
       expect(await attribute(web, season, 'aria-checked')).equals('true')
       await web.m.pressKey({ key: 'space' })
@@ -367,40 +387,46 @@ export default defineHarness({
           },
           row
         )
-        const geometry = await web.page.evaluate((css: string) => {
-          const game = document.querySelector(css)!
-          const header = document.querySelector(
-            '[data-testid="umpire-table-header"]'
-          )!
-          const viewport = document.querySelector(
-            '[data-testid="umpire-table-body-scroll"]'
-          )!
-          const funnel = document.querySelector(
-            '[aria-label="Schedule filters"]'
-          )!
-          return {
-            widths: [...game.children].map((n, i) => [
-              n.getBoundingClientRect().width,
-              header.children[i].getBoundingClientRect().width
-            ]),
-            table: game.getBoundingClientRect().width,
-            viewport: viewport.getBoundingClientRect().width,
-            funnel: funnel.getBoundingClientRect().width,
-            overflow: document.documentElement.scrollWidth > innerWidth,
-            action: document
-              .querySelector('[aria-label^="Sign Up, Plate"]')!
-              .getBoundingClientRect().height,
-            pills: [
-              ...game.querySelectorAll('[data-testid="text-width-button-pill"]')
-            ].map(n => ({
-              width: n.getBoundingClientRect().width,
-              height: n.getBoundingClientRect().height,
-              cell: n.parentElement!.parentElement!.getBoundingClientRect()
-                .width,
-              padding: getComputedStyle(n).paddingLeft
-            }))
-          }
-        }, row)
+        const geometry = await evaluate(
+          web,
+          (css: string) => {
+            const game = document.querySelector(css)!
+            const header = document.querySelector(
+              '[data-testid="umpire-table-header"]'
+            )!
+            const viewport = document.querySelector(
+              '[data-testid="umpire-table-body-scroll"]'
+            )!
+            const funnel = document.querySelector(
+              '[aria-label="Schedule filters"]'
+            )!
+            return {
+              widths: [...game.children].map((n, i) => [
+                n.getBoundingClientRect().width,
+                header.children[i].getBoundingClientRect().width
+              ]),
+              table: game.getBoundingClientRect().width,
+              viewport: viewport.getBoundingClientRect().width,
+              funnel: funnel.getBoundingClientRect().width,
+              overflow: document.documentElement.scrollWidth > innerWidth,
+              action: document
+                .querySelector('[aria-label^="Sign Up, Plate"]')!
+                .getBoundingClientRect().height,
+              pills: [
+                ...game.querySelectorAll(
+                  '[data-testid="text-width-button-pill"]'
+                )
+              ].map(n => ({
+                width: n.getBoundingClientRect().width,
+                height: n.getBoundingClientRect().height,
+                cell: n.parentElement!.parentElement!.getBoundingClientRect()
+                  .width,
+                padding: getComputedStyle(n).paddingLeft
+              }))
+            }
+          },
+          row
+        )
         expect(geometry.widths.every(([a, b]) => Math.abs(a - b) < 1)).equals(
           true
         )
@@ -444,7 +470,7 @@ export default defineHarness({
             .right
         )
       })
-      const narrowDays = await web.page.evaluate(() => {
+      const narrowDays = await evaluate(web, () => {
         const monday = document.querySelector('[aria-label="Monday"]')!
         const sunday = document.querySelector('[aria-label="Sunday"]')!
         const clip =
@@ -477,26 +503,30 @@ export default defineHarness({
           }),
         DAYS
       )
-      const sheet = await web.page.evaluate((names: string[]) => {
-        const days = names.map(name => {
-          const n = document.querySelector(`[aria-label="${name}"]`)!
-          const r = n.getBoundingClientRect()
-          return {
-            text: n.textContent,
-            y: r.y,
-            width: r.width,
-            height: r.height,
-            circle: n.firstElementChild!.getBoundingClientRect().width
-          }
-        })
-        const a = document
-          .querySelector('[aria-label="Start time"]')!
-          .getBoundingClientRect()
-        const b = document
-          .querySelector('[aria-label="End time"]')!
-          .getBoundingClientRect()
-        return { days, timeY: [a.y, b.y], timeWidth: [a.width, b.width] }
-      }, DAYS)
+      const sheet = await evaluate(
+        web,
+        (names: string[]) => {
+          const days = names.map(name => {
+            const n = document.querySelector(`[aria-label="${name}"]`)!
+            const r = n.getBoundingClientRect()
+            return {
+              text: n.textContent,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              circle: n.firstElementChild!.getBoundingClientRect().width
+            }
+          })
+          const a = document
+            .querySelector('[aria-label="Start time"]')!
+            .getBoundingClientRect()
+          const b = document
+            .querySelector('[aria-label="End time"]')!
+            .getBoundingClientRect()
+          return { days, timeY: [a.y, b.y], timeWidth: [a.width, b.width] }
+        },
+        DAYS
+      )
       expect(sheet.days.map(d => d.text)).deep.equals([
         'M',
         'T',
@@ -521,9 +551,12 @@ export default defineHarness({
       await tap(web, 'AAA')
       await tap(web, LONG_AAA)
       expect(
-        await web.page.$eval(
-          `[aria-label="${LONG_AAA}"]`,
-          n => n.getBoundingClientRect().right <= innerWidth
+        await evaluate(
+          web,
+          (css: string) =>
+            document.querySelector(css)!.getBoundingClientRect().right <=
+            innerWidth,
+          `[aria-label="${LONG_AAA}"]`
         )
       ).equals(true)
       await chooseTime(web, 'Start time', '08:00')
@@ -616,7 +649,13 @@ export default defineHarness({
       )
       await openPath(ctx, admin, `/umpires/${ids.league}?view=league`)
       await tap(admin, 'Schedule filters')
-      expect(await admin.page.$$('[aria-pressed]')).length(7)
+      expect(
+        await evaluate(
+          admin,
+          (css: string) => document.querySelectorAll(css).length,
+          '[aria-pressed]'
+        )
+      ).equals(7)
       await tap(admin, 'Clear filters')
       await tap(admin, 'Apply filters')
       await ctx.checkpoint(
