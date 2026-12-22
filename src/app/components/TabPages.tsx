@@ -307,7 +307,8 @@ export interface TabPagesProps {
    * week's header does under the pinned pills: on the web, a container that
    * hides what overflows it would be what it sticks to. With Reduce Motion no
    * page slides and a height changes at once: nothing is cut then, for a taller
-   * list to be seen for all of its fade over the shorter one that follows.
+   * list to be seen for all of its fade over the shorter one that follows. A
+   * browser that can't clip without scrolling has the pages as without it.
    */
   sticky?: boolean
   /**
@@ -316,6 +317,13 @@ export interface TabPagesProps {
    */
   fades?: boolean
   children: React.ReactNode
+}
+
+/** Whether this browser clips without scrolling: one that can't say is taken to. */
+function clips(): boolean {
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function')
+    return true
+  return CSS.supports('overflow', 'clip')
 }
 
 interface Page {
@@ -816,7 +824,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden'
   },
   // Cuts what overflows it and scrolls nothing; no phone has it, nor needs it.
-  clip: (Platform.OS === 'web'
+  clip: (Platform.OS === 'web' && clips()
     ? { overflow: 'clip' }
     : {}) as unknown as ViewStyle,
   open: {

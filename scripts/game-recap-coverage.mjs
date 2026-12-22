@@ -65,7 +65,9 @@ const tsSuites = [
   'src/app/screens/eventTabPolicy.test.ts',
   'src/app/screens/gameTabs.test.ts',
   'src/server/tess/sitemap.integration.test.ts',
-  'src/server/dev/fixtures/fixtures.integration.test.ts'
+  'src/server/dev/fixtures/fixtures.integration.test.ts',
+  // The clip player (M4).
+  'src/app/player/attachHls.native.test.ts'
 ]
 
 /** The `.test.tsx` suites, bundled together as `npm test` bundles them. */
@@ -88,7 +90,19 @@ const appSuites = [
   'src/app/screens/MembershipAccess.test.tsx',
   'src/app/screens/PlayerSettingsTab.test.tsx',
   'src/app/screens/useGameRecap.test.tsx',
-  'src/app/umpires/management.test.tsx'
+  'src/app/umpires/management.test.tsx',
+  // The clip player (M4).
+  'src/app/components/PagedList.test.tsx',
+  'src/app/components/PinnedBands.test.tsx',
+  'src/app/components/usePinnedHead.native.test.tsx',
+  'src/app/components/usePinnedHead.test.tsx',
+  'src/app/player/PlayerSurface.test.tsx',
+  'src/app/player/ZoneIcons.test.tsx',
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
+  'src/app/screens/GameScreen.held.test.tsx',
+  'src/app/screens/GameScreen.player.test.tsx',
+  'src/app/screens/RecapPeg.native.test.tsx',
+  'src/app/screens/RecapPlayer.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE

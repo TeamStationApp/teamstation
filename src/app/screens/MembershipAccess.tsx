@@ -1,13 +1,33 @@
-import React, { useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import { Pressable, Text, type View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
 import { ChangingMessage } from '../components/ChangingMessage'
-import { useMovedTransition } from '../components/presenceMotion'
+import { ContentShow } from '../components/contentEase'
+import {
+  HIDE_MOTION,
+  SHOW_MOTION,
+  useMovedTransition
+} from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
 import { useHeldHeight } from '../components/useHeldHeight'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -17,6 +37,9 @@ const resourceName = {
   videos: 'Videos',
   plays: 'Plays'
 } as const
+
+/** The page has scrolled by then, and that has been drawn. */
+const SCROLLED_MS = 50
 
 /**
  * A request is explicit and names one team; it never grants access itself.
@@ -48,7 +71,11 @@ export function MembershipAccess({
   const [choices, setChoices] = useState<typeof teams>()
   const [selected, setSelected] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState(false)
+  // Once sent, what it says in answer comes as the rest `moves`, or, on the
+  // wall with Reduce Motion, once the wall has faded out as it stood: it then
+  // fades in with the wall, and only then.
+  const [sent, setSent] = useState<'leaving' | 'faded' | 'moves'>()
+  const reduced = useMotionPreference(true)
   const [error, setError] = useState<string>()
   const keys = useRef(new Map<string, string>())
   const action = async (): Promise<void> => {
@@ -57,7 +84,7 @@ export function MembershipAccess({
       onSignIn()
       return
     }
-    if (sent) {
+    if (sent != null) {
       onClose?.()
       return
     }
@@ -95,7 +122,7 @@ export function MembershipAccess({
         teamId: selected,
         idempotencyKey: key
       })
-      setSent(true)
+      setSent(reduced && presentation === 'inline' ? 'leaving' : 'moves')
     } catch (error) {
       setError(
         error instanceof Error
@@ -106,7 +133,8 @@ export function MembershipAccess({
       setBusy(false)
     }
   }
-  const message = sent
+  const answered = sent != null && sent !== 'leaving'
+  const message = answered
     ? 'Membership request sent'
     : resource === 'videos'
       ? lstrings.game_videos_members_only
@@ -121,7 +149,7 @@ export function MembershipAccess({
               : lstrings.box_score_members_only
   const detail =
     error ??
-    (sent
+    (answered
       ? resource === 'replay'
         ? lstrings.game_replay_members_after_request
         : resource === 'recap'
@@ -132,7 +160,7 @@ export function MembershipAccess({
         : choices != null
           ? 'Choose a team. Its administrators will review your request.'
           : undefined)
-  const actionLabel = sent
+  const actionLabel = answered
     ? 'Done'
     : !signedIn
       ? 'Log in / Sign up'
@@ -142,11 +170,45 @@ export function MembershipAccess({
   const onAction = (): void => {
     action().catch(() => undefined)
   }
-  const choosing = choices != null && !sent
+  const choosing = choices != null && !answered
   // What is below something that came or went, for Reduce Motion.
-  const arrangement = `${message}\n${detail ?? ''}\n${choosing}\n${sent}`
+  const arrangement = `${message}\n${detail ?? ''}\n${choosing}\n${answered}`
   const moved = useMovedTransition(arrangement)
   const { onLayout, style: held } = useHeldHeight(arrangement)
+  // The answer is far shorter than the teams it replaces: a page scrolled down
+  // them goes back up to it. With Reduce Motion the wall fades out where it
+  // is first, and in once the page is there.
+  const opacity = useSharedValue(1)
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const show = useContext(ContentShow)
+  const wall = useRef<React.ComponentRef<typeof View>>(null)
+  const goUp = useCallback(
+    (animated: boolean): void => {
+      if (wall.current != null) show?.(wall.current, animated)
+      if (animated) return
+      opacity.value = withDelay(
+        SCROLLED_MS,
+        withTiming(1, SHOW_MOTION),
+        ReduceMotion.Never
+      )
+    },
+    [show, opacity]
+  )
+  const gone = useCallback((): void => {
+    setSent('faded')
+  }, [])
+  const told = useRef(false)
+  useLayoutEffect(() => {
+    if (sent == null || told.current) return
+    if (sent === 'leaving') {
+      opacity.value = withTiming(0, HIDE_MOTION, done => {
+        if (done === true) scheduleOnRN(gone)
+      })
+      return
+    }
+    told.current = true
+    goUp(sent === 'moves')
+  }, [sent, goUp, gone, opacity])
   const rows = choices?.map(team => (
     <Pressable
       key={team.id}
@@ -203,12 +265,15 @@ export function MembershipAccess({
       </WarningSheet>
     )
   return (
-    <View
+    <Animated.View
+      ref={wall}
       testID="statsMembershipAccess"
       onLayout={onLayout}
-      style={[{ gap, padding: gap }, held]}
+      style={[{ gap, padding: gap }, held, fade]}
     >
       <ChangingMessage
+        // Unseen as they change, its words stand there at once.
+        key={String(sent === 'faded')}
         message={message}
         detail={detail}
         gap={gap}
@@ -225,20 +290,31 @@ export function MembershipAccess({
           textAlign: 'center'
         }}
       />
-      <Reveal shown={choosing} gapBefore={gap} layout={moved}>
+      {/* What the answer takes away has faded with the wall already. */}
+      <Reveal
+        shown={choosing}
+        fadesOut={sent == null}
+        gapBefore={gap}
+        layout={moved}
+      >
         {rows}
       </Reveal>
-      <Reveal shown={!sent} gapBefore={gap} layout={moved}>
+      <Reveal
+        shown={!answered}
+        fadesOut={sent == null}
+        gapBefore={gap}
+        layout={moved}
+      >
         <Button
           label={actionLabel}
           onPress={onAction}
-          busy={busy}
+          busy={busy || sent === 'leaving'}
           color="#1565C0"
           textColor="#FFFFFF"
           style={{ alignSelf: 'center' }}
           eases
         />
       </Reveal>
-    </View>
+    </Animated.View>
   )
 }

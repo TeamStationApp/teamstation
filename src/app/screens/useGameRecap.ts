@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { TeamStationClient, VideoSummary } from '../../common/api'
-import type { GameRecap, RecapDocument } from '../../common/gameRecap'
+import type {
+  GameRecap,
+  RecapClip,
+  RecapDocument
+} from '../../common/gameRecap'
 import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
 import { REREAD_FIRST_MS, REREAD_MAX_MS } from '../plays/usePlays'
 
@@ -18,6 +22,25 @@ export type RecapRead =
   /** The server gave up writing it. */
   | { state: 'failed' }
   | { state: 'ready'; document: RecapDocument; clips: GameRecap['clips'] }
+
+/** A play's video, open: a new one each time a sentence is tapped. */
+export interface OpenClip {
+  play: number
+  clip: RecapClip
+  /**
+   * Where the viewer has it. The player keeps this as it plays, so that it
+   * goes on as it was wherever it is drawn next: turning the phone draws it
+   * in another place, and a new address is a new stream.
+   */
+  at: {
+    sec: number
+    /** Whether the viewer wants it playing. */
+    plays: boolean
+    /** Stopped at the clip's end, where play starts the clip again. */
+    ended: boolean
+    muted: boolean
+  }
+}
 
 export interface UseGameRecapOptions {
   client: Pick<TeamStationClient, 'gameRecap'>
@@ -63,10 +86,16 @@ function clipSources(videos: readonly RecapVideo[]): string {
  * before it. One that fails with an answer already held keeps that and tries
  * again, waiting longer each time, since what asked for it may be the last
  * news of the game. `retry` starts over after a first read has failed.
+ *
+ * It also holds the clip a sentence opened (`openClip`). That plays on
+ * through later reads while its play still has a clip and its own video is
+ * still in the game, and is let go with the text otherwise.
  */
 export function useGameRecap(options: UseGameRecapOptions): {
   read: RecapRead
   retry: () => void
+  open: OpenClip | null
+  openClip: (play: number) => void
 } {
   const { client, gameId, enabled, socket } = options
   // Kept with the game it is of: another game's is never drawn, not even in
@@ -167,5 +196,34 @@ export function useGameRecap(options: UseGameRecapOptions): {
     setHeld({ client, gameId, read: LOADING })
     setAttempt(value => value + 1)
   }, [client, gameId])
-  return { read, retry }
+
+  const [opened, setOpened] = useState<OpenClip | null>(null)
+  const open =
+    opened != null &&
+    read.state === 'ready' &&
+    read.clips[String(opened.play)] != null &&
+    options.videos.some(({ id }) => id === opened.clip.videoId)
+      ? opened
+      : null
+  // Closed for good: a clip that comes back does not open by itself.
+  if (open !== opened) setOpened(open)
+  const clips = read.state === 'ready' ? read.clips : undefined
+  const openClip = useCallback(
+    (play: number) => {
+      const clip = clips?.[String(play)]
+      if (clip == null) return
+      setOpened(last => ({
+        play,
+        clip,
+        at: {
+          sec: clip.start,
+          plays: true,
+          ended: false,
+          muted: last?.at.muted ?? false
+        }
+      }))
+    },
+    [clips]
+  )
+  return { read, retry, open, openClip }
 }

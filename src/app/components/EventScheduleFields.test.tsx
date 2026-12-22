@@ -14,6 +14,7 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
@@ -293,25 +294,28 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     ).equals('June')
     await pressSchedule('Cancel date picker')
   })
-  it('snaps a scrolled minute wheel to five-minute values', async () => {
-    await render()
-    await pressSchedule('[data-testid="event-schedule-time"]')
-    expect(
-      document.querySelector<HTMLElement>(
-        '[data-testid="event-time-hour-wheel"]'
-      )?.scrollTop
-    ).equals(440)
-    const wheel = document.querySelector<HTMLElement>(
-      '[data-testid="event-time-minute-wheel"]'
-    )!
-    await act(async () => {
-      wheel.scrollTop = 88
-      wheel.dispatchEvent(new window.Event('scroll', { bubbles: true }))
-      await new Promise(resolve => setTimeout(resolve, 250))
+  it(
+    'snaps a scrolled minute wheel to five-minute values',
+    steadily(async () => {
+      await render()
+      await pressSchedule('[data-testid="event-schedule-time"]')
+      expect(
+        document.querySelector<HTMLElement>(
+          '[data-testid="event-time-hour-wheel"]'
+        )?.scrollTop
+      ).equals(440)
+      const wheel = document.querySelector<HTMLElement>(
+        '[data-testid="event-time-minute-wheel"]'
+      )!
+      await act(async () => {
+        wheel.scrollTop = 88
+        wheel.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        await new Promise(resolve => setTimeout(resolve, 250))
+      })
+      await pressSchedule('Use time')
+      expect(draft.time).equals('23:10')
     })
-    await pressSchedule('Use time')
-    expect(draft.time).equals('23:10')
-  })
+  )
   it('positions a delayed content layout at the saved time once and preserves subsequent scrolling', async () => {
     const platform = Platform as { OS: string }
     const previous = platform.OS

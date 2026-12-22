@@ -465,6 +465,79 @@ describe('the Recap pill', function () {
     expect(page('plays')).equals(null)
   })
 
+  describe('a sentence that has a video', () => {
+    const WITH_CLIP: GameRecap = {
+      status: 'ready',
+      document: {
+        headline: 'Owls hold on',
+        dateLine: 'Saturday, April 10',
+        paragraphs: [[{ text: 'Alder Q. doubled.', kind: 'play', plays: [4] }]]
+      },
+      clips: { 4: { videoId: 'v1', start: 30, end: 42 } }
+    }
+    const videos = [{ ...LIVE_VIDEO, status: 'ready' as const }]
+    const at = (testId: string): HTMLElement | null =>
+      document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const tapSentence = async (): Promise<void> => {
+      await act(async () => {
+        document.querySelector<HTMLElement>('[role="link"]')!.click()
+      })
+      await settle()
+    }
+
+    it('opens its player under the pills, and closes it when the video goes', async () => {
+      const { render, becomes } = pageOf(
+        { ...FINAL, videos },
+        { recap: WITH_CLIP }
+      )
+      await render()
+      expect(at('clip-player-slot')).not.equals(null)
+      expect(at('recap-player')).equals(null)
+      await tapSentence()
+      const player = at('recap-player')!
+      expect(at('pill-band')!.contains(player)).equals(true)
+      expect(at('recap-columns')).equals(null)
+      const surface = player.querySelector<HTMLElement>('video')!
+      expect(surface).not.equals(null)
+      // Of a 402 by 874 window: the column's width, 16:9.
+      expect(at('game-recap')!.contains(player)).equals(false)
+      await becomes({ ...FINAL, videos: [] })
+      expect(at('recap-player')).equals(null)
+      expect(selected()).equals('Recap')
+      expect(document.body.textContent).includes('Owls hold on')
+    })
+
+    it('closes it as another section is opened, and shows none on coming back', async () => {
+      const { render } = pageOf({ ...FINAL, videos }, { recap: WITH_CLIP })
+      await render()
+      await tapSentence()
+      expect(at('recap-player')).not.equals(null)
+      await choose('Info')
+      await settle(300)
+      expect(at('recap-player')).equals(null)
+      await choose('Recap')
+      expect(at('recap-player')).equals(null)
+    })
+
+    it('stands beside the article in a window held sideways, and goes under the pills once it is upright', async () => {
+      sizeWindow(874, 402)
+      const { render } = pageOf({ ...FINAL, videos }, { recap: WITH_CLIP })
+      await render()
+      expect(at('clip-player-slot')).equals(null)
+      expect(at('recap-columns')!.contains(at('recap-article'))).equals(true)
+      await tapSentence()
+      expect(at('recap-peg')!.contains(at('recap-player'))).equals(true)
+      const width = Number.parseFloat(at('recap-peg')!.style.width)
+      expect(width * (9 / 16)).at.least(150)
+      await act(async () => {
+        sizeWindow(402, 874)
+      })
+      await settle()
+      expect(at('recap-columns')).equals(null)
+      expect(at('pill-band')!.contains(at('recap-player'))).equals(true)
+    })
+  })
+
   it('drops an answer for the game the page has left', async () => {
     const { render } = pageOf(FINAL)
     await render()

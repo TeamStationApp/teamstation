@@ -12,17 +12,26 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { copyOf } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
+import { holdTimers } from '../../test/heldTimers'
 import { wallTimelineOf } from '../../test/overlayFixtures'
 import { listProps } from '../../test/PagedListStandIn'
+import { FADE_OUT_MS, SHOW_MOTION } from '../components/presenceMotion'
 import { SceneShownProvider } from '../components/sceneShown'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
 import { sameMoment } from '../player/angleSwitch'
 import { attachHls } from '../player/attachHls'
+import { seekTo } from '../player/explicitSeek'
+import { ON_PICTURE } from '../player/onPicture'
+import { PlayerSurface } from '../player/PlayerSurface'
 import { HAVE_METADATA } from '../player/videoHandle'
 import { resumeSecondsAt } from '../player/wallClock'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
+import { seekBy } from '../player/zones'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
@@ -91,9 +100,12 @@ async function page(
   props: Partial<React.ComponentProps<typeof GameScreen>> = {},
   options: {
     nonMember?: boolean
+    canScore?: boolean
     highlight?: boolean
     /** Plays to list, by title, in place of the one `highlight` gives. */
     highlights?: string[]
+    /** How much sooner each video's list has them, once it is here. */
+    listing?: (videoId: string) => Promise<number>
     /** The pane the page is drawn in, changed between draws. */
     frame?: PaneFrame
     timeline?: Array<[number, number]>
@@ -108,10 +120,14 @@ async function page(
     ...gameFixture,
     status: 'final',
     nonMemberView: options.nonMember === true,
+    ...(options.canScore === true
+      ? { canScore: true, scoreboard: { open: true, mayOverride: true } }
+      : null),
     videos
   })
-  client.highlights = async () =>
-    asHighlightsResponse({
+  client.highlights = async videoId => {
+    const sooner = (await options.listing?.(videoId)) ?? 0
+    return asHighlightsResponse({
       withheld: null,
       droppedCount: 0,
       highlights: (
@@ -121,15 +137,16 @@ async function page(
         eventId: `e${index + 1}`,
         atBatIndex: index + 1,
         title,
-        startOffsetSec: 120 * (index + 1),
-        playOffsetSec: 120 * (index + 1) + 3,
-        endOffsetSec: 120 * (index + 1) + 8,
+        startOffsetSec: 120 * (index + 1) - sooner,
+        playOffsetSec: 120 * (index + 1) - sooner + 3,
+        endOffsetSec: 120 * (index + 1) - sooner + 8,
         eventType: 'single',
         isScoringPlay: true,
         stillUrl: '',
         description: 'The batter reaches first.'
       }))
     })
+  }
   client.teams = async () => []
   client.gameScheduling = async () => {
     throw new Error('not a scheduler')
@@ -313,6 +330,16 @@ function drive(
   return { played: () => played }
 }
 
+/** The viewer's press on the picture that plays it, or pauses it. */
+async function pressPlay(plays: boolean): Promise<void> {
+  await act(async () => {
+    propsOf<React.ComponentProps<typeof PlayerSurface>>(PlayerSurface)[0]
+      .onPlayPress!(plays)
+    if (plays) await inline().play()
+    else inline().pause()
+  })
+}
+
 describe("the videos page's picture and the full-screen player (U12)", function () {
   // A highlight opens the full-screen player in the app only: these tests
   // run in a browser build, so the app's cases say they are the app.
@@ -352,6 +379,55 @@ describe("the videos page's picture and the full-screen player (U12)", function 
         // No storage in this page: nothing was remembered.
       }
     }
+  })
+
+  it('fades the spinner, the poster and the reason in its place in and out where they stand', async function () {
+    // The layer it is drawn in, on its way in or out.
+    const fades = (node: HTMLElement): boolean => {
+      const { opacity } = node.parentElement!.style
+      return opacity !== '' && opacity !== '1'
+    }
+    const soon = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+    }
+    const state = (name: string): HTMLElement | null =>
+      document.querySelector<HTMLElement>(`[data-testid="${name}"]`)
+    const reason = (): HTMLElement | null =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent === lstrings.game_video_unavailable
+      )?.parentElement ?? null
+    let answer: (playback: Playback) => void = () => undefined
+    let fail: (error: Error) => void = () => undefined
+    const playback = async (): Promise<Playback> =>
+      await new Promise<Playback>((resolve, reject) => {
+        answer = resolve
+        fail = reject
+      })
+    // Offline: the poster takes the spinner's place, over it as it goes.
+    await page([videoOf('v1', START)], {}, { playback })
+    expect(state('gameVideoWaiting')).not.equals(null)
+    await act(async () => {
+      fail(new Error('offline'))
+    })
+    await soon()
+    expect(fades(state('gameVideoPosterOffline')!)).equals(true)
+    expect(fades(state('gameVideoWaiting')!)).equals(true)
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.replaceChildren()
+    // No files: the reason does.
+    await page([videoOf('v1', START)], {}, { playback })
+    await act(async () => {
+      answer({ ...playable('v1'), url: null, unavailable: true })
+    })
+    await soon()
+    expect(fades(reason()!)).equals(true)
+    expect(fades(state('gameVideoWaiting')!)).equals(true)
   })
 
   it('has no browser controls, and revealing then opening keeps its moment', async function () {
@@ -467,6 +543,10 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     expect(landing()).not.equals(null)
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 6200))
+    })
+    // It has faded out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250))
     })
     expect(landing()).equals(null)
   })
@@ -1163,7 +1243,10 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     expect(spinning()).equals(true)
     await act(async () => {
       refuse(new HttpError('offline', 'No connection'))
-      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+    // The spinner has faded out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250))
     })
     expect(spinning()).equals(false)
     expect(document.body.innerHTML).includes(poster)
@@ -1250,6 +1333,42 @@ describe('Videos tab autoplay', function () {
         expect(video.paused).equals(false)
         expect(video.muted).equals(true)
       })
+
+  for (const [from, props, sec] of [
+    ['the box score', { initialTab: 'boxScore' }, 0],
+    ['a link to a moment', { startAtSec: 37 }, 37]
+  ] as const)
+    it(`stays paused, come to from ${from} and paused before its metadata`, async function () {
+      ready = 0
+      await page([videoOf('v1', START)], { autoPlay: true, ...props })
+      if ('initialTab' in props) await select('Videos')
+      const video = inline()
+      await pressPlay(true)
+      await pressPlay(false)
+      await act(async () => {
+        ready = 4
+        video.dispatchEvent(new window.Event('loadedmetadata'))
+      })
+      expect(video.currentTime).equals(sec)
+      expect(video.paused).equals(true)
+    })
+
+  it('stays paused where it was, paused before its metadata on the way back to it', async function () {
+    await page([videoOf('v1', START)], { initialTab: 'watch' })
+    inline().currentTime = 44
+    await select('Box score')
+    ready = 0
+    await select('Videos')
+    const video = inline()
+    await pressPlay(true)
+    await pressPlay(false)
+    await act(async () => {
+      ready = 4
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    expect(video.currentTime).equals(44)
+    expect(video.paused).equals(true)
+  })
 
   it('gives up on a recording before it played, and still opens the new address at the link’s moment', async function () {
     this.timeout(20000)
@@ -1865,6 +1984,12 @@ describe('Videos tab autoplay', function () {
     )
     await select('Videos')
     expect(plays).length(0)
+    // Light on the picture's black, as the recap player's is.
+    expect(
+      document
+        .querySelector('[data-testid="gameVideoWaiting"]')!
+        .innerHTML.replace(/\s/g, '')
+    ).includes(ON_PICTURE.replace(/\s/g, ''))
     await select('Info')
     await act(async () => {
       deliver(playable('v1'))
@@ -1999,6 +2124,9 @@ describe('another angle, at the same moment (U23)', function () {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 30))
     })
+    // The last angle's picture has gone, and the new one's player is there.
+    await fadedOut()
+    await fadedOut()
   }
 
   it('lands where the new angle’s own timeline puts the moment, once it can be sought to', async function () {
@@ -2011,10 +2139,11 @@ describe('another angle, at the same moment (U23)', function () {
         timelines: { v2: [[0, start + 30_000]] }
       }
     )
-    const video = inline()
-    drive(video, 100)
-    video.play = async () => undefined
+    const last = inline()
+    drive(last, 100)
+    last.play = async () => undefined
     await pick(1)
+    const video = inline()
     // The new source: not yet seekable past fifty seconds.
     const seekable = { end: 50 }
     const { played } = drive(video, 0, seekable)
@@ -2040,10 +2169,11 @@ describe('another angle, at the same moment (U23)', function () {
       ],
       {}
     )
-    const video = inline()
-    drive(video, 400)
-    video.play = async () => undefined
+    const last = inline()
+    drive(last, 400)
+    last.play = async () => undefined
     await pick(1)
+    const video = inline()
     // The file ends at 300 s and can be sought to its end.
     const { played } = drive(video, 0, { end: 300 })
     Object.defineProperty(video, 'duration', {
@@ -2063,10 +2193,11 @@ describe('another angle, at the same moment (U23)', function () {
     const v1 = videoOf('v1', START)
     const v2 = videoOf('v2', new Date(Date.parse(START) + 12_250).toISOString())
     await page([v1, v2])
-    const video = inline()
-    drive(video, 100.3)
-    video.play = async () => undefined
+    const last = inline()
+    drive(last, 100.3)
+    last.play = async () => undefined
     await pick(1)
+    const video = inline()
     const moment = sameMoment(v1, v2, 100.3)
     expect(moment).closeTo(88.05, 1e-9)
     expect(openedAt('/media/v2/')).closeTo(moment, 1e-9)
@@ -2080,14 +2211,1135 @@ describe('another angle, at the same moment (U23)', function () {
 
   it('copies the position, kept inside, to or from a recording with no start', async function () {
     await page([videoOf('v1', START), videoOf('u1', null)])
-    const video = inline()
-    drive(video, 100)
+    const last = inline()
+    drive(last, 100)
     await pick(1)
+    const video = inline()
     drive(video, 0)
     await act(async () => {
       video.dispatchEvent(new window.Event('loadedmetadata'))
     })
     expect(video.currentTime).equals(100)
+  })
+
+  it('keeps a recording chosen again before it had gone', async function () {
+    await page([videoOf('v1', START), videoOf('v2', START)])
+    const last = inline()
+    drive(last, 100)
+    const choose = async (index: number): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelectorAll<HTMLElement>(
+            '[aria-label="Camera angles"] [role="tab"]'
+          )
+          [index].click()
+      })
+    }
+    const cover = (): Element =>
+      document.querySelector('[data-testid="gameVideoLanding"]')!
+    const timers = holdTimers(SHOW_MOTION.duration)
+    try {
+      await choose(1)
+      expect(copyOf(cover()).leaving).equals(false)
+      await choose(0)
+      expect(copyOf(cover()).leaving).equals(true)
+      // The time of the fade that was called off, however late the test is.
+      await timers.end(SHOW_MOTION.duration)
+      await fadedOut()
+      await fadedOut()
+      expect(inline()).equals(last)
+      expect(document.querySelector('[data-testid="gameVideoLanding"]')).equals(
+        null
+      )
+    } finally {
+      timers.restore()
+    }
+  })
+
+  for (const reduced of [false, true])
+    it(`fades the last picture to black before it goes, and the new one in once it is there${reduced ? ', with Reduce Motion on too' : ''}`, async function () {
+      const restore = preferMotion(reduced)
+      const timers = holdTimers(SHOW_MOTION.duration)
+      try {
+        await page([videoOf('v1', START), videoOf('v2', START)])
+        const last = inline()
+        drive(last, 100)
+        const cover = (): Element | null =>
+          document.querySelector('[data-testid="gameVideoLanding"]')
+        const wait = async (ms: number): Promise<void> => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, ms))
+          })
+        }
+        expect(cover()).equals(null)
+        await act(async () => {
+          document
+            .querySelectorAll<HTMLElement>(
+              '[aria-label="Camera angles"] [role="tab"]'
+            )[1]
+            .click()
+        })
+        expect(copyOf(cover()!).opacity).lessThan(1)
+        // As it was, address and all, under black still coming in.
+        expect(inline()).equals(last)
+        expect(String(cardOpens.at(-1)!.source)).includes('/media/v1/')
+        await wait(60)
+        expect(inline()).equals(last)
+        await timers.end(SHOW_MOTION.duration)
+        await wait(200)
+        const video = inline()
+        expect(video).not.equals(last)
+        expect(copyOf(cover()!)).deep.include({ opacity: 1, leaving: false })
+        drive(video, 0)
+        let seeking = true
+        Object.defineProperties(video, {
+          readyState: { configurable: true, value: 1 },
+          seeking: { configurable: true, get: () => seeking }
+        })
+        await act(async () => {
+          video.dispatchEvent(new window.Event('loadedmetadata'))
+        })
+        await waitToLand()
+        expect(video.currentTime).closeTo(100, 0.001)
+        // The frame there is still to be drawn.
+        expect(copyOf(cover()!).leaving).equals(false)
+        await act(async () => {
+          seeking = false
+          video.dispatchEvent(new window.Event('seeked'))
+        })
+        expect(copyOf(cover()!).leaving).equals(true)
+        await fadedOut()
+        expect(cover()).equals(null)
+      } finally {
+        timers.restore()
+        restore()
+      }
+    })
+})
+
+describe('the viewer’s moment, while another camera is on its way', function () {
+  // v2 began 12 s after v1, and v3 20 s: 1:40 of v1 is 1:28 and 1:20 of them.
+  const later = (sec: number): string =>
+    new Date(Date.parse(START) + sec * 1000).toISOString()
+  const videos = [
+    videoOf('v1', START),
+    videoOf('v2', later(12)),
+    videoOf('v3', later(20))
+  ]
+  const FADE = SHOW_MOTION.duration
+  /** How long a failed address waits before each time it is loaded again. */
+  const RELOADS = [1000, 2000, 4000]
+  /** The longest a picture stays covered, or waits for its footage. */
+  const UNCOVER_MS = 6000
+  let timers: ReturnType<typeof holdTimers>
+  beforeEach(function () {
+    timers = holdTimers(FADE, MAPPING_WAIT_MS, ...RELOADS, UNCOVER_MS)
+  })
+  afterEach(function () {
+    timers.restore()
+  })
+
+  const settle = async (): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+  }
+  const pick = async (index: number): Promise<void> => {
+    await act(async () => {
+      document
+        .querySelectorAll<HTMLElement>(
+          '[aria-label="Camera angles"] [role="tab"]'
+        )
+        [index].click()
+    })
+  }
+  const select = async (name: string): Promise<void> => {
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          `[aria-label="Game sections"] [aria-label="${name}"]`
+        )!
+        .click()
+    })
+    await settle()
+  }
+  const drives = new WeakMap<HTMLVideoElement, ReturnType<typeof drive>>()
+  /** The player that is there now, which starts at 0 and loads when told. */
+  const driven = (): ReturnType<typeof drive> => {
+    const video = inline()
+    const held = drives.get(video) ?? drive(video, 0)
+    drives.set(video, held)
+    return held
+  }
+  /** The last picture has gone to black, and the next one's player is there. */
+  const faded = async (): Promise<void> => {
+    await timers.end(FADE)
+    await settle()
+    if (document.querySelector('video') != null) driven()
+  }
+  const load = async (video: HTMLVideoElement): Promise<void> => {
+    await act(async () => {
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+  }
+  /** The player that is there now, loaded and told all it waits for. */
+  const land = async (): Promise<ReturnType<typeof drive>> => {
+    const now = driven()
+    await load(inline())
+    await timers.end(MAPPING_WAIT_MS)
+    return now
+  }
+  /** The game page at 1:40 of its first camera. */
+  const watching = async (
+    props: Parameters<typeof page>[1] = {},
+    options: Parameters<typeof page>[2] = {}
+  ): Promise<{ view: Page; moments: Array<[string, number]> }> => {
+    const moments: Array<[string, number]> = []
+    const view = await page(
+      videos,
+      {
+        onMoment: (id, sec) => {
+          moments.push([id, sec])
+        },
+        ...props
+      },
+      options
+    )
+    driven()
+    inline().currentTime = 100
+    return { view, moments }
+  }
+
+  const chooseHighlight = async (): Promise<void> => {
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+  }
+  const says = async (
+    video: HTMLVideoElement,
+    event: string
+  ): Promise<void> => {
+    await act(async () => {
+      video.dispatchEvent(new window.Event(event))
+    })
+  }
+  /** Each player's address, `v2`'s only once `answer` is called. */
+  const slowly = (): {
+    playback: (videoId: string) => Promise<Playback>
+    /** With its player there to be driven, unless it has none. */
+    answer: (drives?: boolean) => Promise<void>
+  } => {
+    let answered: () => void = () => undefined
+    const until = new Promise<void>(resolve => {
+      answered = resolve
+    })
+    return {
+      playback: async videoId => {
+        if (videoId === 'v2') await until
+        return playable(videoId)
+      },
+      answer: async (drives = true) => {
+        await act(async () => {
+          answered()
+        })
+        await settle()
+        if (drives) driven()
+      }
+    }
+  }
+
+  const steps: Record<string, () => Promise<void>> = {
+    'inside the fade': async () => undefined,
+    'after the fade, before it has loaded': faded,
+    'once it has loaded, before it has landed': async () => {
+      await faded()
+      await load(inline())
+    }
+  }
+  for (const [when, step] of Object.entries(steps)) {
+    it(`comes back from the box score to it, left ${when}`, async function () {
+      await watching()
+      await pick(1)
+      await step()
+      await select('Box score')
+      await faded()
+      await select('Videos')
+      const { played } = await land()
+      expect(inline().currentTime).closeTo(88, 0.001)
+      expect(played()).greaterThan(0)
+    })
+
+    it(`hands it to scoring, asked for ${when}`, async function () {
+      const returns: unknown[] = []
+      await watching(
+        {
+          onScoreGame: resume => {
+            returns.push(resume)
+          }
+        },
+        { canScore: true }
+      )
+      await inline().play()
+      await pick(1)
+      await step()
+      await act(async () => {
+        document.querySelector<HTMLElement>('[aria-label="Score"]')!.click()
+      })
+      expect(returns).deep.equals([{ videoId: 'v2', at: 88, autoPlay: true }])
+    })
+
+    it(`takes it on to a third camera, chosen ${when}`, async function () {
+      const { moments } = await watching()
+      await inline().play()
+      await pick(1)
+      await step()
+      await pick(2)
+      await faded()
+      const { played } = await land()
+      expect(inline().currentTime).closeTo(80, 0.001)
+      expect(played()).greaterThan(0)
+      expect(moments).deep.equals([
+        ['v2', 88],
+        ['v3', 80]
+      ])
+    })
+
+    it(`keeps it while a screen covers the game, put up ${when}`, async function () {
+      const { view } = await watching()
+      await pick(1)
+      await step()
+      sceneShown = false
+      await view.rerender({})
+      await faded()
+      sceneShown = true
+      await view.rerender({})
+      await land()
+      expect(inline().currentTime).closeTo(88, 0.001)
+    })
+  }
+
+  describe('with the last section’s player there until the next has slid in', function () {
+    let restore: () => void
+    beforeEach(function () {
+      restore = preferMotion(false)
+    })
+    afterEach(function () {
+      restore()
+    })
+    /** Box score chosen, with Videos still on its way out. */
+    const leave = async (): Promise<HTMLVideoElement> => {
+      const player = inline()
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(
+            '[aria-label="Game sections"] [aria-label="Box score"]'
+          )!
+          .click()
+      })
+      expect(inline(), 'the player is there yet').equals(player)
+      return player
+    }
+    const gone = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 600))
+      })
+      expect(document.querySelector('video')).equals(null)
+    }
+
+    it('keeps it from a player that could land as it goes', async function () {
+      await watching()
+      await pick(1)
+      await faded()
+      await leave()
+      await land()
+      await gone()
+      await select('Videos')
+      const { played } = await land()
+      expect(inline().currentTime).closeTo(88, 0.001)
+      expect(played()).greaterThan(0)
+    })
+
+    it('keeps it from the last camera’s player, left inside the fade', async function () {
+      const returns: unknown[] = []
+      await watching(
+        {
+          onScoreGame: resume => {
+            returns.push(resume)
+          }
+        },
+        { canScore: true }
+      )
+      await inline().play()
+      await pick(1)
+      const last = await leave()
+      Object.defineProperty(last, 'readyState', {
+        configurable: true,
+        value: HAVE_METADATA
+      })
+      await timers.end(FADE)
+      await timers.end(MAPPING_WAIT_MS)
+      await act(async () => {
+        document.querySelector<HTMLElement>('[aria-label="Score"]')!.click()
+      })
+      expect(returns).deep.equals([{ videoId: 'v2', at: 88, autoPlay: true }])
+      await gone()
+      await select('Videos')
+      await land()
+      expect(inline().currentTime).closeTo(88, 0.001)
+    })
+
+    it('goes by no dates of the last camera’s, for an address come after it had gone', async function () {
+      const returns: Array<{ at?: number } | undefined> = []
+      const { playback, answer } = slowly()
+      const media = window.HTMLMediaElement.prototype as unknown as Record<
+        string,
+        unknown
+      >
+      const vendor = Object.getOwnPropertyDescriptor(navigator, 'vendor')
+      const canPlay = Object.getOwnPropertyDescriptor(media, 'canPlayType')
+      Object.defineProperty(navigator, 'vendor', {
+        configurable: true,
+        value: 'Apple Computer, Inc.'
+      })
+      Object.defineProperty(media, 'canPlayType', {
+        configurable: true,
+        value: () => 'maybe'
+      })
+      // The first camera's stream dates itself as its row does.
+      media.getStartDate = () => new Date(START)
+      try {
+        await watching(
+          {
+            onScoreGame: resume => {
+              returns.push(resume)
+            }
+          },
+          { canScore: true, playback }
+        )
+        await load(inline())
+        inline().currentTime = 100
+        await pick(1)
+        await timers.end(FADE)
+        await settle()
+        await act(async () => {
+          document
+            .querySelector<HTMLElement>(
+              '[aria-label="Game sections"] [aria-label="Box score"]'
+            )!
+            .click()
+        })
+        await gone()
+        await answer(false)
+        await act(async () => {
+          document.querySelector<HTMLElement>('[aria-label="Score"]')!.click()
+        })
+        expect(returns.at(-1)?.at).closeTo(88, 0.001)
+      } finally {
+        delete media.getStartDate
+        if (canPlay == null) Reflect.deleteProperty(media, 'canPlayType')
+        else Object.defineProperty(media, 'canPlayType', canPlay)
+        if (vendor == null) Reflect.deleteProperty(navigator, 'vendor')
+        else Object.defineProperty(navigator, 'vendor', vendor)
+      }
+    })
+
+    it('lands there for a viewer back before it had gone', async function () {
+      await watching()
+      await pick(1)
+      await faded()
+      const player = await leave()
+      const { played } = await land()
+      expect(player.currentTime).equals(0)
+      await select('Videos')
+      expect(inline()).equals(player)
+      expect(player.currentTime).closeTo(88, 0.001)
+      expect(played()).greaterThan(0)
+    })
+
+    it('goes by a player that played on, for a viewer back before it had gone', async function () {
+      await watching()
+      const player = await leave()
+      await select('Videos')
+      expect(inline()).equals(player)
+      player.currentTime = 130
+      await pick(1)
+      await faded()
+      await land()
+      expect(inline().currentTime).closeTo(118, 0.001)
+    })
+  })
+
+  it('comes back to it inside the same fade', async function () {
+    await watching()
+    await pick(1)
+    await select('Box score')
+    await select('Videos')
+    await faded()
+    const { played } = await land()
+    expect(inline().currentTime).closeTo(88, 0.001)
+    expect(played()).greaterThan(0)
+  })
+
+  it('keeps it through a box score opened while a slow address is awaited', async function () {
+    let answer: () => void = () => undefined
+    await watching(
+      {},
+      {
+        playback: async videoId => {
+          if (videoId === 'v2')
+            await new Promise<void>(resolve => {
+              answer = resolve
+            })
+          return playable(videoId)
+        }
+      }
+    )
+    await pick(1)
+    await faded()
+    await select('Box score')
+    await select('Videos')
+    await act(async () => {
+      answer()
+    })
+    await settle()
+    await land()
+    expect(inline().currentTime).closeTo(88, 0.001)
+  })
+
+  it('takes it on from a camera whose address could not be had', async function () {
+    await watching(
+      {},
+      {
+        playback: async videoId => {
+          if (videoId === 'v2') throw new HttpError('unavailable', 'No signal')
+          return playable(videoId)
+        }
+      }
+    )
+    await pick(1)
+    await faded()
+    await pick(2)
+    await settle()
+    await land()
+    expect(inline().currentTime).closeTo(80, 0.001)
+  })
+
+  it('goes back to the first camera from one that never landed', async function () {
+    const { moments } = await watching()
+    await pick(1)
+    await faded()
+    await pick(0)
+    await faded()
+    await land()
+    expect(inline().currentTime).closeTo(100, 0.001)
+    expect(moments.at(-1)).deep.equals(['v1', 100])
+  })
+
+  it('names where the first camera is, chosen again before it had gone', async function () {
+    const { moments } = await watching()
+    const first = inline()
+    await pick(1)
+    first.currentTime = 101
+    await pick(0)
+    await faded()
+    expect(inline()).equals(first)
+    expect(first.currentTime).equals(101)
+    expect(moments).deep.equals([
+      ['v2', 88],
+      ['v1', 101]
+    ])
+  })
+
+  it('opens the full-screen player there before the picture has landed', async function () {
+    const { view } = await watching()
+    await pick(1)
+    await faded()
+    const open = (): HTMLElement =>
+      document.querySelector<HTMLElement>('[data-testid="gameVideoOpen"]')!
+    for (let presses = 0; presses < 2; presses++)
+      await act(async () => {
+        open().click()
+      })
+    expect(view.changes.at(-1)?.from).deep.include({
+      videoId: 'v2',
+      sec: 88,
+      wallMs: Date.parse(START) + 100_000
+    })
+  })
+
+  for (const [when, step] of Object.entries(steps))
+    it(`gives way to a highlight chosen ${when}`, async function () {
+      await watching({}, { highlight: true })
+      await pick(1)
+      await step()
+      await chooseHighlight()
+      await faded()
+      await land()
+      expect(inline().currentTime).equals(120)
+    })
+
+  it('gives way to a highlight chosen while a slow address is awaited, played with its sound', async function () {
+    const { playback, answer } = slowly()
+    await watching({}, { highlight: true, playback })
+    await pick(1)
+    await faded()
+    await chooseHighlight()
+    await answer()
+    const { played } = await land()
+    expect(inline().currentTime).equals(120)
+    expect(played()).greaterThan(0)
+    expect(inline().muted).equals(false)
+  })
+
+  it('leaves the last camera’s player alone for a highlight chosen inside the fade', async function () {
+    await watching({}, { highlight: true })
+    const first = inline()
+    const { played } = driven()
+    await pick(1)
+    await chooseHighlight()
+    expect(first.currentTime).equals(100)
+    expect(first.muted).equals(true)
+    expect(played()).equals(0)
+    await faded()
+    expect((await land()).played()).greaterThan(0)
+    expect(inline().muted).equals(false)
+  })
+
+  it('takes a highlight chosen for a third camera back to the second, chosen again before it had gone', async function () {
+    await watching({}, { highlight: true })
+    await pick(1)
+    await faded()
+    const second = inline()
+    await pick(2)
+    await chooseHighlight()
+    await pick(1)
+    await land()
+    expect(inline()).equals(second)
+    // 2:00 of v3, which began eight seconds after v2.
+    expect(second.currentTime).closeTo(128, 0.001)
+  })
+
+  it('keeps a camera chosen again before it had gone covered until it lands', async function () {
+    const cover = (): ReturnType<typeof copyOf> =>
+      copyOf(document.querySelector('[data-testid="gameVideoLanding"]')!)
+    await watching()
+    await pick(1)
+    await faded()
+    const second = inline()
+    await load(second)
+    let seeking = false
+    Object.defineProperties(second, {
+      readyState: { configurable: true, value: HAVE_METADATA },
+      seeking: { configurable: true, get: () => seeking }
+    })
+    await pick(2)
+    await pick(1)
+    expect(cover().leaving).equals(false)
+    seeking = true
+    await timers.end(MAPPING_WAIT_MS)
+    expect(second.currentTime).closeTo(88, 0.001)
+    expect(cover().leaving, 'its frame there is still to come').equals(false)
+    seeking = false
+    await says(second, 'seeked')
+    expect(cover().leaving).equals(true)
+  })
+
+  describe('from an address that gives up', function () {
+    const proto = window.HTMLMediaElement.prototype
+    let canPlay: PropertyDescriptor | undefined
+    beforeEach(function () {
+      canPlay = Object.getOwnPropertyDescriptor(proto, 'canPlayType')
+      Object.defineProperty(proto, 'canPlayType', {
+        configurable: true,
+        value: () => 'maybe'
+      })
+    })
+    afterEach(function () {
+      if (canPlay != null) Object.defineProperty(proto, 'canPlayType', canPlay)
+      else Reflect.deleteProperty(proto, 'canPlayType')
+    })
+
+    let asks = 0
+    /** An address of its own each time one is asked for. */
+    const playback = async (videoId: string): Promise<Playback> => {
+      asks += 1
+      return {
+        ...playable(videoId),
+        url: `/media/${videoId}/master.m3u8?ask=${asks}`
+      }
+    }
+    beforeEach(function () {
+      asks = 0
+    })
+    /** The game page, at 0:40 as its first camera last said. */
+    const saidForty = async (): Promise<void> => {
+      await watching({}, { highlight: true, playback })
+      inline().currentTime = 40
+      await says(inline(), 'timeupdate')
+    }
+    const fails = async (video: HTMLVideoElement): Promise<void> => {
+      Object.defineProperty(video, 'error', {
+        configurable: true,
+        get: () => ({ code: 2 })
+      })
+      await says(video, 'error')
+    }
+    /** Playing at 0:40 it failed, and has just begun to load itself afresh. */
+    const reloading = async (): Promise<HTMLVideoElement> => {
+      await saidForty()
+      const video = inline()
+      await video.play()
+      await says(video, 'play')
+      await fails(video)
+      await timers.end(RELOADS[0])
+      video.pause()
+      video.currentTime = 0
+      await says(video, 'emptied')
+      return video
+    }
+    /** The player there now fails until a new address is there in its place. */
+    const giveUp = async (): Promise<void> => {
+      const video = inline()
+      const before = asks
+      for (const wait of RELOADS) {
+        await fails(video)
+        await timers.end(wait)
+      }
+      await fails(video)
+      await settle()
+      expect(asks).equals(before + 1)
+      expect(inline()).not.equals(video)
+    }
+
+    it('keeps a resume that had yet to land', async function () {
+      await saidForty()
+      inline().currentTime = 100
+      await select('Box score')
+      await select('Videos')
+      driven()
+      await giveUp()
+      await land()
+      expect(inline().currentTime).equals(100)
+    })
+
+    it('keeps a highlight that had yet to land', async function () {
+      await saidForty()
+      await chooseHighlight()
+      await giveUp()
+      const { played } = await land()
+      expect(inline().currentTime).equals(120)
+      expect(played()).greaterThan(0)
+    })
+
+    it('keeps a seek whose footage never came', async function () {
+      await saidForty()
+      inline().currentTime = 100
+      await says(inline(), 'seeking')
+      await giveUp()
+      await land()
+      expect(inline().currentTime).equals(100)
+    })
+
+    for (const plays of [true, false])
+      it(`${plays ? 'plays' : 'stays paused'} from the new one as the viewer had it before it had loaded`, async function () {
+        await page(videos, { initialTab: 'boxScore' }, { playback })
+        await select('Videos')
+        driven()
+        if (!plays) await pressPlay(false)
+        await giveUp()
+        const { played } = driven()
+        await load(inline())
+        expect(played() > 0).equals(plays)
+      })
+
+    it('goes to a highlight chosen between the failure and the reload, not back', async function () {
+      await saidForty()
+      const video = inline()
+      await video.play()
+      await says(video, 'play')
+      Object.defineProperty(video, 'readyState', {
+        configurable: true,
+        value: HAVE_METADATA
+      })
+      await fails(video)
+      await chooseHighlight()
+      await timers.end(RELOADS[0])
+      video.pause()
+      video.currentTime = 0
+      await says(video, 'emptied')
+      await load(video)
+      expect(video.currentTime).equals(120)
+    })
+
+    for (const [steps, sec] of [
+      [[10], 50],
+      [[-10], 30],
+      [[10, 10], 60],
+      [[-10, -10, -10, -10, -10, 10], 10]
+    ] as const)
+      it(`goes ${steps.join(' and ')} s from where it was, stepped as the player loads itself afresh`, async function () {
+        const video = await reloading()
+        await act(async () => {
+          for (const step of steps) seekBy(video, step)
+        })
+        // The browser forgets the time it was given with nothing loaded.
+        video.currentTime = 0
+        await load(video)
+        expect(video.currentTime).equals(sec)
+      })
+
+    it('stays paused in scoring for one the browser would not start, loading itself afresh or not', async function () {
+      const media = window.HTMLMediaElement.prototype
+      const play = Object.getOwnPropertyDescriptor(media, 'play')!
+      Object.defineProperty(media, 'play', {
+        ...play,
+        value: async () => {
+          throw Object.assign(new Error('refused'), { name: 'NotAllowedError' })
+        }
+      })
+      try {
+        const returns: Array<{ autoPlay?: boolean } | undefined> = []
+        const scored = async (): Promise<boolean | undefined> => {
+          await act(async () => {
+            document.querySelector<HTMLElement>('[aria-label="Score"]')!.click()
+          })
+          return returns.at(-1)?.autoPlay
+        }
+        await page(
+          videos,
+          {
+            autoPlay: true,
+            onScoreGame: resume => {
+              returns.push(resume)
+            }
+          },
+          { canScore: true, playback }
+        )
+        await settle()
+        const video = inline()
+        Object.defineProperty(video, 'readyState', {
+          configurable: true,
+          value: HAVE_METADATA
+        })
+        expect(await scored()).equals(false)
+        await fails(video)
+        expect(await scored()).equals(false)
+      } finally {
+        Object.defineProperty(media, 'play', play)
+      }
+    })
+
+    it('goes to a highlight chosen as the player loads itself afresh, not back', async function () {
+      const video = await reloading()
+      await chooseHighlight()
+      video.currentTime = 0
+      await says(video, 'progress')
+      await load(video)
+      expect(video.currentTime).equals(120)
+      expect(video.paused).equals(false)
+    })
+
+    it('takes its moment to another camera as the player loads itself afresh', async function () {
+      await reloading()
+      await pick(1)
+      await faded()
+      const { played } = await land()
+      expect(inline().currentTime).closeTo(28, 0.001)
+      expect(played()).greaterThan(0)
+    })
+
+    it('stays paused once it has loaded itself afresh, paused meanwhile', async function () {
+      const video = await reloading()
+      await pressPlay(true)
+      await pressPlay(false)
+      await says(video, 'pause')
+      await load(video)
+      await says(video, 'canplay')
+      expect(video.currentTime).equals(40)
+      expect(video.paused).equals(true)
+    })
+  })
+
+  describe('in a stream with no finite length, short of the moment', function () {
+    let end: number
+    /** On to the second camera, which holds fifty seconds and says no more. */
+    const short = async (plays = false): Promise<HTMLVideoElement> => {
+      end = 50
+      await watching()
+      if (plays) await inline().play()
+      await pick(1)
+      await faded()
+      const video = inline()
+      Object.defineProperties(video, {
+        duration: { configurable: true, value: Number.POSITIVE_INFINITY },
+        seekable: {
+          configurable: true,
+          get: () => ({ length: 1, start: () => 0, end: () => end })
+        }
+      })
+      await land()
+      expect(video.currentTime, 'held for its footage').equals(0)
+      return video
+    }
+    /** More of it has come, past the moment. */
+    const grow = async (video: HTMLVideoElement): Promise<void> => {
+      end = 200
+      await says(video, 'progress')
+    }
+
+    it('waits no longer than the cover, then is on its newest footage for good', async function () {
+      const video = await short()
+      await timers.end(UNCOVER_MS)
+      expect(video.currentTime).equals(50)
+      await grow(video)
+      expect(video.currentTime).equals(50)
+      video.currentTime = 60
+      await pick(2)
+      await faded()
+      await land()
+      expect(inline().currentTime).closeTo(52, 0.001)
+    })
+
+    for (const plays of [true, false])
+      it(`gives way to the viewer’s own seek, ${plays ? 'playing on' : 'paused'} from there`, async function () {
+        const video = await short(plays)
+        await act(async () => {
+          seekTo(video, 20, 'scrub')
+        })
+        await grow(video)
+        await timers.end(UNCOVER_MS)
+        expect(video.currentTime).equals(20)
+        expect(video.paused).equals(!plays)
+        await pick(2)
+        await faded()
+        await land()
+        expect(inline().currentTime).closeTo(12, 0.001)
+      })
+
+    it('still goes there after ten seconds on, from a player not there yet', async function () {
+      const video = await short()
+      await act(async () => {
+        seekTo(video, 10, 'seek_by')
+      })
+      await grow(video)
+      expect(video.currentTime).closeTo(88, 0.001)
+    })
+  })
+
+  it('takes a play pressed before it lands on to a third camera', async function () {
+    await watching()
+    await pick(1)
+    await faded()
+    await pressPlay(true)
+    await pick(2)
+    await faded()
+    const { played } = await land()
+    expect(inline().currentTime).closeTo(80, 0.001)
+    expect(played()).greaterThan(0)
+  })
+
+  const account = (): boolean =>
+    document.body.textContent?.includes('The batter reaches first.') === true
+  const playedTo = async (sec: number): Promise<void> => {
+    inline().currentTime = sec
+    await says(inline(), 'timeupdate')
+  }
+  for (const [when, step] of Object.entries(steps))
+    it(`clears a play’s account ninety seconds on, chosen ${when}`, async function () {
+      await watching({}, { highlight: true })
+      await pick(1)
+      await step()
+      await chooseHighlight()
+      await faded()
+      expect(account()).equals(true)
+      await land()
+      await playedTo(120)
+      await playedTo(209)
+      expect(account()).equals(true)
+      await playedTo(211)
+      expect(account()).equals(false)
+    })
+
+  it('clears a play’s account ninety seconds on, chosen while a slow address is awaited', async function () {
+    const { playback, answer } = slowly()
+    await watching({}, { highlight: true, playback })
+    await pick(1)
+    await faded()
+    await chooseHighlight()
+    await answer()
+    await land()
+    await playedTo(120)
+    expect(account()).equals(true)
+    await playedTo(211)
+    expect(account()).equals(false)
+  })
+
+  it('keeps a play’s account when the player says it is there a hair before it', async function () {
+    await watching({}, { highlight: true })
+    await chooseHighlight()
+    await land()
+    await playedTo(119.99)
+    expect(account()).equals(true)
+    await playedTo(119.9)
+    expect(account()).equals(false)
+  })
+
+  it('clears a play’s account for a viewer who left the full-screen player elsewhere', async function () {
+    const { view } = await watching({}, { highlight: true })
+    await chooseHighlight()
+    await view.rerender({
+      angles: ['v1'],
+      audioId: 'v1',
+      from: { videoId: 'v1', sec: 250 }
+    })
+    await view.rerender({
+      angles: undefined,
+      audioId: undefined,
+      from: undefined
+    })
+    expect(account()).equals(true)
+    await land()
+    expect(inline().currentTime).closeTo(250, 0.001)
+    await says(inline(), 'timeupdate')
+    expect(account()).equals(false)
+  })
+
+  describe('with the last camera’s list still there', function () {
+    // 2:00 of v1 is 1:48 of v2, whose own list has it there.
+    let list: () => void
+    const listing = async (videoId: string): Promise<number> => {
+      if (videoId !== 'v2') return 0
+      await new Promise<void>(resolve => {
+        list = resolve
+      })
+      return 12
+    }
+
+    it('goes to a play’s moment in the camera chosen, its address awaited', async function () {
+      const { playback, answer } = slowly()
+      const { moments } = await watching(
+        {},
+        { highlight: true, playback, listing }
+      )
+      await pick(1)
+      await faded()
+      await chooseHighlight()
+      expect(moments.at(-1)).deep.equals(['v2', 108])
+      await answer()
+      await land()
+      expect(inline().currentTime).closeTo(108, 0.001)
+      await playedTo(108)
+      await playedTo(197)
+      expect(account()).equals(true)
+      await playedTo(199)
+      expect(account()).equals(false)
+    })
+
+    for (const [when, step] of Object.entries(steps))
+      it(`goes back to the camera it is listed for when the one chosen did not film it, ${when}`, async function () {
+        // The second camera began ten minutes after the first.
+        const late = [videoOf('v1', START), videoOf('v2', later(600))]
+        const moments: Array<[string, number]> = []
+        await page(
+          late,
+          {
+            onMoment: (id, sec) => {
+              moments.push([id, sec])
+            }
+          },
+          { highlight: true, listing }
+        )
+        driven()
+        await load(inline())
+        inline().currentTime = 30
+        await pick(1)
+        await step()
+        await chooseHighlight()
+        expect(moments.at(-1)).deep.equals(['v1', 120])
+        await faded()
+        await land()
+        expect(inline().currentTime).equals(120)
+        await playedTo(121)
+        expect(account()).equals(true)
+      })
+
+    for (const [cutSec, went] of [
+      [20, ['v1', 120]],
+      [1, ['v2', 108]]
+    ] as const)
+      it(`${went[0] === 'v1' ? 'goes back to the camera it is listed for' : 'stays with the one chosen'} for a play ${cutSec} s of which the one chosen was cut off`, async function () {
+        // v2 has nothing from half the cut before 2:00 of v1 to half after it.
+        const start = Date.parse(START)
+        const cutMs = cutSec * 1000
+        const { moments } = await watching(
+          {},
+          {
+            highlight: true,
+            listing,
+            timelines: {
+              v2: [
+                [0, start + 12_000],
+                [108_000 - cutMs / 2, start + 120_000 + cutMs / 2]
+              ]
+            }
+          }
+        )
+        await pick(1)
+        await steps['once it has loaded, before it has landed']()
+        await chooseHighlight()
+        expect(moments.at(-1)).deep.equals(went)
+      })
+
+    it('goes there in a camera already landed, and by its own list once that is here', async function () {
+      await watching({}, { highlight: true, listing })
+      await pick(1)
+      await faded()
+      await land()
+      const video = inline()
+      Object.defineProperty(video, 'readyState', {
+        configurable: true,
+        value: HAVE_METADATA
+      })
+      await chooseHighlight()
+      expect(video.currentTime).closeTo(108, 0.001)
+      video.currentTime = 10
+      await act(async () => {
+        list()
+      })
+      await settle()
+      await chooseHighlight()
+      expect(video.currentTime).equals(108)
+    })
+  })
+
+  it('keeps a play’s account through a change of camera, for what is left of its time', async function () {
+    await watching({}, { highlight: true })
+    await chooseHighlight()
+    await land()
+    await playedTo(120)
+    await playedTo(150)
+    await pick(1)
+    await faded()
+    await land()
+    // Thirty seconds after the play, which is 1:48 of v2.
+    expect(inline().currentTime).closeTo(138, 0.001)
+    await playedTo(138)
+    await playedTo(197)
+    expect(account()).equals(true)
+    await playedTo(199)
+    expect(account()).equals(false)
+  })
+
+  it('comes back to an address’s moment left before its video had loaded', async function () {
+    await page(videos, { initialVideoId: 'v2', startAtSec: 37 })
+    await select('Box score')
+    await select('Videos')
+    await land()
+    expect(inline().currentTime).equals(37)
   })
 })
 
@@ -2253,7 +3505,16 @@ describe('a browser that decodes H.264 and not HEVC (U10)', function () {
       { playback: noFilesYet }
     )
     expect(document.body.textContent).includes(lstrings.game_video_unavailable)
+    // The spinner gives way to it: only one on its way out may still be there,
+    // for no longer than its fade.
+    const leaving = spinner()
+    if (leaving != null)
+      expect(leaving.closest('[aria-hidden="true"]')).not.equals(null)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 2 * FADE_OUT_MS))
+    })
     expect(spinner()).equals(null)
+    expect(document.body.textContent).includes(lstrings.game_video_unavailable)
   })
 
   it('plays the H.264 tile of All Angles and says so on the HEVC one', async function () {
