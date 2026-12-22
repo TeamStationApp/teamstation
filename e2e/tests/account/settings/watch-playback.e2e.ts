@@ -241,6 +241,9 @@ export default defineHarness({
         await tap(web, 'Right field', 'tab')
         await waitFor(web, state => state.ready >= 2, 'loaded the other camera')
         await tap(web, 'Box score', 'tab')
+        // Sideways the two pages share no head, so the pills slide in with
+        // the page: pressed before it lands, "Videos" is not there yet.
+        await web.m.waitForAnimationToEnd().catch(() => undefined)
         await tap(web, 'Videos', 'tab')
         await waitFor(web, state => state.ready >= 2, 'loaded again')
         // Turned: the window is the phone's height wide.

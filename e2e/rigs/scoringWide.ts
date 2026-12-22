@@ -468,7 +468,7 @@ export async function wideScoring(
           await s.page.$$eval(
             pitcher,
             (rows, i) => {
-              const row = rows.find(r => r.children.length === 10)!
+              const row = rows.find(r => r.children.length === 11)!
               return String(row.children[i].textContent)
             },
             index
@@ -482,7 +482,7 @@ export async function wideScoring(
           (sel, expected) =>
             Array.from(document.querySelectorAll(sel)).some(
               row =>
-                row.children.length === 10 &&
+                row.children.length === 11 &&
                 row.children[8].textContent === String(expected)
             ),
           {},
@@ -498,7 +498,7 @@ export async function wideScoring(
           (sel, k) =>
             Array.from(document.querySelectorAll(sel)).some(
               row =>
-                row.children.length === 10 &&
+                row.children.length === 11 &&
                 row.children[6].textContent === String(k)
             ),
           { timeout: 1000 },
