@@ -81,6 +81,7 @@ import {
   PlayerEntrySheet
 } from './PlayerEntrySheet'
 import type { QrScannerProps } from './qrScannerProps'
+import { RosterCardSlot } from './RosterCardSlot'
 import type { ChatTurn } from './RosterChat'
 import {
   type RosterDictationOptions,
@@ -103,7 +104,7 @@ import { RosterName } from './RosterName'
 import { byJersey } from './rosterOrder'
 import { RosterRemoveButton } from './RosterRemoveButton'
 import { RosterSelector } from './RosterSelector'
-import type { RosterTap } from './rosterTap'
+import type { RosterChange, RosterMove } from './rosterTap'
 import { CONTROL_COLORS } from './scoringControlStyle'
 import { copyState } from './scoringMachine'
 import { ScoringPlayerCard, scoringPlayerCardStyle } from './ScoringPlayerCard'
@@ -817,8 +818,15 @@ export function RosterEditor({
         Math.max(0, Math.min(index, team.battingOrder.length))
       )
       // The empty spot he takes up closes where it stood.
-      if (spot != null) tapped('close', spot < order.length ? spot : 'end')
-      else if (isEmptySpot(team.battingOrder[index])) tapped('fill', index)
+      if (spot != null) {
+        const was = lineupSlot(spot > index ? spot - 1 : spot)
+        moved({
+          kind: 'close',
+          slot: lineupSlot(spot < order.length ? spot : 'end'),
+          room: roomOf(was),
+          was: contents.get(was)
+        })
+      }
       edit(next => {
         next.liveData.boxscore.teams[side].battingOrder = order
       })
@@ -841,17 +849,45 @@ export function RosterEditor({
       )
     })
   }
-  // What the last tap did to the order, for the one slot that moves for it.
-  const [tap, setTap] = useState<RosterTap | null>(null)
+  // What the last tap or drop did to the lists, for the slots that move for it.
+  const [change, setChange] = useState<RosterChange | null>(null)
+  // Drawn: every slot it names has begun its move.
+  useEffect(() => {
+    if (change != null) change.done = true
+  }, [change])
   const cardHeight = useRef(48)
   const heights = useRef(new Map<string, number>()).current
+  const contents = useRef(new Map<string, React.ReactNode>()).current
   const room = useRef(0)
   const taps = useMemo(
-    () => ({ tap, cardHeight, heights, room }),
-    [tap, heights]
+    () => ({ change, cardHeight, heights, contents, room }),
+    [change, heights, contents]
   )
-  const tapped = (kind: RosterTap['kind'], slot: number | 'end'): void => {
-    setTap({ kind, target: `lineup-${slot}`, played: false })
+  const moved = (...moves: RosterMove[]): void => {
+    setChange({ moves, done: false })
+  }
+  const lineupSlot = (slot: number | 'end'): string => `lineup-${slot}`
+  /** What a slot takes up in its list. */
+  const roomOf = (slot: string): number =>
+    (heights.get(slot) ?? cardHeight.current) + ROSTER_CARD_GAP
+  const bench = byJersey(team.players, names).filter(
+    id => !assigned.includes(id)
+  )
+  /** A card comes onto the roster: the ones after it make way. */
+  const benched = (id: number): RosterMove => ({
+    kind: 'open',
+    slot: `bench-${id}`
+  })
+  /** A card a tap takes off the roster: the ones after it close up. */
+  const unbenched = (id: number): RosterMove => {
+    const next = bench.at(bench.indexOf(id) + 1)
+    const slot = `bench-${id}`
+    return {
+      kind: 'close',
+      slot: next == null ? 'bench-end' : `bench-${next}`,
+      room: roomOf(slot),
+      was: contents.get(slot)
+    }
   }
   /** The first empty spot takes a player who is added; else the order's end. */
   const add = (id: number): void => {
@@ -859,25 +895,47 @@ export function RosterEditor({
     if (empty >= 0) replace(id, empty)
     else place(id, team.battingOrder.length)
   }
+  /** Another card fades in as the one in the slot fades out. */
+  const swapped = (index: number): RosterMove => ({
+    kind: 'swap',
+    slot: lineupSlot(index),
+    was: contents.get(lineupSlot(index))
+  })
   /** `add` by a tap: a drop has made its room already. */
   const tapAdd = (id: number): void => {
     const empty = team.battingOrder.findIndex(isEmptySpot)
-    tapped(
-      empty >= 0 ? 'swap' : 'open',
-      empty >= 0 ? empty : team.battingOrder.length
+    moved(
+      empty >= 0
+        ? swapped(empty)
+        : { kind: 'open', slot: lineupSlot(team.battingOrder.length) },
+      unbenched(id)
     )
     add(id)
   }
-  /** The slot after one that a tap closes takes back its room. */
-  const closed = (index: number): void => {
-    tapped('close', index < team.battingOrder.length - 1 ? index : 'end')
+  /** `add` by a drop at the end, whose room an empty spot leaves unused. */
+  const dropAtEnd = (id: number): void => {
+    const empty = team.battingOrder.findIndex(isEmptySpot)
+    if (empty >= 0)
+      moved(swapped(empty), {
+        kind: 'close',
+        slot: lineupSlot('end'),
+        room: room.current
+      })
+    add(id)
   }
+  /** The slot after one that a tap closes takes back its room. */
+  const closed = (index: number): RosterMove => ({
+    kind: 'close',
+    slot: lineupSlot(index < team.battingOrder.length - 1 ? index : 'end'),
+    room: roomOf(lineupSlot(index)),
+    was: contents.get(lineupSlot(index))
+  })
   /**
    * A batter leaves the game with no substitute: his slot is an out each time
    * it comes up, and his position is empty, for the field to ask for.
    */
   const leaveGame = (index: number): void => {
-    tapped('swap', index)
+    moved(swapped(index), benched(team.battingOrder[index]))
     edit(next => {
       const list = next.liveData.boxscore.teams[side]
       const id = list.battingOrder[index]
@@ -887,19 +945,27 @@ export function RosterEditor({
     })
   }
   const removeSpot = (index: number): void => {
-    closed(index)
+    moved(closed(index))
     edit(next => {
       next.liveData.boxscore.teams[side].battingOrder.splice(index, 1)
     })
   }
   const emptySpots = rulesOf(draft).rules.shortLineup === 'automaticOut'
   const remove = (id: number): void => {
-    const index = team.battingOrder.indexOf(id)
-    if (index >= 0) closed(index)
     edit(next => {
       const list = next.liveData.boxscore.teams[side]
       list.battingOrder = list.battingOrder.filter(player => player !== id)
     })
+  }
+  const tapRemove = (id: number): void => {
+    moved(closed(team.battingOrder.indexOf(id)), benched(id))
+    remove(id)
+  }
+  /** `remove` by a drop on the roster: his place closed as he was lifted. */
+  const dropOnRoster = (id: number): void => {
+    if (!team.battingOrder.includes(id)) return
+    moved(benched(id))
+    remove(id)
   }
   // From the first pitch the lineup can't be reordered by insertion or have
   // players removed (no Clear and no X): a player dropped on a row replaces
@@ -919,14 +985,40 @@ export function RosterEditor({
       order[index] = id
     })
   }
-  /** `replace` by a drop: a bench player needs none of the room it opened. */
+  /**
+   * `replace` by a drop, which needs none of the room it opened: the man there
+   * goes to the roster, or to the slot the card was lifted from.
+   */
   const dropOn = (id: number, index: number): void => {
-    if (!team.battingOrder.includes(id)) tapped('fill', index)
+    const old = team.battingOrder.indexOf(id)
+    const there = team.battingOrder[index]
+    if (old !== index)
+      moved(
+        { kind: 'fill', slot: lineupSlot(index) },
+        ...(old >= 0
+          ? [{ kind: 'open' as const, slot: lineupSlot(old) }]
+          : isEmptySpot(there)
+            ? []
+            : [benched(there)])
+      )
     replace(id, index)
   }
   /** Clear: the side bats nobody; every player stays on the roster. */
   const clearLineup = (): void => {
     const cleared = team.battingOrder
+    const slots = cleared.map((_, index) => lineupSlot(index))
+    moved(...cleared.filter(id => !isEmptySpot(id)).map(benched), {
+      kind: 'close',
+      slot: lineupSlot('end'),
+      room: slots.reduce((sum, slot) => sum + roomOf(slot), 0),
+      was: (
+        <View style={{ gap: ROSTER_CARD_GAP }}>
+          {slots.map(slot => (
+            <View key={slot}>{contents.get(slot)}</View>
+          ))}
+        </View>
+      )
+    })
     setNextBatter(previous =>
       previous != null && cleared.includes(previous) ? undefined : previous
     )
@@ -1382,7 +1474,7 @@ export function RosterEditor({
               >
                 <RosterDrag
                   targetId="roster"
-                  onDropPlayer={defense || locked ? undefined : remove}
+                  onDropPlayer={defense || locked ? undefined : dropOnRoster}
                 >
                   <View
                     testID={defense ? 'Defense roster grid' : undefined}
@@ -1404,68 +1496,70 @@ export function RosterEditor({
                         : { gap: 16 }
                     }
                   >
-                    {byJersey(team.players, names)
-                      .filter(id => !assigned.includes(id))
-                      .map(id => {
-                        const card = (
-                          <RosterDrag
-                            key={id}
-                            playerId={id}
-                            label={
-                              defense
-                                ? names[id].fullName
-                                : `Add ${names[id].fullName} to Lineup`
-                            }
-                            onTap={
-                              defense
-                                ? undefined
-                                : () => {
-                                    tapAdd(id)
-                                  }
-                            }
-                          >
-                            <View style={row}>
-                              <RosterGrip
-                                label={`Drag ${names[id].fullName}`}
-                                color={text.color}
-                              />
-                              <RosterName player={names[id]} style={text} />
-                            </View>
-                          </RosterDrag>
-                        )
-                        return defense ? (
-                          <View
-                            key={id}
-                            style={{
-                              // Two columns of the grid's measured width;
-                              // nearly half until it is measured.
-                              width:
-                                gridWidth > 0
-                                  ? rosterGridColumns(
-                                      gridWidth,
-                                      0,
-                                      ROSTER_CARD_GAP
-                                    )[0].width
-                                  : '47%'
-                            }}
-                          >
-                            {card}
+                    {bench.map(id => {
+                      const card = (
+                        <RosterDrag
+                          key={id}
+                          playerId={id}
+                          label={
+                            defense
+                              ? names[id].fullName
+                              : `Add ${names[id].fullName} to Lineup`
+                          }
+                          onTap={
+                            defense
+                              ? undefined
+                              : () => {
+                                  tapAdd(id)
+                                }
+                          }
+                        >
+                          <View style={row}>
+                            <RosterGrip
+                              label={`Drag ${names[id].fullName}`}
+                              color={text.color}
+                            />
+                            <RosterName player={names[id]} style={text} />
                           </View>
-                        ) : (
-                          card
-                        )
-                      })}
+                        </RosterDrag>
+                      )
+                      return defense ? (
+                        <View
+                          key={id}
+                          style={{
+                            // Two columns of the grid's measured width;
+                            // nearly half until it is measured.
+                            width:
+                              gridWidth > 0
+                                ? rosterGridColumns(
+                                    gridWidth,
+                                    0,
+                                    ROSTER_CARD_GAP
+                                  )[0].width
+                                : '47%'
+                          }}
+                        >
+                          {card}
+                        </View>
+                      ) : (
+                        card
+                      )
+                    })}
                   </View>
-                  {!defense && !locked && (
-                    <Text
-                      style={{
-                        ...text,
-                        color: theme.secondaryTextColor,
-                        padding: 12
-                      }}
-                    >
-                      Drop here to remove
-                    </Text>
+                  {!defense && (
+                    <RosterCardSlot source="bench-end" target="bench-end">
+                      {locked ? null : (
+                        <Text
+                          style={{
+                            ...text,
+                            color: theme.secondaryTextColor,
+                            padding: 12
+                          }}
+                        >
+                          Drop here to remove
+                        </Text>
+                      )}
+                    </RosterCardSlot>
                   )}
                 </RosterDrag>
               </RosterScrollArea>
@@ -1532,6 +1626,8 @@ export function RosterEditor({
                             >
                               <Text style={{ fontSize: 24 }}>≡</Text>
                             </View>
+                            {/* As tall as the cards beside it, with no X. */}
+                            <View style={{ height: 32, marginRight: -6 }} />
                             <Text
                               numberOfLines={2}
                               style={{
@@ -1589,7 +1685,7 @@ export function RosterEditor({
                               <RosterRemoveButton
                                 label={`Remove ${names[id].fullName}`}
                                 onPress={() => {
-                                  remove(id)
+                                  tapRemove(id)
                                 }}
                               />
                             ) : index === team.battingIndex &&
@@ -1621,7 +1717,7 @@ export function RosterEditor({
                       onDropPlayer={id => {
                         if (team.battingOrder.includes(id))
                           place(id, team.battingOrder.length, true)
-                        else add(id)
+                        else dropAtEnd(id)
                       }}
                     >
                       <Text

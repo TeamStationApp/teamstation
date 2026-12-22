@@ -130,9 +130,10 @@ describe('the plays stream', function () {
     const plays = copy(final.plays)
     plays[0].result.eventType = 'ts_automatic_out'
     plays[0].matchup = {}
-    expect(lineAt(stream(plays), 0).sentence).equals(
-      'Empty spot — automatic out.'
-    )
+    const line = lineAt(stream(plays), 0)
+    expect(line.sentence).equals('Empty spot — automatic out.')
+    // Bold, as every finished play's headline.
+    expect(line.lead).equals(line.sentence)
   })
 
   it('says each play from the side at bat: the batter, then each runner', function () {

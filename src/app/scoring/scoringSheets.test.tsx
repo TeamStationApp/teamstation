@@ -1134,7 +1134,12 @@ describe('scoring slide-up sheets', function () {
     await click('Lineup')
     await click('Remove empty spot 4')
     expect(lineupOrder()).deep.equals([1, 2, 3, 5, 6, 7, 8, 9])
-    expect(document.body.textContent).not.includes('Empty — automatic out')
+    // Its card fades out, read by nobody.
+    expect(
+      document.querySelector(
+        '[aria-label="Remove empty spot 4"]:not([aria-hidden="true"] *)'
+      )
+    ).equals(null)
     await click('Add Player 4 to Lineup')
     await click('Save Rosters')
     await click('Called Strike')

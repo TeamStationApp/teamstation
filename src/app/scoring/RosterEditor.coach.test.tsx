@@ -19,8 +19,11 @@ import type { ScoringState } from './scoringTypes'
 
 let root: Root | undefined
 let host: HTMLDivElement
+// Past a card fading out, which nobody reads.
 const node = (label: string): HTMLElement | null =>
-  host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  host.querySelector<HTMLElement>(
+    `[aria-label="${label}"]:not([aria-hidden="true"] *)`
+  )
 const click = async (label: string): Promise<void> => {
   const found = node(label)
   expect(found, label).not.equals(null)

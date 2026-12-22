@@ -14,11 +14,17 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
+import { FadeView } from '../components/FadeView'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
-import { type RosterTap, RosterTapContext } from './rosterTap'
+import {
+  movesListOf,
+  type RosterChange,
+  rosterSlotId,
+  RosterTapContext
+} from './rosterTap'
 
 /**
  * Whether the card for `source` is lifted out of its list by a drag. The list
@@ -105,7 +111,7 @@ export function rosterSlotLayout({
       ? preview.cardRect.height + (division ? 0 : ROSTER_CARD_GAP)
       : 0
   return {
-    animated: player != null || opens,
+    animated: player != null || opens || target?.startsWith('bench-') === true,
     height: collapsed ? 0 : height,
     marginTop: preview?.edge !== 'after' ? extent : 0,
     marginBottom: preview?.edge === 'after' ? extent : 0,
@@ -114,30 +120,76 @@ export function rosterSlotLayout({
   }
 }
 
-const TAP_MS = 160
+/** How long a tap's and a drop's moves take. */
+export const ROSTER_MOVE_MS = 160
 
-/**
- * Where a slot starts from for a tap (`RosterTap`), to end where it is laid
- * out: a card that took the place of another fades in, a new slot opens too,
- * and the slot after one that closed takes back its room. A card dropped into a
- * place already there gives back `room`, what the drag opened, below it. With
- * Reduce Motion on only the fade is left.
- */
-export function rosterTapStart(
-  kind: RosterTap['kind'],
-  height: number,
-  reduced: boolean,
-  room = 0
-): {
+/** Where a slot stands as a change is first drawn, on its way to its layout. */
+interface RosterSlotStart {
   opacity?: number
   height?: number
   marginTop?: number
   marginBottom?: number
-} {
-  if (kind === 'fill') return reduced ? {} : { marginBottom: room }
-  if (kind === 'close')
-    return reduced ? {} : { marginTop: height + ROSTER_CARD_GAP }
-  return kind === 'swap' || reduced ? { opacity: 0 } : { opacity: 0, height: 0 }
+}
+
+/**
+ * Where the slot `id` starts from for a change (`RosterChange`), to end where
+ * it is laid out: a card that took the place of another fades in, a new slot
+ * opens too, and the slot after those that closed takes back their room. A
+ * card dropped into a place already there gives back `opened`, the room the
+ * drag made, below it. With Reduce Motion on nothing travels: a list whose
+ * cards change places fades in as it now stands.
+ */
+export function rosterSlotStart(
+  change: RosterChange | null | undefined,
+  id: string | undefined,
+  reduced: boolean,
+  opened = 0
+): RosterSlotStart | null {
+  if (change == null || change.done || id == null) return null
+  const move = change.moves.find(each => each.slot === id)
+  if (reduced)
+    return move?.kind === 'swap' || movesListOf(change, id)
+      ? { opacity: 0 }
+      : null
+  switch (move?.kind) {
+    case 'swap':
+      return { opacity: 0 }
+    case 'open':
+      return { opacity: 0, height: 0 }
+    case 'close':
+      return { marginTop: move.room ?? 0 }
+    case 'fill':
+      return { marginBottom: opened }
+    default:
+      return null
+  }
+}
+
+/**
+ * Whether the slot `id` is opening for the last change. Its list item takes
+ * back the card gap as it starts, as a lifted card's does (`useRosterLifted`),
+ * and gives it again as it opens: the list's own gap stands around the item
+ * from the first frame, whatever the slot in it measures.
+ */
+export function useRosterOpening(id: string | undefined): boolean {
+  const change = useContext(RosterTapContext)?.change
+  const reduced = useMotionPreference(true)
+  const opens =
+    rosterSlotStart(change, id, reduced)?.height === 0 ? change : undefined
+  const [opening, setOpening] = useState(opens)
+  useLayoutEffect(() => {
+    if (opens != null) setOpening(opens)
+  }, [opens])
+  useEffect(() => {
+    if (opening == null) return
+    const settled = setTimeout(() => {
+      setOpening(undefined)
+    }, 2 * ROSTER_MOVE_MS)
+    return () => {
+      clearTimeout(settled)
+    }
+  }, [opening])
+  return opening != null
 }
 
 /** Animate layout slots while the source responder and target registrations stay mounted. */
@@ -156,11 +208,12 @@ export function RosterCardSlot({
   const [preview, setPreview] = useState<RosterPreview | null>(engine.preview)
   const taps = useContext(RosterTapContext)
   const lineup = target?.startsWith('lineup') === true
+  const id = rosterSlotId(target, player)
   const [height, setHeight] = useState(
     // As tall as the card it takes the place of, to go on from there.
-    (lineup
-      ? (taps?.heights.get(target ?? '') ?? taps?.cardHeight.current)
-      : undefined) ?? 48
+    (id == null ? undefined : taps?.heights.get(id)) ??
+      (lineup ? taps?.cardHeight.current : undefined) ??
+      48
   )
   // A tap mounts a new slot, which moves on its first frame.
   const reduced = useMotionPreference(true)
@@ -172,18 +225,23 @@ export function RosterCardSlot({
     height,
     reduced
   })
-  const tap = taps?.tap
-  // A slot a tap or a drop adds is first drawn where it starts from, never a
-  // frame at rest.
-  const [start] = useState(() =>
-    tap != null && !tap.played && tap.target === target
-      ? rosterTapStart(tap.kind, layout.height, reduced, taps?.room.current)
-      : {}
+  const change = taps?.change
+  const room = taps?.room
+  // A slot a change adds is first drawn where it starts from, never a frame at
+  // rest.
+  const [start] = useState(
+    () => rosterSlotStart(change, id, reduced, room?.current) ?? {}
   )
   const slotHeight = useSharedValue(start.height ?? layout.height)
   const top = useSharedValue(start.marginTop ?? 0)
   const bottom = useSharedValue(start.marginBottom ?? 0)
   const fade = useSharedValue(start.opacity ?? 1)
+  /** What stood here before the last change, fading out. */
+  const [gone, setGone] = useState<{
+    key: number
+    was: React.ReactNode
+  } | null>(null)
+  const played = useRef<RosterChange | null>(null)
   /** Moved by a tap, its card not measured since. */
   const tapped = useRef(false)
   useEffect(() => {
@@ -194,11 +252,14 @@ export function RosterCardSlot({
   }, [engine])
   const heights = taps?.heights
   useLayoutEffect(() => {
-    if (lineup && target != null) heights?.set(target, height)
-  }, [heights, lineup, target, height])
+    if (id != null) heights?.set(id, height)
+  }, [heights, id, height])
+  const contents = taps?.contents
+  useLayoutEffect(() => {
+    if (id != null) contents?.set(id, children)
+  }, [contents, id, children])
   // The dragged card's own height and gap: a bench card is shorter than the
   // lineup card it takes the place of.
-  const room = taps?.room
   const opened = layout.marginTop + layout.marginBottom
   useLayoutEffect(() => {
     if (lineup && room != null && opened > 0) room.current = opened
@@ -216,7 +277,7 @@ export function RosterCardSlot({
     if (tapped.current) {
       tapped.current = false
       slotHeight.value = withTiming(layout.height, {
-        duration: TAP_MS,
+        duration: ROSTER_MOVE_MS,
         reduceMotion: ReduceMotion.Never
       })
       return
@@ -240,40 +301,41 @@ export function RosterCardSlot({
     top,
     bottom
   ])
-  // After the layout above is settled, so a tap's start stands over it.
+  // After the layout above is settled, so a change's start stands over it.
   useLayoutEffect(() => {
-    if (tap == null || tap.played || tap.target !== target) return
-    tap.played = true
-    tapped.current = !reduced
-    const start = rosterTapStart(
-      tap.kind,
-      layout.height,
-      reduced,
-      room?.current
-    )
+    if (change == null || played.current === change) return
+    const from = rosterSlotStart(change, id, reduced, room?.current)
+    if (from == null) return
+    played.current = change
+    const move = change.moves.find(each => each.slot === id)
+    tapped.current = move != null && !reduced
     const run = (
       value: typeof fade,
-      from: number | undefined,
+      start: number | undefined,
       to: number
     ): void => {
-      if (from == null) return
-      value.value = from
+      if (start == null) return
+      value.value = start
       value.value = withTiming(to, {
-        duration: TAP_MS,
+        duration: ROSTER_MOVE_MS,
         reduceMotion: ReduceMotion.Never
       })
     }
-    run(fade, start.opacity, 1)
-    run(slotHeight, start.height, layout.height)
-    run(top, start.marginTop, 0)
-    run(bottom, start.marginBottom, 0)
-  }, [tap, target, layout.height, reduced, room, fade, slotHeight, top, bottom])
+    run(fade, from.opacity, 1)
+    run(slotHeight, from.height, layout.height)
+    run(top, from.marginTop, 0)
+    run(bottom, from.marginBottom, 0)
+    const was = move?.was
+    if (was != null) setGone(held => ({ key: (held?.key ?? 0) + 1, was }))
+  }, [change, id, layout.height, reduced, room, fade, slotHeight, top, bottom])
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,
     marginTop: top.value,
     marginBottom: bottom.value
   }))
+  // It stays where it was as the slot it fades over takes back its room.
+  const still = useAnimatedStyle(() => ({ top: -top.value }))
   const fades = taps != null
   // The same element on every move of a drag, so React stops at it: an
   // Animated.View never skips a render of its own.
@@ -305,6 +367,23 @@ export function RosterCardSlot({
       >
         {card}
       </View>
+      {gone != null && (
+        <Animated.View
+          pointerEvents="none"
+          style={[{ position: 'absolute', left: 0, right: 0 }, still]}
+        >
+          <FadeView
+            key={gone.key}
+            shown={false}
+            from={1}
+            onHidden={() => {
+              setGone(held => (held === gone ? null : held))
+            }}
+          >
+            {gone.was}
+          </FadeView>
+        </Animated.View>
+      )}
     </Animated.View>
   )
 }

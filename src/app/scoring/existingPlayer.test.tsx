@@ -262,7 +262,10 @@ describe('adding an existing player in Set Team Rosters', function () {
     const saved = sent.saved.at(-1)!
     expect(saved.liveData.boxscore.teams.away.players).includes(9001)
     expect(
-      document.querySelector(`[aria-label="${removed}"]`),
+      // Past his card fading out, which nobody reads.
+      document.querySelector(
+        `[aria-label="${removed}"]:not([aria-hidden="true"] *)`
+      ),
       'the removed batter stays removed'
     ).equals(null)
   })

@@ -810,8 +810,10 @@ function headlineOf(play: PlayDocument): { sentence: string; lead?: string } {
   const batter = batterOf(play)
   const eventType = eventTypeOf(play)
   // Nobody batted.
-  if (eventType === 'ts_automatic_out')
-    return { sentence: 'Empty spot — automatic out.' }
+  if (eventType === 'ts_automatic_out') {
+    const sentence = 'Empty spot — automatic out.'
+    return { sentence, lead: sentence }
+  }
   const stories = runnerStories(play)
   const own = stories.find(story => story.batter)
   const skip = new Set<RunnerStory>()

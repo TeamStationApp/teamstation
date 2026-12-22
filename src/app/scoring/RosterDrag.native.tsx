@@ -5,9 +5,15 @@ import {
   View,
   type ViewProps
 } from 'react-native'
+import Animated, { type CSSAnimationKeyframes } from 'react-native-reanimated'
 
 import { useTheme } from '../theme/ThemeContext'
-import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
+import {
+  ROSTER_MOVE_MS,
+  RosterCardSlot,
+  useRosterLifted,
+  useRosterOpening
+} from './RosterCardSlot'
 import {
   measureRosterView,
   RosterClipContext,
@@ -18,6 +24,7 @@ import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import type { RosterGesture } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { rosterSlotId } from './rosterTap'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
 /**
  * Extracted responder adapter also exercised with native page coordinates in
@@ -181,10 +188,17 @@ export function RosterGrip({
   )
 }
 
+/** The item's gap, opening with the slot in it. */
+const OPENING: CSSAnimationKeyframes = {
+  from: { marginBottom: -ROSTER_CARD_GAP },
+  to: { marginBottom: 0 }
+}
+
 export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const opening = useRosterOpening(rosterSlotId(props.targetId, props.playerId))
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const ref = useRef<React.ComponentRef<typeof View>>(null)
@@ -229,7 +243,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     }
   }, [engine, clip, token, props.onDropPlayer, props.insertion, props.fixed])
   return (
-    <View
+    <Animated.View
       ref={ref}
       {...handlers}
       accessible={
@@ -264,7 +278,14 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       onAccessibilityAction={event => {
         rosterAccessibilityAction(props, event.nativeEvent.actionName)
       }}
-      style={rosterItemLayout(lifted, props.disabled === true)}
+      style={[
+        rosterItemLayout(lifted, props.disabled === true),
+        opening && {
+          animationName: OPENING,
+          animationDuration: ROSTER_MOVE_MS,
+          animationTimingFunction: 'ease-in-out'
+        }
+      ]}
     >
       <RosterGripContext.Provider value={grip}>
         {props.targetId === 'roster' ? (
@@ -311,6 +332,6 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           }}
         />
       )}
-    </View>
+    </Animated.View>
   )
 }

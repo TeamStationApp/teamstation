@@ -90,11 +90,12 @@ afterEach(async function () {
   globalThis.fetch = originalFetch
 })
 
+// Past a card fading out, which nobody reads.
 const node = (label: string, role?: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(
-    role == null
-      ? `[aria-label="${label}"]`
-      : `[aria-label="${label}"][role="${role}"]`
+    `[aria-label="${label}"]${
+      role == null ? '' : `[role="${role}"]`
+    }:not([aria-hidden="true"] *)`
   )
 async function settle(times = 4): Promise<void> {
   for (let i = 0; i < times; i++)

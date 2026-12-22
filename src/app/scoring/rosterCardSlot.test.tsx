@@ -8,12 +8,17 @@ import {
   RosterCardSlot,
   rosterSlotCardStyle,
   rosterSlotLayout,
-  rosterTapStart
+  rosterSlotStart,
+  useRosterOpening
 } from './RosterCardSlot'
 import { RosterContext } from './RosterDragContext'
 import { RosterGesture, type RosterPreview } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
-import { type RosterTap, RosterTapContext } from './rosterTap'
+import {
+  type RosterChange,
+  RosterTapContext,
+  type RosterTaps
+} from './rosterTap'
 
 const card = { x: 0, y: 0, width: 160, height: 48 }
 const lifted = (
@@ -200,242 +205,269 @@ describe('roster card slot', function () {
     expect(cardView('lineup').style.opacity).equals('1')
   })
 
-  it('starts a tapped slot faded, closed or one card down, and only fades with Reduce Motion', function () {
-    expect(rosterTapStart('swap', 58, false)).deep.equals({ opacity: 0 })
-    expect(rosterTapStart('open', 58, false)).deep.equals({
-      opacity: 0,
-      height: 0
-    })
-    expect(rosterTapStart('close', 58, false)).deep.equals({
-      marginTop: 58 + ROSTER_CARD_GAP
-    })
-    expect(rosterTapStart('fill', 58, false, 64)).deep.equals({
-      marginBottom: 64
-    })
-    expect(rosterTapStart('fill', 58, true, 64)).deep.equals({})
-    expect(rosterTapStart('open', 58, true)).deep.equals({ opacity: 0 })
-    expect(rosterTapStart('close', 58, true)).deep.equals({})
+  it('starts each slot of a change where it was, and only fades with Reduce Motion', function () {
+    const change: RosterChange = {
+      moves: [
+        { kind: 'swap', slot: 'lineup-1' },
+        { kind: 'fill', slot: 'lineup-2' },
+        { kind: 'open', slot: 'bench-5' },
+        { kind: 'close', slot: 'bench-end', room: 74 }
+      ],
+      done: false
+    }
+    const start = (
+      id: string | undefined,
+      reduced = false
+    ): ReturnType<typeof rosterSlotStart> =>
+      rosterSlotStart(change, id, reduced, 64)
+    expect(start('lineup-1')).deep.equals({ opacity: 0 })
+    expect(start('lineup-2')).deep.equals({ marginBottom: 64 })
+    expect(start('bench-5')).deep.equals({ opacity: 0, height: 0 })
+    expect(start('bench-end')).deep.equals({ marginTop: 74 })
+    expect(start('lineup-3')).equals(null)
+    expect(start(undefined)).equals(null)
+    // Nothing travels: a list whose cards change places fades in whole.
+    for (const id of ['lineup-3', 'bench-5', 'bench-6'])
+      expect(start(id, true)).deep.equals({ opacity: 0 })
+    // A card in another's place moves nothing else.
+    const swap: RosterChange = { moves: [change.moves[0]], done: false }
+    expect(rosterSlotStart(swap, 'lineup-1', true)).deep.equals({ opacity: 0 })
+    expect(rosterSlotStart(swap, 'lineup-3', true)).equals(null)
+    // One drawn before the slot was there is not its own.
+    expect(
+      rosterSlotStart({ ...change, done: true }, 'lineup-1', false)
+    ).equals(null)
   })
 
-  it('moves only the slot a tap names, once', async function () {
+  /** Slots by their target, or on the bench by their player, over changes. */
+  const drawn = async (
+    taps: Partial<RosterTaps> = {}
+  ): Promise<{
+    host: HTMLElement
+    held: RosterTaps
+    draw: (change: RosterChange | null, ...ids: string[]) => void
+    slot: (id: string) => HTMLElement
+    frames: (read: () => string) => Promise<number[]>
+    engine: RosterGesture
+  }> => {
     const engine = new RosterGesture(() => undefined)
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
-    const tap = (target: string): RosterTap => ({
-      kind: 'open',
-      target,
-      played: false
-    })
-    const elsewhere = tap('lineup-3')
-    const here = tap('lineup-0')
-    for (const last of [null, elsewhere, here])
-      await act(async () => {
-        root!.render(
-          <RosterContext.Provider value={engine}>
-            <RosterTapContext.Provider
-              value={{
-                tap: last,
-                cardHeight: { current: 58 },
-                heights: new Map(),
-                room: { current: 0 }
-              }}
-            >
-              <RosterCardSlot source="a" target="lineup-0" player={1}>
-                <span>One</span>
-              </RosterCardSlot>
-            </RosterTapContext.Provider>
-          </RosterContext.Provider>
-        )
-      })
-    expect(elsewhere.played).equals(false)
-    expect(here.played).equals(true)
-    expect(host.textContent).equals('One')
-  })
-
-  it('opens a slot a tap adds from nothing, though it is new', async function () {
-    const restoreMotion = preferMotion(false)
-    try {
-      const engine = new RosterGesture(() => undefined)
-      const host = document.createElement('div')
-      document.body.append(host)
-      root = createRoot(host)
-      const list = (
-        tap: RosterTap | null,
-        ...cards: string[]
-      ): React.ReactElement => (
-        <RosterContext.Provider value={engine}>
-          <RosterTapContext.Provider
-            value={{
-              tap,
-              cardHeight: { current: 58 },
-              heights: new Map(),
-              room: { current: 64 }
-            }}
-          >
-            {cards.map((name, index) => (
-              <div key={name} data-slot={name}>
-                <RosterCardSlot
-                  source={name}
-                  target={`lineup-${index}`}
-                  player={index + 1}
-                >
-                  <span>{name}</span>
-                </RosterCardSlot>
-              </div>
-            ))}
-          </RosterTapContext.Provider>
-        </RosterContext.Provider>
-      )
-      // The slots already there have heard that motion is wanted.
-      await act(async () => {
-        root!.render(list(null, 'a'))
-        await Promise.resolve()
-      })
-      act(() => {
-        root!.render(
-          list({ kind: 'open', target: 'lineup-1', played: false }, 'a', 'b')
-        )
-      })
-      const slot = host.querySelector('[data-slot="b"]')!
-        .firstElementChild as HTMLElement
-      const heights: number[] = []
-      await act(async () => {
-        for (let frame = 0; frame < 30; frame++) {
-          heights.push(parseFloat(slot.style.height))
-          await new Promise(resolve => setTimeout(resolve, 10))
-        }
-      })
-      expect(heights[0], 'it is first drawn closed').equals(0)
-      expect(heights.at(-1), 'and ends at its height').equals(58)
-    } finally {
-      restoreMotion()
-    }
-  })
-
-  it('first draws a dropped card with the room below it that the drag opened', async function () {
-    const restoreMotion = preferMotion(false)
-    try {
-      const engine = new RosterGesture(() => undefined)
-      const host = document.createElement('div')
-      document.body.append(host)
-      root = createRoot(host)
-      const list = (
-        source: string,
-        tap: RosterTap | null
-      ): React.ReactElement => (
-        <RosterContext.Provider value={engine}>
-          <RosterTapContext.Provider
-            value={{
-              tap,
-              cardHeight: { current: 58 },
-              heights: new Map(),
-              room: { current: 64 }
-            }}
-          >
-            <RosterCardSlot
-              key={source}
-              source={source}
-              target="lineup-0"
-              player={1}
-            >
-              <span>{source}</span>
-            </RosterCardSlot>
-          </RosterTapContext.Provider>
-        </RosterContext.Provider>
-      )
-      await act(async () => {
-        root!.render(list('empty', null))
-        await Promise.resolve()
-      })
-      act(() => {
-        root!.render(
-          list('dropped', { kind: 'fill', target: 'lineup-0', played: false })
-        )
-      })
-      const slot = host.firstElementChild as HTMLElement
-      const margins: number[] = []
-      await act(async () => {
-        for (let frame = 0; frame < 30; frame++) {
-          margins.push(parseFloat(slot.style.marginBottom))
-          await new Promise(resolve => setTimeout(resolve, 10))
-        }
-      })
-      expect(margins[0]).equals(64)
-      for (let i = 1; i < margins.length; i++)
-        expect(margins[i], 'it only closes').to.be.at.most(margins[i - 1])
-      expect(margins.at(-1)).equals(0)
-    } finally {
-      restoreMotion()
-    }
-  })
-
-  it('remembers the room a drag opened, by the height of the card dragged', async function () {
-    const engine = new RosterGesture(() => undefined)
-    const host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    const taps = {
-      tap: null,
+    const held: RosterTaps = {
+      change: null,
       cardHeight: { current: 58 },
-      heights: new Map<string, number>(),
-      room: { current: 0 }
+      heights: new Map(),
+      contents: new Map(),
+      room: { current: 0 },
+      ...taps
     }
+    // The slots already there have heard that motion is wanted.
     await act(async () => {
       root!.render(
         <RosterContext.Provider value={engine}>
-          <RosterTapContext.Provider value={taps}>
-            <RosterCardSlot source="one" target="lineup-0" player={1}>
-              <span>One</span>
-            </RosterCardSlot>
-          </RosterTapContext.Provider>
+          <RosterCardSlot source="first">First</RosterCardSlot>
         </RosterContext.Provider>
       )
+      await Promise.resolve()
     })
+    return {
+      host,
+      held,
+      engine,
+      draw: (change, ...ids) => {
+        act(() => {
+          root!.render(
+            <RosterContext.Provider value={engine}>
+              <RosterTapContext.Provider value={{ ...held, change }}>
+                {ids.map((id, index) => (
+                  <div key={id} data-slot={id}>
+                    <RosterCardSlot
+                      source={id}
+                      target={id.startsWith('bench') ? undefined : id}
+                      player={
+                        id.startsWith('bench')
+                          ? Number(id.split('-')[1])
+                          : index + 1
+                      }
+                    >
+                      <span>{id}</span>
+                    </RosterCardSlot>
+                  </div>
+                ))}
+              </RosterTapContext.Provider>
+            </RosterContext.Provider>
+          )
+        })
+      },
+      slot: id =>
+        host.querySelector(`[data-slot="${id}"]`)!
+          .firstElementChild as HTMLElement,
+      frames: async read => {
+        const seen: number[] = []
+        await act(async () => {
+          for (let frame = 0; frame < 30; frame++) {
+            seen.push(parseFloat(read()))
+            await new Promise(resolve => setTimeout(resolve, 10))
+          }
+        })
+        return seen
+      }
+    }
+  }
+  const moving = (test: () => Promise<void>) => async () => {
+    const restoreMotion = preferMotion(false)
+    try {
+      await test()
+    } finally {
+      restoreMotion()
+    }
+  }
+
+  it(
+    'first draws a slot that opens closed, on the bench as in the lineup',
+    moving(async () => {
+      for (const id of ['lineup-1', 'bench-4']) {
+        const { draw, slot, frames } = await drawn()
+        draw(null, 'lineup-0')
+        draw(
+          { moves: [{ kind: 'open', slot: id }], done: false },
+          'lineup-0',
+          id
+        )
+        const heights = await frames(() => slot(id).style.height)
+        expect(heights[0]).equals(0)
+        expect(heights.at(-1)).equals(id === 'bench-4' ? 48 : 58)
+      }
+    })
+  )
+
+  it(
+    'gives back the room of what closed, or what a drag opened, from the first frame',
+    moving(async () => {
+      const { draw, slot, frames, held } = await drawn({
+        room: { current: 64 }
+      })
+      draw(null, 'bench-4', 'lineup-0')
+      draw(
+        {
+          moves: [
+            { kind: 'close', slot: 'bench-4', room: 74 },
+            { kind: 'fill', slot: 'lineup-0' }
+          ],
+          done: false
+        },
+        'bench-4',
+        'lineup-0'
+      )
+      const filled: number[] = []
+      const margins = await frames(() => {
+        filled.push(parseFloat(slot('lineup-0').style.marginBottom))
+        return slot('bench-4').style.marginTop
+      })
+      // A slot already there is moved ahead of the next frame, not in the
+      // commit itself.
+      for (const [seen, room] of [
+        [margins.slice(1), 74],
+        [filled.slice(1), 64]
+      ] as const) {
+        expect(seen[0]).to.be.within(room * 0.6, room)
+        for (let i = 1; i < seen.length; i++)
+          expect(seen[i], 'it only closes').to.be.at.most(seen[i - 1])
+      }
+      expect(margins.at(-1)).equals(0)
+      expect(parseFloat(slot('lineup-0').style.marginBottom)).equals(0)
+      // Each slot is known by its own height and what it draws.
+      expect([...held.heights]).deep.equals([
+        ['bench-4', 48],
+        ['lineup-0', 58]
+      ])
+      expect([...held.contents.keys()]).deep.equals(['bench-4', 'lineup-0'])
+    })
+  )
+
+  it(
+    'fades out what stood there, where it stood',
+    moving(async () => {
+      const { draw, slot } = await drawn()
+      draw(null, 'lineup-0')
+      const change: RosterChange = {
+        moves: [
+          { kind: 'close', slot: 'lineup-0', room: 74, was: <b>Gone</b> }
+        ],
+        done: false
+      }
+      draw(change, 'lineup-0')
+      const gone = slot('lineup-0').lastElementChild as HTMLElement
+      expect(gone.textContent).equals('Gone')
+      expect(parseFloat(gone.style.top)).equals(-74)
+      expect(gone.firstElementChild!.getAttribute('aria-hidden')).equals('true')
+      // Drawn again, it does not start over.
+      draw(change, 'lineup-0')
+      expect(slot('lineup-0').textContent).equals('lineup-0Gone')
+      // Nothing here reports a fade's end: it goes at `FadeView`'s own limit.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 900))
+      })
+      expect(slot('lineup-0').textContent).equals('lineup-0')
+    })
+  )
+
+  it('remembers the room a drag opened, by the height of the card dragged', async function () {
+    const { draw, engine, held } = await drawn()
+    draw(null, 'lineup-0')
     const preview = lifted({ target: 'lineup-0', edge: 'before' })
     act(() => {
       for (const listener of engine.listeners) listener(preview)
     })
-    expect(taps.room.current).equals(48 + ROSTER_CARD_GAP)
+    expect(held.room.current).equals(48 + ROSTER_CARD_GAP)
     act(() => {
       for (const listener of engine.listeners) listener(null)
     })
-    expect(taps.room.current, 'kept for the drop').equals(48 + ROSTER_CARD_GAP)
+    expect(held.room.current, 'kept for the drop').equals(48 + ROSTER_CARD_GAP)
   })
 
   it('starts a card that takes another’s place at the height that one had', async function () {
-    const engine = new RosterGesture(() => undefined)
-    const host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    const taps = {
-      tap: null,
-      cardHeight: { current: 58 },
-      heights: new Map([['lineup-0', 54]]),
-      room: { current: 0 }
-    }
-    await act(async () => {
-      root!.render(
-        <RosterContext.Provider value={engine}>
-          <RosterTapContext.Provider value={taps}>
-            <RosterCardSlot source="new" target="lineup-0" player={1}>
-              <span>One</span>
-            </RosterCardSlot>
-            <RosterCardSlot source="added" target="lineup-1" player={2}>
-              <span>Two</span>
-            </RosterCardSlot>
-          </RosterTapContext.Provider>
-        </RosterContext.Provider>
-      )
-    })
-    expect(
-      [...host.children].map(slot => (slot as HTMLElement).style.height)
-    ).deep.equals(['54px', '58px'])
-    expect([...taps.heights]).deep.equals([
-      ['lineup-0', 54],
-      ['lineup-1', 58]
-    ])
+    const { draw, slot } = await drawn({ heights: new Map([['lineup-0', 54]]) })
+    draw(null, 'lineup-0', 'lineup-1')
+    expect(slot('lineup-0').style.height).equals('54px')
+    expect(slot('lineup-1').style.height).equals('58px')
   })
+
+  it(
+    'takes the card gap from an item while its slot opens, and only then',
+    moving(async () => {
+      await drawn()
+      const seen: boolean[] = []
+      function Item(): null {
+        seen.push(useRosterOpening('bench-4'))
+        return null
+      }
+      const held = {
+        cardHeight: { current: 58 },
+        heights: new Map(),
+        contents: new Map(),
+        room: { current: 0 }
+      }
+      const draw = (change: RosterChange | null): void => {
+        act(() => {
+          root!.render(
+            <RosterTapContext.Provider value={{ ...held, change }}>
+              <Item />
+            </RosterTapContext.Provider>
+          )
+        })
+      }
+      draw({ moves: [{ kind: 'close', slot: 'bench-4' }], done: false })
+      expect(seen.at(-1)).equals(false)
+      draw({ moves: [{ kind: 'open', slot: 'bench-4' }], done: false })
+      expect(seen.at(-1)).equals(true)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
+      expect(seen.at(-1)).equals(false)
+    })
+  )
 
   it('leaves the card’s fade alone while a drag moves over it', async function () {
     const engine = new RosterGesture(() => undefined)
@@ -448,9 +480,10 @@ describe('roster card slot', function () {
         <RosterContext.Provider value={engine}>
           <RosterTapContext.Provider
             value={{
-              tap: null,
+              change: null,
               cardHeight: { current: 58 },
               heights: new Map(),
+              contents: new Map(),
               room: { current: 0 }
             }}
           >

@@ -3,17 +3,24 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState
 } from 'react'
 import { Text } from 'react-native'
 
 import { useTheme } from '../theme/ThemeContext'
-import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
+import {
+  ROSTER_MOVE_MS,
+  RosterCardSlot,
+  useRosterLifted,
+  useRosterOpening
+} from './RosterCardSlot'
 import { RosterClipContext, useRosterGesture } from './RosterDragContext'
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
+import { rosterSlotId } from './rosterTap'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
 
 /**
@@ -54,9 +61,19 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const opening = useRosterOpening(rosterSlotId(props.targetId, props.playerId))
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const node = useRef<HTMLDivElement>(null)
+  // Before it is first drawn, so the item's gap opens with the slot in it.
+  useLayoutEffect(() => {
+    // Not in a browser too old for it, nor in jsdom: the gap is there at once.
+    if (opening)
+      node.current?.animate?.(
+        { marginBottom: [`-${ROSTER_CARD_GAP}px`, '0px'] },
+        { duration: ROSTER_MOVE_MS, easing: 'ease-in-out' }
+      )
+  }, [opening])
   const moved = useRef(false)
   const releasing = useRef(false)
   const cancelledGrabEscape = useRef(false)
