@@ -4153,13 +4153,24 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
 
   /** A playing grid's two phone tiles, A refilling 3 s after running dry. */
   async function refillGrid(
-    patch: Partial<MultiCamProps> = {}
+    patch: Partial<MultiCamProps> = {},
+    /** Whether A draws pictures of its own before it runs dry. */
+    draws = true
   ): ReturnType<typeof grid> {
     const made = await grid(patch, {}, tiles => {
       tiles.A.refillSec = 3
     })
-    // Past the first look, which finds both still landing from being placed.
-    await ticks(1)
+    if (!draws) {
+      // Past the first look, which finds both still landing from being placed.
+      await ticks(1)
+      expect(made.tiles.A.paused).equals(false)
+      return made
+    }
+    // Every tile plays, and A has drawn pictures of its own past the grace
+    // of its placing by the time it runs dry: what makes its player need a
+    // refill.
+    for (const tile of Object.values(made.tiles)) runsInRealTime(tile)
+    await ticks(2)
     expect(made.tiles.A.paused).equals(false)
     return made
   }
@@ -4233,22 +4244,10 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(Date.now() - scrubbedAt).lessThan(3000)
   })
 
-  it('is not asked of a tile that ran dry a minute from the game’s moment, as a live tile opened on its newest footage does', async function () {
+  it('is not asked of a tile that ran dry before it drew a picture of its own, as a live tile opened on its newest footage does', async function () {
     this.timeout(12000)
-    const { mc, tiles } = await refillGrid()
-    // Its player stands a minute past the moment and stays there until it
-    // has run dry: the grid's moves do not reach it before then.
-    let at = tiles.A.currentTime + 60
-    let pinned = true
-    Object.defineProperty(tiles.A, 'currentTime', {
-      configurable: true,
-      get: () => at,
-      set: (sec: number) => {
-        if (!pinned) at = sec
-      }
-    })
+    const { mc, tiles } = await refillGrid({}, false)
     await runDry(mc, tiles)
-    pinned = false
     tiles.A.readyState = 4
     const readyAt = Date.now()
     await until(() => !tiles.A.paused && !tiles.B.paused, 3000 + WATCHDOG_MS)

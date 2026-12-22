@@ -694,26 +694,30 @@ export function useMultiCam(
    */
   const refilling = useRef(new Map<string, number | null>())
   /**
-   * Puts the dry tiles whose player needs a refill into `refilling`: those
-   * that ran dry at the game's moment, `instant`, or that cannot be placed.
-   *
-   * Not one whose picture stands further than `START_GAP_SEC` from it. That
-   * tile ran dry somewhere the grid is about to move it from, not short of
-   * pictures where the game is: a live tile opens on its newest footage, a
-   * minute past a moment scrubbed back to, and holds nothing beyond it.
-   * Held for a refill once moved, it stood still seconds past its own ready
-   * with the grid waiting on it.
+   * When each tile last drew a picture of its own while playing, by the
+   * watchdog's look: not while this view's own seek is still landing.
    */
-  const markRefilling = (dry: VideoSummary[], instant: number): void => {
+  const drewAt = useRef(new Map<string, number>())
+  /**
+   * Puts the dry tiles whose player needs a refill into `refilling`: those
+   * that drew pictures of their own since this view last moved them, and
+   * ran dry playing. Their player waits for its restart buffer.
+   *
+   * Not one that ran dry before it played where it was sent. Its player has
+   * not run out while playing there, so it starts on its start buffer: a
+   * live tile that opens on its newest footage, a minute past a moment
+   * scrubbed back to, or one still landing where the grid moved it. Held
+   * for a refill as well, it stood still seconds past its own ready with
+   * the grid waiting on it.
+   */
+  const markRefilling = (dry: VideoSummary[]): void => {
     for (const video of dry) {
       if (refilling.current.has(video.id)) continue
-      const element = elements.current.get(video.id)
-      const refillSec = element?.refillSec ?? 0
+      const refillSec = elements.current.get(video.id)?.refillSec ?? 0
       if (refillSec <= 0) continue
-      const there = element == null ? null : wallAt(video, element.currentTime)
-      if (there != null && Math.abs(there - instant) > START_GAP_SEC * 1000) {
-        continue
-      }
+      const drew = drewAt.current.get(video.id)
+      const seeked = seekedAt.current.get(video.id)
+      if (drew == null || (seeked != null && drew < seeked)) continue
       refilling.current.set(video.id, null)
     }
   }
@@ -1952,7 +1956,7 @@ export function useMultiCam(
     const list = awaited(instant)
     const dry = list.filter(video => runningDry(video, now, list.length === 1))
     if (dry.length === 0) return
-    markRefilling(dry, instant)
+    markRefilling(dry)
     hold()
     setWaiting(anyPicture())
   }
@@ -2058,6 +2062,9 @@ export function useMultiCam(
       // view has just moved is quiet because of us.
       const started = everStarted.current.has(video.id)
       const ours = isOurSilence(now, seekedAt.current.get(video.id))
+      if (progressed && lastDrawn != null && !ours && !tileElement.paused) {
+        drewAt.current.set(video.id, now)
+      }
       const stalled =
         started &&
         !ours &&
@@ -2272,7 +2279,7 @@ export function useMultiCam(
         runningDry(video, now, list.length === 1)
       )
       if (flowing.current && (waitingNow || dry.length > 0)) {
-        markRefilling(dry, instant)
+        markRefilling(dry)
         hold()
       }
       if (!flowing.current) {
