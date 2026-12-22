@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useMemo, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { rulesOf } from '../../common/scoring/gameRules'
+import { asksAboutTie, regulationState } from '../../common/scoring/gameLength'
 import { applyAction, endGameFiling } from '../../common/scoring/session'
 import { copyGame, type GameState } from '../../common/scoring/state'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 
@@ -20,15 +21,16 @@ export function EndGameConfirmation({
   const { away, home } = session.gameData.teams
   // The score shown is the one End Game stores, whatever it files. A game
   // the engine would refuse to end keeps the score on the board.
-  const runs = useMemo(() => {
+  const ending = useMemo(() => {
     const ended = applyAction(
       copyGame(session),
       { type: 'gameFlow', kind: 'endGame' },
       { inPlace: true }
     )
-    return (ended.problems.length === 0 ? ended.state : session).liveData
-      .linescore.teams
+    return ended.problems.length === 0 ? ended.state : session
   }, [session])
+  const runs = ending.liveData.linescore.teams
+  const regulation = regulationState(ending)
   const filing = endGameFiling(session)
   let detail: string | undefined
   if (filing.kind === 'batted')
@@ -38,8 +40,7 @@ export function EndGameConfirmation({
   if (filing.kind === 'partial')
     detail = `The play is saved as ${filing.result}. What is still undecided is left undecided.`
   // A league that plays to a winner is asked first; the umpire still decides.
-  const tiedUnderNoTies =
-    runs.away.runs === runs.home.runs && !rulesOf(session).rules.tiesAllowed
+  const tiedUnderNoTies = asksAboutTie(ending)
   const style = {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
@@ -50,6 +51,13 @@ export function EndGameConfirmation({
         End the game at {away.name} {runs.away.runs}, {home.name}{' '}
         {runs.home.runs}? Undo takes it back.
       </Text>
+      {regulation != null && (
+        <Text style={style}>
+          {regulation === 'regulation'
+            ? lstrings.scoring_regulation_game
+            : lstrings.scoring_regulation_not_yet}
+        </Text>
+      )}
       {detail != null && <Text style={style}>{detail}</Text>}
       {tiedUnderNoTies && (
         <Text style={style}>

@@ -31,6 +31,24 @@ function oneRunLead(): GameState {
   return state
 }
 
+/** The game at the start of an inning, regulation after `regulationAfter`. */
+function atInning(inning: number, regulationAfter: number | null): GameState {
+  const state = under(game(), true)
+  const { linescore } = state.liveData
+  const { rules } = state.gameData
+  return {
+    ...state,
+    gameData: {
+      ...state.gameData,
+      rules: { ...rules, rules: { ...rules.rules, regulationAfter } }
+    },
+    liveData: {
+      ...state.liveData,
+      linescore: { ...linescore, currentInning: inning }
+    }
+  }
+}
+
 async function sheet(session: GameState): Promise<() => number> {
   let confirmed = 0
   await mount(
@@ -67,5 +85,20 @@ describe('the End Game sheet’s tie question', () => {
     await sheet(under(oneRunLead(), false))
     expect(text()).includes('Visitors 1, Hosts 0')
     expect(text()).not.includes(QUESTION)
+  })
+})
+
+describe('the End Game sheet’s regulation text', () => {
+  it('says whether the game has gone the length its rules ask', async () => {
+    await sheet(atInning(5, 5))
+    expect(text()).includes('Not yet a regulation game.')
+    await unmount()
+    await sheet(atInning(6, 5))
+    expect(text()).includes('Regulation game.')
+  })
+
+  it('says nothing where the rules set no such length', async () => {
+    await sheet(atInning(6, null))
+    expect(text()).not.match(/regulation/i)
   })
 })

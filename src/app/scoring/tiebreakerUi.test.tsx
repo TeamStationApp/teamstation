@@ -157,6 +157,8 @@ describe('tiebreaker selection lifecycle', () => {
       expect(control.mode).equals(undefined)
       await step(() => {
         stale(9)
+        // The new half may be set up afresh; the old selection is gone.
+        if (changed === 'bottom') return
         control.handlePlace()
         control.handleBack()
         control.handleOpen()

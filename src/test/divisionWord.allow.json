@@ -2878,16 +2878,6 @@
   "src/app/screens/GroupSettingsScreen.test.tsx:1699",
   "src/common/api.ts:7171",
   "src/common/api.ts:7230",
-  "src/common/observability/serverCodeFiles.ts:160",
-  "src/common/observability/serverCodeFiles.ts:440",
-  "src/common/observability/serverCodeFiles.ts:462",
-  "src/common/observability/serverCodeFiles.ts:512",
-  "src/common/observability/serverCodeFiles.ts:513",
-  "src/common/observability/serverCodeFiles.ts:514",
-  "src/common/observability/serverCodeFiles.ts:515",
-  "src/common/observability/serverCodeFiles.ts:516",
-  "src/common/observability/serverCodeFiles.ts:517",
-  "src/common/observability/serverCodeFiles.ts:518",
   "src/app/App.tsx:3063",
   "src/app/App.tsx:3064",
   "src/app/App.tsx:3065",
@@ -2911,7 +2901,6 @@
   "src/app/App.teamRoutes.test.tsx:209",
   "src/app/App.teamRoutes.test.tsx:210",
   "src/app/App.teamRoutes.test.tsx:211",
-  "src/app/locales/en_US.ts:1893",
   "src/app/screens/gameRulesWrites.ts:5",
   "src/app/screens/gameRulesWrites.ts:6",
   "src/app/App.tsx:828",
@@ -2932,5 +2921,6 @@
   "src/server/openapi.ts:6225",
   "src/server/openapi.ts:6290",
   "docs/api-rate-limits.md:436",
-  "src/migrate/runner.integration.test.ts:133"
+  "src/migrate/runner.integration.test.ts:133",
+  "src/app/locales/en_US.ts:1902"
 ]

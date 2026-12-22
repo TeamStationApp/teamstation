@@ -339,7 +339,8 @@ export function settleRunners(
   }
   state.pendingPlay = null
   state.correctionWindow = null
-  state.phase = decision === 'awaitingBatter' ? 'awaitingBatter' : 'ready'
+  // A run-ahead lead is asked about over the field, a batter due or not.
+  state.phase = game.awaitingBatter != null ? 'awaitingBatter' : 'ready'
   // The runners (including a dictated reel) have finished; show the next at-bat.
   state.celebration = null
 }

@@ -1465,6 +1465,14 @@ export const enUs = {
   scoring_rule_notice_hr_inning:
     'Over the home-run limit — batter out, inning over.',
   scoring_rule_notice_hr_out: 'Over the home-run limit — batter out.',
+  scoring_rule_notice_extra_runner: 'Extra-inning runner — %s on second.',
+  scoring_run_ahead_title: 'Run-ahead rule',
+  scoring_run_ahead_question:
+    '%1$s lead by %2$s. The run-ahead rule ends the game at a lead of %3$s after %4$s innings.',
+  scoring_run_ahead_end: 'End Game',
+  scoring_run_ahead_play_on: 'Play On',
+  scoring_regulation_game: 'Regulation game.',
+  scoring_regulation_not_yet: 'Not yet a regulation game.',
   scoring_more_pitch_hit_batter: 'Pitch Hit Batter',
   scoring_more_hit_ball: 'Ball',
   scoring_more_hit_strike: 'Strike (in zone)',
@@ -1492,6 +1500,7 @@ export const enUs = {
   remote_log_end_game: 'Game over',
   remote_log_place_runner: 'Runner placed',
   remote_log_override: 'Game corrected',
+  remote_log_dismiss_run_ahead: 'Played on past the run-ahead rule',
   remote_log_close_play: 'Play closed',
   /**
    * Dropped from the top of the scoring screen when an inning's plan column

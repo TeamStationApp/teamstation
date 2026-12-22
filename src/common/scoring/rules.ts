@@ -5,6 +5,7 @@ import type {
   ScoringAction,
   Trajectory
 } from './actions'
+import { runAheadReached } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -593,7 +594,6 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
   const line = state.liveData.linescore
   if (state.final) return 'The game is over'
   if (state.pending != null) return 'Finish the current play first'
-  if (!line.isTopInning) return 'Available only at the start of a top inning'
   const { currentPlay, allPlays } = state.liveData.plays
   const { startBalls, startStrikes } = rulesOf(state).rules
   if (
@@ -602,7 +602,7 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
     allPlays.some(
       play =>
         play.about.inning === line.currentInning &&
-        play.about.halfInning === 'top'
+        play.about.halfInning === (line.isTopInning ? 'top' : 'bottom')
     ) ||
     (currentPlay != null &&
       (currentPlay.result.eventType !== '' ||
@@ -614,7 +614,7 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
             )
         )))
   )
-    return 'Available only before the inning starts'
+    return 'Available only before the half inning starts'
   if (currentPlay == null) return 'Choose the next batter first'
 }
 
@@ -769,6 +769,7 @@ export function forcedFrom(state: GameState, from: number): boolean {
 export type Decision =
   | 'awaitingBatter'
   | 'ready'
+  | 'runAhead'
   | 'batterOut'
   | 'resolveBatter'
   | 'errorAttribution'
@@ -797,7 +798,9 @@ export function closesFirst(action: ScoringAction): boolean {
 }
 
 /**
- * What the game is waiting to be told next. `batterOut`: who put the batter
+ * What the game is waiting to be told next. `runAhead`: whether a lead the
+ * rules end the game at ends it (`endGame`) or the teams play on
+ * (`dismissRunAhead`); scoring on is not refused. `batterOut`: who put the batter
  * out. `resolveBatter`: where the batter and the runners behind the play went.
  * `errorAttribution`: who made the error. `homeDecision`: whether the lead
  * runner headed home was safe. `close`: the play is decided and only needs
@@ -807,8 +810,10 @@ export function nextDecision(state: GameState): Decision {
   if (state.final) return 'final'
   const pending = state.pending
   const outs = state.liveData.linescore.outs
-  if (pending == null)
+  if (pending == null) {
+    if (runAheadReached(state) != null) return 'runAhead'
     return state.awaitingBatter != null ? 'awaitingBatter' : 'ready'
+  }
   if (
     outs < 3 &&
     [...GROUND_OUTS, 'Batter Interference', 'Batter Out — Other'].includes(

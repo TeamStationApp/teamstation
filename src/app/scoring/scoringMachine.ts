@@ -4,6 +4,7 @@ import {
   type Problem,
   type ScoringAction
 } from '../../common/scoring/actions'
+import { runAheadReached } from '../../common/scoring/gameLength'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
 import { confirmedSides } from '../../common/scoring/lineupHistory'
@@ -710,6 +711,12 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       delete next.queuedDictation
       delete next.dictationQuestion
     })
+  if (event.type === 'RUN_AHEAD_PLAY_ON')
+    return runAheadReached(state.session) == null
+      ? state
+      : accepted(state, 'Play On', next => {
+          act(next, { type: 'gameFlow', kind: 'dismissRunAhead' })
+        })
   if (event.type === 'CELEBRATION_DONE')
     return state.celebration?.id === event.id &&
       state.celebration.generation === event.generation

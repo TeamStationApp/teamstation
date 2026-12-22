@@ -12,6 +12,7 @@ import {
 import { tagTargets } from '../../common/eventTags'
 import { rulesForGame } from '../../common/gameRules/forGame'
 import { PRESETS } from '../../common/gameRules/presets'
+import type { GameRules } from '../../common/gameRules/types'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -4129,6 +4130,108 @@ describe('a field kept under the screens that take it', function () {
       )
     })
     expect(canvases(host)).length(0)
+  })
+})
+
+describe('a game’s length on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+    await fadeDone()
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** An iPride C game at the start of the top of an inning. */
+  const open = async (
+    inning: number,
+    [away, home]: [number, number],
+    change: Partial<GameRules> = {},
+    outs = 0
+  ): Promise<ScoringSession> => {
+    const session = scoringSession(gameFixture)
+    const rules = { ...PRESETS['ipride.C'].rules, ...change }
+    session.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules },
+      awayRules: { presetId: 'ipride.C', rules }
+    })
+    const line = session.liveData.linescore
+    line.currentInning = inning
+    line.outs = outs
+    line.teams.away.runs = away
+    line.teams.home.runs = home
+    session.liveData.plays.currentPlay!.about.inning = inning
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    return live
+  }
+  const QUESTION = 'lead by 20. The run-ahead rule'
+
+  it('asks about a run-ahead lead: Cancel puts it away, Play On scores on, Undo asks again', async function () {
+    const live = await open(4, [20, 0])
+    expect(text()).includes(QUESTION)
+    await press('Cancel')
+    expect(text()).not.includes(QUESTION)
+    expect(live.actions).deep.equals([])
+    await act(async () => {
+      root?.unmount()
+    })
+    container?.remove()
+
+    const again = await open(4, [20, 0])
+    await press('Play On')
+    expect(text()).not.includes(QUESTION)
+    expect(again.actions).deep.equals([
+      { type: 'gameFlow', kind: 'dismissRunAhead' }
+    ])
+    await step(() => {
+      props().onUndo()
+    })
+    expect(again.actions).deep.equals([])
+    expect(text()).includes(QUESTION)
+  })
+
+  it('ends the game from the run-ahead question', async function () {
+    const live = await open(4, [20, 0])
+    await press('End Game')
+    expect(live.state.final).equals(true)
+    expect(text()).not.includes(QUESTION)
+  })
+
+  it('names the runner a new extra half starts with, until Done', async function () {
+    const live = await open(
+      8,
+      [2, 2],
+      { extraInningRunner: { fromInning: 8 } },
+      2
+    )
+    // The game opened on a half already under way.
+    expect(text()).not.includes('Extra-inning runner')
+    // The at-bat it opened on counts from 0-0: three strikes are the third out.
+    for (let strike = 0; strike < 3; strike++) {
+      await press('Called Strike')
+      await settle()
+    }
+    expect(live.state.automaticRunner?.runner).equals(18)
+    expect(baseIds(live.state)).deep.equals([null, 18, null])
+    expect(text()).match(/Extra-inning runner — .+ on second\./)
+    await press('Called Strike')
+    await settle()
+    expect(text()).includes('Extra-inning runner')
+    await press('Done')
+    expect(text()).not.includes('Extra-inning runner')
   })
 })
 

@@ -111,20 +111,45 @@ describe('a rule’s notice', function () {
       ruleNoticeOf(filed('single', { halfEndedBy: 'runLimit' }))
     ).deep.equals({
       id: '7',
+      at: 15,
       text: 'Run limit reached — 5 runs. Side retired.'
     })
     expect(
       ruleNoticeOf(filed('ts_hr_over_limit', { halfEndedBy: 'homeRunLimit' }))
     ).deep.equals({
       id: '7',
+      at: 15,
       text: 'Over the home-run limit — batter out, inning over.'
     })
     expect(ruleNoticeOf(filed('ts_hr_over_limit'))).deep.equals({
       id: '7',
+      at: 15,
       text: 'Over the home-run limit — batter out.'
     })
     expect(ruleNoticeOf(filed('single'))).equals(undefined)
     expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
+  })
+
+  it('names the runner the rules put on second, for his half', function () {
+    const session = scoringSession(gameFixture)
+    session.liveData.linescore.currentInning = 8
+    session.automaticRunner = { runner: null }
+    expect(ruleNoticeOf(session)).equals(undefined)
+    session.automaticRunner = { runner: 9 }
+    const { fullName } = session.gameData.players[9]
+    const placed = {
+      id: 'runner-8-top',
+      at: 0,
+      text: `Extra-inning runner — ${fullName} on second.`
+    }
+    expect(ruleNoticeOf(session)).deep.equals(placed)
+    // A play of his half leaves it where it was; a rule's play comes after it.
+    const about = { atBatIndex: 0, inning: 8, halfInning: 'top' }
+    const play = { about, result: { eventType: 'walk' } }
+    session.liveData.plays.allPlays.push(play as unknown as GamePlay)
+    expect(ruleNoticeOf(session)).deep.equals(placed)
+    play.result.eventType = 'ts_hr_over_limit'
+    expect(ruleNoticeOf(session)?.at).equals(1)
   })
 
   it('comes after a held game and before every report', function () {

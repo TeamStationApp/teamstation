@@ -26,13 +26,23 @@ const place = (
     input: { action: 'Place a Runner (Tiebreaker)', playerId, base }
   })
 
-describe('top-inning tiebreaker setup', () => {
-  it('allows clean tops and refuses bottom halves, finished games and missing batters', () => {
+describe('tiebreaker setup', () => {
+  it('allows a clean half, top or bottom, and refuses finished games and missing batters', () => {
     const state = initial().session
     expect(tiebreakerSetupError(state)).equals(undefined)
     const bottom = copyState(state)
     bottom.liveData.linescore.isTopInning = false
-    expect(tiebreakerSetupError(bottom)).includes('top inning')
+    expect(tiebreakerSetupError(bottom)).equals(undefined)
+    // The visitors' plays are no part of the home side's half.
+    const played = copyState(bottom)
+    const top = played.liveData.plays.currentPlay!
+    played.liveData.plays.allPlays.push(top)
+    expect(tiebreakerSetupError(played)).equals(undefined)
+    played.liveData.plays.allPlays.push({
+      ...top,
+      about: { ...top.about, halfInning: 'bottom' }
+    })
+    expect(tiebreakerSetupError(played)).includes('before the half inning')
     expect(tiebreakerSetupError({ ...state, final: true })).equals(
       'The game is over'
     )
@@ -44,7 +54,9 @@ describe('top-inning tiebreaker setup', () => {
   it('a first pitch blocks setup and Undo restores it', () => {
     const start = initial()
     const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
-    expect(tiebreakerSetupError(pitched.session)).includes('before the inning')
+    expect(tiebreakerSetupError(pitched.session)).includes(
+      'before the half inning'
+    )
     expect(place(pitched, 2, 2)).equals(pitched)
     expect(
       tiebreakerSetupError(scoringReducer(pitched, { type: 'UNDO' }).session)
@@ -69,12 +81,14 @@ describe('top-inning tiebreaker setup', () => {
           base: '2B'
         }).state
         placed.liveData.plays.currentPlay!.playEvents[0].details.code = 'balk'
-        expect(tiebreakerSetupError(placed)).includes('before the inning')
+        expect(tiebreakerSetupError(placed)).includes('before the half inning')
         continue
       }
       if (variant === 'balls') next.liveData.linescore.balls = 1
       if (variant === 'strikes') next.liveData.linescore.strikes = 1
-      expect(tiebreakerSetupError(next), variant).includes('before the inning')
+      expect(tiebreakerSetupError(next), variant).includes(
+        'before the half inning'
+      )
     }
     const pending = scoringReducer(initial(), {
       type: 'MORE',
@@ -137,12 +151,11 @@ describe('top-inning tiebreaker setup', () => {
         const draft = copyState(selected.session)
         draft.liveData.boxscore.teams.away.defense.P = 1
         selected = scoringReducer(selected, { type: 'ROSTER', draft })
-        expect(tiebreakerSetupError(selected.session)).includes('top inning')
-        expect(
-          scoringReducer(selected, { type: 'TIEBREAKER_OUTS', outs: 2 })
-        ).equals(selected)
-        expect(place(selected, 11, 2)).equals(selected)
-        return
+        expect(baseIds(place(selected, 11, 2).session)).deep.equals([
+          null,
+          11,
+          null
+        ])
       }
       expect(tiebreakerSetupError(selected.session)).equals(undefined)
       const changed = scoringReducer(selected, {

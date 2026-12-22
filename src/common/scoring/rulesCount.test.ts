@@ -541,11 +541,11 @@ describe('an override of the count', function () {
 })
 
 describe('the tie-breaker setup', function () {
-  it('waits for the start count before the inning starts', function () {
+  it('waits for the start count before the half inning starts', function () {
     const start = gameUnder(IPRIDE_C)
     expect(tiebreakerSetupError(start)).equals(undefined)
     expect(tiebreakerSetupError(after(start, ball))).equals(
-      'Available only before the inning starts'
+      'Available only before the half inning starts'
     )
   })
 })

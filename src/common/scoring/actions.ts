@@ -223,7 +223,8 @@ export const GAME_FLOW_KINDS = [
   'endHalf',
   'placeRunner',
   'endGame',
-  'override'
+  'override',
+  'dismissRunAhead'
 ] as const
 export type GameFlowKind = (typeof GAME_FLOW_KINDS)[number]
 
@@ -620,8 +621,8 @@ export function dictatedAction(
  * keeps decisions tied to an earlier chain pitch (`RUNNER_CHAIN_SINCE`). 7
  * files the batter's row on a fielder's choice whose putout made the third
  * out. 8 plays a game by its rules: the count, two-strike calls, a hit
- * batter as a ball or strike, bunts, illegal pitches, and the home-run and
- * run limits.
+ * batter as a ball or strike, bunts, illegal pitches, the home-run and run
+ * limits, the extra-inning runner the rules place, and whom he is charged to.
  */
 export const FOLD_VERSION = 8
 
@@ -1229,7 +1230,11 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       'gameFlow',
       'Close the play, end the half inning or the game, place a runner, or correct the game state.',
       {
-        kind: oneOf(GAME_FLOW_KINDS, 'What to do'),
+        kind: oneOf(
+          // Playing on past the run-ahead rule is asked on the screen.
+          GAME_FLOW_KINDS.filter(kind => kind !== 'dismissRunAhead'),
+          'What to do'
+        ),
         runner: id('For placeRunner'),
         base: oneOf(BASES, 'For placeRunner')
       },

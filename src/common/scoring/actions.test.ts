@@ -447,7 +447,10 @@ describe('scoring actions', function () {
       'SF'
     ])
     expect(props('lineup').base.enum).deep.equals(BASES)
-    expect(props('gameFlow').kind.enum).deep.equals(GAME_FLOW_KINDS)
+    // Playing on past the run-ahead rule is asked on the screen, never spoken.
+    expect(props('gameFlow').kind.enum).deep.equals(
+      GAME_FLOW_KINDS.filter(kind => kind !== 'dismissRunAhead')
+    )
     // A player is his tag, never a number: not the jersey said, which is
     // how the roster tools beside these take him, and not a base.
     expect(props('ballInPlay').fielder).deep.equals({

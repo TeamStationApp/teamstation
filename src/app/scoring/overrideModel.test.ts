@@ -90,7 +90,7 @@ describe('override settings model', function () {
     expect(applied.state.liveData.plays.currentPlay).equals(null)
     const next = scoringReducer(state, { type: 'OVERRIDE', draft })
     expect(next.session.liveData.linescore.defense.P).equals(null)
-    expect(tiebreakerSetupError(next.session)).includes('top inning')
+    expect(tiebreakerSetupError(next.session)).includes('next batter')
     expect(scoringReducer(next, { type: 'UNDO' }).session).deep.equals(
       state.session
     )
@@ -105,7 +105,7 @@ describe('override settings model', function () {
     expect(
       repaired.state.liveData.plays.currentPlay?.matchup.pitcher.id
     ).equals(1)
-    expect(tiebreakerSetupError(repaired.state)).includes('top inning')
+    expect(tiebreakerSetupError(repaired.state)).equals(undefined)
     const correction = overrideActions(repaired.state, {
       ...overrideOf(repaired.state),
       bases: [null, 11, null]
@@ -120,7 +120,7 @@ describe('override settings model', function () {
     expect(placed.state.liveData.plays.currentPlay!.playEvents).deep.equals([])
     const pitch = applyAction(placed.state, { type: 'pitch', call: 'B' })
     expect(pitch.problems).deep.equals([])
-    expect(tiebreakerSetupError(pitch.state)).includes('top inning')
+    expect(tiebreakerSetupError(pitch.state)).includes('half inning')
     const back = overrideHalf(repaired.state, overrideOf(repaired.state), true)
     expect(back.pitcher).equals(null)
     expect(overrideActions(repaired.state, back)).not.property('error')
@@ -681,13 +681,17 @@ describe('reviewed override setup corrections', function () {
       type: 'OVERRIDE',
       draft: { ...original, batterIndex: 0, awayScore: 1 }
     })
-    expect(tiebreakerSetupError(state.session)).includes('before the inning')
+    expect(tiebreakerSetupError(state.session)).includes(
+      'before the half inning'
+    )
     const placed = scoringReducer(state, {
       type: 'OVERRIDE',
       draft: { ...overrideOf(state.session), bases: [2, null, null] }
     })
     expect(baseIds(placed.session)).deep.equals([2, null, null])
-    expect(tiebreakerSetupError(placed.session)).includes('before the inning')
+    expect(tiebreakerSetupError(placed.session)).includes(
+      'before the half inning'
+    )
     expect(placed.session.liveData.linescore.defense.P?.id).equals(
       original.pitcher
     )

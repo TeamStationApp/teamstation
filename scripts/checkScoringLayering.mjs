@@ -29,6 +29,8 @@ import ts from 'typescript'
  * server does for `games.linescore`, so the Plays tab's half summaries agree
  * with it; it reads copies and changes nothing.
  * `gameRules` reads the rules a game is played under; it changes nothing.
+ * `gameLength` says how long a game lasts under them (a run-ahead lead, a
+ * regulation game); it reads a game and changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -50,7 +52,8 @@ export const APP_MAY_IMPORT = [
   'dictatedDepth',
   'caughtFoul',
   'linescore',
-  'gameRules'
+  'gameRules',
+  'gameLength'
 ]
 const LIBRARY = 'src/common/scoring'
 

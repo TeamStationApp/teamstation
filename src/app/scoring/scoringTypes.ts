@@ -462,6 +462,8 @@ export type ScoringEvent =
     }
   | { type: 'END_HALF' }
   | { type: 'END_GAME' }
+  /** Scoring goes on past the run-ahead rule. */
+  | { type: 'RUN_AHEAD_PLAY_ON' }
   | { type: 'PRESENTATION'; enabled: boolean }
   | {
       type: 'RESET'

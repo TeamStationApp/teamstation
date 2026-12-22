@@ -37,6 +37,12 @@ export function useTiebreakerSetup(
       setProblem(undefined)
     }
   }, [eligible])
+  // A selection begun in one half is not carried into the next.
+  const { currentInning, isTopInning } = state.session.liveData.linescore
+  useEffect(() => {
+    setMode(undefined)
+    setProblem(undefined)
+  }, [currentInning, isTopInning])
   const valid = (): boolean => {
     const current = latest.current
     return (
