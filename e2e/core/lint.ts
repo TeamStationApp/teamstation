@@ -69,9 +69,11 @@ export function lintFile(
       add('no-maestro-ai', "ask through a checkpoint with compare: 'ai'")
     }
   }
+  // `motionCli` is a command-line tool that starts its own Chrome, not a test.
   if (
     /from 'puppeteer|require\('puppeteer/.test(text) &&
-    !/\/(?:browserCdp|web)\.ts$/.test(file)
+    !/\/(?:browserCdp|web)\.ts$/.test(file) &&
+    file !== 'e2e/core/motionCli.ts'
   ) {
     add('no-puppeteer', 'drive the UI through maestro-d')
   }
