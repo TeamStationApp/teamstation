@@ -1,21 +1,22 @@
 import type { PracticeResult } from '../practicePreviews'
 import type { BuildSession } from '../schedulePreviews'
-import { buildPracticeSteps, type PracticeInput } from './buildPractices'
+import { loadAddon, type SolverAddon } from '../scheduler/engine'
+import { type PracticeInput, runPracticeBuild } from './buildPractices'
 
-/** Mobile and other JavaScript runtimes place the practices on the JavaScript thread. */
+let loaded: SolverAddon | undefined
+
+/**
+ * Practices in Node, for tests and scripts: each week solved by the addon, on
+ * this thread. A phone has `device.native.ts`, the browser `device.web.ts`.
+ */
 export async function buildDevicePractices(
   input: PracticeInput,
-  { signal }: BuildSession = {}
+  session?: BuildSession
 ): Promise<PracticeResult> {
-  const steps = buildPracticeSteps(input)
-  for (;;) {
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
-    if (signal?.aborted === true) throw new Error('Practice build canceled')
-    const until = Date.now() + 8
-    for (let i = 0; i < 64; i++) {
-      const step = steps.next()
-      if (step.done === true) return step.value
-      if (Date.now() >= until) break
-    }
-  }
+  const addon = (loaded ??= loadAddon())
+  return await runPracticeBuild(
+    input,
+    request => addon.solvePracticeWeek(request),
+    session
+  )
 }
