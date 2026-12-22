@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React from 'react'
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -8,23 +8,12 @@ import {
 } from 'react-native'
 import Animated, {
   interpolateColor,
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
+  useAnimatedStyle
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
-import { EASE_OUT } from './presenceMotion'
-
-/** A check or uncheck: colour and opacity only, so Reduce Motion keeps it. */
-const CHECK = {
-  duration: 160,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
+import { useTick } from './useTick'
 
 /**
  * The box both draw. Its first draw stands; a check fades its fill, border
@@ -38,18 +27,7 @@ const CheckMark = React.memo(function CheckMark({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const progress = useSharedValue(checked ? 1 : 0)
-  // The mark is drawn while checked and while it fades out.
-  const [marked, setMarked] = useState(checked)
-  if (checked && !marked) setMarked(true)
-  const headed = useRef(checked)
-  useEffect(() => {
-    if (headed.current === checked) return
-    headed.current = checked
-    progress.value = withTiming(checked ? 1 : 0, CHECK, finished => {
-      if (finished === true && !checked) scheduleOnRN(setMarked, false)
-    })
-  }, [checked, progress])
+  const { progress, marked } = useTick(checked)
   const off = theme.secondaryTextColor
   const on = theme.primaryButtonColor
   const boxStyle = useAnimatedStyle(() => ({

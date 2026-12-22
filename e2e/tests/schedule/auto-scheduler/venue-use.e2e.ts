@@ -41,6 +41,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { recordPage } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
@@ -84,7 +85,6 @@ import {
   typeTime,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
-import { overlayScrollbars } from '../seasons/seasonlessWeb'
 
 /**
  * A league uses a venue it has not claimed through its fields: the venue's
@@ -231,11 +231,11 @@ async function openHarbor(world: StageWeb): Promise<void> {
   await openVenue(world, world.names.harbor, DIAMOND)
 }
 
-/** Opens the division's constraints, at its Step 4's field rows. */
-async function stepFour(world: StageWeb): Promise<void> {
+/** Opens the division's constraints, at its Step 3's field rows. */
+async function fieldsStep(world: StageWeb): Promise<void> {
   const { web, visit, ids, names } = world
   await visit(stagePaths(ids).division(ids.division))
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   // The league's own field is always listed: the rows have drawn.
   await labelled(web, `${names.park}/Field 1`)
 }
@@ -251,14 +251,14 @@ async function practiceFields(world: StageWeb): Promise<void> {
 }
 
 /**
- * Whether the division's Step 4 and Schedule Practices' Step 1 each offer
+ * Whether the division's Step 3 and Schedule Practices' Step 1 each offer
  * these fields, by their rows' names.
  */
 async function offered(
   world: StageWeb,
   rows: Record<string, boolean>
 ): Promise<void> {
-  await stepFour(world)
+  await fieldsStep(world)
   for (const [row, there] of Object.entries(rows))
     await labelled(world.web, row, there)
   await practiceFields(world)
@@ -342,12 +342,19 @@ async function choosePracticeFields(
   const until = addDays(from, 27)
   const practice: PracticeSettings = {
     fieldIds,
-    practiceMinutes: 60,
-    sameSlot: true,
-    shareTeams: 0,
-    blocks: [{ from, until, ...times }],
+    blocks: [
+      {
+        from,
+        until,
+        ...times,
+        practiceMinutes: 60,
+        sameSlot: true,
+        shareTeams: 0
+      }
+    ],
     blackouts: [],
-    timedBlackouts: []
+    timedBlackouts: [],
+    teamPreferences: {}
   }
   await api(world.web, 'PUT', divisionPaths(world).practices, practice)
   return { from, until }
@@ -1271,20 +1278,21 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   const monday = addDays(opens.day, -((weekday + 6) % 7))
   const practices: PracticeSettings = {
     fieldIds: [fieldId],
-    practiceMinutes: 60,
-    sameSlot: true,
-    shareTeams: 0,
     blocks: [
       {
         from: monday,
         until: addDays(monday, 6),
         hours: [{ weekday, start: opens.time, end: closes.time }],
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 60,
+        sameSlot: true,
+        shareTeams: 0
       }
     ],
     blackouts: [],
-    timedBlackouts: []
+    timedBlackouts: [],
+    teamPreferences: {}
   }
   await api(
     web,
@@ -1732,6 +1740,8 @@ async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
   await topHolds(owner.web, `Only ${leagueB}’s admins can change these times.`)
   const hoursB = leagueRow.windows?.[0]?.hours ?? []
   for (const block of blockNames(week, hoursB)) await labelled(owner.web, block)
+  // Until the screen has slid in, the one it covers is drawn too.
+  await owner.web.m.waitForAnimationToEnd()
   await ctx.checkpoint(
     'league-field-times-read-only',
     {
