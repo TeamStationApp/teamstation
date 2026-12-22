@@ -412,10 +412,14 @@ export async function practiceInput(
 }
 
 /**
- * IDs for coaches, and for teams this build does not schedule, stay on the
- * server.
+ * The input as the device gets it, with how long it may place practices
+ * (`solverLimitMs`). IDs for coaches, and for teams this build does not
+ * schedule, stay on the server.
  */
-export function practiceDeviceInput(input: PracticeInput): PracticeInput {
+export function practiceDeviceInput(
+  input: PracticeInput,
+  solverLimitMs: number
+): PracticeInput {
   const participants = new Set(input.divisions.flatMap(s => s.teamIds))
   const outside = new Map<string, string>()
   const coaches = new Map<string, string>()
@@ -435,6 +439,7 @@ export function practiceDeviceInput(input: PracticeInput): PracticeInput {
     )
   return {
     ...input,
+    solverLimitMs,
     gameDays: aliases(input.gameDays),
     ...(input.gameDaysByTimezone !== undefined && {
       gameDaysByTimezone: Object.fromEntries(

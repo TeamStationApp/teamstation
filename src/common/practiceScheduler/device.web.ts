@@ -1,4 +1,5 @@
 import { asPracticeResult, type PracticeResult } from '../practicePreviews'
+import type { BuildSession } from '../schedulePreviews'
 import type { WorkerLike } from '../scheduler/engine.web'
 import type { PracticeInput } from './buildPractices'
 
@@ -7,7 +8,7 @@ declare const TS_SCHEDULER_WORKER_URL: string | undefined
 /** Each practice build uses the same scheduler bundle in its own cancelable worker. */
 export async function buildDevicePractices(
   input: PracticeInput,
-  signal?: AbortSignal,
+  { signal }: BuildSession = {},
   createWorker: () => WorkerLike = () => {
     if (typeof TS_SCHEDULER_WORKER_URL !== 'string')
       throw new Error('The practice scheduler could not load.')
