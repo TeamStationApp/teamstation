@@ -21,7 +21,8 @@ export function PlacePhoto({
   uri,
   name,
   onChangePhoto,
-  disabled = false
+  disabled = false,
+  broken = false
 }: {
   uri: string | null
   /** The venue's or field's name. */
@@ -29,6 +30,8 @@ export function PlacePhoto({
   /** For a person who may change the photo. */
   onChangePhoto?: () => void
   disabled?: boolean
+  /** The photo is known not to load: its mark at once, asking for nothing. */
+  broken?: boolean
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const tile = (mark: React.ReactElement): React.ReactElement => (
@@ -40,16 +43,19 @@ export function PlacePhoto({
       {mark}
     </View>
   )
-  const photo = (fallback: React.ReactElement): React.ReactElement => (
-    <CachedPicture
-      testID="place-photo"
-      accessibilityLabel={`${name} photo`}
-      uri={uri}
-      resizeMode="cover"
-      style={styles.frame}
-      fallback={fallback}
-    />
-  )
+  const photo = (fallback: React.ReactElement): React.ReactElement =>
+    broken ? (
+      fallback
+    ) : (
+      <CachedPicture
+        testID="place-photo"
+        accessibilityLabel={`${name} photo`}
+        uri={uri}
+        resizeMode="cover"
+        style={styles.frame}
+        fallback={fallback}
+      />
+    )
   if (onChangePhoto == null)
     return photo(tile(<Icon name="stadium" size={2.5} />))
   if (uri == null)

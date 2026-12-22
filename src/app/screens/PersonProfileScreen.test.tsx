@@ -203,6 +203,69 @@ describe('the person profile', function () {
     expect(document.body.textContent).equals(before)
   })
 
+  it('reads the person again after a removal another level changed under', async function () {
+    const roles = (team: string[], league: string[]): PersonProfile =>
+      profile({
+        sections: [
+          section('team', { editable: true, member: true, roles: team as [] }),
+          section('league', { member: true, roles: league as [] })
+        ]
+      })
+    const answers = [
+      roles(['coach'], []),
+      // Read on coming back, while the removal is out.
+      roles(['coach'], ['scorekeeper']),
+      roles([], ['scorekeeper'])
+    ]
+    let loads = 0
+    let changed = 0
+    let finish: () => void = () => undefined
+    const client = {
+      personProfile: async () => answers[Math.min(loads++, 2)],
+      removeRole: async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+      }
+    } as unknown as TeamStationClient
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <CoverableScene>
+            <PersonProfileScreen
+              client={client}
+              kind="team"
+              id="grp_one"
+              userId={userIdOfGumbo(203)}
+              onChanged={() => {
+                changed++
+              }}
+            />
+          </CoverableScene>
+        </ThemeProvider>
+      )
+      await delay(10)
+    })
+    const coach = (): string | null =>
+      buttonIn(rowOf('team', 'coach'))!.getAttribute('aria-checked')
+    await click(buttonIn(rowOf('team', 'coach'))!)
+    await click(
+      document.querySelector<HTMLElement>('[aria-label="Confirm removal"]')!
+    )
+    await coverAndReveal()
+    expect(loads).equals(2)
+    expect(coach()).equals('true')
+    await act(async () => {
+      finish()
+      await delay(10)
+    })
+    expect([loads, changed]).deep.equals([3, 1])
+    expect(coach()).equals('false')
+  })
+
   it('puts the Message pill at the hero card’s bottom right, under the name’s row', async function () {
     await render([profile()], { messages: true })
     const pill = document.querySelector<HTMLElement>(

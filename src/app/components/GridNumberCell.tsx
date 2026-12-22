@@ -7,6 +7,7 @@ import {
   Pressable,
   type ScrollView,
   type StyleProp,
+  StyleSheet,
   Text,
   TextInput,
   type TextStyle,
@@ -19,6 +20,8 @@ import {
   GAME_MINUTES,
   MAX_GAMES
 } from '../../common/divisionScheduling'
+import { CrossFade } from './CrossFade'
+import { useHoldPressable } from './EasedHolds'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 /** A division setting the grid edits in place, as a bare number. */
@@ -195,6 +198,8 @@ interface Edit extends GridCell {
 /**
  * One cell of the grid's number columns, like a spreadsheet's: a bare number
  * that turns into a text field with its whole number selected when tapped.
+ * A `steady` one crosses to its field in the box it stands in, its number and
+ * border in their places, so nothing beside it or under it moves.
  */
 export function GridNumberCell({
   label,
@@ -204,6 +209,7 @@ export function GridNumberCell({
   textStyle,
   editing,
   disabled = false,
+  steady = false,
   onOpen
 }: {
   /** "<Division> <column's spoken label>", which the number follows. */
@@ -218,11 +224,18 @@ export function GridNumberCell({
   }
   /** A cell that cannot be opened, as its row is off. */
   disabled?: boolean
+  /**
+   * Keeps the shut cell's size while it is open, and crosses from one to the
+   * other, and to a new number: for a cell in a row of other things, where a
+   * grid's column would hold its width.
+   */
+  steady?: boolean
   onOpen: () => void
 }): React.ReactElement {
   const hold = useWideTableHold()
   const span = useRef<WideTableSpan | undefined>(undefined)
   const open = editing != null
+  const Hold = useHoldPressable()
   // Before the native focus and layout that follow the opening move the table.
   useLayoutEffect(() => {
     if (open) hold?.keep(span.current)
@@ -231,34 +244,9 @@ export function GridNumberCell({
     const { x, width } = event.nativeEvent.layout
     span.current = { x, width }
   }
-  if (editing != null)
-    return (
-      // As tall as the row and no taller: a taller row changes the table's
-      // height, which is what sends Android's scroll view sideways.
-      <View
-        style={[style, { alignSelf: 'stretch', paddingVertical: 4 }]}
-        onLayout={place}
-      >
-        <TextInput
-          accessibilityLabel={`Edit ${label}`}
-          testID={testID.replace('grid-cell-', 'grid-cell-input-')}
-          {...editing}
-          style={[
-            textStyle,
-            {
-              width: '100%',
-              flex: 1,
-              paddingHorizontal: 4,
-              paddingVertical: 0,
-              borderWidth: 1,
-              borderColor: '#1565C0'
-            }
-          ]}
-        />
-      </View>
-    )
-  return (
-    <Pressable
+  const inputID = testID.replace('grid-cell-', 'grid-cell-input-')
+  const shut = (Target: typeof Hold): React.ReactElement => (
+    <Target
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}`}
       testID={testID}
@@ -269,9 +257,70 @@ export function GridNumberCell({
       onPress={onOpen}
     >
       <Text style={textStyle}>{value}</Text>
-    </Pressable>
+    </Target>
   )
+  if (steady)
+    return (
+      <CrossFade id={open ? 'open' : String(value)}>
+        {editing != null ? (
+          <View style={[style, styles.open]} onLayout={place}>
+            <TextInput
+              accessibilityLabel={`Edit ${label}`}
+              testID={inputID}
+              {...editing}
+              style={[textStyle, styles.filling]}
+            />
+          </View>
+        ) : (
+          shut(Hold)
+        )}
+      </CrossFade>
+    )
+  if (editing != null)
+    return (
+      // As tall as the row and no taller: a taller row changes the table's
+      // height, which is what sends Android's scroll view sideways.
+      <View
+        style={[style, { alignSelf: 'stretch', paddingVertical: 4 }]}
+        onLayout={place}
+      >
+        <TextInput
+          accessibilityLabel={`Edit ${label}`}
+          testID={inputID}
+          {...editing}
+          style={[
+            textStyle,
+            {
+              width: '100%',
+              flex: 1,
+              paddingHorizontal: 4,
+              paddingVertical: 0,
+              borderWidth: 1,
+              borderColor: OPEN_BORDER
+            }
+          ]}
+        />
+      </View>
+    )
+  return shut(Pressable)
 }
+
+/** The border of a cell being typed in. */
+const OPEN_BORDER = '#1565C0'
+
+const styles = StyleSheet.create({
+  open: { borderColor: OPEN_BORDER },
+  // Out of the flow: a browser's field has a width of its own.
+  filling: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+    paddingHorizontal: 4,
+    paddingVertical: 0
+  }
+})
 
 /**
  * The grid's number cells, one open at a time. Opening another cell, Tab or

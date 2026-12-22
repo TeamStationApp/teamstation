@@ -4,7 +4,14 @@ import React, { act, Profiler } from 'react'
 import { View } from 'react-native'
 
 import { crossed, reads } from '../../../test/crossFadeDom'
-import { find, mount, press, settle, unmount } from '../../../test/gameFormDom'
+import {
+  animationsEnd,
+  find,
+  mount,
+  press,
+  settle,
+  unmount
+} from '../../../test/gameFormDom'
 import { SettingChoiceRow } from './SettingChoiceRow'
 import { SettingSegmentRow } from './SettingSegmentRow'
 import { SettingStepperRow } from './SettingStepperRow'
@@ -65,16 +72,6 @@ const opacities = (): number[] =>
   rows().map(row => Number(getComputedStyle(row).opacity))
 const heldRows = (): boolean[] =>
   rows().map(row => row.getAttribute('aria-disabled') === 'true')
-
-/** jsdom runs no CSS animation: a closing sheet's end is announced by hand. */
-async function animationsEnd(): Promise<void> {
-  await act(async () => {
-    for (const node of document.body.querySelectorAll('div'))
-      for (const name of ['animationend', 'webkitAnimationEnd'])
-        node.dispatchEvent(new window.Event(name, { bubbles: true }))
-  })
-  await settle(0)
-}
 
 describe('the setting rows', () => {
   afterEach(unmount)

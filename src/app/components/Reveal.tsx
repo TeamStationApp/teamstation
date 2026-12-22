@@ -171,7 +171,7 @@ function placeNow(
   if (box?.offsetParent == null) return undefined
   return {
     top: box.offsetTop,
-    scrolled: scrolledBy(box),
+    seen: box.getBoundingClientRect().top,
     style: {
       position: 'absolute',
       top: box.offsetTop,
@@ -187,26 +187,19 @@ function placeNow(
 
 /** Where a box stood as it left, and how it is drawn out of the flow. */
 interface Place {
+  /** In what it is in, and in the window. */
   top: number
-  /** How far what it is in was scrolled. */
-  scrolled: number
+  seen: number
   /** No height of its own, so it does not hold up the end of the page. */
   style: ViewStyle
 }
 
-/** How far everything a node is in is scrolled down. */
-function scrolledBy(node: HTMLElement): number {
-  let sum = 0
-  for (let at = node.parentElement; at != null; at = at.parentElement)
-    sum += at.scrollTop
-  return sum
-}
-
 /**
  * Puts the box around `view`, just taken out of the flow, where it stood in
- * the window. A page scrolled to its end is scrolled back as it gets shorter,
- * and would carry the box along. Drawn inside that box, so that it has its
- * place before Reanimated reads it, in the same commit.
+ * the window. What holds it may move as it goes, and would carry it along: a
+ * page scrolled to its end is scrolled back as it gets shorter, and a centered
+ * dialog closes up around it. Drawn inside that box, so that it has its place
+ * before Reanimated reads it, in the same commit.
  */
 function Placed({
   view,
@@ -218,8 +211,8 @@ function Placed({
   useLayoutEffect(() => {
     const box = (view.current as unknown as HTMLElement).parentElement!
     // Reading it lays the page out at its new height, without this box.
-    const top = place.top + scrolledBy(box) - place.scrolled
-    box.style.top = `${top}px`
+    const moved = box.getBoundingClientRect().top - place.seen
+    box.style.top = `${place.top - moved}px`
     box.style.height = 'auto'
     box.style.overflow = 'visible'
   }, [view, place])
