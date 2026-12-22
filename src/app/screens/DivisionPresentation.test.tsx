@@ -6,6 +6,7 @@ import { Text } from 'react-native'
 
 import {
   asBattingRow,
+  asPitchingRow,
   asDivisionGame,
   asDivisionSummary,
   type GamesPageQuery,
@@ -201,6 +202,16 @@ describe('a division’s stats tables by the games’ rules', function () {
     rates: { avg: 0.5, mba: 0.75 }
   })
 
+  const pitching = asPitchingRow({
+    ...batting,
+    shortName: 'Tyler G',
+    ip: '2.0',
+    outs: 6,
+    bf: 8,
+    r: 1,
+    rates: {}
+  })
+
   async function statsUnder(statFlags?: StatFlags): Promise<string> {
     const stats = new Proxy(
       {},
@@ -211,7 +222,7 @@ describe('a division’s stats tables by the games’ rules', function () {
                 divisionId,
                 ...(statFlags == null ? {} : { statFlags }),
                 batting: [batting],
-                pitching: []
+                pitching: [pitching]
               })
             : name === 'group'
               ? async () => {
@@ -251,6 +262,8 @@ describe('a division’s stats tables by the games’ rules', function () {
     for (const flags of [BASEBALL_STAT_FLAGS, undefined]) {
       const text = await statsUnder(flags)
       expect(text).includes('SB%').and.not.includes('MBA')
+      // One pitcher's count in one game: no column, and nothing in the key.
+      expect(text).includes('#P - Number of pitches').and.not.includes('LBFP')
       await act(async () => {
         root?.unmount()
       })
