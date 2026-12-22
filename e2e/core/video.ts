@@ -1060,6 +1060,42 @@ export function ocrDigits(scratch: string, run: RunTool = runTool): string {
 }
 
 /**
+ * The light text inside `box` of a PNG read as a clock, `0:03:00` or
+ * `-1:00`: the box scaled to 224 px high, each pixel lighter than `above`
+ * made black and the rest white, with a white margin, then tesseract on one
+ * line with digits, colons and the minus sign alone. For a label over a
+ * picture a banner dims, whose text is darker than `cutBox`'s white.
+ */
+export function ocrClock(
+  png: string,
+  box: PixelRect,
+  scratch: string,
+  above: number,
+  run: RunTool = runTool
+): string {
+  const crop = `crop=${Math.round(box.w)}:${Math.round(box.h)}:${Math.round(box.x)}:${Math.round(box.y)},format=gray,scale=-2:224:flags=lanczos,`
+  const cut = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-loglevel', 'error', '-i', png],
+    ...[
+      '-vf',
+      `${crop}lut=c0='if(gt(val,${Math.round(above)}),0,255)',pad=iw+120:ih+40:60:20:white`
+    ],
+    ...['-frames:v', '1', '-y', scratch]
+  ])
+  if (cut.status !== 0) {
+    throw new Error(`ffmpeg could not cut the clock: ${cut.stderr}`)
+  }
+  const read = run(toolPath('tesseract'), [
+    ...[scratch, 'stdout', '--psm', '7'],
+    ...['-c', 'tessedit_char_whitelist=0123456789:-']
+  ])
+  if (read.status !== 0) {
+    throw new Error(`tesseract could not read the clock: ${read.stderr}`)
+  }
+  return read.stdout.trim()
+}
+
+/**
  * A recording's pictures as a numbered PNG sequence in `dir` (`000001.png`
  * …), `fps` a second, each with its time from the recording's start.
  */
