@@ -19,6 +19,7 @@ import {
   asAccountEmailPending,
   asAccountSettings
 } from './accountSettings'
+import { asAdvancedBattingLine, asAdvancedPitchingLine } from './advancedStats'
 import {
   type AgeView,
   type AppleRange,
@@ -1648,7 +1649,12 @@ const asBattingRowFields = asObject({
    */
   divisionAvg: asOptional(asNullable(asNumber), null),
   /** A withdrawn line's: the gumbo id of the batter it stands in for. */
-  standsFor: asOptional(asNullable(asNumber), null)
+  standsFor: asOptional(asNullable(asNumber), null),
+  /**
+   * The advanced figures, where they were asked for. Null where none of the
+   * line's games has been counted yet, and from a server older than them.
+   */
+  advanced: asOptional(asNullable(asAdvancedBattingLine), null)
 })
 type CleanBattingRow = ReturnType<typeof asBattingRowFields>
 /**
@@ -1658,9 +1664,9 @@ type CleanBattingRow = ReturnType<typeof asBattingRowFields>
  */
 export type BattingRow = Omit<
   CleanBattingRow,
-  'hrx' | 'byOpponentDivision' | 'rates'
+  'hrx' | 'byOpponentDivision' | 'advanced' | 'rates'
 > &
-  Partial<Pick<CleanBattingRow, 'hrx' | 'byOpponentDivision'>> & {
+  Partial<Pick<CleanBattingRow, 'hrx' | 'byOpponentDivision' | 'advanced'>> & {
     rates: Omit<CleanBattingRow['rates'], 'mba'> & { mba?: number }
   }
 export const asBattingRow: Cleaner<BattingRow> = asBattingRowFields
@@ -1713,12 +1719,20 @@ const asPitchingRowFields = asObject({
   wp: asOptional(asNullable(asNumber), null),
   /** Illegal pitches. */
   ilp: asOptional(asNullable(asNumber), null),
-  rates: asPitchingRates
+  /**
+   * His pitch count at the first pitch to the last batter he threw to. Only
+   * on one pitcher's line in one game: null on any other, and where the
+   * game's pitches are not recorded.
+   */
+  lbfp: asOptional(asNullable(asNumber), null),
+  rates: asPitchingRates,
+  /** The advanced figures, as a batting line's. */
+  advanced: asOptional(asNullable(asAdvancedPitchingLine), null)
 })
 type CleanPitchingRow = ReturnType<typeof asPitchingRowFields>
-/** A pitching line; `ilp` is optional here, as `BattingRow`'s counts are. */
-export type PitchingRow = Omit<CleanPitchingRow, 'ilp'> &
-  Partial<Pick<CleanPitchingRow, 'ilp'>>
+/** A pitching line, some fields optional here as `BattingRow`'s are. */
+export type PitchingRow = Omit<CleanPitchingRow, 'ilp' | 'lbfp' | 'advanced'> &
+  Partial<Pick<CleanPitchingRow, 'ilp' | 'lbfp' | 'advanced'>>
 export const asPitchingRow: Cleaner<PitchingRow> = asPitchingRowFields
 
 /**
@@ -9760,7 +9774,8 @@ export class TeamStationClient {
    *
    * The narrowing is done by the server rather than here: the page would
    * otherwise have to add rows up and work out rates a second time, and two
-   * pieces of arithmetic for one figure is one too many.
+   * pieces of arithmetic for one figure is one too many. With `advanced`,
+   * every line carries its advanced figures too.
    */
   async playerStats(
     userId: string,
@@ -9769,6 +9784,7 @@ export class TeamStationClient {
       teamId?: string
       year?: number
       includeExhibitions?: boolean
+      advanced?: boolean
     } = {}
   ): Promise<PlayerStats> {
     const query = new URLSearchParams()
@@ -9777,6 +9793,7 @@ export class TeamStationClient {
     if (filter.year != null) query.set('year', String(filter.year))
     if (filter.includeExhibitions != null)
       query.set('includeExhibitions', String(filter.includeExhibitions))
+    if (filter.advanced === true) query.set('advanced', 'true')
     const text = query.toString()
     return await this.request(
       'GET',
@@ -9800,14 +9817,16 @@ export class TeamStationClient {
 
   /**
    * A team's batting table with the columns its games call for: the lines
-   * and their `statFlags`.
+   * and their `statFlags`, and with `advanced` each line's advanced figures.
    */
   async teamStatsTable(
     teamId: string,
-    divisionId?: string
+    divisionId?: string,
+    options: { advanced?: boolean } = {}
   ): Promise<StatsTable<BattingRow>> {
     const query = new URLSearchParams({ withFlags: 'true' })
     if (divisionId != null) query.set('divisionId', divisionId)
+    if (options.advanced === true) query.set('advanced', 'true')
     return await this.request(
       'GET',
       `/teams/${encodeURIComponent(teamId)}/stats?${query.toString()}`,
@@ -9815,13 +9834,15 @@ export class TeamStationClient {
     )
   }
 
-  /** A team's pitching table with the columns its games call for. */
+  /** A team's pitching table, as its batting one. */
   async teamPitchingStatsTable(
     teamId: string,
-    divisionId?: string
+    divisionId?: string,
+    options: { advanced?: boolean } = {}
   ): Promise<StatsTable<PitchingRow>> {
     const query = new URLSearchParams({ kind: 'pitching', withFlags: 'true' })
     if (divisionId != null) query.set('divisionId', divisionId)
+    if (options.advanced === true) query.set('advanced', 'true')
     return await this.request(
       'GET',
       `/teams/${encodeURIComponent(teamId)}/stats?${query.toString()}`,

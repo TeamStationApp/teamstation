@@ -56,6 +56,7 @@ function side(name: string, innings: number[]): ReplaySide {
         hbp: 0,
         strikes: 0,
         pc: 101,
+        lbfp: 97,
         current: false
       }
     ]

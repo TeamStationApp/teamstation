@@ -7,131 +7,38 @@ import { describe, it } from 'mocha'
 import {
   type AdvancedBatting,
   type AdvancedPitching,
+  advancedPitchingRates,
   emptyAdvancedStats
 } from '../../common/advancedStats'
+import { startCountOf } from '../../common/gameRules/play'
 import type { GumboPlay } from '../../common/gumboPlay'
+import type { ScoringAction } from '../../common/scoring/actions'
+import { foldPlay } from '../../common/scoring/gumbo'
+import { freshGame } from '../../common/scoring/lineup'
+import { setupOf } from '../../common/scoring/state'
+import {
+  type EventType,
+  game,
+  type Move,
+  type Pa
+} from '../../test/advancedGames'
 import { playersOf } from '../../test/fixtureGames'
+import {
+  after as played,
+  closed,
+  game as rosteredGame,
+  TEAMS
+} from '../../test/scoringGames'
+import { gameOf, usaSoftball } from '../../test/softballRules'
 import type { CountingRules } from './advancedStats'
 import { type ExpandedGameLine, expandedGameStatLines } from './expandedStats'
 
-/**
- * Made-up games, written as their plate appearances. The visitors bat first,
- * 1 to 9 in turn, against pitcher 11 unless a line names another; the home
- * side is 11 to 19 against pitcher 1.
- */
 const teams = { homeTeamId: 'home', awayTeamId: 'away' }
 const known = new Set(Array.from({ length: 30 }, (_, i) => i + 1))
 const HARD: CountingRules = {
   fenceDistanceFt: 300,
   hardHitMph: 50,
   startStrikes: 0
-}
-
-type EventType = GumboPlay['result']['eventType']
-/** Who moved, from and to where, and the event it was on when not the last. */
-type Move = [
-  runner: number,
-  from: '1B' | '2B' | '3B' | null,
-  to: '1B' | '2B' | '3B' | 'score' | 'out',
-  at?: number
-]
-interface Pa {
-  type: EventType
-  batter?: number
-  pitcher?: number
-  /**
-   * The pitch codes in order, one a letter or listed; `|` is where `pitcher`
-   * came in. Null when no pitch was recorded.
-   */
-  pitches: string | string[] | null
-  /** The strikes each pitch left, where the record has them. */
-  strikes?: number[]
-  hit?: Record<string, unknown>
-  /** Where the batter went, when his result does not say; null for no entry. */
-  to?: Move[2] | null
-  moves?: Move[]
-}
-
-const REACHES: Partial<Record<EventType, Move[2]>> = {
-  single: '1B',
-  double: '2B',
-  triple: '3B',
-  home_run: 'score',
-  walk: '1B',
-  intent_walk: '1B',
-  hit_by_pitch: '1B',
-  catcher_interf: '1B',
-  field_error: '1B',
-  fielders_choice: '1B'
-}
-
-/** The plays of a game's half-innings in order, from the top of the first. */
-function game(halves: Pa[][], firstAtBat = 0): GumboPlay[] {
-  let atBatIndex = firstAtBat
-  const next = [1, 11]
-  return halves.flatMap((half, at) => {
-    const side = at % 2
-    const first = [1, 11][side]
-    let outs = 0
-    return half.map(pa => {
-      const batter = pa.batter ?? next[side]
-      if (pa.batter == null)
-        next[side] = next[side] === first + 8 ? first : next[side] + 1
-      const pitcher = pa.pitcher ?? [11, 1][side]
-      const own = pa.to === undefined ? (REACHES[pa.type] ?? 'out') : pa.to
-      const moves: Move[] = [
-        ...(own == null ? [] : [[batter, null, own] satisfies Move]),
-        ...(pa.moves ?? [])
-      ]
-      outs += moves.filter(([, , to]) => to === 'out').length
-      const codes = pa.pitches == null ? null : Array.from(pa.pitches)
-      const playEvents = codes?.map((code, index) =>
-        code === '|'
-          ? {
-              index,
-              isPitch: false,
-              details: { eventType: 'pitching_substitution' },
-              player: { id: pitcher }
-            }
-          : {
-              index,
-              isPitch: true,
-              details: { call: { code } },
-              ...(pa.strikes == null
-                ? {}
-                : { count: { strikes: pa.strikes[index] } }),
-              ...(index === codes.length - 1 ? { hitData: pa.hit } : {})
-            }
-      )
-      const last = Math.max(0, (codes?.length ?? 0) - 1)
-      return {
-        about: {
-          atBatIndex: atBatIndex++,
-          inning: 1 + Math.floor(at / 2),
-          halfInning: side === 0 ? 'top' : 'bottom'
-        },
-        result: { eventType: pa.type },
-        count: { outs },
-        matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
-        ...(playEvents == null ? {} : { playEvents }),
-        runners: moves.map(([id, start, to, playIndex]) => ({
-          movement: {
-            start,
-            end: to === 'out' ? null : to,
-            isOut: to === 'out'
-          },
-          details: {
-            runner: { id },
-            eventType: pa.type,
-            playIndex: playIndex ?? last,
-            ...(to === 'score'
-              ? { responsiblePitcher: { id: pitcher }, earned: true, rbi: true }
-              : {})
-          }
-        }))
-      } satisfies GumboPlay
-    })
-  })
 }
 
 function linesOf(
@@ -1462,6 +1369,147 @@ describe('advanced counts of a softball game', function () {
       cleanInnings: 0,
       shortInnings: 0,
       noWalkInnings: 0
+    })
+  })
+
+  describe('scored to the end, seven innings', function () {
+    const RULES = gameOf(usaSoftball())
+    const pitch = (call: 'C' | 'F' | 'S' | 'U'): ScoringAction => ({
+      type: 'pitch',
+      call
+    })
+    /** Out on two strikes, since each count starts 1-1. */
+    const out = [pitch('C'), pitch('C')]
+    const illegal: ScoringAction = {
+      type: 'batteryEvent',
+      kind: 'illegal_pitch'
+    }
+    const homer: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing', trajectory: 'fly_ball' },
+      { type: 'result', eventType: 'home_run' }
+    ]
+    /**
+     * The home side's pitcher, 10, retires all 21 and leads off the bottom of
+     * the first with the only run, so the seventh has no bottom.
+     */
+    const plateAppearances: ScoringAction[][] = [
+      // Struck out on a foul, by his own batted ball, and swinging.
+      [pitch('C'), pitch('F')],
+      [pitch('C'), pitch('U')],
+      [pitch('C'), pitch('S')],
+      homer,
+      out,
+      out,
+      out,
+      // The top of the second, then a bottom opened by an illegal pitch.
+      out,
+      out,
+      out,
+      [illegal, ...out],
+      ...Array.from({ length: 2 + 9 * 3 }, () => out)
+    ]
+    const scored = (): GumboPlay[] => {
+      const start = freshGame(
+        'g1',
+        TEAMS,
+        setupOf(rosteredGame()),
+        undefined,
+        RULES
+      )
+      const state = plateAppearances.reduce(
+        (at, actions) => closed(played(at, ...actions)),
+        start
+      )
+      return state.liveData.plays.allPlays.map(each =>
+        foldPlay(state, each, { setupBefore: setupOf(state), actions: [] })
+      )
+    }
+    const counted = (plays: GumboPlay[]): Map<number, ExpandedGameLine> =>
+      linesOf(plays, {
+        ...HARD,
+        startStrikes: startCountOf(RULES.rules).strikes
+      })
+
+    it('counts seven innings for one pitcher and six for the other', function () {
+      const plays = scored()
+      expect(plays).to.have.length(40)
+      expect(plays.at(-1)!.about).deep.include({ inning: 7, halfInning: 'top' })
+      const lines = counted(plays)
+      const winner = lines.get(10)!
+      expect([winner.pitch_outs, winner.extra.pitches]).deep.equals([21, 42])
+      expect(winner.extra.lbfp).equals(41)
+      // Neither the foul nor his own ball is a strikeout looking.
+      expect([winner.pitch_k, winner.extra.kl]).deep.equals([21, 18])
+      expect(winner.advanced!.pitching).deep.include({
+        ipPitches: 42,
+        ipOuts: 21,
+        pitchedBf: 21,
+        threePitchBf: 21,
+        leadoffOut: 7,
+        firstTwoOut: 7,
+        cleanInnings: 7,
+        shortInnings: 7,
+        noWalkInnings: 7,
+        fps: 21,
+        fpsOut: 21,
+        swingMisses: 1
+      })
+      const loser = lines.get(1)!
+      // The illegal pitch is a ball he threw.
+      expect([loser.pitch_outs, loser.extra.pitches]).deep.equals([18, 38])
+      expect(loser.advanced!.pitching).deep.include({
+        ipOuts: 18,
+        pitchedBf: 19,
+        leadoffOut: 5,
+        cleanInnings: 5,
+        shortInnings: 6,
+        noWalkInnings: 6,
+        firstPitchKnown: 19,
+        fps: 18
+      })
+      // Pitches an inning are over the innings pitched, seven and six.
+      const perInning = [winner, loser].map(({ extra, advanced, ...line }) => {
+        const simple = {
+          pitches: extra.pitches,
+          strikes: extra.strikes,
+          outs: line.pitch_outs,
+          bf: line.pitch_bf,
+          bb: line.pitch_bb,
+          k: line.pitch_k
+        }
+        return advancedPitchingRates(simple, advanced!.pitching).pPerIp
+      })
+      expect(perInning).deep.equals([6, 6.333])
+      // One pitch a batter came after two strikes: no count began at 0-0.
+      expect(lines.get(2)!.advanced!.batting).deep.include({
+        pitchedPa: 3,
+        ps: 6,
+        twoStrikeThree: 0
+      })
+    })
+
+    it('counts the same whatever type a pitch is given, or none', function () {
+      const typed = (type: object | undefined): GumboPlay[] =>
+        scored().map(each => {
+          const { playEvents, ...rest } = each as GumboPlay & {
+            playEvents: Array<{ isPitch?: boolean; details: object }>
+          }
+          return {
+            ...rest,
+            playEvents: playEvents.map(event =>
+              event.isPitch === true
+                ? { ...event, details: { ...event.details, type } }
+                : event
+            )
+          }
+        })
+      const plain = [...counted(typed(undefined)).values()]
+      for (const type of [
+        { code: 'FF', description: 'Four-Seam Fastball' },
+        { code: 'RB', description: 'Rise Ball' },
+        {}
+      ])
+        expect([...counted(typed(type)).values()]).deep.equals(plain)
     })
   })
 
