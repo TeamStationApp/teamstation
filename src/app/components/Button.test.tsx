@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 
-import { mount, unmount } from '../../test/gameFormDom'
+import { mount, preferMotion, unmount } from '../../test/gameFormDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -78,4 +79,147 @@ describe('a dark button', function () {
       expect(new Set(strokes).size, strokes.join()).equals(1)
       expect([colors.text, rgb(colors.text)]).includes(strokes[0])
     })
+})
+
+/**
+ * jsdom lays nothing out: words are as wide as their letters, ten points
+ * each, and a view as its words. The function returned puts jsdom's own back.
+ */
+function wordsLaidOut(): () => void {
+  const proto = window.HTMLElement.prototype
+  Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: HTMLElement) {
+      const drawn = [this, ...this.querySelectorAll('[data-glass-sizer]')]
+        .map(node => node.getAttribute('data-glass-sizer') ?? '')
+        .join('')
+      const width = 10 * String(drawn === '' ? this.textContent : drawn).length
+      return { x: 0, y: 0, top: 0, left: 0, width, height: 20 }
+    }
+  })
+  return () => {
+    Reflect.deleteProperty(proto, 'getBoundingClientRect')
+  }
+}
+
+describe('a button that eases', function () {
+  let root: Root | undefined
+  const restore: Array<() => void> = []
+
+  async function draw(
+    props: Partial<React.ComponentProps<typeof Button>>
+  ): Promise<void> {
+    if (root == null) {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ScopedThemeProvider theme={tsBallpark}>
+          <Button label="Send" onPress={() => undefined} eases {...props} />
+        </ScopedThemeProvider>
+      )
+    })
+  }
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const room = (): number =>
+    parseFloat(
+      button().querySelector<HTMLElement>('[data-testid="button-room"]')!.style
+        .width
+    )
+  /** What is drawn and not on its way out. */
+  const drawn = (): string =>
+    [...button().querySelectorAll<HTMLElement>('[dir="auto"]')]
+      .filter(node => node.closest('[aria-hidden="true"]') == null)
+      .map(node => node.textContent)
+      .join('|')
+  const leaving = (): string =>
+    [...button().querySelectorAll<HTMLElement>('[dir="auto"]')]
+      .filter(node => node.closest('[aria-hidden="true"]') != null)
+      .map(node => node.textContent)
+      .join('')
+
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    while (restore.length > 0) restore.pop()!()
+  })
+
+  it('eases its room to a new label’s width as the words cross-fade, and turns midway from where it stands', async () => {
+    restore.push(preferMotion(false), wordsLaidOut())
+    await draw({})
+    await wait(60)
+    expect(room()).equals(40)
+    await draw({ label: 'Send request' })
+    expect(room()).lessThan(60)
+    expect(drawn()).includes('Send request')
+    expect(leaving()).includes('Send')
+    await wait(60)
+    const midway = room()
+    expect(midway).greaterThan(40).and.lessThan(120)
+    await draw({ label: 'Done' })
+    expect(Math.abs(room() - midway)).lessThan(40)
+    await wait(400)
+    expect(room()).equals(40)
+    expect(drawn()).equals('Done')
+    expect(button().getAttribute('aria-label') ?? drawn()).equals('Done')
+  })
+
+  it('keeps its width while busy, its label giving way to the spinner and back', async () => {
+    restore.push(preferMotion(false), wordsLaidOut())
+    await draw({ label: 'Send request' })
+    await wait(60)
+    await draw({ label: 'Send request', busy: true })
+    expect(button().querySelector('[role="progressbar"]')).not.equals(null)
+    for (let frame = 0; frame < 4; frame++) {
+      expect(room()).equals(120)
+      await wait(60)
+    }
+    expect(drawn()).equals('')
+    expect(button().getAttribute('aria-disabled')).equals('true')
+    await draw({ label: 'Send request' })
+    await wait(300)
+    expect(room()).equals(120)
+    expect(drawn()).equals('Send request')
+    expect(button().querySelector('[role="progressbar"]')).equals(null)
+  })
+
+  it('shows its busy words and its icon', async () => {
+    restore.push(preferMotion(false), wordsLaidOut())
+    await draw({ icon: 'add', busyLabel: 'Sending', busy: true })
+    await wait(300)
+    expect(drawn()).includes('Sending')
+    expect(button().querySelector('[role="progressbar"]')).not.equals(null)
+  })
+
+  it('with Reduce Motion on, takes a new width at once and only fades', async () => {
+    restore.push(preferMotion(true), wordsLaidOut())
+    await draw({})
+    await wait(60)
+    await draw({ label: 'Send request' })
+    await wait(30)
+    expect(room()).equals(120)
+    expect(leaving()).includes('Send')
+    await wait(300)
+    expect(drawn()).equals('Send request')
+  })
+
+  it('is as any other button when not asked to: nothing in it eases', async () => {
+    for (const kind of ['primary', 'secondary', 'dark', 'text'] as const) {
+      await draw({ kind, eases: undefined })
+      expect(button().querySelector('[data-testid="button-room"]')).equals(null)
+      expect(button().textContent).equals('Send')
+      await draw({ kind, eases: undefined, busy: true })
+      expect(button().querySelector('[role="progressbar"]')).not.equals(null)
+      expect(leaving()).equals('')
+    }
+  })
 })

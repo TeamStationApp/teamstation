@@ -38,6 +38,7 @@ const WINDOW = { width: 1280, height: 800 }
 
 const SELECTED_TAB = `document.querySelector('[role="tab"][aria-selected="true"]:not([data-testid="navigation-sidebar"] *)')?.textContent`
 const LAST_TAB = `Array.from(document.querySelectorAll('[role="tab"]')).filter(n=>['Info','Box score','Videos','Score Game','DJ Game'].includes(n.textContent)).at(-1)?.textContent`
+const RECAP_SELECTED = '[role="tab"][aria-selected="true"][aria-label="Recap"]'
 const BOX_SCORE_SELECTED =
   '[role="tab"][aria-selected="true"][aria-label="Box score"]'
 
@@ -498,7 +499,7 @@ export default defineHarness({
     },
 
     // The first play moves the page to Box score; explicit tab addresses,
-    // Videos and browser Back; a final game lists Info last.
+    // Videos and browser Back; a final game opens on Recap and lists Info last.
     'tab-defaults': async ctx => {
       const w = await world(ctx)
       const game = w.ids.game
@@ -544,8 +545,9 @@ export default defineHarness({
         `update games set status = 'final', home_score = 0, away_score = 0 where id = $1`,
         [game]
       )
+      // It has a play, so its recap comes first.
       await web.go(`/games/${game}`)
-      await m.assertVisible({ css: BOX_SCORE_SELECTED, timeout: 10000 })
+      await m.assertVisible({ css: RECAP_SELECTED, timeout: 10000 })
       expect(await web.evaluate(LAST_TAB)).to.equal('Info')
       await web.shot('game-ended-after.png')
       await noPageErrors(web)
