@@ -206,37 +206,35 @@ export function NodeAdministrationScreen({
         <ListCard>
           <ListRow
             title="Account emails"
-            end={
-              <Switch
-                accessibilityLabel="Account emails"
-                value={accountMessages}
-                disabled={busy || mailBusy}
-                onValueChange={next => {
-                  if (mailBusy) return
-                  const revision = ++mailRevision.current
-                  setMailBusy(true)
-                  setError('')
-                  client
-                    .setAccountMail(next)
-                    .then(() => {
-                      if (mailRevision.current !== revision) return
-                      mailRevision.current = revision + 1
-                      setAccountMessages(next)
-                    })
-                    .catch((error: unknown) => {
-                      if (mailRevision.current !== revision) return
-                      setError(
-                        error instanceof Error
-                          ? error.message
-                          : 'Account emails could not be changed. Retry.'
-                      )
-                    })
-                    .finally(() => {
-                      setMailBusy(false)
-                    })
-                }}
-              />
-            }
+            toggle
+            checked={accountMessages}
+            disabled={busy || mailBusy}
+            onPress={() => {
+              if (mailBusy) return
+              const next = !accountMessages
+              const revision = ++mailRevision.current
+              setMailBusy(true)
+              setError('')
+              client
+                .setAccountMail(next)
+                .then(() => {
+                  if (mailRevision.current !== revision) return
+                  mailRevision.current = revision + 1
+                  setAccountMessages(next)
+                })
+                .catch((error: unknown) => {
+                  if (mailRevision.current !== revision) return
+                  setError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Account emails could not be changed. Retry.'
+                  )
+                })
+                .finally(() => {
+                  setMailBusy(false)
+                })
+            }}
+            end={<Switch value={accountMessages} disabled={busy || mailBusy} />}
           />
         </ListCard>
       )}

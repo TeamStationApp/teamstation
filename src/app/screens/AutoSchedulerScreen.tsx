@@ -909,17 +909,19 @@ export function AutoSchedulerScreen({
               <ListRow
                 title="Avoid manager/head coach double bookings"
                 titleNumberOfLines={0}
+                toggle
+                checked={setup.avoidHeadCoachConflicts ?? true}
+                disabled={busy}
+                onPress={() => {
+                  const value = setup.avoidHeadCoachConflicts ?? true
+                  choose({ avoidHeadCoachConflicts: !value }, value).catch(
+                    () => undefined
+                  )
+                }}
                 end={
                   <Switch
-                    accessibilityLabel="Avoid manager/head coach double bookings"
                     value={setup.avoidHeadCoachConflicts ?? true}
                     disabled={busy}
-                    onValueChange={value => {
-                      choose(
-                        { avoidHeadCoachConflicts: value },
-                        setup.avoidHeadCoachConflicts ?? true
-                      ).catch(() => undefined)
-                    }}
                   />
                 }
               />
