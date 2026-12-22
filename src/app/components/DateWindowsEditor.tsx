@@ -28,6 +28,7 @@ import { DangerText } from './DangerText'
 import { DateRangeDialog, DateRangeRow, dateRangeText } from './DateRangeRow'
 import { ListCard } from './ListCard'
 import {
+  CarriedFade,
   Moved,
   nextFrame,
   useListOrder,
@@ -406,7 +407,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
             fades
             layout={layout}
             end={
-              <CrossFade id={lockId(locked)}>
+              <CarriedFade id={lockId(locked)}>
                 <DangerText
                   label="Remove"
                   accessibilityLabel={`Remove ${name}`}
@@ -414,11 +415,11 @@ const DateWindowCard = React.memo(function DateWindowCard<
                   style={!locked && busy && LIT}
                   onPress={remove}
                 />
-              </CrossFade>
+              </CarriedFade>
             }
           />
           <Animated.View layout={layout}>
-            <CrossFade id={lockId(locked)}>
+            <CarriedFade id={lockId(locked)}>
               <DateRangeRow
                 title="Dates"
                 {...dates}
@@ -428,7 +429,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
                 busy={busy}
                 onOpen={dating.handleOpen}
               />
-            </CrossFade>
+            </CarriedFade>
           </Animated.View>
           {rows?.(window, update).map(row => (
             <Animated.View key={row.key} layout={layout}>
@@ -691,14 +692,14 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
         <Text style={styles.empty}>{`At most ${max} date windows.`}</Text>
       </Reveal>
       <Moved>
-        <CrossFade id={lockId(locked)}>
+        <CarriedFade id={lockId(locked)}>
           <BluePillButton
             label="Add date window"
             disabled={locked || busy}
             style={!locked && busy && LIT}
             onPress={adding.handleOpen}
           />
-        </CrossFade>
+        </CarriedFade>
       </Moved>
       {adding.opening > 0 && (
         <DateRangeDialog

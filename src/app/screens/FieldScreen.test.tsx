@@ -56,8 +56,8 @@ import {
   weekField,
   weekProps
 } from '../../test/weekDom'
-import { CrossFade } from '../components/CrossFade'
 import { dateRangeText } from '../components/DateRangeRow'
+import { CarriedFade } from '../components/Moved'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { FieldScreen } from './FieldScreen'
@@ -757,7 +757,7 @@ describe('the field screen', () => {
       <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
     )
     const fades = (): string[] =>
-      propsOf<{ id: string }>(CrossFade)
+      propsOf<{ id: string }>(CarriedFade)
         .map(({ id }) => id)
         .filter(id => id === 'locked' || id === 'live')
     const live = fades()

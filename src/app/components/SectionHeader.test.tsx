@@ -128,7 +128,7 @@ describe('the count beside a section’s title', function () {
           '[data-testid="settings-pill-count"]'
         )!
       const copies = (): HTMLElement[] =>
-        [...pill().firstElementChild!.children] as HTMLElement[]
+        [...copyOf(title(before)).view.parentElement!.children] as HTMLElement[]
       expect(copies()).length(1)
       expect(copyOf(title(before)).opacity).equals(1)
       await layOutAll(24)
