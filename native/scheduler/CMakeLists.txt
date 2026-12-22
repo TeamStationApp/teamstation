@@ -33,7 +33,8 @@ add_library(scheduler_core STATIC
   Json.cpp
   Matchups.cpp
   Model.cpp
-  Placement.cpp)
+  Placement.cpp
+  PracticeModel.cpp)
 target_include_directories(scheduler_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(scheduler_core SYSTEM PUBLIC
   "${HIGHS_SOURCE}/highs" "${HIGHS_BUILD}")
@@ -83,7 +84,7 @@ if(EMSCRIPTEN)
     "SHELL:-s ALLOW_MEMORY_GROWTH=1"
     "SHELL:-s MAXIMUM_MEMORY=4GB"
     "SHELL:-s STACK_SIZE=8MB"
-    "SHELL:-s EXPORTED_FUNCTIONS=_scheduler_build,_scheduler_free,_malloc,_free"
+    "SHELL:-s EXPORTED_FUNCTIONS=_scheduler_build,_scheduler_solve_practice_week,_scheduler_free,_malloc,_free"
     "SHELL:-s EXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,ccall"
     "SHELL:-s INCOMING_MODULE_JS_API=instantiateWasm,locateFile,print,printErr")
   # The pause at the time limit: `scheduler_decide` is the one import that

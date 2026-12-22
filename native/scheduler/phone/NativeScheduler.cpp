@@ -18,6 +18,7 @@
 #include "BuildControl.h"
 #include "Engine.h"
 #include "Outbox.h"
+#include "PracticeModel.h"
 
 namespace facebook::react {
 
@@ -38,7 +39,8 @@ std::mutex building;
 // against another runtime.
 struct JsSide {
   jsi::Value resolve;
-  jsi::Function onProgress;
+  // None for a practice week, which reports nothing as it runs.
+  std::optional<jsi::Function> onProgress;
 };
 
 using teamstation::scheduler::Control;
@@ -84,17 +86,15 @@ bool startThread(std::function<void()> job) {
   return true;
 }
 
-// The engine's answer, whatever happens: nothing escapes the build thread.
-std::string answer(
-    const std::string &request,
-    Control &control,
-    const std::function<void(std::string)> &emit) {
+using Emit = std::function<void(std::string)>;
+// What a build's thread runs: its answer, telling `Emit` each event.
+using Work = std::function<std::string(Control &, const Emit &)>;
+
+// The work's answer, whatever happens: nothing escapes the build thread.
+std::string answer(const Work &work, Control &control, const Emit &emit) {
   try {
     const std::lock_guard<std::mutex> lock(building);
-    teamstation::scheduler::Reporter reporter;
-    reporter.emit = [&emit](const std::string &event) { emit(event); };
-    reporter.decide = [&control] { return control.wait(); };
-    return teamstation::scheduler::buildSchedule(request, control.cancel, reporter);
+    return work(control, emit);
   } catch (...) {
     return R"({"kind":"failure","failure":"broken","message":"The scheduler failed"})";
   }
@@ -118,7 +118,28 @@ jsi::Object NativeScheduler::build(
     jsi::Runtime &rt,
     jsi::String request,
     jsi::Function onProgress) {
-  auto text = std::make_shared<std::string>(request.utf8(rt));
+  return start(
+      rt,
+      std::move(onProgress),
+      [text = request.utf8(rt)](Control &control, const Emit &emit) {
+        teamstation::scheduler::Reporter reporter;
+        reporter.emit = [&emit](const std::string &event) { emit(event); };
+        reporter.decide = [&control] { return control.wait(); };
+        return teamstation::scheduler::buildSchedule(text, control.cancel, reporter);
+      });
+}
+
+jsi::Object NativeScheduler::solvePracticeWeek(jsi::Runtime &rt, jsi::String request) {
+  return start(
+      rt, std::nullopt, [text = request.utf8(rt)](Control &control, const Emit &) {
+        return teamstation::scheduler::solvePracticeWeek(text, control.cancel);
+      });
+}
+
+jsi::Object NativeScheduler::start(
+    jsi::Runtime &rt,
+    std::optional<jsi::Function> onProgress,
+    Work work) {
   auto control = std::make_shared<Control>();
   live_->add(control);
   JsSide *js = nullptr;
@@ -153,7 +174,8 @@ jsi::Object NativeScheduler::build(
     outbox->deliver(
         [&rt, js](const std::string &event) {
           try {
-            js->onProgress.call(rt, jsi::String::createFromUtf8(rt, event));
+            if (js->onProgress)
+              js->onProgress->call(rt, jsi::String::createFromUtf8(rt, event));
           } catch (const std::exception &) {
             // A callback that throws loses its event, not the build.
           }
@@ -174,8 +196,8 @@ jsi::Object NativeScheduler::build(
   auto settle = [post](std::string result) { post(true, std::move(result)); };
   auto emit = [post](std::string event) { post(false, std::move(event)); };
   if (js != nullptr &&
-      !startThread([text, control, settle, emit]() {
-        settle(answer(*text, *control, emit));
+      !startThread([work = std::move(work), control, settle, emit]() {
+        settle(answer(work, *control, emit));
       })) {
     settle(R"({"kind":"failure","failure":"broken","message":"The scheduler could not start its thread"})");
   }
