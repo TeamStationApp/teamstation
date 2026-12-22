@@ -1,0 +1,235 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import {
+  animationsSwitch,
+  between,
+  clearOf,
+  columnOf,
+  contrastOf,
+  fadeRead,
+  fieldsOf,
+  keyboardFrame,
+  keyboardGone,
+  named,
+  pathOf,
+  type Picture,
+  placesBetween,
+  pngSize,
+  scaledFrame,
+  screenBoxOf,
+  shiftBetween,
+  shownFrame,
+  wentBack
+} from './pageKeyboard'
+
+const box = (x: number, y: number, width: number, height: number): any => ({
+  x,
+  y,
+  width,
+  height
+})
+const png = (width: number, height: number): Uint8Array => {
+  const bytes = new Uint8Array(32)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(16, width)
+  view.setUint32(20, height)
+  return bytes
+}
+
+describe('the keyboard a phone says it shows', function () {
+  const frame = box(0, 1500, 1080, 924)
+  const shown = { data: { visible: true, state: 'shown', frame } }
+
+  it('scales its frame from the screen’s pixels to the hierarchy’s units', () => {
+    expect(
+      scaledFrame(frame, { width: 1080, height: 2424 }, box(0, 0, 540, 1212))
+    ).deep.equals(box(0, 750, 540, 462))
+  })
+
+  it('reads a frame only of a keyboard at rest', () => {
+    expect(shownFrame(shown)).deep.equals(frame)
+    expect(shownFrame(shown.data)).deep.equals(frame)
+    expect(shownFrame({ data: { ...shown.data, state: 'animating' } })).equals(
+      undefined
+    )
+    expect(shownFrame({ data: { visible: true, state: 'shown' } })).equals(
+      undefined
+    )
+    expect(shownFrame(null)).equals(undefined)
+  })
+
+  it('waits for two frames alike, and fails without one', async () => {
+    const answers = [
+      { data: { state: 'animating' } },
+      { data: { state: 'shown', frame: box(0, 1900, 1080, 924) } },
+      shown,
+      shown
+    ]
+    const device = {
+      keyboardVisible: async () => answers.shift() ?? shown,
+      hierarchy: async () => ({ bounds: box(0, 0, 1080, 2424) }),
+      screenshot: async () => png(1080, 2424)
+    }
+    expect(await keyboardFrame(device)).deep.equals(frame)
+    expect(answers).length(0)
+    let failed: unknown
+    try {
+      await keyboardFrame(
+        { ...device, keyboardVisible: async () => ({ visible: true }) },
+        0
+      )
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).contains('no frame')
+  })
+
+  it('waits for it to go', async () => {
+    const answers = [shown, { data: { visible: false } }]
+    const device = {
+      keyboardVisible: async () => answers.shift(),
+      hierarchy: async () => ({}),
+      screenshot: async () => png(1, 1)
+    }
+    await keyboardGone(device)
+    expect(answers).length(0)
+    let failed: unknown
+    try {
+      await keyboardGone({ ...device, keyboardVisible: async () => shown }, 0)
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).contains('stayed up')
+  })
+
+  it('counts a box clear when it, and the space asked, ends at its top', () => {
+    expect(clearOf(box(0, 1400, 10, 100), frame)).equals(true)
+    expect(clearOf(box(0, 1402, 10, 100), frame)).equals(false)
+    expect(clearOf(box(0, 1300, 10, 100), frame, 126)).equals(false)
+    expect(clearOf(box(0, 1274, 10, 100), frame, 126)).equals(true)
+  })
+
+  it('reads a PNG’s size', () => {
+    expect(pngSize(png(1080, 2424))).deep.equals({ width: 1080, height: 2424 })
+  })
+})
+
+describe('what a phone’s tree says of a page', function () {
+  it('finds the screen, the fields from the top, and a node by its words', () => {
+    const nodes: any[] = [
+      { type: 'Root' },
+      { type: 'FrameLayout', bounds: box(0, 0, 1080, 173) },
+      { type: 'FrameLayout', bounds: box(0, 0, 1080, 2424) },
+      { type: 'EditText', bounds: box(0, 900, 100, 50) },
+      { type: 'EditText', bounds: box(0, 200, 100, 50) },
+      { type: 'EditText', bounds: box(0, 100, 100, 0) },
+      { type: 'TextView', text: 'Demo', bounds: box(0, 10, 5, 5) },
+      { type: 'Button', accessibilityText: 'Send', bounds: box(1, 1, 5, 5) }
+    ]
+    expect(screenBoxOf(nodes).height).equals(2424)
+    expect(fieldsOf(nodes).map(({ y }) => y)).deep.equals([200, 900])
+    expect(named(nodes, 'Demo')?.y).equals(10)
+    expect(named(nodes, 'Send')?.y).equals(1)
+    expect(named(nodes, 'Nothing')).equals(undefined)
+    expect(() => screenBoxOf([])).to.throw('no boxes')
+  })
+
+  describe('Settings’ Remove animations switch', function () {
+    const row = (checked?: unknown): any[] => [
+      {
+        type: 'TextView',
+        text: 'Color inversion',
+        bounds: box(80, 300, 500, 60)
+      },
+      { type: 'Switch', checked: true, bounds: box(900, 300, 120, 80) },
+      {
+        type: 'TextView',
+        text: 'Remove animations',
+        bounds: box(80, 600, 500, 60)
+      },
+      { type: 'TextView', checked: true, bounds: box(80, 660, 500, 40) },
+      { type: 'Switch', checked, bounds: box(900, 610, 120, 80) }
+    ]
+    it('reads it on and off, with where to tap', () => {
+      for (const on of [true, false])
+        for (const said of [on, String(on)])
+          expect(animationsSwitch(row(said))).deep.equals({
+            on,
+            point: '960,650'
+          })
+    })
+    it('answers nothing where the page shows none', () => {
+      expect(animationsSwitch([])).equals(undefined)
+      expect(animationsSwitch(row())).equals(undefined)
+      expect(animationsSwitch(row(true).slice(0, 3))).equals(undefined)
+    })
+  })
+})
+
+describe('what a page did in a recording', function () {
+  const ROWS = { top: 20, bottom: 220 }
+  /** A page of uneven stripes, scrolled `up` rows, `shown` of its contrast. */
+  const picture = (up: number, shown = 1, at = 0): Picture => ({
+    at,
+    columns: [0, 1].map(
+      n =>
+        new Uint8Array(
+          Array.from({ length: 240 }, (_, y) => {
+            const row = y + up
+            const dark = (row * row + n * 7) % 1009 < 330
+            return Math.round(200 - (dark ? 120 : 0) * shown)
+          })
+        )
+    )
+  })
+
+  it('takes a column of a frame as the mean about it', () => {
+    const data = new Uint8Array([0, 10, 20, 30, 40, 50, 60, 70, 80, 90])
+    const frame = { width: 5, height: 2, data }
+    expect([...columnOf(frame, 0.5)]).deep.equals([20, 70])
+    expect([...columnOf(frame, 0, 1)]).deep.equals([10, 60])
+  })
+
+  it('follows the page by what its rows show', () => {
+    expect(shiftBetween(picture(0), picture(0), ROWS, 30)).equals(0)
+    expect(shiftBetween(picture(0), picture(9), ROWS, 30)).equals(9)
+    expect(shiftBetween(picture(9), picture(0), ROWS, 30)).equals(-9)
+    const path = pathOf(
+      [0, 0, 10, 25, 31, 31].map(up => picture(up)),
+      ROWS
+    )
+    expect(path).deep.equals([0, 0, 10, 25, 31, 31])
+    expect(placesBetween(path)).deep.equals([10, 25])
+    expect(placesBetween([0, 0, 31])).deep.equals([])
+  })
+
+  it('says how far a path went back', () => {
+    expect(wentBack([0, 10, 20], 1)).equals(0)
+    expect(wentBack([0, 10, 4, 20], 1)).equals(6)
+    expect(wentBack([20, 10, 0], -1)).equals(0)
+    expect(wentBack([20, 0, 12], -1)).equals(12)
+  })
+
+  it('reads a fade between two places, and a slide as none', () => {
+    const fade = [
+      picture(0),
+      picture(0, 0.5),
+      picture(0, 0),
+      picture(30, 0.5),
+      picture(30)
+    ]
+    expect(contrastOf(fade[2], ROWS)).equals(0)
+    expect(fadeRead(fade, ROWS)).deep.equals({ faded: 3, astray: [] })
+    const slid = fadeRead(
+      [0, 10, 20, 30].map(up => picture(up)),
+      ROWS
+    )
+    expect(slid).deep.equals({ faded: 0, astray: [1, 2] })
+  })
+
+  it('takes the frames between two times', () => {
+    const all = [0, 1, 2, 3].map(at => picture(0, 1, at))
+    expect(between(all, 1, 2).map(({ at }) => at)).deep.equals([1, 2])
+  })
+})

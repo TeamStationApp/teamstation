@@ -14,7 +14,8 @@ import type { WeekdayHours } from '../../common/weeklyHours'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardContent } from './Card'
-import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import { selectAllAfterFocus } from './GridNumberCell'
+import { revealAboveKeyboard } from './revealAboveKeyboard'
 import {
   WEEK_COLUMNS,
   type WeekColumnDay,
@@ -327,10 +328,11 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     },
     []
   )
-  // A phone's keyboard covers the bottom of the screen; a focused field there
-  // scrolls up above it once the keyboard is up.
+  // An iPhone's keyboard covers the bottom of the screen; a focused field
+  // there scrolls up above it once the keyboard is up. On Android the page
+  // does it for every field (`usePageKeyboard`).
   useEffect(() => {
-    if (focusedId == null || Platform.OS === 'web') return
+    if (focusedId == null || Platform.OS !== 'ios') return
     const reveal = (): void => {
       const scroll = latest.current.scrollToKeyboard
       if (scroll != null)

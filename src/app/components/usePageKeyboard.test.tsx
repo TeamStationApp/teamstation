@@ -1,0 +1,1272 @@
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import {
+  AccessibilityInfo,
+  Keyboard,
+  Platform,
+  type ScrollView,
+  TextInput,
+  View
+} from 'react-native'
+
+import { transitionOf } from '../../test/handbackTransition'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { AppHeader } from './AppHeader'
+import { HeaderSlotProvider } from './headerSlot'
+import { markPinned } from './pinnedGlass'
+import { Screen, type ScreenProps } from './Screen'
+import { TabPages, useActiveRef } from './TabPages'
+import { TextField } from './TextField'
+import {
+  type KeyboardRoom,
+  MULTILINE_MIN_REM,
+  usePageKeyboard
+} from './usePageKeyboard'
+
+/*
+ * The page is a model of a phone's: jsdom lays nothing out, so a field's
+ * place, the page's end and the room's layouts come from here, and React
+ * Native's scroll to a field is worked out as React Native does it.
+ */
+
+const HEADER = 72
+const VIEWPORT = 800
+/** 3 rem, a multiline field's line and its padding below, in points. */
+const GAP = 48
+const LINE = 24
+
+interface Field {
+  /** Its top in the scroll content, and its height. */
+  y: number
+  h: number
+}
+interface Asked {
+  id: string
+  extra: number
+  to: number
+}
+
+type Listener = () => void
+
+const wait = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+describe('a page’s side of Android’s keyboard', function () {
+  const platform = Platform.OS
+  // The web's Keyboard, put back after each case; it has no metrics.
+  const keyboard = Object.getOwnPropertyDescriptors(Keyboard)
+  const element = window.HTMLElement.prototype
+  const rect = Object.getOwnPropertyDescriptor(element, 'getBoundingClientRect')
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+  const subscribe = AccessibilityInfo.addEventListener
+  const state = TextInput.State as unknown as {
+    currentlyFocusedInput?: () => unknown
+    blurTextInput: (node: unknown) => void
+  }
+  const inputOf = state.currentlyFocusedInput
+  const blurInput = state.blurTextInput
+
+  let root: Root | undefined
+  let host: HTMLDivElement
+  let listeners: Record<string, Listener[]>
+  let motion: ((reduced: boolean) => void) | undefined
+  let keyboardTop: number | undefined
+  let reduced: boolean
+
+  /** The fields by test id, and the page's own content's height. */
+  let fields: Record<string, Field>
+  let content: number
+  /** A centred page's column. */
+  let column: number
+  /** Whether the room's layouts are reported as they come. */
+  let laying: boolean
+  let laid: { height: number; y: number } | undefined
+  let unheard: number
+  /** Every height and opacity seen, every scroll asked for. */
+  let heights: number[]
+  let fades: number[]
+  let offsets: number[]
+  /** How often the phone had to put the page back at its end. */
+  let clamps: number
+  let asked: Asked[]
+  /** Commits of the page and of a child of it. */
+  let commits: number
+  let childRenders: number
+
+  const byId = (id: string): HTMLElement =>
+    host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+  const room = (): HTMLElement | null =>
+    host.querySelector<HTMLElement>('[data-testid="page-keyboard-room"]')
+  const roomHeight = (): number => {
+    const height = parseFloat(room()?.style.height ?? '')
+    return Number.isNaN(height) ? 0 : height
+  }
+  const columnNode = (): HTMLElement =>
+    host.querySelector<HTMLElement>('[data-breakpoint]')!
+  const scroller = (): HTMLElement => columnNode().parentElement!.parentElement!
+  const opacity = (): number => {
+    const value = columnNode().style.opacity
+    return value === '' ? 1 : Number(value)
+  }
+  const pageEnd = (): number => Math.max(0, content + roomHeight() - VIEWPORT)
+  const scrollTo = (y: number): void => {
+    scroller().scrollTop = y
+    scroller().dispatchEvent(new window.Event('scroll'))
+  }
+
+  beforeEach(() => {
+    Platform.OS = 'android'
+    listeners = {}
+    motion = undefined
+    keyboardTop = undefined
+    reduced = false
+    fields = {}
+    content = 2000
+    column = 0
+    laying = true
+    laid = undefined
+    unheard = 0
+    heights = []
+    fades = []
+    offsets = []
+    clamps = 0
+    asked = []
+    commits = 0
+    childRenders = 0
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      event: string,
+      listener: (on: boolean) => void
+    ) => {
+      if (event === 'reduceMotionChanged') motion = listener
+      return { remove: () => undefined }
+    }) as typeof AccessibilityInfo.addEventListener
+    state.currentlyFocusedInput = () => {
+      const at = document.activeElement
+      return at instanceof window.HTMLInputElement ||
+        at instanceof window.HTMLTextAreaElement
+        ? at
+        : null
+    }
+    // The web's scroll view takes every scroll, and the end of one, for the
+    // drag that puts a keyboard away, and a phone's only a finger's.
+    state.blurTextInput = () => undefined
+    Object.assign(Keyboard, {
+      metrics: () =>
+        keyboardTop == null
+          ? undefined
+          : {
+              screenX: 0,
+              screenY: keyboardTop,
+              width: 400,
+              height: VIEWPORT - keyboardTop
+            },
+      isVisible: () => keyboardTop != null,
+      addListener: (event: string, listener: Listener) => {
+        ;(listeners[event] ??= []).push(listener)
+        return {
+          remove: () => {
+            listeners[event] = listeners[event].filter(one => one !== listener)
+          }
+        }
+      }
+    })
+    Object.defineProperty(element, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement): Partial<DOMRect> {
+        const field = fields[this.dataset.testid ?? '']
+        if (field != null)
+          return {
+            top: field.y - scroller().scrollTop,
+            left: 0,
+            width: 300,
+            height: field.h
+          }
+        if (this === columnNode())
+          return { top: HEADER, left: 0, width: 400, height: column }
+        return { top: 0, left: 0, width: 400, height: VIEWPORT }
+      }
+    })
+  })
+
+  afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    Platform.OS = platform
+    delete (Keyboard as { metrics?: unknown }).metrics
+    Object.defineProperties(Keyboard, keyboard)
+    if (rect == null)
+      delete (element as { getBoundingClientRect?: unknown })
+        .getBoundingClientRect
+    else Object.defineProperty(element, 'getBoundingClientRect', rect)
+    state.currentlyFocusedInput = inputOf
+    state.blurTextInput = blurInput
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+  })
+
+  function Child(): null {
+    childRenders++
+    return null
+  }
+
+  /** React Native's own scroll of a field to the keyboard. */
+  const standIn = (): void => {
+    const node = scroller() as unknown as {
+      scrollResponderScrollNativeHandleToKeyboard: (
+        input: HTMLElement,
+        extra: number,
+        never: boolean
+      ) => void
+    }
+    node.scrollResponderScrollNativeHandleToKeyboard = (input, extra) => {
+      const id = input.dataset.testid!
+      const { y, h } = fields[id]
+      const to = Math.max(0, y + h - keyboardTop! + extra)
+      asked.push({ id, extra, to })
+      scrollTo(Math.min(to, pageEnd()))
+    }
+  }
+
+  async function draw(node: React.ReactElement): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <HeaderSlotProvider headerHeight={HEADER} onHandoff={() => undefined}>
+            <React.Profiler
+              id="page"
+              onRender={() => {
+                commits++
+              }}
+            >
+              {node}
+            </React.Profiler>
+          </HeaderSlotProvider>
+        </ThemeProvider>
+      )
+    })
+    if (host.querySelector('[data-breakpoint]') != null) standIn()
+    await run(20)
+  }
+
+  /** A page of `fields`, multiline where `long` names them. */
+  async function mount(
+    given: Record<string, Field>,
+    props: Partial<ScreenProps> = {},
+    long: string[] = []
+  ): Promise<void> {
+    fields = given
+    await draw(
+      <Screen {...props}>
+        <Child />
+        {Object.keys(given).map(id => (
+          <TextInput key={id} testID={id} multiline={long.includes(id)} />
+        ))}
+      </Screen>
+    )
+  }
+
+  /** Reports the room's layout, as the phone does once it has mounted it. */
+  function layOut(height = roomHeight()): void {
+    const node = room() as unknown as {
+      __reactLayoutHandler?: (event: object) => void
+    } | null
+    if (node?.__reactLayoutHandler == null) {
+      unheard++
+      return
+    }
+    laid = { height, y: content }
+    node.__reactLayoutHandler({
+      nativeEvent: { layout: { x: 0, y: content, width: 400, height } }
+    })
+  }
+
+  /** Lets `ms` pass, the phone laying out and clamping the page as it goes. */
+  async function run(ms: number): Promise<void> {
+    const until = performance.now() + ms
+    do {
+      await act(async () => {
+        await wait(4)
+        if (room() == null) return
+        const height = roomHeight()
+        if (heights.at(-1) !== height) heights.push(height)
+        if (fades.at(-1) !== opacity()) fades.push(opacity())
+        if (scroller().scrollTop > pageEnd() + 1) {
+          clamps++
+          scrollTo(pageEnd())
+        }
+        const at = scroller().scrollTop
+        if (offsets.at(-1) !== at) offsets.push(at)
+        const known = laid ?? { height: 0, y: content }
+        if (laying && (known.height !== height || known.y !== content)) layOut()
+      })
+    } while (performance.now() < until)
+  }
+
+  const tell = async (event: string): Promise<void> => {
+    await act(async () => {
+      for (const listener of [...(listeners[event] ?? [])]) listener()
+    })
+  }
+  async function show(top: number, ms = 120): Promise<void> {
+    keyboardTop = top
+    await tell('keyboardDidShow')
+    await run(ms)
+  }
+  async function hide(ms = 400): Promise<void> {
+    keyboardTop = undefined
+    await tell('keyboardDidHide')
+    await run(ms)
+  }
+  async function focus(id: string, ms = 40): Promise<void> {
+    await act(async () => {
+      byId(id).focus()
+    })
+    await run(ms)
+  }
+  /** What React was given for the column, as `name`. */
+  const columnProp = (name: string): unknown => {
+    const node = columnNode() as unknown as Record<string, any>
+    const key = Object.keys(node).find(k => k.startsWith('__reactFiber$'))!
+    let fiber = node[key]
+    while (fiber != null) {
+      if (fiber.stateNode === scroller()) return undefined
+      if (fiber.memoizedProps?.[name] != null) return fiber.memoizedProps[name]
+      fiber = fiber.return
+    }
+    return undefined
+  }
+  /** A tap `y` points down `target`, which focuses it if it has no focus. */
+  async function tap(target: string | HTMLElement, y: number): Promise<void> {
+    const node = typeof target === 'string' ? byId(target) : target
+    await act(async () => {
+      ;(columnProp('onTouchEnd') as (event: object) => void)({
+        target: node,
+        nativeEvent: { locationY: y }
+      })
+      if (document.activeElement !== node) node.focus()
+    })
+    await run(40)
+  }
+  /** Gives a field `by` more height, and the page with it. */
+  async function grow(id: string, by: number, ms = 40): Promise<void> {
+    fields[id] = { ...fields[id], h: fields[id].h + by }
+    content += by
+    await run(ms)
+  }
+  /** Where a field's foot is in the window. */
+  const foot = (id: string): number =>
+    fields[id].y + fields[id].h - scroller().scrollTop
+  const strictlyBetween = (all: number[], a: number, b: number): number[] =>
+    all.filter(one => one > Math.min(a, b) && one < Math.max(a, b))
+  /** Forgets what was seen so far. */
+  const forget = (): void => {
+    heights = heights.slice(-1)
+    fades = fades.slice(-1)
+    offsets = offsets.slice(-1)
+    clamps = 0
+    asked = []
+  }
+
+  describe('with motion', function () {
+    // U1
+    it('opens room for what the keyboard covers, and scrolls the field once it is laid out', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      laying = false
+      await focus('low')
+      expect(heights).deep.equals([0])
+      await show(500)
+      // The height is there, in one step, and nothing has scrolled yet.
+      expect(heights).deep.equals([0, 300])
+      expect(asked).deep.equals([])
+      await act(async () => {
+        layOut()
+      })
+      await run(40)
+      expect(asked).deep.equals([{ id: 'low', extra: GAP, to: 296 }])
+      expect(foot('low')).equals(500 - GAP)
+      laying = true
+      await run(700)
+      expect(asked).length(1)
+    })
+
+    // U2
+    it('scrolls nothing for a field clear by more than its space, and does for one short of it', async () => {
+      await mount({ clear: { y: 380, h: 48 }, close: { y: 430, h: 48 } })
+      await focus('clear')
+      await show(500)
+      expect(roomHeight()).equals(300)
+      expect(asked).deep.equals([])
+      // 478 of 500: clear itself, its 3 rem not.
+      await focus('close')
+      expect(asked.map(one => one.id)).deep.equals(['close'])
+      expect(foot('close')).equals(500 - GAP)
+    })
+
+    // U3
+    it('scrolls a second field at once with the keyboard already up', async () => {
+      await mount({ first: { y: 300, h: 48 }, second: { y: 700, h: 48 } })
+      await focus('first')
+      await show(500)
+      forget()
+      await focus('second')
+      expect(asked).deep.equals([{ id: 'second', extra: GAP, to: 296 }])
+      expect(heights).deep.equals([300])
+    })
+
+    // U4
+    it('grows at once for a taller keyboard and reveals again', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      await show(500)
+      forget()
+      await show(400)
+      expect(heights).deep.equals([300, 400])
+      expect(asked).deep.equals([{ id: 'low', extra: GAP, to: 396 }])
+    })
+
+    it('brings a page past its new end down in motion for a shorter keyboard, scrolling nothing', async () => {
+      content = 1000
+      await mount({ low: { y: 900, h: 48 } })
+      await focus('low')
+      await show(400)
+      expect(scroller().scrollTop).equals(596)
+      forget()
+      await show(600, 320)
+      expect(strictlyBetween(heights, 400, 200)).length.greaterThan(1)
+      expect(roomHeight()).equals(200)
+      expect(strictlyBetween(offsets, 596, 400)).length.greaterThan(1)
+      expect(scroller().scrollTop).equals(400)
+      expect(asked).deep.equals([])
+    })
+
+    it('cuts the room at once for a shorter keyboard under a page not past its end', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      await show(400)
+      forget()
+      await show(600, 200)
+      expect(heights).deep.equals([400, 200])
+      expect(offsets).length(1)
+      expect(asked).deep.equals([])
+    })
+
+    // U5
+    it('closes from the part in view, in motion, with one render, and opens again for a focus on the way', async () => {
+      content = 1000
+      await mount({ low: { y: 900, h: 48 } })
+      await focus('low')
+      await show(500)
+      // Its foot 3 rem over the keyboard, of an end at 500.
+      expect(scroller().scrollTop).equals(496)
+      forget()
+      commits = 0
+      await hide()
+      // 496 + 800 - 1000 of the room's 300 is in view.
+      expect(Math.max(...heights.slice(1))).lessThanOrEqual(296)
+      expect(strictlyBetween(heights, 0, 296)).length.greaterThan(1)
+      expect(roomHeight()).equals(0)
+      expect(scroller().scrollTop).equals(200)
+      // The page went ahead of the room, in motion: the phone never had to
+      // put it back at its end.
+      expect(clamps).equals(0)
+      expect(strictlyBetween(offsets, 200, 496)).length.greaterThan(1)
+      expect(commits).equals(1)
+      expect(
+        (room() as unknown as { __reactLayoutHandler?: unknown })
+          .__reactLayoutHandler
+      ).equals(undefined)
+      expect(asked).deep.equals([])
+
+      await show(500)
+      await hide(60)
+      expect(strictlyBetween([roomHeight()], 0, 296)).length(1)
+      await show(500)
+      expect(roomHeight()).equals(300)
+      await run(300)
+      expect(roomHeight()).equals(300)
+      expect(foot('low')).equals(500 - GAP)
+    })
+
+    // U6
+    it('leaves the page for a field outside it, in a modal in it, or no longer focused', async () => {
+      fields = {
+        outside: { y: 700, h: 48 },
+        dialog: { y: 700, h: 48 },
+        page: { y: 700, h: 48 }
+      }
+      await draw(
+        <View>
+          <TextInput testID="outside" />
+          <Screen>
+            <View testID="modal">
+              <TextInput testID="dialog" />
+            </View>
+            <TextInput testID="page" />
+          </Screen>
+        </View>
+      )
+      Object.defineProperty(byId('modal'), 'nodeName', {
+        value: 'RN:ModalHostView'
+      })
+      await focus('outside')
+      await show(500)
+      await hide()
+      await focus('dialog')
+      await show(500)
+      await hide()
+      await focus('page')
+      await act(async () => {
+        byId('page').blur()
+      })
+      await show(500)
+      expect(heights).deep.equals([0])
+      expect(asked).deep.equals([])
+    })
+
+    // U7
+    it('makes no room for a keyboard that covers none of the page', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      await show(VIEWPORT)
+      await show(VIEWPORT + 40)
+      expect(heights).deep.equals([0])
+      expect(asked).deep.equals([])
+    })
+
+    // U8
+    it('eases the whole room under a short centred card', async () => {
+      column = 300
+      content = VIEWPORT
+      await mount({ code: { y: 400, h: 48 } }, { centreContent: true })
+      await focus('code')
+      await show(500, 120)
+      const early = asked.length
+      await run(250)
+      expect(strictlyBetween(heights, 0, 300)).length.greaterThan(2)
+      expect(roomHeight()).equals(300)
+      // Revealed at the full height, not on the way.
+      expect(early).equals(0)
+      forget()
+      // A taller keyboard and a shorter one both take their time.
+      await show(420, 320)
+      expect(strictlyBetween(heights, 300, 380)).length.greaterThan(1)
+      forget()
+      await show(560, 320)
+      expect(strictlyBetween(heights, 380, 240)).length.greaterThan(1)
+      expect(roomHeight()).equals(240)
+    })
+
+    it('eases only what moves a taller centred card, and the rest at once', async () => {
+      // 128 of free space over and under it.
+      column = VIEWPORT - HEADER - 128
+      content = VIEWPORT
+      await mount({ code: { y: 700, h: 48 } }, { centreContent: true })
+      await focus('code')
+      await show(500, 320)
+      const eased = strictlyBetween(heights, 0, 128)
+      expect(eased).length.greaterThan(2)
+      expect(strictlyBetween(heights, 128, 300)).deep.equals([])
+      expect(heights.at(-1)).equals(300)
+      expect(asked).length(1)
+    })
+
+    it('makes the whole room at once under a centred card with no space to give', async () => {
+      column = 900
+      content = 972
+      await mount({ code: { y: 700, h: 48 } }, { centreContent: true })
+      await focus('code')
+      await show(500)
+      expect(heights).deep.equals([0, 300])
+      expect(asked).length(1)
+    })
+
+    // U9
+    it('adds nothing to a page on iOS or the web', async () => {
+      for (const os of ['ios', 'web'] as const) {
+        Platform.OS = os
+        const ref = React.createRef<React.ComponentRef<typeof ScrollView>>()
+        const before = Object.values(listeners).flat().length
+        await mount({ low: { y: 700, h: 48 } }, { scrollRef: ref })
+        expect(room(), os).equals(null)
+        expect(ref.current, os).equals(scroller())
+        for (const name of ['onFocus', 'onTouchEnd'])
+          expect(columnProp(name), `${os} ${name}`).equals(undefined)
+        await focus('low')
+        await show(500)
+        expect(asked, os).deep.equals([])
+        expect(Object.values(listeners).flat().length, os).equals(before)
+        await act(async () => root?.unmount())
+        root = undefined
+        keyboardTop = undefined
+      }
+    })
+
+    // U10
+    it('sets and lets go of the caller’s own ref, with and without a paged list', async () => {
+      for (const pagedList of [false, true]) {
+        const ref = React.createRef<React.ComponentRef<typeof ScrollView>>()
+        await mount({ low: { y: 700, h: 48 } }, { scrollRef: ref, pagedList })
+        expect(ref.current).equals(scroller())
+        await act(async () => root?.unmount())
+        root = undefined
+        expect(ref.current).equals(null)
+
+        const seen: unknown[] = []
+        await mount(
+          { low: { y: 700, h: 48 } },
+          {
+            pagedList,
+            scrollRef: node => {
+              seen.push(node)
+              return () => {
+                seen.push('released')
+              }
+            }
+          }
+        )
+        expect(seen).deep.equals([scroller()])
+        await focus('low')
+        await show(500)
+        expect(asked).length(1)
+        asked = []
+        await act(async () => root?.unmount())
+        root = undefined
+        expect(seen.at(-1)).equals('released')
+        keyboardTop = undefined
+      }
+    })
+
+    it('hears a plain callback ref’s null, and lets go of a page sliding out', async () => {
+      const seen: unknown[] = []
+      const ref = (node: unknown): void => {
+        seen.push(node)
+      }
+      const next = React.createRef<React.ComponentRef<typeof ScrollView>>()
+      // A plain view: the web's scroll view does not hear a ref change hands.
+      const Page = (props: {
+        node: ScreenProps['scrollRef']
+      }): React.ReactElement => {
+        const { scrollRef } = usePageKeyboard(useActiveRef(props.node))
+        return <View ref={scrollRef} />
+      }
+      const pages = (page: string, index: number): React.ReactElement => (
+        <TabPages page={page} index={index} fill>
+          <Page key={page} node={page === 'one' ? ref : next} />
+        </TabPages>
+      )
+      await draw(pages('one', 0))
+      expect(seen).length(1)
+      expect(seen[0]).not.equals(null)
+      await draw(pages('two', 1))
+      // The arriving page is drawn first.
+      for (let turn = 0; turn < 50 && seen.at(-1) != null; turn++) await run(20)
+      expect(seen.at(-1)).equals(null)
+      expect(next.current).not.equals(null)
+    })
+
+    // U11
+    it('stops listening as it unmounts', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      expect(Object.values(listeners).flat()).length(2)
+      await focus('low')
+      await show(500)
+      await act(async () => root?.unmount())
+      root = undefined
+      expect(Object.values(listeners).flat()).length(0)
+    })
+
+    // U12
+    it('renders the room for a keyboard, and nothing of the page', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      const before = childRenders
+      await focus('low')
+      await show(500)
+      await hide()
+      expect(childRenders).equals(before)
+    })
+
+    // U13
+    it('reveals a field again as it grows by a line, once for each', async () => {
+      await mount({ note: { y: 600, h: 96 } }, {}, ['note'])
+      await focus('note')
+      await show(500)
+      forget()
+      for (let line = 1; line <= 3; line++) {
+        await grow('note', LINE)
+        expect(asked).length(line)
+        expect(foot('note')).equals(500 - GAP)
+      }
+      // The page gets longer below the field: its own height is as it was.
+      content += 100
+      await run(60)
+      expect(asked).length(3)
+    })
+
+    // U14
+    it('reveals though the phone lays the room out half a point short', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      laying = false
+      await focus('low')
+      await show(500)
+      await act(async () => {
+        layOut(299.5)
+      })
+      await run(40)
+      expect(asked).length(1)
+      // `onLayout` was there for every height the room was given.
+      expect(unheard).equals(0)
+    })
+
+    it('reveals though no layout ever comes', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      laying = false
+      await focus('low')
+      await show(500, 300)
+      expect(asked).deep.equals([])
+      await run(400)
+      expect(asked).length(1)
+    })
+
+    // U18
+    it('cuts a closing room from where the page is as the worklet runs', async () => {
+      content = 1000
+      await mount({ low: { y: 900, h: 48 } })
+      await focus('low')
+      await show(500)
+      forget()
+      keyboardTop = undefined
+      await act(async () => {
+        for (const listener of listeners.keyboardDidHide) listener()
+        // The drag that dismissed the keyboard goes on.
+        scrollTo(300)
+      })
+      await run(400)
+      // 300 + 800 - 1000: a third of the room is in view.
+      expect(Math.max(...heights.slice(1))).lessThanOrEqual(100)
+      expect(roomHeight()).equals(0)
+    })
+
+    it('tells a pinned head of the room, and of its closing until it has settled', async () => {
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      const told = {
+        held: shared(0),
+        shrinking: shared(false),
+        pinned: shared(60)
+      }
+      content = 1000
+      await mount(
+        { low: { y: 900, h: 48 } },
+        { keyboardRoom: told as unknown as KeyboardRoom }
+      )
+      await focus('low')
+      await show(500)
+      expect(told.held.value).equals(300)
+      expect(told.shrinking.value).equals(false)
+      await hide(100)
+      expect(told.shrinking.value).equals(true)
+      expect(told.held.value).equals(300)
+      await run(400)
+      expect(told.shrinking.value).equals(false)
+      expect(told.held.value).equals(0)
+      // A room whose last layout never comes is let go all the same.
+      await show(500)
+      laying = false
+      await hide(400)
+      expect(told.shrinking.value).equals(true)
+      await run(800)
+      expect(told.shrinking.value).equals(false)
+      expect(told.held.value).equals(0)
+    })
+  })
+
+  describe('a field taller than the space', function () {
+    /** The space between the header and the keyboard is 428, 380 less 3 rem. */
+    const TOP = 500
+    const mountLong = async (
+      field: Field,
+      props: Partial<ScreenProps> = {}
+    ): Promise<void> => {
+      content = 3000
+      await mount({ note: field }, props, ['note'])
+    }
+    /** Pills a head keeps pinned under the header, 60 tall. */
+    const pills = (): Partial<ScreenProps> => ({
+      keyboardRoom: {
+        held: { value: 0 },
+        shrinking: { value: false },
+        pinned: { value: 60 }
+      } as unknown as KeyboardRoom
+    })
+
+    // U16
+    it('leaves a tapped line that is clear, and brings one behind the keyboard above it', async () => {
+      await mountLong({ y: 100, h: 700 })
+      await tap('note', 200)
+      await show(TOP)
+      expect(asked).deep.equals([])
+      // A line 100 below the keyboard's top.
+      await tap('note', 500)
+      await act(async () => {
+        byId('note').blur()
+      })
+      await tap('note', 500)
+      expect(asked).length(1)
+      expect(fields.note.y + 500 + LINE - scroller().scrollTop).equals(
+        TOP - GAP
+      )
+      expect(foot('note')).greaterThan(TOP)
+      forget()
+      await show(TOP - 100)
+      expect(asked).length(1)
+      expect(fields.note.y + 500 + LINE - scroller().scrollTop).equals(
+        TOP - 100 - GAP
+      )
+    })
+
+    it('counts the pinned pills in the space, and holds the foot of one focused without a tap', async () => {
+      // 360 and its 3 rem fit in 428, and not in 368.
+      await mountLong({ y: 300, h: 360 }, pills())
+      await tap('note', 100)
+      await show(TOP)
+      expect(asked).deep.equals([])
+      await act(async () => root?.unmount())
+      root = undefined
+      keyboardTop = undefined
+      await mountLong({ y: 300, h: 360 })
+      await tap('note', 100)
+      await show(TOP)
+      expect(foot('note')).equals(TOP - GAP)
+      await act(async () => root?.unmount())
+      root = undefined
+      keyboardTop = undefined
+      await mountLong({ y: 100, h: 700 })
+      await focus('note')
+      await show(TOP)
+      expect(foot('note')).equals(TOP - GAP)
+    })
+
+    // U17
+    it('moves the held line with each line added, and scrolls only once it reaches the space', async () => {
+      await mountLong({ y: 100, h: 700 })
+      await tap('note', 280)
+      await show(TOP)
+      // Its foot at 404 of 452: two lines are clear, the third is not.
+      for (const scrolls of [0, 0, 1, 2]) {
+        await grow('note', LINE)
+        expect(asked, `${fields.note.h} tall`).length(scrolls)
+      }
+      expect(scroller().scrollTop).equals(2 * LINE)
+    })
+
+    it('goes on holding a line tapped while the field still fitted', async () => {
+      await mountLong({ y: 100, h: 330 })
+      await tap('note', 30)
+      await show(TOP)
+      expect(asked).deep.equals([])
+      for (let line = 0; line < 5; line++) await grow('note', LINE)
+      // It outgrew the space with the line it was tapped on in view.
+      expect(asked.at(-1)?.to ?? 0).lessThan(60)
+      expect(foot('note')).greaterThan(TOP - GAP)
+    })
+
+    it('holds the foot of a field first tapped while empty, or cleared and typed full again', async () => {
+      await mountLong({ y: 100, h: 96 })
+      await tap('note', 5)
+      await show(TOP)
+      while (fields.note.h < 600) await grow('note', LINE, 20)
+      expect(foot('note')).equals(TOP - GAP)
+      forget()
+      await grow('note', LINE)
+      expect(asked).length(1)
+      expect(foot('note')).equals(TOP - GAP)
+
+      // Tapped on its second line, cleared, and typed full with no new tap.
+      await tap('note', 40)
+      await grow('note', 96 - fields.note.h)
+      while (fields.note.h < 600) await grow('note', LINE, 20)
+      expect(foot('note')).equals(TOP - GAP)
+    })
+
+    it('keeps the height it goes by the one a multiline field is drawn at', async () => {
+      await draw(
+        <Screen>
+          <TextField
+            label="Notes"
+            testID="notes"
+            multiline
+            value=""
+            onChangeText={() => undefined}
+          />
+        </Screen>
+      )
+      expect(getComputedStyle(byId('notes')).minHeight).equals(
+        `${MULTILINE_MIN_REM * 16}px`
+      )
+    })
+
+    it('holds a line tapped later, and not a touch outside the field', async () => {
+      await mountLong({ y: 100, h: 700 })
+      await tap('note', 200)
+      await show(TOP)
+      await tap('note', 300)
+      // 424 + 24 is clear; one more is not.
+      await grow('note', LINE)
+      expect(asked).deep.equals([])
+      await grow('note', LINE)
+      expect(asked).length(1)
+      forget()
+      await act(async () => {
+        ;(columnProp('onTouchEnd') as (event: object) => void)({
+          target: columnNode(),
+          nativeEvent: { locationY: 10 }
+        })
+      })
+      await grow('note', LINE)
+      expect(asked).length(1)
+    })
+
+    it('holds the line tapped in the field it last had, whose focus is told after the touch', async () => {
+      await mountLong({ y: 100, h: 700 })
+      await focus('note')
+      await show(TOP)
+      expect(foot('note')).equals(TOP - GAP)
+      await act(async () => {
+        byId('note').blur()
+      })
+      await hide()
+      await act(async () => {
+        scroller().scrollTop = 0
+      })
+      await run(40)
+      forget()
+      // A press focuses the field as the touch ends, and the page hears of
+      // the focus only after both.
+      const late = (event: Event): void => {
+        event.stopImmediatePropagation()
+      }
+      window.addEventListener('focusin', late, true)
+      window.addEventListener('focus', late, true)
+      try {
+        await act(async () => {
+          TextInput.State.focusTextInput(byId('note') as never)
+        })
+      } finally {
+        window.removeEventListener('focusin', late, true)
+        window.removeEventListener('focus', late, true)
+      }
+      await tap('note', 40)
+      await act(async () => {
+        ;(columnProp('onFocus') as () => void)()
+      })
+      await run(40)
+      await show(TOP)
+      expect(asked).deep.equals([])
+      expect(foot('note')).greaterThan(TOP)
+    })
+
+    // U20 (a)
+    it('brings a cleared field back under the header, and never to a negative place', async () => {
+      for (const props of [{}, pills()]) {
+        await mountLong({ y: 600, h: 700 }, props)
+        await focus('note')
+        await show(TOP)
+        expect(foot('note')).equals(TOP - GAP)
+        forget()
+        await grow('note', 96 - 700)
+        expect(asked).length(1)
+        expect(foot('note')).equals(TOP - GAP)
+        await act(async () => root?.unmount())
+        root = undefined
+        keyboardTop = undefined
+      }
+      await mountLong({ y: 100, h: 700 })
+      await focus('note')
+      await show(TOP)
+      forget()
+      await grow('note', 96 - 700)
+      expect(asked.map(one => one.to)).deep.equals([0])
+      expect(scroller().scrollTop).equals(0)
+    })
+
+    // U20 (b)
+    it('scrolls back once as lines are deleted from the end, by the fit or the line behind the header', async () => {
+      for (const tall of [700, 1200]) {
+        for (const under of [HEADER, HEADER + 60]) {
+          await mountLong({ y: 600, h: tall }, under === HEADER ? {} : pills())
+          await focus('note')
+          await show(TOP)
+          forget()
+          let deleted = 0
+          while (asked.length === 0 && deleted < 40) {
+            await grow('note', -LINE, 24)
+            deleted++
+          }
+          const space = TOP - under - GAP
+          const fit = Math.ceil((tall - space) / LINE)
+          // Its last line has just gone behind the header, or the pills.
+          const behind = Math.ceil((452 - 36 - under + 1) / LINE)
+          expect(deleted).equals(Math.min(fit, behind))
+          expect(fit < behind).equals(tall === 700 && under === HEADER)
+          expect(foot('note')).equals(TOP - GAP)
+          await grow('note', -LINE)
+          expect(asked).length(1)
+          await act(async () => root?.unmount())
+          root = undefined
+          keyboardTop = undefined
+        }
+      }
+    })
+
+    // U20 (c)
+    it('holds the joined line under a field that stays too tall, never leaving the field', async () => {
+      await mountLong({ y: 100, h: 900 })
+      await focus('note')
+      await show(TOP)
+      const at = scroller().scrollTop
+      // A line whose top is just under the header.
+      const line = at + HEADER - fields.note.y + LINE + 4
+      await tap('note', line)
+      forget()
+      await grow('note', -LINE)
+      expect(asked).length(1)
+      expect(fields.note.y + line - LINE + LINE - scroller().scrollTop).equals(
+        TOP - GAP
+      )
+      expect(foot('note')).greaterThan(TOP)
+      forget()
+      // More lines than there are above it: the field's first line.
+      await tap('note', 100)
+      await act(async () => {
+        scrollTo(300)
+      })
+      await grow('note', -300)
+      expect(asked).length(1)
+      expect(asked[0].to).equals(0)
+    })
+
+    it('scrolls nothing for a deletion that leaves the top in the space, nor for a drag', async () => {
+      await mountLong({ y: 100, h: 900 })
+      await tap('note', 200)
+      await show(TOP)
+      await grow('note', -LINE)
+      expect(asked).deep.equals([])
+      await act(async () => {
+        scrollTo(400)
+      })
+      await run(60)
+      expect(asked).deep.equals([])
+      await grow('note', -LINE)
+      expect(asked).length(1)
+    })
+  })
+
+  // U15
+  describe('with Reduce Motion', function () {
+    /** The column went out and came back, the room changing once between. */
+    const crossFaded = (
+      from: number,
+      to: number,
+      unseen: number[] = []
+    ): void => {
+      expect(strictlyBetween(heights, from, to)).deep.equals(unseen)
+      expect(roomHeight()).equals(to)
+      expect(Math.min(...fades)).equals(0)
+      expect(fades.at(-1)).equals(1)
+    }
+
+    it('fades the page out and in around each move', async () => {
+      reduced = true
+      content = 1000
+      await mount({ low: { y: 900, h: 48 } })
+      await focus('low')
+      await show(400, 600)
+      // The room opened unseen; the scroll is what faded.
+      crossFaded(0, 400)
+      expect(asked).length(1)
+      expect(offsets).deep.equals([0, 596])
+      forget()
+      await show(600, 700)
+      // What was below the screen went first.
+      crossFaded(400, 200, [396])
+      forget()
+      await hide(900)
+      crossFaded(200, 0)
+    })
+
+    it('fades a centred page, though turned on only once it is mounted', async () => {
+      column = 300
+      content = VIEWPORT
+      await mount({ code: { y: 400, h: 48 } }, { centreContent: true })
+      await act(async () => {
+        motion?.(true)
+      })
+      await focus('code')
+      await show(500, 800)
+      crossFaded(0, 300)
+    })
+
+    it('leaves the page whole for a change that moves nothing, and for a line typed', async () => {
+      reduced = true
+      await mount({ clear: { y: 300, h: 48 }, note: { y: 100, h: 700 } }, {}, [
+        'note'
+      ])
+      await focus('clear')
+      await show(500, 400)
+      expect(fades).deep.equals([1])
+      expect(roomHeight()).equals(300)
+      await focus('note', 600)
+      forget()
+      await grow('note', LINE, 400)
+      expect(asked).length(1)
+      expect(fades).deep.equals([1])
+      // Cleared, the page scrolls back in a fade.
+      forget()
+      await grow('note', 96 - fields.note.h, 700)
+      expect(asked).length(1)
+      expect(Math.min(...fades)).equals(0)
+      expect(fades.at(-1)).equals(1)
+    })
+
+    it('makes a second move while the page is still out', async () => {
+      reduced = true
+      content = 1000
+      await mount({ low: { y: 900, h: 48 }, lower: { y: 940, h: 48 } })
+      await focus('low')
+      await show(400, 60)
+      // Leaving: this one joins it.
+      await focus('lower', 90)
+      await focus('low', 700)
+      expect(asked.length).greaterThan(1)
+      expect(fades.at(-1)).equals(1)
+      expect(foot('low')).lessThanOrEqual(400 - GAP)
+    })
+  })
+
+  // U19
+  describe('under a header whose glass a pinned band carries', function () {
+    const band = {}
+    const header = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="app-header"]')!
+    const line = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="app-header-line"]')!
+    /** Whether the header draws its own fill and line now. */
+    const own = (): boolean =>
+      header().style.backgroundColor !== '' &&
+      getComputedStyle(line()).opacity === '1'
+    let bare: number[]
+    let headerCommits: number
+
+    async function page(): Promise<void> {
+      reduced = true
+      content = 1000
+      fields = { low: { y: 900, h: 48 } }
+      await draw(
+        <View>
+          <React.Profiler
+            id="header"
+            onRender={() => {
+              headerCommits++
+            }}
+          >
+            <AppHeader title="Demo" glassHandover />
+          </React.Profiler>
+          <Screen>
+            <TextInput testID="low" />
+          </Screen>
+        </View>
+      )
+    }
+    /** `run`, noting the opacity of every moment the header was bare. */
+    async function watch(ms: number): Promise<void> {
+      const until = performance.now() + ms
+      while (performance.now() < until) {
+        await run(4)
+        if (!own()) bare.push(opacity())
+      }
+    }
+    beforeEach(() => {
+      bare = []
+      headerCommits = 0
+    })
+    afterEach(async () => {
+      await act(async () => {
+        markPinned(band, false)
+      })
+    })
+
+    it('has its own fill for the whole of a fade, and gives it back after', async () => {
+      await page()
+      await act(async () => {
+        markPinned(band, true)
+      })
+      expect(own()).equals(false)
+      await focus('low')
+      keyboardTop = 400
+      await tell('keyboardDidShow')
+      await watch(800)
+      expect(Math.min(...fades)).equals(0)
+      // Bare only with the page whole, before the fade and after it.
+      expect(bare.every(at => at === 1)).equals(true)
+      expect(own()).equals(false)
+      expect(transitionOf(line())).equals('200ms')
+      // The closing lets the band go in the middle: the header keeps its own.
+      bare = []
+      keyboardTop = undefined
+      await tell('keyboardDidHide')
+      await watch(200)
+      await act(async () => {
+        markPinned(band, false)
+      })
+      await watch(800)
+      expect(bare.every(at => at === 1)).equals(true)
+      expect(own()).equals(true)
+    })
+
+    it('takes its fill before a reveal that pins the band itself', async () => {
+      await page()
+      await focus('low')
+      const before = headerCommits
+      keyboardTop = 400
+      await tell('keyboardDidShow')
+      while (asked.length === 0) await watch(8)
+      // Nothing was pinned: the hold rendered nothing in the header.
+      expect(headerCommits).equals(before)
+      await act(async () => {
+        markPinned(band, true)
+      })
+      await watch(20)
+      expect(own()).equals(true)
+      await watch(700)
+      expect(bare.every(at => at === 1)).equals(true)
+      expect(own()).equals(false)
+    })
+
+    it('leaves no hold behind a second fade, or an unmount in the middle of one', async () => {
+      await page()
+      await act(async () => {
+        markPinned(band, true)
+      })
+      await focus('low')
+      await show(400, 150)
+      await show(300, 60)
+      await run(900)
+      expect(own()).equals(false)
+      await show(600, 80)
+      expect(own()).equals(true)
+      await draw(<AppHeader title="Demo" glassHandover />)
+      expect(own()).equals(false)
+    })
+  })
+})
