@@ -989,6 +989,98 @@ describe('the pinned head in a browser', function () {
     }
   })
 
+  for (const [held, how] of [
+    [false, 'a page somebody has scrolled'],
+    [true, 'a page held on its row']
+  ] as const)
+    it(`moves the pills of ${how} with a card that eases, lifting nothing until its end, then measures once`, async function () {
+      const resizes = watchResizes()
+      const saved = {
+        card: LAYOUT.card.height,
+        pills: LAYOUT.pills.top,
+        content: LAYOUT.content.top,
+        row: LAYOUT.row.top
+      }
+      const grow = (by: number): void => {
+        LAYOUT.card.height = saved.card + by
+        LAYOUT.pills.top = saved.pills + by
+        LAYOUT.content.top = saved.content + by
+        LAYOUT.row.top = saved.row + by
+      }
+      try {
+        await mount()
+        await select('schedule', true)
+        if (!held) await setScroll(named('scroller').scrollTop - 200)
+        const at = named('scroller').scrollTop
+        const told = calls.length
+        const card = { target: named('card') }
+        head!.cardBand.ease!(60, 600)
+        for (const by of [20, 40, 60]) {
+          grow(by)
+          const read = await readsDuring(async () => {
+            await resizes.fire([card])
+          })
+          expect(read).not.includes('pills')
+          expect(read).not.includes('column')
+          expect(named('pills').style.top).equals(`${HEADER + PIN_AT + by}px`)
+          expect(named('scroller').scrollTop).equals(at)
+        }
+        expect(calls.length).equals(told)
+        const last = await readsDuring(async () => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 900))
+          })
+        })
+        expect(last.filter(name => name === 'pills')).length(1)
+        expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 60}px`)
+        expect(named('scroller').scrollTop).equals(at)
+        // The ease over, a card that changes is measured in full.
+        grow(0)
+        const full = await readsDuring(async () => {
+          await resizes.fire([card])
+        })
+        expect(full).includes('pills')
+        expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+      } finally {
+        grow(0)
+        resizes.restore()
+      }
+    })
+
+  it('waits for the last of a card’s eases, and for none once it is gone', async function () {
+    const resizes = watchResizes()
+    try {
+      await mount()
+      const settled = await readsDuring(async () => {
+        head!.cardBand.ease!(20, 100)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 40))
+          head!.cardBand.ease!(20, 1000)
+          await new Promise(resolve => setTimeout(resolve, 200))
+        })
+      })
+      expect(settled).not.includes('pills')
+      const last = await readsDuring(async () => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 1200))
+        })
+      })
+      expect(last.filter(name => name === 'pills')).length(1)
+      head!.cardBand.ease!(20, 50)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      expect(
+        await readsDuring(async () => {
+          await new Promise(resolve => setTimeout(resolve, 150))
+        })
+      ).deep.equals([])
+    } finally {
+      resizes.restore()
+    }
+  })
+
   it('takes a page that follows its end to the new end from the content alone as a line grows', async function () {
     const unlay = layOutPage()
     const resizes = watchResizes()
