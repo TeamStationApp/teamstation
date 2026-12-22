@@ -30,7 +30,7 @@ import {
   DateWindowsEditor,
   sameJson
 } from '../components/DateWindowsEditor'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'

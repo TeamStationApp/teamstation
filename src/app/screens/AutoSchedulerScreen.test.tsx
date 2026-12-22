@@ -1445,7 +1445,8 @@ describe('the Auto-Scheduler setup', () => {
       'getBoundingClientRect'
     )
     try {
-      Platform.OS = 'android'
+      // On Android the page does this for every field (`usePageKeyboard`).
+      Platform.OS = 'ios'
       // The keyboard is up, its top 600 points down the window.
       Object.assign(Keyboard, {
         metrics: () => ({ screenX: 0, screenY: 600, width: 400, height: 300 }),

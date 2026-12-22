@@ -491,6 +491,17 @@ describe('seasonStages', () => {
     ).deep.equals(['a', 'b', 'c', 'd'])
   })
 
+  it('gives a root with no box the screen’s, as Android’s has none', async () => {
+    const box = (height: number): any => ({ x: 0, y: 0, width: 1080, height })
+    const [root] = await nodesOf({
+      hierarchy: async () => ({
+        type: 'Root',
+        children: [{ bounds: box(173) }, { bounds: box(2424) }]
+      })
+    })
+    expect(root.bounds).deep.equals(box(2424))
+  })
+
   it('refuses location alerts, and fails when Settings opened', async () => {
     let dismissed = 0
     const m = (texts: string[], refuse = false): any => ({
@@ -627,6 +638,19 @@ describe('seasonStages', () => {
       ['signIn', 'parkAdmin', true],
       ['stopApp', { appId: 'teamstation-ios-id' }],
       ['openLink', { link: 'teamstation-develop://venues/v' }]
+    ])
+    calls.length = 0
+    const onAndroid = await openStageApp(
+      { ...ctx, surface: 'android-app' },
+      'park',
+      'phone'
+    )
+    await onAndroid.visit('/venues/v')
+    expect(onAndroid.appId).equals('teamstation-android-id')
+    expect(calls[0]).deep.equals([
+      'attach',
+      'phone',
+      { platform: 'android', appId: 'teamstation-android-id' }
     ])
     let error: unknown
     await openStageApp({ surface: 'web-chromium' } as any, 'park').catch(

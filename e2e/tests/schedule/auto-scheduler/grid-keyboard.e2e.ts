@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { keyboardFrame } from '../../../rigs/app/pageKeyboard'
 import { apiAs, tokenOf } from '../../../rigs/people/pageSteps'
 import {
   gridError,
@@ -19,10 +20,12 @@ import {
 } from '../../../rigs/schedule/seasonStages'
 
 /**
- * On an iPhone, the season grid's open cell rises above the keyboard, and
+ * On a phone, the season grid's open cell rises above the keyboard, and
  * opening a cell keeps the grid where it was sideways (legacy I3c,
  * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on another cell saves
- * the open one and opens it, wholly in view.
+ * the open one and opens it, wholly in view. On an iPhone the cell asks for
+ * the scroll itself; on Android its page does, whose keyboard is not in the
+ * tree and is asked of Mason instead.
  */
 
 const SELECT_SEASONS = '(?i)step 2: select season schedule constraints'
@@ -102,6 +105,13 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       },
       attempts
     )
+  /** The keyboard's top: the tree's on iOS, Mason's on Android. */
+  const keyboardTop = async (all: Node[]): Promise<number> => {
+    if (ctx.surface === 'android-app') return (await keyboardFrame(m)).y
+    const keyboard = all.find(node => node.type === 'Keyboard')
+    expect(keyboard, 'the keyboard').not.equals(undefined)
+    return keyboard!.bounds!.y
+  }
   // The row low on the screen, where the keyboard will come up over it, as
   // low as the page lets it go.
   await placeRow(0.8, 0.06, 4)
@@ -114,18 +124,17 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       expect: [{ id: inputId('gameMinutes') }],
       readBack: async () => {
         const all = await nodesOf(m)
-        const keyboard = all.find(node => node.type === 'Keyboard')
+        const top = await keyboardTop(all)
         const open = all.find(node => node.id === inputId('gameMinutes'))
-        expect(keyboard, 'the keyboard').not.equals(undefined)
         expect(open?.bounds, 'the open Game MINS cell').not.equals(undefined)
         expect(
           low.bounds!.y + low.bounds!.height,
           'the closed cell’s bottom, under where the keyboard comes up'
-        ).greaterThan(keyboard!.bounds!.y)
+        ).greaterThan(top)
         expect(
           open!.bounds!.y + open!.bounds!.height,
           'the open cell’s bottom, above the keyboard’s top'
-        ).lessThanOrEqual(keyboard!.bounds!.y + 1)
+        ).lessThanOrEqual(top + 1)
       }
     },
     m
@@ -144,7 +153,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   const grid = (): Node | undefined =>
     all.find(
       node =>
-        node.type === 'ScrollView' &&
+        (node.type ?? '').endsWith('ScrollView') &&
         inside(
           node,
           all.find(item => item.id === 'season-schedule-grid')
@@ -250,9 +259,10 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/grid-keyboard',
   title:
-    "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+    "On a phone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
   kind: 'e2e',
   covers: [
+    'src/app/components/GridNumberCell.tsx',
     'src/app/screens/SeasonScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx'
   ],
@@ -262,10 +272,15 @@ export default defineHarness({
   surfaces: {
     'ios-app': {
       devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'admin', needs: ['android-phone'], simulator: 'allowed' }
+      ]
     }
   },
   services: [],
-  apps: ['teamstation-ios'],
+  apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
   minutes: 6,

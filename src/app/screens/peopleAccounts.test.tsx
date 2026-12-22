@@ -126,6 +126,61 @@ describe('account selection screen', () => {
       expect(removed()).equals(1)
     })
   })
+  it('leaves no results at the field’s old place when the page scrolls it above the keyboard, and opens them at its new one', async () => {
+    await openResultsOn('android', async () => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Search users"]'
+      )!
+      const panel = (): HTMLElement | null =>
+        document.querySelector('[data-testid="account-search-results"]')
+      let page: HTMLElement = input
+      while (getComputedStyle(page).overflowY !== 'auto')
+        page = page.parentElement!
+      let top = 500
+      const proto = window.HTMLElement.prototype
+      const rect = Object.getOwnPropertyDescriptor(
+        proto,
+        'getBoundingClientRect'
+      )
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ top, left: 0, width: 300, height: 48 })
+      })
+      const reveal = async (): Promise<void> => {
+        await act(async () => {
+          page.dispatchEvent(new window.Event('scroll'))
+          await new Promise(resolve => setTimeout(resolve, 120))
+        })
+      }
+      try {
+        await reveal()
+        expect(panel()).equals(null)
+        // Focused with its text in it, a search starts at the old place.
+        await act(async () => {
+          input.blur()
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+        await act(async () => {
+          input.focus()
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+        expect(panel()!.style.top).equals('548px')
+        top = 300
+        await reveal()
+        expect(panel()).equals(null)
+        await settle()
+        expect(panel()).equals(null)
+        await fill('Search users', 'Mo')
+        await settle()
+        expect(panel()!.style.top).equals('348px')
+      } finally {
+        if (rect == null)
+          delete (proto as { getBoundingClientRect?: unknown })
+            .getBoundingClientRect
+        else Object.defineProperty(proto, 'getBoundingClientRect', rect)
+      }
+    })
+  })
   it('bounds results above an already-open keyboard and updates after keyboard changes', async () => {
     const getDimensions = Dimensions.get.bind(Dimensions)
     Dimensions.get = () => ({ width: 375, height: 667, scale: 1, fontScale: 1 })

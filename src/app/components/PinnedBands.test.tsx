@@ -12,7 +12,7 @@ import {
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PillBand, PinnedContent } from './PinnedBands'
-import { markPinned } from './pinnedGlass'
+import { holdHeaderGlass, markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
 
@@ -285,6 +285,24 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane().children.length).equals(2)
     expect(shown(pane())).equals('0')
     expect(shown(backdrop())).equals('1')
+  })
+
+  it('keeps its pane and its page as they were while the header is held', async function () {
+    await render()
+    await act(async () => {
+      markPinned(key, true)
+    })
+    const page = {}
+    await act(async () => {
+      holdHeaderGlass(page, true)
+    })
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
+    await act(async () => {
+      holdHeaderGlass(page, false)
+    })
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
   })
 
   it('cross-fades the pane’s glass with the band’s page over 200ms in a handback', async function () {
