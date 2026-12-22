@@ -528,16 +528,22 @@ export async function cancelRunner(s: PhoneScorer): Promise<void> {
  */
 const SCROLL_MS = 300
 
+/** The Overrides sheet's pinned footer button, over the end of its list. */
+const OVERRIDES_BAR = 'Apply Override'
+
 /**
  * Taps a sheet's row once it is in the web view. Safari reports rows
  * scrolled out of sight, even those under its toolbar, so the sheet is
- * scrolled until the row is inside the field's frame first. A numbered
- * player's row ends in its number (`Choose First base Player 6 #6`).
+ * scrolled until the row is inside the field's frame first. The Overrides
+ * sheet pins its Apply Override bar over the end of its list, and Safari
+ * reports a row under that bar too, so a row is touched only above it.
+ * A numbered player's row ends in its number (`Choose First base Player 6 #6`).
  */
 export async function tapInSheet(s: PhoneScorer, label: string): Promise<void> {
   for (let attempt = 0; attempt < 10; attempt++) {
     const g = await s.geometry()
-    const node = (await s.nodes()).find(
+    const nodes = await s.nodes()
+    const node = nodes.find(
       n =>
         (n.text === label || n.text?.startsWith(`${label} #`) === true) &&
         n.enabled !== false
@@ -545,7 +551,11 @@ export async function tapInSheet(s: PhoneScorer, label: string): Promise<void> {
     if (node?.bounds == null) throw new Error(`Missing sheet row ${label}`)
     const b = node.bounds
     const top = g.field.y + 160
-    const bottom = g.field.y + g.field.height - 25
+    const fieldBottom = g.field.y + g.field.height - 25
+    const bar =
+      label === OVERRIDES_BAR ? undefined : overridesBar(nodes, g.field)
+    // The 12-pt margin is the roster sheet's, above its own footer.
+    const bottom = bar == null ? fieldBottom : Math.min(fieldBottom, bar.y - 12)
     if (b.y >= top && b.y + b.height / 2 <= bottom) {
       await s.touch(center(b))
       return
@@ -564,6 +574,21 @@ export async function tapInSheet(s: PhoneScorer, label: string): Promise<void> {
     )
   }
   throw new Error(`Cannot scroll to sheet row ${label}`)
+}
+
+/**
+ * The Overrides sheet's Apply Override bar when it is on the screen, enabled
+ * or not (it is disabled until a change is made): the topmost such node.
+ */
+function overridesBar(nodes: Node[], field: Bounds): Bounds | undefined {
+  let bar: Bounds | undefined
+  for (const node of nodes) {
+    const b = node.bounds
+    if (node.text !== OVERRIDES_BAR || b == null) continue
+    if (b.y + b.height <= field.y || b.y >= field.y + field.height) continue
+    if (bar == null || b.y < bar.y) bar = b
+  }
+  return bar
 }
 
 /**
