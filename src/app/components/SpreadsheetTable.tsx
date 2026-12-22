@@ -664,6 +664,9 @@ function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
           to,
           shown ? COLUMN_COMES : COLUMN_GOES,
           done => {
+            // Said here: the worklets plugin prepares only a callback given to
+            // `withTiming` by name, and the phones run this on the UI thread.
+            'worklet'
             if (done === true && to === 0) scheduleOnRN(gone, key)
           }
         )
