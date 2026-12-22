@@ -1,3 +1,8 @@
+import {
+  DEFAULT_HARD_HIT_MPH,
+  MAX_HARD_HIT_MPH,
+  MIN_HARD_HIT_MPH
+} from '../../common/hardHit'
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import {
   CATCHER_COUNTS_AS_CHOICES,
@@ -461,6 +466,22 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
                 "How the public reads this level's player names. Null is Default, which inherits from the divisions and leagues that manage it. Group detail answers the stored value, the resolved format and the levels it was inherited from."
             },
             playingTimeRules: playingTimeRulesSchema,
+            hardHitMph: {
+              type: ['integer', 'null'],
+              minimum: MIN_HARD_HIT_MPH,
+              maximum: MAX_HARD_HIT_MPH,
+              description: `A division only (400 on a team or a league): the exit velocity, in mph, at which a ball a radar read counts as hard hit in its games' stats. \`null\` is the default, ${DEFAULT_HARD_HIT_MPH}. A change counts the division's games with a radar reading again. Group detail answers the stored value to the division's administrators.`
+            },
+            hardHitChoice: {
+              type: 'object',
+              required: ['page', 'nth'],
+              properties: {
+                page: { type: 'string', minLength: 1, maxLength: 64 },
+                nth: { type: 'integer', minimum: 1, maximum: 1_000_000_000 }
+              },
+              description:
+                'Beside `hardHitMph`: which of a page\u2019s own choices the speed is, counted from 1, `page` naming the page. One that arrives after a later choice of the same page changes nothing and is answered as usual. Without it the speed sent is always taken.'
+            },
             gameRules: {
               oneOf: [
                 { $ref: '#/components/schemas/StoredGameRules' },

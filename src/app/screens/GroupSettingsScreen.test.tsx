@@ -370,9 +370,15 @@ describe('group settings identity and individual saves', () => {
     expect(getComputedStyle(umpire.parentElement!.parentElement!).gap).equals(
       getComputedStyle(details.parentElement!.parentElement!).gap
     )
-    expect(
-      umpire.parentElement!.parentElement!.previousElementSibling!.textContent
-    ).includes('LEAGUE MANAGEMENT')
+    // It opens the page's last part, which stands straight after that one.
+    const last = umpire.parentElement!.parentElement!.parentElement!
+    expect(last.firstElementChild!.contains(umpire)).equals(true)
+    expect(last.previousElementSibling!.textContent).includes(
+      'LEAGUE MANAGEMENT'
+    )
+    expect(getComputedStyle(last).gap).equals(
+      getComputedStyle(last.parentElement!).gap
+    )
     await press('Manage Umpires')
     expect(opened).deep.equals(['leagueUmpires'])
     expect(text().indexOf('Umpire schedule')).lessThan(
