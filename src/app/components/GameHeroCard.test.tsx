@@ -1,11 +1,15 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
+import { laidOut } from '../../test/laidOut'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { GameHeroCard } from './GameHeroCard'
+import { tsBallpark } from '../theme/tsBallpark'
+import { GameHeroCard, type GameHeroCardProps } from './GameHeroCard'
 import { teamTint } from './teamTile'
+import { type PaneFrame, PaneFrameProvider } from './useBreakpoint'
 
 let root: Root | undefined
 let host: HTMLElement | undefined
@@ -113,8 +117,8 @@ describe('GameHeroCard', function () {
     expect(leaf(container, 'LIVE')).equals(undefined)
     const date = leaf(container, 'SUN, OCT 4')
     if (date == null) throw new Error('no date')
-    const row = pill.parentElement?.parentElement
-    expect(row?.contains(date)).equals(true)
+    const row = pill.closest('[data-testid="game-hero-status"]')
+    expect(row?.parentElement?.parentElement?.contains(date)).equals(true)
   })
 
   it('keeps the status chip for a game that is not live', async function () {
@@ -253,12 +257,19 @@ describe('GameHeroCard', function () {
           '[data-testid="event-hero"]'
         )!
         const children = Array.from(card.children)
-        const row = children[children.length - 1] as HTMLElement
-        expect(row.getAttribute('data-testid')).equals('game-hero-replay-row')
+        const outer = children[children.length - 1] as HTMLElement
+        expect(outer.getAttribute('data-testid')).equals('game-hero-replay-row')
         expect(
-          children[children.length - 2].getAttribute('data-testid')
-        ).equals('game-hero-actions')
-        expect(getComputedStyle(row).alignItems).equals('center')
+          children[children.length - 2].querySelector(
+            '[data-testid="game-hero-actions"]'
+          )
+        ).not.equals(null)
+        const row = outer.firstElementChild as HTMLElement
+        expect(
+          getComputedStyle(
+            row.firstElementChild!.firstElementChild!.firstElementChild!
+          ).alignItems
+        ).equals('center')
         // The actions row holds it off what is above.
         expect(getComputedStyle(row).paddingTop).equals('0px')
         expect(getComputedStyle(row).paddingBottom).not.equals('0px')
@@ -285,7 +296,7 @@ describe('GameHeroCard', function () {
           <GameHeroCard {...oct4} {...extra} replay={replay} />
         )
         const row = container.querySelector<HTMLElement>(
-          '[data-testid="game-hero-replay-row"]'
+          '[data-testid="game-hero-replay-row"] > div'
         )!
         expect(getComputedStyle(row).paddingTop).equals('0px')
         expect(getComputedStyle(row).paddingBottom).not.equals('0px')
@@ -301,8 +312,9 @@ describe('GameHeroCard', function () {
         />
       )
       const row = container.querySelector<HTMLElement>(
-        '[data-testid="game-hero-replay-row"]'
+        '[data-testid="game-hero-replay-row"] > div'
       )!
+      expect(getComputedStyle(row).paddingTop).not.equals('0px')
       expect(getComputedStyle(row).paddingTop).equals(
         getComputedStyle(row).paddingBottom
       )
@@ -333,4 +345,304 @@ describe('GameHeroCard', function () {
       expect(leaf(container, 'FINAL')).not.equals(undefined)
     })
   })
+
+  describe('following a reopen and an End Game', function () {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
+    const query = AccessibilityInfo.isReduceMotionEnabled
+    let restore: () => void = () => undefined
+    beforeEach(() => {
+      restore = laidOut()
+    })
+    afterEach(() => {
+      restore()
+      AccessibilityInfo.isReduceMotionEnabled = query
+      Reflect.deleteProperty(
+        window.HTMLElement.prototype,
+        'getBoundingClientRect'
+      )
+    })
+    const line = { h: 7, bb: 2, k: 3, hr: 1, e: 0, kDef: 4 }
+    const replay = {
+      kind: 'replay' as const,
+      label: 'Replay',
+      onPress: () => undefined
+    }
+    const live = { ...replay, kind: 'live' as const, label: 'Live' }
+    const final: GameHeroCardProps = {
+      ...oct4,
+      testID: 'event-hero',
+      awayScore: 5,
+      homeScore: 14,
+      status: 'FINAL',
+      winner: 'home',
+      awayRecord: '0–1',
+      homeRecord: '1–0',
+      teamStats: { away: line, home: line },
+      replay
+    }
+    const open: GameHeroCardProps = {
+      ...final,
+      status: 'IN PROGRESS',
+      live: true,
+      liveLabel: false,
+      winner: undefined,
+      awayRecord: null,
+      homeRecord: null,
+      actions: <div data-testid="game-hero-actions">Score</div>,
+      replay: live
+    }
+    /** Where the page is, or null for the window. */
+    let pane: PaneFrame | null = null
+    /** Draws the card, then each next one in the same page. */
+    async function show(
+      card: GameHeroCardProps,
+      reduced = false
+    ): Promise<HTMLElement> {
+      if (host == null) {
+        AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+        await render(
+          <PaneFrameProvider frame={pane}>
+            <GameHeroCard {...card} />
+          </PaneFrameProvider>
+        )
+        await wait(0)
+      } else
+        await act(async () => {
+          root?.render(
+            <ThemeProvider>
+              <PaneFrameProvider frame={pane}>
+                <GameHeroCard {...card} />
+              </PaneFrameProvider>
+            </ThemeProvider>
+          )
+        })
+      return host!
+    }
+    async function wait(ms: number): Promise<void> {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    const found = (testID: string): HTMLElement | null =>
+      host!.querySelector<HTMLElement>(`[data-testid="${testID}"]`)
+    /** What stands in a place, without what is fading out of it. */
+    const says = (node: Element | null): string => {
+      const copy = node!.cloneNode(true) as HTMLElement
+      for (const gone of copy.querySelectorAll('[aria-hidden="true"]'))
+        if (!gone.textContent!.includes('★')) gone.remove()
+      return copy.textContent!
+    }
+    /** Every view that comes or goes by an animation just now. */
+    const moving = (): HTMLElement[] =>
+      [...host!.querySelectorAll<HTMLElement>('*')].filter(
+        ({ style }) =>
+          style.visibility === 'hidden' ||
+          style.animationName !== '' ||
+          (style.opacity !== '' && Number(style.opacity) < 1) ||
+          (style.height !== '' &&
+            style.height !== 'auto' &&
+            style.overflow === 'hidden')
+      )
+
+    it('brings the actions and Live in with a reopen, and takes them out with an End Game', async function () {
+      await show(final)
+      expect(found('game-hero-actions')).equals(null)
+      expect(moving()).length(0)
+      await show(open)
+      const actions = found('game-hero-actions')!
+      expect(actions.closest('[aria-hidden="true"]')).equals(null)
+      expect(says(found('game-hero-replay-row'))).equals('Live')
+      // Grown and faded in from nothing, not there at once.
+      expect(moving().some(node => node.contains(actions))).equals(true)
+      await wait(350)
+      await show(final)
+      // Going, it takes no taps and is not read out.
+      const going = found('game-hero-actions')!.closest<HTMLElement>(
+        '[aria-hidden="true"]'
+      )!
+      expect(getComputedStyle(going).pointerEvents).equals('none')
+      expect(says(found('game-hero-replay-row'))).equals('Replay')
+      await wait(350)
+      expect(found('game-hero-actions')).equals(null)
+    })
+
+    it('takes the stats out with their last numbers when neither side has any, and brings them back', async function () {
+      const none = { ...open, teamStats: { away: null, home: null } }
+      const container = await show(final)
+      await show(none)
+      expect(container.textContent).includes('7 H · 2 BB · 3 K · 1 HR')
+      await wait(350)
+      expect(container.textContent).not.includes(' H · ')
+      await show({
+        ...open,
+        teamStats: { away: { ...line, h: 8 }, home: null }
+      })
+      expect(container.textContent).includes('8 H · 2 BB')
+    })
+
+    it('leaves the Live / Replay row out once there is nothing to open', async function () {
+      await show(final)
+      await show({ ...final, replay: undefined })
+      expect(
+        found('game-hero-replay')!.closest('[aria-hidden="true"]')
+      ).not.equals(null)
+      await wait(350)
+      expect(found('game-hero-replay-row')).equals(null)
+    })
+
+    for (const onSettings of [undefined, () => undefined])
+      it(`changes the status in one slot, held to its right edge, ${onSettings == null ? 'without' : 'with'} the gear`, async function () {
+        await show({ ...final, onSettings })
+        const slot = (): HTMLElement => found('game-hero-status')!
+        const inner = slot().firstElementChild as HTMLElement
+        const look = [inner.getAttribute('class'), inner.getAttribute('style')]
+        expect(says(slot())).equals('FINAL')
+        for (const [next, words] of [
+          [{ live: false, status: 'IN PROGRESS' }, 'IN PROGRESS'],
+          [{ live: true, liveLabel: true }, 'live'],
+          [{ live: true, liveLabel: false }, ''],
+          [{ live: false, status: 'FINAL' }, 'FINAL']
+        ] as const) {
+          const before = says(slot())
+          await show({ ...final, onSettings, ...next })
+          expect(says(slot()), words).equals(words)
+          // The old one fades where it stood, in the same box.
+          expect(slot().textContent).includes(before)
+          expect(slot().firstElementChild).equals(inner)
+          expect(getComputedStyle(inner).right).equals('0px')
+          await wait(250)
+          expect(slot().textContent).equals(words)
+          expect([
+            inner.getAttribute('class'),
+            inner.getAttribute('style')
+          ]).deep.equals(look)
+        }
+      })
+
+    it('fades the star in its slot, says it with the name, and eases the score to its colour', async function () {
+      const container = await show(final)
+      const [away, home] = container.querySelectorAll<HTMLElement>(
+        '[data-testid="game-hero-star"]'
+      )
+      expect([away.textContent, home.textContent]).deep.equals(['', ' ★'])
+      expect(
+        leaf(container, 'Amber Gardens')!.getAttribute('aria-label')
+      ).equals('Amber Gardens ★')
+      const score = leaf(container, '14')!
+      const color = (value: string): string => {
+        const probe = document.createElement('span')
+        probe.style.color = value
+        return probe.style.color.replace(/\s|rgba?|,1\)|\)|\(/g, '')
+      }
+      const drawn = (): string =>
+        getComputedStyle(score).color.replace(/\s|rgba?|,1\)|\)|\(/g, '')
+      expect(drawn()).equals(color(tsBallpark.activeColor))
+      await show(open)
+      expect(home.textContent).equals(' ★')
+      expect(
+        leaf(container, 'Amber Gardens')!.getAttribute('aria-label')
+      ).equals(null)
+      await wait(300)
+      expect(home.textContent).equals('')
+      expect(drawn()).equals(color(tsBallpark.primaryTextColor))
+      expect(leaf(container, '14')).equals(score)
+      await show(final)
+      await wait(300)
+      expect(home.textContent).equals(' ★')
+      expect(drawn()).equals(color(tsBallpark.activeColor))
+    })
+
+    it('cross-fades a side’s record as the standings change it', async function () {
+      const container = await show(final)
+      expect(leaf(container, 'Home · 1–0')).not.equals(undefined)
+      await show(open)
+      expect(
+        leaf(container, 'Home · 1–0')!.closest('[aria-hidden="true"]')
+      ).not.equals(null)
+      expect(leaf(container, 'Home')!.closest('[aria-hidden="true"]')).equals(
+        null
+      )
+      await wait(200)
+      expect(leaf(container, 'Home · 1–0')).equals(undefined)
+    })
+
+    for (const [where, width] of [
+      ['a phone', 430],
+      ['a wide window', 1200]
+    ] as const)
+      it(`on ${where} ${width < 600 ? 'fades the date to the width a new status leaves it' : 'leaves the date standing beside a new status'}`, async function () {
+        pane = { x: 0, y: 0, width, height: 900 }
+        const container = await show(final)
+        const date = leaf(container, 'SUN, OCT 4')!
+        await show(open)
+        const drawn = [...container.querySelectorAll('*')].filter(
+          node =>
+            node.children.length === 0 && node.textContent === 'SUN, OCT 4'
+        )
+        if (width < 600) {
+          expect(drawn).length(2)
+          expect(drawn[0].closest('[aria-hidden="true"]')).not.equals(null)
+          expect(drawn[1].closest('[aria-hidden="true"]')).equals(null)
+          await wait(350)
+          expect(leaf(container, 'SUN, OCT 4')).not.equals(date)
+        } else expect(drawn).deep.equals([date])
+        pane = null
+      })
+
+    it('cross-fades the status over a poster, and with no date between the two sides', async function () {
+      const poster = {
+        ...final,
+        compact: false,
+        posterUrl: 'https://example.com/recording.png'
+      }
+      const container = await show(poster)
+      expect(leaf(container, 'FINAL')).not.equals(undefined)
+      await show({ ...poster, status: 'IN PROGRESS' })
+      expect(says(found('game-hero-status'))).equals('IN PROGRESS')
+      await wait(200)
+      expect(leaf(container, 'FINAL')).equals(undefined)
+      await show({ ...final, date: undefined })
+      expect(says(found('game-hero-status'))).equals('FINAL')
+      await show({ ...final, date: undefined, status: 'IN PROGRESS' })
+      await wait(200)
+      expect(found('game-hero-status')!.textContent).equals('IN PROGRESS')
+    })
+
+    it('with Reduce Motion on only fades, what is below taking its place in a fade of its own', async function () {
+      const none = { ...open, teamStats: { away: null, home: null } }
+      await show(final, true)
+      expect(moving()).length(0)
+      await show(none)
+      // Nothing grows or shrinks.
+      for (const node of moving())
+        expect(node.style.height, node.outerHTML.slice(0, 200)).oneOf([
+          '',
+          'auto'
+        ])
+      // The Live / Replay row, which both changes above it move, carries its
+      // own transition in the render that moves it.
+      expect(reactProp(found('game-hero-replay-row')!, 'layout')).not.equals(
+        undefined
+      )
+      await wait(300)
+      expect(found('game-hero-replay-row')!.textContent).equals('Live')
+      await show({ ...none })
+      expect(reactProp(found('game-hero-replay-row')!, 'layout')).equals(
+        undefined
+      )
+    })
+  })
 })
+
+/** What the nearest component above `node` with a `layout` slot was given. */
+function reactProp(node: Element, name: string): unknown {
+  interface Fiber {
+    memoizedProps: Record<string, unknown> | null
+    return: Fiber | null
+  }
+  const key = Object.keys(node).find(each => each.startsWith('__reactFiber'))!
+  let fiber: Fiber | null = (node as unknown as Record<string, Fiber>)[key]
+  while (fiber != null && !(name in (fiber.memoizedProps ?? {})))
+    fiber = fiber.return
+  return fiber?.memoizedProps?.[name]
+}
