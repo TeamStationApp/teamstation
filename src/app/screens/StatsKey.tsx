@@ -37,6 +37,7 @@ const meanings: Record<string, string> = {
   GS: 'Games started',
   BF: 'Batters faced',
   '#P': 'Number of pitches',
+  LBFP: 'Pitch count at the first pitch to the last batter faced',
   S: 'Strikes',
   W: 'Wins',
   L: 'Losses',
@@ -70,7 +71,21 @@ export function meaningOf(
   return meanings[label]
 }
 
-/** Labels stay beside the first line; wrapped meanings align beneath themselves. */
+/**
+ * What a key of these labels says, as a key of its own: a page cross-fades
+ * its stats key when this changes.
+ */
+export function statsKeyId(
+  labels: readonly string[],
+  flags: StatFlags
+): string {
+  return labels.map(label => `${label} ${meaningOf(label, flags)}`).join('|')
+}
+
+/**
+ * Labels stay beside the first line; wrapped meanings align beneath themselves.
+ * TV draws this too, and has no Reanimated: a fade around it is its page's.
+ */
 export function StatsKey({
   kind,
   color,
@@ -84,7 +99,8 @@ export function StatsKey({
   flags?: StatFlags
 } & (
   | { kind: 'box'; columns: readonly string[] }
-  | { kind: 'batting' | 'pitching'; columns?: never }
+  /** The columns drawn beside it; those the flags call for unless given. */
+  | { kind: 'batting' | 'pitching'; columns?: readonly string[] }
 )): React.ReactElement {
   const theme = useTheme()
   const labels = [
