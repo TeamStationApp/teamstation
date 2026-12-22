@@ -2,14 +2,17 @@ import {
   type Cause,
   causeLine,
   requiredLine,
+  TIME_LIMIT_CAUSE,
   totalsLine
 } from '../autoScheduler/capacity'
 import type {
   EngineInput,
   EngineResult,
   FairnessRow,
+  GroupResult,
   PlannedGame,
-  ScheduleOption
+  ScheduleOption,
+  UnmetConstraint
 } from '../autoScheduler/types'
 import { type ZoneOffset, zoneOffsets } from '../zoneOffsets'
 
@@ -57,12 +60,36 @@ export interface DivisionTargets {
  */
 export type EngineFailure = 'blocked' | 'broken' | 'canceled' | 'noSolver'
 
+/**
+ * Why a team's crossovers fall short or are uneven, as the engine gives it:
+ * no time open to it and an opponent alike, more teams in its division than
+ * in the group's others together, an odd total that leaves one team a game
+ * short, not enough of the home teams' field time, no even split of home and
+ * away in the open times, or the schedule taken at the time limit.
+ */
+export type GroupRule =
+  | 'noSharedTimes'
+  | 'tooFewOpponents'
+  | 'oddTotal'
+  | 'crossoverTime'
+  | 'hosting'
+  | 'timeLimit'
+
+/** A group unmet line's cause, beside the divisions' `Cause`s. */
+export interface GroupCause {
+  divisionId: string
+  groupId: string
+  kind: 'interleague' | 'homeAway'
+  rule: GroupRule
+  teamId: string
+}
+
 export type EngineBuild =
   | {
       kind: 'options'
       options: ScheduleOption[]
       /** Each option's unmet causes, structured, beside its `unmet` lines. */
-      causes: Cause[][]
+      causes: Array<Array<Cause | GroupCause>>
       blocking: string | null
       blockingCause: Cause | null
       targets: DivisionTargets[]
@@ -72,6 +99,8 @@ export type EngineBuild =
        * says so.
        */
       provenOptimal: boolean
+      /** Each division group's crossovers; absent without groups. */
+      groups?: GroupResult[]
     }
   | {
       kind: 'failure'
@@ -83,7 +112,10 @@ export type EngineBuild =
 
 /** A reason a later option trails Option 1, as the engine reports it. */
 type WireReason =
-  | { term: 'unplaced' | 'doubleheaders' | 'scarcity'; more: number }
+  | {
+      term: 'unplaced' | 'doubleheaders' | 'scarcity' | 'crossSpread'
+      more: number
+    }
   | { term: 'preference' | 'balanced' }
   | {
       term: 'timeOfDay' | 'weekday'
@@ -95,7 +127,19 @@ type WireReason =
   | { term: 'backToBack'; teamId: string; count: number }
   | { term: 'gap'; teamId: string; days: number | null }
 
+/** A line about a team's crossovers; `divisionId` is the team's own. */
+type WireGroupUnmet = {
+  groupId: string
+  divisionId: string
+  teamId: string
+  rule: GroupRule
+} & (
+  | { kind: 'interleague'; wanted: number; placed: number }
+  | { kind: 'homeAway'; home: number; away: number }
+)
+
 type WireUnmet =
+  | WireGroupUnmet
   | {
       divisionId: string
       kind: 'regular'
@@ -125,6 +169,7 @@ export type WireResult =
       blocking: Cause | null
       targets?: DivisionTargets[]
       provenOptimal?: boolean
+      groups?: GroupResult[]
     }
   | {
       kind: 'failure'
@@ -159,7 +204,11 @@ function runWindow(input: EngineInput): { from: number; to: number } {
 export function wireRequest(request: EngineRequest): WireRequest {
   const { from, to } = runWindow(request.input)
   const zones = new Set(
-    request.input.fields.map(field => field.availability.timezone)
+    request.input.fields.flatMap(field =>
+      [field.availability, ...(field.availabilityByLeague ?? [])].flatMap(
+        times => (times == null ? [] : [times.timezone])
+      )
+    )
   )
   const offsets: Record<string, ZoneOffset[]> = {}
   for (const zone of zones) offsets[zone] = zoneOffsets(zone, from, to)
@@ -209,9 +258,67 @@ export function reasonLine(
       return reason.more > 0
         ? `${plural(reason.more, 'more game')} on fields other divisions also need`
         : 'more use of fields other divisions also need'
+    case 'crossSpread':
+      return `${plural(reason.more, 'more interleague game')} in a week that already has one`
     default:
       return 'Just as balanced as Option 1, at other dates and times'
   }
+}
+
+const GROUP_CAUSES: Record<GroupRule, string> = {
+  noSharedTimes:
+    'its open dates and the other divisions’ field times never overlap',
+  tooFewOpponents: 'the group’s other divisions have too few teams',
+  oddTotal: 'the group’s teams and games add up to an odd number',
+  crossoverTime:
+    'not enough open field time that suits both teams of each game',
+  hosting: 'the open field times allow no even split of home and away games',
+  timeLimit: TIME_LIMIT_CAUSE
+}
+
+/** "Majors: Westside Hawks got 2 of 3 interleague games" */
+function groupLine(line: WireGroupUnmet, input: EngineInput): string {
+  const group = input.groups?.find(each => each.id === line.groupId)
+  const divisions = input.divisions
+    .filter(division => group?.divisionIds.includes(division.id) === true)
+    .map(division => division.name)
+  const name = group?.name ?? [...new Set(divisions)].join(' / ')
+  const team = input.teamNames[line.teamId] ?? line.teamId
+  return line.kind === 'interleague'
+    ? `${name}: ${team} got ${line.placed} of ${plural(line.wanted, 'interleague game')}`
+    : `${name}: ${team} has ${line.home} home and ${line.away} away interleague games`
+}
+
+function unmetLine(line: WireUnmet, input: EngineInput): UnmetConstraint {
+  const { teamNames } = input
+  if (line.kind === 'interleague' || line.kind === 'homeAway')
+    return {
+      divisionId: line.divisionId,
+      groupId: line.groupId,
+      message: groupLine(line, input),
+      cause: GROUP_CAUSES[line.rule]
+    }
+  return {
+    divisionId: line.divisionId,
+    message:
+      line.kind === 'required'
+        ? requiredLine(line.unplaced, line.required)
+        : totalsLine(
+            line.kind,
+            line.totals.map(({ teamId, total }) => ({
+              name: teamNames[teamId] ?? teamId,
+              total
+            })),
+            line.requested
+          ),
+    cause: causeLine(line.cause, { teamNames })
+  }
+}
+
+function unmetCause(line: WireUnmet): Cause | GroupCause {
+  if (line.kind !== 'interleague' && line.kind !== 'homeAway') return line.cause
+  const { divisionId, groupId, kind, rule, teamId } = line
+  return { divisionId, groupId, kind, rule, teamId }
 }
 
 /** The engine's answer, worded. */
@@ -230,29 +337,16 @@ export function readResult(text: string, input: EngineInput): EngineBuild {
       }),
       fairness: option.fairness,
       reasons: option.reasons.map(reason => reasonLine(reason, names)),
-      unmet: option.unmet.map(line => ({
-        divisionId: line.divisionId,
-        message:
-          line.kind === 'required'
-            ? requiredLine(line.unplaced, line.required)
-            : totalsLine(
-                line.kind,
-                line.totals.map(({ teamId, total }) => ({
-                  name: names[teamId] ?? teamId,
-                  total
-                })),
-                line.requested
-              ),
-        cause: causeLine(line.cause, context)
-      })),
+      unmet: option.unmet.map(line => unmetLine(line, input)),
       score: option.score
     })),
-    causes: result.options.map(option => option.unmet.map(line => line.cause)),
+    causes: result.options.map(option => option.unmet.map(unmetCause)),
     blocking:
       result.blocking == null ? null : causeLine(result.blocking, context),
     blockingCause: result.blocking,
     targets: result.targets ?? [],
-    provenOptimal: result.provenOptimal ?? true
+    provenOptimal: result.provenOptimal ?? true,
+    ...(result.groups == null ? {} : { groups: result.groups })
   }
 }
 
@@ -466,6 +560,7 @@ export function engineResult(build: EngineBuild): EngineResult {
   return {
     options: build.options,
     blocking: build.blocking,
-    provenOptimal: build.provenOptimal
+    provenOptimal: build.provenOptimal,
+    ...(build.groups == null ? {} : { groups: build.groups })
   }
 }

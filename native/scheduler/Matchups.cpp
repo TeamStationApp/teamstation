@@ -48,11 +48,13 @@ std::pair<int, int> pairKey(int a, int b) {
   return a < b ? std::make_pair(a, b) : std::make_pair(b, a);
 }
 
+// The fixed games inside a division: its crossovers are its group's.
 std::vector<const FixedGame*> fixedOf(const RunContext& context,
                                       const std::string& divisionId) {
   std::vector<const FixedGame*> out;
-  for (const FixedGame& game : context.input->fixed)
-    if (game.divisionId == divisionId) out.push_back(&game);
+  if (const DivisionContext* division = context.divisionOf(divisionId))
+    for (const FixedPoint& fixed : division->fixed)
+      out.push_back(&context.input->fixed[fixed.game]);
   return out;
 }
 
@@ -62,10 +64,10 @@ std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
                                                 const RunContext& context) {
   std::unordered_map<int, TeamCounts> counts;
   for (const int team : division.participants) counts[team];
-  for (const FixedGame& game : context.input->fixed) {
+  for (const FixedGame* game : fixedOf(context, division.id)) {
     // A fixed exhibition game holds its time and counts toward no total.
-    if (game.divisionId != division.id || game.exhibition) continue;
-    for (const int team : {game.home, game.away}) {
+    if (game->exhibition) continue;
+    for (const int team : {game->home, game->away}) {
       const auto found = counts.find(team);
       if (found != counts.end()) found->second.regular++;
     }
@@ -155,7 +157,8 @@ std::vector<std::pair<int, int>> regularPairs(
 
 std::vector<std::pair<int, int>> orient(
     const std::vector<std::pair<int, int>>& pairs,
-    const std::vector<const FixedGame*>& fixed) {
+    const std::vector<const FixedGame*>& fixed,
+    const std::vector<std::pair<int, int>>& leans) {
   // The balance per team, in the order teams were first seen.
   std::vector<int> teams;
   std::unordered_map<int, int> balance;
@@ -176,6 +179,7 @@ std::vector<std::pair<int, int>> orient(
     shift(game->home, 1);
     shift(game->away, -1);
   }
+  for (const auto& [team, by] : leans) shift(team, by);
   std::vector<std::pair<int, int>> out;
   for (const auto& [a, b] : pairs) {
     const int home = lean(b) < lean(a) ? b : a;
@@ -278,10 +282,39 @@ std::vector<Matchup> divisionMatchups(const RunContext& context,
   return keyMatchups(*context.input, division.id, orient(pairs, own));
 }
 
+// ------------------------------------------------------------ crossovers
+
+std::vector<GroupTeam> groupTeams(const RunContext& context, int group) {
+  std::vector<GroupTeam> out;
+  std::unordered_set<int> seen;
+  for (const DivisionContext& division : context.divisions) {
+    if (division.division->group != group) continue;
+    for (const int team : division.teams)
+      if (context.isActive(team) && seen.insert(team).second)
+        out.push_back({team, division.index});
+  }
+  return out;
+}
+
+std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int group) {
+  std::unordered_map<int, Hosting> out;
+  for (const auto& [fixed, crossing] : context.crossovers) {
+    if (crossing.group != group) continue;
+    const FixedGame& game = context.input->fixed[fixed.game];
+    out[game.home].home++;
+    out[game.away].away++;
+  }
+  return out;
+}
+
+bool canVisit(const RunContext& context, const GroupTeam& away, int division) {
+  return away.division != division && !context.playsIn(away.team, division);
+}
+
 // ---------------------------------------------------------------- counts
 
 Targets requestedTargets(const DivisionContext& division) {
-  return {division.settings().regularGames};
+  return {std::max(0, division.settings().regularGames - division.division->interleague)};
 }
 
 Targets floorTargets(const RunContext& context, const DivisionContext& division) {
@@ -325,7 +358,7 @@ Targets startingTargets(const RunContext& context, const DivisionContext& divisi
   const int capacity = fieldCapacity(context, division);
   std::unordered_map<int, int> open;
   for (const int team : division.division->participants)
-    open[team] = teamCapacity(division, team, true);
+    open[team] = teamCapacity(context, division, team, true);
   const auto counts = fixedCounts(*division.division, context);
   auto fits = [&]() {
     if (static_cast<int>(divisionMatchups(context, division, targets, seed).size()) > capacity)
