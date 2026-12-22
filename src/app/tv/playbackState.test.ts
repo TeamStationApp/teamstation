@@ -170,6 +170,17 @@ describe('TV native playback clock contracts', () => {
       clock.load(i, 60)
     }
     clock.start()
+    // Playback opens at the earliest picture: the later cameras wait at
+    // their first until the game reaches it.
+    expect(clock.wall).equals(100000)
+    expect(calls.map(a => a.at(-1))).deep.equals([0, 0, 0, 0])
+    expect([0, 1, 2, 3].map(i => clock.available(i))).deep.equals([
+      true,
+      false,
+      false,
+      false
+    ])
+    clock.seek(103000)
     expect(calls.map(a => a.at(-1))).deep.equals([3, 2, 1, 0])
     expect(clock.progress(0, 55)).equals(103000)
     for (let i = 0; i < 4; i++) {
@@ -200,6 +211,13 @@ describe('TV native playback clock contracts', () => {
     clock.load(0, 20)
     clock.load(1, 60)
     clock.start()
+    expect(clock.wall).equals(100000)
+    // The game reaches the second camera's first picture: it joins.
+    clock.settled(0)
+    clock.settled(1)
+    clock.progress(0, 1)
+    clock.progress(0, 2)
+    expect(seeks[1].at(-1)).equals(1)
     expect(clock.end(0)).equals(false)
     expect(clock.master).equals(1)
     expect(clock.available(0)).equals(false)
