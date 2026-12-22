@@ -43,6 +43,8 @@ interface HarnessProps {
   followEnd?: boolean
   /** Whether the page follows its end this moment, read live. */
   followsEnd?: () => boolean
+  /** All there was to read has gone. */
+  letsGo?: () => boolean
 }
 
 interface SceneProps extends HarnessProps {
@@ -80,6 +82,7 @@ function Harness(props: HarnessProps): React.ReactElement {
   head = usePinnedHead({
     followEnd: props.followEnd,
     followsEnd: props.followsEnd,
+    letsGo: props.letsGo,
     onPosition: track
       ? at => {
           positions.push(at)
@@ -200,7 +203,8 @@ function installLayout(): void {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
     get(this: HTMLElement) {
-      return this.dataset.name === 'pills' ? LAYOUT.pills.height : 0
+      const { name } = this.dataset
+      return name === 'pills' || name === 'card' ? LAYOUT[name].height : 0
     }
   })
   Object.defineProperty(Element.prototype, 'scrollTop', {
@@ -943,6 +947,168 @@ describe('the pinned head in a browser', function () {
       unlay()
     }
   })
+  it('leaves the page where the browser moved it to keep the line being read as the card or a line above it shrinks', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    try {
+      await mount({ track: true })
+      const at = PIN_AT + 200
+      await setScroll(at)
+      const pinned = named('pills').style.top
+      LAYOUT.pills.top -= 40
+      LAYOUT.content.top -= 40
+      scrollTop -= 40
+      await resizes.fire()
+      expect(scrollTop).equals(at - 40)
+      expect(named('pills').style.top).equals(pinned)
+      LAYOUT.content.height -= 30
+      scrollTop -= 30
+      await resizes.fire()
+      expect(scrollTop).equals(at - 70)
+      // The browser's own scroll event then finds nothing to undo.
+      await setScroll(at - 70)
+      expect(scrollTop).equals(at - 70)
+    } finally {
+      LAYOUT.pills.top += 40
+      LAYOUT.content.top += 40
+      LAYOUT.content.height += 30
+      resizes.restore()
+      unlay()
+    }
+  })
+
+  it('moves the page with a card that changes out of sight above it, once, when the browser has not', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const card = async (by: number): Promise<void> => {
+      LAYOUT.pills.top += by
+      LAYOUT.content.top += by
+      await resizes.fire()
+    }
+    const settle = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    }
+    try {
+      await mount({ track: true })
+      const at = PIN_AT + 200
+      expect(head!.holds!()).equals(false)
+      await setScroll(at)
+      expect(head!.holds!()).equals(true)
+      await settle()
+      await card(-60)
+      expect(scrollTop).equals(at - 60)
+      await setScroll(at - 60)
+      await settle()
+      await card(60)
+      expect(scrollTop).equals(at)
+      // Moved by the browser, and told so, before the card is measured.
+      await setScroll(at - 60)
+      await card(-60)
+      expect(scrollTop).equals(at - 60)
+      // Moved by it only a part of the way: the rest is made up.
+      await setScroll(at)
+      await settle()
+      await setScroll(at + 3)
+      await card(24)
+      expect(scrollTop).equals(at + 24)
+      await setScroll(at)
+      await settle()
+      await card(-24)
+      // With the card in sight the page stays, and what is below it moves.
+      await setScroll(20)
+      expect(head!.holds!()).equals(false)
+      await settle()
+      await card(60)
+      expect(scrollTop).equals(20)
+    } finally {
+      resizes.restore()
+      unlay()
+    }
+  })
+
+  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const height = LAYOUT.content.height
+    try {
+      await mount({ track: true, letsGo: () => true })
+      const at = contentEnd() - 50
+      await setScroll(at)
+      LAYOUT.content.height -= 20
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(at)
+      LAYOUT.content.height -= 100
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(contentEnd())
+      expect(positions.at(-1)).deep.equals({
+        y: contentEnd(),
+        end: contentEnd()
+      })
+      // Moved up by the browser as what was above it went, it comes back no
+      // further than where the pills pin.
+      LAYOUT.content.height -= 40
+      scrollTop = 0
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(PIN_AT)
+      await setScroll(contentEnd())
+      // The browser pulls it back before it is measured: not put back.
+      LAYOUT.content.height -= 40
+      await setScroll(contentEnd())
+      expect(named('scroller').scrollTop).equals(contentEnd())
+    } finally {
+      LAYOUT.content.height = height
+      resizes.restore()
+      unlay()
+    }
+  })
+
+  it('moves the page in the commit that changes a card out of sight above it', async function () {
+    const unlay = layOutPage()
+    const { height } = LAYOUT.card
+    try {
+      await mount({ track: true })
+      const at = PIN_AT + 200
+      await setScroll(at)
+      await new Promise(resolve => setTimeout(resolve, 60))
+      LAYOUT.card.height -= 60
+      LAYOUT.pills.top -= 60
+      LAYOUT.content.top -= 60
+      await rerender({})
+      expect(scrollTop).equals(at - 60)
+      // Once: the next commit finds it as it was measured.
+      await rerender({})
+      expect(scrollTop).equals(at - 60)
+    } finally {
+      LAYOUT.card.height = height
+      LAYOUT.pills.top += 60
+      LAYOUT.content.top += 60
+      unlay()
+    }
+  })
+
+  it('lets a page go in the commit that takes all there was to read away', async function () {
+    const unlay = layOutPage()
+    const height = LAYOUT.content.height
+    try {
+      const at = PIN_AT + 200
+      await mount({ track: true, letsGo: () => false })
+      await setScroll(at)
+      LAYOUT.content.height = 40
+      await rerender({})
+      expect(scrollTop).equals(at)
+      await rerender({ letsGo: () => true })
+      expect(scrollTop).equals(PIN_AT)
+      expect(named('pills').style.top).equals(`${HEADER}px`)
+      // Once: where the page goes from there is the viewer's.
+      await setScroll(20)
+      await rerender({ letsGo: () => true })
+      expect(scrollTop).equals(20)
+    } finally {
+      LAYOUT.content.height = height
+      unlay()
+    }
+  })
+
   it('keeps the room when a page that followed its end was scrolled up since the last render', async function () {
     const unlay = layOutPage()
     const resizes = watchResizes()
