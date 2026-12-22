@@ -6321,6 +6321,432 @@
       "file": "e2e/tests/app-shell/home/cards.e2e.ts"
     },
     {
+      "id": "app-shell/keyboard/page-fields#growing-field",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#keyboard-height",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#last-field",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#pinned-settings",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#remove-animations",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#remove-animations-heads",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "appearance"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#sign-in-card",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#sticky-note",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
       "id": "app-shell/lists/home-window#five-teams",
       "title": "Home shows five rows of a longer list, with More and Less, kept across a reload",
       "kind": "e2e",
@@ -51283,9 +51709,10 @@
     },
     {
       "id": "schedule/auto-scheduler/grid-keyboard#cell-above-keyboard",
-      "title": "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+      "title": "On a phone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
       "kind": "e2e",
       "covers": [
+        "src/app/components/GridNumberCell.tsx",
         "src/app/screens/SeasonScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx"
       ],
@@ -51305,11 +51732,23 @@
               "simulator": "allowed"
             }
           ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
         }
       },
       "services": [],
       "apps": [
-        "teamstation-ios"
+        "teamstation-ios",
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
