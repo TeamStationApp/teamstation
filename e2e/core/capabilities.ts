@@ -50,7 +50,13 @@ export type Feature = (typeof FEATURES)[number]
 
 export type Capability = DeviceClass | Feature
 
-export const BROWSER_FEATURES = ['video', 'gpu'] as const
+export const BROWSER_FEATURES = [
+  'video',
+  'gpu',
+  // Mason logs the page's requests and answers (`observeNetwork`); no mesh
+  // browser does yet (mason#77), so a row that needs it is Blocked unleased.
+  'network-log'
+] as const
 export type BrowserFeature = (typeof BROWSER_FEATURES)[number]
 
 /** Needs a simulator or emulator cannot meet, so a role with one runs on a device. */

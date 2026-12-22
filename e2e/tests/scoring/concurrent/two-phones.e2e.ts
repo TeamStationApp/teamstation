@@ -70,8 +70,10 @@ export default defineHarness({
         { role: 'scorer-a', ...PHONE, needs: [...PHONE.needs] },
         { role: 'scorer-b', ...PHONE, needs: [...PHONE.needs] }
       ],
-      // The coach's window, in the Mac's Chrome.
-      browser: { role: 'browser', needs: ['gpu'] }
+      // The coach's window, whose lineup answers the rig reads off the
+      // network (`observeNetwork`): with no such browser on the mesh, the
+      // row is Blocked before it takes a stack or either phone.
+      browser: { role: 'browser', needs: ['gpu', 'network-log'] }
     }
   },
   services: [],

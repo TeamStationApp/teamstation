@@ -42,8 +42,10 @@ const DECODED = new Set(['h264', 'aac', 'hevc'])
 
 /**
  * The mesh features a browser need asks for, sorted: `gpu` for a GPU,
- * `videoDecode` for video or any codec it plays, and `hevc` for HEVC. A
- * need with none is served by any browser (generic).
+ * `videoDecode` for video or any codec it plays, `hevc` for HEVC, and
+ * `networkLog` for the page's requests and answers, which no browser lists
+ * until Mason logs them (mason#77). A need with none is served by any
+ * browser (generic).
  */
 export function featuresFor(need) {
   const needs = need?.needs ?? []
@@ -56,6 +58,7 @@ export function featuresFor(need) {
   )
     features.add('videoDecode')
   if ([...needs, ...codecs].includes('hevc')) features.add('hevc')
+  if (needs.includes('network-log')) features.add('networkLog')
   return [...features].sort()
 }
 
@@ -95,18 +98,20 @@ const featuresOf = device =>
  * browser, so its golden class ends `-gpu` (meshSession.ts
  * meshBrowserClass). A generic need (no feature) never gets one, which draws
  * other pixels than a plain one, so a generic row's goldens would depend on
- * which browser was free. A need with any feature always does: `gpu` asks
- * for it, and serves takes a decoding browser only when it carries `gpu`, so
- * the class predicted here is the class the lease gets. Known before any
+ * which browser was free, and `networkLog` alone draws nothing, so it leaves
+ * a need generic. Any other feature takes one: `gpu` asks for it, and serves
+ * takes a decoding browser only when it carries `gpu`, so the class predicted
+ * here is the class the lease gets. Known before any
  * lease, so the run blocks early only on a missing pin of this class.
  */
-export const takesGpuBrowser = features => features.length > 0
+export const takesGpuBrowser = features =>
+  features.some(feature => feature !== 'networkLog')
 
 /**
  * Whether a browser can serve these features: it carries every one, and it
  * is a GPU browser exactly when the need takes one (takesGpuBrowser). A
- * browser without `gpu` serves only a need with no features, so a lease never
- * draws a class the run did not fetch pins for.
+ * browser without `gpu` serves only a generic need, so a lease never draws a
+ * class the run did not fetch pins for.
  */
 const serves = (device, features, build) =>
   features.every(feature => featuresOf(device).includes(feature)) &&

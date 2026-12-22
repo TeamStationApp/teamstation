@@ -153,6 +153,12 @@ describe('capabilities', function () {
     expect(placement(undefined)).equals('droplet')
   })
 
+  it('takes network-log as a browser feature', function () {
+    expect(
+      browserNeedProblems({ role: 'b', needs: ['gpu', 'network-log'] })
+    ).deep.equals([])
+  })
+
   it('names an unknown browser feature, codecs without video, and a browser on a phone surface', function () {
     expect(
       browserNeedProblems({ role: 'b', needs: ['webgl'], codecs: ['hevc'] })
