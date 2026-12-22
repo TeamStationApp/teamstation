@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import { origin, signedInBrowser } from '../../../rigs/people/statsKeys'
 import { passed } from '../../../rigs/people/statsKeysLogic'
 import { stackSql } from '../../../rigs/platform/offlineSpec'
@@ -24,12 +25,22 @@ import {
  * the team's tables draw MBA, HRX and ILP and not the stealing columns, with
  * P-H's ERA over seven innings; the leadoff's page splits by opponent
  * division; and the division's tables follow the same flags.
+ *
+ * The world's names carry its nonce, and its ids tint every emblem, so the
+ * goldens mask both.
  */
 
 const SIZE = { width: 1280, height: 800 }
 
 /** Labels no iPride table draws: its rules have no steals, hit batters, bunts, balks or wild pitches. */
 const NO_STEALING = ['SB', 'CS', 'SB%', 'PIK']
+
+/** Team, division, league and person tiles, tinted by the world's new ids. */
+const EMBLEMS = [{ css: '[data-testid="emblem"]', every: true }]
+/** The world's names, which carry its nonce: marked by `markNames`. */
+const NAMES = [{ css: '[data-e2e-mask="name"]', every: true }]
+/** What a checkpoint's golden leaves out. */
+const MASKED = { mask: [...NAMES, ...EMBLEMS] }
 
 export default defineHarness({
   id: 'scoring/softball-rules/stats-columns',
@@ -110,17 +121,36 @@ async function builtWorld(ctx: HarnessContext): Promise<StatsWorld> {
 
 type Session = Awaited<ReturnType<typeof signedInBrowser>>
 
-/** Opens `route`, waits for `text`, and checks the page's tables. */
+/**
+ * Opens `route`, waits for `text`, checks the page's tables, and marks the
+ * names that carry the world's `nonce` for the goldens to mask.
+ */
 async function tablesAt(
   ctx: HarnessContext,
   session: Session,
   route: string,
   text: string,
-  checks: TableCheck[]
+  checks: TableCheck[],
+  nonce: string
 ): Promise<unknown> {
   await session.m.openLink({ link: origin(ctx) + route })
   await session.m.assertVisible({ text, timeout: 30000 })
-  return await session.m.evalBrowserScript({ script: tablesScript(checks) })
+  const result = await session.m.evalBrowserScript({
+    script: tablesScript(checks)
+  })
+  await markNames(session, nonce)
+  return result
+}
+
+/** Marks every element whose own text holds the world's nonce. */
+async function markNames(session: Session, nonce: string): Promise<void> {
+  await session.m.evalBrowserScript({
+    script: `const nonce = ${scriptLiteral(nonce)}
+      for (const node of document.querySelectorAll('body *'))
+        if (Array.from(node.childNodes).some(child =>
+          child.nodeType === 3 && String(child.textContent).includes(nonce)))
+          node.setAttribute('data-e2e-mask', 'name')`
+  })
 }
 
 /**
@@ -187,14 +217,15 @@ async function boxScore(
       },
       { heading: 'Batting — Hosts C', lacks: ['HBP'] },
       { heading: 'Batting — Visitors C', lacks: ['HBP'] }
-    ]
+    ],
+    world.world.nonce
   )
   await showHeading(session, 'Pitching — Hosts C')
   await ctx.checkpoint(
     'box-score',
     {
       expect: [{ text: '.*Pitching — Visitors C.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         tablesPassed(result, 'the box score')
         const box = await world.call(
@@ -246,14 +277,15 @@ async function teamLine(
             { row: 'Totals', column: 'ER', value: '2' }
           ]
         }
-      ]
+      ],
+      world.world.nonce
     )
     await showHeading(session, 'Pitching — Hosts C')
     await ctx.checkpoint(
       'box-score-team-line',
       {
         expect: [{ text: '.*Team.*' }],
-        golden: {},
+        golden: MASKED,
         readBack: async () => {
           tablesPassed(result, 'the Team line')
           const box = await world.call(
@@ -327,13 +359,14 @@ async function teamTables(
         // 1 earned run over a third of an inning, times 7; times 6 is 18.00.
         cells: [{ row: pitcher.shortName, column: 'ERA', value: '21.00' }]
       }
-    ]
+    ],
+    world.world.nonce
   )
   await ctx.checkpoint(
     'team-batting',
     {
       expect: [{ text: '.*MBA.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         tablesPassed(result, 'the team tables')
         expect(batting.body.statFlags.mba, 'the team flags').equals(true)
@@ -352,7 +385,7 @@ async function teamTables(
     'team-pitching',
     {
       expect: [{ text: '.*ILP.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         expect(pitcher.rates.era, "P-H's ERA").equals(21)
         expect(pitching.body.statFlags.balk, 'no balks').equals(false)
@@ -387,13 +420,14 @@ async function playerSplit(
           { row: 'vs C', column: 'MBA', value: '1.000' }
         ]
       }
-    ]
+    ],
+    world.world.nonce
   )
   await ctx.checkpoint(
     'player-split',
     {
       expect: [{ text: '.*Opponent division.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         tablesPassed(result, 'the player page')
         const stats = await world.call(
@@ -434,13 +468,14 @@ async function divisionTables(
     [
       { withLabel: 'PA', has: ['MBA'], lacks: ['SB'] },
       { withLabel: 'IP', has: ['ILP'], lacks: ['BK'] }
-    ]
+    ],
+    world.world.nonce
   )
   await ctx.checkpoint(
     'division-stats',
     {
       expect: [{ text: '.*MBA.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         tablesPassed(result, 'the division tables')
         const stats = await world.call(
@@ -464,7 +499,7 @@ async function divisionTables(
     'division-pitching',
     {
       expect: [{ text: '.*ILP.*' }],
-      golden: {},
+      golden: MASKED,
       readBack: async () => {
         tablesPassed(result, 'the division pitching')
       }
