@@ -1,4 +1,9 @@
-import { ocrBox, type RunTool } from '../../core/video'
+import { readFileSync } from 'node:fs'
+
+import { PNG } from 'pngjs'
+
+import { cutBox, ocrBox, type RunTool } from '../../core/video'
+import { matchCounter } from './counterDigits'
 import type { Rect } from './motion'
 import { PATTERN_FPS } from './testPattern'
 
@@ -71,8 +76,9 @@ export interface CounterVerdict {
 
 /**
  * Reads the seven-digit counter inside `box` of a screenshot: the assertion
- * layer cuts the box out, scales it up, turns it dark-on-light and gives it
- * a white margin, and tesseract reads one line of digits (`ocrBox`).
+ * layer cuts the box out to `scratch`, scaled up and dark on light
+ * (`cutBox`), and each digit is matched against the pattern's own
+ * (`matchCounter`). Null when any digit that counts is blank or unclear.
  */
 export async function readCounter(
   png: string,
@@ -80,7 +86,9 @@ export async function readCounter(
   scratch: string,
   run?: RunTool
 ): Promise<number | null> {
-  return parseCounter(ocrBox(png, box, scratch, 'digits', run))
+  cutBox(png, box, scratch, 'digits', run)
+  const digits = matchCounter(PNG.sync.read(readFileSync(scratch)))
+  return digits == null ? null : parseCounter(digits)
 }
 
 /**
@@ -95,7 +103,7 @@ export async function readLabel(
   scratch: string,
   run?: RunTool
 ): Promise<string> {
-  return ocrBox(png, box, scratch, 'white', run)
+  return ocrBox(png, box, scratch, run)
 }
 
 /**
@@ -117,8 +125,7 @@ export function namesAngle(
 /**
  * Seven digits, or nothing: a partial read is not a frame number. The
  * pattern never reaches a million frames (4.6 hours at 60 fps), so its first
- * digit is always 0, and the frame is the other six. The font's slashed zero
- * is often read as a 9 there (0134988 as 9134988), so that digit is not read.
+ * digit is always 0 and is not read: the frame is the other six.
  */
 export function parseCounter(text: string): number | null {
   const digits = text.replace(/\s+/g, '')
@@ -128,8 +135,9 @@ export function parseCounter(text: string): number | null {
 /**
  * Readings that are plainly misread: where the readings either side agree
  * with each other — the frame number between them moving at about real speed
- * — one that breaks that run is a digit the OCR got wrong (0003872 read as
- * 0003372, 0006683 as 0006633), not the picture jumping back. It breaks the
+ * — one that breaks that run is a digit read wrong, not the picture jumping
+ * back (the OCR that once read the counter took 0003872 for 0003372, and
+ * 0006683 for 0006633). It breaks the
  * run when it lies more than `toleranceFrames` off the line between them, or
  * out of order with them (where the intervals either side are alike,
  * `MAX_INTERVAL_RATIO`): behind the reading before it or past the one after.

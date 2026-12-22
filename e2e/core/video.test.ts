@@ -557,27 +557,45 @@ describe('the video layer: pictures compared and read', function () {
     ).throws('no input')
   })
 
-  it('reads digits or white text out of a box, and names a failed tool', async function () {
+  it('cuts a box out for its digits or its white text, and names a failed cut', async function () {
+    const { cutBox } = await import('./video')
+    const box = { x: 10, y: 20, w: 30, h: 40 }
+    const ok = fakeRun(() => ({}))
+    cutBox('a.png', box, 's.png', 'digits', ok.run)
+    cutBox('a.png', box, 's.png', 'white', ok.run)
+    expect(ok.calls.map(call => call.file)).deep.equals([
+      toolPath('ffmpeg'),
+      toolPath('ffmpeg')
+    ])
+    const [digits, white] = ok.calls.map(call => call.args.join(' '))
+    expect(digits).contains('crop=30:40:10:20')
+    expect(digits).contains('negate')
+    expect(white).contains('crop=30:40:10:20')
+    expect(white).contains('gt(val,235)')
+    expect(white).not.contains('negate')
+    const cut = fakeRun(() => ({ status: 1, stderr: 'bad crop' }))
+    expect(() => {
+      cutBox('a.png', box, 's.png', 'digits', cut.run)
+    }).throws('bad crop')
+  })
+
+  it('reads white text out of a box, and names a failed tool', async function () {
     const { ocrBox } = await import('./video')
     const box = { x: 10, y: 20, w: 30, h: 40 }
     const ok = fakeRun(file => ({
-      stdout: file === toolPath('tesseract') ? ' 0012345\n' : ''
+      stdout: file === toolPath('tesseract') ? ' Home\n' : ''
     }))
-    expect(ocrBox('a.png', box, 's.png', 'digits', ok.run)).equals('0012345')
-    expect(ok.calls[0].args.join(' ')).contains('crop=30:40:10:20')
-    expect(ok.calls[0].args.join(' ')).contains('negate')
-    expect(ok.calls[1].args).includes('tessedit_char_whitelist=0123456789')
-    ocrBox('a.png', box, 's.png', 'white', ok.run)
-    expect(ok.calls[2].args.join(' ')).contains('gt(val,235)')
-    expect(ok.calls[3].args).not.includes('-c')
+    expect(ocrBox('a.png', box, 's.png', ok.run)).equals('Home')
+    expect(ok.calls).has.length(2)
+    expect(ok.calls[0].args.join(' ')).contains('gt(val,235)')
+    expect(ok.calls[1].file).equals(toolPath('tesseract'))
+    expect(ok.calls[1].args).deep.equals(['s.png', 'stdout', '--psm', '7'])
     const cut = fakeRun(() => ({ status: 1, stderr: 'bad crop' }))
-    expect(() => ocrBox('a.png', box, 's.png', 'digits', cut.run)).throws(
-      'bad crop'
-    )
+    expect(() => ocrBox('a.png', box, 's.png', cut.run)).throws('bad crop')
     const unread = fakeRun(file =>
       file === toolPath('tesseract') ? { status: 1, stderr: 'no tessdata' } : {}
     )
-    expect(() => ocrBox('a.png', box, 's.png', 'white', unread.run)).throws(
+    expect(() => ocrBox('a.png', box, 's.png', unread.run)).throws(
       'no tessdata'
     )
   })
