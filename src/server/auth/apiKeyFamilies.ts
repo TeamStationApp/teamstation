@@ -244,8 +244,15 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /videos/{videoId}/stills/{file}',
     'GET /videos/{videoId}/wall-timeline',
     'GET /videos/{videoId}/highlights',
+    'GET /videos/{videoId}/download',
+    'GET /videos/{videoId}/download/file',
     'DELETE /videos/{videoId}',
-    'GET /players/{userId}/highlights'
+    'GET /players/{userId}/highlights',
+    'POST /director/uploads',
+    'GET /director/uploads/{uploadId}',
+    'DELETE /director/uploads/{uploadId}',
+    'PUT /director/uploads/{uploadId}/parts/{index}',
+    'POST /director/uploads/{uploadId}/finish'
   ],
   sponsor: [
     'GET /leagues/{leagueId}/sponsors',
@@ -322,7 +329,6 @@ export const KEPT_REFUSED: readonly string[] = [
   '* /me/builds',
   '* /device-event-control/**',
   '* /director/events/**',
-  '* /director/uploads/**',
   '* /me/tess/**'
 ]
 

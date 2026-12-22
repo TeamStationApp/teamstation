@@ -11655,6 +11655,55 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/videos/{videoId}/download': {
+        get: {
+          summary: 'A link that downloads a recording as one file',
+          description:
+            'For whoever may play the video. `url` fetches the whole MP4 ' +
+            'with no other credential until `expiresAt`, ten minutes on, and ' +
+            'takes a `Range`. A recording stored in pieces (every upload and ' +
+            'finished stream) is joined as it is sent. 409, with the reason ' +
+            'in `message`, for a video that is live or still being ' +
+            'processed, one whose files are gone, and one whose camera ' +
+            'changed its video format part way, which cannot be one file. ' +
+            '404 for no such video or a hidden one; 403 ' +
+            '`membersOnly` for somebody who cannot see its game. 503 when ' +
+            'the store cannot be read.',
+          security: [{ bearer: [] }],
+          parameters: [videoIdParam],
+          responses: {
+            200: {
+              description: 'Where the file is, and what to call it',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: [
+                      'videoId',
+                      'url',
+                      'expiresAt',
+                      'filename',
+                      'sizeBytes'
+                    ],
+                    properties: {
+                      videoId: { type: 'string' },
+                      url: { type: 'string', format: 'uri' },
+                      expiresAt: { type: 'string', format: 'date-time' },
+                      filename: { type: 'string' },
+                      sizeBytes: { type: 'integer' }
+                    }
+                  }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse,
+            503: errorResponse
+          }
+        }
+      },
       '/videos/{videoId}': {
         delete: {
           summary: 'Delete a recording, its files, and its copy in the Space',

@@ -124,6 +124,12 @@ export const ALLOWED_GAME_WRITES: readonly string[] = [
 ]
 
 /**
+ * Routes an API key may call and Tess may not yet: she has no instructions
+ * for them.
+ */
+const NOT_YET: readonly RegExp[] = [/^\/videos\/[^/]+\/download(\/|$)/]
+
+/**
  * The path a tool was given, checked and split, or the reason it is refused.
  * It must be an absolute path below `/api/v1` (the prefix itself may be
  * written or left out), with no scheme, no `.` or `..` segment, no
@@ -178,6 +184,8 @@ export function refusalOf(method: ApiMethod, path: string): string | null {
     return 'Tess may not use sign-in, account, API key, device key, test build, OAuth, dictation or Tess routes. The person can do this themselves in the app.'
   if (method !== 'GET' && WRITES.some(rule => rule.test(route)))
     return 'Tess may not change live scoring, lineups during a game, live video or the Director. The person scores on the scoring screen.'
+  if (NOT_YET.some(rule => rule.test(route)))
+    return 'Tess may not download a recording. The person can do this with an API key.'
   return null
 }
 

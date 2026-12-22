@@ -260,7 +260,7 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `people` | People, roles and invites; guardians to read only |
 | `venue` | Venues, fields, claims and place search |
 | `live` | A game's stream keys and cameras |
-| `video` | Recorded video and highlights |
+| `video` | Recorded video and highlights, sending a recording in and downloading one |
 | `sponsor` | A league's logos, reels and sponsor rows |
 | `social` | Follows and notifications |
 
@@ -279,6 +279,37 @@ decides, so `/teams/search` is not `/teams/{id}`.
 `gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
 `?areas=` names. An app built before an area existed cannot read a list that
 holds it, so a client names the areas it knows.
+
+## Sending a recording in, and downloading one
+
+A key with `video:write` sends a recording as the apps do: `POST
+/director/uploads` opens it and says how many parts there are, `PUT
+/director/uploads/:id/parts/:index` sends each one's raw bytes, `POST
+/director/uploads/:id/finish` answers 202, and `GET /director/uploads/:id`
+says when it is `ready` and its `videoId`. Whoever may film for either team of
+the game may upload.
+
+`GET /videos/:videoId/download` needs `video:read`, and lets in whoever may
+play the video: 401 signed out, 404 for a missing or hidden video, 403
+`membersOnly` for anybody else. It answers `{ videoId, url, expiresAt,
+filename, sizeBytes }`. `url` fetches the whole MP4 with no other credential
+until `expiresAt`, ten minutes on, so treat it as a secret. A transfer begun by
+then runs on past it. It takes a `Range`, so one that breaks off can go on
+from where it was while the link is good; after that, ask for another link and
+send the first answer's `ETag` as `If-Range`.
+
+Uploads and finished streams are stored in pieces, a few seconds each. The API
+joins them as it sends them, piece after piece, and keeps no joined copy. An
+older recording stored as one file comes straight from the Space or the media
+host. Each server process sends sixteen joined recordings at once, four of them
+to one account; past either, `url` answers 503 with `Retry-After`. A transfer in
+which nothing moves for seven minutes is cut, and can go on by `Range` as above.
+
+A video that is live or still being processed answers 409 saying so, as does one
+whose files are gone, and one whose camera changed its video format part way,
+which cannot be one MP4 without encoding it again. While the store cannot be
+read the answer is 503: ask again. Each answer with a URL is written to the
+audit log, without the URL.
 
 ## Umpire leaderboard pages
 

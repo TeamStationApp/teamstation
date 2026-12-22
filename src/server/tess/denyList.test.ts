@@ -45,6 +45,12 @@ describe("Tess's deny list", function () {
     expect(refusalOf('POST', '/games/gam_1/events')).includes('scoring')
   })
 
+  it('refuses downloading a recording, and still reads one’s highlights', function () {
+    for (const path of ['/videos/vid_1/download', '/Videos/vid_1/Download/'])
+      expect(refusalOf('GET', path), path).includes('download')
+    expect(refused('GET', '/videos/vid_1/highlights')).equals(false)
+  })
+
   it('refuses the account, sign-in, OAuth, dictation and Tess routes for every method', function () {
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const)
       for (const path of [

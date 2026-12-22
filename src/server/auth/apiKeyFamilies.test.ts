@@ -190,7 +190,7 @@ describe('what an API key may call', function () {
       ['GET', '/push/web-key'],
       ['GET', '/me/builds'],
       ['GET', '/device-event-control/key'],
-      ['POST', '/director/uploads'],
+      ['POST', '/director/events/gam_1/claim'],
       ['POST', '/me/tess/messages']
     ])
       for (const written of [path, `${path.toUpperCase()}/`])
@@ -216,6 +216,16 @@ describe('what an API key may call', function () {
       expect(keyNeeds('HEAD', read), read).equals(`${area}:read`)
       expect(keyNeeds(method, path), change).equals(`${area}:write`)
     }
+    // A recording is sent in, and fetched back, as video.
+    expect(keyNeeds('GET', '/videos/vid_1/download')).equals('video:read')
+    expect(keyNeeds('GET', '/director/uploads/dup_1')).equals('video:read')
+    for (const [method, path] of [
+      ['POST', '/director/uploads'],
+      ['PUT', '/director/uploads/dup_1/parts/0'],
+      ['POST', '/director/uploads/dup_1/finish'],
+      ['DELETE', '/director/uploads/dup_1']
+    ])
+      expect(keyNeeds(method, path), `${method} ${path}`).equals('video:write')
     // A child's guardians may be read, and not changed.
     expect(keyNeeds('GET', '/teams/tem_1/players/usr_1/guardians')).equals(
       'people:read'

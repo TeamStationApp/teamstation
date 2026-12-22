@@ -141,7 +141,8 @@ const UNDOCUMENTED = new Set([
   'GET /videos/{videoId}/still',
   'GET /videos/{videoId}/stills/{file}',
   'GET /videos/{videoId}/hls/{file}',
-  'GET /videos/{videoId}/highlights'
+  'GET /videos/{videoId}/highlights',
+  'GET /videos/{videoId}/download/file'
 ])
 
 /**
