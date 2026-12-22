@@ -61,6 +61,7 @@ const allPitchingColumns: Array<StatColumn<PitchingRow>> = [
   { label: 'GS', value: row => count(row.gs) },
   { label: 'BF', value: row => count(row.bf) },
   { label: '#P', sample: '999', value: row => count(row.pitches) },
+  { label: 'LBFP', sample: '99', value: row => count(row.lbfp) },
   { label: 'S', sample: '999', value: row => count(row.strikes) },
   // Official scorer decisions are not present in the stored game record.
   ...['W', 'L', 'SV', 'SVO', 'BS', 'SV%'].map(label => ({
@@ -131,12 +132,17 @@ export function battingColumnsFor(
 /**
  * The pitching columns for these flags: ILP in BK's place where the
  * infraction is an illegal pitch, and no HBP, WP or stealing column where
- * the rules have none.
+ * the rules have none. LBFP only where each row is one game (`singleGame`):
+ * a pitch count at one game's last batter does not add up over several.
  */
 export function pitchingColumnsFor(
-  flags: StatFlags
+  flags: StatFlags,
+  { singleGame = false }: { singleGame?: boolean } = {}
 ): Array<StatColumn<PitchingRow>> {
-  return allPitchingColumns.filter(column => shown(column.label, flags))
+  return allPitchingColumns.filter(
+    column =>
+      shown(column.label, flags) && (column.label !== 'LBFP' || singleGame)
+  )
 }
 
 /** One order and one format for the team tables and the player's cards. */
@@ -150,7 +156,11 @@ export const STAT_COLUMN_GAP_REM = 0.25
 export const COMPACT_COLUMN_GAP_REM = 0.45
 
 /** Conservative glyph advances for the app's proportional text fonts. */
-function textWidth(text: string, fontSize: number, letterSpacing = 0): number {
+export function textWidth(
+  text: string,
+  fontSize: number,
+  letterSpacing = 0
+): number {
   let em = 0
   for (const character of text) {
     if (/[0-9]/.test(character)) em += 0.65

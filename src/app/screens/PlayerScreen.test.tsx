@@ -2883,6 +2883,94 @@ describe('a player’s stats tables', function () {
     expect(getComputedStyle(long).webkitLineClamp).equals('2')
   })
 
+  describe('LBFP', function () {
+    const career: PlayerStats = {
+      ...stats,
+      batting: null,
+      pitching: pitching(13),
+      splits: {
+        by: 'team',
+        batting: [],
+        pitching: [{ split: split({}), line: pitching(13) }]
+      }
+    }
+    const games: PlayerStats = {
+      ...career,
+      filter: { divisionId: 's1', teamId: null, year: null },
+      splits: {
+        by: 'game',
+        batting: [],
+        pitching: [43, null].map((lbfp, index) => ({
+          split: split({
+            gameId: `g${index}`,
+            opponentName: 'Owls',
+            home: true
+          }),
+          line: { ...pitching(6), lbfp }
+        }))
+      }
+    }
+    /** The pitching table's rows, each a list of its cells. */
+    const rows = (): string[][] => {
+      const figures = document.querySelector(
+        '[data-testid="pitching-stats-table"] [data-testid="frozen-figures"]'
+      )!
+      return [...figures.firstElementChild!.firstElementChild!.children].map(
+        row => [...row.children].map(cell => cell.textContent ?? '')
+      )
+    }
+    const reveal = (): Element =>
+      document.querySelector('[data-testid="pitching-stats-key-reveal"]')!
+    const key = (): Element =>
+      reveal().querySelector('[data-testid="pitching-stats-key"]')!
+
+    it('is drawn on game rows alone, a dash in the total, its key fading in with it and out again', async function () {
+      await prefer(false)
+      await render(
+        <PlayerScreen
+          client={Object.assign(playerClient(), {
+            playerStats: async (
+              _userId: string,
+              filter: { divisionId?: string | null }
+            ) => (filter.divisionId == null ? career : games)
+          })}
+          userId={userIdOfGumbo(7)}
+          initialTab="stats"
+          initialFilter={{}}
+        />
+      )
+      expect(rows()[0]).includes('#P').and.not.includes('LBFP')
+      expect(reveal().textContent).not.includes('LBFP')
+      const [holder, before] = [reveal(), key()]
+      expect(fadesIn(before.parentElement!)).equals(false)
+
+      await press('Filter stats')
+      await press('Spring 2026')
+      await press('Show these')
+      const [head, first, second, total] = rows()
+      const at = head.indexOf('LBFP')
+      expect(head[at - 1]).equals('#P')
+      expect([first[at], second[at], total[at]]).deep.equals(['43', '—', '—'])
+      // Another copy of the key, in the same place.
+      expect(reveal()).equals(holder)
+      expect(key()).not.equals(before)
+      expect(before.isConnected).equals(false)
+      expect(fadesIn(key().parentElement!)).equals(true)
+      expect(key().textContent).includes(
+        'LBFP - Pitch count at the first pitch to the last batter faced'
+      )
+
+      const narrowed = key()
+      await press('Filter stats')
+      await press('Career')
+      await press('Show these')
+      expect(rows()[0]).not.includes('LBFP')
+      expect(reveal()).equals(holder)
+      expect(key()).not.equals(narrowed)
+      expect(key().textContent).not.includes('LBFP')
+    })
+  })
+
   it('keeps each empty copy, and draws only the total from a server with no rows', async function () {
     await showStats({ ...stats, batting: batting(3, 1), pitching: null })
     expect(table(0).names).deep.equals(['Team', 'Total'])
@@ -3127,7 +3215,8 @@ describe('a player’s stats tables', function () {
       // First drawn, it stands there at once.
       expect(fadesIn(careerColumns)).equals(false)
       /** The key's own view, keyed by the flags it explains. */
-      const keyView = (): Element => key().firstElementChild!.firstElementChild!
+      const keyView = (): Element =>
+        key().firstElementChild!.firstElementChild!.firstElementChild!
       const careerKey = keyView()
       expect(fadesIn(careerKey)).equals(false)
       expect(careerKey.textContent).includes('Stolen bases')
