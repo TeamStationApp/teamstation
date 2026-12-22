@@ -51797,6 +51797,44 @@
       "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/field-priority-build#games-prefer-higher",
+      "title": "A game build gives each field to the divisions with the higher numbers for it, with as many games",
+      "kind": "e2e",
+      "covers": [
+        "native/scheduler/Context.cpp",
+        "native/scheduler/Engine.cpp",
+        "native/scheduler/Input.cpp",
+        "native/scheduler/Model.cpp",
+        "native/scheduler/Placement.cpp",
+        "src/common/scheduler/wire.ts",
+        "src/server/autoScheduler/snapshot.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "npll-practices"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "exclusive": false,
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority-build",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority-build.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/field-search#nearby-places",
       "title": "A Field Manager search lists at least ten places, the person's own venue first, from a Google search for twenty near them",
       "kind": "e2e",

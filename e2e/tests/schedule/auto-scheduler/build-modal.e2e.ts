@@ -46,7 +46,8 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * packed league's 338 games publish in seconds. In the `npll-practices`
  * world, whose Mor2 another league owns and books, the log names each pass
  * of a game build and of a practice build, whose time limits the server
- * sizes to what each has to place.
+ * sizes to what each has to place; and with Reduce Motion on, a time limit's
+ * question and a failure come and go with no part of the modal moving.
  */
 
 const COMMAND = (scenario: string): string =>
@@ -110,6 +111,23 @@ const HOLD_RESULTS = `
   }
 `
 
+/**
+ * Holds the page's next preparation once `window.__failNext` is on, and has
+ * it fail when the scenario says so, so that the modal is seen to say it.
+ */
+const FAIL_NEXT = `
+  window.__fail = () => undefined
+  const fetchUnfailed = window.fetch.bind(window)
+  window.fetch = async (input, init) => {
+    const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
+    if (window.__failNext !== true || !/-previews\\/preparations$/.test(pathname))
+      return await fetchUnfailed(input, init)
+    window.__failNext = false
+    await new Promise(resolve => { window.__fail = resolve })
+    return new Response('{}', { status: 500, headers: { 'content-type': 'application/json' } })
+  }
+`
+
 /** Lets the held upload go, and waits for the preview it opens. */
 async function letResultGo(web: WebSession, path: string): Promise<void> {
   await web.page.evaluate(() => {
@@ -145,6 +163,9 @@ function passes(log: readonly string[], wanted: readonly string[]): string[] {
     )
     .filter(line => wanted.includes(line))
 }
+
+/** The modal's title once a build has failed. */
+const FAILED = 'The schedule couldn’t be built'
 
 /** The log's lines, which a clock ticks and new ones scroll: not the card's motion. */
 const LOG_LINES = [/\d+:\d\d\s/]
@@ -622,6 +643,64 @@ export default defineHarness({
           ).deep.equals(['Placing practices…', 'Practices placed'])
           // 960 practices to place: 30 s, and a quarter of a second each.
           expect(limit).equals(30_000 + 960 * 250)
+        }
+      })
+
+      // With Reduce Motion on, the card never moves: each change of what it
+      // holds, and so of its height, fades the card as it was out and the
+      // card as it is in.
+      const still = await ctx.browser(PROOF_SIZE, {
+        reducedMotion: true,
+        beforeLoad: WATCH_PAGE + WORLD_LIMIT + FAIL_NEXT
+      })
+      await still.m.openLink({ link: ctx.stack.origin })
+      await ctx.signIn('admin', still.m)
+      await still.m.openLink({
+        link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
+      })
+      const reduced: Session = { ctx, web: still, reduced: true, reports: [] }
+      await still.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
+      await still.m.assertVisible({ text: BUILDING, timeout: 10_000 })
+      await motion(
+        reduced,
+        'the question comes',
+        async () => {
+          await modalOrPreview(still, [LIMIT_REACHED], 60_000)
+        },
+        LOG_LINES
+      )
+      await still.m.takeScreenshot(ctx.artifact('named-passes-reduced.png'))
+      await motion(
+        reduced,
+        'the question goes',
+        async () => {
+          await still.m.tapOn({ text: 'Continue processing' })
+        },
+        LOG_LINES
+      )
+      await still.m.tapOn({ text: 'Cancel' })
+      await still.m.assertNotVisible({ text: BUILDING, timeout: 10_000 })
+      await still.page.evaluate(() => {
+        ;(window as unknown as { __failNext: boolean }).__failNext = true
+      })
+      await still.m.tapOn({ text: 'Build schedule' })
+      await still.m.assertVisible({ text: BUILDING, timeout: 10_000 })
+      await motion(
+        reduced,
+        'the build fails',
+        async () => {
+          await still.page.evaluate(() => {
+            ;(window as unknown as { __fail: () => void }).__fail()
+          })
+          await modalOrPreview(still, [FAILED], 10_000)
+        },
+        LOG_LINES
+      )
+      await ctx.checkpoint('reduced-motion', {
+        expect: [{ text: FAILED }, { text: 'Close' }],
+        readBack: async () => {
+          expect(reduced.reports).lengthOf(3)
+          motionClean(reduced)
         }
       })
       writeFileSync(
