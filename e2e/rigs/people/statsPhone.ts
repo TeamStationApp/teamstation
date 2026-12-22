@@ -60,8 +60,11 @@ export interface StatsPhone {
 }
 
 export interface StatsPhoneLayout {
-  /** What counts as on the page, in the app and in Safari. */
-  clear: (native: boolean) => Clearance
+  /**
+   * What counts as on the page, in the app and in Safari, given the
+   * hierarchy being read.
+   */
+  clear: (native: boolean, nodes?: Node[]) => Clearance
   /** Where a page swipe runs, as a share of the width. */
   scrollX: (screen: Screen) => number
 }
@@ -93,9 +96,13 @@ export async function statsPhone(
   const native = appId != null
   const nodes = async (): Promise<Node[]> => flatten(await m.hierarchy())
   const screen = screenOf(await nodes())
-  const clear = layout.clear(native)
-  const find = async (text: string, last = false): Promise<Node | undefined> =>
-    findText(await nodes(), text, screen, clear, last)
+  const find = async (
+    text: string,
+    last = false
+  ): Promise<Node | undefined> => {
+    const all = await nodes()
+    return findText(all, text, screen, layout.clear(native, all), last)
+  }
   const page = async (down: boolean): Promise<void> => {
     await m.swipe(downPage(screen, down, layout.scrollX(screen)))
   }
@@ -129,6 +136,9 @@ export async function statsPhone(
     sideways: async (name, last, lastRow = false) => {
       const row = await phone.reach(name, lastRow)
       const y = row.bounds!.y + row.bounds!.height / 2
+      console.log(
+        `sideways: ${name} at y ${row.bounds!.y}–${row.bounds!.y + row.bounds!.height} of ${screen.height} before the swipe`
+      )
       const reached = await phone.swipeRowUntil(y, last, { last: lastRow })
       return { reached, held: heldLeft(await find(name, lastRow), screen) }
     },

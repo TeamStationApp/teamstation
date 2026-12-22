@@ -6,6 +6,7 @@ import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { scrollIntoClearView } from '../../../rigs/app/clearView'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 import { WALK_UP_SEARCH } from '../../../rigs/appFieldIds'
 import {
@@ -169,6 +170,14 @@ function walkUpPhone(m: any): {
     }
     throw new Error(`The jog wheel did not bring the clip to ${startMs} ms`)
   }
+  /** Brings the node `text` names clear of the bars, then taps its middle. */
+  const tapClear = async (text: string, settle: number): Promise<void> => {
+    const b = await scrollIntoClearView(m, { text })
+    await m.tapOn({
+      point: `${Math.round(b.x + b.width / 2)},${Math.round(b.y + b.height / 2)}`
+    })
+    await sleep(settle)
+  }
   const openPlayer = async (name: string): Promise<void> => {
     const until = Date.now() + 8000
     while (Date.now() < until && !(await texts()).includes('Tigers')) {
@@ -251,7 +260,8 @@ function walkUpPhone(m: any): {
       })
       await sleep(600)
     }
-    await tap(node => node.type === 'View' && textOf(node) === 'Walk-up', 2500)
+    await expectText('Walk-up')
+    await tapClear('Walk-up', 2500)
   }
   return {
     texts,

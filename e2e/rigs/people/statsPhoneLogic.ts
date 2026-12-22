@@ -1,5 +1,7 @@
 import { expect } from 'chai'
 
+import { clearBand } from '../app/clearView'
+
 /**
  * The stats tables on a phone, as values: a maestro-d hierarchy flattened,
  * which of its nodes are on screen clear of the bars, the figures beside a
@@ -38,15 +40,33 @@ export interface Clearance {
 }
 
 /**
+ * The least clearance kept at the foot: Safari's tree has no tab bar node,
+ * and its toolbar takes at least this.
+ */
+export const READER_FOOT = 40
+
+/**
+ * How far from the screen's foot a row must end to be read: clear of the
+ * floating tab bar and the system bars as the hierarchy draws them
+ * (`clearBand`), never less than `READER_FOOT`.
+ */
+export function readerFoot(nodes: Node[]): number {
+  if (nodes.length === 0) return READER_FOOT
+  const screen = screenOf(nodes)
+  const { bottom } = clearBand(nodes, screen)
+  return Math.max(READER_FOOT, Math.ceil(screen.height - bottom))
+}
+
+/**
  * Below the header and above the foot's bars: what the frozen tables'
- * checks count as on screen, as they did on a reserved iPhone, in the app
- * and in Safari alike; page swipes run a tenth of the way across.
+ * checks count as on screen, in the app and in Safari alike, read from the
+ * hierarchy each check reads; page swipes run a tenth of the way across.
  */
 export const READER_LAYOUT: {
-  clear: (native: boolean) => Clearance
+  clear: (native: boolean, nodes?: Node[]) => Clearance
   scrollX: (screen: Screen) => number
 } = {
-  clear: () => ({ top: 80, bottom: 40 }),
+  clear: (_native, nodes = []) => ({ top: 80, bottom: readerFoot(nodes) }),
   scrollX: () => 0.1
 }
 
