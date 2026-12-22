@@ -2,12 +2,25 @@ import { writeFileSync } from 'node:fs'
 
 import { launchAppFresh } from '../../core/cloudPhone'
 import type { HarnessContext } from '../../core/spec'
-import { frames, recordScreen, videoSize } from '../../core/video'
+import {
+  frames,
+  frameTimes,
+  recordScreen,
+  videoSeconds,
+  videoSize
+} from '../../core/video'
 import {
   flatten as flattenNodes,
   type Node as CoachNode
 } from '../coach/coachApp'
-import { fieldTopPerFrame, motionOf, restRow } from './keyboardMotion'
+import {
+  bandOf,
+  fieldTopPerFrame,
+  intervalsOf,
+  motionOf,
+  restRow,
+  timesOf
+} from './keyboardMotion'
 import { navTab, navTabId } from './navTab'
 import { pointAtStack } from './pointAtStack'
 
@@ -224,18 +237,27 @@ export function captureUnavailable(error: unknown): boolean {
 /**
  * The top edge of what is followed (Search's field, or the element `rest`
  * finds) through maestro-d's recording of the device's screen around
- * `action`. A device maestro-d cannot record says so and measures nothing.
+ * `action`. The action calls `markRaised` once the keyboard is up: the
+ * element's top is read then through `rest`, and the edge is searched only
+ * between that raised top and the rest top. An action that never calls it
+ * is searched over the whole picture. A device maestro-d cannot record says
+ * so and measures nothing.
  */
 export async function measure(
   ctx: HarnessContext,
   device: any,
   name: string,
-  action: () => Promise<void>,
+  action: (markRaised: () => Promise<void>) => Promise<void>,
   rest: (device: any) => Promise<Box> = boxOfField
 ): Promise<{ up: boolean; down: boolean } | null> {
   const nodes = flatten((await device.hierarchy()) as Node)
   const at = await rest(device)
   const screen = screenPoints(nodes)
+  // Kept in an object: a `let` set only inside a callback reads as never set.
+  const raised: { at?: Box } = {}
+  const markRaised = async (): Promise<void> => {
+    raised.at = await rest(device)
+  }
   let acted = false
   let file: string
   try {
@@ -244,7 +266,7 @@ export async function measure(
         acted = true
         // The edge at rest first, and the whole animation back after.
         await wait(LEAD_MS)
-        await action()
+        await action(markRaised)
         await wait(LEAD_MS)
       })
     ).file
@@ -253,17 +275,33 @@ export async function measure(
     ctx.degrade(
       `maestro-d cannot record this device's screen: motion not measured`
     )
-    await action()
+    await action(markRaised)
     return null
   }
   const size = videoSize(file)
-  const positions = fieldTopPerFrame(
-    await frames(file, { ...size, x: 0, y: 0 }),
-    restRow(at.y, screen, size.height)
+  const all = await frames(file, { ...size, x: 0, y: 0 })
+  const { times, source } = timesOf(
+    all.length,
+    frameTimes(file),
+    videoSeconds(file)
   )
+  const start = restRow(at.y, screen, size.height)
+  const raisedAt = raised.at
+  const band =
+    raisedAt == null
+      ? undefined
+      : bandOf(start, restRow(raisedAt.y, screen, size.height), size.height)
+  const positions = fieldTopPerFrame(all, start, { band, times })
   const motion = motionOf(positions)
+  const gaps = intervalsOf(times)
+  const bandLine =
+    band == null || raisedAt == null
+      ? 'no raised top: band not applied'
+      : `band rows ${band[0]}–${band[1]} (rest top ${at.y} pt, raised top ${raisedAt.y} pt)`
   const log = [
     `$ keyboardMotion ${name} on ${ctx.device('phone')} (${positions.length} frames of ${size.width}x${size.height})`,
+    `frame intervals ${gaps.min}–${gaps.max} ms (${source === 'probe' ? 'ffprobe times' : 'spread over the recording'})`,
+    bandLine,
     `field top per frame: ${positions.join(' ')}`,
     `rest ${motion.up.rest}, raised ${motion.up.raised}`,
     `up: ${motion.up.between.length} places between (${motion.up.animated ? 'animated' : 'jumped'})`,

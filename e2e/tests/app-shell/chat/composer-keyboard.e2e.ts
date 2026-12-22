@@ -121,9 +121,11 @@ export default defineHarness({
         ctx,
         device,
         'composer',
-        async () => {
+        async markRaised => {
           await device.tapOn({ id: 'chat-composer' })
           await typeKeys(device, ios, 'keyboard')
+          // The keyboard is up: the edge is searched between here and rest.
+          await markRaised()
           read = await composerOverKeyboard(device)
           await device.eraseText({ characters: 8 })
           await device.hideKeyboard()
