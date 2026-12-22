@@ -68,3 +68,24 @@ describe('the module-state lint', function () {
     expect(found(text, 'e2e/rigs/streaming/a.ts')).length(1)
   })
 })
+
+describe('the puppeteer lint', function () {
+  const found = (file: string): string[] =>
+    lintFile(file, "ctx.checkpoint()\nimport type { Page } from 'puppeteer'")
+      .filter(row => row.rule === 'no-puppeteer')
+      .map(row => row.file)
+
+  it('lets the browser connection, the web session and the motion tool import it', function () {
+    for (const name of ['browserCdp', 'motionCli', 'web'])
+      expect(found(`e2e/core/${name}.ts`), name).deep.equals([])
+  })
+
+  it('reports a spec, a rig and another core file, one named motionCli too', function () {
+    for (const file of [
+      'e2e/tests/a/b/c.e2e.ts',
+      'e2e/rigs/a/motionCli.ts',
+      'e2e/core/harness.ts'
+    ])
+      expect(found(file)).deep.equals([file])
+  })
+})
