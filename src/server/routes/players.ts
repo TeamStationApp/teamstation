@@ -1157,11 +1157,22 @@ export async function teamsOf(
   // and the teams of the four that were closed are still theirs.
   if (userIds.length === 0) return []
   // A team's divisions: those it competes in, and those it belongs to.
+  // Those of the teams these people play for alone: both tables grow with
+  // the site.
+  const theirTeams = db
+    .selectFrom('memberships')
+    .select('team_id')
+    .where('user_id', 'in', userIds)
+    .where('is_player', '=', true)
   const teamDivisions = db
     .selectFrom('division_teams')
     .select(['division_id', 'team_id'])
+    .where('team_id', 'in', theirTeams)
     .union(
-      db.selectFrom('division_team_parents').select(['division_id', 'team_id'])
+      db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', theirTeams)
     )
     .as('team_divisions')
   const fromMemberships = await db
