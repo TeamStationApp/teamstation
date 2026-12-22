@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button, ListCard, SectionHeader } from '../components'
+import { CancelAction } from '../components/CancelAction'
 import { Modal } from '../components/Modal'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { lstrings } from '../locales/strings'
@@ -134,11 +135,10 @@ export function SafesportRow({
                   save(true)
                 }}
               />
-              <Button
+              <CancelAction
+                destructivePrimary
                 testID="safesport-confirm-cancel"
                 label={lstrings.manage_safesport_confirm_cancel}
-                color={theme.linkTextColor}
-                textColor="#FFFFFF"
                 onPress={() => {
                   setAsking(false)
                 }}

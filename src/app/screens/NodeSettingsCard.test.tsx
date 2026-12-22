@@ -10,6 +10,7 @@ import {
   type NodeSettings,
   type NodeSettingsSave
 } from '../../common/nodeSettings'
+import { filledButtons } from '../../test/filledButtons'
 import { mount, text as nativeText, unmount } from '../../test/gameFormDom'
 import { SponsorSampleUpload as NativeSampleUpload } from '../sponsors/SponsorSampleUpload.native'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -582,8 +583,11 @@ describe('NodeSettingsCard', function () {
 
     await type('Jev API key', '  ts-first-key  ')
     expect(isDisabled('Set')).equals(false)
+    expect(filledButtons()).deep.equals(['Save'])
     await press('Set')
     expect(server.keys).deep.equals(['ts-first-key'])
+    // Save is the form's one filled pill, before a key is set and after.
+    expect(filledButtons()).deep.equals(['Save'])
     expect(field?.value).equals('')
     expect(text()).contains('A key is set.')
     expect(buttonLabels()).not.contains('Set')

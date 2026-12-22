@@ -593,8 +593,10 @@ function NotificationRow(props: {
             label="Reject"
             accessibilityLabel={`Reject ${item.title}`}
             testID="notification-reject"
-            color={theme.dangerColor}
-            textColor={theme.buttonTextColor}
+            kind="secondary"
+            // Red words read on the light theme's pale fill, not on the
+            // dark theme's olive one.
+            textColor={theme.isDark ? undefined : theme.dangerColor}
             busy={
               deciding?.id === item.requestId && deciding.action === 'decline'
             }

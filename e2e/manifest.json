@@ -10929,6 +10929,216 @@
       "file": "e2e/tests/app-shell/settings/cards.e2e.ts"
     },
     {
+      "id": "app-shell/settings/one-filled-pill#age-sheet",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#create-season",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#node-jev",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#request-card",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#safesport-confirm",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/one-filled-pill#tv-other-server",
+      "title": "A section shows one filled pill, and its other buttons still work",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/AgeSheet.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/TeamStationTvScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair",
+        "age-gate"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/one-filled-pill",
+      "file": "e2e/tests/app-shell/settings/one-filled-pill.e2e.ts"
+    },
+    {
       "id": "app-shell/settings/rows-phone#dates-in-two-lines",
       "title": "On a phone, a settings row flips its switch from its words, a season is chosen by its row, and dates of two lines are read whole",
       "kind": "e2e",

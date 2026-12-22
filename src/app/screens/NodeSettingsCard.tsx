@@ -827,6 +827,7 @@ export function NodeSettingsCard({
         <View style={styles.buttons}>
           <Button
             label={jevConfigured ? 'Replace' : 'Set'}
+            kind="secondary"
             busy={jevBusy}
             disabled={jevTyped === ''}
             onPress={() => {

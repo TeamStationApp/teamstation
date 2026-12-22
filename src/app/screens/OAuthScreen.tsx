@@ -236,6 +236,7 @@ export function OAuthScreen({
             {appUrl != null && !waiting && (
               <Button
                 label={lstrings.oauth_open_app}
+                kind="secondary"
                 onPress={() => {
                   resumeBrowser(appUrl)
                     .then(() => {
