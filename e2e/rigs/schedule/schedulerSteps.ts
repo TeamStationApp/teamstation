@@ -318,6 +318,30 @@ export async function element(
   )
 }
 
+/**
+ * Waits for the element `css` finds to stop moving: a list opens room for
+ * what was just added to it, and a tap lands where its target was.
+ */
+export async function atRest(
+  page: Reader,
+  css: string,
+  timeoutMs = STEP_MS,
+  pollMs = 100
+): Promise<void> {
+  const end = Date.now() + timeoutMs
+  let last: unknown = null
+  for (;;) {
+    const top = await page.evaluate(`(() => {
+      const node = document.querySelector(${scriptLiteral(css)})
+      return node == null ? null : node.getBoundingClientRect().top
+    })()`)
+    if (top != null && top === last) return
+    if (Date.now() > end) throw new Error(`Never at rest: ${css}`)
+    last = top
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+}
+
 /** Waits for the address bar's path to match, and answers it. */
 export async function at(
   page: Reader,
