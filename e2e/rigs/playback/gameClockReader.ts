@@ -66,13 +66,16 @@ export interface WebDump {
 }
 
 /**
- * The page script that reads the web player: the first visible
- * `gameClockLabel`, the first board, and every hole notice's words. It runs
+ * The page script that reads the web player: the visible `gameClockLabel`
+ * (the full-screen grid's when it is open, else the card's), the first
+ * board, and every hole notice's words. It runs
  * through maestro-d's `evalBrowserScript` (`probe` in `overlayRig.ts`).
  */
 export const WEB_READ = `
   const shown = node => node != null && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden'
-  const label = [...document.querySelectorAll('[data-testid="gameClockLabel"]')].find(shown)
+  const labels = [...document.querySelectorAll('[data-testid="gameClockLabel"]')].filter(shown)
+  // The full-screen grid is portalled outside the app's root, over the card it suspends.
+  const label = labels.find(node => node.closest('#root') == null) ?? labels[0]
   const board = document.querySelector('[data-testid="scoreboard-overlay"]')
   const part = name => board?.querySelector('[data-scoreboard="' + name + '"]') ?? null
   return {

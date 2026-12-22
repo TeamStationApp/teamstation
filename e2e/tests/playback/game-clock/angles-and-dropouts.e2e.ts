@@ -551,6 +551,8 @@ const inside = (
 interface WebView {
   m: any
   open: (path: string, readyScript?: string) => Promise<void>
+  /** When the page was last asked to open: a player opened at a moment plays on from it. */
+  openedAt: () => number
   read: () => Promise<ClockRead>
   /** The low bits of the wall clock burned into the first player's picture, made whole. */
   marker: (videoExpr?: string) => Promise<number | null>
@@ -562,9 +564,12 @@ async function webView(
   checks: Checks
 ): Promise<WebView> {
   const { m } = await boardBrowser(ctx, rec.stack, SCREEN)
+  let openedAt = 0
   return {
     m,
+    openedAt: () => openedAt,
     open: async (path, readyScript = PICTURE_READY) => {
+      openedAt = Date.now()
       await m.openLink({ link: `${rec.stack.origin}${path}` })
       await until(m, readyScript, `${path} shows a picture`)
       await pause(800)
@@ -611,12 +616,12 @@ async function webV1(
 ): Promise<void> {
   await checks.run('V1', async () => {
     await view.open(gamePath(rec, `video=${rec.a.videoId}&gt=180`))
-    const t = Date.now()
     const onA = await view.read()
     const marker = await view.marker()
+    // The card plays on from the moment the link names.
     checks.check(
       'V1',
-      labelNear(onA, 180, (Date.now() - t) / 1000 + 1),
+      labelNear(onA, 180, (Date.now() - view.openedAt()) / 1000),
       `gt=180 on ${ANGLE_A}: label ${onA.label}`
     )
     checks.check(
@@ -667,7 +672,11 @@ async function webV2(
     const onB = await view.read()
     checks.check(
       'V2',
-      labelNear(onB, gameSec(rec, rec.b.startMs), 2),
+      labelNear(
+        onB,
+        gameSec(rec, rec.b.startMs),
+        (Date.now() - view.openedAt()) / 1000
+      ),
       `B's first frame: label ${onB.label} (0:01:00 for a start at T0 + 120 s; B started at T0 + ${sec(rec, rec.b.startMs).toFixed(1)} s)`
     )
   })
@@ -987,7 +996,8 @@ async function webV9(
     )
     for (const [from, to] of rec.b.gaps) {
       const start = gameSec(rec, from) - 6
-      await view.open(gridPath(rec, [rec.b], start), GRID_SHOWN)
+      // B first, so its tile is the grid's first player.
+      await view.open(gridPath(rec, [rec.b, rec.a], start), GRID_SHOWN)
       const until = Date.now() + (to - from) + 14_000
       let jumped = false
       let previous: { label: number; at: number } | null = null
@@ -1099,7 +1109,7 @@ async function phoneChecks(
   const phone = await viewerPhone(ctx, rec)
   const path = (query: string): string => gamePath(rec, query)
   const snap = async (name: string): Promise<void> => {
-    writeFileSync(ctx.artifact(name), await phone.m.takeScreenshot())
+    writeFileSync(ctx.artifact(name), await phone.m.screenshot())
   }
   await checks.run('V1', async () => {
     await phone.open(path(`video=${rec.a.videoId}&gt=180`))
@@ -1342,6 +1352,8 @@ async function tvChecks(
       labelNear(read, 180, 1),
       `0:03:00 on the TV: ${read.label}`
     )
+    // The game clock on the TV's scrub line: the after picture of its label.
+    await shot('tv-label-after.png')
     for (const index of [1, 0]) {
       await tv
         .focusAndSelect(`Camera ${index === 1 ? ANGLE_B : ANGLE_A}`)
@@ -1409,7 +1421,6 @@ async function tvChecks(
       })
     }
   })
-  await shot('tv-label-after.png')
 }
 
 // ---- the scenarios -----------------------------------------------------
@@ -1475,13 +1486,13 @@ async function importParity(ctx: HarnessContext): Promise<void> {
             id: rec.setup.players[rec.setup.sides.home.players[0]].teamId
           }
         },
-        importedFrom: { system: 'teamstation-e2e', eventId: rec.gameId }
+        importedFrom: { system: 'teamstationE2e', eventId: rec.gameId }
       }
     )
     checks.check(
       'E11',
       imported.put.status === 200,
-      `PUT answered ${imported.put.status}`
+      `PUT answered ${imported.put.status}${imported.put.status === 200 ? '' : `: ${JSON.stringify(imported.put.json).slice(0, 500)}`}`
     )
     checks.note('imported', {
       plays: imported.body.plays.length,
@@ -1592,9 +1603,15 @@ const PUBLISHER = {
   needs: ['android-phone', 'network-shaping'],
   simulator: 'never' as const
 }
+/**
+ * The Bench TV. Its checks read its hierarchy (`tv-current-time`,
+ * `tv-scoreboard`, the notice), not its picture, so it needs no
+ * `tv-picture`, which no TV on the mesh lists; its screenshots are taken
+ * where Mason gives one, and noted where it does not.
+ */
 const TV = {
   role: 'tv',
-  needs: ['apple-tv', 'tv-picture'],
+  needs: ['apple-tv'],
   simulator: 'never' as const
 }
 const IOS_VIEWER = {

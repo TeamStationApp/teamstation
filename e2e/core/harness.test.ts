@@ -351,6 +351,12 @@ describe('the harness entry', function () {
       'fixture-page'
     ])
     expect(appsFor(kinds, 'web-chromium')).deep.equals(['fixture-page'])
+    // A TV's build is asked for only where a role is a TV.
+    const tv = ['teamstation-ios', 'teamstation-tvos']
+    expect(appsFor(tv, 'web-chromium')).deep.equals([])
+    expect(appsFor(tv, 'web-chromium', ['tvos'])).deep.equals([
+      'teamstation-tvos'
+    ])
     expect(appsFor(kinds, 'web-chromium', ['android', undefined])).deep.equals([
       'button-icons-fixture-android',
       'fixture-page'

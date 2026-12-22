@@ -146,7 +146,7 @@ describe('import v1 parity', function () {
     const { setup, plays } = await scoredGame()
     const { call } = peopleCall(setup)
     const people = await teamPeople(call, [AWAY, HOME])
-    const from = { system: 'teamstation-e2e', eventId: 'gam_l' }
+    const from = { system: 'teamstationE2e', eventId: 'gam_l' }
     const body = importBodyFor(plays, setup, people, from, TEAMS)
     expect(body.importedFrom).deep.equals(from)
     expect(body.plays[0].index).equals(0)
@@ -282,7 +282,7 @@ describe('import v1 parity', function () {
         to: 'gam_i',
         setup,
         teams: TEAMS,
-        importedFrom: { system: 'teamstation-e2e', eventId: 'gam_l' }
+        importedFrom: { system: 'teamstationE2e', eventId: 'gam_l' }
       }
     )
     expect(imported.put.status).equals(200)
