@@ -89,17 +89,30 @@ export async function steer(
   return (await error()) === 0
 }
 
-/**
- * Scrolls the page to the division grid, then the grid sideways until the cell
- * with this id is wholly inside it.
- */
-export async function revealCell(m: GridDevice, id: string): Promise<void> {
+/** The heading of the grid's step, whichever its number. */
+const GRID_HEADING = '(?i)step \\d+: select division schedule constraints'
+
+/** Scrolls the Auto-Scheduler, just opened, down to its division grid. */
+export async function scrollToGrid(m: GridDevice): Promise<void> {
+  await m.scrollUntilVisible({
+    element: { text: GRID_HEADING },
+    timeout: 60000,
+    maxScrolls: 30
+  })
   await m.scrollUntilVisible({
     element: { id: 'division-schedule-grid' },
     centerElement: true,
     timeout: 20000
   })
   await m.waitForAnimationToEnd()
+}
+
+/**
+ * Scrolls the page to the division grid, then the grid sideways until the cell
+ * with this id is wholly inside it.
+ */
+export async function revealCell(m: GridDevice, id: string): Promise<void> {
+  await scrollToGrid(m)
   const start = gridError(await nodesOf(m), undefined, undefined)
   const shown = await steer(m, 'x', start.line, async () => {
     const all = await nodesOf(m)

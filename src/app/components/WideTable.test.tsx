@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import type { SetupDivision } from '../../common/divisionScheduling'
 import { mount, settle, unmount } from '../../test/gameFormDom'
@@ -91,14 +92,17 @@ function scrollProps(): Record<string, unknown> {
 
 async function grid(): Promise<void> {
   await mount(
-    <DivisionScheduleGrid
-      divisions={[DIVISION]}
-      onEdit={() => undefined}
-      onSaveNumber={async () => null}
-      onOpenDivision={() => undefined}
-      onOpenDivisionPage={() => undefined}
-      onChooseDays={() => undefined}
-    />
+    // The app's own root, which a phone's gestures need.
+    <GestureHandlerRootView>
+      <DivisionScheduleGrid
+        divisions={[DIVISION]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    </GestureHandlerRootView>
   )
   // The test DOM's element.scroll moves nothing; scroll as a browser does.
   const node = table()

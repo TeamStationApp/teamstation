@@ -1,10 +1,23 @@
-import { divisionSlots, LocalClock, MINUTE, type Slot } from './slots'
+import { periodOn } from '../fieldAvailability'
+import {
+  divisionSlotsSteps,
+  type DivisionWindow,
+  divisionWindowsSteps,
+  gridStarts,
+  LocalClock,
+  MINUTE,
+  type Slot
+} from './slots'
+import { finishSteps } from './steps'
 import type { EngineDivision, EngineGroup, EngineInput } from './types'
 
 /**
  * What a run with division groups can be checked for before it is built: how
  * a group's counts work out, and how large the engine's model gets.
  */
+
+/** The most columns the engine takes in a model (`maxColumns`, Engine.h). */
+export const MAX_RUN_COLUMNS = 400_000
 
 /** How a group's crossovers add up. */
 export interface GroupBalance {
@@ -49,7 +62,7 @@ export function groupBalance(
 }
 
 /** The run as one league's divisions read it: its own times on each field. */
-function leagueInput(input: EngineInput, league: number): EngineInput {
+export function leagueInput(input: EngineInput, league: number): EngineInput {
   return {
     ...input,
     fields: input.fields.flatMap(field => {
@@ -60,10 +73,17 @@ function leagueInput(input: EngineInput, league: number): EngineInput {
   }
 }
 
-/** One division's teams playing in the run, and the starts its games may take. */
-interface Candidates {
+/** One division's teams playing in the run, and its fields' open time. */
+interface Member {
   division: EngineDivision
   teams: string[]
+  windows: DivisionWindow[]
+  /** How many on-grid slots it has on each date it has any. */
+  gridOn: Map<string, number>
+}
+
+/** The starts a division's games may take. */
+interface Candidates extends Member {
   slots: Slot[]
   grid: Slot[]
 }
@@ -77,37 +97,106 @@ interface Candidates {
  * bookings builds a smaller model.
  */
 export function runColumns(input: EngineInput): number {
-  const clock = new LocalClock()
+  return totalColumns(finishSteps(columnSpecsSteps(input)))
+}
+
+/** The columns one division's own games, or one group's crossovers, can have. */
+export interface ColumnSpec {
+  kind: 'division' | 'group'
+  id: string
+  columns: number
+}
+
+export function totalColumns(specs: ColumnSpec[]): number {
+  return specs.reduce((sum, { columns }) => sum + columns, 0)
+}
+
+/**
+ * `runColumns`, for each division and group of the run, in steps a server can
+ * answer others between. The on-grid starts are counted first, from the open
+ * windows alone. They are some of a division's candidate slots and all of a
+ * group's, so when they alone come to more than `limit` columns the whole
+ * count does too, and theirs is the answer: a run far too large is never
+ * counted slot by slot.
+ */
+export function* columnSpecsSteps(
+  input: EngineInput,
+  limit = Infinity
+): Generator<void, ColumnSpec[]> {
   const active = input.teamIds == null ? null : new Set(input.teamIds)
-  const run = input.divisions.map((division): Candidates => {
-    const { slots } = divisionSlots(
+  const members: Member[] = []
+  for (const division of input.divisions) {
+    const windows = yield* divisionWindowsSteps(
       leagueInput(input, division.league ?? 0),
-      division,
-      clock
+      division
     )
-    return {
+    const gridOn = new Map<string, number>()
+    for (const window of windows) {
+      const starts = gridStarts(window, division.settings)
+      gridOn.set(window.date, (gridOn.get(window.date) ?? 0) + starts)
+    }
+    members.push({
       division,
       teams: division.participants.filter(team => active?.has(team) ?? true),
-      slots,
-      grid: slots.filter(slot => slot.onGrid)
-    }
-  })
-  let columns = 0
-  for (const each of run)
-    columns +=
-      ((each.teams.length * (each.teams.length - 1)) / 2) *
-      candidateCount(each, run, input)
+      windows,
+      gridOn
+    })
+  }
+  const groups: ColumnSpec[] = []
   for (const group of input.groups ?? []) {
     if (group.interleagueGames === 0) continue
-    const members = run.filter(each =>
-      group.divisionIds.includes(each.division.id)
+    let columns = 0
+    const run = members.filter(({ division }) =>
+      group.divisionIds.includes(division.id)
     )
-    for (const home of members)
-      for (const away of members)
+    for (const home of run) {
+      yield
+      for (const away of run)
         if (away !== home) columns += home.teams.length * visits(home, away)
+    }
+    groups.push({ kind: 'group', id: group.id, columns })
   }
-  return columns
+  const least = [
+    ...members.map(each =>
+      divisionSpec(
+        each,
+        [...each.gridOn.values()].reduce((sum, starts) => sum + starts, 0)
+      )
+    ),
+    ...groups
+  ]
+  if (totalColumns(least) > limit) return least
+
+  const clock = new LocalClock()
+  const run: Candidates[] = []
+  for (const member of members) {
+    const { slots } = yield* divisionSlotsSteps(
+      leagueInput(input, member.division.league ?? 0),
+      member.division,
+      clock,
+      member.windows
+    )
+    run.push({ ...member, slots, grid: slots.filter(slot => slot.onGrid) })
+  }
+  const divisions: ColumnSpec[] = []
+  for (const each of run)
+    divisions.push(
+      divisionSpec(each, yield* candidateCountSteps(each, run, input))
+    )
+  return [...divisions, ...groups]
 }
+
+/** A column for each pair of a division's teams at each of its starts. */
+function divisionSpec({ division, teams }: Member, starts: number): ColumnSpec {
+  return {
+    kind: 'division',
+    id: division.id,
+    columns: ((teams.length * (teams.length - 1)) / 2) * starts
+  }
+}
+
+/** How many slots are looked through between two steps. */
+const SLOTS_A_STEP = 256
 
 const at = (fieldId: string, start: number): string => `${fieldId} ${start}`
 
@@ -116,11 +205,11 @@ const at = (fieldId: string, start: number): string => `${fieldId} ${start}`
  * and those starting right after another division's on a field both use, or
  * after any of its games when the two share a head coach.
  */
-function candidateCount(
+function* candidateCountSteps(
   own: Candidates,
   run: Candidates[],
   input: EngineInput
-): number {
+): Generator<void, number> {
   const { settings } = own.division
   const starts = new Set(own.slots.map(slot => at(slot.fieldId, slot.start)))
   const fields = new Set(own.slots.map(slot => slot.fieldId))
@@ -137,7 +226,8 @@ function candidateCount(
   for (const other of run) {
     if (other === own) continue
     const shares = coachesOf(other.teams).some(coach => coaches.has(coach))
-    for (const slot of other.grid) {
+    for (const [index, slot] of other.grid.entries()) {
+      if (index % SLOTS_A_STEP === 0) yield
       if (fields.has(slot.fieldId)) {
         const change =
           slot.size === settings.fieldSize
@@ -156,15 +246,24 @@ function candidateCount(
   return chosen.size
 }
 
-/** Every pairing of a visitor with an on-grid slot on a day its own division plays. */
-function visits(home: Candidates, away: Candidates): number {
-  const { startsOn, endsOn, blackouts } = away.division.settings
+/**
+ * Every pairing of a visitor with an on-grid slot on a day its own division
+ * plays (`playDaysOf`, native/scheduler/Context.cpp).
+ */
+function visits(home: Member, away: Member): number {
+  const { startsOn, endsOn, blackouts, windows } = away.division.settings
   const closed = new Set(blackouts)
-  const days = home.grid.filter(
-    ({ date }) => date >= startsOn && date <= endsOn && !closed.has(date)
-  ).length
+  let slots = 0
+  for (const [date, starts] of home.gridOn)
+    if (
+      date >= startsOn &&
+      date <= endsOn &&
+      !closed.has(date) &&
+      periodOn(windows, date) != null
+    )
+      slots += starts
   const visitors = away.teams.filter(
     team => !home.division.participants.includes(team)
   ).length
-  return days * visitors
+  return slots * visitors
 }
