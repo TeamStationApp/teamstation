@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { ScrollView, View } from 'react-native'
+import { Platform, ScrollView, View, type ViewStyle } from 'react-native'
 import Animated, {
   cancelAnimation,
   ReduceMotion,
@@ -25,6 +25,14 @@ import {
 } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 import { RosterTapContext, type RosterTaps } from './rosterTap'
+
+/**
+ * A browser holds a list's place by the first card in view, moving it as that
+ * card goes: on top of the room the cards below it close, a jump.
+ */
+const OWN_PLACE: ViewStyle & { overflowAnchor?: 'none' } =
+  Platform.OS === 'web' ? { overflowAnchor: 'none' } : {}
+
 export const RosterContext = createContext<RosterGesture | null>(null)
 export const RosterClipContext = createContext<
   (() => Promise<RosterRect>) | undefined
@@ -237,6 +245,7 @@ export function RosterScrollArea({
       <RosterClipContext.Provider value={measure}>
         <ScrollView
           ref={scroll}
+          style={OWN_PLACE}
           scrollEnabled={!held}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"

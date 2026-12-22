@@ -15,7 +15,7 @@ import {
   type DocumentNetwork,
   watchDocumentNetwork
 } from '../../../rigs/documentNetworkIdle'
-import { dragLineupRow } from '../../../rigs/rosterDrag'
+import { dragLineupRow, rosterAtRest } from '../../../rigs/rosterDrag'
 import { scenarioState } from '../../../rigs/scenarioState'
 
 /* The functions puppeteer runs in the page are transpiled by sucrase, which
@@ -173,6 +173,7 @@ class Scorer {
 
   /** The batting order shown, by name. */
   async lineup(): Promise<string[]> {
+    await rosterAtRest(this.page)
     return await this.page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes =>

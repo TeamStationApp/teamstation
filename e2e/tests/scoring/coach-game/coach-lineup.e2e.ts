@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { rosterAtRest } from '../../../rigs/rosterDrag'
 
 /**
  * Coach Game end to end on the web: a head coach's own team in a game, in
@@ -335,6 +336,7 @@ class Web {
 
   /** The batting order shown, by name. */
   async lineup(): Promise<string[]> {
+    await rosterAtRest(this.page)
     return await this.page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes =>

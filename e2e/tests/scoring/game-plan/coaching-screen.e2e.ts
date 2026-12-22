@@ -12,6 +12,7 @@ import {
 } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { rosterAtRest } from '../../../rigs/rosterDrag'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -1151,6 +1152,7 @@ class Web {
 
   /** The Lineup tab's cards, in batting order. */
   async lineupCards(): Promise<string[]> {
+    await rosterAtRest(this.page)
     return await this.page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))

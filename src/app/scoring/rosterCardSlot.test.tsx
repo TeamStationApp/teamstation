@@ -365,13 +365,12 @@ describe('roster card slot', function () {
         filled.push(parseFloat(slot('lineup-0').style.marginBottom))
         return slot('bench-4').style.marginTop
       })
-      // A slot already there is moved ahead of the next frame, not in the
-      // commit itself.
+      // From the commit itself, though both slots were there already.
       for (const [seen, room] of [
-        [margins.slice(1), 74],
-        [filled.slice(1), 64]
+        [margins, 74],
+        [filled, 64]
       ] as const) {
-        expect(seen[0]).to.be.within(room * 0.6, room)
+        expect(seen[0]).equals(room)
         for (let i = 1; i < seen.length; i++)
           expect(seen[i], 'it only closes').to.be.at.most(seen[i - 1])
       }
@@ -439,17 +438,60 @@ describe('roster card slot', function () {
       const gone = slot('lineup-0').lastElementChild as HTMLElement
       expect(gone.textContent).equals('Gone')
       expect(parseFloat(gone.style.top)).equals(-74)
-      expect(gone.firstElementChild!.getAttribute('aria-hidden')).equals('true')
+      expect(gone.getAttribute('aria-hidden')).equals('true')
+      expect(gone.style.opacity, 'drawn whole at first').equals('1')
       // Drawn again, it does not start over.
       draw(change, 'lineup-0')
       expect(slot('lineup-0').textContent).equals('lineup-0Gone')
-      // Nothing here reports a fade's end: it goes at `FadeView`'s own limit.
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 900))
+        await new Promise(resolve => setTimeout(resolve, 600))
       })
       expect(slot('lineup-0').textContent).equals('lineup-0')
     })
   )
+
+  it(
+    'draws a moved slot as a new view, which a phone first draws where it starts',
+    moving(async () => {
+      const { draw, slot } = await drawn()
+      draw(null, 'lineup-0', 'lineup-1')
+      const [moved, still] = [slot('lineup-0'), slot('lineup-1')]
+      const change: RosterChange = {
+        moves: [{ kind: 'close', slot: 'lineup-0', room: 74 }],
+        done: false
+      }
+      draw(change, 'lineup-0', 'lineup-1')
+      const started = slot('lineup-0')
+      expect(started).not.equals(moved)
+      expect(slot('lineup-1'), 'left alone').equals(still)
+      // Drawn, the change moves nothing again.
+      change.done = true
+      draw(change, 'lineup-0', 'lineup-1')
+      expect(slot('lineup-0')).equals(started)
+    })
+  )
+
+  it('keeps a card’s height while its list is hidden, for the next tab to open at', async function () {
+    const { draw, slot, held } = await drawn()
+    draw(null, 'lineup-0')
+    const report = (width: number, height: number): void => {
+      const card = slot('lineup-0').firstElementChild as HTMLElement & {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+      act(() => {
+        card.__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width, height } }
+        })
+      })
+    }
+    report(160, 54)
+    report(0, 0)
+    expect(held.heights.get('lineup-0')).equals(54)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    })
+    expect(slot('lineup-0').style.height).equals('54px')
+  })
 
   it('remembers the room a drag opened, by the height of the card dragged', async function () {
     const { draw, engine, held } = await drawn()

@@ -28,7 +28,7 @@ import {
   watchDocumentNetwork
 } from '../../../rigs/documentNetworkIdle'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
-import { dragLineupRow } from '../../../rigs/rosterDrag'
+import { dragLineupRow, rosterAtRest } from '../../../rigs/rosterDrag'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 
@@ -353,17 +353,21 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     )
   }
   /** The batting order shown, as each row's text. */
-  const lineup = async (): Promise<string[]> =>
-    await page.$$eval(
+  const lineup = async (): Promise<string[]> => {
+    await rosterAtRest(page)
+    return await page.$$eval(
       '[data-roster-target^="lineup-"][data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
+  }
   /** The names on the roster column or grid beside the lineup or field. */
-  const bench = async (): Promise<string[]> =>
-    await page.$$eval(
+  const bench = async (): Promise<string[]> => {
+    await rosterAtRest(page)
+    return await page.$$eval(
       '[data-roster-target="roster"] [data-roster-player]',
       nodes => nodes.map(node => String(node.textContent))
     )
+  }
   /** The scoring screen for this game, its help dismissed. */
   const scoreGame = async (gameId: string): Promise<void> => {
     await page.goto(`${APP}/games/${gameId}/score`, {

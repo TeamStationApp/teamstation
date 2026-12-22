@@ -281,8 +281,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       style={[
         rosterItemLayout(lifted, props.disabled === true),
         opening && {
+          // Where the animation starts, for the frame drawn before it does.
+          marginBottom: -ROSTER_CARD_GAP,
           animationName: OPENING,
           animationDuration: ROSTER_MOVE_MS,
+          animationFillMode: 'forwards',
           animationTimingFunction: 'ease-in-out'
         }
       ]}

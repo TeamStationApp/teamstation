@@ -15,7 +15,7 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
-import { FadeView } from '../components/FadeView'
+import { FADE_OUT_MS } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
@@ -187,9 +187,12 @@ export function useRosterOpening(id: string | undefined): boolean {
   const opens =
     rosterSlotStart(change, id, reduced)?.height === 0 ? change : undefined
   const [opening, setOpening] = useState(opens)
-  useLayoutEffect(() => {
-    if (opens != null) setOpening(opens)
-  }, [opens])
+  const [begun, setBegun] = useState(opens)
+  // As the change is drawn: an effect's answer is a frame late on a phone.
+  if (opens != null && opens !== begun) {
+    setBegun(opens)
+    setOpening(opens)
+  }
   useEffect(() => {
     if (opening == null) return
     const settled = setTimeout(() => {
@@ -214,7 +217,12 @@ function settle(
       : withTiming(to, { duration, reduceMotion: ReduceMotion.Never })
 }
 
-/** Animate layout slots while the source responder and target registrations stay mounted. */
+/**
+ * Animate layout slots while the source responder and target registrations
+ * stay mounted. A change that moves the slot draws it as a new view, which
+ * starts where the change puts it from its first frame: a phone draws what
+ * React commits a frame before it hears of a value set on a view it has.
+ */
 export function RosterCardSlot({
   source,
   target,
@@ -249,23 +257,17 @@ export function RosterCardSlot({
   })
   const change = taps?.change
   const room = taps?.room
-  // A slot a change adds is first drawn where it starts from, never a frame at
-  // rest.
-  const [start] = useState(
-    () => rosterSlotStart(change, id, reduced, room?.current) ?? {}
+  /** The last change that moved the slot, and how many have. */
+  const [played, setPlayed] = useState<{
+    change: RosterChange | null
+    count: number
+  }>({ change: null, count: 0 })
+  if (
+    change != null &&
+    change !== played.change &&
+    rosterSlotStart(change, id, reduced) != null
   )
-  const slotHeight = useSharedValue(start.height ?? layout.height)
-  const top = useSharedValue(start.marginTop ?? 0)
-  const bottom = useSharedValue(start.marginBottom ?? 0)
-  const fade = useSharedValue(start.opacity ?? 1)
-  /** What stood here before the last change, fading out. */
-  const [gone, setGone] = useState<{
-    key: number
-    was: React.ReactNode
-  } | null>(null)
-  const played = useRef<RosterChange | null>(null)
-  /** When the slot's last move for a change ends; 0 for none. */
-  const tapped = useRef(0)
+    setPlayed({ change, count: played.count + 1 })
   useEffect(() => {
     engine.listeners.add(setPreview)
     return () => {
@@ -286,17 +288,74 @@ export function RosterCardSlot({
   useLayoutEffect(() => {
     if (lineup && room != null && opened > 0) room.current = opened
   }, [lineup, room, opened])
+  return (
+    // A slot that starts or stops animating is a new view too. A phone keeps
+    // the last height Reanimated wrote on a view for as long as the view
+    // lives, so the slot a fielder was dragged out of, closed to 0 while he
+    // was lifted, would stay 0 tall once empty: its card would draw over it,
+    // but only a sliver along its top would take a drop.
+    <MovingSlot
+      key={`${layout.animated ? 'animated' : 'still'}-${played.count}`}
+      layout={layout}
+      start={rosterSlotStart(played.change, id, reduced, room?.current)}
+      was={
+        played.change?.done === false
+          ? played.change.moves.find(move => move.slot === id)?.was
+          : undefined
+      }
+      dragging={preview != null}
+      fades={taps != null}
+      card={children}
+      onMeasured={({ width, height: measured }) => {
+        // A list that is not shown lays its cards out at nothing.
+        if (width === 0 && measured === 0) return
+        setHeight(held => rosterCardHeight(held, measured))
+        if (taps != null && lineup && player != null && measured > 0)
+          taps.cardHeight.current = measured
+      }}
+    />
+  )
+}
+
+/** A slot's view, from where a change starts it to where it is laid out. */
+function MovingSlot({
+  layout,
+  start: from,
+  was,
+  dragging,
+  fades,
+  card: shown,
+  onMeasured
+}: {
+  layout: RosterSlotLayout
+  /** Where it starts from; read as it mounts. */
+  start: RosterSlotStart | null
+  /** What stood here before, fading out; read as it mounts. */
+  was: React.ReactNode
+  dragging: boolean
+  fades: boolean
+  card: React.ReactNode
+  onMeasured: (size: { width: number; height: number }) => void
+}): React.ReactElement {
+  const [start] = useState(from ?? {})
+  const slotHeight = useSharedValue(start.height ?? layout.height)
+  const top = useSharedValue(start.marginTop ?? layout.marginTop)
+  const bottom = useSharedValue(start.marginBottom ?? layout.marginBottom)
+  const fade = useSharedValue(start.opacity ?? 1)
+  const [gone, setGone] = useState(was)
+  const leaving = useSharedValue(1)
+  /** When the slot's move for its change ends; 0 for none. */
+  const moves = useRef(0)
   // A drag settles its slots itself.
-  const dragging = preview != null
   useLayoutEffect(() => {
-    if (dragging) tapped.current = 0
+    if (dragging) moves.current = 0
   }, [dragging])
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
     // A tapped slot's own card may be a line taller than the one it guessed
     // from: it goes on to that height, to be there when the others are.
-    const left = Math.min(ROSTER_MOVE_MS, tapped.current - Date.now())
+    const left = Math.min(ROSTER_MOVE_MS, moves.current - Date.now())
     settle(slotHeight, layout.height, left > 0 ? left : layout.duration)
   }, [layout.height, layout.duration, slotHeight])
   // Apart from the height, whose change leaves a closing room to close.
@@ -304,33 +363,42 @@ export function RosterCardSlot({
     settle(top, layout.marginTop, layout.duration)
     settle(bottom, layout.marginBottom, layout.duration)
   }, [layout.marginTop, layout.marginBottom, layout.duration, top, bottom])
-  // After the layout above is settled, so a change's start stands over it.
+  // As it mounts, after the layout above is settled, so its start stands over
+  // it.
+  const end = useRef(layout.height).current
   useLayoutEffect(() => {
-    if (change == null || played.current === change) return
-    const from = rosterSlotStart(change, id, reduced, room?.current)
-    if (from == null) return
-    played.current = change
-    const move = change.moves.find(each => each.slot === id)
-    tapped.current = move != null && !reduced ? Date.now() + ROSTER_MOVE_MS : 0
     const run = (
-      value: typeof fade,
+      value: SharedValue<number>,
       start: number | undefined,
-      to: number
+      to: number,
+      duration = ROSTER_MOVE_MS
     ): void => {
       if (start == null) return
       value.value = start
-      value.value = withTiming(to, {
-        duration: ROSTER_MOVE_MS,
-        reduceMotion: ReduceMotion.Never
-      })
+      settle(value, to, duration)
     }
-    run(fade, from.opacity, 1)
-    run(slotHeight, from.height, layout.height)
-    run(top, from.marginTop, 0)
-    run(bottom, from.marginBottom, 0)
-    const was = move?.was
-    if (was != null) setGone(held => ({ key: (held?.key ?? 0) + 1, was }))
-  }, [change, id, layout.height, reduced, room, fade, slotHeight, top, bottom])
+    if (
+      start.height != null ||
+      start.marginTop != null ||
+      start.marginBottom != null
+    )
+      moves.current = Date.now() + ROSTER_MOVE_MS
+    run(fade, start.opacity, 1)
+    run(slotHeight, start.height, end)
+    run(top, start.marginTop, 0)
+    run(bottom, start.marginBottom, 0)
+  }, [start, end, fade, slotHeight, top, bottom])
+  const going = gone != null
+  useLayoutEffect(() => {
+    if (!going) return
+    settle(leaving, 0, FADE_OUT_MS)
+    const left = setTimeout(() => {
+      setGone(undefined)
+    }, 2 * FADE_OUT_MS)
+    return () => {
+      clearTimeout(left)
+    }
+  }, [going, leaving])
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,
@@ -338,30 +406,21 @@ export function RosterCardSlot({
     marginBottom: bottom.value
   }))
   // It stays where it was as the slot it fades over takes back its room.
-  const still = useAnimatedStyle(() => ({ top: -top.value }))
-  const fades = taps != null
+  const still = useAnimatedStyle(() => ({
+    top: -top.value,
+    opacity: leaving.value
+  }))
   // The same element on every move of a drag, so React stops at it: an
   // Animated.View never skips a render of its own.
   const card = useMemo((): React.ReactNode => {
-    if (!fades) return children
-    return <Animated.View style={faded}>{children}</Animated.View>
-  }, [fades, faded, children])
+    if (!fades) return shown
+    return <Animated.View style={faded}>{shown}</Animated.View>
+  }, [fades, faded, shown])
   return (
-    // A slot that starts or stops animating is a new view. A phone keeps the
-    // last height Reanimated wrote on a view for as long as the view lives,
-    // so the slot a fielder was dragged out of, closed to 0 while he was
-    // lifted, would stay 0 tall once empty: its card would draw over it, but
-    // only a sliver along its top would take a drop.
-    <Animated.View
-      key={layout.animated ? 'animated' : 'still'}
-      style={layout.animated ? style : undefined}
-    >
+    <Animated.View style={layout.animated ? style : undefined}>
       <View
         onLayout={event => {
-          const measured = event.nativeEvent.layout.height
-          setHeight(held => rosterCardHeight(held, measured))
-          if (taps != null && lineup && player != null && measured > 0)
-            taps.cardHeight.current = measured
+          onMeasured(event.nativeEvent.layout)
         }}
         style={{
           ...rosterSlotCardStyle(layout.animated),
@@ -372,19 +431,14 @@ export function RosterCardSlot({
       </View>
       {gone != null && (
         <Animated.View
+          testID="roster-card-going"
+          aria-hidden
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           pointerEvents="none"
           style={[{ position: 'absolute', left: 0, right: 0 }, still]}
         >
-          <FadeView
-            key={gone.key}
-            shown={false}
-            from={1}
-            onHidden={() => {
-              setGone(held => (held === gone ? null : held))
-            }}
-          >
-            {gone.was}
-          </FadeView>
+          {gone}
         </Animated.View>
       )}
     </Animated.View>

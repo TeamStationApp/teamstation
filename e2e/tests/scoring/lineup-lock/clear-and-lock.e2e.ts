@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { rosterAtRest } from '../../../rigs/rosterDrag'
 import {
   act,
   checkpoint,
@@ -38,6 +39,7 @@ async function lineupTab(f: Field): Promise<void> {
 
 /** The batting order shown, by name. */
 async function order(f: Field): Promise<string[]> {
+  await rosterAtRest(f.page)
   return (await f.page
     .evaluate(`[...document.querySelectorAll('[data-roster-target^="lineup-"][data-roster-player]')].map(node =>
     String(node.textContent).replace(/^\\D*\\d+\\. (#\\S+ )?/, '').replace(/\\W+$/, ''))`)) as string[]

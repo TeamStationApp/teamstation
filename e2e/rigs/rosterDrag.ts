@@ -184,3 +184,13 @@ export async function dragLineupRow(
   }
   await page.waitForSelector(preview, { hidden: true, timeout: 10000 })
 }
+
+/** Waits until no card that left its place in the lists is still fading out. */
+export async function rosterAtRest(
+  page: Pick<Page, 'waitForFunction'>
+): Promise<void> {
+  await page.waitForFunction(
+    `document.querySelector('[data-testid="roster-card-going"]') == null`,
+    { timeout: 15000 }
+  )
+}
