@@ -108,7 +108,6 @@ export default defineHarness({
     'final-card': async ctx => {
       const world = await ctx.fixture('game-hero')
       const { ids } = world
-      const winner = `${ids.homeTeamName} ★`
       for (const window of WINDOWS) {
         const session = await windowAs(ctx, 'scorer', window)
         try {
@@ -124,7 +123,13 @@ export default defineHarness({
             expect: [{ text: ids.awayTeamName }, { text: '^14$' }],
             readBack: async () => {
               expect(
-                cardTextProblems(card, ['5', '14', winner, ids.awayTeamName])
+                cardTextProblems(card, [
+                  '5',
+                  '14',
+                  ids.homeTeamName,
+                  '★',
+                  ids.awayTeamName
+                ])
               ).deep.equals([])
               // The stat line, a run of its own with `Def:` nested in it.
               expect(card.all).match(STAT_LINE)
