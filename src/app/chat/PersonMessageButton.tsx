@@ -1,5 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Pressable,
+  type StyleProp,
+  Text,
+  View,
+  type ViewStyle
+} from 'react-native'
 
 import type {
   ChatConversation,
@@ -7,13 +13,16 @@ import type {
   TeamStationClient
 } from '../../common/api'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { Reveal } from '../components/Reveal'
 import { useSceneShown } from '../components/sceneShown'
 import { useBreakpoint } from '../components/useBreakpoint'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useChatAge, useChatAgeAsk } from './AgeGate'
+import { getChatStyles } from './chatStyles'
 import { reasonOf } from './engine/links'
 import { GuardianPickerModal } from './GuardianPickerModal'
 import { IncludeAdultSheet } from './IncludeAdultSheet'
@@ -24,6 +33,23 @@ export interface PersonMessageButtonProps {
   /** The person's name, for the button's label and the picker. */
   name: string
   onOpenChat: (chat: { id: string; title: string }) => void | Promise<void>
+  /**
+   * The row its card gives it: the row's look, and the gap the card leaves
+   * before it. The row comes and goes with what it draws, and eases as its
+   * lines do.
+   */
+  row: { gapBefore: number; style: StyleProp<ViewStyle> }
+  /** Told whether it has anything to draw, as that changes. */
+  onDrawn?: (drawn: boolean) => void
+  /** Whether the row may show what it has; on by default. */
+  shown?: boolean
+  /** Told whether the DM it last started failed, as that changes. */
+  onFailed?: (failed: boolean) => void
+  /**
+   * Whether its failure's line shows: as soon as it fails, unless given. A
+   * card that must fade out before the line grows it gives it.
+   */
+  failureShown?: boolean
 }
 
 /**
@@ -39,8 +65,8 @@ export interface PersonMessageButtonProps {
  */
 export function PersonMessageButton(
   props: PersonMessageButtonProps
-): React.ReactElement | null {
-  const { client, userId, name } = props
+): React.ReactElement {
+  const { client, userId, name, row } = props
   const { access, userId: viewerId } = useChatAge()
   /** No reach can be read for somebody with no age on file. */
   const unread = access === 'ask'
@@ -205,21 +231,26 @@ export function PersonMessageButton(
     latestMessage.current(waiting)
   }, [access, waiting, shown])
 
-  if (refused)
-    return (
-      <Text accessibilityRole="alert" style={{ color: theme.dangerColor }}>
-        {lstrings.chat_age_not_candidate}
-      </Text>
-    )
-  if (read == null && (!unread || userId === viewerId)) return null
-  return (
-    <View
-      style={{
-        alignItems: 'flex-end',
-        maxWidth: theme.rem(16),
-        gap: theme.rem(theme.spaceSmRem)
-      }}
-    >
+  const reduced = useMotionPreference(true)
+  const drawn = refused || read != null || (unread && userId !== viewerId)
+  const told = useRef(props.onDrawn)
+  told.current = props.onDrawn
+  // Before the paint, so its card moves in the frame its row comes in.
+  useLayoutEffect(() => {
+    told.current?.(drawn)
+  }, [drawn])
+  const toldFailed = useRef(props.onFailed)
+  toldFailed.current = props.onFailed
+  useLayoutEffect(() => {
+    toldFailed.current?.(failed)
+  }, [failed])
+  const failureShown = props.failureShown ?? failed
+  const content = !drawn ? null : refused ? (
+    <Text accessibilityRole="alert" style={getChatStyles(theme).error}>
+      {lstrings.chat_age_not_candidate}
+    </Text>
+  ) : (
+    <View style={styles.column}>
       <Pressable
         testID="person-message"
         accessibilityRole="button"
@@ -257,46 +288,76 @@ export function PersonMessageButton(
           </Text>
         )}
       </Pressable>
-      {failed && (
+      {/* Fades where it stands, in the row that eases to and from its height. */}
+      <Reveal
+        key={reduced ? String(failureShown) : 'moving'}
+        still
+        shown={failureShown}
+        boxStyle={styles.failure}
+      >
         <Text
           accessibilityRole="alert"
-          style={{ color: theme.dangerColor, textAlign: 'right' }}
+          style={[getChatStyles(theme).error, { textAlign: 'right' }]}
         >
           {lstrings.chat_new_failed}
         </Text>
-      )}
-      {picking && (
-        <GuardianPickerModal
-          client={client}
-          userId={userId}
-          name={name}
-          onChoose={target => {
-            setPicking(false)
-            press(target)
-          }}
-          onClose={() => {
-            setPicking(false)
-          }}
-        />
-      )}
-      {players != null && recipient != null && (
-        <IncludeAdultSheet
-          client={client}
-          playerIds={players}
-          busy={busy}
-          onSubmit={adults => {
-            start(recipient, adults).catch(() => undefined)
-          }}
-          onClose={() => {
-            if (!pending.current) setPlayers(undefined)
-          }}
-        />
-      )}
+      </Reveal>
+      {/* Kept while hidden, so each leaves along the path it came by. */}
+      <GuardianPickerModal
+        visible={picking}
+        client={client}
+        userId={userId}
+        name={name}
+        onChoose={target => {
+          setPicking(false)
+          press(target)
+        }}
+        onClose={() => {
+          setPicking(false)
+        }}
+      />
+      <IncludeAdultSheet
+        visible={players != null && recipient != null}
+        client={client}
+        playerIds={players ?? NO_PLAYERS}
+        busy={busy}
+        onSubmit={adults => {
+          if (recipient != null) start(recipient, adults).catch(() => undefined)
+        }}
+        onClose={() => {
+          if (!pending.current) setPlayers(undefined)
+        }}
+      />
     </View>
+  )
+  const shownRow = drawn && props.shown !== false
+  return (
+    <Reveal
+      // With Reduce Motion on its card is faded out as it comes or goes, so
+      // each is a new one, which stands at once.
+      key={reduced ? String(shownRow) : 'moving'}
+      resizes
+      shown={shownRow}
+      gapBefore={row.gapBefore}
+    >
+      <View style={[row.style, styles.row]}>{content}</View>
+    </Reveal>
   )
 }
 
+const NO_PLAYERS: string[] = []
+
 const getStyles = cacheStyles((theme: Theme) => ({
+  // As wide as its card, whatever the card's look for it, with what it holds
+  // at the right: a failure's line fades out where it stood, measured from a
+  // left edge that must not move as the line leaves.
+  row: { alignSelf: 'stretch', alignItems: 'flex-end' },
+  column: {
+    alignSelf: 'stretch',
+    alignItems: 'flex-end',
+    gap: theme.rem(theme.spaceSmRem)
+  },
+  failure: { maxWidth: theme.rem(16) },
   // The role badge's shell and label (`Badge`), on the same neutral colours.
   pill: {
     flexDirection: 'row',
