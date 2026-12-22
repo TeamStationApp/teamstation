@@ -319,7 +319,9 @@ async function onlySidesSwapped(
  * Settings' swap: applied at once, before any scheduling authority is
  * asked for, and recorded as an accepted request (`scorerSwap`). Refused
  * once the game has begun, whose swap resets its plays from the scoring
- * menu. Undefined for anything else, which is proposed as before.
+ * menu. Undefined for anything else, which is proposed as before: a game
+ * with an open side included, whose swap needs approval like any other
+ * change of it.
  */
 async function scorerSwap(
   trx: Transaction<Database>,
@@ -336,6 +338,7 @@ async function scorerSwap(
     .forUpdate()
     .executeTakeFirst()
   if (old == null || systemCancelled(old.cancellation_reason)) return undefined
+  if (!hasNamedSides(old)) return undefined
   // The game's own time zone: a form sends its device's, which a swap
   // does not change.
   const game: GameIntent = {
@@ -351,14 +354,12 @@ async function scorerSwap(
   const roles = await roleScopes(trx, fresh.userId, fresh.isAdmin)
   // Sent for the team the scorekeeper keeps the score of, whatever the body
   // names: nobody else speaks for it here.
-  const scoredTeam = namedTeamIds(old.home_team_id, old.away_team_id).find(
-    teamId => canScore(roles, teamId)
-  )
+  const teamIds = [old.home_team_id, old.away_team_id]
+  const scoredTeam = teamIds.find(teamId => canScore(roles, teamId))
   if (scoredTeam == null) return undefined
   if (!(await matchesVersion(trx, old, body.expected)))
     throw conflict('Review the current game before changing its schedule')
   if (!(await maySwapSides(trx, old))) throw conflict(SCORER_SWAP_BEGUN)
-  const teamIds = namedTeamIds(old.home_team_id, old.away_team_id)
   const terms: GameRequestTerms = {
     kind: 'game',
     game,
@@ -2345,8 +2346,9 @@ export async function schedulingGame(
   for (const teamId of sideTeams)
     if (await canScheduleFor(db, fresh, { kind: 'team', id: teamId }))
       teamIds.push(teamId)
-  // A scorekeeper of either team may swap home and away, and nothing else;
-  // of a game with an open side, whoever may start scoring it.
+  // A scorekeeper of either team may swap home and away, and nothing else.
+  // Whoever may start scoring a game with an open side reads this too, and
+  // swaps it only as a proposal (`scorerSwap`).
   const roles = await roleScopes(db, fresh.userId, fresh.isAdmin)
   const open = openSidesOf(materialGame(row)).length > 0
   const scorer = open
@@ -2372,7 +2374,7 @@ export async function schedulingGame(
     canPropose: (teamIds.length > 0 || divisionHost) && !withdrawn,
     withdrawTeamIds: teamIds,
     administeredTeamIds: teamIds,
-    canSwap: scorer && (effect === 'swap' || effect === 'reset'),
+    canSwap: scorer && !open && (effect === 'swap' || effect === 'reset'),
     plays: {
       ...playsLost({
         plays: stored.map(play => play.gumbo),

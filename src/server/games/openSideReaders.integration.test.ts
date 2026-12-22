@@ -231,6 +231,32 @@ describe('readers of a game with an open side', function () {
     })
   })
 
+  it('takes a reply to a game with one side open, and refuses one to a game with both open', async () => {
+    const reply = async (gameId: string, user: number): Promise<Response> =>
+      await f.h.request(
+        'PUT',
+        `/events/${gameId}/rsvps/${userIdOfGumbo(user)}`,
+        { response: 'yes' },
+        user
+      )
+    // 104 plays for the Hawks; 101 administers them and their division.
+    for (const user of [104, 101]) {
+      const taken = await reply(openAway, user)
+      expect(taken.ok, `${user}: ${await taken.text()}`).equals(true)
+    }
+    const refused = await reply(bothOpen, 101)
+    const text = await refused.text()
+    expect(refused.status, text).equals(403)
+    expect(text).includes('RSVP requires explicit team membership')
+    expect(
+      await f.h.db
+        .selectFrom('game_rsvps')
+        .select('event_id')
+        .where('event_id', 'in', [openAway, bothOpen])
+        .execute()
+    ).deep.equals([{ event_id: openAway }, { event_id: openAway }])
+  })
+
   it("names the open side on follows, GraphQL, the umpire schedule and the director's games", async () => {
     const follows = await get(`/teams/${f.teamA}/schedule`)
     expect(follows.find((row: any) => row.gameId === openAway)).deep.include({
