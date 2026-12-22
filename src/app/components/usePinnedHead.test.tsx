@@ -43,6 +43,8 @@ interface HarnessProps {
   followEnd?: boolean
   /** Whether the page follows its end this moment, read live. */
   followsEnd?: () => boolean
+  /** All there was to read has gone. */
+  letsGo?: () => boolean
 }
 
 interface SceneProps extends HarnessProps {
@@ -80,6 +82,7 @@ function Harness(props: HarnessProps): React.ReactElement {
   head = usePinnedHead({
     followEnd: props.followEnd,
     followsEnd: props.followsEnd,
+    letsGo: props.letsGo,
     onPosition: track
       ? at => {
           positions.push(at)
@@ -943,6 +946,72 @@ describe('the pinned head in a browser', function () {
       unlay()
     }
   })
+  it('leaves the page where the browser moved it to keep the line being read as the card or a line above it shrinks', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    try {
+      await mount({ track: true })
+      const at = PIN_AT + 200
+      await setScroll(at)
+      const pinned = named('pills').style.top
+      LAYOUT.pills.top -= 40
+      LAYOUT.content.top -= 40
+      scrollTop -= 40
+      await resizes.fire()
+      expect(scrollTop).equals(at - 40)
+      expect(named('pills').style.top).equals(pinned)
+      LAYOUT.content.height -= 30
+      scrollTop -= 30
+      await resizes.fire()
+      expect(scrollTop).equals(at - 70)
+      // The browser's own scroll event then finds nothing to undo.
+      await setScroll(at - 70)
+      expect(scrollTop).equals(at - 70)
+    } finally {
+      LAYOUT.pills.top += 40
+      LAYOUT.content.top += 40
+      LAYOUT.content.height += 30
+      resizes.restore()
+      unlay()
+    }
+  })
+
+  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const height = LAYOUT.content.height
+    try {
+      await mount({ track: true, letsGo: () => true })
+      const at = contentEnd() - 50
+      await setScroll(at)
+      LAYOUT.content.height -= 20
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(at)
+      LAYOUT.content.height -= 100
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(contentEnd())
+      expect(positions.at(-1)).deep.equals({
+        y: contentEnd(),
+        end: contentEnd()
+      })
+      // Moved up by the browser as what was above it went, it comes back no
+      // further than where the pills pin.
+      LAYOUT.content.height -= 40
+      scrollTop = 0
+      await resizes.fire()
+      expect(named('scroller').scrollTop).equals(PIN_AT)
+      await setScroll(contentEnd())
+      // The browser pulls it back before it is measured: not put back.
+      LAYOUT.content.height -= 40
+      await setScroll(contentEnd())
+      expect(named('scroller').scrollTop).equals(contentEnd())
+    } finally {
+      LAYOUT.content.height = height
+      resizes.restore()
+      unlay()
+    }
+  })
+
   it('keeps the room when a page that followed its end was scrolled up since the last render', async function () {
     const unlay = layOutPage()
     const resizes = watchResizes()
