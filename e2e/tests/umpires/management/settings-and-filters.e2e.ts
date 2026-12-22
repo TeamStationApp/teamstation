@@ -157,9 +157,9 @@ export default defineHarness({
       await until(
         web,
         () =>
-          !document.querySelector<HTMLInputElement>(
-            '[aria-label="Enable umpire management"]'
-          )!.checked
+          document
+            .querySelector('[aria-label="Enable umpire management"]')!
+            .getAttribute('aria-checked') === 'false'
       )
       for (const label of [
         'Manage Umpire Levels',
@@ -168,12 +168,7 @@ export default defineHarness({
         'Umpire schedule'
       ])
         expect(await disabled(web, label)).equals('true')
-      expect(
-        await web.page.$eval(
-          '[aria-label="Enable Team Credits"]',
-          n => (n as HTMLInputElement).disabled
-        )
-      ).equals(true)
+      expect(await disabled(web, 'Enable Team Credits')).equals('true')
       const muted = await web.page.$eval(
         '[aria-label="Manage Umpire Levels"]',
         n => getComputedStyle(n.firstElementChild!.firstElementChild!).color
@@ -183,16 +178,17 @@ export default defineHarness({
       await until(
         web,
         () =>
-          !document.querySelector<HTMLInputElement>(
-            '[aria-label="Enable Team Credits"]'
-          )!.disabled
+          document
+            .querySelector('[aria-label="Enable Team Credits"]')!
+            .getAttribute('aria-disabled') !== 'true'
       )
       expect(
-        await web.page.$eval(
+        await attribute(
+          web,
           '[aria-label="Enable Team Credits"]',
-          n => (n as HTMLInputElement).checked
+          'aria-checked'
         )
-      ).equals(true)
+      ).equals('true')
       // E2: the level editor, narrow.
       await tap(web, 'Manage Umpire Levels')
       await web.resize(NARROW)
