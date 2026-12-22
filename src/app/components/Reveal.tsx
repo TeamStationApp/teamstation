@@ -105,6 +105,7 @@ function placeNow(
     top: box.offsetTop,
     left: box.offsetLeft,
     width: box.offsetWidth,
+    height: box.offsetHeight,
     marginTop: 0,
     marginBottom: 0
   }
@@ -139,6 +140,22 @@ function unpin(view: React.ComponentRef<typeof View> | null): void {
   if (box == null) return
   box.style.height = 'auto'
   box.style.overflow = 'visible'
+}
+
+/**
+ * On the web, takes off the fades in that have ended inside a view about to
+ * fade out. Reanimated fades out a copy that it moves the view's children
+ * into, and the browser plays a CSS animation again for an element moved.
+ */
+function settle(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const node = view as unknown as HTMLElement | null
+  for (const child of node?.querySelectorAll<HTMLElement>('*') ?? [])
+    if (
+      child.style.animationName !== '' &&
+      child.getAnimations?.().length === 0
+    )
+      child.style.animationName = ''
 }
 
 export interface RevealProps {
@@ -362,9 +379,10 @@ export function Reveal({
         target.current = to
         height.value = to
         opacity.value = 1
-        // Drawn there at once, as a timed grow is (`pin`): Reanimated draws
-        // what it is given only in its next frame.
-        pin(inner.current, to, 1)
+        // Until they start it is drawn at none, as they start: a box around
+        // it that measures itself in this commit, to ease its own height,
+        // would otherwise count the whole of it, then follow it back to none.
+        pin(inner.current, 0, 1)
         growthNow.current = to
         setGrowth(to)
         return
@@ -499,6 +517,7 @@ export function Reveal({
     // from.
     const from = moving ? (now ?? natural.current) : undefined
     if (from == null) {
+      settle(inner.current)
       gone()
       return
     }

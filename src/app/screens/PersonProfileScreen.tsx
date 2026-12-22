@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   PersonProfile,
@@ -20,6 +21,7 @@ import {
 } from '../components'
 import { type RoleRowKind, RoleRows } from '../components/RoleRows'
 import { useSceneReveals } from '../components/sceneShown'
+import { useFadedChange } from '../components/useFadedChange'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -67,6 +69,9 @@ export function PersonProfileScreen(
   const [error, setError] = useState<string | undefined>()
   const [readError, setReadError] = useState<string>()
   const [savedUnavailable, setSavedUnavailable] = useState(false)
+  // What the Message row draws, and whether its last DM failed.
+  const [messageDrawn, setMessageDrawn] = useState(false)
+  const [messageFailed, setMessageFailed] = useState(false)
 
   const begin = useLatestRequest()
   const beginWrite = useLatestRequest()
@@ -208,6 +213,14 @@ export function PersonProfileScreen(
     }
   }
 
+  // With Reduce Motion on, the Message row and its failed line, which move all
+  // that is under the card, wait for the page to have faded out.
+  const page = useFadedChange(
+    { message: messageDrawn, messageFailed },
+    JSON.stringify([messageDrawn, messageFailed]),
+    `${kind}:${id}:${userId}:${String(profile != null)}`
+  )
+
   if (profile == null)
     return (
       <Screen>
@@ -244,7 +257,7 @@ export function PersonProfileScreen(
   const name = person.fullName ?? person.shortName
   return (
     <Screen>
-      <View style={styles.page}>
+      <Animated.View style={[styles.page, page.style]}>
         <Card>
           <View style={styles.hero}>
             <PersonEmblem
@@ -263,15 +276,19 @@ export function PersonProfileScreen(
             </View>
           </View>
           {props.onOpenChat != null && (
-            <View style={styles.heroAction}>
-              <PersonMessageButton
-                key={person.userId}
-                client={client}
-                userId={person.userId}
-                name={name}
-                onOpenChat={props.onOpenChat}
-              />
-            </View>
+            <PersonMessageButton
+              key={person.userId}
+              client={client}
+              userId={person.userId}
+              name={name}
+              onOpenChat={props.onOpenChat}
+              // The card leaves no gap of its own: the row's look has it.
+              row={{ gapBefore: 0, style: styles.heroAction }}
+              onDrawn={setMessageDrawn}
+              shown={page.value.message}
+              onFailed={setMessageFailed}
+              failureShown={page.value.messageFailed}
+            />
           )}
         </Card>
 
@@ -364,7 +381,7 @@ export function PersonProfileScreen(
             />
           </View>
         ))}
-      </View>
+      </Animated.View>
     </Screen>
   )
 }
