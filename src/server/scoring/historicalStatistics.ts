@@ -120,6 +120,7 @@ export function importedStatistics(
           strikes:
             row === undefined ? (old?.strikes ?? null) : row.extra.strikes,
           pc: row === undefined ? (old?.pc ?? null) : row.extra.pitches,
+          lbfp: row === undefined ? (old?.lbfp ?? null) : row.extra.lbfp,
           current: old?.current ?? false
         }
       })
