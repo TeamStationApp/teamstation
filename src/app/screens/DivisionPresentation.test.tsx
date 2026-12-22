@@ -6,9 +6,9 @@ import { Text } from 'react-native'
 
 import {
   asBattingRow,
-  asPitchingRow,
   asDivisionGame,
   asDivisionSummary,
+  asPitchingRow,
   type GamesPageQuery,
   type TeamStationClient
 } from '../../common/api'

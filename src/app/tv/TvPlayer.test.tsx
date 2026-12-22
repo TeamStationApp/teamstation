@@ -13,11 +13,11 @@ import {
 import AnimatedImplementation from 'react-native-web/dist/vendor/react-native/Animated/AnimatedImplementation'
 
 import { asVideoGame, type TeamStationClient } from '../../common/api'
+import type { GameStatistics } from '../../common/gameStatistics'
 import {
   defaultSponsorSettings,
   type LogoPlacement
 } from '../../common/nodeSettings'
-import type { GameStatistics } from '../../common/gameStatistics'
 import type { ReplayBoxScore } from '../../common/replay/replayBoxScore'
 import type { GameSponsors } from '../../common/sponsors/types'
 import { nativeStatistics } from '../../test/gameStatisticsFixture'
@@ -1470,7 +1470,6 @@ describe('TV statistics as the game moves on', () => {
   // A test build's `Animated` ends every animation as it starts: these need
   // the one the app has.
   const animated = Animated as { timing: typeof Animated.timing }
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- Kept to put back.
   const { timing } = animated
   beforeEach(() => {
     animated.timing = AnimatedImplementation.timing

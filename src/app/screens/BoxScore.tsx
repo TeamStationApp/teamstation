@@ -203,7 +203,10 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
 
 /** Each side's tables, and the key under them, once the box has been read. */
 function BoxTables(
-  props: BoxScoreProps & { box: BoxScoreData; keyShown: boolean }
+  props: Omit<BoxScoreProps, 'membershipAccess'> & {
+    box: BoxScoreData
+    keyShown: boolean
+  }
 ): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)

@@ -37,8 +37,8 @@ import {
   pitchingTotals,
   type ReplayBoxScore
 } from '../../common/replay/replayBoxScore'
-import type { BoardLine } from '../../common/scoring/boardLineTypes'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
+import type { BoardLine } from '../../common/scoring/boardLineTypes'
 import { wallAt, type WallTimeline } from '../../common/wallTimeline'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
@@ -1747,7 +1747,7 @@ function useFaded<T>(
     const animation = Animated.timing(opacity, {
       toValue: current ? 1 : 0,
       duration: current ? 160 : 120,
-      easing: Easing.out(Easing.cubic),
+      easing: Easing.out(value => Easing.cubic(value)),
       useNativeDriver: Platform.OS !== 'web',
       isInteraction: false
     })
@@ -1903,7 +1903,7 @@ function EasedHeight({
           easing.current = Animated.timing(height, {
             toValue: next,
             duration: 220,
-            easing: Easing.out(Easing.cubic),
+            easing: Easing.out(value => Easing.cubic(value)),
             useNativeDriver: false,
             isInteraction: false
           })
