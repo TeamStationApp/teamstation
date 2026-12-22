@@ -18,6 +18,7 @@ import {
 } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import {
   loadPlanInning,
   loadSidePlan,
@@ -100,8 +101,14 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
       if (actor == null) throw unauthorized()
       const game = await visibleGame(actor, pathParam(req.params.gameId))
       const teams = await plannedTeams(actor, game)
+      // The game's rules say which positions turn a plan on: read once, for
+      // both sides, and only when there is a side to read.
+      const rules =
+        teams.length === 0 ? null : (await loadGameRules(db, game.id)).rules
       const side = async (teamId: string): Promise<SidePlan | null> =>
-        teams.includes(teamId) ? await loadSidePlan(db, game, teamId) : null
+        rules != null && teams.includes(teamId)
+          ? await loadSidePlan(db, game, teamId, rules)
+          : null
       const [away, home] = await Promise.all([
         side(game.away_team_id),
         side(game.home_team_id)
@@ -127,8 +134,9 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
         throw forbidden(
           "Only the team's coaches and assistants may save its game plan"
         )
-      await saveGamePlan(db, game, teamId, plan, actor.userId)
-      res.json(await loadSidePlan(db, game, teamId))
+      const { rules } = await loadGameRules(db, game.id)
+      await saveGamePlan(db, game, teamId, plan, actor.userId, rules)
+      res.json(await loadSidePlan(db, game, teamId, rules))
     })
   )
 

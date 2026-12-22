@@ -112,7 +112,13 @@ describe('feedback control locking and reversible guides', () => {
             )
         })
         expect(chosen).has.length(0)
-        expect(document.querySelector('[role="menu"]')).equals(null)
+        // A phone menu that closed stays drawn only as its modal fades out,
+        // hidden from touch and from assistive technology.
+        expect(
+          Array.from(document.querySelectorAll('[role="menu"]')).filter(
+            node => node.closest('[aria-hidden="true"]') == null
+          )
+        ).has.length(0)
       } finally {
         await act(async () => {
           root.unmount()

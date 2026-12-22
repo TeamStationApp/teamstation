@@ -1,15 +1,100 @@
 import { expect } from 'chai'
-import type { Kysely } from 'kysely'
+import {
+  type CompiledQuery,
+  type DatabaseConnection,
+  type Driver,
+  Kysely,
+  PostgresAdapter,
+  PostgresIntrospector,
+  PostgresQueryCompiler,
+  type QueryResult
+} from 'kysely'
 import { describe, it } from 'mocha'
 
 import type { HttpError } from '../../common/errors'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { type PresetId, PRESETS } from '../../common/gameRules/presets'
 import { toolSchema } from '../../common/scoring/actions'
 import { rosterToolSchema } from '../../common/scoring/rosterCommands'
 import { userIdOfGumbo } from '../../common/userId'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
-import { dictationScopes, SCOPES } from './scopes'
+import {
+  dictationScopes,
+  gameRosterTools,
+  gameScoringTools,
+  SCOPES,
+  scoringTools
+} from './scopes'
+
+/** One preset's rules on both sides. */
+function rulesOf(preset: PresetId): GameRulesForGame {
+  return rulesForGame({
+    homeRules: { presetId: preset, rules: PRESETS[preset].rules },
+    awayRules: { presetId: preset, rules: PRESETS[preset].rules }
+  })
+}
+
+/** Every statement `oneGame` was sent. */
+const reads: string[] = []
+
+/**
+ * A database holding one game, locked to `rules`, so its rules are one read
+ * of its row. Every other read finds nothing: the person asking is no open
+ * row, so sees no game.
+ */
+function oneGame(rules: GameRulesForGame): Kysely<Database> {
+  const rowsFor = (sql: string): unknown[] => {
+    reads.push(sql)
+    if (sql.includes('from "games"'))
+      return [
+        {
+          id: 'g1',
+          home_team_id: 't-home',
+          away_team_id: 't-away',
+          division_id: null,
+          locked_rules: rules,
+          locked_at: new Date('2026-12-01T00:00:00Z')
+        }
+      ]
+    return []
+  }
+  const connection: DatabaseConnection = {
+    executeQuery: async <R>(query: CompiledQuery): Promise<QueryResult<R>> =>
+      await Promise.resolve({ rows: rowsFor(query.sql) as R[] }),
+    streamQuery: () => {
+      throw new Error('not streamed')
+    }
+  }
+  const driver: Driver = {
+    init: async () => {},
+    acquireConnection: async () => await Promise.resolve(connection),
+    beginTransaction: async () => {},
+    commitTransaction: async () => {},
+    rollbackTransaction: async () => {},
+    releaseConnection: async () => {},
+    destroy: async () => {}
+  }
+  return new Kysely<Database>({
+    dialect: {
+      createAdapter: () => new PostgresAdapter(),
+      createDriver: () => driver,
+      createIntrospector: db => new PostgresIntrospector(db),
+      createQueryCompiler: () => new PostgresQueryCompiler()
+    }
+  })
+}
+
+const person: Actor = {
+  userId: userIdOfGumbo(7),
+  isAdmin: false,
+  scopes: [],
+  sessionId: 's1'
+}
 
 // The Tess scope never reads the database; one that tried would throw here.
 const db = new Proxy(
@@ -108,4 +193,60 @@ describe('dictation scopes', function () {
       rosterToolSchema(BASEBALL_GAME_RULES)
     )
   })
+
+  it("answers a scoring start with its game's own tools, built from the game's rules", async function () {
+    const iPride = rulesOf('ipride.C')
+    const granted = await gameScoringTools(oneGame(iPride), 'g1')
+    expect(granted).deep.equals(scoringTools(iPride))
+    const tools = granted.tools!
+    expect(tools).deep.equals(
+      toolSchema(iPride).filter(tool => tool.name !== 'lineup')
+    )
+    expect(tools).not.deep.equals(SCOPES.get('scoring')!.tools)
+    // No stealing under iPride: the runner's play tool is not offered.
+    expect(tools.map(tool => tool.name)).not.includes('baseRunning')
+    expect(tools.map(tool => tool.name)).not.includes('lineup')
+    expect(granted.rosterTools).deep.equals(rosterToolSchema(iPride))
+    expect(granted.rules).deep.equals(iPride)
+    // A Baseball game's are the scope's own.
+    const baseball = await gameScoringTools(oneGame(BASEBALL_GAME_RULES), 'g1')
+    expect(baseball.tools).deep.equals(SCOPES.get('scoring')!.tools)
+    expect(baseball.rosterTools).deep.equals(SCOPES.get('scoring')!.rosterTools)
+  })
+
+  it("answers the roster sheet with the game's roster tools: SF in a ten-fielder game", async function () {
+    const iPride = rulesOf('ipride.C')
+    expect(iPride.rules.fielders).equals(10)
+    const granted = await gameRosterTools(oneGame(iPride), 'g1')
+    expect(granted).deep.equals({
+      rosterTools: rosterToolSchema(iPride),
+      rules: iPride
+    })
+    const positions = (tools: readonly unknown[] | undefined): string =>
+      JSON.stringify(
+        tools?.find(tool => (tool as { name: string }).name === 'setPositions')
+      )
+    expect(positions(granted.rosterTools)).contains('"SF"')
+    expect(positions(SCOPES.get('roster')!.rosterTools)).not.contains('"SF"')
+  })
+
+  for (const name of ['scoring', 'roster'])
+    it(`refuses a ${name} start about a game the person cannot see (404), before reading its rules`, async function () {
+      reads.length = 0
+      try {
+        await SCOPES.get(name)!.authorise(
+          oneGame(rulesOf('ipride.C')),
+          person,
+          { gameId: 'g1' }
+        )
+      } catch (error) {
+        expect((error as HttpError).status).equals(404)
+        expect(reads.length).greaterThan(0)
+        expect(reads.filter(sql => sql.includes('locked_rules'))).deep.equals(
+          []
+        )
+        return
+      }
+      expect.fail('the game was dictated for')
+    })
 })

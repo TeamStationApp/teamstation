@@ -31,6 +31,7 @@ import {
   planPositionErrors,
   removeInning
 } from '../../../common/gamePlan'
+import type { GameRules } from '../../../common/gameRules/types'
 import {
   planDocumentFileName,
   type PlanDocumentInfo,
@@ -39,7 +40,6 @@ import {
 } from '../../../common/planPdf'
 import { type PlanSameDay, planWarnings } from '../../../common/planWarnings'
 import type { PlayingTimeRules } from '../../../common/playingTimeRules'
-import { BASEBALL_GAME_RULES } from '../../../common/scoring/gameRules'
 import { ButtonIcon } from '../../components/ButtonIcon'
 import { Reveal, useLeaving } from '../../components/Reveal'
 import { TickerText } from '../../components/TickerText'
@@ -109,6 +109,8 @@ const AnimatedText = Animated.createAnimatedComponent(Text)
  */
 export interface PlanContext {
   rules: PlayingTimeRules | null
+  /** How many the team fields in this game: its positions and the picker's. */
+  fielders: GameRules['fielders']
   sameDay: PlanSameDay
   status: 'scheduled' | 'inProgress' | 'final'
   playedInnings?: number
@@ -465,6 +467,7 @@ function PlanSheet({
       planWarnings({
         plan: aligned,
         rules: context.rules,
+        gameRules: { fielders: context.fielders },
         playedInnings: context.playedInnings,
         final: context.status === 'final',
         sameDay: context.sameDay
@@ -477,18 +480,19 @@ function PlanSheet({
     context.status === 'final' && context.playedInnings != null
       ? context.playedInnings
       : aligned.innings
+  const fielders = context.fielders
   const positionErrors = useMemo(
-    () => planPositionErrors(aligned, reached),
-    [aligned, reached]
+    () => planPositionErrors(aligned, reached, { fielders }),
+    [aligned, reached, fielders]
   )
   const doubled = useMemo(
     () => duplicatedCells(aligned, positionErrors),
     [aligned, positionErrors]
   )
   // Every change says whether the plan is now on: whether it holds a
-  // position.
+  // position the team fields.
   const emit = (next: GamePlan): void => {
-    onChange({ ...next, enabled: planHasPositions(next) })
+    onChange({ ...next, enabled: planHasPositions(next, { fielders }) })
   }
   const current = useRef({ aligned, onChange: emit })
   current.current = { aligned, onChange: emit }
@@ -1661,9 +1665,8 @@ function PlanSheet({
                 top: pickerTop,
                 left: pickerLeft,
                 props: {
-                  // The team's positions: baseball's until its rules reach
-                  // the plan.
-                  positions: positionsFor(BASEBALL_GAME_RULES.rules),
+                  // The positions the team fields in this game.
+                  positions: positionsFor({ fielders: context.fielders }),
                   title: sprintf(
                     lstrings.plan_assign_title,
                     planBatterLabel(batters[picking.row]),

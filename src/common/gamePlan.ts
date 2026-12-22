@@ -163,9 +163,11 @@ export const asPlanColumnCell: Cleaner<PlanColumnCell> = asObject({
  */
 export function planColumn(
   plan: Pick<GamePlan, 'innings' | 'rows'>,
-  inning: number
+  inning: number,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): PlanColumnCell[] {
-  if (inning < 1 || inning > plan.innings || !planHasPositions(plan)) return []
+  if (inning < 1 || inning > plan.innings || !planHasPositions(plan, rules))
+    return []
   return plan.rows
     .map(row => ({ player: row.player, cell: row.cells[inning - 1] }))
     .sort((a, b) => {
@@ -184,14 +186,24 @@ export function planColumn(
  * An inning's column as a plan of that one inning, which `inningDefense`
  * reads at inning 1.
  */
-export function columnPlan(column: readonly PlanColumnCell[]): GamePlan {
+export function columnPlan(
+  column: readonly PlanColumnCell[],
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+): GamePlan {
   const rows = column.map(({ player, cell }) => ({ player, cells: [cell] }))
-  return { enabled: planHasPositions({ rows }), innings: 1, rows }
+  return { enabled: planHasPositions({ rows }, rules), innings: 1, rows }
 }
 
-/** Whether any cell of the plan holds a field position: whether it is on. */
-export function planHasPositions(plan: Pick<GamePlan, 'rows'>): boolean {
-  return plan.rows.some(row => row.cells.some(isPosition))
+/**
+ * Whether any cell of the plan holds a position the team fields under
+ * `rules`: whether it is on. A Baseball plan holding only SF is off.
+ */
+export function planHasPositions(
+  plan: Pick<GamePlan, 'rows'>,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+): boolean {
+  const positions: readonly string[] = positionsFor(rules)
+  return plan.rows.some(row => row.cells.some(cell => positions.includes(cell)))
 }
 
 /**
@@ -200,7 +212,9 @@ export function planHasPositions(plan: Pick<GamePlan, 'rows'>): boolean {
  * value of `STORED_PLAN_CELLS` as it is stored (upper case, untrimmed) or blank. A
  * `-`, the bench of plans saved before it was blank, reads as blank. Anything
  * else is a `TypeError`, which the server answers with 400. `enabled` is
- * whatever the cells make it (`planHasPositions`), not what was sent.
+ * whatever the cells make it (`planHasPositions`, by Baseball's nine: no
+ * rules reach the cleaner; the server's save passes the game's), not what
+ * was sent.
  */
 export const asGamePlan: Cleaner<GamePlan> = raw => {
   const plan = asPlanShape(raw)

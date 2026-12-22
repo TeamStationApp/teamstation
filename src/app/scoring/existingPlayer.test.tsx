@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { ExistingPlayerAnswer, RosterEntry } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { ExistingRosterPlayer } from '../../common/playerSettings'
 import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
 import { candidate, FakeCandidateClient } from '../../test/fakeCandidateClient'
@@ -85,8 +87,10 @@ async function open({
   roster = async () => ({ entry: entryOf(9001), noticeId: 'req_1' }),
   guest = async () => ({ entry: entryOf(9002), noticeId: null }),
   withClient = true,
-  dismissMs = 0
+  dismissMs = 0,
+  session = scoringSession(gameFixture)
 }: {
+  session?: ScoringSessionState
   rights?: Record<string, boolean>
   roster?: () => Promise<ExistingPlayerAnswer>
   guest?: () => Promise<ExistingPlayerAnswer>
@@ -108,7 +112,7 @@ async function open({
       <ThemeProvider>
         <ModalPresenceProvider presence={presence}>
           <RosterEditor
-            state={initialScoringState(scoringSession(gameFixture))}
+            state={initialScoringState(session)}
             {...(rights == null ? {} : { canEditTeams: rights })}
             {...(withClient ? { client: fake.client } : {})}
             onAddExistingRosterPlayer={async (teamId, body) => {
@@ -500,4 +504,34 @@ describe('adding an existing player in Set Team Rosters', function () {
         restoreMotion()
       }
     })
+
+  it('offers SF in a ten-fielder game and keeps it in the Add to Roster body', async () => {
+    const session = scoringSession(gameFixture)
+    const chain = {
+      presetId: 'ipride.C' as const,
+      rules: PRESETS['ipride.C'].rules
+    }
+    session.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const { fake, sent } = await open({ session })
+    await chooseBetts(fake)
+    await click('Player position SF')
+    await click('Player position SS')
+    await click('Add to Roster')
+    expect(sent.roster).deep.equals([
+      {
+        teamId: 'away',
+        body: { userId: 'usr_betts', jersey: null, positions: ['SS', 'SF'] }
+      }
+    ])
+  })
+
+  it('offers no SF in a Baseball game', async () => {
+    const { fake } = await open()
+    await chooseBetts(fake)
+    expect(node('Player position SS')).not.equals(null)
+    expect(node('Player position SF')).equals(null)
+  })
 })

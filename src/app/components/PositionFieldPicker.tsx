@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useRef } from 'react'
 import { Pressable, View } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
@@ -35,62 +35,62 @@ export const FIELD_SPOTS: ReadonlyArray<{
   { position: 'DH', x: 0.5, top: 334 }
 ]
 
-/** The positions a player plays, chosen where they stand on a field. */
-export function PositionFieldPicker({
-  positions,
-  onToggle,
-  disabled = false
-}: {
+/**
+ * The spots whenever SF is drawn: a four-across outfield, SF left-centre and
+ * CF right-centre on top, LF and RF below them, and the infield 12 pt lower,
+ * SS and 2B 0.01 further out, so no two toggles meet at `FIELD_MIN_WIDTH`.
+ */
+export const TEN_FIELDER_SPOTS: ReadonlyArray<{
+  position: PlayerPosition
+  x: number
+  top: number
+}> = [
+  { position: 'LF', x: 0, top: 52 },
+  { position: 'SF', x: 0.25, top: 0 },
+  { position: 'CF', x: 0.75, top: 0 },
+  { position: 'RF', x: 1, top: 52 },
+  { position: '3B', x: 0, top: 154 },
+  { position: 'SS', x: 0.27, top: 106 },
+  { position: '2B', x: 0.73, top: 106 },
+  { position: '1B', x: 1, top: 154 },
+  { position: 'P', x: 0.5, top: 178 },
+  { position: 'C', x: 0.5, top: 266 },
+  { position: 'DH', x: 0.5, top: 334 }
+]
+
+/** What the picker offers when it is not told: the nine and DH, no SF. */
+const DEFAULT_OFFERED: readonly PlayerPosition[] = FIELD_SPOTS.map(
+  spot => spot.position
+)
+
+/**
+ * The spots drawn: every offered position and every one the player holds,
+ * on `TEN_FIELDER_SPOTS` whenever SF is among them.
+ */
+export function drawnSpots(
+  offered: readonly PlayerPosition[],
   positions: readonly PlayerPosition[]
-  onToggle: (position: PlayerPosition) => void
-  disabled?: boolean
-}): React.ReactElement {
-  const [width, setWidth] = useState(FIELD_MIN_WIDTH)
-  const free = Math.max(0, width - TOGGLE)
-  return (
-    <View
-      testID="Position field"
-      onLayout={event => {
-        setWidth(event.nativeEvent.layout.width)
-      }}
-      style={{
-        height: FIELD_HEIGHT,
-        minWidth: FIELD_MIN_WIDTH,
-        alignSelf: 'stretch'
-      }}
-    >
-      {FIELD_SPOTS.map(({ position, x, top }) => (
-        <PositionToggle
-          key={position}
-          position={position}
-          on={positions.includes(position)}
-          disabled={disabled}
-          left={free * x}
-          top={top}
-          onPress={() => {
-            onToggle(position)
-          }}
-        />
-      ))}
-    </View>
-  )
+): ReadonlyArray<{ position: PlayerPosition; x: number; top: number }> {
+  const drawn = new Set([...offered, ...positions])
+  const spots = drawn.has('SF') ? TEN_FIELDER_SPOTS : FIELD_SPOTS
+  return spots.filter(spot => drawn.has(spot.position))
 }
 
 /** One position, whose colours ease as it is chosen and let go. */
-function PositionToggle({
+const PositionToggle = React.memo(function PositionToggle({
   position,
+  x,
+  top,
   on,
   disabled,
-  left,
-  top,
-  onPress
+  onToggle
 }: {
   position: PlayerPosition
+  x: number
+  top: number
   on: boolean
   disabled: boolean
-  left: number
-  top: number
-  onPress: () => void
+  onToggle: (position: PlayerPosition) => void
 }): React.ReactElement {
   const theme = useTheme()
   const { fill, label } = useEasedPill(
@@ -109,11 +109,17 @@ function PositionToggle({
       // `accessibilityState` on a button, so the web says it directly.
       aria-selected={on}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => {
+        onToggle(position)
+      }}
       style={[
         {
           position: 'absolute',
-          left,
+          // `x` of the width the toggles can move across, the field's less
+          // one toggle, as a share of the field: placed in its first
+          // drawing, never moved once the field is measured.
+          left: `${x * 100}%`,
+          marginLeft: -x * TOGGLE,
           top,
           width: TOGGLE,
           height: TOGGLE,
@@ -136,5 +142,54 @@ function PositionToggle({
         {position}
       </Animated.Text>
     </AnimatedPressable>
+  )
+})
+
+/**
+ * The positions a player plays, chosen where they stand on a field. Only the
+ * `offered` positions can be tapped; one the player holds that is not
+ * offered (SF on a Baseball team) is drawn marked and cannot be tapped off,
+ * since its save keeps it as stored.
+ *
+ * Each toggle is memoized and handed one tap handler that stays the same, so
+ * a form redrawn on every keystroke redraws only the toggles that changed.
+ */
+export function PositionFieldPicker({
+  positions,
+  onToggle,
+  disabled = false,
+  offered = DEFAULT_OFFERED
+}: {
+  positions: readonly PlayerPosition[]
+  onToggle: (position: PlayerPosition) => void
+  disabled?: boolean
+  offered?: readonly PlayerPosition[]
+}): React.ReactElement {
+  const latest = useRef(onToggle)
+  latest.current = onToggle
+  const toggle = useCallback((position: PlayerPosition) => {
+    latest.current(position)
+  }, [])
+  return (
+    <View
+      testID="Position field"
+      style={{
+        height: FIELD_HEIGHT,
+        minWidth: FIELD_MIN_WIDTH,
+        alignSelf: 'stretch'
+      }}
+    >
+      {drawnSpots(offered, positions).map(({ position, x, top }) => (
+        <PositionToggle
+          key={position}
+          position={position}
+          x={x}
+          top={top}
+          on={positions.includes(position)}
+          disabled={disabled || !offered.includes(position)}
+          onToggle={toggle}
+        />
+      ))}
+    </View>
   )
 }

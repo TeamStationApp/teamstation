@@ -21,7 +21,7 @@ import { EASE_OUT } from '../../components/presenceMotion'
 import { useEased } from '../../components/useEased'
 import { useMotionPreference } from '../../components/useMotionPreference'
 import { lstrings } from '../../locales/strings'
-import { DEFENSE_LOCATIONS } from '../DefensiveField'
+import { DEFENSE_LOCATIONS, fieldLocations } from '../DefensiveField'
 import { DefensiveFieldArt } from '../DefensiveFieldArt'
 import { measureRosterView } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
@@ -91,11 +91,13 @@ export const CHIP_SLIDE = Math.hypot(CHIP_WIDTH, CHIP_HEIGHT) / 2
  * mound, 1B and 2B slid up and left along the path from first base to
  * second, and 3B and SS up and right along the path from third base to
  * second, each by half a chip's diagonal. The slide is measured in points,
- * so each axis goes back to percent by its own length.
+ * so each axis goes back to percent by its own length. `base` is the
+ * Defense tab's places it starts from: the nine's, or a ten-fielder field's.
  */
 export function pickerLocations(
   fieldWidth: number,
-  fieldHeight: number
+  fieldHeight: number,
+  base: Record<Position, readonly [number, number]> = DEFENSE_LOCATIONS
 ): Record<Position, readonly [number, number]> {
   const slide = (
     from: readonly [number, number],
@@ -112,12 +114,12 @@ export function pickerLocations(
   }
   const { mound, first, second, third } = FIELD_ART
   return {
-    ...DEFENSE_LOCATIONS,
+    ...base,
     P: mound,
-    '1B': slide(first, second, DEFENSE_LOCATIONS['1B']),
-    '2B': slide(first, second, DEFENSE_LOCATIONS['2B']),
-    '3B': slide(third, second, DEFENSE_LOCATIONS['3B']),
-    SS: slide(third, second, DEFENSE_LOCATIONS.SS)
+    '1B': slide(first, second, base['1B']),
+    '2B': slide(first, second, base['2B']),
+    '3B': slide(third, second, base['3B']),
+    SS: slide(third, second, base.SS)
   }
 }
 /** The places on the full-width card. */
@@ -229,9 +231,10 @@ export function PlanFieldPicker({
   const over = shown ? overNow : undefined
   const card = useRef<React.ComponentRef<typeof View>>(null)
   const fieldWidth = pickerFieldWidth(width)
+  const base = fieldLocations(positions)
   const locations = useMemo(
-    () => pickerLocations(fieldWidth, PICKER_FIELD_HEIGHT),
-    [fieldWidth]
+    () => pickerLocations(fieldWidth, PICKER_FIELD_HEIGHT, base),
+    [fieldWidth, base]
   )
   const reported = useRef(onTargets)
   reported.current = onTargets

@@ -253,6 +253,49 @@ describe('event tag UI', function () {
     }
   })
 
+  it('keeps the history open when Android lays its modal out again in the same orientation, and closes it on a rotation', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    let closed = false
+    try {
+      await mount(
+        <HistoryPopup
+          viewport={{ width: 411, height: 914 }}
+          bounds={{ x: 90, y: 600, width: 233, height: 56 }}
+          rows={targets}
+          onSelect={() => undefined}
+          onClose={() => {
+            closed = true
+          }}
+        />
+      )
+      const view = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-history-viewport"]'
+      )! as HTMLElement & { __reactLayoutHandler: () => void }
+      let rectangle = new window.DOMRect(0, 0, 411, 914)
+      view.getBoundingClientRect = () => rectangle
+      const layout = async (): Promise<void> => {
+        await act(async () => {
+          view.__reactLayoutHandler()
+          await new Promise(resolve => setTimeout(resolve, 5))
+        })
+      }
+      await layout()
+      // The window less its status and navigation bars.
+      rectangle = new window.DOMRect(0, 24, 411, 866)
+      await layout()
+      expect(closed).equals(false)
+      rectangle = new window.DOMRect(0, 0, 914, 411)
+      await layout()
+      expect(closed).equals(true)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+  })
+
   it('shows six chronological pencil rows, selects the specific event and dismisses outside', async () => {
     let selected = ''
     let closed = false

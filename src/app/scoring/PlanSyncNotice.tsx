@@ -1,8 +1,13 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import {
+  NOTICE_CARD_GAP,
+  NoticeCardAction,
+  NoticeCardActions
+} from './NoticeCardActions'
 import type { PlanSyncCard } from './planInning'
 
 /**
@@ -20,7 +25,10 @@ export function PlanSyncNotice({
   cards: readonly PlanSyncCard[]
   onRetry: (card: PlanSyncCard) => void
   onAccept: (card: PlanSyncCard) => void
-  /** Where the card starts, clear of ☰. */
+  /**
+   * Where the card starts: below ☰ (`toastTopBelow`), which a phone's status
+   * bar moves down; the web's 62 by default.
+   */
   top?: number
 }): React.ReactElement | null {
   const theme = useTheme()
@@ -44,7 +52,7 @@ export function PlanSyncNotice({
         borderColor: theme.scoringInstructionBorder,
         backgroundColor: theme.scoringInstructionBackground,
         padding: 12,
-        gap: 10
+        gap: NOTICE_CARD_GAP
       }}
     >
       <Text
@@ -57,59 +65,21 @@ export function PlanSyncNotice({
       >
         {sprintf(lstrings.scoring_plan_sync_failed, card.teamName)}
       </Text>
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'flex-end',
-          alignItems: 'center',
-          gap: 12
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.scoring_plan_sync_accept}
+      <NoticeCardActions>
+        <NoticeCardAction
+          label={lstrings.scoring_plan_sync_accept}
           onPress={() => {
             onAccept(card)
           }}
-          style={{
-            minHeight: 44,
-            justifyContent: 'center',
-            paddingHorizontal: 8
-          }}
-        >
-          <Text
-            style={{
-              color: theme.scoringInstructionText,
-              fontFamily: theme.semiBoldTextFont
-            }}
-          >
-            {lstrings.scoring_plan_sync_accept}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.scoring_plan_sync_retry}
+        />
+        <NoticeCardAction
+          filled
+          label={lstrings.scoring_plan_sync_retry}
           onPress={() => {
             onRetry(card)
           }}
-          style={{
-            minHeight: 44,
-            paddingHorizontal: 16,
-            borderRadius: theme.rem(theme.radiusRem),
-            backgroundColor: theme.scoringSafeColor,
-            justifyContent: 'center'
-          }}
-        >
-          <Text
-            style={{
-              color: theme.scoringDecisionText,
-              fontFamily: theme.semiBoldTextFont
-            }}
-          >
-            {lstrings.scoring_plan_sync_retry}
-          </Text>
-        </Pressable>
-      </View>
+        />
+      </NoticeCardActions>
     </View>
   )
 }

@@ -8,6 +8,8 @@ import {
 } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { positionsFor } from '../../common/scoring/state'
 import { useHoldVisible } from '../components/Modal'
 import { Reveal } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
@@ -21,12 +23,7 @@ import { byJersey } from './rosterOrder'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import {
-  ALL_POSITIONS,
-  type Position,
-  type ScoringSessionState,
-  type Side
-} from './scoringTypes'
+import type { Position, ScoringSessionState, Side } from './scoringTypes'
 import { SettledItem, SettledList } from './SettledList'
 import { HeldSheet } from './useHeldSheet'
 
@@ -84,8 +81,9 @@ export function DefensiveRosterSheet({
   }))
   const team = session.liveData.boxscore.teams[side]
   const names = session.gameData.players
+  const fielding = positionsFor(rulesOf(session).rules)
   const fieldPosition = (id: number): Position | undefined =>
-    ALL_POSITIONS.find(slot => team.defense[slot] === id)
+    fielding.find(slot => team.defense[slot] === id)
   const ordered = byJersey(team.players, names)
   const groups = [
     { title: 'Bench', ids: ordered.filter(id => fieldPosition(id) == null) },
@@ -197,6 +195,7 @@ export function DefensiveRosterSheet({
             onAdd={async draft => {
               await onAddPlayer(draft)
             }}
+            offeredPositions={fielding}
             onAddPlaceholders={onAddPlaceholders}
           />
         )}

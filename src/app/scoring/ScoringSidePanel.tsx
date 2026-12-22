@@ -19,13 +19,16 @@ export function ScoringSidePanel({
   insets,
   row,
   updates,
-  state
+  state,
+  ruleChips
 }: {
   frame: ScoringFrame
   insets: Insets
   row: { left: number; right: number }
   updates?: Pick<RemoteScoringUpdatesProps, 'game' | 'userId' | 'obscured'>
   state?: GameState
+  /** The game's limit chips, over the linescore. */
+  ruleChips?: React.ReactNode
 }): React.ReactElement | null {
   const { side, fieldWidth, logTop, stripTop } = frame
   const box = useMemo(
@@ -68,6 +71,11 @@ export function ScoringSidePanel({
           placement={side ? 'column' : 'stacked'}
           frame={{ top: 0, left: 0, width, lines: side ? 8 : frame.logLines }}
         />
+      )}
+      {box != null && ruleChips != null && (
+        <View style={{ paddingHorizontal: 12, paddingVertical: 4 }}>
+          {ruleChips}
+        </View>
       )}
       {box != null && <ReplayBoxScore box={box} bottomInset={0} />}
     </View>

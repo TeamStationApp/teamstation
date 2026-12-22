@@ -173,6 +173,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/seasonlessLeague.js',
   'server/dev/fixtures/divisionRefinements.js',
   'server/dev/fixtures/settingsLeague.js',
+  'server/dev/fixtures/softballGame.js',
   'server/dev/fixtures/sponsors.js',
   'server/dev/fixtures/stackSpace.js',
   'server/dev/fixtures/stackTransitions.js',

@@ -44,7 +44,7 @@ import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { NOTICE_TEXT_AREA } from './scoringControlStyle'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import { useDismissalWait } from './useHeldSheet'
+import { HeldSheet, useDismissalWait } from './useHeldSheet'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
@@ -297,6 +297,24 @@ export function ScoringButton({
   )
 }
 export const ScoringSheetHeight = createContext<number | undefined>(undefined)
+
+/**
+ * A scoring sheet the screen puts away by no longer drawing it, kept drawn
+ * as it goes: `open` turned off, the sheet it last drew is held
+ * (`HeldSheet`), so its modal leaves the way it came (sliding down, or
+ * fading with Reduce Motion on), drawn as it last was, and only then is it
+ * taken away. Turned on again as it goes, it comes back once it has gone.
+ */
+export function ScoringSheetPresence({
+  open,
+  children
+}: {
+  open: boolean
+  /** The sheet, drawn while open; as it goes, as it was last drawn open. */
+  children: () => React.ReactNode
+}): React.ReactElement | null {
+  return <HeldSheet>{open ? <>{children()}</> : null}</HeldSheet>
+}
 
 /** How far, or how fast, a sheet must be pulled down to close. */
 const SWIPE_CLOSE_PX = 120

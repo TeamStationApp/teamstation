@@ -8,16 +8,20 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Swapped, useSwappedOut } from '../components/Swapped'
 import type { ScoringFrame } from '../field/scoringFrame'
+import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
 import { HeldGameNotice } from './HeldGameNotice'
-import { NOTICE_TEXT_AREA } from './scoringControlStyle'
+import { DONE_WIDTH, NOTICE_TEXT_AREA } from './scoringControlStyle'
 import type { ScoringNotice } from './scoringNotice'
 
 const LINE_HEIGHT = 16
+/** The space each side of a rule notice's Done pill. */
+const RULE_DONE_GAP = 8
 const DEFAULT_SIZE = 13
 const MIN_SIZE = 11
 
@@ -106,6 +110,7 @@ export function useFittedNoticeFont(
 }
 
 function shortDetail(notice: ScoringNotice): string {
+  if (notice.kind === 'rule') return notice.text
   if (notice.kind === 'held')
     return notice.text === PARKED_GAME_MESSAGE
       ? 'Game changed on the server. Your edits are held here.'
@@ -214,7 +219,8 @@ export function ScoringNoticeBar({
   compact,
   held,
   stands = false,
-  onSettled
+  onSettled,
+  onRuleDone
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
   reducedMotion: boolean
@@ -227,6 +233,8 @@ export function ScoringNoticeBar({
    */
   stands?: boolean
   onSettled: (arrived: boolean) => void
+  /** A rule notice's Done: the notice of that play is put away. */
+  onRuleDone?: (id: string) => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
@@ -268,13 +276,21 @@ export function ScoringNoticeBar({
   const current = last.current
   if (current == null || !(shown || drawn)) return null
   const report = shown && current.notice.kind === 'report'
+  // Going, a rule notice is drawn as it last was, its Done pill included,
+  // and takes no touch.
+  const ruleId = current.notice.kind === 'rule' ? current.notice.id : undefined
+  const ruleDone = ruleId != null && onRuleDone != null
+  // A rule notice's text stops short of its Done pill and the gap before it.
+  const textWidth = ruleDone
+    ? fieldWidth - DONE_WIDTH - RULE_DONE_GAP * 2
+    : fieldWidth
   const words = (
     <Swapped swapKey={current.compact ?? current.notice.text}>
       <NoticeText
-        key={fieldWidth}
+        key={textWidth}
         notice={current.notice}
         compact={current.compact}
-        width={fieldWidth}
+        width={textWidth}
       />
     </Swapped>
   )
@@ -285,7 +301,9 @@ export function ScoringNoticeBar({
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      pointerEvents={shown && current.held != null ? 'box-none' : 'none'}
+      pointerEvents={
+        shown && (current.held != null || ruleDone) ? 'box-none' : 'none'
+      }
       style={[
         {
           position: 'absolute',
@@ -301,10 +319,37 @@ export function ScoringNoticeBar({
       ]}
     >
       <Swapped
-        swapKey={current.held == null ? 'words' : 'held'}
+        swapKey={current.held != null ? 'held' : ruleDone ? 'rule' : 'words'}
         style={{ height: stripHeight }}
       >
-        {current.held == null ? (
+        {ruleDone ? (
+          <View
+            pointerEvents={shown ? 'box-none' : 'none'}
+            // The text area only, as a notice's text: the strip's foot is the
+            // safe-area inset, where Android's navigation buttons take a tap.
+            style={{
+              height: NOTICE_TEXT_AREA,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: RULE_DONE_GAP,
+              paddingRight: RULE_DONE_GAP
+            }}
+          >
+            <View testID="scoringRuleNoticeText" style={{ width: textWidth }}>
+              {words}
+            </View>
+            <View style={{ width: DONE_WIDTH }}>
+              <PillButton
+                testID="scoring-rule-notice-done"
+                fitLabel
+                label={lstrings.common_done}
+                onPress={() => {
+                  if (shown && ruleId != null) onRuleDone?.(ruleId)
+                }}
+              />
+            </View>
+          </View>
+        ) : current.held == null ? (
           words
         ) : (
           <HeldGameNotice

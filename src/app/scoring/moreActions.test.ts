@@ -1,10 +1,21 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
+import type { GameRules } from '../../common/gameRules/types'
+import { RULED_OUT } from '../../common/scoring/rules'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
-import { MORE_GROUPS, moreEligibility, type MoreInput } from './moreActions'
+import {
+  MORE_GROUPS,
+  moreEligibility,
+  type MoreInput,
+  moreInputOf,
+  moreShown
+} from './moreActions'
+import { OWN_BALL } from './ruleLabels'
 import { asScoringPlay } from './scoringContract'
 import { runnerReasons } from './scoringFlow'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -312,5 +323,110 @@ describe('More local scoring actions', function () {
     expect(moreEligibility(missing, 'Balk')).equals(
       'Choose the next batter first'
     )
+  })
+})
+
+describe('More under a game’s rules', function () {
+  const iPride = (mask = 0, change: Partial<GameRules> = {}): ScoringState => {
+    const state = initial(mask)
+    state.session.gameData.rules = rulesForGame({
+      homeRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9, ...change }
+      },
+      awayRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9, ...change }
+      }
+    })
+    return state
+  }
+
+  it('rules out the own-ball row unless a two-strike own ball is a strike, before asking the engine', function () {
+    expect(moreEligibility(initial(), OWN_BALL)).equals(RULED_OUT)
+    expect(moreShown(initial(), OWN_BALL)).equals(false)
+    expect(moreEligibility(iPride(), OWN_BALL)).equals(undefined)
+    const unsettled = { ...iPride(), phase: 'trajectory' as const }
+    expect(moreEligibility(unsettled, OWN_BALL)).not.equals(undefined)
+    const empty = iPride()
+    empty.session.liveData.plays.currentPlay = null
+    expect(moreEligibility(empty, OWN_BALL)).equals(
+      'Choose the next batter first'
+    )
+    expect(MORE_GROUPS.flatMap(group => [...group.actions])).includes(OWN_BALL)
+  })
+
+  it('sends Illegal Pitch to the engine: ruled out under the balk, Balk ruled out under the illegal pitch', function () {
+    expect(moreEligibility(initial(1), 'Illegal Pitch')).equals(RULED_OUT)
+    expect(moreEligibility(initial(1), 'Balk')).equals(undefined)
+    expect(moreEligibility(iPride(1), 'Balk')).equals(RULED_OUT)
+    expect(moreEligibility(iPride(1), 'Illegal Pitch')).equals(undefined)
+    expect(moreShown(iPride(1), 'Balk')).equals(false)
+    // A reason other than the rules greys the row rather than hiding it.
+    expect(moreEligibility(iPride(0), 'Wild Pitch')).equals(RULED_OUT)
+    expect(moreShown(initial(0), 'Wild Pitch')).equals(true)
+  })
+
+  it('posts an illegal pitch as a battery event and resolves the runners as a balk does', function () {
+    const start = iPride(1)
+    const state = resolveHomes(more(start, { action: 'Illegal Pitch' }))
+    expect(
+      state.log.some(
+        action =>
+          action.type === 'batteryEvent' && action.kind === 'illegal_pitch'
+      )
+    ).equals(true)
+    expect(state.phase).equals('ready')
+    expect(state.session.liveData.linescore.balls).equals(
+      start.session.liveData.linescore.balls + 1
+    )
+    // Where it advances the runners, they move as a balk's do.
+    const advanced = resolveHomes(
+      more(iPride(1, { illegalPitchPenalty: 'ballAndAdvance' }), {
+        action: 'Illegal Pitch'
+      })
+    )
+    expect(advanced.phase).equals('ready')
+    expect(advanced.session.liveData.linescore.offense.first ?? null).equals(
+      null
+    )
+    expect(advanced.session.liveData.linescore.offense.second?.id).equals(2)
+  })
+
+  it('posts a hit batter’s Ball or Strike (in zone) as a pitch, and his own ball as a U pitch', function () {
+    const before = iPride().session.liveData.linescore
+    const ball = more(iPride(), { action: 'Hit by Pitch', inZone: false })
+    expect(ball.log.at(-1)).deep.equals({
+      type: 'result',
+      eventType: 'hit_by_pitch',
+      inZone: false
+    })
+    expect(ball.session.liveData.linescore.balls).equals(before.balls + 1)
+    const strike = more(iPride(), { action: 'Hit by Pitch', inZone: true })
+    expect(strike.log.at(-1)).deep.include({ inZone: true })
+    expect(strike.session.liveData.linescore.strikes).equals(before.strikes + 1)
+    const own = iPride()
+    own.session.liveData.linescore.strikes = 2
+    const out = more(own, { action: OWN_BALL })
+    expect(out.log.at(-1)).deep.equals({ type: 'pitch', call: 'U' })
+    // Baseball has no own-ball row: the event changes nothing.
+    const baseball = initial()
+    expect(more(baseball, { action: OWN_BALL })).equals(baseball)
+  })
+
+  it('reads a Ball / Strike submenu key as a hit batter’s pitch', function () {
+    expect(moreInputOf('hit-ball')).deep.equals({
+      action: 'Hit by Pitch',
+      inZone: false
+    })
+    expect(moreInputOf('hit-strike')).deep.equals({
+      action: 'Hit by Pitch',
+      inZone: true
+    })
+    expect(moreInputOf('2')).deep.equals({
+      action: 'Put Batter on Base',
+      base: 2
+    })
+    expect(moreInputOf('Balk')).deep.equals({ action: 'Balk' })
   })
 })

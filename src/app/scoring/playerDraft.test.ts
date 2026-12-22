@@ -304,4 +304,43 @@ describe('local player entry', function () {
       compactFormat: 'initialLast'
     })
   })
+
+  it('keeps a picked SF in every save of the entry sheet: a new roster player, a rostered and a game-only player', function () {
+    const session = scoringSession(gameFixture)
+    const draft = {
+      ...emptyPlayerDraft(),
+      firstName: 'Jennie',
+      lastName: 'Finch',
+      jersey: '27',
+      positions: ['SF', 'P', 'EH']
+    }
+    expect(rosterPlayerBody(draft).positions).deep.equals(['P', 'SF'])
+    const rostered = addRosteredPlayer(
+      session,
+      'home',
+      { gumboId: 8800002, shortName: 'Jennie F' },
+      draft
+    )
+    expect(session.gameData.players[rostered].positions).deep.equals([
+      'P',
+      'SF',
+      'EH'
+    ])
+    const local = addPlayerDraft(session, 'home', draft, 8800003)
+    expect(session.gameData.players[local].positions).deep.equals([
+      'P',
+      'SF',
+      'EH'
+    ])
+    editLocalPlayerDraft(session, 'home', local, {
+      ...draft,
+      positions: ['EF', 'SF']
+    })
+    expect(session.gameData.players[local].positions).deep.equals(['SF', 'EF'])
+    // What a Baseball game's bodies held before is unchanged.
+    expect(
+      rosterPlayerBody({ ...draft, positions: ['SS', 'DH', 'EH'] }).positions
+    ).deep.equals(['SS', 'DH'])
+    expect(PLAYER_POSITIONS.at(-1)).equals('EH')
+  })
 })

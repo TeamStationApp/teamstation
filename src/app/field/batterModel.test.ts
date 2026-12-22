@@ -16,7 +16,9 @@ import { TERRAIN } from './terrain'
 describe('starting batter and bat release', function () {
   it('starts with empty bases and restores the batting pose from an independent undo snapshot', function () {
     const players = createStartingPlayers()
-    expect(players.filter(p => p.team === 'defense')).length(9)
+    expect(
+      players.filter(p => p.team === 'defense').map(p => p.id)
+    ).deep.equals(['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF'])
     expect(players.filter(p => p.team === 'runner')).length(1)
     const batter = players[9]
     expect(batter.batting).equals(true)

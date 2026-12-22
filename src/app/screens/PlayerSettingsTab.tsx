@@ -10,11 +10,12 @@ import {
 } from '../../common/age'
 import type { Guardian, RosterEntry, TeamStationClient } from '../../common/api'
 import { isRefusal } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { rosterFullName } from '../../common/names'
 import { playerFormError, type PlayerFormValue } from '../../common/playerForm'
 import {
-  PLAYER_POSITIONS,
   type PlayerPosition,
+  playerPositionsFor,
   type PlayerSettings,
   STORED_PLAYER_POSITIONS
 } from '../../common/playerSettings'
@@ -78,6 +79,9 @@ export interface PlayerSettingsTabProps {
   onFailing?: (failing: boolean) => void
 }
 
+/** What a team with no rules read offers: the nine and DH. */
+const BASEBALL_POSITIONS = playerPositionsFor(BASEBALL_GAME_RULES.rules)
+
 /** What the form starts from: a roster entry, or the person away from one. */
 type Saved = Pick<
   RosterEntry,
@@ -106,6 +110,8 @@ interface Answer {
   asked: unknown
   status: Exclude<Status, 'loading'>
   entry?: Saved
+  /** The positions the team fields, with the entry. */
+  offered?: readonly PlayerPosition[]
 }
 
 /** One card, or one form, drawn in the tab's place until the next. */
@@ -113,6 +119,7 @@ interface Panel {
   key: number
   status: Status
   entry?: Saved
+  offered?: readonly PlayerPosition[]
   /** Takes the place of a form that went at once: it only fades in. */
   still: boolean
 }
@@ -163,30 +170,59 @@ export function PlayerSettingsTab(
   useEffect(() => {
     const { client, teamId, userId, fullNames, allowed } = asked
     if (!allowed) return
-    const land = (status: Answer['status'], entry?: Saved): void => {
-      setAnswer({ asked, status, entry })
+    const land = (
+      status: Answer['status'],
+      entry?: Saved,
+      offered?: readonly PlayerPosition[]
+    ): void => {
+      setAnswer({ asked, status, entry, offered })
       arranged.current?.()
     }
-    const read = async (): Promise<Saved | undefined> => {
+    // The team's own rules, read beside the roster once per asking: its
+    // positions are what a coach may give here. Baseball's with no team, and
+    // on any failure, thrown or refused.
+    const fielded: Promise<readonly PlayerPosition[]> =
+      teamId == null
+        ? Promise.resolve(BASEBALL_POSITIONS)
+        : Promise.resolve()
+            .then(async () => await client.teamRules(teamId))
+            .then(
+              ({ rules }) => playerPositionsFor(rules),
+              () => BASEBALL_POSITIONS
+            )
+    // The form waits for the player and the team's rules both, so that its
+    // position picker is first drawn as the team fields and never redrawn.
+    const read = async (): Promise<{
+      entry: Saved | undefined
+      offered: readonly PlayerPosition[]
+    }> => {
       if (teamId == null) {
         const { bats, throws, name } = await client.player(userId)
         return {
-          shortName: name,
-          jersey: null,
-          positions: [],
-          bats,
-          throws,
-          nameDetails: undefined
+          entry: {
+            shortName: name,
+            jersey: null,
+            positions: [],
+            bats,
+            throws,
+            nameDetails: undefined
+          },
+          offered: await fielded
         }
       }
       const roster = await client.roster(teamId, {
         includeFullNames: fullNames
       })
-      return roster.find(row => String(row.userId) === userId && row.isPlayer)
+      return {
+        entry: roster.find(
+          row => String(row.userId) === userId && row.isPlayer
+        ),
+        offered: await fielded
+      }
     }
     return readWithRetry(read, {
-      loaded: entry => {
-        land(entry == null ? 'missing' : 'loaded', entry)
+      loaded: ({ entry, offered }) => {
+        land(entry == null ? 'missing' : 'loaded', entry, offered)
       },
       failed: error => {
         land(isRefusal(error) ? 'refused' : 'failed')
@@ -217,6 +253,7 @@ export function PlayerSettingsTab(
         key: panel.key + 1,
         status,
         entry: now?.entry,
+        offered: now?.offered,
         still: panel.status === 'loaded'
       }
     ])
@@ -242,6 +279,7 @@ export function PlayerSettingsTab(
               teamId={teamId}
               userId={userId}
               entry={item.entry}
+              offered={item.offered ?? BASEBALL_POSITIONS}
               onSaved={onSaved}
               onArranged={onArranged}
             />
@@ -287,10 +325,20 @@ function SettingsForm(props: {
   teamId?: string
   userId: string
   entry: Saved
+  /** The positions the team fields (`playerPositionsFor` of its rules). */
+  offered: readonly PlayerPosition[]
   onSaved?: PlayerSettingsTabProps['onSaved']
   onArranged?: () => void
 }): React.ReactElement {
-  const { client, teamId, userId, entry: read, onSaved, onArranged } = props
+  const {
+    client,
+    teamId,
+    userId,
+    entry: read,
+    offered,
+    onSaved,
+    onArranged
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
 
@@ -320,9 +368,9 @@ function SettingsForm(props: {
     rearranged()
   }, [rearranged])
 
-  const changes = changesOf(saved, draft)
+  const changes = changesOf(saved, draft, offered)
   const changed = Object.keys(changes).length > 0
-  const problem = problemOf(saved, draft)
+  const problem = problemOf(saved, draft, offered)
   const shownError = error ?? problem
   const note = done && !changed ? lstrings.player_settings_saved : undefined
   const lines = `${shownError ?? ''} ${note ?? ''}`
@@ -334,7 +382,10 @@ function SettingsForm(props: {
     const edited = { ...draft, ...next }
     setDraft(edited)
     setDone(false)
-    if (note != null || (error ?? problemOf(saved, edited)) !== shownError)
+    if (
+      note != null ||
+      (error ?? problemOf(saved, edited, offered)) !== shownError
+    )
       rearranged()
   }
 
@@ -389,6 +440,7 @@ function SettingsForm(props: {
           value={formValueOf(draft)}
           fields={fields}
           disabled={busy}
+          offeredPositions={offered}
           onChange={next => {
             edit({
               ...(draft.name == null
@@ -397,8 +449,9 @@ function SettingsForm(props: {
                     name: { firstName: next.firstName, lastName: next.lastName }
                   }),
               jersey: next.jersey,
-              // In the roster's own order, so positions compare as a set.
-              positions: PLAYER_POSITIONS.filter(position =>
+              // In the stored order, so positions compare as a set and a
+              // picked SF stays.
+              positions: STORED_PLAYER_POSITIONS.filter(position =>
                 next.positions.includes(position)
               ),
               bats: next.bats,
@@ -460,8 +513,12 @@ function formValueOf(draft: Draft): PlayerFormValue {
 }
 
 /** Why the changes cannot be sent, if there are any and they cannot. */
-function problemOf(saved: Saved, draft: Draft): string | undefined {
-  const changes = changesOf(saved, draft)
+function problemOf(
+  saved: Saved,
+  draft: Draft,
+  offered: readonly PlayerPosition[]
+): string | undefined {
+  const changes = changesOf(saved, draft, offered)
   if (Object.keys(changes).length === 0) return undefined
   const value = formValueOf(draft)
   // A jersey stored before the form checked jerseys is the player's until
@@ -949,7 +1006,7 @@ function draftOf(entry: Saved): Draft {
   return {
     name,
     jersey: entry.jersey ?? '',
-    positions: PLAYER_POSITIONS.filter(position =>
+    positions: STORED_PLAYER_POSITIONS.filter(position =>
       entry.positions.includes(position)
     ),
     bats: entry.bats,
@@ -959,9 +1016,14 @@ function draftOf(entry: Saved): Draft {
 
 /**
  * The fields that differ from the roster entry, and nothing else. An emptied
- * jersey field is no number; positions compare as a set.
+ * jersey field is no number; positions compare as a set. `offered` is what
+ * the team fields (`playerPositionsFor` of its rules).
  */
-export function changesOf(saved: Saved, draft: Draft): PlayerSettings {
+export function changesOf(
+  saved: Saved,
+  draft: Draft,
+  offered: readonly PlayerPosition[]
+): PlayerSettings {
   const changes: PlayerSettings = {}
   const previousName = draftOf(saved).name
   if (draft.name != null && previousName != null) {
@@ -977,18 +1039,16 @@ export function changesOf(saved: Saved, draft: Draft): PlayerSettings {
   }
   const jersey = draft.jersey.trim() === '' ? null : draft.jersey.trim()
   if (jersey !== saved.jersey) changes.jersey = jersey
-  const before = draftOf(saved).positions
-  if (before.join(' ') !== draft.positions.join(' ')) {
-    // The request replaces every position, so a stored one this editor does
-    // not offer (SF or EF, for a team that fields more than nine) goes back
-    // as it was.
-    const offered: readonly string[] = PLAYER_POSITIONS
-    changes.positions = STORED_PLAYER_POSITIONS.filter(position =>
-      offered.includes(position)
-        ? draft.positions.includes(position)
-        : saved.positions.includes(position)
-    )
-  }
+  // The request replaces every position, so a stored one this editor does
+  // not offer (SF on a Baseball team, EF) goes back as it was; only an
+  // offered one can change.
+  const positions = STORED_PLAYER_POSITIONS.filter(position =>
+    offered.includes(position)
+      ? draft.positions.includes(position)
+      : saved.positions.includes(position)
+  )
+  if (draftOf(saved).positions.join(' ') !== positions.join(' '))
+    changes.positions = positions
   if (draft.bats !== saved.bats) changes.bats = draft.bats
   if (draft.throws !== saved.throws) changes.throws = draft.throws
   return changes

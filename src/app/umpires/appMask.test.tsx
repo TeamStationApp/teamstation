@@ -382,4 +382,7 @@ it('mounts the shell with role-only mask visibility and preserves header order a
       value: 1280
     })
   }
-}).timeout(20000)
+  // The whole app, mounted at two widths: about 15 s alone on a test
+  // machine, and over 40 s among the coverage run's parallel suites. The
+  // runner's own limit, then.
+}).timeout(60000)

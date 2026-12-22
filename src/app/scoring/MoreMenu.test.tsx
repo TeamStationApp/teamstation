@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { installFrameClock } from '../../test/frameClock'
 import { onShow } from '../../test/onShow'
 import { scoringSession } from '../../test/scoringSession'
@@ -113,7 +115,11 @@ describe('More scoring menu', function () {
     await click('More')
     const parent = button('Put Batter on Base')
     let top = 230
-    parent.getBoundingClientRect = () => new window.DOMRect(0, top, 160, 44)
+    // Where its row stands in its panel, the panel at the window's top.
+    Object.defineProperty(parent, 'offsetTop', {
+      configurable: true,
+      get: () => top
+    })
     await click('Put Batter on Base')
     expect(button('Batter base').style.top).equals('230px')
     expect(
@@ -455,4 +461,131 @@ describe('More drag boundary', () => {
       document.elementsFromPoint = saved
     }
   })
+})
+
+describe('More under a game’s rules', () => {
+  const iPride = (state: ScoringState): void => {
+    state.session.gameData.rules = rulesForGame({
+      homeRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9 }
+      },
+      awayRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9 }
+      }
+    })
+  }
+  it('places Pitch Hit Batter’s Ball / Strike where its row and it will stand while they grow in on web', async function () {
+    const saved = Object.getOwnPropertyDescriptor(window, 'innerHeight')
+    await mount(false, true, true, iPride)
+    await click('More')
+    // The panels' own prototype, nearest to them, so nothing else's stub of
+    // a box comes between: the submenu is drawn only once it opens.
+    const panels: object = Object.getPrototypeOf(button('More scoring actions'))
+    const panelBounds = Object.getOwnPropertyDescriptor(
+      panels,
+      'getBoundingClientRect'
+    )
+    // Each panel stands at its settled place and size while only the look
+    // inside it grows (`MenuPanel`): the menu 400 px tall above its bottom,
+    // its row 200 px from its top, the submenu 300 px tall, in a window
+    // 1000 px tall. The row's own box, drawn mid-growth, is not read.
+    let bottom = 600
+    const rects: Record<string, () => DOMRect> = {
+      'More scoring actions': () =>
+        new window.DOMRect(0, bottom - 400, 160, 400),
+      'Pitch hit batter': () => new window.DOMRect(170, 0, 160, 300)
+    }
+    const stand = (): void => {
+      const item = button('Pitch Hit Batter')
+      Object.defineProperty(item, 'offsetTop', {
+        configurable: true,
+        value: 200
+      })
+      item.getBoundingClientRect = () =>
+        new window.DOMRect(0, bottom - 0.3 * 200, 160, 0.3 * 44)
+    }
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 1000
+    })
+    Object.defineProperty(panels, 'getBoundingClientRect', {
+      configurable: true,
+      writable: true,
+      value(this: Element): DOMRect {
+        const rect = rects[this.getAttribute('aria-label') ?? '']
+        return rect == null
+          ? Reflect.apply(
+              Reflect.get(
+                Object.getPrototypeOf(panels),
+                'getBoundingClientRect'
+              ),
+              this,
+              []
+            )
+          : rect()
+      }
+    })
+    try {
+      stand()
+      await click('Pitch Hit Batter')
+      expect(button('Pitch hit batter').style.top).equals('400px')
+      await click('Dismiss More')
+      // Low enough that the submenu meets the window's foot: kept 8 px
+      // above it by its full height.
+      bottom = 1100
+      await click('More')
+      stand()
+      await click('Pitch Hit Batter')
+      expect(button('Pitch hit batter').style.top).equals(`${1000 - 300 - 8}px`)
+      await click('Dismiss More')
+    } finally {
+      for (const [target, key, descriptor] of [
+        [window, 'innerHeight', saved],
+        [panels, 'getBoundingClientRect', panelBounds]
+      ] as const)
+        if (descriptor != null) Object.defineProperty(target, key, descriptor)
+        else Reflect.deleteProperty(target, key)
+    }
+  })
+  for (const native of [false, true]) {
+    it(`hides what the rules turn off, names Pitch Hit Batter and opens its Ball / Strike on ${native ? 'native' : 'web'}`, async () => {
+      await mount(native, true, true, iPride)
+      await click('More')
+      for (const off of ['Balk', 'Wild Pitch', 'Passed Ball', 'Hit by Pitch'])
+        expect(onShow(`[aria-label="${off}"]`), off).equals(null)
+      expect(button('Illegal Pitch').textContent).includes('IP')
+      expect(button('Batter Hit by Own Ball').textContent).includes('OUT')
+      expect(button('Pitch Hit Batter').textContent).includes('HBP')
+      await click('Pitch Hit Batter')
+      expect(inputs).has.length(0)
+      expect(button('Ball').textContent).includes('B')
+      expect(button('Strike (in zone)').textContent).includes('K')
+      await click('Strike (in zone)')
+      expect(inputs.pop()).deep.equals({
+        action: 'Hit by Pitch',
+        inZone: true
+      })
+      await click('More')
+      await click('Illegal Pitch')
+      expect(inputs.pop()).deep.equals({ action: 'Illegal Pitch' })
+      await click('More')
+      await click('Batter Hit by Own Ball')
+      expect(inputs.pop()).deep.equals({ action: 'Batter Hit by Own Ball' })
+    })
+    it(`keeps Baseball’s rows: no Illegal Pitch, no own ball, Hit by Pitch chosen at once on ${native ? 'native' : 'web'}`, async () => {
+      await mount(native, true, true)
+      await click('More')
+      expect(button('Balk')).not.equals(null)
+      for (const off of [
+        'Illegal Pitch',
+        'Batter Hit by Own Ball',
+        'Pitch Hit Batter'
+      ])
+        expect(onShow(`[aria-label="${off}"]`), off).equals(null)
+      await click('Hit by Pitch')
+      expect(inputs.pop()).deep.equals({ action: 'Hit by Pitch' })
+    })
+  }
 })

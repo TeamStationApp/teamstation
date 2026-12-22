@@ -9,6 +9,8 @@ import { Platform } from 'react-native'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
+  type CSSTransitionProperties,
+  cubicBezier,
   Easing,
   FadeIn,
   FadeOut,
@@ -142,8 +144,10 @@ export function fromFirstFrame(timing: number): number {
 // chose (`useMotionPreference`), so Reanimated's own reading of that setting
 // must not skip it as well.
 
-const FADE_IN_MS = 160
-/** How long `FADE_OUT` takes. */
+/** How long what comes in place takes to fade in, in milliseconds. */
+export const FADE_IN_MS = 160
+
+/** How long what goes in place takes to fade out: a little less. */
 export const FADE_OUT_MS = 120
 
 /**
@@ -213,6 +217,26 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
     },
     [reduced]
   )
+}
+
+/**
+ * A look that changes where it stands (a toggle's colours, a row dimmed while
+ * its pick is sent): a Reanimated CSS transition of the properties named,
+ * `FADE_IN_MS` on `EASE_OUT`'s curve, on the UI thread natively and as a CSS
+ * transition on the web. It only blends, so it is the motion with Reduce
+ * Motion on as well. For an `Animated` view's style.
+ */
+export function stateTransition(
+  ...properties: Array<'opacity' | 'backgroundColor' | 'borderColor' | 'color'>
+): CSSTransitionProperties {
+  return {
+    // `color` is a text's own, which Reanimated's type of a property common
+    // to every style leaves out; it transitions on a text all the same.
+    transitionProperty:
+      properties as CSSTransitionProperties['transitionProperty'],
+    transitionDuration: FADE_IN_MS,
+    transitionTimingFunction: cubicBezier(0.2, 0.9, 0.3, 1)
+  }
 }
 
 /**

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { menuSettled } from '../../../rigs/scoring/menuMotion'
 import {
   centreOf,
   check,
@@ -59,6 +60,8 @@ export default defineHarness({
         await hold(desk, [x, y])
         await moveTo(desk, [x, y - 20])
         await shown(desk, HBP)
+        // Where Hit by Pitch stands once More has grown in.
+        await menuSettled(desk.page, HBP)
         await moveTo(desk, await centreOf(desk, HBP))
         await release(desk)
         await check(desk, 'released-on-hit-by-pitch', async () => {
