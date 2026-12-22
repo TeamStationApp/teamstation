@@ -1,9 +1,11 @@
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { StatisticsStep } from '../../common/gameStatistics'
 import { asGumboPlay, type GumboPlay } from '../../common/gumboPlay'
 import {
   type ReplayBoxScore,
   replayBoxScore,
-  type ReplaySide
+  type ReplaySide,
+  teamPitchingLine
 } from '../../common/replay/replayBoxScore'
 import {
   type ReplayGame,
@@ -14,7 +16,7 @@ import { currentDocumentOf, documentOf } from '../../common/scoring/document'
 import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
 import type { StoredGame } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { SELF_PITCH_ID, setupOf } from '../../common/scoring/state'
 import { namesIn } from '../../common/scoring/storedNames'
 import { inningsPitched } from '../../common/statExtras'
 import { pitchersInOrder } from '../stats/boxScoreOrder'
@@ -45,7 +47,9 @@ export function importedStatistics(
       awayTeamId: game.awayTeamId,
       homeTeamId: game.homeTeamId
     },
-    new Set([...scoringIdsIn({ plays, currentPlay: null }), ...names.keys()])
+    new Set([...scoringIdsIn({ plays, currentPlay: null }), ...names.keys()]),
+    undefined,
+    game.rules ?? BASEBALL_GAME_RULES
   )
   if (result.kind === 'incomplete') return { box: null, message: INCOMPLETE }
   const moundOrder = pitchersInOrder(plays)
@@ -74,9 +78,12 @@ export function importedStatistics(
       ...new Set([
         ...moundOrder.filter(id => pitching.some(row => row.gumboId === id)),
         ...pitching.map(row => row.gumboId),
-        ...(existing?.pitching.map(row => row.id) ?? [])
+        ...(existing?.pitching
+          .map(row => row.id)
+          .filter(id => id !== SELF_PITCH_ID) ?? [])
       ])
     ]
+    const team = result.teamLines?.find(line => line.teamId === teamId)
     return {
       name: which === 'away' ? game.awayTeamName : game.homeTeamName,
       innings: line[which].innings,
@@ -99,27 +106,33 @@ export function importedStatistics(
           current: old?.current ?? false
         }
       }),
-      pitching: pitchers.map(id => {
-        const row = rows.find(row => row.gumboId === id)
-        const old = existing?.pitching.find(row => row.id === id)
-        const outs = row?.pitch_outs ?? 0
-        return {
-          id,
-          name: names.get(id) ?? 'Unknown',
-          outs,
-          ip: inningsPitched(outs),
-          h: row?.pitch_h ?? 0,
-          r: row?.pitch_r ?? 0,
-          er: row?.pitch_er ?? 0,
-          bb: row?.pitch_bb ?? 0,
-          k: row?.pitch_k ?? 0,
-          hbp: row === undefined ? (old?.hbp ?? null) : row.pitch_hbp,
-          strikes:
-            row === undefined ? (old?.strikes ?? null) : row.extra.strikes,
-          pc: row === undefined ? (old?.pc ?? null) : row.extra.pitches,
-          current: old?.current ?? false
-        }
-      })
+      pitching: [
+        ...pitchers.map(id => {
+          const row = rows.find(row => row.gumboId === id)
+          const old = existing?.pitching.find(row => row.id === id)
+          const outs = row?.pitch_outs ?? 0
+          return {
+            id,
+            name: names.get(id) ?? 'Unknown',
+            outs,
+            ip: inningsPitched(outs),
+            h: row?.pitch_h ?? 0,
+            r: row?.pitch_r ?? 0,
+            er: row?.pitch_er ?? 0,
+            bb: row?.pitch_bb ?? 0,
+            k: row?.pitch_k ?? 0,
+            hbp: row === undefined ? (old?.hbp ?? null) : row.pitch_hbp,
+            strikes:
+              row === undefined ? (old?.strikes ?? null) : row.extra.strikes,
+            pc: row === undefined ? (old?.pc ?? null) : row.extra.pitches,
+            current: old?.current ?? false
+          }
+        }),
+        // The runs charged to the team, as the replay's Team line has them.
+        ...(team == null || team.pitch_r === 0
+          ? []
+          : [teamPitchingLine({ r: team.pitch_r, er: team.pitch_er })])
+      ]
     }
   }
   return {

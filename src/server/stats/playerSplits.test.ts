@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { playerSplits } from './playerSplits'
 
 /** A database that answers every query with the one game. */
@@ -53,5 +54,37 @@ describe('a player’s split rows', function () {
       ['Ravens', 'Hawks', false]
     ])
     expect(splits.batting.map(row => row.line.ab)).deep.equals([4, 4])
+  })
+
+  it('gives each split’s rates its MBA when the flags ask, over that split’s MBA games', async function () {
+    const rows = [
+      {
+        ...line('tem_home', 'Hawks'),
+        userId: 'usr_1',
+        mbaGame: true,
+        extra: { roe: 1 }
+      },
+      {
+        ...line('tem_away', 'Ravens'),
+        userId: 'usr_1',
+        mbaGame: false,
+        extra: { roe: 1 }
+      }
+    ]
+    const flagged = await playerSplits(oneGame as any, rows, 'game', {
+      ...BASEBALL_STAT_FLAGS,
+      mba: true
+    })
+    expect(
+      flagged.batting.map(row => [row.split.teamName, row.line.rates.mba])
+    ).to.have.deep.members([
+      ['Hawks', 0.5],
+      ['Ravens', undefined]
+    ])
+    const baseball = await playerSplits(oneGame as any, rows, 'game')
+    expect(baseball.batting.map(row => row.line.rates.mba)).deep.equals([
+      undefined,
+      undefined
+    ])
   })
 })

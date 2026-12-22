@@ -45,6 +45,7 @@ import {
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { useSceneReveals } from '../components/sceneShown'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
@@ -56,7 +57,7 @@ import { battingLine, exactDateTime } from './format'
 import { GuardianInvite, GuardianRequest } from './PlayerGuardians'
 import { PlayerRemoveFromTeam } from './PlayerRemoveFromTeam'
 import { PlayerSettingsTab } from './PlayerSettingsTab'
-import { PlayerStatsTable } from './PlayerStatsTable'
+import { PlayerStatsTable, shownKey } from './PlayerStatsTable'
 import { PlayerTeamRoles } from './PlayerTeamRoles'
 import { PlayerTeamsTab } from './PlayerTeamsTab'
 
@@ -945,64 +946,76 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                 </Card>
               )}
 
-              {stats != null &&
-                stats.batting == null &&
-                stats.pitching == null && (
-                  <Card>
-                    {/*
-                    Two different silences. "Nothing under this filter" is a
-                    narrowing the reader chose and can undo; "no stats yet" is
-                    about the player. Saying the second when the first is true
-                    reads as a boy with twelve games having none.
-                  */}
-                    <Text style={styles.muted}>
-                      {narrowed
-                        ? lstrings.player_filter_empty
-                        : lstrings.player_stats_empty}
-                    </Text>
-                    {narrowed && (
-                      <Button
-                        label={lstrings.player_filter_clear}
-                        kind="secondary"
-                        onPress={() => {
-                          setFilter({})
-                          onFilter?.({})
-                        }}
-                      />
-                    )}
-                  </Card>
-                )}
+              {stats != null && (
+                // With Reduce Motion on, a filter change fades the old cards
+                // out as the new ones fade in, rather than moving what is
+                // below a table that changed size.
+                <ReducedCrossFade
+                  shows={`${shownKey(stats, 'batting')}/${shownKey(stats, 'pitching')}`}
+                  style={styles.section}
+                  testID="player-stats-cards"
+                >
+                  {stats.batting == null && stats.pitching == null && (
+                    <Card>
+                      {/*
+                      Two different silences. "Nothing under this filter" is a
+                      narrowing the reader chose and can undo; "no stats yet"
+                      is about the player. Saying the second when the first is
+                      true reads as a boy with twelve games having none.
+                    */}
+                      <Text style={styles.muted}>
+                        {narrowed
+                          ? lstrings.player_filter_empty
+                          : lstrings.player_stats_empty}
+                      </Text>
+                      {narrowed && (
+                        <Button
+                          label={lstrings.player_filter_clear}
+                          kind="secondary"
+                          onPress={() => {
+                            setFilter({})
+                            onFilter?.({})
+                          }}
+                        />
+                      )}
+                    </Card>
+                  )}
 
-              {stats?.batting != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="batting" />
-                </Card>
-              )}
+                  {stats.batting != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <PlayerStatsTable stats={stats} kind="batting" />
+                    </Card>
+                  )}
 
-              {/*
-              A card that says why it is empty, rather than one that is not
-              there: a pitcher with no plate appearances and a pitcher we have
-              no figures for look identical when the card is simply dropped.
-            */}
-              {stats?.batting == null && stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <Text style={styles.muted}>{lstrings.player_no_batting}</Text>
-                </Card>
-              )}
+                  {/*
+                  A card that says why it is empty, rather than one that is not
+                  there: a pitcher with no plate appearances and a pitcher we
+                  have no figures for look identical when the card is simply
+                  dropped.
+                */}
+                  {stats.batting == null && stats.pitching != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {lstrings.player_no_batting}
+                      </Text>
+                    </Card>
+                  )}
 
-              {stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_pitching}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="pitching" />
-                </Card>
+                  {stats.pitching != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_pitching}
+                      </Text>
+                      <PlayerStatsTable stats={stats} kind="pitching" />
+                    </Card>
+                  )}
+                </ReducedCrossFade>
               )}
             </View>
           )}

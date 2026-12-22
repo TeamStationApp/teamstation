@@ -12,10 +12,11 @@ import {
   TEAMS,
   walk
 } from '../../test/scoringGames'
+import { PRESETS } from '../gameRules/presets'
 import { userIdOfGumbo } from '../userId'
 import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
-import { fielderOf, positionOf, statLines } from './credits'
+import { fielderOf, positionOf, statLines, strikeoutBatter } from './credits'
 import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
 import {
@@ -422,6 +423,75 @@ describe('a pinch hitter at two strikes (U25, 9.15(b))', function () {
     expect(line(first, 1)).deep.equals({ pa: 1, ab: 1, k: 1, bb: 0 })
     expect(line(first, 19)).equals(undefined)
     expect(line(first, 20)).equals(undefined)
+  })
+})
+
+describe('stat lines by the game’s rules', function () {
+  const IPRIDE = PRESETS['ipride.C'].rules
+  const struckOut = (): GamePlay =>
+    structuredClone(strikeout(game()).liveData.plays.allPlays[0])
+
+  it('counts a foul-out as a strikeout only where the rules say so', function () {
+    const play = struckOut()
+    play.source.teamstation.foulOut = true
+    const counted = statLines([play], IPRIDE)
+    expect(counted.batting[1]).includes({ pa: 1, ab: 1, k: 1 })
+    expect(counted.pitching[F.P].k).equals(1)
+    const not = statLines([play], { ...IPRIDE, foulOutIsStrikeout: false })
+    expect(not.batting[1]).includes({ pa: 1, ab: 1, k: 0 })
+    expect(not.pitching[F.P].k).equals(0)
+    expect(not.pitching[F.P].outs).equals(1)
+  })
+
+  it('charges a pinch hitter’s strikeout one strike short of the game’s out', function () {
+    const plays = after(
+      game(),
+      {
+        type: 'lineup',
+        kind: 'addPlayer',
+        player: 19,
+        side: 'away',
+        name: 'Bench'
+      },
+      strike,
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 19,
+        replaces: 1
+      },
+      strike,
+      strike,
+      close
+    ).liveData.plays.allPlays
+    const play = plays.find(each => each.result.eventType === 'strikeout')!
+    expect(strikeoutBatter(play)).equals(19)
+    expect(strikeoutBatter(play, 2)).equals(1)
+    expect(
+      statLines(plays, { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 })
+        .batting[1]
+    ).includes({ pa: 1, k: 1 })
+  })
+
+  it('gives no pitcher an automatic out', function () {
+    const play = struckOut()
+    play.result.eventType = 'ts_automatic_out'
+    const lines = statLines([play], IPRIDE)
+    expect(lines.pitching[F.P].outs).equals(0)
+    expect(lines.batting).deep.equals({})
+  })
+
+  it('counts Baseball’s games as it always has', function () {
+    let state = walk(game())
+    state = strikeout(state)
+    state = after(state, { type: 'result', eventType: 'hit_by_pitch' })
+    state = single(state)
+    state = after(state, close)
+    const plays = state.liveData.plays.allPlays
+    expect(statLines(plays, BASEBALL_GAME_RULES.rules)).deep.equals(
+      statLines(plays)
+    )
   })
 })
 

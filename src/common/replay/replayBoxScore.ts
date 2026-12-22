@@ -1,5 +1,12 @@
 import { statLines } from '../scoring/credits'
-import type { GamePlay, GameState, Side } from '../scoring/state'
+import { rulesOf } from '../scoring/gameRules'
+import {
+  type GamePlay,
+  type GameState,
+  SELF_PITCH,
+  SELF_PITCH_ID,
+  type Side
+} from '../scoring/state'
 import { addStatCount, inningsPitched } from '../statExtras'
 import { namesOf } from './replayNames'
 
@@ -8,7 +15,10 @@ import { namesOf } from './replayNames'
  * side's batters in batting order, a substitute right after the player they
  * replaced, and its pitchers in the order they took the mound. Counting
  * stats come from the engine's `statLines`; a run is charged to the runner's
- * responsible pitcher, earned or not, as the stats builder charges it.
+ * responsible pitcher, earned or not, as the stats builder charges it. A run
+ * charged to the team (a runner who reached against the self-pitch stand-in)
+ * goes on the fielding side's Team line, last among its pitchers, as the
+ * stats builder's Team line takes it.
  */
 
 export interface ReplayBattingLine {
@@ -27,6 +37,7 @@ export interface ReplayBattingLine {
 }
 
 export interface ReplayPitchingLine {
+  /** The pitcher, or `SELF_PITCH_ID` for the Team line. */
   id: number
   name: string
   /** Outs recorded; innings pitched are `outs / 3`, written `ip`. */
@@ -177,23 +188,56 @@ function runsByInning(
   return innings
 }
 
+/**
+ * A side's Team line among its pitchers: the runs charged to the team, and,
+ * as the stats builder's Team line, no other figure.
+ */
+export function teamPitchingLine(charged: {
+  r: number
+  er: number
+}): ReplayPitchingLine {
+  return {
+    id: SELF_PITCH_ID,
+    name: SELF_PITCH.fullName,
+    outs: 0,
+    ip: inningsPitched(0),
+    h: 0,
+    r: charged.r,
+    er: charged.er,
+    bb: 0,
+    k: 0,
+    hbp: null,
+    strikes: null,
+    pc: null,
+    current: false
+  }
+}
+
 export function replayBoxScore(
   state: GameState,
   from: ReplayBoxScore['from'] = null
 ): ReplayBoxScore {
   const plays = playsOf(state)
-  const lines = statLines(plays)
+  const lines = statLines(plays, rulesOf(state).rules)
   const names = namesOf(state)
   const runs = new Map<number, { r: number; er: number }>()
+  // The runs charged to each fielding side's team, not a pitcher.
+  const teamRuns: Record<Side, { r: number; er: number }> = {
+    away: { r: 0, er: 0 },
+    home: { r: 0, er: 0 }
+  }
   for (const play of plays)
     for (const runner of play.runners) {
       if (runner.movement.runScored !== true || runner.movement.isOut) continue
       const id =
         runner.details.responsiblePitcher?.id ?? play.matchup.pitcher.id
-      const line = runs.get(id) ?? { r: 0, er: 0 }
+      const line =
+        runner.details.chargedToTeam === true
+          ? teamRuns[play.about.halfInning === 'top' ? 'home' : 'away']
+          : (runs.get(id) ?? { r: 0, er: 0 })
       line.r++
       if (runner.details.earned === true) line.er++
-      runs.set(id, line)
+      if (runner.details.chargedToTeam !== true) runs.set(id, line)
     }
   const offense = state.liveData.linescore.offense.batter?.id
   const linescore = state.liveData.linescore
@@ -242,6 +286,8 @@ export function replayBoxScore(
         current: !atBat && !state.final && id === mound
       }
     })
+    const charged = teamRuns[which]
+    if (charged.r > 0) pitching.push(teamPitchingLine(charged))
     const totals = linescore.teams[which]
     return {
       name: state.gameData.teams[which].name,

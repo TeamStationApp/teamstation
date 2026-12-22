@@ -4,6 +4,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { crossDivisionWorld } from '../../test/crossDivisionWorld'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
@@ -301,6 +302,7 @@ describe('division reader projections and privacy', function () {
   it('gates division statistics before reading rows and returns typed empty aggregates for authorized readers', async () => {
     expect(await get(`/divisions/${f.divisionA}/stats`)).deep.equals({
       divisionId: f.divisionA,
+      statFlags: BASEBALL_STAT_FLAGS,
       batting: [],
       pitching: []
     })

@@ -2070,7 +2070,10 @@ export const enUs = {
   game_rules_pairs_one_division:
     'Add a second division to set rules for games between divisions.',
   game_rules_pairs_cannot_save:
-    'Games between divisions could not be saved. Retry.'
+    'Games between divisions could not be saved. Retry.',
+  player_stats_opponent_division: 'Opponent division',
+  player_stats_vs_class: 'vs %s',
+  box_score_team_line: 'Team'
 }
 
 export type StringKey = keyof typeof enUs

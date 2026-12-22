@@ -1,3 +1,7 @@
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import { normalizeEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { battingTeamForHalf, type GameTeams } from '../events/eventWrite'
@@ -104,6 +108,61 @@ export const SAC_FLIES = new Set(['sac_fly', 'sac_fly_double_play'])
 
 export const SAC_BUNTS = new Set(['sac_bunt', 'sac_bunt_double_play'])
 
+/** A sacrifice slap: a plate appearance that is no at-bat, and not a bunt. */
+export const SAC_SLAPS = new Set(['sac_slap'])
+
+/** A home run over the team's limit: an at-bat and an out, never a hit. */
+export const HR_OVER_LIMIT = 'ts_hr_over_limit'
+
+/** An out a short lineup takes: no one's plate appearance, and no pitcher's out. */
+export const AUTOMATIC_OUT = 'ts_automatic_out'
+
+/**
+ * What a play's rules wrote in its TeamStation detail
+ * (`teamStation.detail`): a two-strike foul that struck the batter out, and
+ * the outs a limit added to end the half. An absent or malformed field reads
+ * as absent.
+ */
+export function ruleDetail(play: unknown): {
+  foulOut: boolean
+  halfEndedBy: 'runLimit' | 'homeRunLimit' | null
+  outsAdded: number
+} {
+  const stamp = isRecord(play) ? play.teamStation : null
+  const detail = isRecord(stamp) && isRecord(stamp.detail) ? stamp.detail : {}
+  const halfEndedBy =
+    detail.halfEndedBy === 'runLimit' || detail.halfEndedBy === 'homeRunLimit'
+      ? detail.halfEndedBy
+      : null
+  const added = detail.outsAdded
+  return {
+    foulOut: detail.foulOut === true,
+    halfEndedBy,
+    outsAdded:
+      halfEndedBy != null &&
+      typeof added === 'number' &&
+      Number.isInteger(added) &&
+      added >= 1 &&
+      added <= 3
+        ? added
+        : 0
+  }
+}
+
+/**
+ * Whether a strikeout counts as one (K) under the game's rules: a two-strike
+ * foul that struck the batter out is a K only where the rules say so. It is a
+ * plate appearance and an at-bat either way.
+ */
+export function countsAsK(
+  eventType: string,
+  play: unknown,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): boolean {
+  if (!STRIKEOUTS.has(normalizeEventType(eventType))) return false
+  return !ruleDetail(play).foulOut || rules.rules.foulOutIsStrikeout
+}
+
 /**
  * How a play of an event type counts on the batter's line: a plate
  * appearance, an at-bat and a strikeout; `pa: false` for a play only its
@@ -157,21 +216,24 @@ export interface PlayerGameLine {
 }
 
 /**
- * The runs a fielding team is charged with as a team rather than through a
- * pitcher: a scoring runner whose `responsiblePitcher` is null and who is
- * marked `chargedToTeam`. Keyed by team: no gumbo id belongs to a team.
+ * A team's own line in a game: the runs its fielding side is charged with as
+ * a team rather than through a pitcher (a scoring runner whose
+ * `responsiblePitcher` is null and who is marked `chargedToTeam`), and the
+ * automatic outs its batting side took. Keyed by team: no gumbo id belongs
+ * to a team.
  */
 export interface TeamGameLine {
   teamId: string
   pitch_r: number
   pitch_er: number
+  extra: { autoOuts: number }
 }
 
 export type GameStatResult =
   | {
       kind: 'lines'
       lines: PlayerGameLine[]
-      /** Present only when a run was charged to a team. */
+      /** Present only when a run was charged to a team or an automatic out taken. */
       teamLines?: TeamGameLine[]
     }
   | { kind: 'incomplete'; detail: string }
@@ -327,7 +389,7 @@ function sameMan(
 
 /**
  * Whom a strikeout is charged to (9.15(b)): a batter who left with two
- * strikes, when the pinch hitter who replaced him struck out. With more than
+ * strikes (one short of the game's strikes for an out), when the pinch hitter who replaced him struck out. With more than
  * one pinch hitter, the man the first sent in at two strikes replaced. Read
  * from the play's offensive substitutions for its batter, each with its
  * `count` as he came in and its `replacedPlayer`, whether or not the pinch
@@ -335,7 +397,8 @@ function sameMan(
  */
 function strikeoutReplaced(
   play: GumboPlay,
-  batter: Record<string, unknown>
+  batter: Record<string, unknown>,
+  strikesForOut: number
 ): { player: Record<string, unknown>; path: string } | null {
   const events: unknown = (play as Record<string, unknown>).playEvents
   if (!Array.isArray(events)) return null
@@ -352,7 +415,7 @@ function strikeoutReplaced(
       !isRecord(event.replacedPlayer)
     )
       continue
-    if (isRecord(event.count) && event.count.strikes === 2)
+    if (isRecord(event.count) && event.count.strikes === strikesForOut - 1)
       charged = {
         player: event.replacedPlayer,
         path: `playEvents[${i}].replacedPlayer`
@@ -395,13 +458,18 @@ export interface ChargedPlay {
   eventType: string
   isPa: boolean
   isAb: boolean
+  /** A strikeout that counts as one under the game's rules. */
+  isK: boolean
   /** Whose plate appearance it was: the batter a two-strike strikeout is charged to. */
   batterId: number | null
   /** Who batted, for a hit: the same man unless a pinch hitter struck out. */
   hitterId: number | null
   /** The pitcher charged with the batter faced (and a walk). */
   pitcherId: number | null
-  /** Each pitcher's outs on this play, in order. */
+  /**
+   * Each pitcher's outs on this play, in order: the outs a limit added to
+   * end the half, and an automatic out, are no pitcher's and not here.
+   */
   outs: Array<{ pitcherId: number | null; outs: number }>
   rbi: number
   /**
@@ -415,10 +483,21 @@ export function gameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
-  charged?: (play: ChargedPlay) => void
+  charged?: (play: ChargedPlay) => void,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
 ): GameStatResult {
   const lines = new Map<number, PlayerGameLine>()
   const teamLines = new Map<string, TeamGameLine>()
+  const teamLine = (teamId: string): TeamGameLine => {
+    const team = teamLines.get(teamId) ?? {
+      teamId,
+      pitch_r: 0,
+      pitch_er: 0,
+      extra: { autoOuts: 0 }
+    }
+    teamLines.set(teamId, team)
+    return team
+  }
   let awayRuns = 0
   let homeRuns = 0
   let outsHalfKey: string | null = null
@@ -514,7 +593,11 @@ export function gameStatLines(
     // batter's he replaced: its plate appearance, at-bat and strikeout.
     let strikeoutId = batterId
     if (isPa && STRIKEOUTS.has(eventType) && matchup.batter != null) {
-      const replaced = strikeoutReplaced(play, matchup.batter)
+      const replaced = strikeoutReplaced(
+        play,
+        matchup.batter,
+        rules.rules.strikesForOut
+      )
       if (replaced != null) {
         const resolved = resolveId(
           replaced.player,
@@ -536,8 +619,14 @@ export function gameStatLines(
       outsBefore = 0
     }
     const outsAtStart = outsBefore
-    const outsDelta = outsAfter - outsBefore
+    // The half still ends at 3 for the next play; the outs a limit added to
+    // end it, and an automatic out's, are no pitcher's.
+    const detail = ruleDetail(play)
+    const autoOut = eventType === AUTOMATIC_OUT
+    const allOuts = outsAfter - outsBefore
+    const outsDelta = autoOut ? 0 : Math.max(0, allOuts - detail.outsAdded)
     outsBefore = outsAfter
+    const isK = isPa && countsAsK(eventType, play, rules)
 
     // An out made before a pitching change in the middle of a plate
     // appearance is the pitcher's who was on the mound at its event: the one
@@ -690,7 +779,7 @@ export function gameStatLines(
       } else if (eventType === 'walk' || eventType === 'intent_walk') {
         addFigure(lines, batterId, battingTeam, 'bb', 1)
         addFigure(lines, walkOwnerId, pitchingTeam, 'pitch_bb', 1)
-      } else if (STRIKEOUTS.has(eventType)) {
+      } else if (isK) {
         addFigure(lines, strikeoutId, battingTeam, 'k', 1)
         addFigure(lines, matchupPitcherId, pitchingTeam, 'pitch_k', 1)
       } else if (eventType === 'hit_by_pitch') {
@@ -733,19 +822,15 @@ export function gameStatLines(
         else if (halfInning === 'bottom') homeRuns++
 
         addFigure(lines, creditedRunner, battingTeam, 'r', 1)
-        if (details.rbi === true) {
+        // A home run over the limit is an out: nobody's run is batted in.
+        if (details.rbi === true && eventType !== HR_OVER_LIMIT) {
           addFigure(lines, batterId, battingTeam, 'rbi', 1)
           rbi++
         }
 
         if (chargedToTeam(details) && pitchingTeam != null) {
           // The fielding team's Team line, not a pitcher's.
-          const team = teamLines.get(pitchingTeam) ?? {
-            teamId: pitchingTeam,
-            pitch_r: 0,
-            pitch_er: 0
-          }
-          teamLines.set(pitchingTeam, team)
+          const team = teamLine(pitchingTeam)
           team.pitch_r++
           if (details.earned === true) team.pitch_er++
         } else {
@@ -766,6 +851,9 @@ export function gameStatLines(
       }
     }
 
+    // An automatic out is the batting team's, on its Team line.
+    if (autoOut && battingTeam != null) teamLine(battingTeam).extra.autoOuts++
+
     charged?.({
       playIndex,
       atBatIndex,
@@ -777,6 +865,7 @@ export function gameStatLines(
       eventType,
       isPa,
       isAb: counts.ab,
+      isK,
       batterId: isPa ? strikeoutId : null,
       hitterId: isPa ? batterId : null,
       pitcherId: isPa ? walkOwnerId : null,
@@ -809,7 +898,8 @@ export function gameStatLines(
   }
 
   const sorted = [...lines.values()].sort((a, b) => a.gumboId - b.gumboId)
-  // A game with no run charged to a team has no Team lines, not an empty list.
+  // A game with no run charged to a team and no automatic out has no Team
+  // lines, not an empty list.
   if (teamLines.size === 0) return { kind: 'lines', lines: sorted }
   return {
     kind: 'lines',
