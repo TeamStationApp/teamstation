@@ -8,14 +8,13 @@
 
 namespace teamstation::scheduler {
 
-const Order kTrueOrder{kUnplaced,  kBookedOver, kDoubleheaders, kPreference,
-                       kTimeOfDay, kSpacing,    kWeekday,       kScarcity,
-                       kCrossSpread};
+const Order kTrueOrder{kUnplaced,   kBookedOver, kFieldRank, kDoubleheaders, kPreference,
+                       kTimeOfDay,  kSpacing,    kWeekday,   kScarcity,      kCrossSpread};
 const std::vector<Order> kWeightings{
     kTrueOrder,
-    {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kTimeOfDay, kSpacing,
+    {kUnplaced, kBookedOver, kFieldRank, kDoubleheaders, kPreference, kTimeOfDay, kSpacing,
      kScarcity, kWeekday, kCrossSpread},
-    {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kSpacing, kWeekday,
+    {kUnplaced, kBookedOver, kFieldRank, kDoubleheaders, kPreference, kSpacing, kWeekday,
      kScarcity, kTimeOfDay, kCrossSpread}};
 
 namespace {
@@ -138,7 +137,7 @@ const std::array<double, 4>& TeamTally::terms(const Supply& supply) {
 
 DivisionLedger::DivisionLedger(const RunContext& context, const DivisionContext& division,
                            int games, const std::unordered_map<int, int>& planned)
-    : division(&division), games(games) {
+    : division(&division), games(games), levels_(&context.levels) {
   for (const int team : division.teams) {
     const auto found = planned.find(team);
     TeamTally tally(found == planned.end() ? 0 : found->second, division.firstDay,
@@ -180,12 +179,19 @@ void DivisionLedger::take(const Slot& slot) {
   ++placed;
   scarcity += slot.scarcity;
   bookedOver += division->fieldSoft[slot.index];
+  rank(slot, 1);
 }
 
 void DivisionLedger::leave(const Slot& slot) {
   --placed;
   scarcity -= slot.scarcity;
   bookedOver -= division->fieldSoft[slot.index];
+  rank(slot, -1);
+}
+
+void DivisionLedger::rank(const Slot& slot, int by) {
+  for (size_t level = 0; level < levels_->size() && slot.rank < (*levels_)[level]; ++level)
+    belowLevel[level] += by;
 }
 
 Score DivisionLedger::score() {
@@ -207,9 +213,11 @@ Score DivisionLedger::score() {
     weekday += terms[3];
     crowded += tally.crowdedCrossovers;
   }
+  double fieldRank = 0;
+  for (const int below : belowLevel) fieldRank = fieldRank * kLevelBase + below;
   return {static_cast<double>(games - placed), doubleheaders, timeOfDay, spacing,
           weekday, static_cast<double>(scarcity), nonpreferred,
-          static_cast<double>(bookedOver), crowded};
+          static_cast<double>(bookedOver), crowded, fieldRank};
 }
 
 int searchBudget(int games) { return std::min(20'000, 400 * games); }
