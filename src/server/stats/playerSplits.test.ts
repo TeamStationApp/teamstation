@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { emptyAdvancedStats } from '../../common/advancedStats'
+import { emptyStatExtras } from '../../common/statExtras'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { playerSplits } from './playerSplits'
 
@@ -86,5 +88,38 @@ describe('a player’s split rows', function () {
       undefined,
       undefined
     ])
+  })
+
+  it('has LBFP on game rows alone, and advanced figures only when asked', async function () {
+    const advanced = emptyAdvancedStats()
+    advanced.batting.qab = 2
+    advanced.pitching.fps = 3
+    const row = {
+      ...line('tem_home', 'Hawks'),
+      userId: 'usr_1',
+      ci: 0,
+      pitchBf: 5,
+      extra: { ...emptyStatExtras(), lbfp: 31, advanced }
+    }
+    const games = await playerSplits(oneGame as any, [row], 'game')
+    expect(games.pitching[0].line.lbfp).equals(31)
+    expect(games.pitching[0].line).not.has.property('advanced')
+    expect(games.batting[0].line).not.has.property('advanced')
+
+    const teams = await playerSplits(
+      oneGame as any,
+      [row],
+      'team',
+      BASEBALL_STAT_FLAGS,
+      true
+    )
+    expect(teams.pitching[0].line).not.has.property('lbfp')
+    expect(teams.pitching[0].line.advanced?.fps).equals(3)
+    expect(teams.batting[0].line.advanced?.qab).equals(2)
+
+    // Merged from two ids who both pitched in the game: one line, no figure.
+    const merged = await playerSplits(oneGame as any, [row, row], 'game')
+    expect(merged.pitching).to.have.length(1)
+    expect(merged.pitching[0].line.lbfp).equals(null)
   })
 })
