@@ -61854,6 +61854,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -61899,6 +61900,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -61944,6 +61946,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -61989,6 +61992,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62034,6 +62038,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62079,6 +62084,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62124,6 +62130,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62169,6 +62176,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62214,6 +62222,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62259,6 +62268,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62304,6 +62314,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62349,6 +62360,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62394,6 +62406,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62439,6 +62452,99 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
+        "src/server/dictation/stt.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "real-dictation"
+      ],
+      "apps": [],
+      "secrets": [
+        "speech"
+      ],
+      "costUsd": 1,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/dictation/pipeline",
+      "file": "e2e/tests/scoring/dictation/pipeline.e2e.ts"
+    },
+    {
+      "id": "scoring/dictation/pipeline#e22-a-dictated-out-correction-keeps-the-runners",
+      "title": "Dictated pitches and plays reach the server through the real recogniser and model",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DictationButton.tsx",
+        "src/app/scoring/dictationHook.ts",
+        "src/app/scoring/dictationSocket.ts",
+        "src/app/scoring/dictatedCompletion.ts",
+        "src/server/dictation/route.ts",
+        "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
+        "src/server/dictation/stt.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "real-dictation"
+      ],
+      "apps": [],
+      "secrets": [
+        "speech"
+      ],
+      "costUsd": 1,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/dictation/pipeline",
+      "file": "e2e/tests/scoring/dictation/pipeline.e2e.ts"
+    },
+    {
+      "id": "scoring/dictation/pipeline#e23-a-correction-that-may-be-a-play",
+      "title": "Dictated pitches and plays reach the server through the real recogniser and model",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DictationButton.tsx",
+        "src/app/scoring/dictationHook.ts",
+        "src/app/scoring/dictationSocket.ts",
+        "src/app/scoring/dictatedCompletion.ts",
+        "src/server/dictation/route.ts",
+        "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62484,6 +62590,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62529,6 +62636,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62574,6 +62682,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62619,6 +62728,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62664,6 +62774,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62709,6 +62820,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62754,6 +62866,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62799,6 +62912,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62844,6 +62958,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62889,6 +63004,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62934,6 +63050,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",
@@ -62979,6 +63096,7 @@
         "src/app/scoring/dictatedCompletion.ts",
         "src/server/dictation/route.ts",
         "src/server/dictation/interpreter.ts",
+        "src/server/dictation/gameCorrection.ts",
         "src/server/dictation/stt.ts"
       ],
       "stack": "isolated",

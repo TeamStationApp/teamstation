@@ -36,6 +36,7 @@ import {
   taggedAction,
   THIRD_OUT_CHOICE_SINCE,
   toolSchema,
+  toolsWithoutKeptBases,
   TRAJECTORIES,
   untaggedAction,
   usesKeptBases,
@@ -441,6 +442,99 @@ describe('scoring actions', function () {
       for (const required of tool.input_schema.required ?? [])
         expect(tool.input_schema.properties).to.have.property(required)
     }
+  })
+
+  it('offers an override the outs and the bases, and says what leaving the bases out means', function () {
+    const flow = toolSchema().find(tool => tool.name === 'gameFlow')!
+    const properties = flow.input_schema.properties!
+    expect(Object.keys(properties)).deep.equals([
+      'kind',
+      'runner',
+      'base',
+      'outs',
+      'bases'
+    ])
+    expect(flow.input_schema.required).deep.equals(['kind'])
+    expect(flow.description).match(
+      /An override corrects only the fields it sends; the runners stay unless it sends bases or changes the half inning\.$/
+    )
+    expect(properties.outs).deep.equals({
+      type: 'number',
+      enum: [0, 1, 2],
+      description: 'For override: the outs there should be'
+    })
+    expect(properties.bases).deep.equals({
+      type: 'array',
+      items: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      description:
+        'For override, only to change who is on base: the tags of the runners on first, second and third, null for an empty base. Leave it out to keep the runners where they are; [null, null, null] clears them'
+    })
+  })
+
+  it('offers an app that cannot keep the runners the earlier gameFlow tool, and every other tool as it is', function () {
+    const tools = toolSchema()
+    const earlier = toolsWithoutKeptBases(tools)
+    expect(earlier.map(tool => tool.name)).deep.equals([...ACTION_TYPES])
+    for (const [index, tool] of earlier.entries())
+      if (tool.name !== 'gameFlow') expect(tool).equals(tools[index])
+    expect(earlier.find(tool => tool.name === 'gameFlow')).deep.equals({
+      name: 'gameFlow',
+      description:
+        'Close the play, end the half inning or the game, place a runner, or correct the game state.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          kind: {
+            type: 'string',
+            enum: GAME_FLOW_KINDS,
+            description: 'What to do'
+          },
+          runner: {
+            type: 'string',
+            description:
+              "For placeRunner: the player's tag from GAME, like KT4; never a jersey or base number"
+          },
+          base: {
+            type: 'string',
+            enum: BASES,
+            description: 'For placeRunner'
+          }
+        },
+        required: ['kind'],
+        additionalProperties: false
+      }
+    })
+    // The tools it was given are left as they were.
+    expect(tools).deep.equals(toolSchema())
+    expect(toolsWithoutKeptBases([])).deep.equals([])
+  })
+
+  it('reads the bases of a dictated override by tag, null for an empty one', function () {
+    const override = { type: 'gameFlow', kind: 'override' }
+    const game = new Set([3, 13])
+    for (const [said, bases] of [
+      [
+        [null, tagOf(13), null],
+        [null, 13, null]
+      ],
+      [
+        [tagOf(3), tagOf(13), null],
+        [3, 13, null]
+      ],
+      [
+        [null, null, null],
+        [null, null, null]
+      ],
+      [[], []]
+    ])
+      expect(untaggedAction({ ...override, bases: said }, game)).deep.equals({
+        raw: { ...override, bases }
+      })
+    const nobody = untaggedAction(
+      { ...override, bases: [null, tagOf(4), null] },
+      game
+    )
+    expect(nobody).to.have.nested.property('problem.code', 'unknownPlayer')
   })
 
   it('takes and offers a pitch’s speed, location and zone, thrown or hit', function () {

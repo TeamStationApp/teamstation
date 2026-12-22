@@ -15,7 +15,11 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { makeId } from '../../common/ids'
-import { toolSchema } from '../../common/scoring/actions'
+import {
+  SCORING_FEATURES,
+  toolSchema,
+  toolsWithoutKeptBases
+} from '../../common/scoring/actions'
 import { rosterToolSchema } from '../../common/scoring/rosterCommands'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -812,8 +816,9 @@ describe('dictation route', function () {
     expect(conversation.transcript).equals('Ball.')
     expect(conversation.config.model).equals('grok-4.7')
     expect(conversation.config.baseUrl).equals('https://llm.example/v1')
+    // This start names no scoring features.
     expect(conversation.config.tools).deep.equals(
-      toolSchema().filter(tool => tool.name !== 'lineup')
+      toolsWithoutKeptBases(toolSchema().filter(tool => tool.name !== 'lineup'))
     )
     expect(conversation.config.rosterTools).deep.equals(rosterToolSchema())
     // Audio after the utterance is over is dropped.
@@ -823,6 +828,52 @@ describe('dictation route', function () {
     client.ws.close()
     await pause()
     expect(recogniser.calls).includes('close')
+  })
+
+  it('offers the outs and the bases only to an app that keeps the runners on a correction', async function () {
+    const client = await connect()
+    const recogniser = recognisers[recognisers.length - 1]
+    const full = toolSchema().filter(tool => tool.name !== 'lineup')
+    const cases: Array<[string, string | undefined, boolean]> = [
+      ['no feature list', undefined, false],
+      [
+        'the earlier list',
+        'deferred-lineups-v1,live-scoring-v1,runner-chain-v1',
+        false
+      ],
+      ['the current list', SCORING_FEATURES, true]
+    ]
+    for (const [index, [name, scoringFeatures, keeps]] of cases.entries()) {
+      const id = `kept-${index}`
+      client.send(start(id, { scoringFeatures }))
+      await settled(recogniser, 'begin', index + 1)
+      client.audio(4)
+      client.send({ kind: 'release', id })
+      await settled(recogniser, 'end', index + 1)
+      script.push({ kind: 'actions', actions: [ball], dropped: [] })
+      recogniser.handlers.onFinal('Ball.')
+      expect((await client.next()).kind).equals('transcript')
+      expect((await client.next()).kind).equals('actions')
+      const { tools, keepsBases, rosterTools } =
+        conversations[conversations.length - 1].config
+      expect(tools, name).deep.equals(
+        keeps ? full : toolsWithoutKeptBases(full)
+      )
+      expect(keepsBases, name).equals(keeps ? true : undefined)
+      expect(rosterTools, name).deep.equals(rosterToolSchema())
+      const offered = Object.keys(
+        tools?.find(tool => tool.name === 'gameFlow')?.input_schema
+          .properties ?? {}
+      )
+      expect(offered, name).deep.equals(
+        keeps
+          ? ['kind', 'runner', 'base', 'outs', 'bases']
+          : ['kind', 'runner', 'base']
+      )
+      console.log(`      ${name}: gameFlow offers ${offered.join(', ')}`)
+    }
+    client.ws.close()
+    await pause()
   })
 
   it('gives one scorer’s sentences one cache key, and another scorer another', async function () {

@@ -1,19 +1,17 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
-import {
-  centre,
-  openRosters,
-  WORLD
-} from '../../../rigs/scoring/port/rosters-and-defense'
+import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
+import { centre, WORLD } from '../../../rigs/scoring/port/rosters-and-defense'
+import { openWatchedRosters } from '../../../rigs/watchedScoring'
 
 /**
  * The Overrides sheet on a small phone (375 × 667): no separate Correct
  * runners step, the Inning row's divider spans its label and value, and the
  * runners scroll up inside the sheet to clear its pinned Apply Override,
  * which stays where it was. A runner chosen inline for third shows there,
- * and Apply makes it one undoable override, with no write the screen makes
- * only by mistake.
+ * and Apply makes it one undoable override: the page's only write, which
+ * stores that runner on third in a game with no finished play.
  */
 export default defineHarness({
   id: 'scoring/overrides/inline-runners',
@@ -43,11 +41,7 @@ export default defineHarness({
   scenarios: {
     'small-phone': async ctx => {
       const height = 667
-      const r = await openRosters(
-        ctx,
-        { width: 375, height },
-        { observeNetwork: true }
-      )
+      const r = await openWatchedRosters(ctx, { width: 375, height })
       await r.menu('Overrides')
       await r.shown('[aria-label="Apply Override"]')
       await r.check('inline-runners-and-divider', async () => {
@@ -112,11 +106,31 @@ export default defineHarness({
         {
           expect: [{ text: '^Undo Override game state$' }],
           readBack: async () => {
-            expect(r.unexpected).deep.equals([])
+            const { game } = r.scorer
+            await game.settle({
+              writes: [game.saves(1)],
+              changes: {
+                ...SAVED_PLAY,
+                'events.currentPlay': after => {
+                  const { actions } = after.teamStation
+                  expect(actions).length(1)
+                  expect(actions[0]).include({
+                    type: 'gameFlow',
+                    kind: 'override'
+                  })
+                  expect(actions[0].bases).deep.equals([
+                    null,
+                    null,
+                    Number(r.player('away', 2))
+                  ])
+                }
+              }
+            })
           }
         },
         r.m
       )
+      await r.scorer.finished()
     }
   }
 })

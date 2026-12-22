@@ -219,6 +219,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/userIdSnapshot.js',
   'server/dev/userIdTransforms.js',
   'server/dev/validateGumbo.js',
+  'server/dictation/gameCorrection.js',
   'server/dictation/gameStateSummary.js',
   'server/dictation/interpreter.js',
   'server/dictation/models.js',

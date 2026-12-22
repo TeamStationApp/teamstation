@@ -14,7 +14,11 @@ import {
   type DictationUp
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { actionFromTagSlots } from '../../common/scoring/actions'
+import {
+  actionFromTagSlots,
+  toolsWithoutKeptBases
+} from '../../common/scoring/actions'
+import { readsKeptBases } from '../../common/scoring/teamRecord'
 import { type Actor, actorForToken, keyAllows } from '../auth/sessions'
 import { sessionToken } from '../auth/tokens'
 import type { Database } from '../db/database'
@@ -298,6 +302,10 @@ function serve(ws: WebSocket, actor: Actor, options: DictationOptions): void {
         said: text
       }))
         log(line)
+      // An app that cannot replay a correction that keeps the runners is
+      // offered none.
+      const keepsBases = readsKeptBases(flight.start.scoringFeatures)
+      const { tools, rosterTools } = flight.scope
       const conversation = (
         options.converse ??
         ((c, context, t) => new Interpretation(c, context, t))
@@ -305,8 +313,9 @@ function serve(ws: WebSocket, actor: Actor, options: DictationOptions): void {
         {
           ...endpointFor(flight.model, config)!,
           model: flight.model,
-          tools: flight.scope.tools,
-          rosterTools: flight.scope.rosterTools,
+          tools: keepsBases ? tools : toolsWithoutKeptBases(tools),
+          rosterTools,
+          ...(keepsBases ? { keepsBases } : {}),
           cacheKey,
           log: exchange => {
             for (const line of dictationExchangeLines(

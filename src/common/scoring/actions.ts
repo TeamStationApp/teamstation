@@ -973,6 +973,9 @@ function tool(
   }
 }
 
+const GAME_FLOW_DESCRIPTION =
+  'Close the play, end the half inning or the game, place a runner, or correct the game state.'
+
 /**
  * One tool per action, for a dictation model to call. Every enum comes from
  * the list the cleaners check against. The tool's input is the action without
@@ -1126,15 +1129,43 @@ export function toolSchema(): Tool[] {
     ),
     tool(
       'gameFlow',
-      'Close the play, end the half inning or the game, place a runner, or correct the game state.',
+      `${GAME_FLOW_DESCRIPTION} An override corrects only the fields it sends; the runners stay unless it sends bases or changes the half inning.`,
       {
         kind: oneOf(GAME_FLOW_KINDS, 'What to do'),
         runner: id('For placeRunner'),
-        base: oneOf(BASES, 'For placeRunner')
+        base: oneOf(BASES, 'For placeRunner'),
+        outs: {
+          type: 'number',
+          enum: [0, 1, 2],
+          description: 'For override: the outs there should be'
+        },
+        bases: {
+          type: 'array',
+          items: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+          description:
+            'For override, only to change who is on base: the tags of the runners on first, second and third, null for an empty base. Leave it out to keep the runners where they are; [null, null, null] clears them'
+        }
       },
       ['kind']
     )
   ]
+}
+
+/**
+ * The tools for an app that cannot replay an override that keeps the runners
+ * (`KEPT_BASES_FEATURE`): `gameFlow` offers neither `outs` nor `bases`. That
+ * app would clear the bases on such an override and save it unmarked.
+ */
+export function toolsWithoutKeptBases(tools: readonly Tool[]): Tool[] {
+  return tools.map(tool => {
+    if (tool.name !== 'gameFlow') return tool
+    const { outs, bases, ...properties } = tool.input_schema.properties ?? {}
+    return {
+      ...tool,
+      description: GAME_FLOW_DESCRIPTION,
+      input_schema: { ...tool.input_schema, properties }
+    }
+  })
 }
 
 function ordinal(n: number): string {
