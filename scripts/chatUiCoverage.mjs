@@ -26,11 +26,11 @@ if (process.env.TS_CHAT_COVERAGE_DIR == null)
   rmSync(directory, { recursive: true, force: true })
 else mkdirSync(directory, { recursive: true })
 mkdirSync(temp, { recursive: true })
-function run(command, args) {
+function run(command, args, env = {}) {
   console.log(`$ ${command} ${args.map(arg => JSON.stringify(arg)).join(' ')}`)
   const result = spawnSync(command, args, {
     stdio: 'inherit',
-    env: { ...process.env, NODE_V8_COVERAGE: resolve(temp) }
+    env: { ...process.env, NODE_V8_COVERAGE: resolve(temp), ...env }
   })
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
@@ -162,21 +162,29 @@ const specs = [
   'src/app/navigation/routes.test.ts',
   'src/common/gameSocket.test.ts',
   'src/server/openapi.test.ts',
-  'src/test/nativeBabel.integration.test.ts',
   'src/test/changedLineCoverage.test.ts',
   'src/test/coverageScripts.test.ts',
   `${directory}/tests.cjs`
 ]
-run('node_modules/.bin/mocha', [
+const mochaOptions = [
   '-r',
   'sucrase/register',
   '-r',
   './src/test/scoringDomSetup.cjs',
   '--timeout',
   '180000',
-  '--exit',
-  ...specs
-])
+  '--exit'
+]
+// This test compiles the app's files and never executes them, so coverage
+// measures none of their lines and only slows Babel past the test's timeout.
+// The key stays present as undefined: c8 sets NODE_V8_COVERAGE on this script,
+// and Node copies it into a child whose env lacks the key.
+run(
+  'node_modules/.bin/mocha',
+  [...mochaOptions, 'src/test/nativeBabel.integration.test.ts'],
+  { NODE_V8_COVERAGE: undefined }
+)
+run('node_modules/.bin/mocha', [...mochaOptions, ...specs])
 takeCoverage()
 for (const file of readdirSync(temp)) {
   const path = resolve(temp, file)
