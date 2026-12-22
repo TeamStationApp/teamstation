@@ -12,6 +12,10 @@ import {
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { propsAbove } from '../../test/fiberProps'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
+import { statesSeen } from '../../test/statesSeen'
+import { Reveal } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PersonProfileScreen } from './PersonProfileScreen'
 
@@ -109,6 +113,9 @@ async function render(
   const kind = options.kind ?? 'team'
   const client = {
     dmReach: async () => 'direct' as const,
+    createDm: async () => {
+      throw new Error('offline')
+    },
     personProfile: async (asked: string, id: string, userId: string) => {
       expect([asked, id, userId]).deep.equals([
         kind,
@@ -179,6 +186,14 @@ function rowOf(level: string, role: string): HTMLElement {
 function buttonIn(node: HTMLElement): HTMLElement | null {
   return node.querySelector<HTMLElement>('[role="switch"]')
 }
+const message = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-testid="person-message"]')
+async function until(met: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 150 && !met(); tries++)
+    await act(async () => {
+      await delay(20)
+    })
+}
 async function click(node: HTMLElement): Promise<void> {
   await act(async () => {
     node.click()
@@ -192,6 +207,7 @@ describe('the person profile', function () {
       root?.unmount()
     })
     root = undefined
+    await restoreMotion()
   })
 
   it('reads the person again in place on coming back from their player page', async function () {
@@ -205,9 +221,8 @@ describe('the person profile', function () {
 
   it('puts the Message pill at the hero card’s bottom right, under the name’s row', async function () {
     await render([profile()], { messages: true })
-    const pill = document.querySelector<HTMLElement>(
-      '[data-testid="person-message"]'
-    )
+    await until(() => message() != null)
+    const pill = message()
     expect(pill?.getAttribute('aria-label')).equals('Message Pat Neshek')
     const heading = [
       ...document.querySelectorAll<HTMLElement>('[role="heading"]')
@@ -216,10 +231,54 @@ describe('the person profile', function () {
     const row = heading.parentElement!.parentElement!
     expect(row.contains(pill)).equals(false)
     const line = pill!.parentElement!.parentElement!
-    expect(line.parentElement).equals(row.parentElement)
-    expect(line.previousElementSibling).equals(row)
+    expect(row.nextElementSibling?.contains(line)).equals(true)
     expect(getComputedStyle(line).alignSelf).equals('flex-end')
     expect(text().indexOf('Message')).lessThan(text().indexOf('TEAM ROLES'))
+  })
+
+  it('eases the page down for the Message pill and for its failure line', async function () {
+    await preferMotion(false)
+    await render([profile()], { messages: true })
+    await until(() => message() != null)
+    await click(message()!)
+    const failed = document.querySelector('[role="alert"]')!
+    expect(failed.textContent).equals('The conversation could not be started.')
+    // Both in the one box that eases its height.
+    for (const node of [message()!, failed])
+      expect(propsAbove<object>(node, Reveal)[0]).includes({
+        shown: true,
+        resizes: true
+      })
+  })
+
+  it('moves the page for them only while it is faded out, with Reduce Motion on', async function () {
+    await preferMotion(true)
+    /** The page, whose fade is its own. */
+    const page = (): HTMLElement | undefined => {
+      let at = document.querySelector<HTMLElement>('[data-testid="roles-team"]')
+      while (at != null && at.style.opacity === '') at = at.parentElement
+      return at ?? undefined
+    }
+    const shows = (): string => {
+      const held =
+        message() == null
+          ? 'bare'
+          : document.querySelector('[role="alert"]') == null
+            ? 'pill'
+            : 'failed'
+      return `${held} ${page()?.style.opacity === '0' ? 'unseen' : 'seen'}`
+    }
+    const seen = statesSeen(document.body, shows)
+    const whole = (held: string) => (): boolean =>
+      shows() === `${held} seen` && page()?.style.opacity === '1'
+    await render([profile()], { messages: true })
+    await until(whole('pill'))
+    await click(message()!)
+    await until(whole('failed'))
+    for (const held of ['pill', 'failed'])
+      expect(seen.find(entry => entry.startsWith(held))).equals(
+        `${held} unseen`
+      )
   })
 
   it('draws no Message pill without a DM opener', async function () {

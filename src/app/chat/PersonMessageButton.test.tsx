@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { StyleSheet, Text, type TextStyle } from 'react-native'
 
 import {
   asChatConversation,
@@ -11,8 +12,13 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { chatAgeRecord, TestChatAge } from '../../test/chatAgeTesting'
+import { propsAbove } from '../../test/fiberProps'
+import { modalFadeEnds } from '../../test/modalFade'
+import { preferMotion, withMotion } from '../../test/motionPreference'
+import { Reveal } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { chat } from './chatViews.test.helpers'
 import { PersonMessageButton } from './PersonMessageButton'
 
@@ -26,6 +32,16 @@ const person: ChatPerson = {
 const conversation = asChatConversation(
   chat({ id: 'cnv_direct', title: 'Mike T' })
 )
+/** The face and size of the app's other error lines. */
+const ERROR_FACE = [tsBallpark.regularTextFont, tsBallpark.rem(0.875)]
+const faceOf = (line: Element): unknown[] => {
+  const { fontFamily, fontSize } = StyleSheet.flatten(
+    propsAbove<{ style: object }>(line, Text)[0].style
+  ) as TextStyle
+  return [fontFamily, fontSize]
+}
+/** The row its card gives it. */
+const ROW = { gapBefore: 12, style: { paddingTop: 5 } }
 const delay = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 20))
 }
@@ -76,6 +92,7 @@ async function render(
     root!.render(
       <ThemeProvider>
         <PersonMessageButton
+          row={ROW}
           name="Mike T"
           client={client as TeamStationClient}
           userId={userId}
@@ -112,6 +129,8 @@ function windowWidth(width: number): () => void {
 }
 
 describe('the person Message hero action', function () {
+  withMotion()
+
   it('waits for the reach and hides people the reader cannot message, or a failed lookup', async function () {
     const lookup = deferred<'direct' | 'proxies' | null>()
     const client = {
@@ -178,6 +197,7 @@ describe('the person Message hero action', function () {
       root!.render(
         <ThemeProvider>
           <PersonMessageButton
+            row={ROW}
             name=""
             client={
               { dmReach: async () => 'direct' } as unknown as TeamStationClient
@@ -223,6 +243,9 @@ describe('the person Message hero action', function () {
     })
     expect(calls).deep.equals([['usr_guardian']])
     expect(opened).length(1)
+    // It fades out as it was.
+    expect(words()).contains('Gwen G')
+    await modalFadeEnds()
     expect(document.querySelector('[data-testid="dm-proxy-picker"]')).equals(
       null
     )
@@ -255,6 +278,8 @@ describe('the person Message hero action', function () {
         .querySelector<HTMLElement>('[data-testid="dm-proxy-cancel"]')!
         .click()
     })
+    expect(words()).contains('Choose a coach to message')
+    await modalFadeEnds()
     expect(document.querySelector('[data-testid="dm-proxy-picker"]')).equals(
       null
     )
@@ -418,6 +443,9 @@ describe('the person Message hero action', function () {
     await settle(() => {
       clickText('Cancel')
     })
+    // It fades out with the adults it had.
+    expect(words()).contains('Aaron J')
+    await modalFadeEnds()
     expect(words()).not.contains('Aaron J')
     await settle(() => {
       message()!.click()
@@ -430,6 +458,8 @@ describe('the person Message hero action', function () {
       clickText('Start with them')
     })
     expect(opened).equals(false)
+    expect(words()).contains('Aaron J')
+    await modalFadeEnds()
     expect(words()).not.contains('Aaron J')
     expect(document.querySelector('[role="alert"]')).not.equals(null)
     await settle(() => {
@@ -444,6 +474,145 @@ describe('the person Message hero action', function () {
     })
     expect(calls.at(-1)).deep.equals([person.userId, 'usr_adult'])
     expect(opened).equals(true)
+  })
+
+  it('starts each opening of either sheet with none of the last one’s search or pick', async function () {
+    let asked = 0
+    const calls: string[][] = []
+    await render({
+      dmReach: async () => 'direct',
+      createDm: async ids => {
+        calls.push(ids)
+        throw new HttpError('forbidden', 'Include an adult', {
+          reason: 'adultRequired',
+          playerIds: [person.userId]
+        })
+      },
+      includedAdults: async () => {
+        asked++
+        return [
+          { userId: 'usr_adult', shortName: 'Aaron J', label: 'Guardian' }
+        ]
+      }
+    })
+    const button = (label: string): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => node.textContent === label
+      )!
+    expect(asked).equals(0)
+    await settle(() => {
+      message()!.click()
+    })
+    await settle()
+    await settle(() => {
+      button('Aaron JGuardian').click()
+    })
+    expect(button('Start with them').getAttribute('aria-disabled')).not.equals(
+      'true'
+    )
+    await settle(() => {
+      button('Cancel').click()
+    })
+    // Pressed again while the sheet fades.
+    await settle(() => {
+      message()!.click()
+    })
+    await settle()
+    expect(asked).equals(2)
+    expect(button('Start with them').getAttribute('aria-disabled')).equals(
+      'true'
+    )
+    expect(calls).length(2)
+  })
+
+  describe('in a row of its card’s own', function () {
+    afterEach(async () => {
+      await preferMotion(false)
+    })
+    const drawn: boolean[] = []
+    async function renderRow(
+      client: Partial<TeamStationClient>,
+      shown?: boolean
+    ): Promise<void> {
+      if (root == null) {
+        drawn.length = 0
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await settle(() => {
+        root!.render(
+          <ThemeProvider>
+            <PersonMessageButton
+              row={ROW}
+              name="Mike T"
+              client={client as TeamStationClient}
+              userId={person.userId}
+              onOpenChat={() => {}}
+              shown={shown}
+              onDrawn={is => {
+                drawn.push(is)
+              }}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    const rows = (): Array<{
+      shown?: boolean
+      resizes?: boolean
+      gapBefore?: number
+    }> => propsAbove(message()!, Reveal)
+
+    it('grows in as its read answers, with its gap, and tells its card', async function () {
+      await preferMotion(false)
+      const lookup = deferred<'direct' | null>()
+      let reads = 0
+      const client = {
+        dmReach: async () => {
+          reads++
+          return await lookup.promise
+        }
+      }
+      await renderRow(client)
+      expect(message()).equals(null)
+      expect(drawn).deep.equals([false])
+      await settle(() => {
+        lookup.resolve('direct')
+      })
+      expect(rows()).length(1)
+      expect(rows()[0]).includes({ shown: true, resizes: true, gapBefore: 12 })
+      expect(drawn).deep.equals([false, true])
+      expect(reads).equals(1)
+    })
+
+    it('eases its height as its failure line comes, inside the row', async function () {
+      await preferMotion(false)
+      await renderRow({
+        dmReach: async () => 'direct',
+        createDm: async () => {
+          throw new Error('offline')
+        }
+      })
+      await settle(() => {
+        message()!.click()
+      })
+      const alert = document.querySelector('[role="alert"]')!
+      expect(propsAbove<object>(alert, Reveal)[0]).includes({ resizes: true })
+      // In the size and face of the app's other error lines.
+      expect(faceOf(alert)).deep.equals(ERROR_FACE)
+    })
+
+    it('waits for its card with Reduce Motion on, then stands there at once', async function () {
+      await preferMotion(true)
+      const client = { dmReach: async () => 'direct' as const }
+      await renderRow(client, false)
+      expect(message()).equals(null)
+      expect(drawn.at(-1)).equals(true)
+      await renderRow(client, true)
+      expect(message()).not.equals(null)
+      expect(rows()[0].shown).equals(true)
+    })
   })
 
   for (const blocked of [false, true])
@@ -466,6 +635,7 @@ describe('the person Message hero action', function () {
           <ThemeProvider>
             <TestChatAge access={blocked ? 'blocked' : 'ask'} record={record}>
               <PersonMessageButton
+                row={ROW}
                 name="Mike T"
                 client={client}
                 userId={person.userId}
@@ -538,6 +708,7 @@ describe('the person Message hero action', function () {
         <ThemeProvider>
           <TestChatAge access={access}>
             <PersonMessageButton
+              row={ROW}
               name="Mike T"
               client={client}
               userId={person.userId}
@@ -593,6 +764,7 @@ describe('the person Message hero action', function () {
           <TestChatAge access={access}>
             <SceneShownProvider value={shown}>
               <PersonMessageButton
+                row={ROW}
                 name="Mike T"
                 client={client}
                 userId={person.userId}
@@ -638,6 +810,7 @@ describe('the person Message hero action', function () {
           <ThemeProvider>
             <TestChatAge access="ask" userId="usr_viewer" record={record}>
               <PersonMessageButton
+                row={ROW}
                 name="Mike T"
                 client={client}
                 userId={userId}
@@ -706,6 +879,8 @@ describe('the person Message hero action', function () {
       expect(made).deep.equals([])
       expect(message()).equals(null)
       expect(words()).includes('You can’t message this person.')
+      const line = document.querySelector('[role="alert"]')!
+      expect(faceOf(line)).deep.equals(ERROR_FACE)
     })
   })
 
@@ -727,6 +902,7 @@ describe('the person Message hero action', function () {
       <ThemeProvider>
         <TestChatAge access={access} userId="usr_viewer">
           <PersonMessageButton
+            row={ROW}
             name="Mike T"
             client={client}
             userId={person.userId}
@@ -762,6 +938,7 @@ describe('the person Message hero action', function () {
         <TestChatAge access="ask">
           {shown && (
             <PersonMessageButton
+              row={ROW}
               name="Mike T"
               client={client}
               userId={person.userId}

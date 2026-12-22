@@ -11,6 +11,8 @@ import type {
 import type { AttachmentRef } from '../../common/chatContent'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { modalFadeEnds } from '../../test/modalFade'
+import { withMotion } from '../../test/motionPreference'
 import { fakeWindowSize } from '../../test/windowSize'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -1714,6 +1716,7 @@ describe('the emoji picker', function () {
 
 describe('starting a direct message', function () {
   this.timeout(10000)
+  withMotion()
 
   class FakeDms {
     calls: string[] = []
@@ -2024,6 +2027,10 @@ describe('starting a direct message', function () {
       text().includes('The conversation could not be started.')
     )
     await press('Cancel')
+    // It fades out as it was.
+    expect(text()).includes('Include another adult')
+    expect(text()).includes('The conversation could not be started.')
+    await modalFadeEnds()
     await until(
       'the sheet to go',
       () => !text().includes('Include another adult')

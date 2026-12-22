@@ -242,6 +242,12 @@ export default defineHarness({
           await go(opened, web, `/groups/team/${ids.teamA}`, name)
           await web.page.waitForSelector('[aria-label="Manage"]')
           await contains(web, '1st Place')
+          // The words fade over from the name alone as the record arrives.
+          await web.page.waitForFunction(
+            () =>
+              document.querySelectorAll('[data-testid="team-hero-words"]')
+                .length === 1
+          )
           const metrics = await web.page.evaluate(() => {
             const box = (node: Element | null): DOMRect => {
               if (node == null) throw new Error('Missing hero part')
