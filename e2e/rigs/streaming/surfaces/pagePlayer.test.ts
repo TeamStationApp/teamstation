@@ -162,6 +162,7 @@ describe('driving the game page’s player in Safari', function () {
         name: 'safari',
         device,
         gameUrl: 'https://app.example.test/games/game_0000',
+        timing: { stepMs: 0, settleMs: 0 },
         angle: angle ?? undefined,
         sleep: async (ms: number) => {
           sleeps.push(ms)
