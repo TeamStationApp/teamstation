@@ -173,10 +173,14 @@ describe('the board timeline', function () {
       ws: `ws://127.0.0.1:${port}/api/v1/scoreboard`,
       store,
       admitted,
+      // The server closes even when the hub rethrows, so its port is freed.
       close: async () => {
-        await close()
-        server.closeAllConnections()
-        server.close()
+        try {
+          await close()
+        } finally {
+          server.closeAllConnections()
+          server.close()
+        }
       }
     }
     workers.push(worker)
@@ -404,9 +408,12 @@ describe('the board timeline', function () {
     clock = Date.now()
     logged.splice(0)
     for (const probe of probes.splice(0)) probe.socket.terminate()
-    for (const worker of workers.splice(0)) await worker.close()
-    // Left to the end, their idle connections add up to all the server allows.
-    for (const pool of pools.splice(0)) await pool.end()
+    try {
+      await closeAll(workers.splice(0))
+    } finally {
+      // Left to the end, their idle connections add up to all the server allows.
+      for (const pool of pools.splice(0)) await pool.end()
+    }
   })
 
   after(async function () {
@@ -2490,3 +2497,22 @@ describe('the board timeline', function () {
     })
   })
 })
+
+/**
+ * Closes every worker, even after one fails to, then rethrows the first
+ * failure: one failing hub neither leaks the workers after it nor hides its
+ * own error.
+ */
+async function closeAll(
+  workers: Array<{ close: () => Promise<void> }>
+): Promise<void> {
+  let failed: { error: unknown } | undefined
+  for (const worker of workers) {
+    try {
+      await worker.close()
+    } catch (error) {
+      failed ??= { error }
+    }
+  }
+  if (failed != null) throw failed.error
+}

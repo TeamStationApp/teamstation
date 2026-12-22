@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { type AddressInfo, connect as connectTcp } from 'node:net'
 import { PassThrough } from 'node:stream'
@@ -91,6 +92,7 @@ describe('the scoreboard hub', function () {
       pingMs?: number
       speedHoldMs?: number
       holdTimer?: HoldTimer
+      onAdmitted?: (gameId: string, kind: string, timeline: boolean) => void
       db?: Kysely<Database>
     } = {}
   ): Promise<Worker> {
@@ -125,10 +127,14 @@ describe('the scoreboard hub', function () {
       store,
       client,
       subscriber,
+      // The server closes even when the hub rethrows, so its port is freed.
       close: async () => {
-        await close()
-        server.closeAllConnections()
-        server.close()
+        try {
+          await close()
+        } finally {
+          server.closeAllConnections()
+          server.close()
+        }
       }
     }
     workers.push(worker)
@@ -245,7 +251,7 @@ describe('the scoreboard hub', function () {
   afterEach(async function () {
     offset = 0
     for (const probe of probes.splice(0)) probe.socket.terminate()
-    for (const worker of workers.splice(0)) await worker.close()
+    await closeAll(workers.splice(0))
   })
 
   after(async function () {
@@ -502,6 +508,107 @@ describe('the scoreboard hub', function () {
     // can follow it.
     await until('the hold cleared', () => holds[0].cleared)
     expect(holds).has.length(1)
+  })
+
+  it('clears a hold whose timer handed back no handle', async function () {
+    const fires: Array<() => void> = []
+    let clears = 0
+    const timer: HoldTimer = {
+      set: fire => {
+        fires.push(fire)
+        return undefined
+      },
+      clear: () => {
+        clears += 1
+      }
+    }
+    const worker = await startWorker({ speedHoldMs: 80, holdTimer: timer })
+    const gameId = await newGame()
+    const watching = viewer(worker, gameId)
+    await heard(watching, 1)
+    const phone = publisher(worker, gameId, runner)
+    await phone.opened
+    send(phone, { pitchSpeed: 91 })
+    await until('91 mph', () => last(watching)?.pitchSpeed === 91)
+    await until('the hold', () => fires.length === 1)
+    send(phone, { pitchSpeed: 88 })
+    await until('88 mph', () => last(watching)?.pitchSpeed === 88)
+    await until('the second hold', () => fires.length === 2)
+    // The first hold was held, though its handle is `undefined`, so the
+    // second speed cleared it.
+    expect(clears).equals(1)
+    const before = watching.messages.length
+    fires[1]()
+    await until('cleared', () => last(watching)?.pitchSpeed === 0)
+    expect(watching.messages).has.length(before + 1)
+  })
+
+  it('keeps a socket that onAdmitted threw for, and rethrows from close once', async function () {
+    const boom = new Error('onAdmitted threw')
+    const later = new Error('a later throw')
+    let calls = 0
+    const worker = await startWorker({
+      onAdmitted: () => {
+        calls += 1
+        throw calls === 1 ? boom : later
+      }
+    })
+    const gameId = await newGame()
+    const first = viewer(worker, gameId)
+    const second = viewer(worker, gameId)
+    // Both are admitted and sent the board, and neither is shut UNAVAILABLE.
+    await heard(first, 1)
+    await heard(second, 1)
+    await until('both admitted', () => calls === 2)
+    expect(first.closed).equals(undefined)
+    expect(second.closed).equals(undefined)
+    expect(
+      logged.filter(line =>
+        line.startsWith(`scoreboard ${gameId}: admitting a socket`)
+      )
+    ).deep.equals([])
+    // The first throw, not the later one, fails the close; the teardown
+    // still ran, so the sockets went away and the port is free.
+    workers.splice(workers.indexOf(worker), 1)
+    await rejects(worker.close(), boom)
+    expect(await closedWith(first)).equals(1001)
+    await listensOn(worker.port)
+    // Rethrown once: closing again resolves.
+    await worker.close()
+  })
+
+  it('closes cleanly when onAdmitted never throws', async function () {
+    let calls = 0
+    const worker = await startWorker({
+      onAdmitted: () => {
+        calls += 1
+      }
+    })
+    const gameId = await newGame()
+    const watching = viewer(worker, gameId)
+    await heard(watching, 1)
+    expect(calls).equals(1)
+    workers.splice(workers.indexOf(worker), 1)
+    await worker.close()
+    expect(await closedWith(watching)).equals(1001)
+  })
+
+  it('closes every worker after one fails, then rethrows that failure', async function () {
+    const failed = new Error('the first worker failed to close')
+    const second = await startWorker()
+    workers.splice(workers.indexOf(second), 1)
+    await rejects(
+      closeAll([
+        {
+          close: async () => {
+            throw failed
+          }
+        },
+        second
+      ]),
+      failed
+    )
+    await listensOn(second.port)
   })
 
   it('logs a pitch-speed zero it could not write', async function () {
@@ -1038,3 +1145,32 @@ describe('the scoreboard hub', function () {
     expect(logged.some(line => line.includes('no url here'))).equals(true)
   })
 })
+
+/**
+ * Closes every worker, even after one fails to, then rethrows the first
+ * failure: one failing hub neither leaks the workers after it nor hides its
+ * own error.
+ */
+async function closeAll(
+  workers: Array<{ close: () => Promise<void> }>
+): Promise<void> {
+  let failed: { error: unknown } | undefined
+  for (const worker of workers) {
+    try {
+      await worker.close()
+    } catch (error) {
+      failed ??= { error }
+    }
+  }
+  if (failed != null) throw failed.error
+}
+
+/** Resolves once a new server has listened on `port`, and closed again. */
+async function listensOn(port: number): Promise<void> {
+  const server = createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', resolve)
+  })
+  await new Promise(resolve => server.close(resolve))
+}
