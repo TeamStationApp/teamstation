@@ -313,6 +313,23 @@ describe('awayFromApp', function () {
     )
   })
 
+  it('fails naming the app’s screen when the app never left and the last read is blank', async function () {
+    const error = await awayFromApp(
+      device([appScreen, appScreen, blank]),
+      appId,
+      { url, shows: title },
+      { evidence: join(dir, 'never-left.json'), timeoutMs: 400 }
+    ).then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(error).to.be.instanceOf(Error)
+    expect(error).not.to.be.instanceOf(BlockedError)
+    expect((error as Error).message).to.include(
+      'the app’s own screen (' + appId + ')'
+    )
+  })
+
   it('fails naming the bar text when Chrome shows another URL', async function () {
     const evidence = join(dir, 'other.json')
     const tab = chromeTab('elsewhere.example.test/a')
