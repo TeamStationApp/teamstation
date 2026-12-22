@@ -438,6 +438,11 @@ describe('the membership wall’s motion', function () {
     expect(faded).greaterThan(0).and.lessThan(1)
     await settle(300)
     expect(text()).not.includes('Choose a team. Its administrators')
+    // Choosing one answers it, before anything is sent.
+    await press('Demo Hawks')
+    await settle(300)
+    expect(text()).includes('Choose a team. Its administrators')
+    expect(text()).not.includes('Choose the team you want to join.')
   })
 
   it('in its sheet, stays drawn as last seen while it slides away, and starts afresh when opened again', async () => {

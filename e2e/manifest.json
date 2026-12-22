@@ -73563,7 +73563,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73613,7 +73613,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73663,7 +73663,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73713,7 +73713,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73763,7 +73763,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73813,7 +73813,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73863,7 +73863,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73913,7 +73913,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []
@@ -73963,7 +73963,7 @@
       "fixtures": [
         "recap-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": []

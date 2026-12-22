@@ -100,11 +100,12 @@ async function recapOf(
   world: FixtureManifest,
   gameId: string
 ): Promise<{ status: string; document: RecapDocument | null }> {
-  const { body } = await getJson(
+  const { status, body } = await getJson(
     ctx,
     `/games/${gameId}/recap`,
     await tokenOf(ctx, world.accounts.scorer)
   )
+  expect(status, JSON.stringify(body)).equals(200)
   return body as never
 }
 
@@ -550,9 +551,10 @@ async function membersOnly(ctx: HarnessContext): Promise<void> {
   const steps: Array<[string, string, string]> = [
     ['Request membership', 'button', 'Choose a team.'],
     ['Send request', 'button', 'Choose the team you want to join.'],
-    [world.ids.homeTeamName, 'radio', ''],
+    [world.ids.homeTeamName, 'radio', 'Choose a team.'],
     ['Send request', 'button', 'Membership request sent']
   ]
+  const teamNames = [world.ids.homeTeamName, world.ids.awayTeamName]
   const ask = async (app: PlaysApp, reduced: boolean): Promise<void> => {
     for (const [name, role, says] of steps)
       await checkChange(
@@ -563,22 +565,21 @@ async function membersOnly(ctx: HarnessContext): Promise<void> {
           await app.m.tapOn({ css: `[role="${role}"][aria-label="${name}"]` })
         },
         async () => {
-          await app.until(says === '' ? 'the choice' : says, async () =>
-            says === ''
-              ? (await app.web.page.evaluate(
-                  () =>
-                    document.querySelector(
-                      '[role="radio"][aria-checked="true"]'
-                    ) != null
-                ))
-                ? true
-                : undefined
-              : (await app.text()).includes(says)
-                ? true
-                : undefined
+          await app.until(says, async () =>
+            (await app.text()).includes(says) ? true : undefined
           )
+          if (role === 'radio')
+            await app.web.page.waitForSelector(
+              '[role="radio"][aria-checked="true"]'
+            )
         },
-        { ignore: SECTION }
+        // As the choices close, the last team's name can go under their edge
+        // within one frame of a slow browser.
+        {
+          ignore: says.startsWith('Membership')
+            ? [...SECTION, ...teamNames]
+            : SECTION
+        }
       )
   }
   await recordScreen(outsider.m, ctx.runDir, 'membership-request', async () => {
@@ -617,22 +618,13 @@ async function reopened(ctx: HarnessContext): Promise<void> {
   ] as const) {
     await openGame(app, game)
     await openGame(still, game, '?tab=recap')
-    for (const page of [app, still]) {
-      await shows(page, 'recap-article')
-      // What it goes to has been read: what comes is drawn whole.
-      if (next !== 'Box score') continue
-      await page.choose(next)
-      await page.m.waitForAnimationToEnd()
-      await page.choose('Recap')
-      await shows(page, 'recap-article')
-      await page.m.waitForAnimationToEnd()
-    }
+    for (const page of [app, still]) await shows(page, 'recap-article')
     const { document } = await recapOf(ctx, world, game)
     // The end of the game, taken back.
     const reopening = await score(ctx, world, game, 1, [])
     await recordScreen(app.m, ctx.runDir, film, async () => {
       for (const page of [app, still]) await watchPills(page)
-      await checkChange(
+      const reports = await checkChange(
         ctx,
         `reopened to ${next}`,
         [
@@ -653,8 +645,21 @@ async function reopened(ctx: HarnessContext): Promise<void> {
               : undefined
           )
         },
-        { ignore: GAME }
+        { ignore: GAME, strict: false }
       )
+      // The next section is read as it comes, as on a tap of its pill, and
+      // draws what it read at once: that alone may appear whole.
+      expect(
+        reports.flatMap(({ flags }) =>
+          flags
+            .filter(
+              ({ kind, elements }) =>
+                kind !== 'pop-in' ||
+                elements.some(name => /^(recap|glass-tab)/.test(name))
+            )
+            .map(({ detail }) => detail)
+        )
+      ).deep.equals([])
     })
     for (const page of [app, still]) {
       const frames = await pillFrames(page)
@@ -675,10 +680,7 @@ async function reopened(ctx: HarnessContext): Promise<void> {
           }
           // An address that named Recap names what took its place; one that
           // named nothing stands.
-          // (The first page chose its pills, so its address named Recap.)
-          expect(await app.address()).equals(
-            tab === 'watch' ? `/games/${game}` : `/games/${game}?tab=${tab}`
-          )
+          expect(await app.address()).equals(`/games/${game}`)
           await still.until('the address', async () =>
             (await still.address()) === `/games/${game}?tab=${tab}`
               ? true
@@ -863,7 +865,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['recap-game'],
-  exclusive: false,
+  // It holds the stack's one model stand-in, and fails its recap reads.
+  exclusive: true,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
   apps: [],

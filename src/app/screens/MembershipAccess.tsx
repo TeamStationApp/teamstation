@@ -157,6 +157,8 @@ export function MembershipAccess({
       disabled={busy}
       onPress={() => {
         setSelected(team.id)
+        // It answers what was asked for, or changes what failed.
+        setError(undefined)
       }}
       style={{
         padding: theme.rem(0.75),
