@@ -6,6 +6,7 @@ import type { Pool } from 'pg'
 
 import { migrations } from './migrations'
 import { migrateDown, migrateUp } from './runner'
+import { withSeasonNames } from './testDatabase'
 
 it('applies and rolls back the practice scheduling migrations from an existing database', async () => {
   const expected = [
@@ -143,4 +144,32 @@ it('keeps migration 136 applied when a practice-only field prevents restoring th
     /Practice-only fields exist/
   )
   expect(statements).deep.equals(['begin', migration.down, 'rollback'])
+})
+
+it('undoes 145, 144 and 143 newest first around SQL written for the season tables, and applies them again though it throws', async () => {
+  const [seasons, thin, windows] = [
+    '143seasonsToDivisions',
+    '144thinSeasons',
+    '145practiceWindows'
+  ].map(name => migrations.find(step => step.name === name)!)
+  const ran: string[] = []
+  const run = async (sql: string): Promise<void> => {
+    ran.push(sql)
+  }
+  await assert.rejects(
+    withSeasonNames(run, async () => {
+      ran.push('older SQL')
+      throw new Error('refused')
+    }),
+    /refused/
+  )
+  expect(ran).deep.equals([
+    windows.down,
+    thin.down,
+    seasons.down,
+    'older SQL',
+    seasons.up,
+    thin.up,
+    windows.up
+  ])
 })

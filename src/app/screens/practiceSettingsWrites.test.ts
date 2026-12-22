@@ -11,12 +11,10 @@ import {
 
 const DRAFT: PracticeSettings = {
   fieldIds: [],
-  practiceMinutes: 60,
-  sameSlot: false,
-  shareTeams: 0,
   blocks: [],
   blackouts: [],
-  timedBlackouts: []
+  timedBlackouts: [],
+  teamPreferences: {}
 }
 
 /** A client whose practice saves wait until the test answers each one. */
@@ -81,14 +79,14 @@ describe('practiceSettingsSettled', () => {
     savePracticeDraft(client, 'sea_a', DRAFT).catch(() => undefined)
     const settled = practiceSettingsSettled(client, 'sea_a')
     expect(await settledYet(settled)).equals(false)
-    savePracticeDraft(client, 'sea_a', { ...DRAFT, practiceMinutes: 90 }).catch(
+    savePracticeDraft(client, 'sea_a', { ...DRAFT, fieldIds: ['fld'] }).catch(
       () => undefined
     )
     answer(0)
     expect(await settledYet(settled)).equals(false)
     answer(1)
     expect(await settledYet(settled)).equals(true)
-    expect((await settled)?.practiceMinutes).equals(90)
+    expect((await settled)?.fieldIds).deep.equals(['fld'])
     // Nothing is left for the build's reader.
     await waitForPracticeSettings(client, ['sea_a'])
   })
@@ -97,7 +95,7 @@ describe('practiceSettingsSettled', () => {
     const { client, answer } = heldClient()
     savePracticeDraft(client, 'sea_a', DRAFT).catch(() => undefined)
     const settled = practiceSettingsSettled(client, 'sea_a')
-    savePracticeDraft(client, 'sea_a', { ...DRAFT, practiceMinutes: 90 }).catch(
+    savePracticeDraft(client, 'sea_a', { ...DRAFT, fieldIds: ['fld'] }).catch(
       () => undefined
     )
     answer(0)
