@@ -251,9 +251,11 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('all-ones', {
     readBack: async () => {
       const numbers = await web.page.evaluate(() =>
-        Array.from(document.querySelectorAll('[data-testid^="rank-"]')).map(
-          node => String(node.textContent)
-        )
+        Array.from(
+          document.querySelectorAll(
+            '[data-testid="field-ranks"] [data-testid^="rank-"]'
+          )
+        ).map(node => String(node.textContent))
       )
       expect(numbers).deep.equals(Array(20).fill('1'))
       // Every header fits its column.

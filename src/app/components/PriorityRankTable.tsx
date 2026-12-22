@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 import { Text, type TextInput, View } from 'react-native'
 
 import {
@@ -158,6 +158,12 @@ export function PriorityRankTable({
     columns.map(column => column.id),
     ({ rowId, columnId }) => columnId in (usable.get(rowId) ?? {})
   )
+  // The cell just committed: a new order with Reduce Motion on draws the table
+  // anew, and the focus stays on it when no other cell opens.
+  const committed = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    committed.current = undefined
+  })
   const merged = (priorityLevels(usable.values()).at(-1)?.length ?? 0) > 1
   const box = {
     width: theme.rem(RANK_COLUMN_REM),
@@ -170,7 +176,13 @@ export function PriorityRankTable({
         nameTitle="Division"
         rows={rows}
         columns={columns}
-        view={focus == null ? 'all' : `${focus.line}:${focus.id}`}
+        view={
+          focus == null
+            ? 'all'
+            : [focus.line, ...rows, ...columns]
+                .map(line => (typeof line === 'string' ? line : line.id))
+                .join(' ')
+        }
         headerHeight={theme.rem(RANK_HEAD_REM)}
         scrollToKeyboard={scrollToKeyboard}
         onPressRow={division => {
@@ -201,12 +213,14 @@ export function PriorityRankTable({
               align="center"
               keyboardType="decimal-pad"
               accepts={acceptsRank}
+              takesFocus={committed.current === `${division.id} ${column.id}`}
               onOpen={() => {
                 cursor.open(at)
               }}
               onCommit={(text, move) => {
                 const typed = parseRank(text)
                 if (typed == null) return `${RANK_REFUSED}.`
+                committed.current = `${division.id} ${column.id}`
                 if (typed !== rank) {
                   const placed = breakTies(
                     {

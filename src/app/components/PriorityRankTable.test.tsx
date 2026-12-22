@@ -359,6 +359,26 @@ describe('the field priority table', () => {
     expect(drawn()).length(7)
   })
 
+  it('cross-fades a new order with Reduce Motion on, the focus staying on the cell typed last', async () => {
+    undo.push(
+      preferMotion(true),
+      layOutEach(() => 64)
+    )
+    await mount(<Table />)
+    await press(place('F1'))
+    await endLeavingDialogs()
+    await open('aa-f1')
+    await type('9')
+    await key('Enter')
+    await endLeavingDialogs()
+    await settle(400)
+    expect(drawn()).deep.equals(['aa-f1', 'juniors-f1', 'majors-f1'])
+    expect(openCell()).equals(undefined)
+    expect(document.activeElement?.getAttribute('data-testid')).equals(
+      'rank-aa-f1'
+    )
+  })
+
   it('says under the table that only six numbers are told apart, once more than six compete', async () => {
     const many = (count: number): RankTableDivision[] =>
       Array.from({ length: count }, (_, i) => division(`d${i}`, `Group ${i}`))

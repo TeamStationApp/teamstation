@@ -596,8 +596,8 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
   /** A row's name is pressed, for its columns in order. */
   onPressRow?: (row: R) => void
   /**
-   * Names which of its lines a table shows whose columns come, go and change
-   * places. One that goes narrows to nothing as it fades, and one that comes
+   * Names which of its lines a table shows, and their order where it changes,
+   * when its columns come, go and change places. One that goes narrows to nothing as it fades, and one that comes
    * widens; with Reduce Motion on, a new name cross-fades the table whole.
    */
   view?: string

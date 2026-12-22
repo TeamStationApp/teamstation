@@ -1,4 +1,3 @@
-import type { RankKind } from '../../common/autoScheduler/fieldRanks'
 import { safeNext } from '../../common/signInReturn'
 import { isTvServerOrigin } from '../../common/tvLogin'
 import { isAroundGame } from '../../common/umpireSchedule'
@@ -154,7 +153,7 @@ export type CreationRoute =
       name: 'schedulerRanks'
       leagueId: string
       rankLeagueId: string
-      kind: RankKind
+      kind: 'games' | 'practices'
     }
   /** One division of a league's next schedule. */
   | { name: 'divisionPractices'; leagueId: string; divisionId: string }
