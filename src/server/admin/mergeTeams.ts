@@ -13,7 +13,7 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
-import { requireNamedSides } from '../games/namedSides'
+import { isOpenSideTeam, requireNamedSides } from '../games/namedSides'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
 import { freeLabel, namesOnSide } from '../groups/noticePolicy'
@@ -110,7 +110,9 @@ function fixtureKey(game: GameRow): string {
  * row), the kept team is an exhibition team only if both were, so it stays a
  * participant if either side was one; a missing flag row reads as not an
  * exhibition team. Where the kept team does not take part, the source's
- * flag moves to it. Where only the kept team takes part, its flag stays.
+ * flag moves to it. Where only the kept team takes part, its flag stays. The
+ * placeholder of an open side takes part in no division: its parent row is for
+ * the division's roles alone.
  */
 async function mergeDivisionFlags(
   trx: Kysely<Database>,
@@ -119,7 +121,9 @@ async function mergeDivisionFlags(
 ): Promise<void> {
   const takesPart = (teamId: string): RawBuilder<unknown> =>
     sql`select division_id from division_teams where team_id = ${teamId}
-      union select division_id from division_team_parents where team_id = ${teamId}`
+      union select p.division_id from division_team_parents p
+        join teams t on t.id = p.team_id
+        where p.team_id = ${teamId} and not ${isOpenSideTeam('t')}`
   await sql`with both_part as (
       (${takesPart(fromTeamId)}) intersect (${takesPart(intoTeamId)})
     )
@@ -760,6 +764,12 @@ export async function mergeTeams(
         .updateTable('schedule_preview_games')
         .set({ game_id: fixture.keptGameId })
         .where('game_id', '=', fixture.retiredGameId)
+        .execute()
+      // A team made for its open side was made for the kept game now.
+      await trx
+        .updateTable('teams')
+        .set({ open_side_game_id: fixture.keptGameId })
+        .where('open_side_game_id', '=', fixture.retiredGameId)
         .execute()
       // Its warnings go with it (they cascade); the kept game's field is
       // looked at again once the retired game is gone.
