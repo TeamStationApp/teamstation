@@ -243,8 +243,8 @@ async function shows(
 
 async function typing(ctx: HarnessContext): Promise<void> {
   const world = await open(ctx)
-  const { web, ids, divisions } = world
-  const after = (id: string): string =>
+  const { web, ids } = world
+  const after = (id: string, { divisions }: World = world): string =>
     divisions[divisions.findIndex(division => division.id === id) + 1].id
   await world.visit(schedulerPath(world))
   await pageHolds(web, 'Step 3: Rank fields for games (optional)')
@@ -338,14 +338,16 @@ async function typing(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
     const at = reduced ? await open(ctx, true) : world
+    // Each session has a league of its own.
+    const { Juniors, AA, f1 } = at.ids
     const s: Session = { ctx, web: at.web, reduced, reports: [] }
     const changes = async (): Promise<void> => {
-      await type(at, ids.Juniors, ids.f1, '5')
+      await type(at, Juniors, f1, '5')
       await motion(s, 'number kept', async () => {
         await at.web.m.pressKey({ key: 'ENTER' })
-        await opened(at, after(ids.Juniors), ids.f1)
+        await opened(at, after(Juniors, at), f1)
       })
-      await type(at, ids.AA, ids.f1, '5')
+      await type(at, AA, f1, '5')
       await motion(s, 'tie moved', async () => {
         await at.web.m.pressKey({ key: 'ENTER' })
         await pageHolds(at.web, 'Juniors moved to 4.9 on')
