@@ -589,6 +589,26 @@ TEST_CASE("the largest run stops at its limit inside the first linear program, a
   }
 }
 
+TEST_CASE("under a limit however short, a solve whose steps are quick runs once, nothing lost") {
+  const auto context = fixtures::context(fixtures::twoLeagues());
+  const auto model = targetModel(*context, 400'000);
+  REQUIRE(model);
+  Limits limits(std::numeric_limits<double>::infinity());
+  limits.stage = Stage::Targets;
+  for (const double limitMs : {0.0, 1.0, 60'000.0}) {
+    CAPTURE(limitMs);
+    Heard heard;
+    heard.answers = {Decision::Continue};
+    const Reporter reporter = heard.reporter();
+    Session session(&reporter, limitMs);
+    const SolveResult solved = highsSolver(1, &session)(model->model, limits);
+    REQUIRE(solved.status == SolveStatus::Optimal);
+    CHECK(solved.proven);
+    CHECK((heard.asked > 0) == (limitMs < 60'000));
+    CHECK(solved.runs == 1);
+  }
+}
+
 TEST_CASE("a solve stopped inside HiGHS goes on to the optimum, or answers with its start") {
   const auto context = fixtures::context(fixtures::twoLeagues());
   const auto model = targetModel(*context, 400'000);
@@ -597,13 +617,15 @@ TEST_CASE("a solve stopped inside HiGHS goes on to the optimum, or answers with 
   REQUIRE(best.status == SolveStatus::Optimal);
   Limits limits(std::numeric_limits<double>::infinity());
   limits.stage = Stage::Targets;
-  // A limit so short that the presolve and the linear programs all meet it.
+  // HiGHS stopped with the limit, and one so short that the presolve and the
+  // linear programs all meet it.
   Heard heard;
   heard.answers = {Decision::Continue};
   const Reporter reporter = heard.reporter();
-  Session session(&reporter, 20);
-  const SolveResult solved = highsSolver(1, &session)(model->model, limits);
+  Session session(&reporter, 1);
+  const SolveResult solved = highsSolver(1, &session, 0)(model->model, limits);
   CHECK(heard.asked > 1);
+  CHECK(solved.runs > 1);
   REQUIRE(solved.status == SolveStatus::Optimal);
   CHECK(solved.proven);
   CHECK(solved.objective == doctest::Approx(best.objective));
@@ -615,7 +637,7 @@ TEST_CASE("a solve stopped inside HiGHS goes on to the optimum, or answers with 
   once.answers = {Decision::Use};
   const Reporter use = once.reporter();
   Session brief(&use, 0.01);
-  const SolveResult kept = highsSolver(1, &brief)(started, limits);
+  const SolveResult kept = highsSolver(1, &brief, 0)(started, limits);
   CHECK(once.asked == 1);
   REQUIRE(kept.status == SolveStatus::Optimal);
   CHECK(!kept.proven);
