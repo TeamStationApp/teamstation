@@ -8,8 +8,10 @@ import {
   type ChatAgeState,
   useChatAgeRequests
 } from '../app/chat/AgeGate'
+import { AgeSheet } from '../app/chat/AgeSheet'
 import type { AgeView } from '../common/age'
 import { TeamStationClient } from '../common/api'
+import { propsOf } from './fiberProps'
 
 /** What a test's chat age stand-in was asked to do. */
 export interface ChatAgeRecord {
@@ -80,8 +82,10 @@ export function TestChatAge(props: {
   )
 }
 
-/** The age sheet on show, or null. */
+/** The age sheet that is up, if one is: not one that is sliding away. */
 export function chatAgeSheet(): HTMLElement | null {
+  if (propsOf<{ visible?: boolean }>(AgeSheet).at(-1)?.visible === false)
+    return null
   return document.querySelector('[data-testid="chat-age-sheet"]')
 }
 

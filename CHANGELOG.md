@@ -186,6 +186,12 @@
 - changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
+- changed: The on/off rows of the Auto-Scheduler's Other constraints, Node administration's Account emails, and Umpire Management flip with a tap anywhere on the row, or with Space on the web, and a screen reader reads each as one switch.
+- changed: The seasons of a Time frame picker, and the ones offered when a division or season is created, are a list of rows with one chosen, instead of pills.
+- changed: Creating a league, season, division or team, the Time frame picker and choosing a parent move from one state to the next instead of jumping; with Reduce Motion on they only fade.
+- changed: Each form has one filled button: the age sheet's I'm 18 or Older, Reject on a request, Cancel in the SafeSport question, the Jev key's Set and Replace, and Open TeamStation and Open in browser are quiet beside it.
+- changed: Settings: the umpire rows fade as Umpire Management is switched on or off, and a refused save's line eases in and out on the umpire, SafeSport, Auto-Scheduler and node administration screens.
+- changed: Notifications: an answered request eases away and the ones below move up, and a new one eases in. The age sheet, app sign-in approval and TV login move between their steps.
 - fixed: Tests: the web sponsor reel test waits for the game's own clock to pass the reel's five seconds, opens each play well before the reel and holds the game while it checks the screen, so a slow page or a stalled picture no longer fails it
 - fixed: Scoring: when another scorer taps Undo, your scoring log no longer credits them with a roster update the game made by itself
 - fixed: Scoring screen: Undo no longer offers a team roster change nobody made; it reads "No plays yet", or takes back the last pitch
@@ -248,14 +254,9 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
-- changed: Settings: the umpire rows fade as Umpire Management is switched on or off, and a refused save's line eases in and out on the umpire, SafeSport, Auto-Scheduler and node administration screens.
-- changed: Each form has one filled button: the age sheet's I'm 18 or Older, Reject on a request, Cancel in the SafeSport question, the Jev key's Set and Replace, and Open TeamStation and Open in browser are quiet beside it.
 - fixed: Division and season settings: the words under Time frame line up with its title, and a time frame or season that could not be saved is explained right under its own row, with no line drawn between them.
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
-- changed: The on/off rows of the Auto-Scheduler's Other constraints, Node administration's Account emails, and Umpire Management flip with a tap anywhere on the row, or with Space on the web, and a screen reader reads each as one switch.
-- changed: The seasons of a Time frame picker, and the ones offered when a division or season is created, are a list of rows with one chosen, instead of pills.
-- changed: Creating a league, season, division or team, the Time frame picker and choosing a parent move from one state to the next instead of jumping; with Reduce Motion on they only fade.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
 - added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for

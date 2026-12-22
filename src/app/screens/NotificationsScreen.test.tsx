@@ -8,16 +8,20 @@ import { HttpError } from '../../common/errors'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { propsAbove } from '../../test/fiberProps'
 import { buttons, filledButtons } from '../../test/filledButtons'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { expectSpacedRows } from '../../test/listGaps'
-import { listProps, reachEnd } from '../../test/PagedListStandIn'
+import { listProps, reachEnd, rowsDrawn } from '../../test/PagedListStandIn'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { App } from '../App'
 import { DeviceApprovalContext } from '../chat/DeviceApprovalPrompt'
 import {
   type DeviceApprovals,
   EMPTY_APPROVAL_STATE
 } from '../chat/deviceApprovals'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
@@ -75,6 +79,15 @@ async function press(label: string): Promise<void> {
     node!.click()
     await delay(20)
   })
+}
+
+/** Waits for a card, a gap or a line that is leaving to be gone. */
+async function moved(): Promise<void> {
+  // A fade out and in is several renders, each made only as an `act` ends.
+  for (let step = 0; step < 15; step++)
+    await act(async () => {
+      await delay(40)
+    })
 }
 
 const text = (): string => document.body.textContent ?? ''
@@ -236,6 +249,8 @@ describe('guardian notifications', function () {
       ['game', game.requestId, 'accept']
     ])
     expect(decidedTimes).equals(3)
+    await moved()
+    await moved()
     expect(text()).not.includes(invitation.title)
     expect(text()).not.includes(request.title)
     expect(text()).includes('No approvals are waiting for you.')
@@ -266,6 +281,7 @@ describe('guardian notifications', function () {
       <NotificationsScreen client={client} onOpen={() => undefined} />
     )
     await press(`Accept ${invitation.title}`)
+    await moved()
     expect(text()).includes('The request has expired')
     expect(text()).includes(invitation.title)
     fail = false
@@ -282,6 +298,8 @@ describe('guardian notifications', function () {
       await delay(20)
     })
     expect(decided).deep.equals([`${invitation.requestId}:accept`])
+    await moved()
+    await moved()
     expect(text()).not.includes(invitation.title)
     expect(text()).not.includes('The request has expired')
   })
@@ -432,6 +450,7 @@ describe('guardian notifications', function () {
     expect(count('GET /api/v1/me/roles')).equals(roles + 1)
     expect(count('GET /api/v1/me/notifications/summary')).greaterThan(bell)
     expect(window.location.pathname).equals('/notifications')
+    await moved()
     expect(text()).not.includes('Be a guardian of Alfonso S')
   })
 })
@@ -669,10 +688,13 @@ describe('a reminder to upload a recording', function () {
       />
     )
     await press('Dismiss')
+    await moved()
     expect(text()).includes('Dismissing failed')
     expect(text()).includes(reminder.title)
     expect(refreshed).equals(0)
     await press('Dismiss')
+    await moved()
+    await moved()
     expect(dismissed).deep.equals(['evt_reminder'])
     expect(text()).not.includes(reminder.title)
     expect(text()).includes('No approvals are waiting for you.')
@@ -761,6 +783,8 @@ describe('a reminder to upload a recording', function () {
       await delay(50)
     })
     await press('Dismiss')
+    await moved()
+    await moved()
     await act(async () => {
       await delay(50)
     })
@@ -808,6 +832,7 @@ describe('a player added with a notice', function () {
       <NotificationsScreen client={client} onOpen={() => undefined} />
     )
     await press(`Accept ${waiting.title}`)
+    await moved()
     expect(text()).includes('That add could no longer be changed.')
   })
 
@@ -835,6 +860,7 @@ describe('a player added with a notice', function () {
         <NotificationsScreen client={client} onOpen={() => undefined} />
       )
       await press(`${action} ${waiting.title}`)
+      await moved()
       expect(text()).includes(words)
     })
 
@@ -865,6 +891,7 @@ describe('a player added with a notice', function () {
     ).length(0)
     byLabel(`Dismiss ${notice.title}`)
     await press(`Dismiss ${notice.title}`)
+    await moved()
     expect(dismissed).deep.equals([notice.requestId])
     expect(text()).not.includes(notice.title)
 
@@ -936,6 +963,7 @@ describe("a player's side removing them", function () {
     expect(text()).includes(removal.description)
     expect(text()).not.includes('Accept')
     await press(`Dismiss ${removal.title}`)
+    await moved()
     expect(dismissed).deep.equals(['evt_removed'])
     expect(text()).not.includes(removal.title)
   })
@@ -1109,6 +1137,7 @@ describe('notifications a page at a time', function () {
     })
     // The held rows read again, from the first page.
     expect(reads[0]?.cursor).equals(undefined)
+    await moved()
     const after = order()
     expect(after.slice(0, 2)).deep.equals(['reminder_5', 'reminder_10'])
     expect(after.slice(2, 5)).deep.equals([
@@ -1188,8 +1217,11 @@ describe('notifications a page at a time', function () {
     for (let index = 0; index < 16; index++) {
       const { title } = rows.pending[index]
       await press(`Accept ${title}`)
-      expect(text()).not.includes(title)
     }
+    await moved()
+    await moved()
+    for (const { title } of rows.pending.slice(0, 16))
+      expect(text()).not.includes(title)
     expect(decided).equals(16)
     // Nine left of 25: fewer than fill a screen, so the next page came.
     expect(reads.map(read => read.cursor)).deep.equals(['25'])
@@ -1245,6 +1277,7 @@ describe('notifications a page at a time', function () {
       hold.release?.()
       await delay(20)
     })
+    await moved()
     expect(busyRows()).equals(0)
     expect(dismissButtons()).has.length(1)
     expect(dismissButtons()[0].getAttribute('aria-disabled')).not.equals('true')
@@ -1256,6 +1289,7 @@ describe('notifications a page at a time', function () {
       hold.release?.()
       await delay(20)
     })
+    await moved()
     expect(text()).not.includes(rows[2].title)
   })
 
@@ -1312,10 +1346,12 @@ describe('notifications a page at a time', function () {
       notices.notifyNow()
       await delay(20)
     })
+    await moved()
     expect(text()).includes('The inbox went away')
     expect(text()).includes('pending row 1.')
     fail = false
     await press('Retry notifications')
+    await moved()
     expect(text()).not.includes('The inbox went away')
     expect(text()).includes('pending row 1.')
   })
@@ -1368,8 +1404,10 @@ describe('notifications a page at a time', function () {
     expect(text()).includes(removal.description)
     expect(text()).includes('You can reject this until')
     await press(`Dismiss ${removal.title}`)
+    await moved()
     expect(text()).not.includes(removal.title)
     await press(`Dismiss ${added.title}`)
+    await moved()
     expect(text()).not.includes(added.title)
     expect(dismissed).deep.equals([removal.requestId, added.requestId])
 
@@ -1383,6 +1421,378 @@ describe('notifications a page at a time', function () {
     ).equals(false)
     await press(`Reject ${added.title}`)
     expect(decided).deep.equals([`${added.requestId} decline`])
+  })
+
+  /** The motion around a row's card, or around what `text` says. */
+  const around = (node: Element): RevealProps =>
+    propsAbove<RevealProps>(node, Reveal)[0]
+  const card = (item: Notification): Element =>
+    document.querySelector(
+      `[data-testid="notification-row-${item.requestId}"]`
+    )!
+  /** Whether a card can be pressed: one that is fading cannot. */
+  const answers = (item: Notification): boolean => {
+    for (
+      let node: Element | null = card(item);
+      node != null;
+      node = node.parentElement
+    )
+      if (getComputedStyle(node).pointerEvents === 'none') return false
+    return true
+  }
+  const refresh = async (): Promise<void> => {
+    await act(async () => {
+      notices.notifyNow()
+      await delay(20)
+    })
+  }
+
+  it(
+    'collapses a decided card with its gap, and grows in what a refresh brings',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const rows = { pending: inbox('pending', 2), sent: [], history: [] }
+        const [first, second] = rows.pending
+        const { client } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        expect(around(card(first)).appear).equals(false)
+        const leaving = card(first)
+        rows.pending = [second]
+        await press(`Accept ${first.title}`)
+        expect(around(leaving).shown).equals(false)
+        expect(around(card(second)).shown).equals(true)
+        expect(text(), 'drawn as it goes').includes(first.title)
+        await moved()
+        expect(text()).not.includes(first.title)
+
+        const [, , third] = inbox('pending', 3)
+        rows.pending = [second, third]
+        await refresh()
+        expect(around(card(third)).appear).equals(true)
+        expect(around(card(second)).appear).equals(false)
+        await moved()
+
+        // The empty line comes once the last card has gone.
+        await layOutAll()
+        rows.pending = []
+        await refresh()
+        expect(text()).not.includes('No approvals are waiting for you.')
+        await moved()
+        expect(text()).includes('No approvals are waiting for you.')
+        expect(text()).not.includes(third.title)
+        rows.pending = [first]
+        await refresh()
+        expect(around(card(first)).appear).equals(true)
+        await moved()
+        expect(text()).not.includes('No approvals are waiting for you.')
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it(
+    'draws no row again for a refresh that changes nothing',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const rows = { pending: inbox('pending', 5), sent: [], history: [] }
+        const { client, reads } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        const { data, extraData } = listProps()
+        const motion = rows.pending.map(item => around(card(item)))
+        const before = rowsDrawn()
+        reads.length = 0
+        await refresh()
+        expect(reads).has.length(1)
+        expect(rowsDrawn() - before).equals(0)
+        expect(listProps().data).equals(data)
+        expect(listProps().extraData).equals(extraData)
+        // Nor the motion around any card: each still has the props it had.
+        expect(
+          rows.pending.filter((item, at) => around(card(item)) !== motion[at])
+        ).deep.equals([])
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it(
+    'takes a card that has come as standing, when another is let go of long after',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const [first, second, third] = inbox('pending', 3)
+        const rows = { pending: [first, second], sent: [], history: [] }
+        const { client } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        const leaving = card(second)
+        rows.pending = [first, third]
+        await refresh()
+        const { onGone, shown } = around(leaving)
+        expect(shown).equals(false)
+        expect(around(card(third)).appear).equals(true)
+        await moved()
+        // As a card out of sight does, once it is scrolled to.
+        await act(async () => {
+          onGone!()
+        })
+        expect(around(card(third)).appear).equals(false)
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it(
+    'stands a page read on at once, with motion',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const pending = inbox('pending', 30)
+        const { client } = server({ pending, sent: [], history: [] })
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await reached()
+        expect(around(card(pending[29])).appear).equals(false)
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it('with Reduce Motion, fades out only what a change moves before it is made', async function () {
+    const rows = { pending: inbox('pending', 3), sent: [], history: [] }
+    const [first, second, third] = rows.pending
+    const { client } = server(rows)
+    await mount(
+      <NotificationsScreen client={client} onOpen={() => undefined} />
+    )
+    await press(`Accept ${second.title}`)
+    // Still in its place as it fades, with what is below it.
+    expect(text()).includes(second.title)
+    expect([first, second, third].map(answers)).deep.equals([
+      true,
+      false,
+      false
+    ])
+    await moved()
+    expect(text()).not.includes(second.title)
+    expect([first, third].map(answers)).deep.equals([true, true])
+  })
+
+  it(
+    'grows a reminder in ahead of the cards that stand, once',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const rows = { pending: inbox('pending', 2), sent: [], history: [] }
+        const [first, second] = rows.pending
+        const reminder: Notification = {
+          ...first,
+          id: 'reminder_event',
+          requestId: 'reminder',
+          type: 'recordingUpload',
+          title: 'Upload a recording.',
+          gameId: 'gam_00000000000000000001'
+        }
+        const { client } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        rows.pending = [reminder, first, second]
+        await refresh()
+        expect(around(card(reminder)).appear).equals(true)
+        expect(around(card(first)).appear).equals(false)
+        expect(around(card(second)).appear).equals(false)
+        await moved()
+        // Drawn again, as another card joins it.
+        const [, , third] = inbox('pending', 3)
+        rows.pending = [reminder, first, second, third]
+        await refresh()
+        expect(around(card(third)).appear).equals(true)
+        expect(around(card(reminder)).appear, 'it has come').equals(false)
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it(
+    'leaves no timer running when it closes as a card grows in',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      const { setTimeout: start, clearTimeout: stop } = globalThis
+      const running = new Set<unknown>()
+      try {
+        const rows = { pending: inbox('pending', 1), sent: [], history: [] }
+        const { client } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        globalThis.setTimeout = ((act: () => void, ms?: number) => {
+          const timer = start(() => {
+            running.delete(timer)
+            act()
+          }, ms)
+          // How long a card is taken as still coming.
+          if (ms === 400) running.add(timer)
+          return timer
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((timer?: number) => {
+          running.delete(timer)
+          stop(timer)
+        }) as typeof clearTimeout
+        rows.pending = inbox('pending', 2)
+        await refresh()
+        expect(running.size).equals(1)
+        await act(async () => root?.unmount())
+        root = undefined
+        expect(running.size).equals(0)
+      } finally {
+        globalThis.setTimeout = start
+        globalThis.clearTimeout = stop
+        putBack()
+      }
+    })
+  )
+
+  it(
+    'draws no other card again as one that was decided leaves',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const drawn: string[] = []
+        const rows = {
+          pending: inbox('pending', 20).map(item =>
+            // Read each time its card is drawn, and hidden from React's own
+            // comparing of props, which reads what it can list.
+            Object.defineProperty({ ...item }, 'sentAt', {
+              enumerable: false,
+              get: () => {
+                drawn.push(item.requestId)
+                return item.sentAt
+              }
+            })
+          ),
+          sent: [],
+          history: []
+        }
+        const [first] = rows.pending
+        const { client } = server(rows)
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        rows.pending = rows.pending.slice(1)
+        await press(`Accept ${first.title}`)
+        expect(text(), 'drawn as it goes').includes(first.title)
+        // Only as the answer was out, with every card's buttons off.
+        expect(drawn).not.deep.equals([])
+        drawn.length = 0
+        await moved()
+        expect(text()).not.includes(first.title)
+        expect(drawn).deep.equals([])
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it('with Reduce Motion, fades every card for an error above them, and empties at once when refused', async function () {
+    const rows = { pending: inbox('pending', 2), sent: [], history: [] }
+    const { client } = server(rows)
+    const read = client.notifications.bind(client)
+    let fault: Error | undefined
+    client.notifications = async query => {
+      if (fault != null) throw fault
+      return await read(query)
+    }
+    await mount(
+      <NotificationsScreen client={client} onOpen={() => undefined} />
+    )
+    fault = new Error('The inbox went away')
+    await refresh()
+    expect(text()).not.includes('The inbox went away')
+    expect(rows.pending.map(answers)).deep.equals([false, false])
+    fault = new HttpError('forbidden', 'You were signed out')
+    await refresh()
+    expect(text()).not.includes('pending row')
+    expect(text()).includes('You were signed out')
+  })
+
+  for (const reduced of [false, true])
+    it(`empties at once when refused, then keeps Retry and its focus as it is refused again${reduced ? ', with Reduce Motion' : ''}`, async function () {
+      const putBack = preferMotion(reduced)
+      try {
+        const rows = { pending: inbox('pending', 2), sent: [], history: [] }
+        const { client } = server(rows)
+        const read = client.notifications.bind(client)
+        let refused = false
+        let asked = 0
+        client.notifications = async query => {
+          asked++
+          if (refused) throw new HttpError('forbidden', 'You were signed out')
+          return await read(query)
+        }
+        await mount(
+          <NotificationsScreen client={client} onOpen={() => undefined} />
+        )
+        await layOutAll()
+        refused = true
+        await refresh()
+        expect(text()).not.includes('pending row')
+        expect(text()).includes('You were signed out')
+        const retry = (): HTMLElement =>
+          [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+            node => node.textContent === 'Retry notifications'
+          )!
+        const button = retry()
+        button.focus()
+        asked = 0
+        await press('Retry notifications')
+        await refresh()
+        expect(asked).equals(2)
+        expect(retry()).equals(button)
+        expect(document.activeElement).equals(button)
+        refused = false
+        await press('Retry notifications')
+        await moved()
+        expect(text()).includes('pending row 1.')
+        expect(text()).not.includes('You were signed out')
+      } finally {
+        putBack()
+      }
+    })
+
+  it('with Reduce Motion, plays a change that lands during a fade after it', async function () {
+    const rows = { pending: inbox('pending', 3), sent: [], history: [] }
+    const [first, second, third] = rows.pending
+    const { client } = server(rows)
+    await mount(
+      <NotificationsScreen client={client} onOpen={() => undefined} />
+    )
+    await press(`Accept ${third.title}`)
+    await press(`Accept ${second.title}`)
+    await moved()
+    await moved()
+    expect(text()).includes(first.title)
+    expect(text()).not.includes(second.title)
+    expect(text()).not.includes(third.title)
   })
 
   it('forgets every mode once the server refuses a page', async function () {
@@ -1501,6 +1911,7 @@ describe('umpire notices', function () {
     expect(opened).deep.equals([digest])
     expect(viewed).deep.equals(['evt_umpireMissingSlots'])
     await press(`Dismiss ${digest.title}`)
+    await moved()
     expect(dismissed).deep.equals(['evt_umpireMissingSlots'])
     expect(dots).equals(1)
     expect(text()).not.includes(digest.title)

@@ -1,8 +1,11 @@
 import React, { useState } from 'react'
 import { Platform, Text, TextInput, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { birthOf } from './birthMonth'
@@ -29,21 +32,37 @@ export function AgeEntry(props: {
   busy: boolean
   onSave: (birth: { year: number; month: number }) => void
   onBack: () => void
+  /** Its line came or went, in the same update: what is above it moves. */
+  onMoves?: () => void
   today?: Date
 }): React.ReactElement {
-  const { apple, busy, onSave, onBack, today = new Date() } = props
+  const { apple, busy, onSave, onBack, onMoves, today = new Date() } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const [year, setYear] = useState('')
   const [month, setMonth] = useState('')
-  const birth = birthOf(year, month, today)
-  const valid = birth != null && withinAppleRange(apple, birth, today)
-  const typed = year.length === 4 && month !== ''
+  const birthIn = (
+    years: string,
+    months: string
+  ): ReturnType<typeof birthOf> => {
+    const of = birthOf(years, months, today)
+    return of != null && withinAppleRange(apple, of, today) ? of : undefined
+  }
+  const refused = (years: string, months: string): boolean =>
+    years.length === 4 && months !== '' && birthIn(years, months) == null
+  const birth = birthIn(year, month)
+  const invalid = refused(year, month)
+  const type = (years: string, months: string): void => {
+    setYear(years)
+    setMonth(months)
+    if (refused(years, months) !== invalid) onMoves?.()
+  }
+  const moved = useMovedTransition(String(invalid))
   const digits = (text: string, most: number): string =>
     text.replace(/\D/g, '').slice(0, most)
   return (
     <View style={styles.entry}>
-      <View style={styles.fields}>
+      <Animated.View layout={moved} style={styles.fields}>
         <View style={styles.field}>
           <Text style={styles.label}>{lstrings.chat_age_year}</Text>
           <TextInput
@@ -57,7 +76,7 @@ export function AgeEntry(props: {
             placeholder="2010"
             placeholderTextColor={theme.secondaryTextColor}
             onChangeText={text => {
-              setYear(digits(text, 4))
+              type(digits(text, 4), month)
             }}
           />
         </View>
@@ -74,24 +93,24 @@ export function AgeEntry(props: {
             placeholder="6"
             placeholderTextColor={theme.secondaryTextColor}
             onChangeText={text => {
-              setMonth(digits(text, 2))
+              type(year, digits(text, 2))
             }}
           />
         </View>
-      </View>
-      {typed && !valid && (
+      </Animated.View>
+      <Reveal shown={invalid} gapBefore={theme.rem(theme.spaceMdRem)}>
         <Text style={styles.invalid} accessibilityRole="alert">
           {lstrings.chat_age_invalid}
         </Text>
-      )}
+      </Reveal>
       <Button
         label={lstrings.chat_age_save}
         block
         busy={busy}
-        disabled={!valid || busy}
+        disabled={birth == null || busy}
         testID="chat-age-save"
         onPress={() => {
-          if (birth != null && valid) onSave(birth)
+          if (birth != null) onSave(birth)
         }}
       />
       <CancelAction

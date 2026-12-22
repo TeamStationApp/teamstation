@@ -1940,8 +1940,8 @@ describe('Reveal, still', () => {
     const restore = laidOutAsDrawn({ r: 20 })
     try {
       let gone = 0
-      let place = ''
-      let width = ''
+      const places: string[] = []
+      const widths: string[] = []
       const view = (shown: boolean, label = 'Loading'): React.ReactElement => (
         <Reveal
           testID="r"
@@ -1950,9 +1950,6 @@ describe('Reveal, still', () => {
           shown={shown}
           onGone={() => {
             gone++
-            // Its last render, which Reanimated's copy fades from.
-            place = outer()!.style.position
-            width = outer()!.style.width
           }}
         >
           <Text>{label}</Text>
@@ -1963,15 +1960,22 @@ describe('Reveal, still', () => {
       await render(view(true, 'Loading the times'))
       await layOut(40)
       expect(heightOf()).equals('')
+      const box = outer()!
+      const seen = new window.MutationObserver(() => {
+        places.push(box.style.position)
+        widths.push(box.style.width)
+      })
+      seen.observe(box, { attributes: true })
       await render(view(false))
+      seen.disconnect()
       expect(outer()).equals(null)
       expect(gone).equals(1)
       // Drawn last out of the page's flow where it stood, so what was below
       // took its place as it went.
-      expect(place).equals('absolute')
+      expect(places.at(-1)).equals('absolute')
       // As wide as it was, not the whole pixels of it (`offsetWidth`, which
       // is 0 here): a line in a narrower box would break in two.
-      expect(width).equals('300px')
+      expect(widths.at(-1)).equals('300px')
     } finally {
       restore()
     }
@@ -1981,17 +1985,8 @@ describe('Reveal, still', () => {
 describe('Reveal, with Reduce Motion on', () => {
   it('goes without what had faded in inside it fading in again', async () => {
     await prefer(true)
-    let left = ''
-    const fade = (): string => leaf('Inside').parentElement!.style.animationName
     const view = (shown: boolean): React.ReactElement => (
-      <Reveal
-        testID="r"
-        shown={shown}
-        onGone={() => {
-          // Its last render, which Reanimated's copy fades from.
-          left = fade()
-        }}
-      >
+      <Reveal testID="r" shown={shown}>
         <Animated.View entering={FADE_IN}>
           <Text>Inside</Text>
         </Animated.View>
@@ -1999,10 +1994,11 @@ describe('Reveal, with Reduce Motion on', () => {
     )
     await render(view(true))
     await wait(50)
-    expect(fade()).equals('FadeIn')
-    left = 'not yet'
+    const inside = leaf('Inside').parentElement!
+    expect(inside.style.animationName).equals('FadeIn')
     await render(view(false))
-    expect(left).equals('')
+    // As Reanimated's copy has it, fading.
+    expect(inside.style.animationName).equals('')
   })
 
   it('stands at its height as it fades in, and goes at once, fading over the page', async () => {
@@ -2104,15 +2100,8 @@ describe('Reveal, with Reduce Motion on', () => {
 
   it('does not start over the fade in of what it holds as it goes', async () => {
     await prefer(true)
-    let left: string | undefined
     const view = (shown: boolean): React.ReactElement => (
-      <Reveal
-        testID="r"
-        shown={shown}
-        onGone={() => {
-          left = outer('inside')!.style.animationName
-        }}
-      >
+      <Reveal testID="r" shown={shown}>
         <Reveal testID="inside" appear>
           <Text>Stream status</Text>
         </Reveal>
@@ -2120,53 +2109,122 @@ describe('Reveal, with Reduce Motion on', () => {
     )
     await render(view(true))
     await wait(60)
-    expect(outer('inside')!.style.animationName).equals('FadeIn')
+    const inside = outer('inside')!
+    expect(inside.style.animationName).equals('FadeIn')
     await render(view(false))
-    expect(left).equals('')
+    expect(outer()).equals(null)
+    expect(inside.style.animationName).equals('')
   })
 
-  it('fades out where it stood, though what holds it moves as it goes', async () => {
+  it('stays hidden when it is drawn again before its fade in starts, and not for long', async () => {
     await prefer(true)
-    const restore = laidOutAsDrawn({ r: 20 })
-    try {
-      const ends: string[] = []
-      let shown = true
-      const view = (): React.ReactElement => (
-        <Reveal
-          testID="r"
-          shown={shown}
-          onGone={() => {
-            ends.push(outer()!.style.top)
-          }}
-        >
-          <Text>Try again.</Text>
+    const view = (words: string): React.ReactElement => (
+      <Reveal testID="r" shown={words !== ''}>
+        <Text>{words}</Text>
+      </Reveal>
+    )
+    await render(view(''))
+    await render(view('Field 1'))
+    await render(view('Field 2'))
+    const visibility = (): string => getComputedStyle(outer()!).visibility
+    expect(visibility()).equals('hidden')
+    await wait(420)
+    await render(view('Field 3'))
+    expect(visibility()).not.equals('hidden')
+  })
+
+  for (const hosted of [false, true])
+    it(`fades where it was painted, as wide as it was, though what holds it has moved${hosted ? ', from a list that lets go of it as it hears' : ''}`, async () => {
+      await prefer(true)
+      const putBack = laidOutAsDrawn({ r: 40, copy: 40 })
+      const told: boolean[] = []
+      function Held({ shown }: { shown: boolean }): React.ReactElement | null {
+        const [held, setHeld] = useState(true)
+        if (!held) return null
+        return (
+          <Reveal
+            testID="r"
+            shown={shown}
+            onGone={() => {
+              told.push(outer() == null)
+              if (hosted) setHeld(false)
+            }}
+          >
+            <Text>Field 1</Text>
+          </Reveal>
+        )
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Held shown={shown} />
+      )
+      const widths: string[] = []
+      const topsAsRead: string[] = []
+      // Reanimated's stand-in, in a box that has moved by the time it is made.
+      const copy = document.createElement('div')
+      copy.dataset.testid = 'copy'
+      try {
+        await render(view(true))
+        const box = outer()!
+        box.style.width = '68.14px'
+        const seen = new window.MutationObserver(() => {
+          widths.push(box.style.width)
+        })
+        seen.observe(box, { attributes: true })
+        const at = (node: Element, top: number, left: number): void => {
+          Object.defineProperty(node, 'getBoundingClientRect', {
+            configurable: true,
+            value: () => ({ top, left })
+          })
+        }
+        at(box, 120, 30)
+        at(document.body, 50, 10)
+        // Read for the second of the two, before the first is written.
+        Object.defineProperty(document.body, 'clientLeft', {
+          configurable: true,
+          get: () => {
+            topsAsRead.push(copy.style.top)
+            return 0
+          }
+        })
+        Object.defineProperty(box, 'dummyClone', {
+          get: () => copy,
+          set: () => undefined
+        })
+        await render(view(false))
+        expect(outer()).equals(null)
+        expect(told).deep.equals([true])
+        seen.disconnect()
+        expect(widths.at(-1)).equals('68.14px')
+        expect([copy.style.top, copy.style.left]).deep.equals(['70px', '20px'])
+        expect(topsAsRead).deep.equals([''])
+      } finally {
+        Reflect.deleteProperty(document.body, 'getBoundingClientRect')
+        Reflect.deleteProperty(document.body, 'clientLeft')
+        putBack()
+      }
+    })
+
+  it('goes without a move that is over inside it playing again, leaving one still playing', async () => {
+    await prefer(true)
+    const names: string[] = []
+    const moved = React.createRef<React.ComponentRef<typeof View>>()
+    const node = (): HTMLElement => moved.current as unknown as HTMLElement
+    for (const playing of [false, true]) {
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal key={String(playing)} testID="r" shown={shown}>
+          <View ref={moved} />
         </Reveal>
       )
-      // A centered dialog closes up around it by half its height.
-      const by = async (moved: number): Promise<void> => {
-        shown = true
-        await render(view())
-        const box = outer()!
-        Object.defineProperty(box, 'getBoundingClientRect', {
-          configurable: true,
-          value: () => ({
-            width: 0,
-            top:
-              box.style.position === 'absolute'
-                ? 100 + moved + parseFloat(box.style.top)
-                : 100
-          })
-        })
-        shown = false
-        await render(view())
-        expect(outer()).equals(null)
-      }
-      await by(17.5)
-      await by(0)
-      expect(ends).deep.equals(['-17.5px', '0px'])
-    } finally {
-      restore()
+      await render(view(true))
+      node().style.animationName = 'REA1'
+      Object.defineProperty(node(), 'getAnimations', {
+        value: () => (playing ? ['one'] : [])
+      })
+      const inside = node()
+      await render(view(false))
+      names.push(inside.style.animationName)
     }
+    expect(names).deep.equals(['', 'REA1'])
   })
 
   it('is not seen before its fade starts, drawn again or not, and is gone with what held it, fading nothing over the page', async () => {
