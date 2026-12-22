@@ -1834,6 +1834,98 @@ describe('scheduling setup routes', function () {
     expect(first['run PUT'] - first['PUT checks']).equals(1)
   })
 
+  it('prepares a run of three leagues in 30 statements more than a run of one, whatever the leagues’ history', async () => {
+    const leagues = [
+      await seasonedLeague('West'),
+      await seasonedLeague('East'),
+      await seasonedLeague('North')
+    ]
+    const [west, east, north] = leagues
+    for (const { league, ids } of leagues) {
+      const field = await venue(`prepared_${league}`, league)
+      await f.h.db
+        .insertInto('league_schedule_setups')
+        .values({ league_id: league, field_ids: [field] })
+        .execute()
+      await f.h.db
+        .insertInto('division_schedule_settings')
+        .values(
+          // One still has none saved, which a setup reads the most for.
+          ids.slice(1).map(id => ({
+            division_id: id,
+            field_ids: [field],
+            field_size: '50/70',
+            game_minutes: 90,
+            buffer_minutes: 15,
+            regular_games: 4,
+            exhibition_games: 0,
+            doubleheaders: 'ifNecessary',
+            starts_on: '2027-03-01',
+            ends_on: '2027-05-31',
+            blackouts: [],
+            windows: JSON.stringify([
+              {
+                from: '2027-03-01',
+                until: '2027-05-31',
+                hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
+              }
+            ])
+          }))
+        )
+        .execute()
+    }
+    const prepare = async (runs: typeof leagues): Promise<number> =>
+      (
+        await statements(async () => {
+          await json(
+            await f.h.request(
+              'POST',
+              `/leagues/${west.league}/schedule-previews/preparations`,
+              {
+                supportsRunInput: true,
+                mode: 'full',
+                existing: 'workAround',
+                run: {
+                  leagues: runs.map(({ league, now, ids }) => ({
+                    leagueId: league,
+                    seasonId: now,
+                    divisionIds: ids
+                  })),
+                  groups:
+                    runs.length > 1
+                      ? [group(...runs.map(({ ids }) => ids[1]))]
+                      : [],
+                  countInBoth: true
+                }
+              }
+            ),
+            201
+          )
+        })
+      ).length
+    const setup = async ({ league, now }: typeof west): Promise<number> =>
+      (
+        await statements(async () => {
+          await scheduleSetup(f.h.db, league, { seasonId: now })
+        })
+      ).length
+    const counts = async (): Promise<Record<string, number>> => ({
+      setups: (await setup(west)) + (await setup(east)) + (await setup(north)),
+      one: await prepare([west]),
+      three: await prepare(leagues)
+    })
+    // The first preparation may write what the later ones only read.
+    await prepare(leagues)
+    const first = await counts()
+    console.log(
+      `preparation query counts: ${JSON.stringify(first)}, so ${first.setups} + ${first.three - first.setups} for three leagues`
+    )
+    for (const { league, past } of leagues) await fill(league, past, 2026, 20)
+    expect(await counts()).deep.equals(first)
+    expect(first.setups).equals(45)
+    expect(first.three - first.one).equals(30)
+  })
+
   it('saves only the constraint after another administrator changes the run', async () => {
     const path = `/leagues/${f.leagueA}/schedule-setup`
     const field = await venue('new-selection', f.leagueA)

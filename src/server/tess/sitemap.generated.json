@@ -1231,6 +1231,13 @@
       "settings": []
     },
     {
+      "name": "schedulerGroups",
+      "path": "/groups/league/:leagueId/scheduler/groups",
+      "title": "Scheduler groups",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "schedulerLeagues",
       "path": "/groups/league/:leagueId/scheduler/leagues",
       "title": "Scheduler leagues",
