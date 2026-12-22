@@ -146,6 +146,8 @@ void divisionSlots(const Input& input, const Division& division, int divisionInd
                                 settings.blackouts.end());
   const std::vector<const Field*> fields = divisionFields(input, settings);
   for (const Field* field : fields) {
+    const Availability* times = field->availabilityOf(division.league);
+    if (times == nullptr) continue;
     int scarcity = 0;
     for (const Division& other : input.divisions)
       if (other.id != division.id && contains(other.settings.fieldIds, field->id) &&
@@ -158,7 +160,7 @@ void divisionSlots(const Input& input, const Division& division, int divisionInd
       const std::vector<Interval> open = divisionWindows(settings.windows, zone, day);
       if (open.empty()) continue;
       const std::vector<Interval> fieldOpen =
-          fieldWindows(field->availability, zone, day);
+          fieldWindows(*times, zone, day);
       if (fieldOpen.empty()) continue;
       const int weekday = weekdayOf(day);
       for (const Interval& interval : mergeIntervals(intersect(fieldOpen, open))) {
@@ -255,11 +257,79 @@ const Field* RunContext::fieldById(int field) const {
              : nullptr;
 }
 
+bool RunContext::playsIn(int team, int division) const {
+  return team >= 0 && team < static_cast<int>(divisionsOf.size()) &&
+         contains(divisionsOf[team], division);
+}
+
+int RunContext::visitsFrom(int team, int division) const {
+  const int group = input->divisions[division].group;
+  if (group < 0 || team < 0 || team >= static_cast<int>(divisionsOf.size()) ||
+      contains(divisionsOf[team], division))
+    return -1;
+  for (const int own : divisionsOf[team])
+    if (input->divisions[own].group == group) return own;
+  return -1;
+}
+
+Crossing RunContext::crossingOf(const std::string& divisionId, int home, int away) const {
+  const DivisionContext* filed = divisionOf(divisionId);
+  if (filed == nullptr || filed->division->group < 0) return {};
+  auto own = [&](int team) {
+    return playsIn(team, filed->index) ? filed->index : visitsFrom(team, filed->index);
+  };
+  const int host = own(home);
+  const int visitor = own(away);
+  if (host < 0 || visitor < 0 || host == visitor) return {};
+  return {filed->division->group, host, visitor};
+}
+
+TeamLimits RunContext::limitsFor(const DivisionContext& division, int team) const {
+  return team >= 0 && team < static_cast<int>(limits.size()) && limits[team]
+             ? *limits[team]
+             : limitsOf(division.settings());
+}
+
 const std::string& RunContext::zoneOf(const DivisionContext& division,
                                       int field) const {
   const Field* found = fieldById(field);
   return found != nullptr ? found->availability.timezone : division.zones.front();
 }
+
+TeamLimits limitsOf(const Settings& settings) {
+  return {settings.doubleheaders == Doubleheaders::Never, weekPartMaximum(settings, false),
+          weekPartMaximum(settings, true)};
+}
+
+namespace {
+
+// Each team's divisions and limits. A required matchup's team that plays in
+// none of the run's divisions keeps the limits of those it is placed in.
+void readTeams(RunContext& context) {
+  const Input& input = *context.input;
+  context.divisionsOf.resize(input.teams.size());
+  context.limits.resize(input.teams.size());
+  auto keep = [&context](int team, const Division& division) {
+    const TeamLimits limits = limitsOf(division.settings);
+    std::optional<TeamLimits>& kept = context.limits[team];
+    kept = kept ? TeamLimits{kept->oneADay || limits.oneADay,
+                             std::min(kept->weekdays, limits.weekdays),
+                             std::min(kept->weekend, limits.weekend)}
+                : limits;
+  };
+  for (const DivisionContext& division : context.divisions)
+    for (const int team : division.teams) {
+      if (context.playsIn(team, division.index)) continue;
+      context.divisionsOf[team].push_back(division.index);
+      keep(team, *division.division);
+    }
+  for (const Matchup& matchup : input.required)
+    if (const DivisionContext* division = context.divisionOf(matchup.divisionId))
+      for (const int team : {matchup.home, matchup.away})
+        if (context.divisionsOf[team].empty()) keep(team, *division->division);
+}
+
+}  // namespace
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
   auto context = std::make_shared<RunContext>();
@@ -284,26 +354,26 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     out.lastDay = division.settings.endsOn;
     context->divisionById.emplace(division.id, static_cast<int>(index));
   }
+  readTeams(*context);
   for (DivisionContext& division : context->divisions) {
     for (size_t i = 0; i < input->fixed.size(); ++i) {
       const FixedGame& game = input->fixed[i];
       if (game.divisionId != division.division->id) continue;
-      division.fixed.push_back(
-          {static_cast<int>(i),
-           clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))});
+      const FixedPoint fixed{
+          static_cast<int>(i),
+          clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))};
+      if (const Crossing crossing = context->crossingOf(game.divisionId, game.home, game.away))
+        context->crossovers.push_back({fixed, crossing});
+      else
+        division.fixed.push_back(fixed);
+      if (!input->hasWeeklyGames)
+        context->weeklyGames.push_back({{game.home, game.away}, fixed.point});
     }
-    if (input->hasWeeklyGames) {
-      for (const WeeklyGame& game : input->weeklyGames)
-        if (game.divisionId == division.division->id)
-          division.weeklyGames.push_back(
-              {game.teams,
-               clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))});
-    } else {
-      for (const FixedPoint& fixed : division.fixed) {
-        const FixedGame& game = input->fixed[fixed.game];
-        division.weeklyGames.push_back({{game.home, game.away}, fixed.point});
-      }
-    }
+    for (const WeeklyGame& game : input->weeklyGames)
+      if (game.divisionId == division.division->id)
+        context->weeklyGames.push_back(
+            {game.teams,
+             clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))});
   }
   if (input->partial) {
     context->active.assign(input->teams.size(), false);
@@ -311,8 +381,11 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
   }
   context->hasRequired = input->hasRequired;
   for (const Matchup& matchup : input->required)
-    if (context->divisionById.count(matchup.divisionId) > 0)
+    if (context->divisionById.count(matchup.divisionId) > 0) {
       context->required.push_back(matchup);
+      context->required.back().crossing =
+          context->crossingOf(matchup.divisionId, matchup.home, matchup.away);
+    }
 
   const Occupancy occupancy(*context);
   for (DivisionContext& division : context->divisions) {
@@ -326,6 +399,10 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     }
     // A required matchup may name a team outside the division's lists.
     std::vector<int> teams = division.teams;
+    if (division.division->group >= 0)
+      for (const int other : input->groups[division.division->group].divisions)
+        for (const int team : context->divisions[other].teams)
+          if (!contains(teams, team)) teams.push_back(team);
     for (const Matchup& matchup : context->required)
       if (matchup.divisionId == division.division->id)
         for (const int team : {matchup.home, matchup.away})
@@ -422,14 +499,12 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
           context.clock
               ->pointOf(game.start, input.zone(context.zoneOf(*division, game.field)))
               .day;
-      count(dayCounts_, *division, game.home, day, 1);
-      count(dayCounts_, *division, game.away, day, 1);
+      dayCounts_[game.home][day]++;
+      dayCounts_[game.away][day]++;
     }
   }
-  for (const DivisionContext& division : context.divisions)
-    for (const WeeklyPoint& game : division.weeklyGames)
-      for (const int team : game.teams)
-        count(weeklyCounts_, division, team, game.point.day, 1);
+  for (const WeeklyPoint& game : context.weeklyGames)
+    for (const int team : game.teams) weeklyCounts_[team][game.point.day]++;
 }
 
 void Occupancy::managerHolds(const std::vector<int>& teams, const Hold& hold,
@@ -452,17 +527,10 @@ DayBuckets& Occupancy::bucketsOf(std::unordered_map<int, DayBuckets>& map,
   return map[key];
 }
 
-void Occupancy::count(
-    std::unordered_map<int, std::unordered_map<int64_t, int>>& counts,
-    const DivisionContext& division, int team, int day, int by) {
-  counts[team][static_cast<int64_t>(division.index) * 1'000'000 + day] += by;
-}
-
-int Occupancy::gamesOn(const DivisionContext& division, int team, int day) const {
+int Occupancy::gamesOn(int team, int day) const {
   const auto days = dayCounts_.find(team);
   if (days == dayCounts_.end()) return 0;
-  const auto found =
-      days->second.find(static_cast<int64_t>(division.index) * 1'000'000 + day);
+  const auto found = days->second.find(day);
   return found == days->second.end() ? 0 : found->second;
 }
 
@@ -491,14 +559,20 @@ bool Occupancy::runsInto(const std::unordered_map<int, DayBuckets>& holds,
 
 uint8_t Occupancy::teamAvailability(const DivisionContext& division, int team,
                                     const Slot& slot) const {
+  // A visitor plays only on its own division's dates too.
+  if (const int own = context_.visitsFrom(team, division.index); own >= 0) {
+    const Settings& settings = context_.input->divisions[own].settings;
+    if (slot.point.day < settings.startsOn || slot.point.day > settings.endsOn ||
+        contains(settings.blackouts, slot.point.day))
+      return kBusy;
+  }
+  const TeamLimits limits = context_.limitsFor(division, team);
   const auto buckets = teams_.find(team);
   if (buckets != teams_.end())
     for (const Hold& hold : buckets->second.near(slot.start))
       if ((hold.fieldTimezone.empty() || hold.fieldTimezone == context_.zoneOf(division, slot.field)) &&
           hold.start < slot.end && slot.start < hold.end) return kBusy;
-  if (division.settings().doubleheaders == Doubleheaders::Never &&
-      gamesOn(division, team, slot.point.day) > 0)
-    return kBusy;
+  if (limits.oneADay && gamesOn(team, slot.point.day) > 0) return kBusy;
   const int manager = context_.input->managerOf(team);
   if (manager >= 0) {
     const auto held = managers_.find(manager);
@@ -511,11 +585,10 @@ uint8_t Occupancy::teamAvailability(const DivisionContext& division, int team,
   const auto weekly = weeklyCounts_.find(team);
   if (weekly != weeklyCounts_.end())
     for (int day = portion.first; day <= portion.last; ++day) {
-      const auto found =
-          weekly->second.find(static_cast<int64_t>(division.index) * 1'000'000 + day);
+      const auto found = weekly->second.find(day);
       if (found != weekly->second.end()) games += found->second;
     }
-  if (games >= weekPartMaximum(division.settings(), portion.weekend)) return kBusy;
+  if (games >= limits.most(portion.weekend)) return kBusy;
   return kFree;
 }
 
@@ -533,8 +606,8 @@ void Occupancy::place(int64_t id, const DivisionContext& division, int home,
   bucketsOf(teams_, home).add(hold);
   bucketsOf(teams_, away).add(hold);
   for (auto* counts : {&dayCounts_, &weeklyCounts_}) {
-    count(*counts, division, home, slot.point.day, 1);
-    count(*counts, division, away, slot.point.day, 1);
+    (*counts)[home][slot.point.day]++;
+    (*counts)[away][slot.point.day]++;
   }
 }
 
@@ -546,8 +619,8 @@ void Occupancy::unplace(int64_t id, const DivisionContext& division, int home,
   bucketsOf(teams_, home).remove(hold);
   bucketsOf(teams_, away).remove(hold);
   for (auto* counts : {&dayCounts_, &weeklyCounts_}) {
-    count(*counts, division, home, slot.point.day, -1);
-    count(*counts, division, away, slot.point.day, -1);
+    (*counts)[home][slot.point.day]--;
+    (*counts)[away][slot.point.day]--;
   }
 }
 
