@@ -268,4 +268,33 @@ describe('player entry sheet', function () {
     expect(node('Bats unknown')).not.equals(null)
     expect(document.querySelector('[aria-label="Throws L"]')).equals(null)
   })
+
+  it('gives First Name, Last Name and Jersey Number their test ids, their labels unchanged', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PlayerEntrySheet onAdd={() => undefined} onClose={() => undefined} />
+        </ThemeProvider>
+      )
+    })
+    for (const [id, label] of [
+      ['playerEntryFirstName', 'First Name'],
+      ['playerEntryLastName', 'Last Name'],
+      ['playerEntryJersey', 'Jersey Number']
+    ]) {
+      const field = document.querySelector(`[data-testid="${id}"]`)
+      expect(field, id).equals(node(label))
+      expect(field!.tagName, id).equals('INPUT')
+      expect(field!.getAttribute('aria-label'), id).equals(label)
+    }
+    await input('Jersey Number', '42')
+    expect(
+      document.querySelector<HTMLInputElement>(
+        '[data-testid="playerEntryJersey"]'
+      )!.value
+    ).equals('42')
+  })
 })

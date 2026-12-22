@@ -175,11 +175,13 @@ export function PlayerForm({
   const nameField = (
     key: 'firstName' | 'lastName',
     title: string,
+    testID: string,
     ref: React.RefObject<React.ComponentRef<typeof TextInput> | null>,
     next?: () => void
   ): React.ReactElement => (
     <TextField
       label={title}
+      testID={testID}
       value={value[key]}
       inputRef={ref}
       locked={fields.name === 'readOnly'}
@@ -205,6 +207,7 @@ export function PlayerForm({
             {nameField(
               'firstName',
               lstrings.player_settings_first_name,
+              'playerFormFirstName',
               first,
               () => {
                 last.current?.focus()
@@ -213,6 +216,7 @@ export function PlayerForm({
             {nameField(
               'lastName',
               lstrings.player_settings_last_name,
+              'playerFormLastName',
               last,
               fields.jersey
                 ? () => {
@@ -225,6 +229,7 @@ export function PlayerForm({
         {fields.jersey && (
           <TextField
             label={lstrings.player_settings_jersey}
+            testID="playerFormJersey"
             value={value.jersey}
             inputRef={jersey}
             disabled={disabled}
