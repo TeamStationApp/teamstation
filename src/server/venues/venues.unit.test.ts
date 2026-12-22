@@ -1012,6 +1012,7 @@ describe('a search of the registry and of Google', () => {
         pendingClaim: false,
         claimed: false,
         group: 'unclaimed',
+        league: false,
         distanceKm: null
       },
       {
@@ -1023,6 +1024,7 @@ describe('a search of the registry and of Google', () => {
         pendingClaim: false,
         claimed: false,
         group: 'unclaimed',
+        league: false,
         distanceKm: null
       }
     ])
@@ -1083,18 +1085,32 @@ describe('a search of the registry and of Google', () => {
     expect(items[2].distanceKm).within(111, 112)
   })
 
-  it('leaves a registered place out of a search of leagues that have no claim on it', async () => {
+  it('lists a registered place that Google alone matched in a search of some leagues’ venues, first when it is theirs', async () => {
     const { items } = await run(
       { query: 'park', leagueIds: ['lea_mine'] },
       [
-        ['"league_id" in', [park('mine', 'Demo Mine')]],
-        ['"google_place_id" in', [park('other', 'Park Other')]],
+        ['ilike', [{ ...park('mine', 'Demo Mine'), of_leagues: true }]],
+        [
+          '"google_place_id" in',
+          [
+            { ...park('other', 'Park Other'), of_leagues: false },
+            { ...park('used', 'Park Used'), of_leagues: true }
+          ],
+          query => {
+            expect(query.sql).includes('as "of_leagues"')
+          }
+        ],
         ['from "venue_claims"', [claim('mine', 'lea_mine')]],
         ['from "leagues"', leagues]
       ],
-      ['other', 'new']
+      ['other', 'used', 'new']
     )
-    expect(ids(items)).deep.equals(['ven_mine', 'new'])
+    expect(items.map(item => [item.id, item.league])).deep.equals([
+      ['ven_mine', true],
+      ['ven_used', true],
+      ['ven_other', false],
+      [null, false]
+    ])
   })
 
   it('answers the words’ own matches when Google fails or its limit is reached', async () => {
@@ -1138,5 +1154,87 @@ describe('a search of the registry and of Google', () => {
     ])
     expect(ids(items)).deep.equals(['ven_a', 'ven_b'])
     expect(asked).deep.equals([])
+  })
+})
+
+describe('the list of venues for one league', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  const listed = async (
+    query: string | undefined,
+    scopes: { leagueIds: string[]; isAdmin?: boolean }
+  ): Promise<{
+    sql: string
+    parameters: readonly unknown[]
+    items: Array<[string | null, boolean, string]>
+  }> => {
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(scopes.leagueIds),
+      isAdmin: scopes.isAdmin === true
+    }))
+    mock.method(ownership, 'liveClaims', async () => [])
+    mock.method(ownership, 'describeClaims', async () => ({
+      owners: [],
+      claims: []
+    }))
+    const read = { sql: '', parameters: [] as readonly unknown[] }
+    let items: Array<[string | null, boolean, string]> = []
+    await withQueryReplies(
+      q => {
+        read.sql = q.sql
+        read.parameters = q.parameters
+        return [
+          { ...venue, id: 'ven_a', name: 'A Park' },
+          { ...venue, id: 'ven_used', name: 'Used Park', of_leagues: true }
+        ]
+      },
+      async db => {
+        items = (
+          await searchVenues(
+            db,
+            actor,
+            { query, leagueIds: ['lea_e'] },
+            services
+          )
+        ).map(item => [item.id, item.league, item.group])
+      }
+    )
+    // Mocked again by the next call, a mock would outlive `restoreAll`.
+    mock.restoreAll()
+    return { ...read, items }
+  }
+
+  it('is what it claims or uses, alone, with no search', async () => {
+    const { sql, parameters, items } = await listed('', {
+      leagueIds: ['lea_e']
+    })
+    expect(sql).includes('from venue_claims')
+    expect(sql).includes('added_field_ids || field_ids')
+    expect(sql).not.includes('ilike')
+    expect(parameters).deep.equals([['lea_e'], ['lea_e']])
+    expect(items.map(([, league]) => league)).deep.equals([true, true])
+  })
+
+  it('leads the matches of a search, whoever claimed the others', async () => {
+    const { sql, items } = await listed('park', { leagueIds: ['lea_e'] })
+    expect(sql).includes('ilike')
+    expect(sql).includes('order by "of_leagues" desc')
+    expect(sql).includes('limit')
+    expect(items).deep.equals([
+      ['ven_used', true, 'unclaimed'],
+      ['ven_a', false, 'unclaimed']
+    ])
+  })
+
+  it('shows what a league uses only to its administrators', async () => {
+    expect(
+      (await listed('', { leagueIds: ['lea_other'] })).parameters
+    ).deep.equals([['lea_e'], []])
+    expect(
+      (await listed('', { leagueIds: [], isAdmin: true })).parameters
+    ).deep.equals([['lea_e'], ['lea_e']])
   })
 })
