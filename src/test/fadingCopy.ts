@@ -21,3 +21,36 @@ export function copyOf(node: Element): FadingCopyState {
   }
   throw new Error(`"${node.textContent ?? ''}" is in no fading copy`)
 }
+
+/** Whether `node` is in a copy that is leaving: still drawn, out of reach. */
+export function leaves(node: Element): boolean {
+  let at = node.closest<HTMLElement>('[aria-hidden="true"]')
+  while (at != null) {
+    if (at.style.opacity !== '' && getComputedStyle(at).position === 'absolute')
+      return true
+    at = at.parentElement?.closest<HTMLElement>('[aria-hidden="true"]') ?? null
+  }
+  return false
+}
+
+/** The elements `selector` finds, but for those of a copy that is leaving. */
+export const standing = <T extends HTMLElement = HTMLElement>(
+  selector: string,
+  root: ParentNode = document
+): T[] => [...root.querySelectorAll<T>(selector)].filter(node => !leaves(node))
+
+/** The first of those, or null where there is none. */
+export const firstStanding = <T extends HTMLElement = HTMLElement>(
+  selector: string
+): T | null => standing<T>(selector).at(0) ?? null
+
+/** What `root` reads, but for the copies that are leaving. */
+export function standingText(root: Element = document.body): string {
+  const texts = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT)
+  let read = ''
+  while (texts.nextNode() != null) {
+    const { parentElement, textContent } = texts.currentNode
+    if (parentElement != null && !leaves(parentElement)) read += textContent
+  }
+  return read
+}

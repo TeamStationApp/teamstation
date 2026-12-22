@@ -13,6 +13,7 @@ import {
   type VenueDetail,
   type VenueUse
 } from '../../common/venues'
+import { propsOf } from '../../test/fiberProps'
 import {
   fill,
   find,
@@ -22,6 +23,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { errorComesAndGoes, stackAround } from '../../test/revealDom'
 import {
   before,
   dividedRows,
@@ -54,6 +56,7 @@ import {
   weekField,
   weekProps
 } from '../../test/weekDom'
+import { CrossFade } from '../components/CrossFade'
 import { dateRangeText } from '../components/DateRangeRow'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -708,6 +711,63 @@ describe('the field screen', () => {
     await held[0].answer(owned({ windows: existing([]) }))
     expect(weekProps(FIELD).saving).equals(false)
     expect(weekBusy(FIELD)).equals(false)
+  })
+
+  it('spaces its sections evenly, none for a league list that draws nothing, and brings and takes a refused save’s error', async () => {
+    const venue = owned({ blackouts: ['2027-04-04'] })
+    const { client, held } = heldClient(venue)
+    const open = async (): Promise<void> => {
+      await mount(
+        <FieldScreen
+          client={client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+          signedIn={false}
+        />
+      )
+    }
+    await open()
+    expect(text()).not.includes(LIST)
+    const page = stackAround(find('Add blackout dates')!)
+    expect(getComputedStyle(page).paddingBottom).equals('96px')
+    for (const section of page.children)
+      expect(section.innerHTML).not.equals('')
+    expect(page.lastElementChild!.contains(find('Add blackout dates')!)).equals(
+      true
+    )
+    const remove = async (answer: VenueDetail | Error): Promise<void> => {
+      await press('Remove blackout Sunday, April 4, 2027')
+      await held.at(-1)!.answer(answer)
+    }
+    await errorComesAndGoes(
+      'Save refused',
+      open,
+      async () => {
+        await remove(new Error('Save refused'))
+      },
+      async () => {
+        await remove(owned({ blackouts: [] }))
+      }
+    )
+  })
+
+  it('cross-fades its date controls as it takes the venue’s hours and its own', async () => {
+    const { client } = heldClient(owned({ windows: existing([SATURDAY]) }))
+    await mount(
+      <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
+    )
+    const fades = (): string[] =>
+      propsOf<{ id: string }>(CrossFade)
+        .map(({ id }) => id)
+        .filter(id => id === 'locked' || id === 'live')
+    const live = fades()
+    expect(live.slice(0, 3)).deep.equals(['live', 'live', 'live'])
+    await tapText('Venue hours')
+    expect(locked('Add date window')).equals(true)
+    expect(fades().slice(0, 3)).deep.equals(['locked', 'locked', 'locked'])
+    await tapText('Its own hours')
+    expect(locked('Add date window')).equals(false)
+    expect(fades()).deep.equals(live)
   })
 
   it('sends one field save at a time, joining the hours and a size asked meanwhile, and ends on both', async () => {

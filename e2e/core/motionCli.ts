@@ -40,6 +40,8 @@ export interface MotionJob {
   quietMs?: number
   /** The longest wait to settle, before an action and after it (ms, default 6000). */
   maxMs?: number
+  /** Draws a frame strip for a clean step too, as proof of its motion. */
+  stripAlways?: boolean
 }
 
 /** The puppeteer page a job drives, with all of puppeteer's methods. */
@@ -143,7 +145,8 @@ export async function runJob(
               ignore: step.ignore,
               entered,
               quietMs: job.quietMs,
-              maxMs: job.maxMs
+              maxMs: job.maxMs,
+              stripAlways: job.stripAlways
             }
           )
           if (!report.changed) {

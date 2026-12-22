@@ -1,5 +1,6 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import {
   cacheStyles,
@@ -9,7 +10,10 @@ import {
 } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import { CardDivider } from './Card'
+import { CrossFade } from './CrossFade'
 import { ListCard } from './ListCard'
+import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 /** A relationship's identity and its independent right-hand action. */
 export function ActionRow({
@@ -20,7 +24,9 @@ export function ActionRow({
   onOpen,
   openLabel,
   extra,
-  separateEndAction = false
+  separateEndAction = false,
+  fades = false,
+  layout
 }: {
   title: string
   detail?: string
@@ -31,16 +37,41 @@ export function ActionRow({
   separateEndAction?: boolean
   /** A second line of actions in the title's column, outside the open target. */
   extra?: React.ReactNode
+  /**
+   * New words take the old ones' place through a fade, and a detail that
+   * comes or goes grows in or shrinks out; `end` stays as it is throughout.
+   */
+  fades?: boolean
+  /**
+   * With `fades`, `end`'s own move, when the detail comes or goes in one
+   * render (`useMovedAround`).
+   */
+  layout?: BaseAnimationBuilder
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const words = (
-    <>
-      <Text style={styles.name}>{title}</Text>
-      {detail != null && detail !== '' && (
-        <Text style={styles.detail}>{detail}</Text>
-      )}
-    </>
-  )
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
+  const detailed = detail != null && detail !== ''
+  const words =
+    fades && !reduced ? (
+      <>
+        <Reveal resizes>
+          <CrossFade id={title} hold>
+            <Text style={styles.name}>{title}</Text>
+          </CrossFade>
+        </Reveal>
+        <Reveal resizes shown={detailed} gapBefore={theme.rem(0.25)}>
+          <CrossFade id={detail ?? ''} hold>
+            <Text style={styles.detail}>{detail}</Text>
+          </CrossFade>
+        </Reveal>
+      </>
+    ) : (
+      <>
+        <Text style={styles.name}>{title}</Text>
+        {detailed && <Text style={styles.detail}>{detail}</Text>}
+      </>
+    )
   const chevron = onOpen != null && !separateEndAction && (
     <ButtonIcon name="chevron_right" />
   )
@@ -70,10 +101,12 @@ export function ActionRow({
             <View pointerEvents="none">{chevron}</View>
           </View>
         ) : onOpen == null ? (
-          <View style={styles.identity}>
-            {leading}
-            <View style={styles.words}>{words}</View>
-          </View>
+          <Fading id={`${title}\n${detail ?? ''}`} on={fades && reduced}>
+            <View style={styles.identity}>
+              {leading}
+              <View style={styles.words}>{words}</View>
+            </View>
+          </Fading>
         ) : (
           <Pressable
             accessibilityRole="button"
@@ -95,10 +128,37 @@ export function ActionRow({
           />
           {end}
         </View>
+      ) : fades && end != null && end !== false ? (
+        <Animated.View layout={layout} style={styles.end}>
+          {end}
+        </Animated.View>
       ) : (
         end
       )}
     </View>
+  )
+}
+
+/**
+ * With Reduce Motion on, all of a row's words fade at once, the old ones at
+ * the height they had in the row, and none has an exit of its own (a
+ * `Reveal`'s would play apart from that of a card that goes with it).
+ */
+function Fading({
+  id,
+  on,
+  children
+}: {
+  id: string
+  on: boolean
+  children: React.ReactElement
+}): React.ReactElement {
+  return on ? (
+    <CrossFade id={id} hold>
+      {children}
+    </CrossFade>
+  ) : (
+    children
   )
 }
 
@@ -182,6 +242,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem),
     minHeight: 64
   },
+  // Where a word that can be pressed stands by itself: at the row's top.
+  end: { alignSelf: 'flex-start' },
   endAction: {
     alignSelf: 'stretch',
     justifyContent: 'center',
