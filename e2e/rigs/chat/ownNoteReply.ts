@@ -4,7 +4,7 @@
  * (`Scenarios.nativeOutgoingQuoteAnchor`), so the history must hold exactly
  * one. The reply stays unread, as a real peer reply would be.
  */
-import { NEUTRAL_CHAT2_TEXT } from '../../../fixtures/chat2Fixture'
+import { NEUTRAL_CHAT2_TEXT } from '../../fixtures/chat2Fixture'
 
 export async function postOwnNoteWithReply<P, M extends { id: string }>(
   post: (who: P, body: string, options?: { quoteId?: string }) => Promise<M>,

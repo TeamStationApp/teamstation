@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { NEUTRAL_CHAT2_TEXT } from '../../../fixtures/chat2Fixture'
+import { NEUTRAL_CHAT2_TEXT } from '../../fixtures/chat2Fixture'
 import { postOwnNoteWithReply } from './ownNoteReply'
 
 interface Call {
