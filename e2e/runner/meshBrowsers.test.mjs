@@ -378,4 +378,224 @@ describe('mesh browsers', () => {
       ['browser-generic-1@node-m', 'browser-generic-2@node-m']
     )
   })
+
+  it('U1 prefer: leases the preferred free browser on open even when the ranking puts another first', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2'),
+        meshBrowser('browser-generic-3')
+      ]
+    })
+    const said = []
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 60,
+        timers,
+        prefer: 'browser-generic-3@node-m',
+        say: line => said.push(line)
+      }
+    )
+    assert.equal((await pool.open()).id, 'browser-generic-3@node-m')
+    // The preference adds no listing and no lease call: one of each, as without it.
+    assert.deepEqual(
+      maestro.calls.filter(call => ['devices', 'lease'].includes(call[0])),
+      [['devices'], ['lease', 'browser-generic-3@node-m', 60]]
+    )
+    assert.deepEqual(said, ['browser: generic browser-generic-3@node-m leased'])
+    await pool.close()
+  })
+
+  it('U2 prefer: never tries a preferred browser that is leased, unready, excluded or of the wrong features, and leases the best other', async () => {
+    const cases = [
+      [
+        'leased',
+        meshBrowser('browser-generic-9', { lease: { id: 'theirs' } }),
+        {}
+      ],
+      ['unready', { ...meshBrowser('browser-generic-9'), ready: false }, {}],
+      [
+        'excluded',
+        meshBrowser('browser-generic-9'),
+        { excluded: excludedSet(['browser-generic-9@node-m']) }
+      ],
+      [
+        'wrong features',
+        meshBrowser('browser-generic-9', { features: ['gpu'] }),
+        {}
+      ]
+    ]
+    for (const [why, preferred, extra] of cases) {
+      const maestro = fakeMaestro({
+        devices: [
+          preferred,
+          meshBrowser('browser-generic-2'),
+          meshBrowser('browser-generic-1')
+        ]
+      })
+      const said = []
+      const pool = browserPool(
+        maestro,
+        { role: 'browser', needs: [] },
+        {
+          ttlSec: 60,
+          timers,
+          prefer: 'browser-generic-9@node-m',
+          say: line => said.push(line),
+          ...extra
+        }
+      )
+      assert.equal(
+        (await pool.open()).id,
+        'browser-generic-1@node-m',
+        `preferred ${why}`
+      )
+      assert.deepEqual(
+        maestro.calls.filter(call => call[0] === 'lease').map(call => call[1]),
+        ['browser-generic-1@node-m'],
+        `preferred ${why}`
+      )
+      assert.deepEqual(
+        said,
+        [
+          'browser: preferred browser-generic-9@node-m is not free; taking the best other',
+          'browser: generic browser-generic-1@node-m leased'
+        ],
+        `preferred ${why}`
+      )
+      await pool.close()
+    }
+  })
+
+  it('U2 prefer: passes on to the next free browser when the preferred one is leased elsewhere since the listing (DEVICE_IN_USE)', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2'),
+        meshBrowser('browser-generic-3')
+      ],
+      raced: ['browser-generic-3@node-m']
+    })
+    const said = []
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 60,
+        timers,
+        prefer: 'browser-generic-3@node-m',
+        say: line => said.push(line)
+      }
+    )
+    assert.equal((await pool.open()).id, 'browser-generic-1@node-m')
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'lease').map(call => call[1]),
+      ['browser-generic-3@node-m', 'browser-generic-1@node-m']
+    )
+    assert.match(
+      said[0],
+      /browser-generic-3@node-m was leased by another holder after the listing \(DEVICE_IN_USE\)/
+    )
+    await pool.close()
+  })
+
+  it('U2c claim: no lease takes a browser the sweep claimed for another row: it waits, naming the claim, and takes the browser once the claim drops', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2', { lease: { id: 'theirs' } })
+      ]
+    })
+    const said = []
+    let clock = 0
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 60,
+        timers,
+        prefer: 'browser-generic-2@node-m',
+        claimedElsewhere: () => ['browser-generic-1@node-m'],
+        waitMinutes: 1,
+        pollMs: 30_000,
+        clock: () => clock,
+        sleep: async ms => {
+          clock += ms
+        },
+        say: line => said.push(line)
+      }
+    )
+    // Its preferred browser is another holder's and the only free one is claimed: it waits out its minute, then is Blocked naming the claim.
+    await assert.rejects(pool.open(), {
+      name: 'Blocked',
+      message:
+        /; browser-generic-1@node-m free but claimed by other rows of this sweep$/
+    })
+    assert.ok(
+      said.includes(
+        'no free Mason browser carries generic yet; browser-generic-1@node-m free but claimed by other rows of this sweep; waiting up to 1 min'
+      ),
+      said.join('\n')
+    )
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'lease'),
+      []
+    )
+    assert.ok(
+      said.includes(
+        'browser: preferred browser-generic-2@node-m is not free; taking the best other'
+      ),
+      said.join('\n')
+    )
+    await pool.close()
+
+    // A later lease passes over a claimed browser too, and takes it once its claim drops (read afresh on each lease).
+    const claims = ['browser-generic-1@node-m']
+    const later = browserPool(
+      fakeMaestro({
+        devices: [
+          meshBrowser('browser-generic-1'),
+          meshBrowser('browser-generic-3')
+        ]
+      }),
+      { role: 'browser', needs: [] },
+      {
+        ttlSec: 60,
+        timers,
+        claimedElsewhere: () => claims
+      }
+    )
+    assert.equal((await later.open()).id, 'browser-generic-3@node-m')
+    // The first lease() answers the browser open() took; the next one leases.
+    assert.equal((await later.lease()).id, 'browser-generic-3@node-m')
+    await assert.rejects(later.lease(), { name: 'Blocked' })
+    claims.length = 0
+    assert.equal((await later.lease()).id, 'browser-generic-1@node-m')
+    await later.close()
+  })
+
+  it('U3 prefer: applies to the first lease only; the second lease takes the usual ranking', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1'),
+        meshBrowser('browser-generic-2'),
+        meshBrowser('browser-generic-3')
+      ]
+    })
+    const pool = browserPool(
+      maestro,
+      { role: 'browser', needs: [] },
+      { ttlSec: 60, timers, prefer: 'browser-generic-3@node-m' }
+    )
+    assert.equal((await pool.open()).id, 'browser-generic-3@node-m')
+    assert.equal((await pool.lease()).id, 'browser-generic-3@node-m')
+    const second = await pool.lease()
+    assert.equal(second.id, 'browser-generic-1@node-m')
+    await second.release()
+    // With generic-3 still held and generic-1 free again, the third lease ranks as usual too.
+    assert.equal((await pool.lease()).id, 'browser-generic-1@node-m')
+    await pool.close()
+  })
 })

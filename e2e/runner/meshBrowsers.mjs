@@ -132,6 +132,12 @@ export function browserGap(listed, need, { taken, excluded } = {}) {
  * runner's connected Mason client) for the `need`. `lease()` answers the
  * next one, `{ id, version, features, holder, release }`; the first `lease()` is
  * the one `open` already took. `close()` releases every lease still held.
+ * `prefer` is the browser a sweep claimed for the row: the first lease tries
+ * it first when it is among the candidates (free, not excluded, serving the
+ * features), and otherwise takes the usual ranking; later leases ignore it.
+ * `claimedElsewhere()` names the browsers a sweep claimed for its other
+ * rows: no lease takes one of them (it waits instead, naming them), read
+ * afresh on each try, so a browser is free once its claim drops.
  */
 export function browserPool(
   maestro,
@@ -143,6 +149,8 @@ export function browserPool(
     taken = new Set(),
     timers,
     waitMinutes = 0,
+    prefer,
+    claimedElsewhere = () => [],
     pollMs = 15_000,
     clock = () => Date.now(),
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -153,7 +161,12 @@ export function browserPool(
   const held = []
   let first
   let closed = false
+  // The sweep's claimed browser, tried first by the first lease only.
+  let preferred = prefer == null ? undefined : String(prefer)
   const take = async () => {
+    const wanted = preferred
+    preferred = undefined
+    let toldPreferred = false
     // A browser held by another holder frees up: wait for it as a device role waits, never for one no browser carries.
     const until = clock() + waitMinutes * 60_000
     let said = false
@@ -164,7 +177,30 @@ export function browserPool(
           `${BROWSER_GAP}:${featureText(features)}: the run let its browsers go before this one was leased`
         )
       const listed = await maestro.devices()
-      const found = browserCandidates(listed, features, { taken, excluded })
+      // Every lease leaves the browsers the sweep's other rows claimed to them, read afresh each time.
+      const others = new Set([...claimedElsewhere()].map(String))
+      const free = browserCandidates(listed, features, { taken, excluded })
+      const ranked = free.filter(device => !others.has(String(device.id)))
+      // Free browsers that serve this row, passed over only for another row's claim: named while waiting and when blocked.
+      const claimedText =
+        ranked.length === free.length
+          ? ''
+          : `; ${free
+              .filter(device => others.has(String(device.id)))
+              .map(device => device.id)
+              .join(', ')} free but claimed by other rows of this sweep`
+      const mine =
+        wanted == null
+          ? -1
+          : ranked.findIndex(device => String(device.id) === wanted)
+      if (wanted != null && mine < 0 && !toldPreferred) {
+        say(`browser: preferred ${wanted} is not free; taking the best other`)
+        toldPreferred = true
+      }
+      const found =
+        mine <= 0
+          ? ranked
+          : [ranked[mine], ...ranked.slice(0, mine), ...ranked.slice(mine + 1)]
       leased = await leaseFirstFree(maestro, found, {
         ttlSec,
         holder,
@@ -178,10 +214,12 @@ export function browserPool(
         carriers(listed, features, { taken, excluded }).length === 0 ||
         clock() >= until
       )
-        throw new Blocked(noBrowser(listed, features, excluded))
+        throw new Blocked(
+          `${noBrowser(listed, features, excluded)}${claimedText}`
+        )
       if (!said)
         say(
-          `no free Mason browser carries ${featureText(features)} yet; waiting up to ${waitMinutes} min`
+          `no free Mason browser carries ${featureText(features)} yet${claimedText}; waiting up to ${waitMinutes} min`
         )
       said = true
       await sleep(pollMs)
