@@ -626,7 +626,7 @@ export function schedulingSetupPaths(
         summary: 'Read the league’s Auto-Scheduler setup',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Its crossSchedule is what the league’s run takes in beside its own season, less any league the caller does not administer, any division that is gone or no longer in its league’s season of the run, and any group those leave with fewer than two divisions.',
+          'For a league admin. Its crossSchedule is what the league’s run takes in beside its own season, less any league the caller does not administer, any division that is gone or no longer in its league’s season of the run, and any group those leave with fewer than two divisions; leftLeagueIds, only when there are any, names the leagues of the run left out because the caller does not administer them.',
         parameters: [
           pathId('leagueId'),
           {

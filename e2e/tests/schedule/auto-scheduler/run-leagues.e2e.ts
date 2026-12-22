@@ -394,17 +394,15 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
             String(id === ids.eastsideCurrentSeason)
           ])
       )
-      // The marks alone: the pages change with the navigator's own move.
-      await motion(
-        s,
-        'season chosen',
-        async () => {
-          await tapUncovered(web.m, pastRow)
-          await at(web.page, /\/scheduler$/)
-          await rowSays(s, 'run-season', east, past.name, '2 divisions')
-        },
-        [/^(?!season-mark)/]
-      )
+      const choose = async (): Promise<void> => {
+        await tapUncovered(web.m, pastRow)
+        await at(web.page, /\/scheduler$/)
+        await rowSays(s, 'run-season', east, past.name, '2 divisions')
+      }
+      // The marks alone: the pages change with the navigator's own move. With
+      // Reduce Motion that move is a cut, which takes the marks with it.
+      if (reduced) await choose()
+      else await motion(s, 'season chosen', choose, [/^(?!season-mark)/])
       await rowSays(s, 'run-fields', east, '2 fields')
       await tapUncovered(web.m, fieldsRowCss(east))
       await at(web.page, /\/scheduler\/fields$/)

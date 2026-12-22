@@ -12,6 +12,7 @@ import { TEAM_TINTS } from '../../common/teamTints'
 import {
   addRunLeague,
   chooseRunSeason,
+  clearRunLeft,
   hasRunRoom,
   markLeagueChanged,
   openSchedulerRun,
@@ -74,6 +75,8 @@ function server(stored?: CrossSchedule): {
     failSetup: boolean
     holdSave?: Promise<void>
     run?: CrossSchedule
+    /** The leagues its reader administers no more. */
+    left?: string[]
   }
 } {
   const reads: string[] = []
@@ -83,7 +86,8 @@ function server(stored?: CrossSchedule): {
     failSave: false,
     failSetup: false,
     holdSave: undefined as Promise<void> | undefined,
-    run: stored
+    run: stored,
+    left: undefined as string[] | undefined
   }
   const client = {
     scheduleSetup: async (
@@ -105,7 +109,8 @@ function server(stored?: CrossSchedule): {
                 leagues: [],
                 groups: [],
                 countInBoth: true
-              }
+              },
+              ...(control.left == null ? {} : { leftLeagueIds: control.left })
             }
           : {})
       } as unknown as ScheduleSetup
@@ -200,6 +205,12 @@ describe('the run of a league’s next schedule', () => {
     await pause(20)
     expect(seasonsOf(client)).deep.equals([[NORTH, 'szn_now']])
     expect(schedulerRun(client, WEST).groups).deep.equals([])
+    // It says so until the screen has.
+    expect(schedulerRun(client, WEST).left).equals(
+      `Named ${EAST} left this schedule: it has no season.`
+    )
+    clearRunLeft(client, WEST)
+    expect(schedulerRun(client, WEST).left).equals('')
     // A screen of it opened by its address finds it gone too.
     expect(await runSeasonOf(client, WEST, EAST, 'szn_now')).equals(undefined)
     // Added when nobody said it has none, it leaves as well.
@@ -400,6 +411,28 @@ describe('the run of a league’s next schedule', () => {
     // Eastside keeps its name, and waits for its other season's setup.
     expect(leagues[1].name).equals(`Named ${EAST}`)
     expect(leagues[1].setup).equals(undefined)
+  })
+
+  it('says once that a league its reader no longer administers left', async () => {
+    const { client, control } = server({
+      leagues: [{ leagueId: EAST, seasonId: 'szn_now' }],
+      groups: [],
+      countInBoth: true
+    })
+    await readSchedulerRun(client, WEST, 'szn_now')
+    readRunLeagues(client, WEST)
+    await pause(20)
+    control.run = { leagues: [], groups: [], countInBoth: true }
+    control.left = [EAST, NORTH]
+    await readSchedulerRun(client, WEST, 'szn_now')
+    expect(schedulerRun(client, WEST).leagues).deep.equals([])
+    // Northside was never read here, so it has no name to give.
+    expect(schedulerRun(client, WEST).left).equals(
+      `Named ${EAST} left this schedule: you no longer administer it. A league you don’t administer was left out of this schedule.`
+    )
+    clearRunLeft(client, WEST)
+    await readSchedulerRun(client, WEST, 'szn_now')
+    expect(schedulerRun(client, WEST).left).equals('')
   })
 
   it('holds eight leagues, its own included', async () => {

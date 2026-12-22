@@ -267,7 +267,7 @@ describe('one league’s Field Manager', () => {
       'Unclaimed venues',
       'Free Park'
     ])
-      expect(revealed(gone), gone).not.equals(true)
+      expect(revealed(gone), gone).equals(undefined)
     expect(revealed('East Park')).equals(true)
   })
 

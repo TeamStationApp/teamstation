@@ -166,7 +166,7 @@ describe('the search for leagues to schedule with', () => {
     expect(text()).includes('Demo City, OH')
     expect(
       revealed('Type a league’s name. Only leagues you administer are listed.')
-    ).not.equals(true)
+    ).equals(undefined)
   })
 
   it('moves the highlight with the arrows, and adds with Enter, the cursor staying in the field', async () => {
@@ -261,7 +261,7 @@ describe('the search for leagues to schedule with', () => {
     expect(opened).deep.equals(['lea_eastside'])
     await press('Remove Eastside')
     expect(schedulerRun(client, 'lea_westside').leagues).deep.equals([])
-    expect(revealed('Eastside')).not.equals(true)
+    expect(revealed('Eastside')).equals(undefined)
   })
 
   it('says when nothing matches, when the only match is its own league, and what the server refused', async () => {
