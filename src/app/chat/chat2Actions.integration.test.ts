@@ -66,7 +66,7 @@ import {
 } from '../../../e2e/tests/messaging/conversation/conversationScenarios'
 import { userIdOfGumbo } from '../../common/userId'
 import { Chat2UI } from '../../test/chat2Ui'
-import { encodePng } from '../../test/rasterImage'
+import { encodePng, GLASS_SHIMMER_LEVELS } from '../../test/rasterImage'
 import { backdropOf } from '../components/glassBackdrop'
 import type { GlassViewProps } from '../components/glassViewProps'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -679,6 +679,41 @@ const captureJpegs = [
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAwT/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCegFAH/9k=',
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAwT/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCDgKAP/9k='
 ].map(encoded => Buffer.from(encoded, 'base64'))
+/**
+ * A 4x1 spotlight frame: one grey-blue still screen, with each
+ * [pixel, channel, levels] change applied (channel 3 is alpha).
+ */
+function spotlightPng(changes: Array<[number, number, number]> = []): Buffer {
+  const data = Buffer.from([
+    100, 120, 140, 255, 100, 120, 140, 255, 100, 120, 140, 255, 100, 120, 140,
+    255
+  ])
+  for (const [pixel, channel, levels] of changes)
+    data[pixel * 4 + channel] += levels
+  return encodePng(4, 1, data)
+}
+const sha256Of = (bytes: Buffer): string =>
+  createHash('sha256').update(bytes).digest('hex')
+/** Frames past the glass shimmer bound: a change, never noise. */
+const changingFrames = [
+  spotlightPng(),
+  spotlightPng([[1, 2, GLASS_SHIMMER_LEVELS + 1]])
+]
+/** The measured glass noise: 1-3 levels in a few pixels, never repeating A. */
+const shimmerA = spotlightPng()
+const shimmerCycle = [
+  spotlightPng([[0, 0, 1]]),
+  spotlightPng([
+    [1, 1, 2],
+    [2, 2, 3]
+  ]),
+  spotlightPng([
+    [3, 0, 3],
+    [0, 1, 1]
+  ])
+]
+const shimmering = (shot: number): Buffer =>
+  shot === 1 ? shimmerA : shimmerCycle[(shot - 2) % shimmerCycle.length]
 function composerPng(
   rectangles: Array<{ box: number[]; color: number[] }> = [],
   scale = 1
@@ -822,7 +857,12 @@ interface CaptureSample {
       diffBounds: number[]
     }
   }>
-  image?: { sha256: string }
+  image?: {
+    sha256: string
+    maxChannelDelta?: number
+    referenceSha256?: string
+    decodeError?: string
+  }
   publicAccessibility?: {
     positiveComposerKeyboard?: boolean
     focusSignal?: string
@@ -1086,7 +1126,10 @@ describe('chat native capture readiness transport', function () {
       }).accepted
     ).equals(true)
   })
-  function spotlight(mode: string): { ui: Chat2UI; shots: () => number } {
+  function spotlight(
+    mode: string,
+    frames?: (shot: number) => Buffer
+  ): { ui: Chat2UI; shots: () => number } {
     let reads = 0
     let shots = 0
     const ui = {
@@ -1115,7 +1158,9 @@ describe('chat native capture readiness transport', function () {
         screenshot: async ({ signal }: { signal: AbortSignal }) => {
           expect(signal).instanceOf(AbortSignal)
           shots += 1
-          return captureImages[mode === 'changing-image' ? shots % 2 : 0]
+          if (frames != null) return frames(shots)
+          if (mode === 'changing-image') return changingFrames[shots % 2]
+          return captureImages[0]
         },
         copyTextFrom: async () => {
           throw new Error('No clipboard mutation')
@@ -1141,9 +1186,9 @@ describe('chat native capture readiness transport', function () {
           selectedMessage
         )
         expect(actual.spotlightCaptureReady).equals(true)
-        expect(captureObservation(ui).samples.at(-1)?.selected?.compact).equals(
-          mode === 'compact'
-        )
+        const last = captureObservation(ui).samples.at(-1)
+        expect(last?.selected?.compact).equals(mode === 'compact')
+        expect(last?.image?.maxChannelDelta).equals(0)
         expect(shots()).at.least(5)
       }
     )
@@ -1179,7 +1224,9 @@ describe('chat native capture readiness transport', function () {
           readFileSync(hierarchy.path).equals(rawBytes(selectedVariant(mode)))
         ).equals(true)
         expect(
-          captureImages.some(bytes => bytes.equals(readFileSync(image.path)))
+          [...captureImages, ...changingFrames].some(bytes =>
+            bytes.equals(readFileSync(image.path))
+          )
         ).equals(true)
       }
     )
@@ -1203,6 +1250,213 @@ describe('chat native capture readiness transport', function () {
         )
       }
     )
+  it('settles through sub-tolerance glass shimmer and keeps every raw hash', async function () {
+    const { ui } = spotlight('stable', shimmering)
+    const actual = await observeSpotlightCaptureReady(ui, 1500, selectedMessage)
+    expect(actual.spotlightCaptureReady).equals(true)
+    const samples = captureObservation(ui).samples
+    expect(samples[0].image?.sha256).equals(sha256Of(shimmerA))
+    for (const sample of samples.slice(1))
+      expect(sample.image?.sha256).not.equals(sha256Of(shimmerA))
+    const settled = samples.at(-1)!.image!
+    expect(settled.maxChannelDelta).within(1, 3)
+    expect(settled.referenceSha256).equals(sha256Of(shimmerA))
+    expect(settled.referenceSha256).not.equals(settled.sha256)
+  })
+  for (const levels of [GLASS_SHIMMER_LEVELS, GLASS_SHIMMER_LEVELS + 1])
+    it(
+      (levels === GLASS_SHIMMER_LEVELS ? 'settles' : 'does not settle') +
+        ' on frames ' +
+        levels +
+        ' levels apart',
+      async function () {
+        const frames = [spotlightPng(), spotlightPng([[2, 1, levels]])]
+        const { ui } = spotlight('stable', shot => frames[shot % 2])
+        // A settling case keeps the other settling cases' 1500 ms margin.
+        const run = observeSpotlightCaptureReady(
+          ui,
+          levels === GLASS_SHIMMER_LEVELS ? 1500 : 700,
+          selectedMessage
+        )
+        if (levels === GLASS_SHIMMER_LEVELS) {
+          expect((await run).spotlightCaptureReady).equals(true)
+          expect(
+            captureObservation(ui).samples.at(-1)?.image?.maxChannelDelta
+          ).within(0, GLASS_SHIMMER_LEVELS)
+        } else {
+          expect(String(await captureFailure(run))).contains('Timed out')
+          expect(
+            captureObservation(ui).samples.some(
+              sample => sample.image?.maxChannelDelta === levels
+            )
+          ).equals(true)
+        }
+      }
+    )
+  it('does not settle on an alpha change alone', async function () {
+    const frames = [spotlightPng(), spotlightPng([[3, 3, -1]])]
+    const { ui } = spotlight('stable', shot => frames[shot % 2])
+    expect(
+      String(
+        await captureFailure(
+          observeSpotlightCaptureReady(ui, 500, selectedMessage)
+        )
+      )
+    ).contains('Timed out')
+    const samples = captureObservation(ui).samples
+    expect(samples.length).at.least(3)
+    for (const sample of samples)
+      expect(sample.image?.maxChannelDelta).equals(undefined)
+  })
+  for (const moving of [false, true])
+    it(
+      (moving ? 'does not settle' : 'settles') +
+        ' through glass shimmer on public bounds' +
+        (moving ? ' while the panel moves' : ''),
+      async function () {
+        const { ui } = spotlight('stable', shimmering)
+        let reads = 0
+        Object.assign(ui, {
+          publicBounds: async (id: string) => {
+            if (id === 'chat-message-spotlight-controls')
+              return { x: 20, y: 300, width: 360, height: 200 }
+            expect(id).equals('chat-message-spotlight-panel')
+            reads += 1
+            return {
+              x: 20,
+              y: 520 + (moving ? reads : 0),
+              width: 360,
+              height: 90
+            }
+          }
+        })
+        const shoot = ui.device.screenshot.bind(ui.device)
+        ui.device.screenshot = async () =>
+          await shoot({ signal: new AbortController().signal })
+        const run = observeSpotlightCaptureReady(ui, moving ? 700 : 1500)
+        if (moving) {
+          expect(String(await captureFailure(run))).contains('Timed out')
+          return
+        }
+        const actual = await run
+        expect(actual.spotlightCaptureReady).equals(true)
+        expect(actual.method).contains('GLASS_SHIMMER_LEVELS')
+        expect(
+          captureObservation(ui).samples.at(-1)?.image?.maxChannelDelta
+        ).within(1, 3)
+      }
+    )
+  it('keeps the reference raster when identical bytes arrive with moved geometry', async function () {
+    // Frame 2 repeats frame 1's bytes, but the panel was read mid-motion in
+    // sample 1, so sample 2 resets the run without decoding its frame.
+    const { ui } = spotlight('stable', shot =>
+      shot <= 2 ? shimmerA : shimmerCycle[(shot - 3) % shimmerCycle.length]
+    )
+    let reads = 0
+    Object.assign(ui, {
+      publicBounds: async (id: string) => {
+        if (id === 'chat-message-spotlight-controls')
+          return { x: 20, y: 300, width: 360, height: 200 }
+        reads += 1
+        return { x: 20, y: reads === 1 ? 510 : 520, width: 360, height: 90 }
+      }
+    })
+    const shoot = ui.device.screenshot.bind(ui.device)
+    ui.device.screenshot = async () =>
+      await shoot({ signal: new AbortController().signal })
+    expect(
+      (await observeSpotlightCaptureReady(ui, 1500)).spotlightCaptureReady
+    ).equals(true)
+    const samples = captureObservation(ui).samples
+    expect(samples[1].image?.sha256).equals(sha256Of(shimmerA))
+    expect(samples[1].image?.maxChannelDelta).equals(undefined)
+    // The next shimmer frame compares against the kept raster and the run
+    // holds from there.
+    for (const sample of samples.slice(2)) {
+      expect(sample.image?.maxChannelDelta).within(1, 3)
+      expect(sample.image?.referenceSha256).equals(sha256Of(shimmerA))
+    }
+  })
+  it('measures a stable run against its first frame, not the previous sample', async function () {
+    const frames = [
+      spotlightPng(),
+      spotlightPng([[0, 0, 10]]),
+      spotlightPng([[0, 0, 20]])
+    ]
+    const { ui, shots } = spotlight(
+      'stable',
+      shot => frames[Math.min(shot, 3) - 1]
+    )
+    // Hold the clock until the third frame, so the 200 ms hold cannot finish
+    // at sample 2 however late a timer fires.
+    const actualNow = Date.now
+    const frozen = actualNow()
+    Date.now = () => (shots() >= 3 ? actualNow() : frozen)
+    let actual: Awaited<ReturnType<typeof observeSpotlightCaptureReady>>
+    try {
+      actual = await observeSpotlightCaptureReady(ui, 1500, selectedMessage)
+    } finally {
+      Date.now = actualNow
+    }
+    expect(actual.spotlightCaptureReady).equals(true)
+    const samples = captureObservation(ui).samples
+    expect(samples.length).greaterThan(3)
+    expect(samples[1].image?.maxChannelDelta).equals(10)
+    expect(samples[1].image?.referenceSha256).equals(sha256Of(frames[0]))
+    expect(samples[2].image?.maxChannelDelta).equals(20)
+    expect(samples[2].image?.referenceSha256).equals(sha256Of(frames[0]))
+    const settled = samples.at(-1)!.image!
+    expect(settled.maxChannelDelta).equals(0)
+    expect(settled.referenceSha256).equals(sha256Of(frames[2]))
+  })
+  it('treats a frame the decoder refuses as an unstable sample', async function () {
+    const whole = spotlightPng()
+    // Cut the 12-byte IEND chunk: the header still reads, the decoder refuses.
+    const truncated = whole.subarray(0, whole.length - 12)
+    const { ui } = spotlight('stable', shot => (shot === 2 ? truncated : whole))
+    const actual = await observeSpotlightCaptureReady(ui, 1500, selectedMessage)
+    expect(actual.spotlightCaptureReady).equals(true)
+    const samples = captureObservation(ui).samples
+    expect(samples[1].image?.decodeError).contains('Truncated PNG')
+    expect(samples[1].image?.maxChannelDelta).equals(undefined)
+    expect(samples[2].image?.maxChannelDelta).equals(undefined)
+    expect(samples.length).greaterThan(3)
+    expect(samples.at(-1)?.image?.maxChannelDelta).equals(0)
+  })
+  it('settles on frames with the reference bytes without decoding them', async function () {
+    const whole = spotlightPng()
+    // The decoder refuses these bytes, so only an undecoded match can settle.
+    const refused = whole.subarray(0, whole.length - 12)
+    const { ui } = spotlight('stable', () => refused)
+    const actual = await observeSpotlightCaptureReady(ui, 1500, selectedMessage)
+    expect(actual.spotlightCaptureReady).equals(true)
+    const samples = captureObservation(ui).samples
+    expect(samples[0].image?.decodeError).contains('Truncated PNG')
+    expect(samples.length).greaterThan(2)
+    for (const sample of samples.slice(1)) {
+      expect(sample.image?.decodeError).equals(undefined)
+      expect(sample.image?.maxChannelDelta).equals(0)
+      expect(sample.image?.referenceSha256).equals(sha256Of(refused))
+    }
+  })
+  it('names the last decode error when undecodable frames time out', async function () {
+    const whole = spotlightPng()
+    const frames = [
+      whole.subarray(0, whole.length - 12),
+      whole.subarray(0, whole.length - 13)
+    ]
+    const { ui } = spotlight('stable', shot => frames[shot % 2])
+    const message = String(
+      await captureFailure(
+        observeSpotlightCaptureReady(ui, 500, selectedMessage)
+      )
+    )
+    expect(message).contains(
+      'Timed out waiting for settled spotlight presentation (last decode error: '
+    )
+    expect(message).contains('(last decode error: Truncated PNG: no end chunk)')
+    expect(captureObservation(ui).outcome).equals('failed')
+  })
   it('propagates raw hierarchy failure without inventing an image or readiness', async function () {
     const { ui, shots } = spotlight('transport')
     expect(
