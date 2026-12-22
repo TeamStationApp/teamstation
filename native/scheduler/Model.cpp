@@ -33,6 +33,10 @@
 //   at the same value. Only a placement with games there is solved once
 //   more, its counts held, for the fewest of them (`offSoftTime`), in its
 //   share of the build's one time limit and never past the deadline.
+// - A field priority is a division's number on a field. A build places as many
+//   games as it would with equal numbers, then gives each field to the
+//   division with the highest number on it: a solve for each number, highest
+//   first, its counts held (`byPriority`). Numbers are compared, never summed.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -149,8 +153,12 @@ struct GameBound {
   double evening = 0;
   // A recalculation's matchups: the most it can place.
   int requiredMost = -1;
+  // The games of a schedule whose counts are held: all there are, whatever
+  // the objective.
+  int held = -1;
 
   int operator()(double objective) const {
+    if (held >= 0) return held;
     // No bound yet (HiGHS has not solved the root): only the model's own.
     const bool unbounded = !(objective < kInfinity);
     const double bound = objective + evening;
@@ -216,6 +224,8 @@ struct Built {
   std::vector<int> eveningCols;
   Model model;
   GameBound bound;
+  // Beside its solve's limit event (`Session::pause`).
+  bool prioritiesWait = false;
 };
 
 std::pair<int, int> pairKey(int a, int b) {
@@ -1096,9 +1106,11 @@ class Clock {
   std::function<double()> now_;
 };
 
-// One solve. With a session, a target or placement solve has no time limit
-// of its own: it pauses at the session's deadline instead. A cause solve,
-// and every solve without a session, stops at `until`.
+// One solve. With a session, every solve but a cause's is given no time
+// limit: it pauses at the session's deadline instead. A cause solve, and every
+// solve without a session, stops at `until`. Never inlined: the web's pause
+// goes through it by name (wasm/asyncify-add.json).
+[[gnu::noinline]]
 SolveResult run(const Solver& solve, const Built& built, double until, const Clock& clock,
                 Stage stage = Stage::Cause, Session* session = nullptr) {
   throwIfCanceled();
@@ -1107,6 +1119,7 @@ SolveResult run(const Solver& solve, const Built& built, double until, const Clo
   limits.gameColumns = static_cast<int>(built.games.size());
   const GameBound* bound = &built.bound;
   limits.boundGames = [bound](double objective) { return (*bound)(objective); };
+  limits.prioritiesWait = built.prioritiesWait;
   if (session != nullptr && stage != Stage::Cause) {
     limits.seconds = kInfinity;
   } else {
@@ -1476,14 +1489,17 @@ double causeUntil(const Clock& clock, const Session* session, double budgetEnd, 
   return clock.now() + (budgetEnd - clock.now()) / share;
 }
 
-// When the solve for fewer games on soft time must stop: one share of what is
-// left beside the `causes` still to solve, and, unlike a cause, with no least,
-// so it never runs past the deadline.
-double softTimeUntil(const Clock& clock, const Session* session, double budgetEnd,
-                     size_t causes) {
-  const double left =
-      session != nullptr ? session->remainingMs() : budgetEnd - clock.now();
-  return clock.now() + left / static_cast<double>(causes + 1);
+// When a solve without a session that only betters a placement must stop: one
+// share of what is left of `budgetEnd` beside the `after` solves still to
+// come. With a session it has all that is left of its limit, and pauses there.
+double passUntil(const Clock& clock, double budgetEnd, size_t after) {
+  return clock.now() + (budgetEnd - clock.now()) / static_cast<double>(after + 1);
+}
+
+PhaseDetail unfinished() {
+  PhaseDetail detail;
+  detail.unfinished = true;
+  return detail;
 }
 
 // The phases a settlement goes through, one at a time, each reported to the
@@ -1521,34 +1537,36 @@ class Phases {
   std::optional<PhaseTimer> timer_;
 };
 
-// A proven placement again, with as few of its games on soft time as can be:
-// the same model with every division's and group's games held at
-// the counts `placed` has, the crossovers as even, started from it. Nullopt when `placed` stands: it
-// has no game on soft time, no time is left, or none of its games can come
-// off it. It takes one share of the time beside the `causes` still to solve,
-// and never pauses; stopped there, it answers the best it found. A phase of its
-// own, `bookedOver`, it ends the one it is reached from.
-std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vector<Spec>& specs,
-                                       const Built& built, const SolveResult& placed,
-                                       const Solver& solve, double budgetEnd, size_t causes,
-                                       const Clock& clock, Session* session, Phases& phases) {
-  std::vector<size_t> soft;
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    const Column& game = built.games[col];
-    if (context.divisions[game.division].fieldSoft[game.slot] == 1) soft.push_back(col);
-  }
-  auto bookedOver = [&soft](const SolveResult& result) {
-    return std::count_if(soft.begin(), soft.end(),
-                         [&result](size_t col) { return chosen(result, col); });
-  };
-  const auto over = bookedOver(placed);
-  if (over == 0 || (session != nullptr && session->remainingMs() <= 0)) return std::nullopt;
-  phases.endRunning();
-  phases.begin("bookedOver");
-  Built fewest = built;
-  Model& model = fewest.model;
+// Adds a row that holds the games of these columns at a count.
+void hold(Model& model, const std::vector<int>& cols, double games) {
+  model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
+  model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
+  model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
+  model.rowLower.push_back(games);
+  model.rowUpper.push_back(games);
+}
+
+double countOf(const SolveResult& result, const std::vector<int>& cols) {
+  return static_cast<double>(std::count_if(cols.begin(), cols.end(), [&result](int col) {
+    return chosen(result, static_cast<size_t>(col));
+  }));
+}
+
+// Starts a model from a schedule, its whole numbers exact.
+void startFrom(Model& model, const SolveResult& placed) {
+  model.start = placed.colValue;
+  for (size_t col = 0; col < model.start.size(); ++col)
+    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
+}
+
+// A proven placement's model with every division's and group's games held at
+// the counts `placed` has, the crossovers as even, and nothing yet to look
+// for.
+Built heldAt(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+             const SolveResult& placed) {
+  Built held = built;
+  Model& model = held.model;
   std::fill(model.colCost.begin(), model.colCost.end(), 0);
-  for (const size_t col : soft) model.colCost[col] = -1;
   for (const int col : built.targetCol)
     if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
   for (const int col : built.eveningCols)
@@ -1558,33 +1576,222 @@ std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vec
   // each group's crossovers have their column.
   for (const int col : built.crossoverCol)
     if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
-  std::map<std::pair<int, bool>, std::vector<int>> held;
+  std::map<std::pair<int, bool>, std::vector<int>> games;
   for (size_t col = 0; col < built.games.size(); ++col) {
     const Column& game = built.games[col];
     if (game.kind == ColumnKind::Crossover) continue;
     const bool exhibition =
         game.kind == ColumnKind::Required &&
         context.required[specs[game.spec].classes[game.item].front()].exhibition;
-    held[{game.spec, exhibition}].push_back(static_cast<int>(col));
+    games[{game.spec, exhibition}].push_back(static_cast<int>(col));
   }
-  for (const auto& [key, cols] : held) {
-    const auto games = std::count_if(cols.begin(), cols.end(), [&placed](int col) {
-      return chosen(placed, static_cast<size_t>(col));
-    });
-    model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
-    model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
-    model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
-    model.rowLower.push_back(static_cast<double>(games));
-    model.rowUpper.push_back(static_cast<double>(games));
+  for (const auto& [key, cols] : games) hold(model, cols, countOf(placed, cols));
+  held.bound.held = 0;
+  for (size_t col = 0; col < built.games.size(); ++col)
+    if (chosen(placed, col)) ++held.bound.held;
+  return held;
+}
+
+// The model's games on soft time.
+std::vector<int> softGames(const RunContext& context, const Built& built) {
+  std::vector<int> soft;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (context.divisions[game.division].fieldSoft[game.slot] == 1)
+      soft.push_back(static_cast<int>(col));
   }
-  model.start = placed.colValue;
-  for (size_t col = 0; col < model.start.size(); ++col)
-    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
-  SolveResult result = run(solve, fewest, softTimeUntil(clock, session, budgetEnd, causes), clock,
-                           Stage::Cause, session);
-  phases.end("bookedOver");
-  if (result.status != SolveStatus::Optimal || bookedOver(result) >= over) return std::nullopt;
-  return result;
+  return soft;
+}
+
+// A proven placement again, with as few of its games on soft time as can be:
+// the same model with its counts held (`heldAt`), started from it. Not solved
+// when `placed` has no game on soft time. With a session it has all the time
+// left, and pauses at the deadline: continue goes on with it, use keeps the
+// best it has. Without one it takes one share of the time beside the `after`
+// solves still to come, and stops there with the best it has. A phase of its
+// own, `bookedOver`, it ends the one it is reached from. False when the admin
+// used the schedule at the limit.
+bool offSoftTime(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+                 SolveResult& placed, const Solver& solve, double budgetEnd, size_t after,
+                 const Clock& clock, Session* session, Phases& phases) {
+  const std::vector<int> soft = softGames(context, built);
+  const double over = countOf(placed, soft);
+  if (over == 0) return true;
+  phases.endRunning();
+  phases.begin("bookedOver");
+  Built fewest = heldAt(context, specs, built, placed);
+  fewest.prioritiesWait = !context.levels.empty();
+  for (const int col : soft) fewest.model.colCost[col] = -1;
+  startFrom(fewest.model, placed);
+  SolveResult result = run(solve, fewest, passUntil(clock, budgetEnd, after), clock,
+                           Stage::BookedOver, session);
+  const bool answered = result.status == SolveStatus::Optimal;
+  const bool finished = answered && result.proven;
+  phases.end("bookedOver", finished ? PhaseDetail{} : unfinished());
+  if (answered && countOf(result, soft) < over) placed = std::move(result);
+  return session == nullptr || !answered || finished;
+}
+
+// The most games a level's fields may have: all of each division's that has a
+// column there, and of a group's crossovers what its teams there may host,
+// their home and away games as even as they are now.
+double mostAt(const RunContext& context, const Built& built, const SolveResult& placed,
+              const std::vector<int>& cols) {
+  std::set<int> divisions;
+  std::map<int, std::set<int>> hosts;
+  for (const int col : cols) {
+    const Column& game = built.games[static_cast<size_t>(col)];
+    if (game.kind == ColumnKind::Crossover)
+      hosts[context.divisions[game.division].division->group].insert(game.home);
+    else
+      divisions.insert(game.spec);
+  }
+  double most = 0;
+  std::map<int, int> crossovers;
+  std::map<int, std::unordered_map<int, Hosting>> hosting;
+  for (const auto& [group, teams] : hosts) hosting[group] = fixedHosting(context, group);
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    if (!chosen(placed, col)) continue;
+    const Column& game = built.games[col];
+    if (game.kind != ColumnKind::Crossover) {
+      if (divisions.count(game.spec) > 0) ++most;
+      continue;
+    }
+    const int group = context.divisions[game.division].division->group;
+    if (hosts.count(group) == 0) continue;
+    crossovers[group]++;
+    hosting[group][game.home].home++;
+    hosting[group][game.away].away++;
+  }
+  for (const auto& [group, teams] : hosts) {
+    const auto fixed = fixedHosting(context, group);
+    int home = 0;
+    for (const int team : teams) {
+      const Hosting now = hosting[group][team];
+      const int asked =
+          std::max(now.games(), context.input->groups[static_cast<size_t>(group)].interleague);
+      const auto before = fixed.find(team);
+      home += std::max(0, (asked + 1 + now.uneven()) / 2 -
+                              (before == fixed.end() ? 0 : before->second.home));
+    }
+    most += std::min(home, crossovers[group]);
+  }
+  return most;
+}
+
+// A large model with every game's column closed but the ones the schedule has
+// and, for the same pairs, those in a sample of the level's slots: HiGHS takes
+// moments over it, and minutes over the first bound of the whole.
+Built sampledAt(const Built& held, const SolveResult& placed, const std::vector<int>& cols) {
+  using Pair = std::tuple<ColumnKind, int, int, int, int>;
+  auto pairOf = [](const Column& game) {
+    return Pair{game.kind, game.spec, game.item, game.home, game.away};
+  };
+  std::set<Pair> pairs;
+  std::unordered_map<int, int> games;
+  for (size_t col = 0; col < held.games.size(); ++col)
+    if (chosen(placed, col)) {
+      pairs.insert(pairOf(held.games[col]));
+      games[held.games[col].division]++;
+    }
+  std::map<int, std::set<int>> slots;
+  for (const int col : cols) {
+    const Column& game = held.games[static_cast<size_t>(col)];
+    slots[game.division].insert(game.slot);
+  }
+  for (auto& [division, open] : slots) {
+    const int count = static_cast<int>(std::ceil(games[division] * kSampleSlots));
+    const std::vector<int> kept =
+        evenly(std::vector<int>(open.begin(), open.end()), std::max(1, count), 0.5);
+    open = std::set<int>(kept.begin(), kept.end());
+  }
+  Built sample = held;
+  std::set<int> level(cols.begin(), cols.end());
+  for (size_t col = 0; col < held.games.size(); ++col) {
+    const Column& game = held.games[col];
+    if (chosen(placed, col)) continue;
+    if (level.count(static_cast<int>(col)) == 0 || slots[game.division].count(game.slot) == 0 ||
+        pairs.count(pairOf(game)) == 0)
+      sample.model.colUpper[col] = 0;
+  }
+  return sample;
+}
+
+// Gives each field to the divisions with the higher numbers on it: a solve
+// for each priority level, highest first, for the most games on fields where
+// their division has that number or a higher one. The games of each division
+// and group and those on soft time are held, then each level's as it is
+// found, so no level costs a game or a higher one. A level that already has
+// all it could is not solved, and a large model's sample may settle one
+// (`sampledAt`). With a session a level has all the time left, and pauses at
+// the deadline wherever it is: continue goes on with it, use keeps what the
+// levels so far have and solves no more. Without one each takes one share of
+// the time beside the levels after it and the `causes`, and stops there with
+// the best it has. Each level is a `fieldPriority` phase.
+void byPriority(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+                SolveResult& placed, const Solver& solve, double budgetEnd, size_t causes,
+                const Clock& clock, Session* session, Phases& phases) {
+  if (context.levels.empty()) return;
+  phases.endRunning();
+  Built held = heldAt(context, specs, built, placed);
+  Model& model = held.model;
+  const std::vector<int> soft = softGames(context, built);
+  if (!soft.empty()) hold(model, soft, countOf(placed, soft));
+  for (size_t level = 0; level < context.levels.size(); ++level) {
+    std::vector<int> cols;
+    for (size_t col = 0; col < built.games.size(); ++col) {
+      const Column& game = built.games[col];
+      if (context.divisions[game.division].slots[game.slot].rank >= context.levels[level])
+        cols.push_back(static_cast<int>(col));
+    }
+    std::fill(model.colCost.begin(), model.colCost.end(), 0);
+    for (const int col : cols) model.colCost[col] = 1;
+    phases.begin("fieldPriority");
+    const double most = mostAt(context, built, placed, cols);
+    const double until =
+        passUntil(clock, budgetEnd, context.levels.size() - 1 - level + causes);
+    bool used = false;
+    // Whether the solve's answer, kept when it is better, is the most.
+    auto settledBy = [&](const Built& from) {
+      SolveResult result = run(solve, from, until, clock, Stage::FieldPriority, session);
+      if (result.status != SolveStatus::Optimal) return false;
+      const bool proven = result.proven;
+      used = session != nullptr && !proven;
+      if (countOf(result, cols) > countOf(placed, cols)) placed = std::move(result);
+      return proven;
+    };
+    bool settled = countOf(placed, cols) >= most;
+    if (!settled && built.games.size() > kSampleFrom) {
+      startFrom(model, placed);
+      settledBy(sampledAt(held, placed, cols));
+      settled = countOf(placed, cols) >= most;
+    }
+    if (!settled && !used) {
+      startFrom(model, placed);
+      settled = settledBy(held);
+    }
+    phases.end("fieldPriority", settled && !used ? PhaseDetail{} : unfinished());
+    if (used) return;
+    hold(model, cols, countOf(placed, cols));
+  }
+}
+
+// What follows a proven placement, its counts held: as few games on soft time
+// as can be, then each field to its highest priorities. Used at the limit, it
+// is asked about no more, and the levels not solved are one unfinished phase.
+// What these take of the session's time, the causes still have.
+void refine(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+            SolveResult& placed, const Solver& solve, double budgetEnd, size_t causes,
+            const Clock& clock, Session* session, Phases& phases) {
+  const double left = session != nullptr ? session->remainingMs() : 0;
+  if (offSoftTime(context, specs, built, placed, solve, budgetEnd,
+                  context.levels.size() + causes, clock, session, phases)) {
+    byPriority(context, specs, built, placed, solve, budgetEnd, causes, clock, session, phases);
+  } else if (!context.levels.empty()) {
+    phases.begin("fieldPriority");
+    phases.end("fieldPriority", unfinished());
+  }
+  if (session != nullptr) session->leave(left);
 }
 
 // At the floors, as many games as fit: what the search did when even the
@@ -1603,17 +1810,16 @@ Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& spec
   args.mode = Mode::MostAtFloor;
   args.groups = &groups;
   const Built built = mustBuild(context, specs, args, options.maxColumns);
-  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
+  SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
   if (result.status != SolveStatus::Optimal) broken(result, "floor");
   Settlement settlement;
   for (const Spec& spec : specs) settlement.targets.push_back({spec.floor});
-  std::optional<SolveResult> fewest;
-  if (result.proven && !used)
-    fewest = offSoftTime(context, specs, built, result, solve,
-                         clock.now() + options.causeBudgetMs, 0, clock, session, phases);
-  settlementOf(context, specs, built, fewest ? *fewest : result, settlement);
   settlement.lowered = true;
   settlement.provenOptimal = result.proven;
+  if (result.proven && !used)
+    refine(context, specs, built, result, solve, clock.now() + options.causeBudgetMs, 0, clock,
+           session, phases);
+  settlementOf(context, specs, built, result, settlement);
   return settlement;
 }
 
@@ -1650,7 +1856,7 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   args.mode = Mode::Required;
   const Built built = mustBuild(context, specs, args, options.maxColumns);
   phases.next("model", sizeOf(built), "placement");
-  const SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
+  SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
   if (result.status != SolveStatus::Optimal) broken(result, "placement");
   settlement.provenOptimal = result.proven;
   std::vector<int> placed;
@@ -1675,10 +1881,11 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   for (size_t s = 0; s < specs.size(); ++s)
     if (placed[s] < static_cast<int>(specs[s].required.size())) shortSpecs.push_back(s);
   const double budgetEnd = clock.now() + options.causeBudgetMs;
-  if (result.proven)
-    if (const auto fewest = offSoftTime(context, specs, built, result, solve, budgetEnd,
-                                        shortSpecs.size(), clock, session, phases))
-      take(*fewest);
+  if (settlement.provenOptimal) {
+    refine(context, specs, built, result, solve, budgetEnd, shortSpecs.size(), clock, session,
+           phases);
+    take(result);
+  }
   phases.end("placement");
   // The causes: one more placed, with one rule left out at a time; for a
   // placement not proven the best, the time limit.
@@ -1741,12 +1948,30 @@ namespace {
 // The deadline is read wherever HiGHS calls back: branch and bound's
 // interrupt check, and the simplex and interior-point ones, which an LP
 // solve reaches. A MIP's presolve and the LPs it solves inside branch and
-// bound (the root LP among them) run in HiGHS's own instance, which calls
-// back only through the MIP check, so a pause that falls due there comes
-// at the next MIP check after them.
+// bound (the root LP among them, minutes on a large run) never call back, but
+// stop at HiGHS's own time limit. So HiGHS has one too, just after the
+// session's deadline: an LP stopped there comes straight to the next MIP
+// check, which pauses, and a presolve ends the run, and the pause comes after
+// it. A step stopped there is lost. When it was most of the run, going on
+// starts the solve again from its best schedule, with the lost time given
+// back beside the new limit, so each time it gets further. HiGHS always has
+// `cutLeastMs` from the start and from an answer, which the steps of all but
+// the largest runs end within: under a limit however short the pause comes
+// between them and nothing is lost.
+constexpr double kCutAfter = 0.05;  // of the limit
 struct Watch {
   Session* session = nullptr;
   const Limits* limits = nullptr;
+  Highs* highs = nullptr;
+  double cutLeastMs = 0;
+  // When the run began and HiGHS's limit, in the session's time.
+  double started = 0;
+  double cutAt = 0;
+  // The run's start and its last check, in solving time: pauses left out.
+  double solvingFrom = 0;
+  double checked = 0;
+  // Going on means starting again.
+  bool restart = false;
   std::optional<int> best;
   // Use was answered before any schedule was found: stop at the first, or
   // at `fallback`, one more limit after the answer.
@@ -1771,43 +1996,73 @@ struct Watch {
       if (out.mip_solution[col] > 0.5) ++games;
     if (games == 0) return;
     best = games;
-    session->progress(games, bound(out.mip_dual_bound));
+    // A solve that only betters a placement finds the same games again.
+    if (limits->stage == Stage::Targets || limits->stage == Stage::Placement)
+      session->progress(games, bound(out.mip_dual_bound));
   }
 
-  // `dualBound` is the MIP's bound, or infinite where there is none yet (an
-  // LP's callbacks).
-  void check(double dualBound, HighsCallbackInput& in) {
+  double solving() const { return session->now() - session->pausedMs(); }
+
+  void begin() {
+    started = session->now();
+    solvingFrom = checked = solving();
+    restart = false;
+    allow();
+  }
+
+  // Gives HiGHS until just after the deadline, or the fallback after a use.
+  void allow() {
+    const double now = session->now();
+    const double deadline = useWanted ? fallback : now + session->remainingMs();
+    cutAt = std::max(now + cutLeastMs, deadline + session->limitMs() * kCutAfter);
+    highs->setOptionValue("time_limit", std::max(0.001, (cutAt - started) / 1000));
+  }
+
+  // The time a run lost by starting again, given back.
+  void giveBack() {
+    const double lost = solving() - solvingFrom;
+    if (useWanted)
+      fallback += lost;
+    else
+      session->giveBack(lost);
+  }
+
+  // Whether the solve goes on as it is, asking at the deadline. `dualBound`
+  // is the MIP's bound, or infinite where there is none yet (an LP's
+  // callbacks).
+  bool goesOn(double dualBound) {
+    // HiGHS may check more than once on its way out.
+    if (restart || used || timedOut || session->canceled()) return false;
+    const double at = solving();
+    const bool lost =
+        session->now() >= cutAt && at - checked >= (at - solvingFrom) / 2;
+    const bool on = answered(dualBound);
+    checked = solving();
+    restart = on && lost;
+    if (on && !restart) allow();
+    return on && !restart;
+  }
+
+  bool answered(double dualBound) {
     if (useWanted) {
-      if (best) {
-        stop(in, true);
-      } else if (session->now() >= fallback) {
-        timedOut = true;
-        stop(in, false);
-      }
-      return;
+      used = best.has_value();
+      timedOut = !used && session->now() >= fallback;
+      return !used && !timedOut;
     }
-    if (!session->due()) return;
+    if (!session->due()) return true;
     // With no schedule yet, Use waits for the first: the pause offers
     // going on or canceling, and Use is the wait for one.
-    switch (session->pause(limits->stage, best, bound(dualBound))) {
+    switch (session->pause(limits->stage, best, bound(dualBound), limits->prioritiesWait)) {
       case Decision::Continue:
-        return;
+        return true;
       case Decision::Use:
-        if (best) {
-          stop(in, true);
-        } else {
-          useWanted = true;
-          fallback = session->now() + session->limitMs();
-        }
-        return;
+        used = best.has_value();
+        useWanted = !used;
+        fallback = session->now() + session->limitMs();
+        return !used;
       default:
-        stop(in, false);
+        return false;
     }
-  }
-
-  void stop(HighsCallbackInput& in, bool withIncumbent) {
-    in.user_interrupt = true;
-    used = withIncumbent;
   }
 };
 
@@ -1825,17 +2080,16 @@ void onCallback(int type, const std::string&, const HighsCallbackOutput* out,
     return;
   }
   if (watch == nullptr) return;
-  if (type == kCallbackMipInterrupt) {
-    if (out != nullptr) watch->check(out->mip_dual_bound, *in);
-  } else {
-    watch->check(kHighsInf, *in);
-  }
+  const bool mip = type == kCallbackMipInterrupt;
+  if (mip && out == nullptr) return;
+  // Set both ways: HiGHS keeps the last answer, and a restart asks it again.
+  in->user_interrupt = !watch->goesOn(mip ? out->mip_dual_bound : kHighsInf);
 }
 
 }  // namespace
 
-Solver highsSolver(double seed, Session* session) {
-  return [seed, session](const Model& model, const Limits& limits) -> SolveResult {
+Solver highsSolver(double seed, Session* session, double cutLeastMs) {
+  return [seed, session, cutLeastMs](const Model& model, const Limits& limits) -> SolveResult {
     try {
       const HighsInt cols = static_cast<HighsInt>(model.colCost.size());
       const HighsInt rows = static_cast<HighsInt>(model.rowLower.size());
@@ -1862,8 +2116,8 @@ Solver highsSolver(double seed, Session* session) {
       // asking for a game no column can give) is plainly infeasible.
       for (const int col : model.rowIndex)
         if (col < 0) return {SolveStatus::Infeasible, 0, {}};
-      // A target or placement solve under a session pauses at its deadline,
-      // so HiGHS has no limit of its own; a cause solve has one.
+      // A solve under a session pauses at its deadline; a cause's stops at its
+      // limit.
       const bool pausable = session != nullptr && limits.stage != Stage::Cause;
       Watch watch;
       watch.session = session;
@@ -1874,14 +2128,23 @@ Solver highsSolver(double seed, Session* session) {
       highs.setOptionValue("random_seed",
                            static_cast<HighsInt>(std::max(0.0, std::min(seed, 2147483647.0))));
       highs.setOptionValue("mip_rel_gap", 0.0);
-      highs.setOptionValue("time_limit", pausable ? kHighsInf : std::max(0.001, limits.seconds));
+      highs.setOptionValue("time_limit", std::max(0.001, limits.seconds));
       if (highs.passModel(lp) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
-      if (!model.start.empty()) {
-        HighsSolution start;
-        start.col_value = model.start;
-        if (highs.setSolution(start) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
+      HighsSolution start;
+      start.col_value = model.start;
+      if (!model.start.empty() && highs.setSolution(start) == HighsStatus::kError)
+        return {SolveStatus::Error, 0, {}};
+      if (pausable) {
+        session->startSolve();
+        watch.highs = &highs;
+        watch.cutLeastMs = cutLeastMs;
+        watch.begin();
+        const auto games = std::min(model.start.size(), static_cast<size_t>(limits.gameColumns));
+        const auto placed = std::count_if(model.start.begin(),
+                                          model.start.begin() + static_cast<std::ptrdiff_t>(games),
+                                          [](double chosen) { return chosen > 0.5; });
+        if (placed > 0) watch.best = static_cast<int>(placed);
       }
-      if (pausable) session->startSolve();
       // Cancel reaches the solve wherever it is: branch and bound, or an LP
       // by either method. Read on this thread, which runs the solve.
       highs.setCallback(onCallback, pausable ? &watch : nullptr);
@@ -1889,20 +2152,40 @@ Solver highsSolver(double seed, Session* session) {
            {kCallbackMipInterrupt, kCallbackSimplexInterrupt, kCallbackIpmInterrupt})
         highs.startCallback(type);
       if (pausable) highs.startCallback(kCallbackMipImprovingSolution);
+      int runs = 1;
       highs.run();
+      // Stopped at HiGHS's limit with no check to pause at, in its presolve, it
+      // is asked now.
+      while (pausable && !canceled() &&
+             (watch.restart || (highs.getModelStatus() == HighsModelStatus::kTimeLimit &&
+                                !watch.timedOut && (watch.goesOn(kHighsInf) || watch.restart)))) {
+        if (watch.best && highs.getSolution().value_valid) start = highs.getSolution();
+        watch.giveBack();
+        if (!start.col_value.empty() && highs.setSolution(start) == HighsStatus::kError)
+          return {SolveStatus::Error, 0, {}};
+        watch.begin();
+        ++runs;
+        highs.run();
+      }
+      auto placed = [&runs](double objective, std::vector<double> columns, bool proven) {
+        return SolveResult{SolveStatus::Optimal, objective, std::move(columns), proven, runs};
+      };
       const HighsModelStatus status = highs.getModelStatus();
       if (status == HighsModelStatus::kOptimal)
-        return {SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                highs.getSolution().col_value};
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      true);
       // Stopped at the time limit with its incumbent: a schedule, not
       // proven the best. A solve with a start has one from its first moment.
       const bool started = !model.start.empty() && status == HighsModelStatus::kTimeLimit;
-      if ((watch.used || started) && highs.getSolution().value_valid) {
-        SolveResult result{SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                           highs.getSolution().col_value};
-        result.proven = false;
-        return result;
+      // One stopped in its presolve answers with the start itself.
+      if (watch.used && !highs.getSolution().value_valid && !start.col_value.empty()) {
+        double objective = 0;
+        for (HighsInt j = 0; j < cols; ++j) objective += model.colCost[j] * start.col_value[j];
+        return placed(objective, start.col_value, false);
       }
+      if ((watch.used || started) && highs.getSolution().value_valid)
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      false);
       // The targets bound the objective, so these models are never
       // unbounded: presolve's "unbounded or infeasible" is infeasible.
       if (status == HighsModelStatus::kInfeasible ||
@@ -2071,17 +2354,16 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
         shortCounts.push_back({s, GameKind::Regular, *up});
   }
   const double budgetEnd = clock.now() + options.causeBudgetMs;
-  std::optional<SolveResult> fewest;
   if (proven)
-    fewest = offSoftTime(context, specs, *placedModel, placed, solve, budgetEnd,
-                         shortCounts.size(), clock, session, phases);
-  settlementOf(context, specs, *placedModel, fewest ? *fewest : placed, settlement);
+    refine(context, specs, *placedModel, placed, solve, budgetEnd, shortCounts.size(), clock,
+           session, phases);
+  settlementOf(context, specs, *placedModel, placed, settlement);
   phases.end("placement");
   std::vector<int> crossovers;
   for (const int col : placedModel->crossoverCol) crossovers.push_back(value(placed, col));
 
   // The causes: one count higher, with one rule left out at a time. Each
-  // short count gets an even share of the time still left; a count not
+  // short count gets an even share of the time they have; a count not
   // proven the best is short by the time limit, and is not solved.
   for (size_t k = 0; k < shortCounts.size(); ++k) {
     const Short& entry = shortCounts[k];
