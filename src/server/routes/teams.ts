@@ -64,6 +64,7 @@ import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
+import { isTbdPlaceholder } from '../games/namedSides'
 import { mayScoreOpenSide } from '../games/openSides'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasScoringEventsSql } from '../games/scoringActivity'
@@ -452,7 +453,7 @@ export function teamRoutes(
   ): Promise<string[]> {
     // A season's own teams, and the external teams its games were played
     // against: a full team that played one of its games from outside it is
-    // neither.
+    // neither, and nor is the placeholder of a game scored against TBD.
     const members = new Set<string>()
     const opponents = new Set<string>()
     if (kind !== 'external') {
@@ -481,6 +482,7 @@ export function teamRoutes(
       .selectFrom('teams')
       .select(['id', 'kind', 'merged_into'])
       .where('id', 'in', found)
+      .where(eb => eb.not(isTbdPlaceholder()))
       .execute()
     const followed = new Set<string>()
     for (const row of rows) {
