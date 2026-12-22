@@ -106,10 +106,10 @@ import {
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
 import { teamRecords } from '../stats/records'
 import {
+  boxScoreStatReads,
   gameStatRules,
   statRows,
-  type StatRowWithGame,
-  teamStatRows
+  type StatRowWithGame
 } from '../stats/rows'
 import { gameStatsStatus } from '../statsBuilder/status'
 import { createTeam } from '../teams/createTeam'
@@ -1239,8 +1239,8 @@ export function teamRoutes(
         return
       }
 
-      const rules = await gameStatRules(db, [gameId])
-      const rows = withGameRules(await statRows(db, { gameId }), rules.byGame)
+      const [gameRows, rules, teamLines] = await boxScoreStatReads(db, gameId)
+      const rows = withGameRules(gameRows, rules.byGame)
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1329,7 +1329,7 @@ export function teamRoutes(
         pitching,
         stats: await gameStatsStatus(db, gameId),
         statFlags: rules.statFlags,
-        teamLines: await teamStatRows(db, gameId)
+        teamLines
       })
     })
   )

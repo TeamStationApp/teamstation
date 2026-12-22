@@ -423,7 +423,7 @@ const lockedEraInnings = (raw: unknown): number | null =>
 /**
  * The locked rules a stats answer needs, for its games: each game's ERA
  * basis, MBA and classification, and the stat flags. Two queries on the
- * games' key, whatever the count; the flags are read once per distinct rule
+ * games' key, run together, whatever the count; the flags are read once per distinct rule
  * set, never once a game or a row. A game never locked reads as Baseball.
  */
 export async function gameStatRules(
@@ -437,16 +437,29 @@ export async function gameStatRules(
       statFlags: { ...BASEBALL_STAT_FLAGS },
       flagsOf: () => ({ ...BASEBALL_STAT_FLAGS })
     }
-  const games = await db
-    .selectFrom('games')
-    .select([
-      'id',
-      sql`games.locked_rules->'rules'->'eraInnings'`.as('eraInnings'),
-      sql`games.locked_rules->'rules'->'mba'`.as('mba'),
-      sql<string | null>`games.locked_rules->>'presetId'`.as('presetId')
-    ])
-    .where('id', '=', anyOf(ids))
-    .execute()
+  // The two reads need nothing of each other's, so they go out together.
+  const [games, sets] = await Promise.all([
+    db
+      .selectFrom('games')
+      .select([
+        'id',
+        sql`games.locked_rules->'rules'->'eraInnings'`.as('eraInnings'),
+        sql`games.locked_rules->'rules'->'mba'`.as('mba'),
+        sql<string | null>`games.locked_rules->>'presetId'`.as('presetId')
+      ])
+      .where('id', '=', anyOf(ids))
+      .execute(),
+    db
+      .selectFrom('games')
+      .select([
+        sql`games.locked_rules->'rules'`.as('rules'),
+        sql`games.locked_rules->'homeRunLimit'`.as('limits'),
+        sql<string[]>`array_agg(games.id)`.as('gameIds')
+      ])
+      .where('id', '=', anyOf(ids))
+      .groupBy(sql`1, 2`)
+      .execute()
+  ])
   const byGame = new Map<string, GameStatRule>(
     games.map(game => [
       game.id,
@@ -459,16 +472,6 @@ export async function gameStatRules(
       }
     ])
   )
-  const sets = await db
-    .selectFrom('games')
-    .select([
-      sql`games.locked_rules->'rules'`.as('rules'),
-      sql`games.locked_rules->'homeRunLimit'`.as('limits'),
-      sql<string[]>`array_agg(games.id)`.as('gameIds')
-    ])
-    .where('id', '=', anyOf(ids))
-    .groupBy(sql`1, 2`)
-    .execute()
   const flagged = sets.map(set => ({
     flags:
       set.rules == null
@@ -521,4 +524,19 @@ export async function teamStatRows(
           : 0
     }
   })
+}
+
+/**
+ * What a game's box score reads of its stats, all at once, since none waits
+ * on another: its stat rows, its rules and its Team lines.
+ */
+export async function boxScoreStatReads(
+  db: Kysely<Database>,
+  gameId: string
+): Promise<[StatRowWithGame[], GameStatRules, TeamStatRow[]]> {
+  return await Promise.all([
+    statRows(db, { gameId }),
+    gameStatRules(db, [gameId]),
+    teamStatRows(db, gameId)
+  ])
 }
