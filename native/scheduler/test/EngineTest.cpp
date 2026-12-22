@@ -75,10 +75,17 @@ TEST_CASE("scores: mixes, tallies, spacing and the comparison") {
   Score others;
   others.fill(100);
   others[kUnplaced] = others[kBookedOver] = 0;
+  // Then a game below its division's highest field priority.
+  Score lower{};
+  lower[kFieldRank] = 1;
+  Score rest = others;
+  rest[kFieldRank] = 0;
   CHECK(kTrueOrder.size() == kTerms);
   for (const Order& order : kWeightings) {
     CHECK(compareScores(over, others, order) == 1);
     CHECK(compareScores(over, unplaced, order) == -1);
+    CHECK(compareScores(lower, rest, order) == 1);
+    CHECK(compareScores(lower, over, order) == -1);
     CHECK(std::set<int>(order.begin(), order.end()).size() == kTerms);
   }
   const int counts[] = {1, 1};
@@ -357,6 +364,57 @@ TEST_CASE("no option books over more games than the first, or places fewer") {
   CHECK(chosen() == std::vector<size_t>{0, 1, 2});
 }
 
+TEST_CASE("an option on fields where its divisions have lower numbers says so") {
+  const auto context = fixtures::context(openings({kSaturday, kWednesday}));
+  std::vector<Placement> candidates(2);
+  for (size_t i = 0; i < candidates.size(); ++i)
+    candidates[i].slots = {&context->divisions[0].slots[i]};
+  candidates[1].score[kFieldRank] = 1;
+  const auto chosen = chooseOptions(candidates);
+  REQUIRE(chosen.size() == 2);
+  const auto reasons = optionReasons(*chosen[1], *chosen[0]);
+  REQUIRE(reasons.size() == 1);
+  CHECK(reasons[0].term == "fieldRank");
+}
+
+TEST_CASE("the polish never gives up a field priority, and levels are compared, not summed") {
+  // Two fields open at once on two Saturdays; the number on the first is higher.
+  Run run = openings({kSaturday, {"2027-03-13", "08:00", "09:30"}}, 2);
+  fixtures::Field second = run.fields[0];
+  second.id = "fld_two";
+  run.fields.push_back(second);
+  run.divisions[0].fieldIds = {"fld_one", "fld_two"};
+  run.divisions[0].fieldRanks = {{"fld_one", 50}, {"fld_two", 40}};
+  const auto context = fixtures::context(run);
+  REQUIRE(context->levels == std::vector<int>{50, 40});
+  const int64_t later = fixtures::at("2027-03-13T14:00:00Z");
+  for (const auto& placed : polished(*context, {kSaturdayStart, later})) {
+    REQUIRE(placed);
+    CHECK(placed->score[kFieldRank] == 0);
+    for (const Slot* slot : placed->slots) CHECK(slot->rank == 50);
+  }
+  // One game below the first level outweighs a thousand below the second.
+  DivisionContext division = context->divisions[0];
+  const auto scoreOf = [&](const std::vector<int>& ranks) {
+    DivisionLedger ledger(*context, division, static_cast<int>(ranks.size()), {});
+    Slot slot = division.slots[0];
+    for (const int rank : ranks) {
+      slot.rank = rank;
+      ledger.take(slot);
+    }
+    const Score score = ledger.score();
+    for (const int rank : ranks) {
+      slot.rank = rank;
+      ledger.leave(slot);
+    }
+    CHECK(ledger.score()[kFieldRank] == 0);
+    return score[kFieldRank];
+  };
+  CHECK(scoreOf({50, 40}) > scoreOf({50, 50}));
+  CHECK(scoreOf({50, 10}) > scoreOf({50, 40}));
+  CHECK(scoreOf({40, 40}) > scoreOf({50, 10}));
+}
+
 TEST_CASE("the build books over a soft booking only when no free time is left, a hard one never") {
   // Free time on a day the division does not prefer, then a doubleheader.
   Run run = openings({kSaturday, kWednesday});
@@ -416,7 +474,7 @@ TEST_CASE("the build: options, fairness, reasons and unmet lines in the result")
   REQUIRE(options.size() == 3);
   CHECK(options[0].find("reasons")->array.empty());
   CHECK(!options[1].find("reasons")->array.empty());
-  CHECK(options[0].find("score")->array.size() == 9);
+  CHECK(options[0].find("score")->array.size() == kTerms);
   const auto& fairness = options[0].find("fairness")->array;
   CHECK(fairness.size() == 7);
   // No exhibition line: every team is a participant.
