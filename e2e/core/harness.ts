@@ -53,7 +53,10 @@ import {
   meshBrowserClass,
   pageGap,
   RESIZE_GAP,
-  viewportOf
+  servesZone,
+  viewportOf,
+  zoneGap,
+  zoneOf
 } from './meshSession'
 import {
   BlockedError,
@@ -1357,6 +1360,13 @@ async function runScenarioInRun(
           throw new BlockedError(
             `${RESIZE_GAP} (asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height})`
           )
+        }
+        // Mason cannot set a zone (mason#79): a browser already running in the one asked, by any of its names, serves it as it is.
+        if (emulation.timeZone != null) {
+          const runs = await zoneOf(device)
+          if (!servesZone(emulation.timeZone, runs)) {
+            throw new BlockedError(zoneGap(emulation.timeZone, runs))
+          }
         }
         const session: WebSession = {
           m: device,
