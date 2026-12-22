@@ -1,0 +1,267 @@
+import { readFileSync } from 'node:fs'
+
+import { expect } from 'chai'
+
+import {
+  checkMotion,
+  type CheckOptions,
+  type MotionFlag,
+  type MotionReport,
+  type MotionSamples,
+  seriesOf
+} from '../../core/motion'
+import type { WebSession } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
+import { STAT_LINE } from './gameHeroLogic'
+
+/**
+ * Watches game pages, and Home's card, follow one change made elsewhere:
+ * what each hero comes to say, and how every page moved to say it.
+ */
+
+type Page = WebSession['page']
+
+/** What a hero says of its game's status. */
+export interface HeroSays {
+  /** Its actions, by label. */
+  actions: string[]
+  /** `Live` or `Replay`, from the button's row. */
+  replay: string | null
+  /** The status slot's words, as drawn: `FINAL`, `live`. */
+  status: string
+  /** The side with the star. */
+  star: 'away' | 'home' | null
+  /** Whether one score is in another colour than the other. */
+  winnerColoured: boolean
+  /** Whether it has the team stats block. */
+  stats: boolean
+}
+
+/** The first hero card on the page, whatever screen it is on. */
+export async function heroSays(page: Page): Promise<HeroSays | null> {
+  const read = (await page.evaluate(`(() => {
+    const status = document.querySelector('[data-testid="game-hero-status"]');
+    const stars = Array.from(document.querySelectorAll('[data-testid="game-hero-star"]')).slice(0, 2);
+    if (status === null || stars.length < 2) return null;
+    let card = status;
+    while (card !== null && !card.contains(stars[1])) card = card.parentElement;
+    const text = node => String(node.textContent).trim();
+    const buttons = test => Array.from(document.querySelectorAll('[data-testid="' + test + '"] [role="button"]')).map(text);
+    const scores = Array.from(card.querySelectorAll('div'))
+      .filter(node => node.children.length === 0 && /^(\\d+|–)$/.test(text(node)));
+    const starred = stars.findIndex(node => text(node) === '★');
+    return {
+      actions: buttons('game-hero-actions'),
+      replay: buttons('game-hero-replay-row').join(),
+      status: text(status),
+      star: starred < 0 ? null : starred === 0 ? 'away' : 'home',
+      colours: scores.slice(0, 2).map(node => getComputedStyle(node).color),
+      words: card.innerText
+    };
+  })()`)) as
+    | (Pick<HeroSays, 'actions' | 'status' | 'star'> & {
+        replay: string
+        colours: string[]
+        words: string
+      })
+    | null
+  if (read == null) return null
+  return {
+    actions: read.actions,
+    replay: read.replay === '' ? null : read.replay,
+    status: read.status,
+    star: read.star,
+    winnerColoured: read.colours[0] !== read.colours[1],
+    stats: STAT_LINE.test(read.words)
+  }
+}
+
+/** Waits until `read` answers `wanted`, and fails with what it last answered. */
+export async function comesTo<T>(
+  what: string,
+  read: () => Promise<T>,
+  wanted: T,
+  timeout = 20000
+): Promise<void> {
+  const end = Date.now() + timeout
+  let last: T | undefined
+  for (;;) {
+    last = await read().catch(() => undefined)
+    if (JSON.stringify(last) === JSON.stringify(wanted)) return
+    if (Date.now() > end) break
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error(
+    `${what}: ${JSON.stringify(last)}, not ${JSON.stringify(wanted)}`
+  )
+}
+
+/** One page watched, and what tells that it has followed the change. */
+export interface Watched {
+  name: string
+  page: Page
+  follows: () => Promise<void>
+}
+
+/**
+ * A name whose spoken label gained or lost the winner's star: the star is
+ * drawn beside it, and is watched as itself.
+ */
+function onlySpoken({ kind, elements }: MotionFlag): boolean {
+  const [from, to] = elements.map(label => label.replace(/ ★$/, ''))
+  return kind === 'swap' && from === to
+}
+
+/**
+ * Samples every page around one change until each has followed it and come
+ * to rest, and fails on any that jumped, or never moved.
+ */
+export async function watchChange(
+  label: string,
+  watched: readonly Watched[],
+  change: () => Promise<unknown>,
+  options: CheckOptions,
+  /** A flag on `name`'s page that is no fault of the change. */
+  accepts: (name: string, flag: MotionFlag) => boolean = () => false
+): Promise<Map<string, MotionReport>> {
+  let settled = 0
+  let made = (): void => undefined
+  let failed = (_error: unknown): void => undefined
+  const changed = new Promise<void>((resolve, reject) => {
+    made = resolve
+    failed = reject
+  })
+  // Made once, when the last page is sampled from rest.
+  const act = async (): Promise<void> => {
+    settled++
+    if (settled === watched.length) change().then(made, failed)
+    await changed
+  }
+  const reports = await Promise.all(
+    watched.map(async ({ name, page, follows }) => {
+      try {
+        return await checkMotion(
+          page,
+          `${label} ${name}`,
+          async () => {
+            await act()
+            await follows()
+          },
+          { quietMs: 500, maxMs: 4000, ...options }
+        )
+      } catch (error) {
+        failed(error)
+        throw error
+      }
+    })
+  )
+  const found = new Map<string, MotionReport>()
+  const flags: string[] = []
+  watched.forEach(({ name }, index) => {
+    const report = reports[index]
+    found.set(name, report)
+    expect(report.changed, `${label}: ${name}'s page never changed`).equals(
+      true
+    )
+    for (const flag of report.flags)
+      if (!onlySpoken(flag) && !accepts(name, flag))
+        flags.push(`${name}: ${flag.detail}`)
+  })
+  expect(flags, label).deep.equals([])
+  return found
+}
+
+/**
+ * How far the right edge of `text`, on its way out of the status slot, went
+ * from where it stood before the change; 0 when it was never drawn.
+ */
+export function rightEdgeDrift(report: MotionReport, text: string): number {
+  const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+    samples: MotionSamples
+  }
+  let drift = 0
+  for (const [id, series] of seriesOf(samples)) {
+    const first = series[0]
+    if (samples.tracks[id].label !== text || first === undefined) continue
+    for (const box of series)
+      if (box !== undefined)
+        drift = Math.max(
+          drift,
+          Math.abs(box[0] + box[2] - (first[0] + first[2]))
+        )
+  }
+  return drift
+}
+
+/** Opens the game's `label` section from its pill. */
+export async function openSection(
+  session: WebSession,
+  label: string
+): Promise<void> {
+  await session.m.tapOn({
+    css: `[aria-label="Game sections"] [role="tab"][aria-label="${label}"]`
+  })
+}
+
+/** The label of the game section on show. */
+export async function sectionOn(page: Page): Promise<string | null> {
+  return (await page.evaluate(`(() => {
+    const tab = document.querySelector('[aria-label="Game sections"] [role="tab"][aria-selected="true"]');
+    return tab === null ? null : tab.getAttribute('aria-label');
+  })()`)) as string | null
+}
+
+/**
+ * Crosses to `there` and back to `here`, and fails if anything in the hero
+ * moved: its height and what stands in it are the same in every frame, and
+ * no browser animation runs in it.
+ */
+export async function crossSections(
+  session: WebSession,
+  there: string,
+  here: string
+): Promise<void> {
+  await session.page.evaluate(`(() => {
+    const seen = new Set();
+    window.__hero = { seen, on: true };
+    const look = () => {
+      if (!window.__hero.on) return;
+      const card = document.querySelector('[data-testid="event-hero"]');
+      if (card !== null) {
+        const parts = ['game-hero-status', 'game-hero-star', 'game-hero-actions', 'game-hero-replay-row'];
+        const sizes = parts.map(part => Array.from(card.querySelectorAll('[data-testid="' + part + '"]')).map(node => {
+          let opacity = 1;
+          for (let up = node; up !== card; up = up.parentElement) opacity *= Number(getComputedStyle(up).opacity);
+          const box = node.getBoundingClientRect();
+          return part + ' ' + Math.round(box.width) + 'x' + Math.round(box.height) + ' at ' + opacity.toFixed(2);
+        }).join());
+        const moving = card.getAnimations({ subtree: true })
+          .filter(each => each.effect.getComputedTiming().iterations !== Infinity).length;
+        seen.add(Math.round(card.getBoundingClientRect().height) + ' high, ' + sizes.join('; ') + '; ' + moving + ' moving');
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  })()`)
+  for (const label of [there, here]) {
+    await openSection(session, label)
+    await comesTo(
+      `the ${label} section`,
+      async () => await sectionOn(session.page),
+      label
+    )
+    // Longer than any of the hero's own transitions.
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  const seen = (await session.page.evaluate(
+    `(() => { window.__hero.on = false; return Array.from(window.__hero.seen); })()`
+  )) as string[]
+  expect(seen, `the hero while crossing to ${there} and back`).length(1)
+}
+
+/** Whether the page shows an element with the test id, at full strength or not. */
+export async function has(page: Page, selector: string): Promise<boolean> {
+  return (await page.evaluate(
+    `document.querySelector(${scriptLiteral(selector)}) !== null`
+  )) as boolean
+}

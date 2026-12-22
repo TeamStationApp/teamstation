@@ -241,6 +241,12 @@ export interface PinnedHeadOptions {
    * opening) must not take it back down. Read in place of `followEnd`.
    */
   followsEnd?: () => boolean
+  /**
+   * Whether the content has just lost all there was to read, asked as
+   * `followsEnd` is. No room is then kept for where the page was, which would
+   * leave the viewer on an empty page: it comes back with the content's end.
+   */
+  letsGo?: () => boolean
 }
 
 interface Part {
