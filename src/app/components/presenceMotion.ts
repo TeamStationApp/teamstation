@@ -3,12 +3,14 @@ import { Platform } from 'react-native'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
+  defineAnimation,
   Easing,
   FadeIn,
   FadeOut,
   FadingTransition,
   LinearTransition,
-  ReduceMotion
+  ReduceMotion,
+  withTiming
 } from 'react-native-reanimated'
 
 import { useMotionPreference } from './useMotionPreference'
@@ -26,6 +28,13 @@ export const EASE_OUT = (progress: number): number => {
   // the curve would carry that negative progress back past the start value,
   // steeply at its start (as `capsuleMotion` clamps its own).
   return easeOut(Math.min(1, Math.max(0, progress)))
+}
+
+/** What `withTiming` is given here: a length, a curve and Reduce Motion. */
+interface TimingConfig {
+  duration: number
+  easing: (progress: number) => number
+  reduceMotion: ReduceMotion
 }
 
 /** A frame at 60 a second, and how many of its first steps are held to one. */
@@ -75,6 +84,60 @@ export function fromFirstFrame(timing: number): number {
     }
   }
   return held as unknown as number
+}
+
+/** `withTiming` from the frame that first draws it (`fromFirstFrame`). */
+export function withFirstFrameTiming(
+  to: number,
+  config: TimingConfig,
+  callback?: (finished?: boolean) => void
+): number {
+  return fromFirstFrame(withTiming(to, config, callback))
+}
+
+/** The most of a paced ease one drawn frame may play, in ms. */
+const PACE_MS = 24
+
+/**
+ * `withTiming` for what comes and goes in a render heavy enough to hold the
+ * page up, such as a whole table's. On the web the ease shares its thread with
+ * that render, so by the first frame drawn after it a short ease timed by the
+ * clock is over, and is seen as a jump. This one plays no more than a short
+ * step in each frame, taking longer on a page that is slow to draw. The phones
+ * ease on a thread of their own, by the clock.
+ */
+export function withPacedTiming(
+  to: number,
+  config: TimingConfig,
+  callback?: (finished?: boolean) => void
+): number {
+  if (Platform.OS !== 'web') return withTiming(to, config, callback)
+  let from = 0
+  let last = 0
+  let played = 0
+  const paced: AnimationObject<number> = {
+    current: to,
+    reduceMotion: false,
+    callback,
+    onStart: (animation, value, now) => {
+      from = value
+      last = now
+      played = 0
+      animation.current = value
+    },
+    onFrame: (animation, now) => {
+      played += Math.min(Math.max(0, now - last), PACE_MS)
+      last = now
+      const done = played >= config.duration
+      animation.current = done
+        ? to
+        : from + (to - from) * config.easing(played / config.duration)
+      return done
+    }
+  }
+  // Given to a shared value as `withTiming`'s own animation is, typed as the
+  // value it ends at.
+  return defineAnimation(paced, () => paced) as unknown as number
 }
 
 // Each builder here is the motion the viewer's Reduce Motion setting already

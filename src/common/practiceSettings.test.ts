@@ -107,6 +107,28 @@ describe('a division’s practice settings', () => {
     for (const bad of [null, [], { hawks: tuesday }, { hawks: [null] }])
       expect(() => asTeamPreferences(bad)).throws(TypeError)
   })
+  it('checks the field priorities sent, and leaves out ones not sent, so a save keeps those stored', () => {
+    const fieldRanks = { north: 4.9, south: 1 }
+    expect(asPracticeSettings({ fieldRanks }).fieldRanks).deep.equals(
+      fieldRanks
+    )
+    for (const bad of [null, { north: 100 }, { north: 2.55 }, { '': 5 }])
+      expect(() => asPracticeSettings({ fieldRanks: bad })).throws(TypeError)
+    const sent = asSubmittedPracticeSettings({})
+    expect(sent).not.have.property('fieldRanks')
+    expect(asPracticeSettings({})).not.have.property('fieldRanks')
+    const stored = asPracticeSettings({ fieldRanks })
+    expect(filledPracticeSettings(sent, stored).fieldRanks).deep.equals(
+      fieldRanks
+    )
+    // None is a choice of its own.
+    expect(
+      filledPracticeSettings(
+        asSubmittedPracticeSettings({ fieldRanks: {} }),
+        stored
+      ).fieldRanks
+    ).deep.equals({})
+  })
   it('shares a slot with from 0 to 4 other teams, in whole teams', () => {
     for (const shareTeams of [0, 1, 4])
       expect(

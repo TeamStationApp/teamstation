@@ -228,7 +228,11 @@ const tsSuites = [
   // Exhibition leaves the Auto-Scheduler: a flagged team is a participant.
   'src/server/scheduler/setup.unit.test.ts',
   // Practice settings move onto each date window, with teams' preferred times.
-  'src/migrate/migrations/145practiceWindows.integration.test.ts'
+  'src/migrate/migrations/145practiceWindows.integration.test.ts',
+  // Field priorities (their rules are under the autoScheduler glob above) and
+  // every division's teams in one batch.
+  'src/migrate/migrations/146fieldRanks.integration.test.ts',
+  'src/server/stats/divisionTeams.unit.test.ts'
 ]
 
 if (unitOnly) {
@@ -329,7 +333,10 @@ const appSuites = [
   // The table typed in place, and the preferred practice times on it.
   'src/app/components/SpreadsheetTable.test.tsx',
   'src/app/components/PreferredTimesTable.test.tsx',
-  'src/app/components/Checkbox.test.tsx'
+  'src/app/components/Checkbox.test.tsx',
+  // The field priority table, and its screen.
+  'src/app/components/PriorityRankTable.test.tsx',
+  'src/app/screens/FieldRanksScreen.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

@@ -19,13 +19,17 @@ import {
   View
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   interpolateColor,
+  makeMutable,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { copyChatText } from '../chat/chatClipboard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -37,9 +41,14 @@ import {
   useHeldOpenCell
 } from './GridNumberCell'
 import { useListOrder, useMovedAround, useNudge } from './Moved'
-import { EASE_OUT, useReorderedTransition } from './presenceMotion'
+import {
+  EASE_OUT,
+  useReorderedTransition,
+  withPacedTiming
+} from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
+import { useMotionPreference } from './useMotionPreference'
 import { WideTable, type WideTableSpan } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
@@ -83,6 +92,10 @@ const EASE_IN_MS = {
   reduceMotion: ReduceMotion.Never
 }
 const EASE_OUT_MS = { ...EASE_IN_MS, duration: 120 }
+
+/** A column going, as a row that goes does (`Reveal`), and one coming back. */
+const COLUMN_GOES = { ...EASE_IN_MS, duration: 220 }
+const COLUMN_COMES = EASE_IN_MS
 
 /** A cell of the table, by its row's and its column's id. */
 export interface CellPosition {
@@ -559,6 +572,8 @@ export interface SpreadsheetColumn {
   widthRem: number
   /** The title as read out, when the drawn one is short. */
   spoken?: string
+  /** Its title is pressed, for its rows in order. */
+  onPress?: () => void
 }
 
 export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
@@ -581,20 +596,126 @@ export interface SpreadsheetTableProps<R extends SpreadsheetRow> {
   onPaste?: (at: CellPosition, text: string, typing: boolean) => boolean
   /** Scrolls the screen so an open cell sits `gap` above the keyboard. */
   scrollToKeyboard?: (input: Input, gap: number) => void
+  /** A row's name is pressed, for its columns in order. */
+  onPressRow?: (row: R) => void
+  /**
+   * Names which of its lines a table shows, and their order where it changes,
+   * when its columns come, go and change places. A column that goes narrows
+   * to nothing as it fades, and one that comes widens; with Reduce Motion on,
+   * a new name cross-fades the table whole.
+   */
+  view?: string
   testID?: string
 }
 
-const rowKey = (row: SpreadsheetRow): string => row.id
+const rowKey = (row: { id: string }): string => row.id
+
+/** How much of a column is drawn: 0 none of it, 1 all of its width. */
+type ColumnShare = SharedValue<number>
+
+/**
+ * A table's columns as drawn: those given, and each one no longer given until
+ * it has narrowed to nothing, with the share of its width every cell of it
+ * reads.
+ */
+function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
+  column: SpreadsheetColumn
+  shown: boolean
+  share: ColumnShare
+}> {
+  const reduced = useMotionPreference(true)
+  const { entries, gone } = useLeaving(columns, rowKey)
+  const [shares] = useState(
+    () => new Map<string, { share: ColumnShare; to: number }>()
+  )
+  const drawn = entries.map(({ key, item, shown, fresh }) => {
+    let at = shares.get(key)
+    if (at == null) {
+      const to = fresh && !reduced ? 0 : 1
+      at = { share: makeMutable(to), to }
+      shares.set(key, at)
+    }
+    return { column: item, shown, share: at.share }
+  })
+  // After the cells' own effects, by which a new one follows its share.
+  useEffect(() => {
+    const keys = new Set(entries.map(({ key }) => key))
+    for (const key of shares.keys()) if (!keys.has(key)) shares.delete(key)
+    for (const { key, shown } of entries) {
+      const at = shares.get(key)!
+      const to = shown ? 1 : 0
+      if (at.to === to) continue
+      at.to = to
+      if (reduced) {
+        // One that goes keeps its width: the copy of the table that fades out
+        // still draws it.
+        if (shown) at.share.value = 1
+        else gone(key)
+      } else
+        at.share.value = withPacedTiming(
+          to,
+          shown ? COLUMN_COMES : COLUMN_GOES,
+          done => {
+            if (done === true && to === 0) scheduleOnRN(gone, key)
+          }
+        )
+    }
+  }, [entries, gone, reduced, shares])
+  return drawn
+}
+
+/** One cell of a column that can come and go, at its share of its width. */
+function ColumnBox({
+  share,
+  shown,
+  width,
+  layout,
+  children
+}: {
+  share: ColumnShare
+  shown: boolean
+  width: number
+  layout: BaseAnimationBuilder | undefined
+  children: React.ReactNode
+}): React.ReactElement {
+  const eased = useAnimatedStyle(() => ({
+    width: width * share.value,
+    opacity: share.value
+  }))
+  return (
+    <Animated.View
+      layout={shown ? layout : undefined}
+      aria-hidden={!shown}
+      style={[CLIPPED, !shown && INERT, eased]}
+    >
+      <View style={{ width }}>{children}</View>
+    </Animated.View>
+  )
+}
+
+const CLIPPED = { overflow: 'hidden' as const }
+const INERT = { pointerEvents: 'none' as const }
+
+/** The whole of a title its cell may cut, under a browser's pointer. */
+function hoverTitle(title: string | undefined): (node: unknown) => void {
+  return node => {
+    if (Platform.OS === 'web' && node != null && title != null)
+      (node as { title: string }).title = title
+  }
+}
 
 /** A column's cell in one row, whose place along the table its field holds. */
 function BodyCell({
   rowId,
   columnId,
   width,
+  x,
   nodes,
   children
 }: CellPosition & {
   width: number
+  /** Its left edge along the row, when a box of its own holds it. */
+  x?: number
   /** Where each cell is drawn, for the cell that has the focus. */
   nodes: Map<unknown, CellPosition>
   children: React.ReactNode
@@ -618,7 +739,7 @@ function BodyCell({
       style={{ width }}
       onLayout={(event: LayoutChangeEvent) => {
         const { layout } = event.nativeEvent
-        span.current = { x: layout.x, width: layout.width }
+        span.current = { x: x ?? layout.x, width: layout.width }
       }}
     >
       <BodyCellContext.Provider value={within}>
@@ -656,6 +777,8 @@ function TableFrame<R extends SpreadsheetRow>({
   copyText,
   onPaste,
   scrollToKeyboard,
+  onPressRow,
+  view,
   testID
 }: SpreadsheetTableProps<R>): React.ReactElement {
   const theme = useTheme()
@@ -744,6 +867,10 @@ function TableFrame<R extends SpreadsheetRow>({
   const drawn = useLeaving(rows, rowKey)
   const { order } = useListOrder(rows.map(rowKey))
   const reordered = useReorderedTransition(order, false)
+  const reduced = useMotionPreference(true)
+  const drawnColumns = useColumns(columns)
+  const { order: columnOrder } = useListOrder(columns.map(rowKey))
+  const columnsReordered = useReorderedTransition(columnOrder, false)
   // With Reduce Motion on, what moves the table cross-fades it whole, except
   // in a render that changes its own height.
   const { moved, resized } = useMovedAround(
@@ -763,7 +890,10 @@ function TableFrame<R extends SpreadsheetRow>({
       <Reveal
         key={key}
         shown={shown}
-        appear={fresh}
+        // With Reduce Motion on, a named view cross-fades whole.
+        appear={fresh && (view == null || !reduced)}
+        fadesOut={view == null}
+        paced
         layout={shown ? reordered : undefined}
         onGone={() => {
           onGone?.(key)
@@ -772,72 +902,149 @@ function TableFrame<R extends SpreadsheetRow>({
         {shown && draw(item)}
       </Reveal>
     ))
-  return (
-    <TableContext.Provider value={actions}>
-      <Animated.View
-        layout={resized.has(TABLE) ? undefined : moved}
-        style={styles.card}
-        testID={testID}
+  /** Each column's left edge once the ones going have gone. */
+  const edges = new Map<string, number>()
+  let edge = 0
+  for (const column of columns) {
+    edges.set(column.id, edge)
+    edge += theme.rem(column.widthRem)
+  }
+  /** A column's cell, in a box of its own where the column can go. */
+  const inColumn = (
+    { column, shown, share }: (typeof drawnColumns)[number],
+    child: React.ReactElement
+  ): React.ReactElement =>
+    view == null ? (
+      <React.Fragment key={column.id}>{child}</React.Fragment>
+    ) : (
+      <ColumnBox
+        key={column.id}
+        share={share}
+        shown={shown}
+        width={theme.rem(column.widthRem)}
+        layout={columnsReordered}
       >
-        <View style={styles.table}>
-          <View style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}>
-            <View style={head}>
-              <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
-            </View>
-            {half(row => (
-              <View style={body}>
-                <Text numberOfLines={2} style={[styles.name, styles.rowName]}>
+        {child}
+      </ColumnBox>
+    )
+  /** A header's or a name's press, once an open cell's text is taken. */
+  const pressed = (then: () => void) => (): void => {
+    if (field.current?.commit() !== false) then()
+  }
+  const headTitle = (column: SpreadsheetColumn): React.ReactElement => {
+    const width = { width: theme.rem(column.widthRem) }
+    return column.onPress == null ? (
+      <Text
+        accessibilityLabel={column.spoken}
+        style={[styles.headCell, styles.headText, width]}
+      >
+        {column.title}
+      </Text>
+    ) : (
+      <Pressable
+        ref={hoverTitle(column.spoken)}
+        accessibilityRole="button"
+        accessibilityLabel={column.spoken ?? column.title}
+        style={state => [
+          styles.headCell,
+          styles.headButton,
+          width,
+          state.pressed && styles.pressed
+        ]}
+        onPress={pressed(column.onPress)}
+      >
+        <Text numberOfLines={3} style={[styles.headText, styles.link]}>
+          {column.title}
+        </Text>
+      </Pressable>
+    )
+  }
+  const table = (
+    <View style={styles.table}>
+      <View style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}>
+        <View style={head}>
+          <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
+        </View>
+        {half(row => (
+          <View style={body}>
+            {onPressRow == null ? (
+              <Text numberOfLines={2} style={[styles.name, styles.rowName]}>
+                {row.name}
+              </Text>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={row.name}
+                style={state => [
+                  styles.name,
+                  styles.nameButton,
+                  state.pressed && styles.pressed
+                ]}
+                onPress={pressed(() => {
+                  onPressRow(row)
+                })}
+              >
+                <Text numberOfLines={2} style={[styles.rowName, styles.link]}>
                   {row.name}
                 </Text>
-              </View>
-            ))}
+              </Pressable>
+            )}
           </View>
-          <View style={styles.cells}>
-            <WideTable>
-              <View style={head}>
-                {columns.map(column => (
-                  <Text
-                    key={column.id}
-                    accessibilityLabel={column.spoken}
-                    style={[
-                      styles.headCell,
-                      styles.headText,
-                      { width: theme.rem(column.widthRem) }
-                    ]}
-                  >
-                    {column.title}
-                  </Text>
-                ))}
-              </View>
-              {half(
-                row => (
-                  <View style={body}>
-                    {columns.map(column => (
-                      <BodyCell
-                        key={column.id}
-                        rowId={row.id}
-                        columnId={column.id}
-                        nodes={nodes}
-                        width={theme.rem(column.widthRem)}
-                      >
-                        {cell(row, column)}
-                      </BodyCell>
-                    ))}
-                  </View>
-                ),
-                drawn.gone
-              )}
-            </WideTable>
+        ))}
+      </View>
+      <View style={styles.cells}>
+        <WideTable>
+          <View style={head}>
+            {drawnColumns.map(at => inColumn(at, headTitle(at.column)))}
           </View>
-        </View>
-        <Reveal resizes shown={why !== ''}>
-          <CrossFade id={why} hold>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {why}
-            </Text>
-          </CrossFade>
-        </Reveal>
-      </Animated.View>
+          {half(
+            row => (
+              <View style={body}>
+                {drawnColumns.map(at =>
+                  inColumn(
+                    at,
+                    <BodyCell
+                      rowId={row.id}
+                      columnId={at.column.id}
+                      nodes={nodes}
+                      width={theme.rem(at.column.widthRem)}
+                      x={view == null ? undefined : edges.get(at.column.id)}
+                    >
+                      {cell(row, at.column)}
+                    </BodyCell>
+                  )
+                )}
+              </View>
+            ),
+            drawn.gone
+          )}
+        </WideTable>
+      </View>
+    </View>
+  )
+  const card = (
+    <Animated.View
+      layout={resized.has(TABLE) ? undefined : moved}
+      style={styles.card}
+      testID={testID}
+    >
+      {table}
+      <Reveal resizes shown={why !== ''}>
+        <CrossFade id={why} hold>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {why}
+          </Text>
+        </CrossFade>
+      </Reveal>
+    </Animated.View>
+  )
+  return (
+    <TableContext.Provider value={actions}>
+      {view == null ? (
+        card
+      ) : (
+        <CrossFade id={reduced ? view : 'moving'}>{card}</CrossFade>
+      )}
     </TableContext.Provider>
   )
 }
@@ -878,7 +1085,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     textTransform: 'uppercase' as const
   },
   headCell: { paddingHorizontal: theme.rem(0.375) },
+  headButton: { paddingVertical: theme.rem(0.5) },
+  link: { color: theme.linkTextColor },
   name: { flex: 1, paddingHorizontal: theme.rem(1) },
+  nameButton: {
+    alignSelf: 'stretch' as const,
+    justifyContent: 'center' as const
+  },
   rowName: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

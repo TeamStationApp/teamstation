@@ -160,9 +160,9 @@ describe('a league’s schedule setup, as installed apps read it', () => {
         ]
       const ids = ['tem_a', 'tem_b', 'tem_x']
       if (sql.includes('from "division_teams"'))
-        return ids.map(id => ({ team_id: id }))
+        return ids.map(id => ({ division_id: 'div_a', team_id: id }))
       if (sql.includes('from "division_team_flags"'))
-        return [{ team_id: 'tem_x' }]
+        return [{ division_id: 'div_a', team_id: 'tem_x' }]
       if (sql.includes('from "teams"'))
         return ids.map(id => ({ id, name: `Demo ${id}`, kind: 'team' }))
       return []

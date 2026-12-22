@@ -51677,6 +51677,126 @@
       "file": "e2e/tests/schedule/auto-scheduler/field-pin.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/field-priority#focus",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "npll-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority#save-fails",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "npll-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority#typing",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "npll-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/field-search#nearby-places",
       "title": "A Field Manager search lists at least ten places, the person's own venue first, from a Google search for twenty near them",
       "kind": "e2e",
