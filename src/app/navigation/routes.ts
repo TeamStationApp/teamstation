@@ -156,6 +156,8 @@ export type CreationRoute =
       seasonLeagueId: string
       runSeasonId?: string
     }
+  /** The divisions of the leagues it takes in, grouped to play each other. */
+  | { name: 'schedulerGroups'; leagueId: string; runSeasonId?: string }
   /**
    * A league's field priorities, for its games or its practices, from the
    * Auto-Scheduler of `leagueId`.
@@ -255,6 +257,7 @@ export function isCreationRoute(route: {
     'fieldManager',
     'schedulerLeagues',
     'schedulerSeasons',
+    'schedulerGroups',
     'schedulerRanks',
     'divisionPractices',
     'scheduleDivision',
@@ -1065,6 +1068,7 @@ type SchedulerRoute = Extract<
       | 'fieldManager'
       | 'schedulerLeagues'
       | 'schedulerSeasons'
+      | 'schedulerGroups'
       | 'schedulerRanks'
       | 'divisionPractices'
       | 'scheduleDivision'
@@ -1098,6 +1102,7 @@ function schedulerRoute(
     return { name: 'fieldManager', ...actingFor('fieldsLeagueId') }
   if (screen === 'leagues')
     return { name: 'schedulerLeagues', leagueId, ...run }
+  if (screen === 'groups') return { name: 'schedulerGroups', leagueId, ...run }
   if (screen === 'seasons' && id !== '')
     return { name: 'schedulerSeasons', leagueId, seasonLeagueId: id, ...run }
   if (
@@ -1147,6 +1152,8 @@ function schedulerPath(route: SchedulerRoute): string {
         return '/fields'
       case 'schedulerLeagues':
         return '/leagues'
+      case 'schedulerGroups':
+        return '/groups'
       case 'schedulerSeasons':
         return `/seasons/${encodeURIComponent(route.seasonLeagueId)}`
       case 'schedulerRanks':
@@ -1308,6 +1315,7 @@ export function routePath(route: Route): string {
     case 'fieldManager':
     case 'schedulerLeagues':
     case 'schedulerSeasons':
+    case 'schedulerGroups':
     case 'schedulerRanks':
     case 'divisionPractices':
     case 'scheduleDivision':

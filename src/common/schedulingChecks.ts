@@ -36,6 +36,8 @@ export interface CheckedDivision {
   name: string
   /** Every active team of the division. */
   participants: number
+  /** How many of a team's games are against other divisions of its group. */
+  interleagueGames?: number
   settings: Pick<
     ScheduleSettings,
     | 'fieldIds'
@@ -139,12 +141,14 @@ export function schedulingChecks(
         `${name}: Max weekday games and Max weekend games are both 0, so no game can be scheduled. Raise one of them.`,
         true
       )
-    const total = division.participants * s.regularGames
+    // Its group's games are paired across the group, not in the division.
+    const own = Math.max(0, s.regularGames - (division.interleagueGames ?? 0))
+    const total = division.participants * own
     if (total % 2 === 1)
       add(
         'oddTotal',
         division.id,
-        `${name}: ${plural(division.participants, 'team')} × ${plural(s.regularGames, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
+        `${name}: ${plural(division.participants, 'team')} × ${plural(own, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
       )
     const sized = divisionFields(usable, s)
     if (sized.length === 0)

@@ -171,7 +171,7 @@ export const savedPractices = {
 }
 
 /** What a league's run takes in beside its own season: `CrossSchedule`. */
-const crossSchedule = {
+export const crossSchedule = {
   type: 'object',
   description:
     'The leagues added to the league’s next schedule, its division groups, and whether a game between divisions counts in both. Left out of it, leagues and groups are none and countInBoth is true.',
