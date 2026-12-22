@@ -629,7 +629,7 @@ describe('an empty spot due as a half opens', function () {
     expect(untouchedAutomaticRunner(state)).equals(3)
     const other = after(state, placed(2, '2B'))
     expect(bases(other)).deep.equals([null, 2, null])
-    expect(untouchedAutomaticRunner(other)).equals(null)
+    expect(untouchedAutomaticRunner(other)).equals(2)
     expect(bases(after(state, placed(3, '1B')))).deep.equals([3, null, null])
     expect(untouchedAutomaticRunner(after(state, ball))).equals(null)
   })
@@ -658,7 +658,7 @@ describe('an empty spot due as a half opens', function () {
       after(extra, { type: 'gameFlow', kind: 'override', bases: runners })
     const other = set([null, 2, null])
     const { offense } = other.liveData.linescore
-    expect(other.automaticRunner).equals(undefined)
+    expect(other.automaticRunner).deep.equals({ runner: 2 })
     expect(offense.reachedOnError?.second).equals(true)
     expect(offense.responsiblePitcher?.second).deep.equals(
       was.responsiblePitcher?.second
@@ -941,6 +941,88 @@ describe('an empty spot at the edges', function () {
       expect(offense.second?.id).equals(2)
       expect(offense.responsiblePitcher?.second?.id).equals(pitching)
     }
+  })
+
+  it('charges him to a pitcher whose change waited for the half to end', function () {
+    const state = after(
+      withOrder([1, 2, 3], {
+        extraInningRunner: { fromInning: 1 },
+        tiebreakerRunChargedToTeam: false
+      }),
+      endHalf
+    )
+    const batting = state.liveData.boxscore.teams.home
+    const pitching = batting.defense.CF!
+    const outs = [...strikeout, close, ...strikeout, close, ...strikeout]
+    const last = after(state, ...outs)
+    // The change waits for the play, which it finishes.
+    const next = after(last, {
+      type: 'lineup',
+      kind: 'position',
+      side: 'home',
+      position: 'P',
+      player: pitching,
+      effectiveAtBat: last.liveData.plays.currentPlay!.about.atBatIndex + 1
+    })
+    const { offense, defense } = next.liveData.linescore
+    expect(defense.P?.id).equals(pitching)
+    expect(offense.second?.id).equals(3)
+    expect(offense.responsiblePitcher?.second?.id).equals(pitching)
+  })
+
+  it('leaves the runners a scorer sets by hand with their pitcher', function () {
+    const state = withOrder([1, 2, 3, 4], {
+      extraInningRunner: { fromInning: 8 },
+      tiebreakerRunChargedToTeam: true
+    })
+    const { defense } = state.liveData.boxscore.teams.home
+    const caught = after(
+      state,
+      {
+        type: 'gameFlow',
+        kind: 'override',
+        inning: 5,
+        top: true,
+        outs: 2,
+        batter: 1,
+        bases: [2, 3, 4]
+      },
+      {
+        type: 'lineup',
+        kind: 'position',
+        side: 'home',
+        position: 'P',
+        player: defense.CF!
+      }
+    )
+    expect(
+      caught.liveData.linescore.offense.responsiblePitcher?.first?.id
+    ).equals(defense.P)
+  })
+
+  it('follows a pinch runner sent in for him before a pitch', function () {
+    const state = withOrder([1, 2, 3, 4], {
+      extraInningRunner: { fromInning: 1 }
+    })
+    const half = after(state, endHalf, endHalf)
+    const ran = after(half, {
+      type: 'lineup',
+      kind: 'runner',
+      side: 'away',
+      player: 9,
+      base: '2B'
+    })
+    expect(untouchedAutomaticRunner(ran)).equals(9)
+    expect(
+      bases(
+        after(ran, {
+          type: 'gameFlow',
+          kind: 'placeRunner',
+          runner: 2,
+          base: '2B'
+        })
+      )
+    ).deep.equals([null, 2, null])
   })
 
   it('leaves out of the box score whoever left before the first pitch', function () {
