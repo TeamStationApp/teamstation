@@ -44595,46 +44595,6 @@
       ],
       "exclusive": true,
       "surfaces": {
-        "web-chromium": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "video"
-            ],
-            "codecs": [
-              "hevc"
-            ]
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            },
-            {
-              "role": "viewer",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
         "android-app": {
           "devices": [
             {
@@ -44655,7 +44615,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
@@ -44706,15 +44668,11 @@
               "hevc"
             ]
           }
-        },
-        "ios-app": {
-          "devices": []
-        },
-        "android-app": {
-          "devices": []
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
@@ -44754,27 +44712,6 @@
       ],
       "exclusive": true,
       "surfaces": {
-        "web-chromium": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "video"
-            ],
-            "codecs": [
-              "hevc"
-            ]
-          }
-        },
         "ios-app": {
           "devices": [
             {
@@ -44793,28 +44730,11 @@
               "simulator": "never"
             }
           ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            },
-            {
-              "role": "viewer",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
@@ -44865,15 +44785,11 @@
               "hevc"
             ]
           }
-        },
-        "ios-app": {
-          "devices": []
-        },
-        "android-app": {
-          "devices": []
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
@@ -44926,8 +44842,7 @@
             {
               "role": "tv",
               "needs": [
-                "apple-tv",
-                "tv-picture"
+                "apple-tv"
               ],
               "simulator": "never"
             }
@@ -44941,33 +44856,11 @@
               "hevc"
             ]
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ]
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
@@ -45027,33 +44920,11 @@
               "hevc"
             ]
           }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "publisherB",
-              "needs": [
-                "android-phone",
-                "network-shaping"
-              ],
-              "simulator": "never"
-            }
-          ]
         }
       },
-      "services": [],
+      "services": [
+        "rtmp-bench"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",

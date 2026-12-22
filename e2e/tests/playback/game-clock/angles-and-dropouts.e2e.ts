@@ -350,6 +350,33 @@ async function packedUp(
   }
 }
 
+/**
+ * Waits until the camera named `name` streams to the stack, or throws: a
+ * phone that only records on itself (its stream refused on the way) shows
+ * a live camera screen all the same.
+ */
+async function untilPublishing(
+  stack: BoardStack,
+  gameId: string,
+  name: string,
+  what: string,
+  ms = 45_000
+): Promise<void> {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const streams = await stack.client.liveStreams(gameId)
+    const found = [...streams.mine, ...streams.others].find(
+      one => one.label === name
+    )
+    if (found?.state === 'publishing') return
+    if (Date.now() > deadline)
+      throw new Error(
+        `${what}: the camera "${name}" never reached the stack (${found?.state ?? 'not listed'})`
+      )
+    await pause(1500)
+  }
+}
+
 /** Runs `events` at their times, each after the one before. */
 async function atTimes(
   events: Array<{ atMs: number; run: () => Promise<void> }>
@@ -446,6 +473,7 @@ async function record(
             run: async () => {
               await publisher.clearShape()
               await publisher.start()
+              await untilPublishing(stack, gameId, ANGLE_B, 'the phone')
               phoneStartMs = Date.now()
               checks.note('the phone broadcasts', iso(phoneStartMs))
             }
@@ -461,6 +489,12 @@ async function record(
                 async () => {
                   checks.note('the phone’s app killed', iso(Date.now()))
                   await publisher.kill(KILL.seconds)
+                  await untilPublishing(
+                    stack,
+                    gameId,
+                    ANGLE_B,
+                    'the relaunched phone'
+                  )
                   checks.note('the phone broadcasts again', iso(Date.now()))
                 }
               )
@@ -1848,7 +1882,9 @@ export default defineHarness({
     'android-app': { 'android-app': { devices: [PUBLISHER, ANDROID_VIEWER] } },
     tvos: { 'web-chromium': { devices: [PUBLISHER, TV], browser: CHROME } }
   },
-  services: [],
+  // The publishing phone streams to the stack's RTMP ingest, open to the
+  // bench's address alone.
+  services: ['rtmp-bench'],
   apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tvos'],
   secrets: [],
   costUsd: 0,
