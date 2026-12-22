@@ -641,12 +641,24 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
   const gameId = ids.umpireSignupGame
   const noteType = ids.uniformNoteType
   const noteId = `umpire-note-${gameId}-${noteType}`
-  const leftOf = (nodes: ViewNode[], text: string): number => {
-    const heading = nodes.find(
-      node => node.text === text && node.bounds != null
+  /** Where the heading `text` starts, or undefined when it is not drawn. */
+  const leftOf = (nodes: ViewNode[], text: string): number | undefined =>
+    nodes.find(node => node.text === text && node.bounds != null)?.bounds!.x
+  /**
+   * The rightmost of the headings before the positions that is drawn, and
+   * its x: on a narrow phone the later ones are off to the right until the
+   * table is swiped, so the one measured is whichever is there.
+   */
+  const rightmostHeading = (nodes: ViewNode[]): { text: string; x: number } => {
+    const drawn = BEFORE_POSITIONS.flatMap(text => {
+      const x = leftOf(nodes, text)
+      return x == null ? [] : [{ text, x }]
+    })
+    if (drawn.length === 0)
+      throw new Error(`No heading of ${BEFORE_POSITIONS.join(', ')}`)
+    return drawn.reduce((right, heading) =>
+      heading.x > right.x ? heading : right
     )
-    if (heading == null) throw new Error(`No heading ${text}`)
-    return heading.bounds!.x
   }
   const stackBottom = (nodes: ViewNode[]): number => {
     const { y, height } = byId(nodes, STACK)!.bounds!
@@ -742,13 +754,34 @@ async function umpireSchedule({ ctx, phone, world }: Run): Promise<void> {
 
   // Down past the first page's end, then sideways, header and all.
   const atSignup = await scrollTo(`${ROW}${gameId}`)
-  const headed = leftOf(atSignup, 'Away team')
+  const headed = rightmostHeading(atSignup)
   await m.swipe({ start: '80%, 60%', end: '30%, 60%', duration: 600 })
-  const across = await settled(m)
-  expect(
-    leftOf(across, 'Away team'),
-    'the header goes with the table'
-  ).lessThan(headed)
+  let across = await settled(m)
+  const moved = leftOf(across, headed.text)
+  console.log(
+    `umpire-sideways: heading ${headed.text} at x ${headed.x} before the swipe, ${moved ?? 'gone'} after`
+  )
+  expect(moved, `the heading ${headed.text} is still drawn`).not.equals(
+    undefined
+  )
+  expect(moved!, 'the header goes with the table').lessThan(headed.x)
+  // Away team is the checkpoint's heading: swiped toward until drawn.
+  const away = BEFORE_POSITIONS.indexOf('Away team')
+  for (
+    let swipe = 0;
+    swipe < 6 && leftOf(across, 'Away team') == null;
+    swipe++
+  ) {
+    const further = BEFORE_POSITIONS.findLastIndex(
+      text => leftOf(across, text) != null
+    )
+    await m.swipe(
+      further < away
+        ? { start: '70%, 60%', end: '40%, 60%', duration: 600 }
+        : { start: '40%, 60%', end: '70%, 60%', duration: 600 }
+    )
+    across = await settled(m)
+  }
   await ctx.checkpoint('umpire-sideways', { expect: [{ text: 'Away team' }] })
 
   // Typed, and dragged away from: the drag takes the keyboard, which saves.
