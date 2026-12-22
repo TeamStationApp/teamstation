@@ -95,12 +95,16 @@ import {
 import { gameTeamDivisions, type GameTeamsRow } from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import {
+  advancedTotals,
   battingLines,
   battingRates,
+  lastBatterPitches,
   mbaCounts,
   opponentSplitsByUser,
   pitchingLines,
   pitchingRates,
+  withAdvancedBatting,
+  withAdvancedPitching,
   withGameRules
 } from '../stats'
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
@@ -1117,7 +1121,8 @@ export function teamRoutes(
           ? req.query.divisionId
           : undefined
 
-      const read = await statRows(db, { teamId, divisionId })
+      const advanced = req.query.advanced === 'true'
+      const read = await statRows(db, { teamId, divisionId, advanced })
       const rules = await gameStatRules(
         db,
         read.map(row => row.gameId)
@@ -1126,6 +1131,7 @@ export function teamRoutes(
       // An installed app reads the array; an app that knows the flags asks
       // for them, and the answer becomes `{lines, statFlags}`.
       const withFlags = req.query.withFlags === 'true'
+      const totals = advanced ? advancedTotals(rows) : undefined
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1146,7 +1152,8 @@ export function teamRoutes(
           userId: publicUserId(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
           ip: inningsPitched(line.outs),
-          rates: pitchingRates(line)
+          rates: pitchingRates(line),
+          ...withAdvancedPitching(line, totals)
         }))
         res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
         return
@@ -1160,7 +1167,8 @@ export function teamRoutes(
         rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
         ...(split.has(line.userId)
           ? { byOpponentDivision: split.get(line.userId) }
-          : {})
+          : {}),
+        ...withAdvancedBatting(line, totals)
       }))
       res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
     })
@@ -1292,6 +1300,7 @@ export function teamRoutes(
       // order needs them while a line has no first appearance: one read
       // serves both.
       const plays = await gamePlays(db, gameId)
+      const lbfp = lastBatterPitches(rows)
       const pitching = (
         await pitchingOrder(db, gameId, pitchingLines(rows), plays)
       ).map(line => ({
@@ -1302,6 +1311,7 @@ export function teamRoutes(
         shortName: names.get(line.userId) ?? 'Unknown',
         countedDivisionId: lineDivision(line.teamId),
         ip: inningsPitched(line.outs),
+        lbfp: lbfp.get(line.userId) ?? null,
         rates: pitchingRates(line)
       }))
       const lines = await boxScoreOrder(db, gameId, battingLines(rows), plays)

@@ -1,4 +1,12 @@
 import {
+  ADVANCED_BATTING_RATES,
+  ADVANCED_PITCHING_RATES,
+  emptyAdvancedStats,
+  PITCHING_RISP_EXACT,
+  RISP_BATTING_RATES,
+  RISP_PITCHING_RATES
+} from '../common/advancedStats'
+import {
   API_KEY_AREAS,
   API_KEY_CREATE_WINDOW_MIN,
   API_KEY_CREATES_PER_WINDOW,
@@ -146,6 +154,52 @@ const statIdentity = {
       "On a box score, the division the line counts in: its team's division in the game's season, else the game's own; null for a game in no division. A batting line's `divisionAvg` is its average there."
   }
 }
+/** A field per name, each of one type. */
+function fieldsOf(
+  names: readonly string[],
+  type: string | string[]
+): Record<string, object> {
+  return Object.fromEntries(names.map(name => [name, { type }]))
+}
+/** One side's `advanced`: its counts, its rates, and both again in `risp`. */
+function advancedSchema(
+  counts: Record<string, object>,
+  rates: readonly string[],
+  risp: Record<string, object>,
+  rispRates: readonly string[],
+  description: string
+): object {
+  const ratesSchema = (names: readonly string[]): object => ({
+    type: 'object',
+    description:
+      'Each absent when it divides by nothing. A share is from 0 to 1.',
+    properties: fieldsOf(names, 'number')
+  })
+  return {
+    type: ['object', 'null'],
+    description,
+    properties: {
+      ...counts,
+      rates: ratesSchema(rates),
+      risp: {
+        type: 'object',
+        description:
+          'The same over the plate appearances that began with a runner on second or third.',
+        properties: { ...risp, rates: ratesSchema(rispRates) }
+      }
+    }
+  }
+}
+const { batting: advancedBatting, pitching: advancedPitching } =
+  emptyAdvancedStats()
+const integersOf = ({
+  risp,
+  ...counts
+}: {
+  risp: object
+}): Record<string, object> => fieldsOf(Object.keys(counts), 'integer')
+const ADVANCED_WHEN =
+  'Only with `advanced=true`: null when none of the games has been counted yet.'
 const battingSchema = {
   type: 'object',
   required: ['userId', 'teamId', ...battingCounts, 'rates'],
@@ -167,8 +221,23 @@ const battingSchema = {
           { type: 'number' }
         ])
       )
-    }
+    },
+    advanced: advancedSchema(
+      {
+        ...integersOf(advancedBatting),
+        ...fieldsOf(['ci', 'xbh', 'tb'], 'integer')
+      },
+      ADVANCED_BATTING_RATES,
+      fieldsOf([...Object.keys(advancedBatting.risp), 'tb'], 'integer'),
+      RISP_BATTING_RATES,
+      ADVANCED_WHEN
+    )
   }
+}
+const lbfpSchema = {
+  type: ['integer', 'null'],
+  description:
+    "The pitcher's pitch count at the first pitch to the last batter he threw to. Only on one game's line, and null where that game's pitches are not all recorded."
 }
 const pitchingSchema = {
   type: 'object',
@@ -184,8 +253,26 @@ const pitchingSchema = {
       properties: Object.fromEntries(
         ['era', 'whip', 'baa', 'sbPct'].map(name => [name, { type: 'number' }])
       )
-    }
+    },
+    lbfp: lbfpSchema,
+    advanced: advancedSchema(
+      integersOf(advancedPitching),
+      ADVANCED_PITCHING_RATES,
+      {
+        ...fieldsOf(Object.keys(advancedPitching.risp), 'integer'),
+        ...fieldsOf(PITCHING_RISP_EXACT, ['integer', 'null'])
+      },
+      RISP_PITCHING_RATES,
+      ADVANCED_WHEN
+    )
   }
+}
+const advancedParam = {
+  name: 'advanced',
+  in: 'query',
+  schema: { type: 'string', enum: ['true'] },
+  description:
+    'Answer each line with `advanced`: the counts and rates of its plate appearances, pitches and batted balls'
 }
 const standingsSchema = {
   type: 'object',
@@ -2644,6 +2731,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                           ip: { type: 'string' },
                           current: { type: 'boolean' },
                           pc: { type: ['integer', 'null'] },
+                          lbfp: lbfpSchema,
                           hbp: { type: ['integer', 'null'] },
                           strikes: { type: ['integer', 'null'] },
                           ...Object.fromEntries(
@@ -7787,7 +7875,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             ' ' +
             'No query preserves the totals response used by installed clients. ' +
             'Without `view`, the answer also carries `statFlags`, which counts the game\u2019s locked rules keep (stealing, hitBatter, bunting, balk, wildPitch, illegalPitch, homeRunLimit, sacrificeSlap, mba), and `teamLines`, a row per side `{ teamId, r, er, autoOuts }` of the runs charged to the fielding team rather than a pitcher (empty before the game is built). ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none. ' +
+            'Each pitching line has `lbfp`, the pitch count at the first pitch to the last batter, null where the line is two rows\u2019 or the pitches are not all recorded.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -8026,7 +8115,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'span more than one opponent division class, is a row per class ' +
             'and division `{ class, divisionId, divisionName, startAt, ab, h, ' +
             'roe, mba }`. ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none. ' +
+            'A pitching line in a `by` `game` split has `lbfp`, the pitch count at the first pitch to the last batter; no other line here does. With `advanced=true` every line has `advanced`.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
@@ -8043,6 +8133,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'integer' },
               description: 'Only games played in this calendar year'
             },
+            advancedParam,
             {
               name: 'opponentDivisionId',
               in: 'query',
@@ -11069,7 +11160,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'it. With `withFlags=true` the answer is `{ lines, statFlags }` ' +
             'instead, each batting line with `byOpponentDivision` where its ' +
             'games span more than one opponent division class. ' +
-            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none. ' +
+            'With `advanced=true` every line has `advanced`.',
           security: [{ bearer: [] }],
           parameters: [
             teamIdParam,
@@ -11097,7 +11189,8 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'string', enum: ['true'] },
               description:
                 'Answer `{ lines, statFlags }` rather than the array installed apps read'
-            }
+            },
+            advancedParam
           ],
           responses: {
             200: { description: 'A row per player' },
