@@ -72,6 +72,8 @@ async function* yieldRows(rows: Candidate[]): AsyncGenerator<Candidate> {
   yield* rows
 }
 
+// A site administrator is asked for no team that some group keeps: no request
+// is left out of what they read.
 describe('inbox orchestration keeps wording behind selection', () => {
   beforeEach(() => {
     mock.method(rights, 'currentActor', async () => actor)
@@ -87,7 +89,6 @@ describe('inbox orchestration keeps wording behind selection', () => {
   it('filters held requests before listing or opening an inbox item, even for an administrator', async () => {
     await withQueryReplies(
       [
-        ['from "teams"', []],
         [
           'from "group_requests"',
           [],
@@ -124,7 +125,7 @@ describe('inbox orchestration keeps wording behind selection', () => {
       title: 'Current title',
       description: 'Current text'
     }))
-    await withQueryReplies([['teams', []]], async db => {
+    await withQueryReplies([], async db => {
       const result = await inbox(db, actor, { limit: 1 }, clock)
       expect(result.items).length(1)
       expect(result.hasPending).equals(true)
@@ -137,7 +138,6 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(pages, 'informationPages', () => yieldRows([]))
     await withQueryReplies(
       [
-        ['teams', []],
         ['notification_events', [{ waiting: 1, expiry: now }]],
         ['group_requests', [{ expiry: null }]]
       ],
@@ -161,7 +161,6 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(pages, 'informationPages', () => yieldRows([]))
     await withQueryReplies(
       [
-        ['teams', []],
         ['notification_events', [{ waiting: 0, expiry: null }]],
         ['group_requests', [{ expiry: now }]]
       ],
@@ -182,7 +181,6 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(pages, 'requestPages', () => yieldRows([]))
     await withQueryReplies(
       [
-        ['teams', []],
         ['notification_events', [{ waiting: 0, expiry: null }]],
         ['group_requests', [{ expiry: null }]]
       ],
@@ -273,7 +271,6 @@ describe('inbox orchestration keeps wording behind selection', () => {
     }))
     await withQueryReplies(
       [
-        ['teams', []],
         ['notification_events', [{ waiting: 0, expiry: null }]],
         ['group_requests', [{ expiry: null }]]
       ],

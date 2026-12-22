@@ -2,6 +2,7 @@ import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import { isOpenSideTeam } from '../games/namedSides'
 
 /**
  * The leagues, seasons and teams a reader's search can find people in: their
@@ -138,8 +139,9 @@ export function reachTeamsSql(reach: SearchReach): RawBuilder<unknown> {
     inside_teams as (
       select id from reach_teams
       union
-      select team_id from season_team_parents
-        where season_id in (select id from reach_seasons)
+      select p.team_id from season_team_parents p
+        join teams t on t.id = p.team_id and not ${isOpenSideTeam('t')}
+        where p.season_id in (select id from reach_seasons)
       union
       select team_id from season_teams
         where active and season_id in (select id from reach_seasons)
@@ -147,6 +149,7 @@ export function reachTeamsSql(reach: SearchReach): RawBuilder<unknown> {
       select id from teams where league_id in (select id from reach_leagues)
       union
       select st.team_id from season_team_parents st
+        join teams t on t.id = st.team_id and not ${isOpenSideTeam('t')}
         join seasons s on s.id = st.season_id
         where s.league_id in (select id from reach_leagues)
     )`

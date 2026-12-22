@@ -2,12 +2,14 @@ import { type Kysely, sql } from 'kysely'
 
 import type { SeasonResult, SeasonTeam } from '../../common/seasonStandings'
 import type { Database } from '../db/database'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 
 /**
  * Owned children, competition members and committed participants share one
  * read-only list. A team's `exhibition` flag is the one its season admin set.
  * A team's games are counted in one grouped read, so the list never reads the
- * season's game rows.
+ * season's game rows. The placeholder of a game scored against TBD is no
+ * team of the season; once renamed it is one its games are played against.
  */
 export async function seasonParticipants(
   db: Kysely<Database>,
@@ -33,8 +35,10 @@ export async function seasonParticipants(
     .execute()
   const parents = await db
     .selectFrom('season_team_parents')
+    .innerJoin('teams', 'teams.id', 'season_team_parents.team_id')
     .select('team_id')
     .where('season_id', '=', seasonId)
+    .where(eb => eb.not(isOpenSideTeam()))
     .execute()
   const flagged = new Set(
     (
@@ -85,6 +89,7 @@ export async function seasonParticipants(
           ])
           .where('id', 'in', ids)
           .where('merged_into', 'is', null)
+          .where(eb => eb.not(isTbdPlaceholder()))
           .orderBy('name')
           .orderBy('id')
           .execute()
@@ -158,8 +163,10 @@ export async function seasonParticipantCounts(
     .union(
       db
         .selectFrom('season_team_parents')
+        .innerJoin('teams', 'teams.id', 'season_team_parents.team_id')
         .select(['season_id as seasonId', 'team_id as teamId'])
         .where('season_id', 'in', seasonIds)
+        .where(eb => eb.not(isOpenSideTeam()))
     )
     .union(
       db
@@ -184,6 +191,7 @@ export async function seasonParticipantCounts(
     .select('participants.seasonId')
     .select(eb => eb.fn.countAll().as('teams'))
     .where('teams.merged_into', 'is', null)
+    .where(eb => eb.not(isTbdPlaceholder()))
     .groupBy('participants.seasonId')
     .execute()
   return new Map(

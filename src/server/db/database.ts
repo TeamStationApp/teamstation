@@ -175,9 +175,12 @@ export interface SeasonsTable {
   updated_at: Timestamp
 }
 
-/** Where a team row came from. */
+/**
+ * Where a team row came from. `openSide`: a game's first scoring write, for a
+ * side whose team was not known (`games/openSides.ts`).
+ */
 export type TeamCreatedFrom =
-  'import' | 'peertube' | 'manual' | 'videoTitle' | 'api'
+  'import' | 'peertube' | 'manual' | 'videoTitle' | 'api' | 'openSide'
 
 export interface TeamsTable {
   player_name_privacy: Generated<string | null>

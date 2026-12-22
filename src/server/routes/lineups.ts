@@ -106,7 +106,7 @@ import {
 import { requireNamedSides } from '../games/namedSides'
 import {
   filledTeamId,
-  fillSeenOpenSides,
+  fillOpenSides,
   namedSideMay,
   withOpenSidesFilled,
   withVisibleOpenSidesFilled
@@ -627,7 +627,7 @@ export function lineupRoutes(
         db,
         gameId,
         async trx =>
-          await fillSeenOpenSides(
+          await fillOpenSides(
             trx,
             gameId,
             actor,
