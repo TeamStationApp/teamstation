@@ -66,11 +66,13 @@ const FadingCopy = React.memo(function FadingCopy({
   copy,
   leaving,
   anchor,
+  fill,
   onGone
 }: {
   copy: Copy
   leaving: boolean
   anchor: Anchor
+  fill: boolean
   onGone: (id: string) => void
 }): React.ReactElement {
   const { id, source, enters } = copy
@@ -108,7 +110,9 @@ const FadingCopy = React.memo(function FadingCopy({
         if (!leaving) width.current = event.nativeEvent.layout.width
       }}
       style={[
+        fill && FILLS,
         leaving && OVER[anchor],
+        leaving && fill && TO_FOOT,
         leaving &&
           anchor !== 'stretch' &&
           width.current != null && { width: width.current },
@@ -132,6 +136,7 @@ export function CrossFade({
   appear = false,
   anchor = 'stretch',
   hold = false,
+  fill = false,
   style,
   children
 }: {
@@ -151,6 +156,8 @@ export function CrossFade({
    * press, whose handlers would be held back with them.
    */
   hold?: boolean
+  /** Each copy is as tall as the box, whose height its `style` gives it. */
+  fill?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -204,6 +211,7 @@ export function CrossFade({
           copy={copy}
           leaving={index > 0}
           anchor={anchor}
+          fill={fill}
           onGone={gone}
         />
       ))}
@@ -217,6 +225,8 @@ export function CrossFade({
  */
 const UNREACHABLE: Record<string, boolean> =
   Platform.OS === 'web' ? { inert: true } : {}
+const FILLS: ViewStyle = { flex: 1 }
+const TO_FOOT: ViewStyle = { bottom: 0 }
 const OVER: Record<Anchor, ViewStyle> = {
   stretch: { position: 'absolute', top: 0, left: 0, right: 0 },
   start: { position: 'absolute', top: 0, left: 0 },
