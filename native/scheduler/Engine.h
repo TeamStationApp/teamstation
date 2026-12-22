@@ -89,8 +89,17 @@ struct Field {
 
 enum class Doubleheaders { Never, IfNecessary, Allowed };
 
+// A division's priority on a field it was given none for, in tenths, and the
+// most priority levels a build solves (`FIELD_RANK.min` and
+// `MAX_PRIORITY_LEVELS` in src/common/autoScheduler/fieldRanks.ts).
+constexpr int kLeastRank = 10;
+constexpr size_t kMaxLevels = 6;
+
 struct Settings {
   std::vector<int> fieldIds;
+  // Its priority on each field, by the field's number, in tenths; 0 on a
+  // field it does not use.
+  std::vector<int> fieldRank;
   int fieldSize = 0;
   int gameMinutes = 0;
   int bufferMinutes = 0;
@@ -242,6 +251,9 @@ struct Slot {
   Instant start = 0;
   Instant end = 0;
   int scarcity = 0;
+  // The division's priority on the field, in tenths. A crossover takes its
+  // home team's division's slot, and so its priority.
+  int rank = 0;
   bool onGrid = false;
 };
 
@@ -357,6 +369,9 @@ struct RunContext {
   std::vector<bool> active;  // per team, in a partial run
   bool hasRequired = false;
   std::vector<Matchup> required;  // those of the run's divisions
+  // The field priority levels, highest first: the least priority of each, in
+  // tenths. Empty when every division has the same number on every field.
+  std::vector<int> levels;
 
   bool isActive(int team) const {
     return !input->partial ||
@@ -376,6 +391,8 @@ struct RunContext {
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input);
 int openSlots(const DivisionContext& division, int home, int away);
+// The levels of `RunContext::levels` (`priorityLevels` in fieldRanks.ts).
+std::vector<int> priorityLevels(const Input& input);
 // String.prototype.localeCompare's order for plain names.
 bool localeLess(const std::string& a, const std::string& b);
 // The selected fields that take the division's size, in the run's order.
@@ -583,7 +600,12 @@ constexpr int kPreference = 6;
 constexpr int kBookedOver = 7;
 // Crossovers beyond a team's first in a week.
 constexpr int kCrossSpread = 8;
-constexpr int kTerms = 9;
+// Games below each field priority level, the highest level's first.
+constexpr int kFieldRank = 9;
+constexpr int kTerms = 10;
+// A game below one level weighs more than this many less one below the next,
+// so levels are compared, never summed; its fifth power is still exact.
+constexpr double kLevelBase = 1500;
 using Score = std::array<double, kTerms>;
 using Order = std::vector<int>;
 extern const Order kTrueOrder;
@@ -645,11 +667,16 @@ class DivisionLedger {
   int placed = 0;
   int scarcity = 0;
   int bookedOver = 0;
+  // Its placed games below each of the run's field priority levels.
+  std::array<int, kMaxLevels> belowLevel{};
   // In the division's team order.
   std::vector<std::pair<int, TeamTally>> tallies;
 
  private:
+  void rank(const Slot& slot, int by);
+
   std::unordered_map<int, size_t> at_;
+  const std::vector<int>* levels_;
 };
 
 // One schedule: where each matchup went (-1 for no slot), and its score.
@@ -670,6 +697,19 @@ std::optional<Placement> placeFrom(const RunContext& context,
 // The best of the candidates, then the next best that places as many games,
 // books over no more, and differs enough from each already chosen.
 std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candidates);
+
+// Why a later option trails the first, as the request's caller hears it.
+struct Reason {
+  std::string term;
+  int team = -1;
+  int count = 0;
+  int games = 0;
+  int index = 0;
+  double more = 0;
+  std::optional<int> days;
+};
+// The first two of the terms, in the true order, that the option is worse in.
+std::vector<Reason> optionReasons(const Placement& option, const Placement& best);
 
 // ------------------------------------------------------------- the model
 
@@ -738,7 +778,8 @@ struct PhaseDetail {
 // One build's clock, events and time limit. The limit is one deadline,
 // `limitMs` after the first pausable solve starts. A solve that passes it
 // pauses (`pause`): continue sets a new deadline `limitMs` after the answer,
-// so the time spent waiting is not counted, and the solve carries on; use
+// so the time spent waiting is not counted, and the solve carries on (one
+// that has to start again gets its lost time back beside that); use
 // stops it with its incumbent, and the solve that follows gets a deadline
 // of its own; cancel ends the build.
 class Session {
@@ -760,6 +801,8 @@ class Session {
   bool due() const { return deadline_ >= 0 && now() >= deadline_; }
   // Emits the limit event and waits for the answer.
   Decision pause(Stage stage, std::optional<int> bestGames, int boundGames);
+  // Moves the deadline `ms` later: the time a solve started again lost.
+  void giveBack(double ms) { deadline_ += ms; }
   // The solves' time so far, less the time spent paused.
   double solvedMs() const;
   // Milliseconds left before the deadline; 0 when it is gone or not set.
