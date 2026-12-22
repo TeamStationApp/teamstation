@@ -760,6 +760,13 @@ describe('the API document', function () {
     expect(fields.seasonId.description).includes('naming the team')
     // No division renames a season of its own any more.
     expect(edit.description).not.includes('season of its own')
+    // A division's hard-hit speed: whole, in its range, or null for the default.
+    expect(fields.hardHitMph).deep.include({
+      type: ['integer', 'null'],
+      minimum: 30,
+      maximum: 120
+    })
+    expect(fields.hardHitMph.description).includes('the default, 50')
     // The group read says who may move a division between seasons.
     const groupRead = paths['/divisions/{id}'].get
     expect(groupRead.description).includes('`canChangeSeason`')
