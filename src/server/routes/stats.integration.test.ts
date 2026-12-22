@@ -16,11 +16,11 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { advancedWorld } from '../../test/advancedWorld'
 import {
   type CrossDivisionWorld,
   crossDivisionWorld
 } from '../../test/crossDivisionWorld'
-import { advancedWorld } from '../../test/advancedWorld'
 import { asUserId, mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Database } from '../db/database'
