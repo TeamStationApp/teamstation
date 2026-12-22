@@ -73,8 +73,13 @@ async function openExternal(
     await m.tapOn({ text: '^(Done|Close|Close Browser)$' })
   } else {
     // Android's browser decides from page text when its hierarchy has it,
-    // else from its URL bar against the opened URL.
-    await activeBrowser?.(url, marker)
+    // else from its URL bar against the opened URL. It is this branch's only
+    // check of the opened page, so a caller must pass it.
+    assert(
+      activeBrowser != null,
+      'Android needs activeBrowser to check the page'
+    )
+    await activeBrowser(url, marker)
     await m.pressKey({ key: 'BACK' })
   }
   await m.assertVisible({ ...composer, timeout: 10000 })
