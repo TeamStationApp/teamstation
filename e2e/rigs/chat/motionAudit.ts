@@ -17,8 +17,8 @@ import {
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import {
+  eachGrayFrame,
   frameTimes,
-  lumaDiffs,
   recordScreen,
   videoSize
 } from '../../core/video'
@@ -103,36 +103,31 @@ export function ownFlags(
 const REST_MS = 1000
 /** A mean luma change below this is a recording's own noise. */
 const NOISE = 0.04
-/** A change over fewer frames than this has no frames between its ends. */
-const MOVING_FRAMES = 4
-/** Changed frames further apart than this belong to two changes. */
-const SAME_MOVE_SECONDS = 0.12
+/** A frame beside the largest change that carries this much of it eases it. */
+const EASED_SHARE = 0.2
 
 /**
- * The longest run of changed frames between `from` and `to` (seconds):
- * `diffs[i]` compares the frame at `times[i + 1]` with the one before it.
+ * How a change looks in a recording, from the mean luma difference of each
+ * frame to the one before it. An eased move spreads over neighbouring frames,
+ * so the frames beside its largest step carry a good part of it; a snap is
+ * one large step with next to nothing on either side. It is coarse: two parts
+ * that change at once are read as one, so a snap beside a scroll or a keyboard
+ * is not found here. The recording itself is the evidence there.
  */
-export function longestMove(
-  times: number[],
-  diffs: number[],
-  from: number,
-  to: number
-): number {
-  let longest = 0
-  let run = 0
-  let last = Number.NEGATIVE_INFINITY
-  diffs.forEach((diff, i) => {
-    const at = times[i + 1]
-    if (at == null || at < from || at > to || diff < NOISE) return
-    run = at - last <= SAME_MOVE_SECONDS ? run + 1 : 1
-    last = at
-    longest = Math.max(longest, run)
-  })
-  return longest
-}
-
-export function verdictOf(moving: number): AuditRow['verdict'] {
-  return moving === 0 ? 'unseen' : moving < MOVING_FRAMES ? 'snaps' : 'moves'
+export function verdictOf(steps: number[]): {
+  verdict: AuditRow['verdict']
+  detail: string
+} {
+  const largest = Math.max(0, ...steps)
+  if (largest < NOISE)
+    return { verdict: 'unseen', detail: 'nothing on the screen changed' }
+  const at = steps.indexOf(largest)
+  const beside = Math.max(steps[at - 1] ?? 0, steps[at + 1] ?? 0)
+  const share = beside / largest
+  return {
+    verdict: share < EASED_SHARE ? 'snaps' : 'moves',
+    detail: `the largest step is ${largest.toFixed(1)} and the larger one beside it ${beside.toFixed(1)}`
+  }
 }
 
 interface PhoneChange {
@@ -180,7 +175,7 @@ export class MotionAudit {
         label,
         body
       )
-      this.judgeRecording(file, startedAtMs)
+      await this.judgeRecording(file, startedAtMs)
     } catch (error) {
       // What the target cannot do blocks the scenario, never one step of it.
       if (error instanceof BlockedError) throw error
@@ -287,29 +282,36 @@ export class MotionAudit {
     })
   }
 
-  /**
-   * A snap is a change over one to three frames. A recording cannot tell one
-   * moving part from another, so a change beside a longer one (a keyboard)
-   * reads as moving: the recording itself is the evidence there.
-   */
-  private judgeRecording(file: string, startedAtMs: number): void {
+  /** Every frame against the one before it, below the clock and the battery. */
+  private async judgeRecording(
+    file: string,
+    startedAtMs: number
+  ): Promise<void> {
+    if (this.pending.length === 0) return
     const size = videoSize(file)
-    // Below the clock and the battery, which change by themselves.
-    const top = Math.round(size.height * 0.06)
+    const top = Math.round(size.height * 0.06) * size.width
     const times = frameTimes(file)
-    const diffs = lumaDiffs(
-      { video: file },
-      { x: 0, y: top, w: size.width, h: size.height - top }
-    )
+    const steps: number[] = []
+    let before: Uint8Array | undefined
+    await eachGrayFrame(file, size, ({ data }) => {
+      let sum = 0
+      let count = 0
+      if (before != null)
+        // Every seventh pixel: a phone's frame has millions.
+        for (let i = top; i < data.length; i += 7) {
+          sum += Math.abs(data[i] - before[i])
+          count++
+        }
+      steps.push(count === 0 ? 0 : sum / count)
+      before = data.slice()
+    })
     for (const { change, easedBy, from, to } of this.pending) {
-      const moving = longestMove(
-        times,
-        diffs,
-        (from - startedAtMs) / 1000,
-        (to - startedAtMs) / 1000
+      const [start, end] = [from, to].map(at => (at - startedAtMs) / 1000)
+      const { verdict, detail } = verdictOf(
+        steps.filter((_, i) => times[i] >= start && times[i] <= end)
       )
-      this.add(change, easedBy, verdictOf(moving), [
-        `${moving} changed frame(s) in a row, ${((from - startedAtMs) / 1000).toFixed(1)} s to ${((to - startedAtMs) / 1000).toFixed(1)} s of ${file.split('/').at(-1)}`
+      this.add(change, easedBy, verdict, [
+        `${detail}, ${start.toFixed(1)} s to ${end.toFixed(1)} s of ${file.split('/').at(-1)}`
       ])
     }
   }

@@ -38,6 +38,7 @@ export class MediaTilesChat {
   private staged = 0
   /** The device's own pixels in one point, as its hierarchy gives bounds. */
   private unit = 1
+  private window = { width: 1, height: 1 }
 
   private constructor(
     readonly ctx: HarnessContext,
@@ -74,6 +75,13 @@ export class MediaTilesChat {
     assert(toggle != null, 'Attach must be on screen')
     // Attach is 44 points wide everywhere.
     chat.unit = toggle.width / 44
+    if (ui.web == null) {
+      const screen = flattenPublicHierarchy(await ui.m.hierarchy()).find(
+        node => node.bounds != null && node.bounds.width > 0
+      )?.bounds
+      assert(screen != null, 'The app’s window must have a frame')
+      chat.window = screen
+    }
     return chat
   }
 
@@ -162,6 +170,11 @@ export class MediaTilesChat {
     return flattenPublicHierarchy(await this.m.hierarchy()).find(
       node => node.id === id && node.bounds != null
     )?.bounds
+  }
+
+  /** A place on a phone's screen as a swipe takes it: shares of the window. */
+  share(x: number, y: number): string {
+    return `${((100 * x) / this.window.width).toFixed(2)}%,${((100 * y) / this.window.height).toFixed(2)}%`
   }
 
   /** `points` in the units `bounds` answers in. */

@@ -949,11 +949,11 @@ async function motionSteps(
       const y = Math.round(box.y + box.height / 2)
       const x = Math.round(box.x + box.width / 3)
       await audit.change('swipe-lets-go', 2, async () => {
-        await m.dragAndDrop({
-          from: { point: `${x},${y}` },
-          to: { point: `${Math.round(x + chat.points(40))},${y}` },
-          holdDuration: 10,
-          duration: 500
+        // Quick enough not to be a hold, and too short to be a reply.
+        await m.swipe({
+          start: chat.share(x, y),
+          end: chat.share(x + chat.points(40), y),
+          duration: 250
         })
       })
     }
