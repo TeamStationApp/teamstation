@@ -6001,6 +6001,8 @@ describe('practice preview client', () => {
     expect(progress).deep.equals([
       'phase-start preparing',
       'phase preparing',
+      'phase-start practices',
+      'phase practices',
       'phase-start upload',
       'phase upload'
     ])

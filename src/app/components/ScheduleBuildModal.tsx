@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -13,14 +21,14 @@ import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import type { PracticePreview } from '../../common/practicePreviews'
 import type {
+  BuildLimit,
   BuildSession,
   PreviewRequest,
   SchedulePreview
 } from '../../common/schedulePreviews'
 import {
   type EngineDecision,
-  EngineFailureError,
-  type EngineLimit
+  EngineFailureError
 } from '../../common/scheduler/wire'
 import { developBuild } from '../platform/developBuild'
 import {
@@ -28,16 +36,23 @@ import {
   type BuildLogAction,
   FULL_LOG,
   FULL_LOG_BREAK,
+  type GamesReached,
+  leaguesText,
   limitText,
   lineText,
   logClock,
   logReducer,
+  type PracticeReached,
+  reachedAt,
   startLog,
   ticking
 } from '../scheduling/buildLog'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
+import { Reveal } from './Reveal'
+import { useMotionPreference } from './useMotionPreference'
 
 /** Where a build stands, as the modal shows it. */
 export type ScheduleBuildState =
@@ -50,15 +65,11 @@ export type ScheduleBuildState =
        */
       awaitingFirst?: boolean
     }
-  | {
-      /** The solver's time limit passed before it proved its best. */
-      kind: 'limit'
-      /** The solve time so far, not counting time spent waiting here. */
-      solvedMs: number
-      /** The best schedule's games, or null while none has been found. */
-      bestGames: number | null
-      boundGames: number
-    }
+  /**
+   * The build's time limit passed: before the solver proved its best
+   * schedule, or before every week's practices were placed.
+   */
+  | ({ kind: 'limit' } & (GamesReached | PracticeReached))
   | { kind: 'noSolver'; reason: string }
   | { kind: 'failed'; message: string }
 
@@ -77,22 +88,46 @@ export const LOG_ROWS = 4
  * its log in a box four lines high, as a terminal shows it (the first line
  * on the bottom row, each new one pushing the others up, scrolled smoothly),
  * with each running step's time ticking each second; Cancel while it runs;
- * and, at the time limit, whether to go on. A new line, or a line that grows
- * while the box is at its foot, scrolls back to the foot; scrolled up, the
- * admin can read earlier lines until the next one comes. The whole log, every
- * step's start and end, is also in the modal for tests and timing logs to
- * read, hidden from screen readers: on the web always, and on a phone only in
- * a develop build, `driverLog`.
+ * and, at the time limit, whether to go on. What the card says under its
+ * title and the question's buttons grow into it and shrink out of it, and a
+ * title, a step's line or a button that takes another's place fades into it.
+ * With Reduce Motion on the card neither grows nor moves: as it was, it fades
+ * out where it stood, and as it is now, it fades in at its own size. A new
+ * line, or a line that grows while the box is at its foot, scrolls back to the
+ * foot; scrolled up, the admin can read earlier lines until the next one
+ * comes. The whole log, every step's start and end, is also in the modal for
+ * tests and timing logs to read, hidden from screen readers: on the web
+ * always, and on a phone only in a develop build, `driverLog`.
  */
-export function ScheduleBuildModal({
-  state,
-  log,
-  onCancel,
-  onContinue,
-  onUse,
-  onClose,
-  driverLog = developBuild
-}: {
+export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const reduced = useMotionPreference(true)
+  const { state, onCancel, onClose } = props
+  // With Reduce Motion on, each change of what the card holds besides its log
+  // draws a new one. With motion on it stays the one card, whose parts move.
+  const holds = [titleOf(state), messageOf(state)].join('\n')
+  const card = useRef({ holds, swaps: 0 })
+  if (card.current.holds !== holds)
+    card.current = { holds, swaps: card.current.swaps + (reduced ? 1 : 0) }
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible
+      onRequestClose={endedIn(state) ? onClose : onCancel}
+    >
+      <View style={styles.scrim}>
+        <InPlaceFade id={String(card.current.swaps)} fill style={styles.cards}>
+          <View style={styles.middle}>
+            <BuildCard {...props} />
+          </View>
+        </InPlaceFade>
+      </View>
+    </Modal>
+  )
+}
+
+interface BuildCardProps {
   state: ScheduleBuildState
   log: BuildLog
   onCancel: () => void
@@ -105,7 +140,43 @@ export function ScheduleBuildModal({
    * native whole on every line, so a stable build never carries it.
    */
   driverLog?: boolean
-}): React.ReactElement {
+}
+
+const endedIn = (state: ScheduleBuildState): boolean =>
+  state.kind === 'noSolver' || state.kind === 'failed'
+
+/** The card's title. */
+const titleOf = (state: ScheduleBuildState): string =>
+  state.kind === 'building'
+    ? 'Building schedule'
+    : state.kind === 'limit'
+      ? 'Time limit reached'
+      : state.kind === 'noSolver'
+        ? 'This device can’t run the scheduler'
+        : 'The schedule couldn’t be built'
+
+/** What the card says under its title, if anything. */
+const messageOf = (state: ScheduleBuildState): string | undefined =>
+  state.kind === 'limit'
+    ? limitText(state)
+    : state.kind === 'noSolver'
+      ? state.reason
+      : state.kind === 'failed'
+        ? state.message
+        : state.awaitingFirst === true
+          ? AWAITING_FIRST
+          : undefined
+
+/** The card itself, with its log. */
+function BuildCard({
+  state,
+  log,
+  onCancel,
+  onContinue,
+  onUse,
+  onClose,
+  driverLog = developBuild
+}: BuildCardProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const box = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -127,6 +198,8 @@ export function ScheduleBuildModal({
   const atFoot = useRef(true)
   const scrolledTo = useRef(0)
   const scrolledY = useRef(0)
+  // Whether the box has been laid out, and stands at its lines' foot.
+  const placed = useRef(false)
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const up = contentOffset.y < scrolledY.current
@@ -145,99 +218,85 @@ export function ScheduleBuildModal({
     if (lines.length === scrolledTo.current && !atFoot.current) return
     scrolledTo.current = lines.length
     atFoot.current = true
-    box.current?.scrollToEnd({ animated: true })
+    // A card first drawn with lines in its log starts at their foot.
+    box.current?.scrollToEnd({ animated: placed.current })
+    placed.current = true
   }
-  const title =
-    state.kind === 'building'
-      ? 'Building schedule'
-      : state.kind === 'limit'
-        ? 'Time limit reached'
-        : state.kind === 'noSolver'
-          ? 'This device can’t run the scheduler'
-          : 'The schedule couldn’t be built'
-  const ended = state.kind === 'noSolver' || state.kind === 'failed'
+  const title = titleOf(state)
+  const message = messageOf(state)
+  const ended = endedIn(state)
+  const gap = theme.rem(CARD_GAP_REM)
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible
-      onRequestClose={ended ? onClose : onCancel}
+    <View
+      style={styles.card}
+      accessibilityViewIsModal
+      testID="schedule-build-modal"
     >
-      <View style={styles.scrim}>
-        <View
-          style={styles.card}
-          accessibilityViewIsModal
-          testID="schedule-build-modal"
-        >
+      <Reveal resizes>
+        <InPlaceFade id={title} hold>
           <Text accessibilityRole="header" style={styles.heading}>
             {title}
           </Text>
-          {state.kind === 'building' && state.awaitingFirst === true && (
-            <Text style={styles.text}>{AWAITING_FIRST}</Text>
-          )}
-          {state.kind === 'limit' && (
-            <Text style={styles.text}>{limitText(state)}</Text>
-          )}
-          {state.kind === 'noSolver' && (
-            <Text style={styles.text}>{state.reason}</Text>
-          )}
-          {state.kind === 'failed' && (
-            <Text style={styles.text}>{state.message}</Text>
-          )}
-          <ScrollView
-            ref={box}
-            style={styles.log}
-            testID="schedule-build-log"
-            scrollEventThrottle={50}
-            onScroll={onScroll}
-            onContentSizeChange={onContentSizeChange}
-          >
-            {/* A box of space above the lines: the first sits on the bottom
-                row, and each new one scrolls the rest up. */}
-            <View style={styles.logRoom} />
-            <LogLines log={log} style={styles.line} />
-          </ScrollView>
-          {/* The whole log, for the drivers, never for a screen reader. The
-              web's drivers read the page's text content, so there it is a
-              text the page never lays out: find in page, a selection, a copy
-              and a screen reader all pass over it. A phone's read the
-              accessibility tree, which
-              leaves out what screen readers are told to skip, so there it is
-              the test id of an empty view: one with no text or label, which
-              VoiceOver and TalkBack pass over and never read the id of;
-              only a develop build's, as a stable build has no drivers. */}
-          {web ? (
-            <Text
-              testID="schedule-build-log-full"
-              aria-hidden
-              selectable={false}
-              style={styles.fullLogText}
-            >
-              {full}
-            </Text>
-          ) : (
-            carried && (
-              <View testID={full} collapsable={false} style={styles.fullLog} />
-            )
-          )}
-          {state.kind === 'limit' && (
-            <>
-              <Button label="Continue processing" onPress={onContinue} />
-              <Button
-                label="Use this schedule"
-                kind="secondary"
-                onPress={onUse}
-              />
-            </>
-          )}
-          {ended ? (
-            <Button label="Close" kind="secondary" onPress={onClose} />
-          ) : (
-            <Button label="Cancel" kind="secondary" onPress={onCancel} />
-          )}
-        </View>
-      </View>
-    </Modal>
+        </InPlaceFade>
+      </Reveal>
+      <Reveal shown={message != null} resizes gapBefore={gap}>
+        {message != null && (
+          <InPlaceFade id={message} hold>
+            <Text style={styles.text}>{message}</Text>
+          </InPlaceFade>
+        )}
+      </Reveal>
+      <ScrollView
+        ref={box}
+        style={styles.log}
+        testID="schedule-build-log"
+        scrollEventThrottle={50}
+        onScroll={onScroll}
+        onContentSizeChange={onContentSizeChange}
+      >
+        {/* A box of space above the lines: the first sits on the bottom row,
+            and each new one scrolls the rest up. */}
+        <View style={styles.logRoom} />
+        <LogLines log={log} style={styles.line} />
+      </ScrollView>
+      {/* The whole log, for the drivers, never for a screen reader. The web's
+          drivers read the page's text content, so there it is a text the page
+          never lays out: find in page, a selection, a copy and a screen reader
+          all pass over it. A phone's read the accessibility tree, which leaves
+          out what screen readers are told to skip, so there it is the test id
+          of an empty view: one with no text or label, which VoiceOver and
+          TalkBack pass over and never read the id of; only a develop build's,
+          as a stable build has no drivers. */}
+      {web ? (
+        <Text
+          testID="schedule-build-log-full"
+          aria-hidden
+          selectable={false}
+          style={styles.fullLogText}
+        >
+          {full}
+        </Text>
+      ) : (
+        carried && (
+          <View testID={full} collapsable={false} style={styles.fullLog} />
+        )
+      )}
+      <Reveal
+        shown={state.kind === 'limit'}
+        gapBefore={gap}
+        style={styles.answers}
+      >
+        <Button label="Continue processing" onPress={onContinue} />
+        <Button label="Use this schedule" kind="secondary" onPress={onUse} />
+      </Reveal>
+      <InPlaceFade id={ended ? 'close' : 'cancel'}>
+        <Button
+          label={ended ? 'Close' : 'Cancel'}
+          kind="secondary"
+          onPress={ended ? onClose : onCancel}
+        />
+      </InPlaceFade>
+    </View>
   )
 }
 
@@ -270,11 +329,126 @@ function LogLines({
   return (
     <>
       {lines.map((line, i) => (
-        <Text key={i} selectable style={style}>
-          {lineText(line)}
-        </Text>
+        <LogLineText
+          key={i}
+          words={line.text}
+          text={lineText(line)}
+          style={style}
+        />
       ))}
     </>
+  )
+}
+
+/**
+ * One line of the box. Its new words (a step's end, a practice build's next
+ * week) fade in where its old ones stood; its clock ticks in place.
+ */
+const LogLineText = memo(function LogLineText({
+  words,
+  text,
+  style
+}: {
+  /** What the line says without its time. */
+  words: string
+  text: string
+  style: ReturnType<typeof getStyles>['line']
+}): React.ReactElement {
+  return (
+    <InPlaceFade id={words}>
+      <Text selectable style={style}>
+        {text}
+      </Text>
+    </InPlaceFade>
+  )
+})
+
+/** A build as its window draws it. */
+interface BuildShown {
+  state: ScheduleBuildState
+  log: BuildLog
+}
+
+/**
+ * What a screen's build window shows, kept apart from the screen: each line
+ * of the log draws the window alone, not every grid or game behind it.
+ */
+class BuildRecord {
+  private now: BuildShown | undefined
+  private readonly listeners = new Set<() => void>()
+  /** Called once the window has drawn what was shown before it was set. */
+  private painted: (() => void) | undefined
+
+  readonly read = (): BuildShown | undefined => this.now
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+      // A window that has gone draws nothing more.
+      if (this.listeners.size === 0) this.handleDrawn()
+    }
+  }
+
+  show(shown: BuildShown | undefined): void {
+    if (shown === this.now) return
+    this.now = shown
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  /** The log after `action`, now; and the state, when given. */
+  log(
+    action: BuildLogAction,
+    state?: (current: ScheduleBuildState) => ScheduleBuildState
+  ): void {
+    const { now } = this
+    if (now == null) return
+    this.show({
+      state: state == null ? now.state : state(now.state),
+      log: logReducer(now.log, action)
+    })
+  }
+
+  close(): void {
+    this.show(undefined)
+  }
+
+  /** The window has drawn what it was last shown. */
+  handleDrawn(): void {
+    const { painted } = this
+    this.painted = undefined
+    painted?.()
+  }
+
+  /**
+   * Waits until the window has drawn what is logged now: a finished build's
+   * last line, the upload's end, is put on screen (and so in the full log the
+   * drivers keep) before the window closes.
+   */
+  async drawn(): Promise<void> {
+    const { now } = this
+    if (now == null || this.listeners.size === 0) return
+    await new Promise<void>(resolve => {
+      this.painted = resolve
+      this.show({ ...now })
+    })
+  }
+}
+
+/** The window of a screen's builds: nothing until one runs. */
+function BuildWindow({
+  record,
+  ...answers
+}: Pick<BuildCardProps, 'onCancel' | 'onContinue' | 'onUse' | 'onClose'> & {
+  record: BuildRecord
+}): React.ReactElement | null {
+  const shown = useSyncExternalStore(record.subscribe, record.read, record.read)
+  useEffect(() => {
+    record.handleDrawn()
+  }, [record, shown])
+  if (shown == null) return null
+  return (
+    <ScheduleBuildModal {...answers} state={shown.state} log={shown.log} />
   )
 }
 
@@ -286,79 +460,63 @@ function LogLines({
  * is then handed back; at the time limit the admin chooses to go on, use the
  * best schedule found, or cancel. A refusal with details for the screen,
  * such as divisions that already have games, is thrown for it to answer.
+ * `modal` stays the same element, and draws itself as the build goes on.
  */
 export function useScheduleBuild(
   client: TeamStationClient,
   leagueId: string
 ): {
-  run: (request: PreviewRequest) => Promise<SchedulePreview | undefined>
+  /** With `over`, a run of several leagues, whose log says so first. */
+  run: (
+    request: PreviewRequest,
+    over?: { leagues: number; groups: number }
+  ) => Promise<SchedulePreview | undefined>
   runPractices: (divisionIds: string[]) => Promise<PracticePreview | undefined>
   running: boolean
-  modal: React.ReactElement | null
+  modal: React.ReactElement
 } {
-  const [shown, setShown] = useState<{
-    state: ScheduleBuildState
-    log: BuildLog
-  }>()
+  const [record] = useState(() => new BuildRecord())
   const [running, setRunning] = useState(false)
   const controller = useRef<AbortController>(undefined)
   const decide = useRef<(decision: EngineDecision) => void>(undefined)
-  /** The log after `action`, now; and the state, when given. */
-  const logged = (
-    action: BuildLogAction,
-    state?: (current: ScheduleBuildState) => ScheduleBuildState
-  ): void => {
-    setShown(current =>
-      current == null
-        ? current
-        : {
-            state: state == null ? current.state : state(current.state),
-            log: logReducer(current.log, action)
-          }
-    )
-  }
-  const answer = (decision: EngineDecision): void => {
+  const answer = useCallback((decision: EngineDecision): void => {
     const resolve = decide.current
     decide.current = undefined
     resolve?.(decision)
-  }
+  }, [])
   // A screen that goes away mid-build cancels it: the engine stops (a
   // pause at the time limit is answered `cancel`), its preparation is
   // discarded, and nothing it built is handed back.
   const mounted = useRef(true)
-  // Called once the modal has shown what was logged before it was set: a
-  // finished build's last line, the upload's end, is put on screen (and so
-  // in the full log the drivers keep) before the modal closes.
-  const painted = useRef<() => void>(undefined)
-  useEffect(() => {
-    const resolve = painted.current
-    painted.current = undefined
-    resolve?.()
-  }, [shown])
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
       controller.current?.abort()
-      const resolve = decide.current
-      decide.current = undefined
-      resolve?.('cancel')
-      painted.current?.()
-      painted.current = undefined
+      answer('cancel')
+      record.handleDrawn()
     }
-  }, [])
+  }, [answer, record])
   const runBuild = useCallback(
     async <T,>(
-      invoke: (session: BuildSession) => Promise<T>
+      invoke: (session: BuildSession) => Promise<T>,
+      /** The log's first line, before any step's. */
+      note?: string
     ): Promise<T | undefined> => {
       if (controller.current != null) return undefined
       const abort = new AbortController()
       controller.current = abort
       setRunning(true)
-      setShown({ state: { kind: 'building' }, log: startLog(Date.now()) })
+      const at = Date.now()
+      const log = startLog(at)
+      record.show({
+        state: { kind: 'building' },
+        log:
+          note == null ? log : logReducer(log, { type: 'note', text: note, at })
+      })
       const show = (state: ScheduleBuildState): void => {
         if (!abort.signal.aborted && mounted.current)
-          logged({ type: 'stop', at: Date.now() }, () => state)
+          record.log({ type: 'stop', at: Date.now() }, () => state)
       }
       try {
         const preview = await invoke({
@@ -369,35 +527,29 @@ export function useScheduleBuild(
             const found =
               event.kind === 'phase' ||
               (event.kind === 'progress' && event.incumbentGames > 0)
-            logged({ type: 'event', event, at: Date.now() }, state =>
+            record.log({ type: 'event', event, at: Date.now() }, state =>
               found && state.kind === 'building' && state.awaitingFirst === true
                 ? { kind: 'building' }
                 : state
             )
           },
-          onLimit: async (limit: EngineLimit) =>
+          onLimit: async (limit: BuildLimit) =>
             await new Promise<EngineDecision>(resolve => {
               decide.current = resolve
               if (abort.signal.aborted || !mounted.current) return
-              logged({ type: 'pause', at: Date.now() }, () => ({
+              record.log({ type: 'pause', at: Date.now() }, () => ({
                 kind: 'limit',
-                solvedMs: limit.solvedMs,
-                bestGames: limit.bestGames,
-                boundGames: limit.boundGames
+                ...reachedAt(limit)
               }))
             })
         })
         // The upload's end is logged as the preview returns, so closing at
         // once would batch it away unseen: the modal closes a render later.
         // Only Cancel, which aborts, closes it before then.
-        if (mounted.current && !abort.signal.aborted)
-          await new Promise<void>(resolve => {
-            painted.current = resolve
-            setShown(current => (current == null ? current : { ...current }))
-          })
+        if (mounted.current && !abort.signal.aborted) await record.drawn()
         // The screen went away: nothing it built is handed back.
         if (!mounted.current) return undefined
-        setShown(undefined)
+        record.close()
         // A preview that comes back after Cancel was already stored, and the
         // server kept it, so it opens rather than lingering unseen.
         return preview
@@ -407,7 +559,7 @@ export function useScheduleBuild(
           (failure instanceof EngineFailureError &&
             failure.failure === 'canceled')
         ) {
-          if (mounted.current) setShown(undefined)
+          if (mounted.current) record.close()
           return undefined
         }
         if (
@@ -420,7 +572,7 @@ export function useScheduleBuild(
         if (failure instanceof HttpError && isRecord(failure.details)) {
           // A refusal the screen answers, such as divisions that already
           // have games.
-          setShown(undefined)
+          record.close()
           throw failure
         }
         show({
@@ -437,13 +589,19 @@ export function useScheduleBuild(
         if (mounted.current) setRunning(false)
       }
     },
-    []
+    [record]
   )
   const run = useCallback(
-    async (request: PreviewRequest) =>
+    async (
+      request: PreviewRequest,
+      over?: { leagues: number; groups: number }
+    ) =>
       await runBuild(
         async session =>
-          await client.buildSchedulePreview(leagueId, request, session)
+          await client.buildSchedulePreview(leagueId, request, session),
+        over != null && over.leagues > 1
+          ? leaguesText(over.leagues, over.groups)
+          : undefined
       ),
     [client, leagueId, runBuild]
   )
@@ -455,47 +613,49 @@ export function useScheduleBuild(
       ),
     [client, leagueId, runBuild]
   )
-  const modal =
-    shown == null ? null : (
-      <ScheduleBuildModal
-        state={shown.state}
-        log={shown.log}
+  const modal = useMemo(
+    () => (
+      <BuildWindow
+        record={record}
         onCancel={() => {
           controller.current?.abort()
           answer('cancel')
-          setShown(undefined)
+          record.close()
         }}
         onContinue={() => {
           answer('continue')
-          logged({ type: 'resume', at: Date.now() }, () => ({
+          record.log({ type: 'resume', at: Date.now() }, () => ({
             kind: 'building'
           }))
         }}
         onUse={() => {
           answer('use')
           const at = Date.now()
-          setShown(current => {
-            if (current == null) return current
-            const log = logReducer(current.log, { type: 'resume', at })
-            // With no schedule found yet, the engine waits for its first.
-            if (
-              current.state.kind === 'limit' &&
-              current.state.bestGames == null
-            )
-              return {
-                state: { kind: 'building', awaitingFirst: true },
-                log: logReducer(log, { type: 'note', text: USING_FIRST, at })
-              }
-            return { state: { kind: 'building' }, log }
-          })
+          const state = record.read()?.state
+          // With no schedule found yet, the engine waits for its first.
+          const waits =
+            state?.kind === 'limit' &&
+            'bestGames' in state &&
+            state.bestGames == null
+          record.log({ type: 'resume', at }, () =>
+            waits
+              ? { kind: 'building', awaitingFirst: true }
+              : { kind: 'building' }
+          )
+          if (waits) record.log({ type: 'note', text: USING_FIRST, at })
         }}
         onClose={() => {
-          setShown(undefined)
+          record.close()
         }}
       />
-    )
+    ),
+    [answer, record]
+  )
   return { run, runPractices, running, modal }
 }
+
+/** The space between the card's parts, in rem. */
+const CARD_GAP_REM = 0.75
 
 /** A log line's height, in rem: each row of the box. */
 const LINE_REM = 1.25
@@ -503,17 +663,17 @@ const LINE_REM = 1.25
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     padding: theme.rem(1),
     backgroundColor: theme.overlayBackgroundColor
   },
+  cards: { flex: 1 },
+  middle: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   card: {
     width: '100%',
     maxWidth: theme.rem(32),
     maxHeight: '80%',
     padding: theme.rem(1.5),
-    gap: theme.rem(0.75),
+    gap: theme.rem(CARD_GAP_REM),
     backgroundColor: theme.cardBackgroundColor,
     borderRadius: theme.rem(theme.radiusRem)
   },
@@ -527,6 +687,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
+  answers: { gap: theme.rem(CARD_GAP_REM) },
   log: { height: theme.rem(LINE_REM * LOG_ROWS), flexGrow: 0 },
   logRoom: { height: theme.rem(LINE_REM * LOG_ROWS) },
   line: {
