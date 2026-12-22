@@ -56,21 +56,52 @@ const swingingCodes = new Set(
   pitchCodes.filter(pitch => pitch.swingStatus).map(pitch => pitch.code)
 )
 
+const pitchesByCode = new Map(pitchCodes.map(pitch => [pitch.code, pitch]))
+
+/**
+ * Whether a recorded delivery was swung at, and missed. Null where the
+ * record cannot say: no code, a strike of unknown kind (`K`), or the
+ * scorer's dropped third strike.
+ */
+export function pitchSwing(
+  details: PitchDetails,
+  storedOutcome?: unknown
+): { swing: boolean; miss: boolean } | null {
+  if (!isRecordedPitch(details)) return null
+  const code = pitchCode(details)
+  const known = code == null ? undefined : pitchesByCode.get(code)
+  if (
+    known == null ||
+    code === 'K' ||
+    isUnaskedStrikeThree(details, storedOutcome)
+  )
+    return null
+  return { swing: known.swingStatus, miss: known.swingMissStatus }
+}
+
+/**
+ * The scorer's dropped-third-strike action records S without asking whether
+ * strike three was called or swung at.
+ */
+function isUnaskedStrikeThree(
+  details: PitchDetails,
+  storedOutcome: unknown
+): boolean {
+  return (
+    pitchCode(details) === 'S' &&
+    [storedOutcome, details.description, details.call?.description].includes(
+      'Dropped Third Strike'
+    )
+  )
+}
+
 /** Classify a completed strikeout identically for its batter and pitcher. */
 export function strikeoutLooking(
   details: PitchDetails,
   storedOutcome?: unknown
 ): number | null {
   const code = pitchCode(details)
-  // The scorer's dropped-third-strike action records S without asking whether
-  // strike three was called or swung at. Preserve that missing distinction.
-  if (
-    code === 'S' &&
-    [storedOutcome, details.description, details.call?.description].includes(
-      'Dropped Third Strike'
-    )
-  )
-    return null
+  if (isUnaskedStrikeThree(details, storedOutcome)) return null
   if (code === 'C') return 1
   // Automatic strikes are known non-swinging penalties, not called pitches.
   if (

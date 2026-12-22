@@ -78,6 +78,8 @@ function sources(dir) {
 // `withReaderNames` names a copy with the full names its reader may read, as
 // the Plays tab names the plays a socket edit adds. `importedRecord`'s
 // `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
+// `park`'s `DIRT_EDGE` is where the drawn infield's dirt ends, as the stats
+// judge a ball that reached the outfield.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
@@ -88,7 +90,8 @@ const READ_ONLY_EXPORTS = {
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: ['revealedSides', 'confirmedSides'],
   storedNames: ['namesIn', 'withNames'],
-  importedRecord: ['isTurnAtBat']
+  importedRecord: ['isTurnAtBat'],
+  park: ['DIRT_EDGE']
 }
 
 function imports(text) {
