@@ -72,6 +72,19 @@ describe('clientConfig.mjs', () => {
     )
   })
 
+  it('holds a local Android build’s fallback to the same hosts', () => {
+    const gradle = readFileSync(
+      path.join(__dirname, '../../android/app/build.gradle'),
+      'utf8'
+    )
+    const host = new URL(PRODUCTION_ORIGIN).host
+    assert.ok(
+      gradle.includes(
+        `appLinkHost == "${host}" ? "${PRODUCTION_WEB_HOST}" : appLinkHost`
+      )
+    )
+  })
+
   it('names the web sign-in’s host for the production app alone', () => {
     const production: string[] = xcconfigFor(
       { appOrigin: PRODUCTION_ORIGIN, appleTeamId: TEAM },
