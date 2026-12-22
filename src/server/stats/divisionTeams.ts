@@ -6,73 +6,89 @@ import type {
 } from '../../common/divisionStandings'
 import type { Database } from '../db/database'
 
+type Participant = DivisionTeam & {
+  activeMember: boolean
+  parentMember: boolean
+  /** Flagged as an exhibition team in this division. */
+  exhibition: boolean
+  divisionCategory: 'inSeason' | 'exhibition' | 'unscheduled'
+  /** Plays a non-exhibition game here, cancelled or not. */
+  playsInDivision: boolean
+}
+
+/** Rows by the division each is of. */
+function byDivision<R extends { division_id: string }>(
+  rows: readonly R[]
+): Map<string, R[]> {
+  const grouped = new Map<string, R[]>()
+  for (const row of rows) {
+    const list = grouped.get(row.division_id)
+    if (list == null) grouped.set(row.division_id, [row])
+    else list.push(row)
+  }
+  return grouped
+}
+
 /**
- * Owned children, competition members and committed participants share one
- * read-only list. A team's `exhibition` flag is the one its division admin set.
- * A team's games are counted in one grouped read, so the list never reads the
- * division's game rows.
+ * Each division's participants, by division id: five reads however many
+ * divisions there are. Owned children, competition members and committed
+ * participants share one read-only list. A team's `exhibition` flag is the one
+ * its division admin set. A team's games are counted in one grouped read, so
+ * the list never reads the divisions' game rows.
  */
-export async function divisionParticipants(
+async function participantsOf(
   db: Kysely<Database>,
-  divisionId: string
-): Promise<{
-  teams: Array<
-    DivisionTeam & {
-      activeMember: boolean
-      parentMember: boolean
-      /** Flagged as an exhibition team in this division. */
-      exhibition: boolean
-      divisionCategory: 'inSeason' | 'exhibition' | 'unscheduled'
-      /** Plays a non-exhibition game here, cancelled or not. */
-      playsInDivision: boolean
-    }
-  >
-}> {
-  const membership = await db
-    .selectFrom('division_teams')
-    .select('team_id')
-    .where('division_id', '=', divisionId)
-    .where('active', '=', true)
-    .execute()
-  const parents = await db
-    .selectFrom('division_team_parents')
-    .select('team_id')
-    .where('division_id', '=', divisionId)
-    .execute()
-  const flagged = new Set(
-    (
-      await db
-        .selectFrom('division_team_flags')
-        .select('team_id')
-        .where('division_id', '=', divisionId)
-        .where('exhibition', '=', true)
-        .execute()
-    ).map(row => row.team_id)
+  divisionIds: string[]
+): Promise<Map<string, Participant[]>> {
+  if (divisionIds.length === 0) return new Map()
+  const membership = byDivision(
+    await db
+      .selectFrom('division_teams')
+      .select(['division_id', 'team_id'])
+      .where('division_id', 'in', divisionIds)
+      .where('active', '=', true)
+      .execute()
+  )
+  const parents = byDivision(
+    await db
+      .selectFrom('division_team_parents')
+      .select(['division_id', 'team_id'])
+      .where('division_id', 'in', divisionIds)
+      .execute()
+  )
+  const flags = byDivision(
+    await db
+      .selectFrom('division_team_flags')
+      .select(['division_id', 'team_id'])
+      .where('division_id', 'in', divisionIds)
+      .where('exhibition', '=', true)
+      .execute()
   )
   const sides = await sql<{
+    division_id: string
     team_id: string
     scheduled: string | number
     in_division: boolean | null
     plays_in_division: boolean
   }>`
-    select team_id,
+    select division_id, team_id,
            count(*) filter (where status <> 'cancelled') as scheduled,
            bool_or(not exhibition) filter (where status <> 'cancelled') as in_division,
            bool_or(not exhibition) as plays_in_division
     from (
-      select home_team_id as team_id, status, exhibition from games where division_id = ${divisionId}
+      select division_id, home_team_id as team_id, status, exhibition from games where division_id = any(${divisionIds}::text[])
       union all
-      select away_team_id, status, exhibition from games where division_id = ${divisionId}
+      select division_id, away_team_id, status, exhibition from games where division_id = any(${divisionIds}::text[])
     ) sides
-    group by team_id
+    group by division_id, team_id
   `.execute(db)
-  const played = new Map(sides.rows.map(row => [row.team_id, row]))
+  const played = byDivision(sides.rows)
   const ids = [
-    ...new Set([
-      ...membership.map(row => row.team_id),
-      ...parents.map(row => row.team_id),
-      ...played.keys()
-    ])
+    ...new Set(
+      [membership, parents, played].flatMap(rows =>
+        [...rows.values()].flat().map(row => row.team_id)
+      )
+    )
   ]
   const teams =
     ids.length === 0
@@ -91,27 +107,84 @@ export async function divisionParticipants(
           .orderBy('name')
           .orderBy('id')
           .execute()
-  return {
-    teams: teams.map(team => {
-      const games = played.get(team.id)
-      return {
-        ...team,
-        activeMember: membership.some(row => row.team_id === team.id),
-        parentMember: parents.some(row => row.team_id === team.id),
-        exhibition: flagged.has(team.id),
-        // A flagged team is listed with the exhibition teams whatever its
-        // games.
-        divisionCategory: flagged.has(team.id)
-          ? 'exhibition'
-          : games?.in_division === true
-            ? 'inSeason'
-            : Number(games?.scheduled ?? 0) > 0
-              ? 'exhibition'
-              : 'unscheduled',
-        playsInDivision: games?.plays_in_division === true
-      }
+  return new Map(
+    divisionIds.map((divisionId): [string, Participant[]] => {
+      const teamIds = (
+        rows: Map<string, Array<{ team_id: string }>>
+      ): Set<string> =>
+        new Set(rows.get(divisionId)?.map(({ team_id: id }) => id))
+      const active = teamIds(membership)
+      const parented = teamIds(parents)
+      const flagged = teamIds(flags)
+      const games = new Map(
+        played.get(divisionId)?.map(row => [row.team_id, row])
+      )
+      return [
+        divisionId,
+        // In the order the teams were read, by name.
+        teams
+          .filter(
+            ({ id }) => active.has(id) || parented.has(id) || games.has(id)
+          )
+          .map(team => {
+            const side = games.get(team.id)
+            return {
+              ...team,
+              activeMember: active.has(team.id),
+              parentMember: parented.has(team.id),
+              exhibition: flagged.has(team.id),
+              // A flagged team is listed with the exhibition teams whatever
+              // its games.
+              divisionCategory: flagged.has(team.id)
+                ? 'exhibition'
+                : side?.in_division === true
+                  ? 'inSeason'
+                  : Number(side?.scheduled ?? 0) > 0
+                    ? 'exhibition'
+                    : 'unscheduled',
+              playsInDivision: side?.plays_in_division === true
+            }
+          })
+      ]
     })
-  }
+  )
+}
+
+/** One division's participants (`participantsOf`). */
+export async function divisionParticipants(
+  db: Kysely<Database>,
+  divisionId: string
+): Promise<{ teams: Participant[] }> {
+  const found = await participantsOf(db, [divisionId])
+  return { teams: found.get(divisionId)! }
+}
+
+/** A team the scheduler gives a division's games. */
+export interface SchedulingTeam {
+  id: string
+  name: string
+  exhibition: boolean
+}
+
+/**
+ * The teams the scheduler gives each division's games, by division id: its
+ * active and parent-managed teams, not merged away. Each is a participant; the
+ * setup answers the exhibition flag for installed apps. Five reads however
+ * many divisions there are.
+ */
+export async function schedulingTeamsOf(
+  db: Kysely<Database>,
+  divisionIds: string[]
+): Promise<Map<string, SchedulingTeam[]>> {
+  const found = await participantsOf(db, divisionIds)
+  return new Map(
+    [...found].map(([divisionId, teams]) => [
+      divisionId,
+      teams
+        .filter(team => team.activeMember || team.parentMember)
+        .map(({ id, name, exhibition }) => ({ id, name, exhibition }))
+    ])
+  )
 }
 
 /**

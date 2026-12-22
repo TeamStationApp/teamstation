@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import {
   asDivisionScheduleSettings,
   asScheduleSettings,
+  asSetupDivision,
   asSetupField,
   asWindowPeriods,
   boundedDivisionWindows,
@@ -253,5 +254,47 @@ it('sets up a division nobody has set up on 46/60 fields', () => {
     fieldSize: '46/60',
     startsOn: '2027-01-01',
     endsOn: '2027-12-31'
+  })
+})
+
+describe('a division’s field priorities', () => {
+  const settings = defaultScheduleSettings({
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    year: 2027
+  })
+  it('are checked in a save, and left out when it has none', () => {
+    const fieldRanks = { north: 5, south: 4.9 }
+    expect(
+      asScheduleSettings({ ...settings, fieldRanks }).fieldRanks
+    ).deep.equals(fieldRanks)
+    expect(asScheduleSettings(settings)).not.have.property('fieldRanks')
+    for (const bad of [null, [], { north: 0.9 }, { north: 5.25 }, { '': 5 }])
+      expect(() => asScheduleSettings({ ...settings, fieldRanks: bad })).throws(
+        TypeError
+      )
+  })
+  it('are read with the settings and the practice fields, none from a server that does not send them', () => {
+    const division = {
+      id: 'majors',
+      name: 'Majors',
+      year: 2027,
+      timezone: 'UTC',
+      participants: 0,
+      teams: [],
+      saved: true,
+      settings
+    }
+    const old = asSetupDivision(division)
+    expect(old.settings.fieldRanks).deep.equals({})
+    expect(old.practices).deep.equals({ fieldIds: [], fieldRanks: {} })
+    const practices = { fieldIds: ['north'], fieldRanks: { north: 2.5 } }
+    const read = asSetupDivision({
+      ...division,
+      settings: { ...settings, fieldRanks: { north: 5 } },
+      practices
+    })
+    expect(read.settings.fieldRanks).deep.equals({ north: 5 })
+    expect(read.practices).deep.equals(practices)
   })
 })

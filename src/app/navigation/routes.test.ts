@@ -1392,3 +1392,23 @@ describe('where sign-in sends you afterwards', function () {
     expect(safeNext('')).equals(undefined)
   })
 })
+
+describe('a league’s field priorities', () => {
+  it('have an address of their own under the Auto-Scheduler’s, for games and for practices', () => {
+    for (const kind of ['games', 'practices'] as const) {
+      const route = {
+        name: 'schedulerRanks' as const,
+        leagueId: 'lea 1',
+        rankLeagueId: 'lea/2',
+        kind
+      }
+      const path = `/groups/league/lea%201/scheduler/ranks/${kind}/lea%2F2`
+      expect(routePath(route)).equals(path)
+      expect(parseRoute(path)).deep.equals(route)
+    }
+    for (const rest of ['', '/games', '/games/', '/umpires/lea_1'])
+      expect(
+        parseRoute(`/groups/league/lea_1/scheduler/ranks${rest}`)
+      ).deep.equals({ name: 'autoScheduler', leagueId: 'lea_1' })
+  })
+})

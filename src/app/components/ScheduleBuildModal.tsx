@@ -232,14 +232,14 @@ function BuildCard({
       accessibilityViewIsModal
       testID="schedule-build-modal"
     >
-      <Reveal resizes>
+      <Reveal resizes fadesOut={false}>
         <CrossFade id={title} hold>
           <Text accessibilityRole="header" style={styles.heading}>
             {title}
           </Text>
         </CrossFade>
       </Reveal>
-      <Reveal shown={message != null} resizes gapBefore={gap}>
+      <Reveal shown={message != null} resizes fadesOut={false} gapBefore={gap}>
         {message != null && (
           <CrossFade id={message} hold>
             <Text style={styles.text}>{message}</Text>
@@ -283,6 +283,7 @@ function BuildCard({
       )}
       <Reveal
         shown={state.kind === 'limit'}
+        fadesOut={false}
         gapBefore={gap}
         style={styles.answers}
       >
