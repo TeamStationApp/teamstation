@@ -254,6 +254,8 @@ export interface PinnedHead {
   screen: {
     onScroll: ScreenProps['onScroll']
     scrollRef?: ScreenProps['scrollRef']
+    /** The phone's: the room the page keeps for Android's keyboard. */
+    keyboardRoom?: ScreenProps['keyboardRoom']
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */

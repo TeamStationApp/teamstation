@@ -17,8 +17,8 @@ import type { SearchDockProps } from './searchDockTypes'
  * window's foot; open, its lower edge sits `gap` above the keyboard.
  *
  * On Android the keyboard controller is held on while the screen is
- * `active` (on show): only then does the keyboard report its frames rather
- * than resize the window, which every other screen still relies on.
+ * `active` (on show): only then does the keyboard report its frames. Every
+ * other page makes room for the keyboard itself (`usePageKeyboard`).
  */
 export function SearchDock(props: SearchDockProps): React.ReactElement {
   useKeyboardControllerOwner(props.active)
@@ -62,8 +62,8 @@ export function dockShift(
 }
 
 /**
- * The keyboard's height under the last result, on Android: the window no
- * longer shrinks for it there, so the list needs the room to scroll its last
+ * The keyboard's height under the last result, on Android: the window does
+ * not shrink for it, and the page makes no room for a field outside it, so the list needs the room to scroll its last
  * row clear of the raised dock. iOS insets the scroll view by the keyboard
  * itself (`automaticallyAdjustKeyboardInsets` on `Screen`): nothing here.
  */
