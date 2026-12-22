@@ -227,20 +227,25 @@ export function strikeoutBatter(
   return charged
 }
 
+/** The game's rules that decide who a strikeout is charged to. */
+export type PlateRules = Pick<GameRules, 'strikesForOut' | 'foulOutIsStrikeout'>
+
 /**
  * The hits and at-bats one finished plate appearance adds, and the batter
  * they count for. Nothing when the play is not a plate appearance, or names
- * no batter. A strikeout is charged the way `statLines` charges it, one
- * strike short of the game's `strikesForOut` (Baseball's 3 when not given).
+ * no batter. A strikeout is charged the way `statLines` charges it, by the
+ * game's rules (Baseball's when not given): one strike short of
+ * `strikesForOut`, and only when it counts as a K, so a foul-out the rules
+ * count as no strikeout stays the pinch hitter's.
  */
 export function finishedPlateLine(
   play: {
     result: { eventType: string }
-    source?: { teamstation?: { outcome?: string } }
+    source?: { teamstation?: { outcome?: string; foulOut?: boolean } }
     matchup?: { batter?: { id: number } | null } | null
     playEvents?: GamePlay['playEvents']
   },
-  strikesForOut = 3
+  rules: PlateRules = BASEBALL_GAME_RULES.rules
 ): { id: number; hits: number; atBats: number } | undefined {
   const batter = play.matchup?.batter
   if (batter == null) return undefined
@@ -250,10 +255,13 @@ export function finishedPlateLine(
   )
   const counts = battingCounts(type)
   if (!counts.pa) return undefined
-  const id = counts.k
+  const isK =
+    counts.k &&
+    (play.source?.teamstation?.foulOut !== true || rules.foulOutIsStrikeout)
+  const id = isK
     ? strikeoutBatter(
         { matchup: { batter }, playEvents: play.playEvents ?? [] },
-        strikesForOut
+        rules.strikesForOut
       )
     : batter.id
   return { id, hits: HITS.has(type) ? 1 : 0, atBats: counts.ab ? 1 : 0 }

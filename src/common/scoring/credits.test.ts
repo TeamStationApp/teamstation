@@ -475,11 +475,12 @@ describe('stat lines by the game’s rules', function () {
     expect(strikeoutBatter(play)).equals(19)
     expect(strikeoutBatter(play, 2)).equals(1)
     expect(finishedPlateLine(play)).deep.equals({ id: 19, hits: 0, atBats: 1 })
-    expect(finishedPlateLine(play, 2)).deep.equals({
-      id: 1,
-      hits: 0,
-      atBats: 1
-    })
+    expect(
+      finishedPlateLine(play, {
+        ...BASEBALL_GAME_RULES.rules,
+        strikesForOut: 2
+      })
+    ).deep.equals({ id: 1, hits: 0, atBats: 1 })
     expect(
       statLines(plays, { ...BASEBALL_GAME_RULES.rules, strikesForOut: 2 })
         .batting[1]
@@ -495,6 +496,21 @@ describe('stat lines by the game’s rules', function () {
     })
     expect(notK.batting[19]).includes({ pa: 1, ab: 1, k: 0 })
     expect(notK.batting[1]).equals(undefined)
+    // The imported scoreboard charges it the same way.
+    expect(
+      finishedPlateLine(out, {
+        ...BASEBALL_GAME_RULES.rules,
+        strikesForOut: 2,
+        foulOutIsStrikeout: false
+      })
+    ).deep.equals({ id: 19, hits: 0, atBats: 1 })
+    expect(
+      finishedPlateLine(out, {
+        ...BASEBALL_GAME_RULES.rules,
+        strikesForOut: 2,
+        foulOutIsStrikeout: true
+      })
+    ).deep.equals({ id: 1, hits: 0, atBats: 1 })
   })
 
   it('gives no pitcher an automatic out', function () {
