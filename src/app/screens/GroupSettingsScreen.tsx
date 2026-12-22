@@ -20,7 +20,11 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import {
+  FADE_IN,
+  FADE_OUT,
+  useMovedTransition
+} from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { RowError } from '../components/RowError'
 import { useSceneReveals } from '../components/sceneShown'
@@ -223,6 +227,12 @@ export function GroupSettingsScreen({
     line
   )
   const inSeason = group?.season != null
+  // Each counts the times the card's error line has come or gone. With Reduce
+  // Motion, the cards below it cross-fade to their new place.
+  const [safesportMoves, setSafesportMoves] = useState(0)
+  const [umpireMoves, setUmpireMoves] = useState(0)
+  const umpiresMoved = useMovedTransition(String(safesportMoves))
+  const sponsorsMoved = useMovedTransition(`${safesportMoves}:${umpireMoves}`)
   const chooseSeason = (): void => {
     if (detail?.group.leagueId == null) return
     if (detail.group.season != null) {
@@ -408,16 +418,13 @@ export function GroupSettingsScreen({
                         <ListRow
                           title="Use the season’s dates"
                           subtitle={entry.item}
-                          onPress={
-                            busy || !entry.shown
-                              ? undefined
-                              : () => {
-                                  update(
-                                    { datesOverridden: false },
-                                    setFrameError
-                                  ).catch(() => undefined)
-                                }
-                          }
+                          disabled={busy}
+                          onPress={() => {
+                            update(
+                              { datesOverridden: false },
+                              setFrameError
+                            ).catch(() => undefined)
+                          }}
                         />
                       </Reveal>
                     ))}
@@ -473,18 +480,31 @@ export function GroupSettingsScreen({
                 />
               )}
               {kind === 'league' && (
-                <SafesportRow client={client} leagueId={id} />
-              )}
-              {kind === 'league' && onUmpires != null && (
-                <UmpireSettingsCard
+                <SafesportRow
                   client={client}
-                  league={id}
-                  onOpen={onUmpires}
-                  onChanged={onChanged}
+                  leagueId={id}
+                  onMoves={() => {
+                    setSafesportMoves(count => count + 1)
+                  }}
                 />
               )}
+              {kind === 'league' && onUmpires != null && (
+                <Animated.View layout={umpiresMoved}>
+                  <UmpireSettingsCard
+                    client={client}
+                    league={id}
+                    onOpen={onUmpires}
+                    onChanged={onChanged}
+                    onMoves={() => {
+                      setUmpireMoves(count => count + 1)
+                    }}
+                  />
+                </Animated.View>
+              )}
               {kind === 'league' && onSponsors != null && (
-                <SponsorFeaturesCard onOpen={onSponsors} />
+                <Animated.View layout={sponsorsMoved}>
+                  <SponsorFeaturesCard onOpen={onSponsors} />
+                </Animated.View>
               )}
               {detail.group.kind === 'team' && onRequest != null && (
                 <GroupGameSchedule

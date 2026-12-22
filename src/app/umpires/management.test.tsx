@@ -16,6 +16,7 @@ import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { responderDrag } from '../../test/responderDrag'
+import { steadily } from '../../test/steadyClock'
 import {
   fixtureCertifications,
   fixtureCounts,
@@ -752,6 +753,10 @@ describe('management.test.tsx', () => {
     expect(opened).deep.equals([])
     expect(settings.credits).equals(false)
     await press('Enable umpire management')
+    // Its words fade to their full colour.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
     expect(
       getComputedStyle(
         target('Manage Umpire Levels').firstElementChild!.firstElementChild!
@@ -787,6 +792,45 @@ describe('management.test.tsx', () => {
     await press('Enable umpire management')
     expect(settings.credits).equals(true)
   })
+  it(
+    'grows a refused save’s line in, collapses it as the next starts, and tells the page of each',
+    steadily(async () => {
+      const f = fixture()
+      let refuse = true
+      f.client.umpireSettings = async () => ({
+        management: true,
+        credits: false
+      })
+      f.client.setUmpireSettings = async (_l, next) => {
+        if (refuse) throw new Error('Umpires offline')
+        return { management: true, credits: false, ...next }
+      }
+      let moves = 0
+      await mount(
+        <UmpireSettingsCard
+          client={f.client}
+          league="demo"
+          onOpen={() => undefined}
+          onMoves={() => {
+            moves++
+          }}
+        />
+      )
+      expect(moves).equals(0)
+      const held = (): RevealProps => propsOf<RevealProps>(Reveal)[0]
+      expect(held().shown).equals(false)
+      await press('Enable Team Credits')
+      expect(held().shown).equals(true)
+      expect(document.querySelector('[role="alert"]')?.textContent).equals(
+        'Umpires offline'
+      )
+      expect(moves).equals(1)
+      refuse = false
+      await press('Enable Team Credits')
+      expect(held().shown).equals(false)
+      expect(moves).equals(2)
+    })
+  )
   for (const [label, saved] of [
     ['Enable umpire management', { management: false }],
     ['Enable Team Credits', { credits: true }]

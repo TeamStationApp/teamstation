@@ -11267,13 +11267,20 @@
       "covers": [
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
         "src/app/screens/ParentChooser.tsx",
-        "src/app/screens/SeasonSettingsScreen.tsx"
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -11304,13 +11311,152 @@
       "covers": [
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
         "src/app/screens/ParentChooser.tsx",
-        "src/app/screens/SeasonSettingsScreen.tsx"
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#node-admin",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#safesport",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#scheduler-constraint",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -11341,13 +11487,64 @@
       "covers": [
         "src/app/components/CrossFade.tsx",
         "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
         "src/app/components/RadioMark.tsx",
         "src/app/components/RadioRows.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
         "src/app/screens/ParentChooser.tsx",
-        "src/app/screens/SeasonSettingsScreen.tsx"
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/state-motion",
+      "file": "e2e/tests/app-shell/settings/state-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/state-motion#umpire-card",
+      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/CrossFade.tsx",
+        "src/app/components/GroupPictureChooser.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/components/MutedText.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/app/components/RadioRows.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/RowError.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/screens/ParentChooser.tsx",
+        "src/app/screens/SafesportRow.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/umpires/UmpireSettingsCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
