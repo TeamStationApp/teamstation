@@ -25,7 +25,9 @@ export const UNIT_SERVERS = {
  * not the read: once a group boundary put inboxPages first in a group, its
  * 10000-row pages took 5 s on the gate against 0.9 s alone, at the same query
  * count. The Babel transform, 40 to 90 s on a loaded gate, ran past its 120 s
- * timeout there twice in three runs.
+ * timeout there twice in three runs. The server process file starts whole
+ * servers and waits 30 s for each of their forked children: first in a
+ * group, its stats builder came up too late in three runs of five.
  */
 export const SERIAL = [
   'src/server/live/codecHold.integration.test.ts',
@@ -36,7 +38,8 @@ export const SERIAL = [
   'src/server/notifications/inboxPages.integration.test.ts',
   'src/server/search/warmLocations.integration.test.ts',
   'src/server/autoScheduler/publish.integration.test.ts',
-  'src/test/nativeBabel.integration.test.ts'
+  'src/test/nativeBabel.integration.test.ts',
+  'src/server/serverStart.integration.test.ts'
 ]
 
 /**
