@@ -2,9 +2,18 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Switch } from 'react-native'
+import Animated from 'react-native-reanimated'
 
-import { byLabel, click, render, unmount } from '../../test/tessTestKit'
+import { propsOf } from '../../test/fiberProps'
+import {
+  byLabel,
+  click,
+  render,
+  rerender,
+  unmount
+} from '../../test/tessTestKit'
 import { ListRow, type ListRowProps } from './ListRow'
+import { FADE_IN } from './presenceMotion'
 
 /** How many chevrons are drawn: each is its icon font's own word. */
 const chevrons = (): number =>
@@ -64,6 +73,80 @@ describe('ListRow', () => {
     expect(chevrons()).equals(1)
     await click(row)
     expect(opened).equals(1)
+  })
+
+  it('fades its words and chevron between muted and full colour when asked to', async () => {
+    const row = (muted: boolean, fadeMuted: boolean): React.ReactElement => (
+      <ListRow
+        title="Umpires"
+        subtitle="Everyone"
+        detail="Two of them"
+        muted={muted}
+        fadeMuted={fadeMuted}
+        onPress={() => undefined}
+      />
+    )
+    const words = (): string[] =>
+      ['Umpires', 'Everyone', 'Two of them'].map(
+        said =>
+          getComputedStyle(
+            [...document.querySelectorAll('*')].find(
+              node => node.children.length === 0 && node.textContent === said
+            )!
+          ).color
+      )
+    // Plain, it takes each colour at once, and has one chevron.
+    await render(row(true, false))
+    const muted = words()
+    expect(new Set(muted).size).equals(1)
+    expect(chevrons()).equals(1)
+    await rerender(row(false, false))
+    const full = words()
+    expect(full).not.deep.equals(muted)
+    await unmount()
+    document.body.replaceChildren()
+
+    await render(row(true, true))
+    expect(words()).deep.equals(muted)
+    // One chevron over the other: one fades as the other comes.
+    expect(chevrons()).equals(2)
+    const seen = new Set<string>()
+    await rerender(row(false, true))
+    for (let at = 0; at < 30; at++) {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      seen.add(words()[0])
+    }
+    expect(words()).deep.equals(full)
+    seen.delete(muted[0])
+    seen.delete(full[0])
+    expect(seen.size, 'colours between the two').greaterThan(0)
+  })
+
+  it('gives its chevron a view of its own only for a host that moves it', async () => {
+    const views = (): unknown[] => propsOf(Animated.View)
+    const row = (props: Partial<ListRowProps>): React.ReactElement => (
+      <ListRow title="Umpires" onPress={() => undefined} {...props} />
+    )
+    await render(row({}))
+    expect(views()).has.length(0)
+    expect(chevrons()).equals(1)
+    await unmount()
+    document.body.replaceChildren()
+
+    // Kept as the host's move comes and goes.
+    await render(row({ chevronLayout: undefined }))
+    const chevron = (): Element =>
+      [...document.querySelectorAll('[dir="auto"]')].find(
+        node => node.textContent === 'chevron_right'
+      )!
+    const first = chevron()
+    expect(views()).has.length(1)
+    await rerender(row({ chevronLayout: FADE_IN }))
+    expect(chevron()).equals(first)
+    await rerender(row({ chevronLayout: undefined }))
+    expect(chevron()).equals(first)
   })
 
   it('goes nowhere, with no chevron, without a press', async () => {
