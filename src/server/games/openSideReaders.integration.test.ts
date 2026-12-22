@@ -5,6 +5,7 @@ import { Client } from 'pg'
 
 import { makeId } from '../../common/ids'
 import { OPEN_SIDE_NAME } from '../../common/openSides'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { actor, type GroupFixture } from '../../test/groupFixtures'
@@ -18,9 +19,11 @@ import { mayRunGame, runGamesQuery } from '../director/runGames'
 import { publicGames } from '../groups/publicSummary'
 import { followRoutes } from '../routes/follows'
 import { graphqlRoutes } from '../routes/graphql'
+import { scheduleRoutes } from '../routes/schedule'
 import { gameStatistics, playbackLine } from '../scoring/gameStatistics'
 import { schedule as umpireSchedule } from '../umpires/schedule'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { fillOpenSides } from './openSides'
 
 /**
  * A game's side may be open (a null team): every reader of a game's teams
@@ -39,6 +42,7 @@ describe('readers of a game with an open side', function () {
   before(async function () {
     f = await umpireFixture({}, (app, { db, media }) => {
       app.use('/api/v1', followRoutes(db, media))
+      app.use('/api/v1', scheduleRoutes(db))
       app.use('/api/v1', graphqlRoutes({ db, origin: () => origin }))
     })
     origin = f.h.origin
@@ -114,6 +118,130 @@ describe('readers of a game with an open side', function () {
       awayTeamId: '',
       awayTeamName: OPEN_SIDE_NAME
     })
+  })
+
+  it("answers where the game counts by its named team's division alone", async () => {
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA })
+      .onConflict(oc =>
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
+      )
+      .execute()
+    expect(await get(`/games/${openAway}/division`)).deep.include({
+      divisionId: f.divisionA
+    })
+    const named = await get(`/games/${openAway}/division`)
+    expect(
+      named.options.map((option: any) => [option.divisionId, option.teamId])
+    ).deep.equals([[f.divisionA, f.teamA]])
+    // An open side has no team, so no division of its own to move to.
+    const both = await get(`/games/${bothOpen}/division`)
+    expect(both).deep.include({
+      divisionId: f.divisionA,
+      options: [],
+      canMove: false
+    })
+  })
+
+  it('takes its placeholder along when a filled game moves to its team’s division', async () => {
+    const made = await f.h.request(
+      'POST',
+      '/divisions',
+      {
+        name: 'Demo Cup',
+        idempotencyKey: 'open-sides-cup',
+        startsOn: '2027-03-01',
+        endsOn: '2027-05-31',
+        timezone: 'UTC',
+        parent: { kind: 'league', id: f.leagueA }
+      },
+      101
+    )
+    const text = await made.text()
+    expect(made.status, text).equals(201)
+    const cup = (JSON.parse(text) as { id: string }).id
+    const seasonId = makeId('season')
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: seasonId,
+        league_id: f.leagueA,
+        name: 'Demo Spring',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA })
+      .onConflict(oc =>
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
+      )
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: seasonId })
+      .where('id', 'in', [f.divisionA, cup])
+      .execute()
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamA,
+        away_team_id: null,
+        division_id: cup,
+        start_at: new Date('2027-04-13T18:00:00Z'),
+        timezone: 'UTC'
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const placeholder = filled!.after.away
+    const keeper = async (): Promise<unknown> => ({
+      ...(await f.h.db
+        .selectFrom('teams')
+        .select(['custodian_type', 'custodian_id'])
+        .where('id', '=', placeholder)
+        .executeTakeFirstOrThrow()),
+      parents: (
+        await f.h.db
+          .selectFrom('division_team_parents')
+          .select('division_id')
+          .where('team_id', '=', placeholder)
+          .execute()
+      ).map(row => row.division_id)
+    })
+    expect(await keeper()).deep.equals({
+      custodian_type: 'division',
+      custodian_id: cup,
+      parents: [cup]
+    })
+    const moved = await f.h.request(
+      'PUT',
+      `/games/${gameId}/division`,
+      { divisionId: f.divisionA },
+      101
+    )
+    expect(moved.status, await moved.text()).equals(200)
+    expect(await keeper()).deep.equals({
+      custodian_type: 'division',
+      custodian_id: f.divisionA,
+      parents: [f.divisionA]
+    })
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: null })
+      .where('season_id', '=', seasonId)
+      .execute()
+    await f.h.db.deleteFrom('games').where('id', '=', gameId).execute()
   })
 
   it('answers no statistics and an empty line score, naming the open side TBD, as for any unscored game', async () => {

@@ -10,6 +10,7 @@ import {
   wallInstant,
   weekdayOf
 } from '../../common/fieldAvailability'
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
@@ -19,6 +20,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import {
@@ -34,7 +36,7 @@ import {
   G1,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
-import { demoLocality } from '../../test/groupFixtures'
+import { actor, demoLocality } from '../../test/groupFixtures'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -42,6 +44,7 @@ import { type Database, makePool } from '../db/database'
 import { makeNonce } from '../dev/fixtures/accounts'
 import { NODE_SETTINGS } from '../dev/fixtures/nodeSettings'
 import { runPackedLeague } from '../dev/fixtures/packedLeague'
+import { fillOpenSides } from '../games/openSides'
 import { decideGameRequest } from '../schedule/gameApprovals'
 import { createTeam } from '../teams/createTeam'
 import { insertUser } from '../users/insertUser'
@@ -1544,6 +1547,63 @@ describe('publishing a schedule preview', function () {
     expect(listed.body.items.map(item => item.gameKey)).includes(
       waiting.game_key
     )
+  })
+
+  it('keeps a game scored against TBD, its lineup saved, when a build replaces the league’s games', async () => {
+    const { db, origin, tokens } = w.fx.f.h
+    const gameId = makeId('game')
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: w.fx.teams.Foxes,
+        away_team_id: null,
+        division_id: w.fx.f.divisionA,
+        start_at: new Date('2027-04-17T18:00:00.000Z'),
+        end_at: new Date('2027-04-17T20:00:00.000Z'),
+        timezone: DIVISION_TIMEZONE,
+        status: 'scheduled'
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const lineups = `${origin}/api/v1/games/${gameId}/lineups`
+    const headers = {
+      authorization: `Bearer ${tokens.get(101)!}`,
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+    }
+    const { digest } = (await (await fetch(lineups, { headers })).json()) as {
+      digest: string
+    }
+    const saved = await fetch(lineups, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        side: 'away',
+        base: digest,
+        players: [],
+        battingOrder: [],
+        defense: {}
+      })
+    })
+    expect(saved.status, await saved.text()).equals(200)
+    const built = await build({ mode: 'full', existing: 'replace' })
+    expect(built.status).equals(201)
+    // G1 and the other of the league's own games, and not this one.
+    expect(built.body.replacing).equals(2)
+    expect((await publish(built.body.id)).body).include({ removed: 2 })
+    expect(
+      await db
+        .selectFrom('games')
+        .select(['status', 'away_team_id'])
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ status: 'scheduled', away_team_id: filled!.after.away })
   })
 
   it('refuses a second open preview of the league once another is published, naming its waiting games too', async () => {
