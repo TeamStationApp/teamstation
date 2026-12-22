@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { buildPractices, solvePracticeWeek } from '../../test/practiceSolver'
 import { addDays } from '../calendarDates'
 import {
   type Availability,
@@ -8,14 +9,21 @@ import {
   weekdayOf
 } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
-import type { PracticeBlock, WindowPractice } from '../practiceSettings'
+import type {
+  PracticeBlock,
+  TeamPreference,
+  WindowPractice
+} from '../practiceSettings'
+import { EngineFailureError } from '../scheduler/wire'
 import { wallInstant, type WeekdayHours } from '../weeklyHours'
 import {
-  buildPractices,
   type PlannedPractice,
+  type PracticeBuildSession,
   practiceConflicts,
-  type PracticeInput
+  type PracticeInput,
+  runPracticeBuild
 } from './buildPractices'
+import type { PracticeWeekRequest } from './wire'
 
 const monday = '2027-03-01'
 const utc = 'UTC'
@@ -1275,5 +1283,258 @@ describe('placing a practice over another league’s booking', () => {
     expect(practiceConflicts(input, [placed])).deep.equals([])
     input.fieldBusy = [{ fieldId: 'east', start: soft.start, end: soft.end }]
     expect(practiceConflicts(input, [placed])).deep.equals([placed.key])
+  })
+})
+
+describe('placing practices by priority and preferred times', () => {
+  const day = (
+    weekday: number,
+    start: string,
+    end: string,
+    on = true
+  ): TeamPreference => ({ weekday, on, start, end })
+  it('gives the higher-numbered division the field, but never at the cost of a practice', () => {
+    // Majors is second by its id, and first on the east field by its number.
+    const input = setup({ hours: hours([1], '16:00', '17:30') }, ['A'])
+    const [first] = input.divisions
+    first.settings.fieldIds = ['east', 'west']
+    first.fieldRanks = { east: 10, west: 10 }
+    input.divisions.push({
+      ...first,
+      id: 'summer',
+      teamIds: ['B'],
+      fieldRanks: { east: 20, west: 10 }
+    })
+    input.fields = [field('east'), field('west')]
+    const fields = (): Record<string, string> =>
+      Object.fromEntries(
+        buildPractices(input).practices.map(p => [p.teamId, p.fieldId])
+      )
+    expect(fields()).deep.equals({ A: 'west', B: 'east' })
+    first.settings = { ...first.settings, fieldIds: ['east'] }
+    expect(fields()).deep.equals({ A: 'east', B: 'west' })
+  })
+  it('puts a team on its preferred days and in their hours, and one with no day on anywhere', () => {
+    const input = setup({ weekdayPractices: 2, sameSlot: false }, ['A', 'B'])
+    input.divisions[0].settings.teamPreferences = {
+      A: [day(2, '17:00', '19:00'), day(4, '17:00', '19:00')],
+      B: [day(5, '16:00', '19:00', false)]
+    }
+    const { practices, shortfalls } = buildPractices(input)
+    expect(shortfalls).deep.equals([])
+    expect(
+      practices.filter(p => p.teamId === 'A').map(p => p.startAt.slice(0, 16))
+    ).deep.equals(['2027-03-02T17:00', '2027-03-04T17:00'])
+    expect(practices.filter(p => p.teamId === 'B')).length(2)
+    // Too short for a practice: its day still goes before another.
+    input.divisions[0].settings.teamPreferences = {
+      A: [day(3, '17:00', '18:00')]
+    }
+    expect(
+      buildPractices(input)
+        .practices.filter(p => p.teamId === 'A')
+        .some(p => p.startAt.startsWith('2027-03-03'))
+    ).equals(true)
+  })
+  it('puts a priority before a preferred time', () => {
+    const input = setup({ hours: hours([1, 2], '16:00', '17:30') })
+    const [division] = input.divisions
+    division.settings.fieldIds = ['east', 'west']
+    division.fieldRanks = { east: 10, west: 20 }
+    division.settings.teamPreferences = { A: [day(2, '00:00', '24:00')] }
+    input.fields = [
+      field('east'),
+      field('west', { hours: hours([1], '16:00', '17:30') })
+    ]
+    // Two divisions compete, so the numbers are levels.
+    input.divisions.push({
+      ...division,
+      id: 'summer',
+      teamIds: [],
+      fieldRanks: { east: 20, west: 10 }
+    })
+    expect(spans(input)).deep.equals([
+      ['A', 'west', '2027-03-01T16:00', '2027-03-01T17:30']
+    ])
+  })
+})
+
+describe('a practice build on its device', () => {
+  const threeWeeks = (): PracticeInput =>
+    setup({
+      until: addDays(monday, 20),
+      hours: hours([1, 2], '16:00', '17:30')
+    })
+  /** Each week solved, the ones named answered as stopped at their limit. */
+  function solver(limitedAsks: number[]): {
+    solve: (request: string) => string
+    asked: PracticeWeekRequest[]
+  } {
+    const asked: PracticeWeekRequest[] = []
+    return {
+      asked,
+      solve: request => {
+        asked.push(JSON.parse(request))
+        const answer = JSON.parse(solvePracticeWeek(request))
+        return limitedAsks.includes(asked.length)
+          ? JSON.stringify({ ...answer, limited: true, stage: 0, solves: 1 })
+          : JSON.stringify(answer)
+      }
+    }
+  }
+  /** A clock each look at which is a second later. */
+  const ticking = (): (() => number) => {
+    let at = 0
+    return () => (at += 1000)
+  }
+
+  it('solves one week at a time, telling each as it comes to it, on one limit', async () => {
+    const { solve, asked } = solver([])
+    const events: unknown[] = []
+    const solves: number[][] = []
+    const built = await runPracticeBuild(
+      { ...threeWeeks(), solverLimitMs: 9000 },
+      solve,
+      {
+        onProgress: event => events.push(event),
+        onSolved: (...week) => solves.push(week),
+        now: ticking()
+      }
+    )
+    expect(built).deep.equals(buildPractices(threeWeeks()))
+    expect(events).deep.equals(
+      [1, 2, 3].map(week => ({
+        kind: 'phase-start',
+        phase: 'practices',
+        detail: { week, weeks: 3 }
+      }))
+    )
+    expect(solves).deep.equals([
+      [1, 0],
+      [2, 0],
+      [3, 0]
+    ])
+    expect(asked.map(request => request.limitMs)).deep.equals([
+      9000, 8000, 7000
+    ])
+  })
+
+  it('asks once at the limit; continue goes on from what it had with a new limit', async () => {
+    const { solve, asked } = solver([2])
+    const limits: unknown[] = []
+    const built = await runPracticeBuild(
+      { ...threeWeeks(), solverLimitMs: 9000 },
+      solve,
+      {
+        onLimit: async limit => {
+          limits.push(limit)
+          return 'continue'
+        },
+        now: ticking()
+      }
+    )
+    expect(built.shortfalls).deep.equals([])
+    expect(limits).deep.equals([
+      {
+        kind: 'limit',
+        stage: 'practices',
+        placed: 2,
+        week: 2,
+        weeks: 3,
+        solvedMs: 2000
+      }
+    ])
+    expect(asked).length(4)
+    expect(asked[1].start).equals(undefined)
+    expect(asked[2]).deep.include({ stage: 0, start: [[0]], limitMs: 9000 })
+  })
+
+  it('use keeps what it has and solves no later week, which are short for want of time', async () => {
+    const input = threeWeeks()
+    // The third week is closed: the limit, not the closing, is its reason.
+    input.divisions[0].settings.blackouts = [14, 15].map(days =>
+      addDays(monday, days)
+    )
+    for (const onLimit of [undefined, async () => 'use' as const]) {
+      const { solve, asked } = solver([1])
+      const built = await runPracticeBuild(input, solve, { onLimit })
+      expect(asked).length(1)
+      expect(built.practices).length(1)
+      expect(built.shortfalls).deep.equals(
+        [7, 14].map(days => ({
+          divisionId: 'spring',
+          teamId: 'A',
+          weekOf: addDays(monday, days),
+          part: 'weekdays',
+          wanted: 1,
+          placed: 0,
+          cause: 'noFieldTime',
+          timeLimit: true
+        }))
+      )
+    }
+  })
+
+  it('says the stopped week is short for want of time only while its most practices were unknown', async () => {
+    const input = setup({ hours: hours([1], '16:00', '17:30') }, ['A', 'B'])
+    const stoppedAt = async (stage: number): Promise<unknown> =>
+      (
+        await runPracticeBuild(input, request =>
+          JSON.stringify({
+            ...JSON.parse(solvePracticeWeek(request)),
+            limited: true,
+            stage
+          })
+        )
+      ).shortfalls[0].timeLimit
+    expect(await stoppedAt(0)).equals(true)
+    expect(await stoppedAt(1)).equals(undefined)
+  })
+
+  it('ends canceled at a cancel answer, an abort or a failed question, and hands on the solver’s failure', async () => {
+    const failureOf = async (
+      run: Promise<unknown>
+    ): Promise<string | undefined> => {
+      try {
+        await run
+      } catch (error) {
+        return error instanceof EngineFailureError ? error.failure : undefined
+      }
+    }
+    const run = async (
+      session: PracticeBuildSession
+    ): Promise<string | undefined> =>
+      await failureOf(
+        runPracticeBuild(threeWeeks(), solver([1]).solve, session)
+      )
+    expect(await run({ onLimit: async () => 'cancel' })).equals('canceled')
+    expect(
+      await run({
+        onLimit: async () => {
+          throw new Error('closed')
+        }
+      })
+    ).equals('canceled')
+    const stop = new AbortController()
+    expect(
+      await run({
+        signal: stop.signal,
+        onLimit: async () =>
+          await new Promise(() => {
+            setTimeout(() => {
+              stop.abort()
+            }, 0)
+          })
+      })
+    ).equals('canceled')
+    expect(await run({ signal: stop.signal })).equals('canceled')
+    expect(
+      await failureOf(
+        runPracticeBuild(
+          threeWeeks(),
+          () => '{"kind":"failure","failure":"broken","message":"no"}'
+        )
+      )
+    ).equals('broken')
   })
 })

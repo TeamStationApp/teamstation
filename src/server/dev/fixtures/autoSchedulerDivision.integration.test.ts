@@ -9,7 +9,6 @@ import { gameCalendarDay } from '../../../common/gameTime'
 import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import type { PracticePreparation } from '../../../common/practicePreviews'
-import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
 import { asPracticeSettings } from '../../../common/practiceSettings'
 import type { ClearReview } from '../../../common/scheduleClearing'
 import { wallInstant } from '../../../common/weeklyHours'
@@ -19,6 +18,7 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { buildPractices } from '../../../test/practiceSolver'
 import {
   nativeArgon,
   passwordMatches,
