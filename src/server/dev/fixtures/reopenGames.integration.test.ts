@@ -123,6 +123,8 @@ describe('the reopen-games world', function () {
     expect(imported.plays.some(play => storedRecordOf(play) != null)).equals(
       false
     )
+    // Pitches, without which it would have no Plays section.
+    expect(JSON.stringify(imported.plays)).includes('"isPitch":true')
     const converted = await game('convertedFinal')
     expect(converted.status).equals('final')
     expect(converted.plays).has.length(imported.plays.length)
