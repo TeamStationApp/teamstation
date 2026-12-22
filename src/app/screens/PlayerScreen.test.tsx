@@ -3298,6 +3298,77 @@ describe('a player’s stats tables', function () {
     const key = (): Element =>
       document.querySelector('[data-testid="batting-stats-key-reveal"]')!
 
+    it('shrinks the cards out and grows the empty card in, and back, on a filter with no games', async function () {
+      await prefer(false)
+      const none: PlayerStats = {
+        ...spring,
+        batting: null,
+        pitching: null,
+        splits: undefined
+      }
+      // The career's answer waits until the test lets it come.
+      let answerCareer: (() => void) | undefined
+      await render(
+        <PlayerScreen
+          client={Object.assign(playerClient(), {
+            playerStats: async (
+              _userId: string,
+              filter: { divisionId?: string | null }
+            ) => {
+              if (filter.divisionId != null) return none
+              if (answerCareer === undefined) return career
+              await new Promise<void>(resolve => {
+                answerCareer = resolve
+              })
+              return career
+            }
+          })}
+          userId={userIdOfGumbo(7)}
+          initialTab="stats"
+          initialFilter={{}}
+        />
+      )
+      /** The `Reveal` around the card that holds `text`. */
+      const revealOf = (text: string): HTMLElement | undefined =>
+        [...cards().children].find(child =>
+          (child.textContent ?? '').includes(text)
+        ) as HTMLElement | undefined
+      const battingCard = revealOf('Batting')!
+      const standing = cards()
+      expect(revealOf('No games under this filter.')).equals(undefined)
+
+      await chooseSpring()
+      // The cards stay drawn as they were, going, hidden from a screen
+      // reader, until they have shrunk away; the empty card comes, growing.
+      expect(cards()).equals(standing)
+      if (battingCard.isConnected)
+        expect(battingCard.getAttribute('aria-hidden')).equals('true')
+      const empty = revealOf('No games under this filter.')!
+      expect(empty.getAttribute('aria-hidden')).not.equals('true')
+      await act(async () => {
+        await delay(400)
+      })
+      expect(battingCard.isConnected).equals(false)
+      expect(revealOf('Batting')).equals(undefined)
+
+      // Show every game: until the career's answer comes, the card still
+      // says why it is empty, not that the player has no stats.
+      answerCareer = () => undefined
+      await press('Show every game')
+      expect(text()).not.includes('No stats for this player yet.')
+      expect(revealOf('No games under this filter.')).not.equals(undefined)
+      await act(async () => {
+        answerCareer!()
+        await delay(20)
+      })
+      // The cards grow back in as the empty card shrinks out.
+      expect(revealOf('Batting')!.getAttribute('aria-hidden')).not.equals(
+        'true'
+      )
+      expect(empty.getAttribute('aria-hidden')).equals('true')
+      expect(cards()).equals(standing)
+    })
+
     it('fades each table’s new rows and figures in over the old, the cards and the key staying', async function () {
       await prefer(false)
       await showCareer()
