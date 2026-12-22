@@ -36,12 +36,16 @@ export function scoringNotice(input: {
   const { held, status } = input
   if (status.readOnly) return null
   if (held != null) return { text: held, kind: 'held' }
+  // A save that failed or was refused outranks a rule notice: those plays
+  // will not go out unless the scorer acts. The rule notice comes back once
+  // saving recovers, still waiting for its Done. Offline and its waiting
+  // plays stay behind it: they are queued and will send.
+  if (status.problem != null)
+    return { text: `Not saved: ${status.problem}`, kind: 'report' }
   if (input.rule != null)
     return { text: input.rule.text, kind: 'rule', id: input.rule.id }
   let text: string
-  if (status.problem != null) text = `Not saved: ${status.problem}`
-  else if (input.rosterConflict === true)
-    text = lstrings.scoring_roster_conflict
+  if (input.rosterConflict === true) text = lstrings.scoring_roster_conflict
   else if (input.event != null) text = input.event
   else if (input.phoneOffline) text = OFFLINE_BANNER
   else if (status.offline && status.pending > 0)

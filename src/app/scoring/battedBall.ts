@@ -182,8 +182,13 @@ export function confirmHomeRunKind(
     if (pending.homeRunKind === kind) return
     pending.homeRunKind = kind
     if (kind === 'out-of-park') delete pending.fielder
-    else if (pending.location != null)
-      pending.fielder = nearestFielder(next, pending.location)
+    else {
+      // Inside the park it lands on the field, as `placeLanding` keeps it:
+      // the stands' height would draw it landing up in the seats.
+      delete pending.landingHeight
+      if (pending.location != null)
+        pending.fielder = nearestFielder(next, pending.location)
+    }
   })
 }
 
