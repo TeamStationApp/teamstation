@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { asDictationReply } from '../../common/api'
-import { keyterms, promptContext } from '../../common/scoring/actions'
+import {
+  keyterms,
+  promptContext,
+  SCORING_FEATURES
+} from '../../common/scoring/actions'
 import { rosterPrompt } from '../../common/scoring/rosterCommands'
 import { upcoming } from '../../common/scoring/session'
 import { lstrings, sprintf } from '../locales/strings'
@@ -361,6 +365,7 @@ export function useDictation(options: UseDictationOptions): Dictation {
         context,
         // Player tags name a game's players; without one there are none.
         ...(session == null ? {} : { tagOrder: [...session.meta.tagOrder] }),
+        ...(scope === 'scoring' ? { scoringFeatures: SCORING_FEATURES } : {}),
         ...(model == null ? {} : { model })
       })
       if (since != null)

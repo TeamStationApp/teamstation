@@ -107,7 +107,7 @@ function attributionOf(play: GamePlay): string {
  * brings its session into line with `sync`.
  */
 export { type Applied, applyAction }
-export { endGameFiling } from './apply'
+export { atBatUnderWay, endGameFiling } from './apply'
 
 // Prior-play corrections use the same session boundary as other scoring edits.
 export {

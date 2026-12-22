@@ -1473,6 +1473,10 @@ export const enUs = {
   dictation_roster_other_team: 'Only the %s roster changes here',
   dictation_substitution_separately:
     'Say a substitution separately from a play',
+  dictation_half_over:
+    'The last play ended the half. To correct its outs, undo it and score it again.',
+  dictation_half_ended:
+    'The half was ended. To correct its outs, undo that first.',
 
   // Phone streaming
   stream_cameras_title: 'Cameras',

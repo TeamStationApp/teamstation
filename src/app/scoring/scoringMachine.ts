@@ -15,8 +15,13 @@ import {
   tiebreakerSetupError,
   undoesHitOffer
 } from '../../common/scoring/rules'
-import { applyAction } from '../../common/scoring/session'
-import { copyGame, setupOf } from '../../common/scoring/state'
+import {
+  applyAction,
+  atBatUnderWay,
+  upcoming
+} from '../../common/scoring/session'
+import { copyGame, type GameState, setupOf } from '../../common/scoring/state'
+import { lstrings } from '../locales/strings'
 import {
   acceptTrajectory,
   chooseOutcome,
@@ -1364,6 +1369,82 @@ export function atRest(state: ScoringState): boolean {
 }
 
 /**
+ * Why a dictated action is refused when it corrects the outs of a half that is
+ * over: the last thing scored is a play that made the third out, which ends
+ * its half by itself, or the end of the half, by button or by voice. The outs
+ * would be set in the new half. Once that has been played, corrected or given
+ * its extra-innings runner, it is the half meant; a lineup change between the
+ * halves is none of these. Nor is a half that this sentence ended (`earlier`)
+ * the one it corrects. Zero outs is what the new half has, so it changes
+ * nothing there, and an override that names its inning or half says which it
+ * means.
+ */
+function correctsEndedHalf(
+  session: GameState,
+  action: ScoringAction,
+  log: readonly ScoringAction[],
+  earlier: readonly ScoringAction[]
+): string | undefined {
+  if (
+    action.type !== 'gameFlow' ||
+    action.kind !== 'override' ||
+    action.outs == null ||
+    action.outs === 0 ||
+    action.inning != null ||
+    action.top != null ||
+    session.final
+  )
+    return undefined
+  const scored = [...log, ...earlier].findLast(
+    ({ type, ...rest }) =>
+      type !== 'lineup' && !('kind' in rest && rest.kind === 'closePlay')
+  )
+  if (scored?.type === 'gameFlow')
+    return scored.kind === 'endHalf' && !earlier.includes(scored)
+      ? lstrings.dictation_half_ended
+      : undefined
+  const { plays } = upcoming(session).state.liveData
+  return scored != null &&
+    (plays.allPlays.at(-1)?.count.outs ?? 0) >= 3 &&
+    (plays.currentPlay == null || !atBatUnderWay(plays.currentPlay))
+    ? lstrings.dictation_half_over
+    : undefined
+}
+
+/**
+ * A dictated override with the batter's place in the order filled in, when
+ * the batter up is in it twice and is not at his first place: an override
+ * that names no batter keeps the one who is up, and the engine would take
+ * him at the first. The Set Outs button names the place too.
+ */
+function atBattersPlace<A extends ScoringAction>(
+  session: GameState,
+  action: A
+): A {
+  if (
+    action.type !== 'gameFlow' ||
+    action.kind !== 'override' ||
+    action.batter != null ||
+    action.batterIndex != null
+  )
+    return action
+  const { state } = upcoming(session)
+  const { linescore, boxscore } = state.liveData
+  if (
+    (action.inning ?? linescore.currentInning) !== linescore.currentInning ||
+    (action.top ?? linescore.isTopInning) !== linescore.isTopInning
+  )
+    return action
+  const { battingOrder, battingIndex } = boxscore.teams[battingSide(state)]
+  const batter = linescore.offense.batter?.id
+  return batter == null ||
+    battingOrder[battingIndex] !== batter ||
+    battingOrder.indexOf(batter) === battingIndex
+    ? action
+    : { ...action, batterIndex: battingIndex }
+}
+
+/**
  * A dictated sentence. It is one edit: every action applies, as one entry in
  * Undo labelled with what was said, or none does and the reason is kept for
  * the screen. At a setup boundary the valid prior-half prefix finishes,
@@ -1484,9 +1565,12 @@ function dictated(
       }
     }
   let game = state.session
-  let prefix = actions
+  const prefix: Array<(typeof actions)[number]> = []
   let setupProblem: Problem | undefined
-  for (const [index, action] of actions.entries()) {
+  for (const [index, spoken] of actions.entries()) {
+    const action = atBattersPlace(game, spoken)
+    const over = correctsEndedHalf(game, action, state.log, prefix)
+    if (over != null) return refused(over)
     const applied = applyAction(game, action, {
       requireCurrentSetup: true,
       acceptedLineup: event.acceptedLineup
@@ -1500,7 +1584,6 @@ function dictated(
           problem.message
         )
       ) {
-        prefix = actions.slice(0, index)
         setupProblem = problem
         break
       }
@@ -1510,6 +1593,7 @@ function dictated(
       }
     }
     game = applied.state
+    prefix.push(action)
   }
   // Whatever the play is left waiting on is finished, or asked.
   const done = completeSentence(state.session, prefix, transcript)

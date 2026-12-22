@@ -177,20 +177,45 @@ async function ask(
   context: string,
   said: string
 ): Promise<Turn> {
+  return await interpreting(scope, context, said).start()
+}
+
+/**
+ * A play said with a correction, as the scorer has it scored: asked whether
+ * to correct the game or record a play, he records the play.
+ */
+async function recorded(context: string, said: string): Promise<Turn> {
+  const conversation = interpreting('scoring', context, said)
+  const turn = await conversation.start()
+  const play =
+    turn.kind === 'ask'
+      ? turn.options.findIndex(option => option.label === 'Record the play')
+      : -1
+  if (play >= 0) console.log(`      "${said}" asks which`)
+  return play < 0 ? turn : await conversation.answer(play)
+}
+
+function interpreting(
+  scope: 'scoring' | 'roster',
+  context: string,
+  said: string
+): Interpretation {
   const endpoint = keys
   if (endpoint == null) throw new Error('no key')
-  return await new Interpretation(
+  return new Interpretation(
     {
       apiKey: endpoint.apiKey,
       model: 'claude-haiku-5-5',
       api: 'messages',
       baseUrl: endpoint.baseUrl,
       tools: scope === 'scoring' ? scoringTools : [],
-      rosterTools
+      rosterTools,
+      // As the app says of itself in the scoring scope.
+      keepsBases: scope === 'scoring'
     },
     context,
     said
-  ).start()
+  )
 }
 
 function ballWithoutResult(actions: readonly EngineAction[]): boolean {
@@ -1659,6 +1684,117 @@ const BLAKE = 2
       expect(held, dumped).has.length(1)
       expect(held[0].to, dumped).equals('3B')
       expect(held[0].out === true, dumped).equals(false)
+    })
+
+    // A correction of the game, with runners on first and second.
+    const twoOnWith = (outs: number): string =>
+      hawksBatting({
+        batter: indigo,
+        next: alex,
+        first: casey,
+        second: evan,
+        outs
+      })
+    const twoOn = twoOnWith(1)
+
+    for (const [said, before, outs] of [
+      ["That's two outs, fix it.", 1, 2],
+      ['There should be two outs, not one.', 1, 2],
+      ['There should only be one out.', 2, 1],
+      ['Correct the outs to two.', 1, 2],
+      ['Set the outs to two.', 1, 2]
+    ] as const)
+      it(`corrects the outs and leaves the runners out of it: ${said}`, async function () {
+        const turn = await say('scoring', twoOnWith(before), said)
+        const { actions, roster } = decided(turn)
+        console.log(`      "${said}" → ${JSON.stringify(actions)}`)
+        // One override, marked to keep the runners because it has no bases.
+        expect(actions).deep.equals([
+          { type: 'gameFlow', kind: 'override', outs, keepBases: true }
+        ])
+        expect(roster).deep.equals([])
+        expect(turn.kind === 'actions' && turn.undo).equals(undefined)
+      })
+
+    it('corrects who is on base with the bases the scorer says', async function () {
+      const said = 'Fix the bases, only Casey is on, at second.'
+      const turn = await ask('scoring', twoOn, said)
+      const dumped = JSON.stringify(turn)
+      console.log(`      "${said}" → ${dumped}`)
+      if (turn.kind !== 'ask') throw new Error(dumped)
+      expect(turn.question).equals(
+        'Casey Ng on second and nobody else on base, or record a play?'
+      )
+      const actions = turn.options[0].actions ?? []
+      expect(actions, dumped).has.length(1)
+      const override = ofType(actions.find(namesFieldersById), 'gameFlow')
+      expect(override.kind, dumped).equals('override')
+      expect(
+        [0, 1, 2].map(base => override.bases?.[base] ?? null),
+        dumped
+      ).deep.equals([null, CASEY, null])
+    })
+
+    it('scores a play said with a corrected out count as the play alone', async function () {
+      const said = 'Ground out to short, that should be two outs.'
+      const { actions } = decided(await say('scoring', twoOn, said))
+      const dumped = JSON.stringify(actions)
+      console.log(`      "${said}" → ${dumped}`)
+      const result = resultOf(actions)
+      expect(result.eventType, dumped).equals('field_out')
+      expect(result.outBy, dumped).equals('throw')
+      handledBy(ball(actions).fielder, SOL, dumped)
+      expect(
+        actions.some(action => action.type === 'gameFlow'),
+        dumped
+      ).equals(false)
+    })
+
+    // Sol, the shortstop, to first: a ground out, or a fielder's choice.
+    it('scores a throw said by position numbers with a corrected out count as the ball in play', async function () {
+      const said = '6 to 3, that should be two outs.'
+      const { actions } = decided(await recorded(twoOn, said))
+      const dumped = JSON.stringify(actions)
+      console.log(`      "${said}" → ${dumped}`)
+      handledBy(ball(actions).fielder, SOL, dumped)
+      expect(['field_out', 'fielders_choice'], dumped).includes(
+        resultType(actions)
+      )
+      expect(dumped).not.includes('"override"')
+    })
+
+    // The count is behind the strikeout, so what comes back varies: a strike,
+    // or a question about it. It is never the out count in place of the play.
+    for (const said of [
+      'Strike three, that should be two outs.',
+      'Strike three, there should only be two outs.'
+    ])
+      it(`never corrects the outs in place of a strikeout said with them: ${said}`, async function () {
+        const turn = await recorded(twoOn, said)
+        const dumped = JSON.stringify(turn)
+        console.log(`      "${said}" → ${dumped}`)
+        expect(turn.kind, dumped).not.equals('error')
+        expect(
+          turn.kind === 'actions' &&
+            turn.actions.some(action => action.type === 'gameFlow'),
+          dumped
+        ).equals(false)
+      })
+
+    // A word of correction and a base, and a play: the play alone.
+    it('scores a steal said with a word of correction as the steal alone', async function () {
+      const said = 'Actually the runner on first steals second.'
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, first: casey }),
+          said
+        )
+      )
+      console.log(`      "${said}" → ${JSON.stringify(actions)}`)
+      expect(actions).deep.equals([
+        { type: 'baseRunning', kind: 'steal', runner: CASEY, to: '2B' }
+      ])
     })
 
     // A caught foul nobody places: a popup caught for the out, with no

@@ -7,6 +7,7 @@ import type { Health } from '../../common/api'
 import {
   keyterms,
   promptContext,
+  SCORING_FEATURES,
   type ScoringAction
 } from '../../common/scoring/actions'
 import {
@@ -405,7 +406,8 @@ describe('the dictation control', function () {
       kind: 'start',
       scope: 'scoring',
       target: { gameId: 'gam_1' },
-      context: dictationContext(h.props.session)
+      context: dictationContext(h.props.session),
+      scoringFeatures: SCORING_FEATURES
     })
     expect(start.context).includes(promptContext(h.props.session))
     expect(start.id).is.a('string')
@@ -1466,6 +1468,7 @@ describe('the dictation control on another screen', function () {
       target: { gameId: 'gam_1', side: 'home' },
       context: 'ROSTERS\nHOME — Hosts'
     })
+    expect(socket.frames.at(-1)).not.have.property('scoringFeatures')
     await pointer('pointerup')
   })
 

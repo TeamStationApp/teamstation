@@ -9,6 +9,7 @@ import {
   taggedAction,
   type Tool,
   toolSchema,
+  toolsWithoutKeptBases,
   untaggedAction,
   withoutBlankPlayers
 } from '../../common/scoring/actions'
@@ -30,6 +31,17 @@ import {
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
 import { DICTATION_VOCABULARY, heardAs } from '../../common/scoring/vocabulary'
+import {
+  type Choice,
+  judgeCorrection,
+  mayCorrectGame,
+  type OnBase,
+  OPENS_WITH_TAKE_BACK,
+  playOnly,
+  saysOuts,
+  UNDO_IGNORED,
+  withSaidBases
+} from './gameCorrection'
 import { placesCalled, placeSections, placeTools } from './placeInstructions'
 
 /**
@@ -59,16 +71,6 @@ export const MAX_FOLLOW_UPS = 8
  */
 const TAKE_BACK =
   /\b(?:undo|undue|un-do|redo|scratch|strike that|take (?:that|it) back|take back|go back|back up|remove|erase|delete|cancel|never ?mind|disregard|reverse|revert|wrong|mistake|oops|correction|start over|no wait|wait no)\b/i
-
-/**
- * A sentence that opens by taking back — "scratch that, it was a called
- * strike", "undo that" — takes back the last thing scored, whether or not
- * the model called undo: nothing before it in the sentence is what it takes
- * back. "Scratch hit" and "scratch single" are plays, not take-backs, and
- * "never mind" may drop only the sentence being said.
- */
-const OPENS_WITH_TAKE_BACK =
-  /^[\s"'“(]*(?:undo|undue|un-do|scratch (?:that|it|the last)|take (?:that|it) back)\b/i
 
 /** Results a ball in play does not come to. */
 const UNBATTED: ReadonlySet<string> = new Set([
@@ -156,6 +158,12 @@ export interface InterpreterConfig {
   tools?: readonly Tool[]
   /** The scope's roster tools, offered beside its scoring tools. Absent means none. */
   rosterTools?: readonly RosterTool[]
+  /**
+   * The app replays an override that keeps the runners
+   * (`KEPT_BASES_FEATURE`), so a sentence may correct the outs or who is on
+   * base (`mayCorrectGame`).
+   */
+  keepsBases?: boolean
   fetch?: typeof fetch
   /**
    * One model round: the prompt it was shown and the tool calls it returned.
@@ -278,6 +286,8 @@ export interface AskOption {
   label: string
   actions?: ScoringAction[]
   roster?: SaidRosterCommand[]
+  /** What was left out of its actions, told the scorer if he picks it. */
+  dropped?: Problem[]
 }
 
 /**
@@ -384,7 +394,25 @@ export const SENTENCE_RULES: ReadonlyArray<{
   name: string
   said: (transcript: string) => boolean
   rule: string
+  /** Given only with `InterpreterConfig.keepsBases`. */
+  keepsBases?: true
 }> = [
+  {
+    name: 'A CORRECTED OUT COUNT',
+    keepsBases: true,
+    said: transcript => mayCorrectGame(transcript) && saysOuts(transcript),
+    rule: `- A sentence that also says what happened (a pitch, a hit, an out made, a
+  runner's move) is that play: report the play, never the out count, and
+  send no override. "Ground out to short, that should be two outs" is the
+  ground out: ballInPlay to the shortstop, and result field_out with outBy
+  throw.
+- A sentence that only says the count of outs is wrong corrects the game.
+  This is the one exception to never reporting an out count: call gameFlow
+  with kind override and outs, the number of outs he says there should be.
+  Leave out bases, which keeps the runners where they are, unless he says
+  who is on base. It is not undo. "That's two outs, fix it." is gameFlow
+  with kind override and outs 2, and nothing else.`
+  },
   {
     name: 'A RUNNER WHO HOLDS',
     said: transcript =>
@@ -464,9 +492,14 @@ export const SENTENCE_RULES: ReadonlyArray<{
   }
 ]
 
-/** The sentence rules a sentence's words call for, each after a blank line. */
-export function sentenceRules(transcript: string): string {
-  return SENTENCE_RULES.filter(rule => rule.said(transcript))
+/**
+ * The sentence rules a sentence's words call for, each after a blank line.
+ * `keepsBases` is the config's.
+ */
+export function sentenceRules(transcript: string, keepsBases = false): string {
+  return SENTENCE_RULES.filter(
+    rule => (rule.keepsBases !== true || keepsBases) && rule.said(transcript)
+  )
     .map(rule => `\n\n${rule.name}\n${rule.rule}`)
     .join('')
 }
@@ -1095,7 +1128,8 @@ function nestedResults(calls: readonly ToolCall[]): {
 }
 
 type Cleaned =
-  | { action: ScoringAction }
+  /** `told` is what the scorer is told was left out of the action. */
+  | { action: ScoringAction; told?: Problem }
   | { command: SaidRosterCommand }
   | { problem: Problem }
 
@@ -1113,6 +1147,13 @@ function cleanCommand(raw: { type: string }): Cleaned {
   }
 }
 
+/** Who is on first, second and third in a game written for a model. */
+const runnersOn = (context: string): OnBase =>
+  ['first', 'second', 'third'].map(base => {
+    const line = new RegExp(`On ${base}: (.*?)(?:\\. On |$)`, 'm').exec(context)
+    return [...taggedIds(line?.[1] ?? '')][0]
+  })
+
 /**
  * The players a game written for a model gives a tag, by id, and the fielder
  * at each position: who a call may name.
@@ -1120,6 +1161,13 @@ function cleanCommand(raw: { type: string }): Cleaned {
 interface Players {
   ids: ReadonlySet<number>
   fielding: ReadonlyMap<string, number>
+  /** The runner on each base, as the game gives them. */
+  onBase: OnBase
+  /**
+   * The sentence, for an app that keeps the runners: one that says nothing of
+   * the bases does not change them (`withSaidBases`).
+   */
+  said?: string
 }
 
 /**
@@ -1139,14 +1187,18 @@ function cleanTagged(
     (/^fielder['’]?s? choice$/i.test(raw.reason) ||
       /^safe at (?:first|second|third)$/i.test(raw.reason) ||
       (raw.out === true && /^out at (?:first|second|third)$/i.test(raw.reason)))
+  const said: { raw: typeof raw; told?: Problem } =
+    game.said == null ? { raw } : withSaidBases(game.said, raw)
   const untagged = untaggedAction(
-    optionalReason ? { ...raw, reason: undefined } : raw,
+    optionalReason ? { ...raw, reason: undefined } : said.raw,
     game.ids,
     game.fielding
   )
-  return 'problem' in untagged
-    ? untagged
-    : spokenAction(cleanAction(untagged.raw))
+  if ('problem' in untagged) return untagged
+  const cleaned = spokenAction(cleanAction(untagged.raw))
+  return 'problem' in cleaned || said.told == null
+    ? cleaned
+    : { ...cleaned, told: said.told }
 }
 
 /**
@@ -1181,14 +1233,49 @@ function cleanItem(raw: unknown, game: Players): Cleaned {
     : cleanTagged(raw as Record<string, unknown> & { type: string }, game)
 }
 
+/** Fields of a gameFlow override that never change the game it sets. */
+const OVERRIDE_UNSET_KEYS = new Set([
+  'type',
+  'kind',
+  'keepAtBat',
+  'keepBases',
+  'runner',
+  'base'
+])
+
+/**
+ * An override with nothing to set changes nothing, and sent in place of a
+ * play it loses the play without a word. It goes back as a problem. Null
+ * fields set nothing; nor does clearPitcher false (read only when true); nor
+ * does keepBases, which leaves the runners where they are; nor do keepAtBat,
+ * runner and base, which an override never reads. top false (the bottom of
+ * the inning) and bases [] (bases cleared) are something set.
+ */
+const setsNothing = (action: ScoringAction): boolean =>
+  action.type === 'gameFlow' &&
+  action.kind === 'override' &&
+  Object.entries(action).every(
+    ([key, value]) =>
+      OVERRIDE_UNSET_KEYS.has(key) ||
+      value == null ||
+      (key === 'clearPitcher' && value === false)
+  )
+
+const SETS_NOTHING: Problem = {
+  code: 'malformed',
+  message: 'An override that sets nothing was ignored'
+}
+
 /**
  * The options of a question, each label as the scorer reads it: with names,
- * never a tag (`withNames`).
+ * never a tag (`withNames`). For an app that keeps the runners, an override
+ * that sets nothing is a problem in an option as it is in a reply.
  */
 function optionsOf(
   raw: unknown,
   game: Players,
-  names: ReadonlyMap<string, string>
+  names: ReadonlyMap<string, string>,
+  keepsBases: boolean
 ): AskOption[] {
   if (!Array.isArray(raw)) return []
   const options: AskOption[] = []
@@ -1202,7 +1289,12 @@ function optionsOf(
     const label = withNames(said, names)
     if (label === '') continue
     const cleaned = Array.isArray(actions)
-      ? actions.map(item => cleanItem(item, game))
+      ? actions.map((item): Cleaned => {
+          const result = cleanItem(item, game)
+          return keepsBases && 'action' in result && setsNothing(result.action)
+            ? { problem: SETS_NOTHING }
+            : result
+        })
       : []
     // An option keeps its actions and commands only when every one cleans.
     if (cleaned.length === 0 || cleaned.some(result => 'problem' in result))
@@ -1214,26 +1306,20 @@ function optionsOf(
       const roster = cleaned.flatMap(result =>
         'command' in result ? [result.command] : []
       )
+      const dropped = cleaned.flatMap(result =>
+        'action' in result && result.told != null ? [result.told] : []
+      )
       options.push({
         label,
         ...(kept.length === 0 ? {} : { actions: kept }),
-        ...(roster.length === 0 ? {} : { roster })
+        ...(roster.length === 0 ? {} : { roster }),
+        ...(dropped.length === 0 ? {} : { dropped })
       })
     }
     if (options.length === MAX_ASK_OPTIONS) break
   }
   return options
 }
-
-/** Fields of a gameFlow override that never change the game it sets. */
-const OVERRIDE_UNSET_KEYS = new Set([
-  'type',
-  'kind',
-  'keepAtBat',
-  'keepBases',
-  'runner',
-  'base'
-])
 
 /**
  * One utterance's conversation with the LLM. `start` asks it about the
@@ -1243,7 +1329,15 @@ const OVERRIDE_UNSET_KEYS = new Set([
 export class Interpretation {
   private readonly messages: Message[]
   private asks = 0
-  private open: { callId: string; options: AskOption[] } | null = null
+  /** The open question: the model's own, or `checked`'s in its place. */
+  private open:
+    { callId: string; options: AskOption[] } | { choices: Choice[] } | null =
+    null
+
+  /** The sentence read again for its play, which the scorer picked. */
+  private replay: { reading: Interpretation; picked: Choice['turn'] } | null =
+    null
+
   /** What a follow-up model has reported so far. */
   private readonly actions: ScoringAction[] = []
   private readonly roster: SaidRosterCommand[] = []
@@ -1287,7 +1381,7 @@ export class Interpretation {
 
   constructor(
     private readonly config: InterpreterConfig,
-    given: string,
+    private readonly given: string,
     readonly transcript: string
   ) {
     const context = withTags(given)
@@ -1301,10 +1395,12 @@ export class Interpretation {
       !(choiceRules !== '' && /\bthr(?:ows?|ew|own)\b/i.test(transcript))
         ? `\n\nBASE OUTS AND THE THIRD OUT\n${BASE_OUT_INSTRUCTIONS}`
         : ''
-    const game = `${gamePrompt(context)}${choiceRules}${baseOutRules}${placeSections(transcript)}${sentenceRules(transcript)}`
+    const game = `${gamePrompt(context)}${choiceRules}${baseOutRules}${placeSections(transcript)}${sentenceRules(transcript, config.keepsBases)}`
     this.players = {
       ids: taggedIds(context),
-      fielding: fieldingIds(context)
+      fielding: fieldingIds(context),
+      onBase: runnersOn(context),
+      ...(config.keepsBases === true ? { said: transcript } : {})
     }
     this.names = taggedNames(context)
     this.messages =
@@ -1325,7 +1421,7 @@ export class Interpretation {
 
   /** Whether a question is waiting on the scorer. */
   get asking(): boolean {
-    return this.open != null
+    return this.open != null || this.replay?.reading.asking === true
   }
 
   async start(): Promise<Turn> {
@@ -1333,28 +1429,79 @@ export class Interpretation {
   }
 
   /**
-   * The scorer chose an option. One that carries actions settles the sentence
+   * The scorer chose an option, or it was the only one, which nobody chose
+   * (`chosen` false). One that carries actions settles the sentence
    * with no further call; one that does not goes back to the LLM as the
-   * question's answer.
+   * question's answer. What an option of the model's question holds is
+   * checked as a reply is; `checked`'s own question is settled by its answer.
+   * "Record the play" is read again as an app that cannot correct the game
+   * has it read, so it is not asked about a second time.
    */
-  async answer(index: number): Promise<Turn> {
-    const open = this.open
+  async answer(index: number, chosen = true): Promise<Turn> {
+    if (this.replay != null) {
+      const { reading, picked } = this.replay
+      return playOnly(this.transcript, await reading.answer(index), picked)
+    }
+    const { open } = this
     if (open == null) return { kind: 'error', message: 'No question is open' }
-    const option = open.options[index]
-    if (option == null)
-      return { kind: 'error', message: `There is no option ${index}` }
-    this.open = null
-    if (option.actions != null || option.roster != null)
-      return this.settled(
-        [...this.actions, ...(option.actions ?? [])],
-        [...this.roster, ...(option.roster ?? [])]
+    const none: Turn = { kind: 'error', message: `There is no option ${index}` }
+    if ('choices' in open) {
+      const choice = open.choices[index]
+      if (choice == null) return none
+      this.open = null
+      if (!choice.again) return choice.turn
+      const reading = new Interpretation(
+        { ...this.config, keepsBases: false },
+        this.given,
+        this.transcript
       )
+      this.replay = { reading, picked: choice.turn }
+      return playOnly(this.transcript, await reading.start(), choice.turn)
+    }
+    const option = open.options[index]
+    if (option == null) return none
+    this.open = null
+    if (option.actions != null || option.roster != null) {
+      this.dropped.push(...(option.dropped ?? []))
+      return this.checked(
+        this.settled(
+          [...this.actions, ...(option.actions ?? [])],
+          [...this.roster, ...(option.roster ?? [])]
+        ),
+        chosen
+      )
+    }
     this.messages.push({
       role: 'tool',
       tool_call_id: open.callId,
       content: option.label
     })
     return await this.turn()
+  }
+
+  /**
+   * A turn as the scorer gets it: every set of actions about to be applied
+   * passes here, and what `judgeCorrection` doubts is asked instead.
+   */
+  private checked(turn: Turn, chosen = false): Turn {
+    if (this.config.keepsBases !== true || turn.kind !== 'actions') return turn
+    const judged = judgeCorrection(this.transcript, turn, {
+      chosen,
+      now: this.players.onBase,
+      names: this.names
+    })
+    if ('kind' in judged) return judged
+    const { question, choices } = judged
+    this.open = { choices }
+    return {
+      kind: 'ask',
+      question,
+      options: choices.map(({ label, turn: { actions, roster }, again }) => ({
+        label,
+        ...(again ? {} : { actions }),
+        ...(roster == null ? {} : { roster })
+      }))
+    }
   }
 
   private async turn(): Promise<Turn> {
@@ -1402,7 +1549,7 @@ export class Interpretation {
         read.kind === 'ask' &&
         read.options.length === 1
       )
-        return await this.answer(0)
+        return await this.answer(0, false)
       if (typeof read !== 'number') return read
       // A ball in play sent without its result: asked once for the result,
       // if the words say how it ended.
@@ -1413,7 +1560,8 @@ export class Interpretation {
       // An undo the words did not ask for, after calls of the model's own:
       // it is told once that its calls stand, and asked for what is left.
       const ownUndo = !this.undoAnswered && this.ownUndo
-      if (!nudge && !more && !ownUndo) return this.finished(reply.said)
+      if (!nudge && !more && !ownUndo)
+        return this.checked(this.finished(reply.said))
       if (nudge) this.nudged = true
       if (ownUndo) this.undoAnswered = true
       this.answering = ownUndo
@@ -1504,7 +1652,12 @@ export class Interpretation {
         typeof args?.question === 'string'
           ? withNames(args.question, this.names)
           : ''
-      const options = optionsOf(args?.options, this.players, this.names)
+      const options = optionsOf(
+        args?.options,
+        this.players,
+        this.names,
+        this.config.keepsBases === true
+      )
       if (question.trim() === '' || options.length === 0)
         return {
           kind: 'error',
@@ -1546,11 +1699,7 @@ export class Interpretation {
           // After calls of its own for this sentence, it is the model taking
           // those back, not a play. In the same reply, the calls it sends
           // next replace them; a later reply is told they stand.
-          if (this.actions.length === 0)
-            this.dropped.push({
-              code: 'malformed',
-              message: 'An undo the words did not ask for was ignored'
-            })
+          if (this.actions.length === 0) this.dropped.push(UNDO_IGNORED)
           else {
             this.ownUndo = true
             retaken = lastSent(sent, calls.slice(index + 1))
@@ -1587,30 +1736,12 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
-      // An override with nothing to set changes nothing, and sent in place
-      // of a play it loses the play without a word. It goes back as a
-      // problem. Null fields set nothing; nor does clearPitcher false (read
-      // only when true); nor does keepBases, which leaves the runners where
-      // they are; nor do keepAtBat, runner and base, which an override never
-      // reads. top false (the bottom of the inning) and bases
-      // [] (bases cleared) are something set.
-      if (
-        action.type === 'gameFlow' &&
-        action.kind === 'override' &&
-        Object.entries(action).every(
-          ([key, value]) =>
-            OVERRIDE_UNSET_KEYS.has(key) ||
-            value == null ||
-            (key === 'clearPitcher' && value === false)
-        )
-      ) {
-        this.dropped.push({
-          code: 'malformed',
-          message: 'An override that sets nothing was ignored'
-        })
+      if (setsNothing(action)) {
+        this.dropped.push(cleaned.told ?? SETS_NOTHING)
         kept++
         continue
       }
+      if (cleaned.told != null) this.dropped.push(cleaned.told)
       // A runner's move is the same move for the same runner, base and
       // outcome, whatever fielders it names.
       const move = moveOf(action)
@@ -1779,6 +1910,17 @@ export class Interpretation {
   /** Whether the scorer took back the last thing scored. */
   private undone(): boolean {
     return this.undo || OPENS_WITH_TAKE_BACK.test(this.transcript)
+  }
+
+  /**
+   * The scoring tools as this sentence is offered them, whichever provider is
+   * asked: the fields its words call for and no others.
+   */
+  private offeredTools(): Tool[] {
+    const tools = placeTools(this.config.tools ?? toolSchema(), this.transcript)
+    return this.config.keepsBases === true && mayCorrectGame(this.transcript)
+      ? tools
+      : toolsWithoutKeptBases(tools)
   }
 
   /** Every tool this conversation offers, by name. */
@@ -1956,9 +2098,7 @@ export class Interpretation {
         // One sentence is regularly several actions.
         parallel_tool_calls: true,
         tools: [
-          ...asOpenAiTools(
-            placeTools(this.config.tools ?? toolSchema(), this.transcript)
-          ),
+          ...asOpenAiTools(this.offeredTools()),
           ...asOpenAiTools(this.config.rosterTools ?? []),
           ASK_SCORER,
           UNDO
@@ -2012,7 +2152,7 @@ export class Interpretation {
         // Any tool, and as many as the sentence needs.
         tool_choice: this.required ? { type: 'any' } : { type: 'auto' },
         tools: [
-          ...placeTools(this.config.tools ?? toolSchema(), this.transcript),
+          ...this.offeredTools(),
           ...(this.config.rosterTools ?? []),
           ...[ASK_SCORER, UNDO].map(tool => ({
             name: tool.function.name,

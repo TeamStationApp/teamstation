@@ -73,7 +73,8 @@ describe('dictated defensive routes through the real interpreter', function () {
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          rosterTools: rosterToolSchema(),
+          keepsBases: true
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         example.said

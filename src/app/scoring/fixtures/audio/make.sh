@@ -87,6 +87,10 @@ clip tagThrownHome 'Pop fly to center field. The man at third tags up but gets t
 # E21: a steal whose runner scored, and a caught foul with a runner tagging
 clip stealScores 'He steals, and scores when the throw gets away.'
 clip foulPopTagThird 'The runner on second tags up to third on the foul pop out.'
+# E22: a corrected out count, with the runners left where they are
+clip twoOutsFixIt "That's two outs, fix it."
+# E23: the same in words that may be a play, which asks
+clip scoreboardTwoOuts 'The scoreboard is wrong, two outs.'
 # R1-R5: the roster screen, against the lineup fixture's rosters
 # (src/server/dev/lineupFixture.ts)
 clip lineupJudgeFourth 'Put Judge fourth.'

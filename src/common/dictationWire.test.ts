@@ -64,6 +64,18 @@ describe('dictation wire', function () {
     )
   })
 
+  it('cleans a start with the scoring records the app replays, and one without', function () {
+    const scoringFeatures = 'live-scoring-v1,kept-bases-v1'
+    expect(asDictationStart({ ...start, scoringFeatures })).deep.equals({
+      ...start,
+      scoringFeatures
+    })
+    expect(asDictationStart(start)).not.have.property('scoringFeatures')
+    expect(() =>
+      asDictationStart({ ...start, scoringFeatures: ['kept-bases-v1'] })
+    ).throws()
+  })
+
   it('cleans key terms, a release, an answer and a dismissal', function () {
     expect(
       asDictationKeyterms({ kind: 'keyterms', keyterms: ['Noah D.'] })

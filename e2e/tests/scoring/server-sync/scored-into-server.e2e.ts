@@ -190,7 +190,14 @@ class Page {
     await this.scorer.go(await this.evaluate(() => location.pathname))
   }
 
+  /**
+   * Cuts the page's network, or restores it. Chrome's offline emulation can
+   * leave an open connection working: the page reads as offline while the
+   * server still answers it. So the API's requests are failed as well.
+   */
   async setOfflineMode(offline: boolean): Promise<void> {
+    if (offline) await this.m.blockNetwork({ patterns: ['/api/'] })
+    else await this.m.clearNetworkMocks()
     await this.m.setNetworkConditions({ offline })
   }
 

@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { centre, WORLD } from '../../../rigs/scoring/port/rosters-and-defense'
 import {
-  centre,
-  openRosters,
-  WORLD
-} from '../../../rigs/scoring/port/rosters-and-defense'
+  openWatchedRosters,
+  unexpectedWrites
+} from '../../../rigs/watchedScoring'
 
 /**
  * The Overrides sheet on a small phone (375 × 667): no separate Correct
@@ -43,11 +43,7 @@ export default defineHarness({
   scenarios: {
     'small-phone': async ctx => {
       const height = 667
-      const r = await openRosters(
-        ctx,
-        { width: 375, height },
-        { observeNetwork: true }
-      )
+      const r = await openWatchedRosters(ctx, { width: 375, height })
       await r.menu('Overrides')
       await r.shown('[aria-label="Apply Override"]')
       await r.check('inline-runners-and-divider', async () => {
@@ -112,7 +108,7 @@ export default defineHarness({
         {
           expect: [{ text: '^Undo Override game state$' }],
           readBack: async () => {
-            expect(r.unexpected).deep.equals([])
+            expect(await unexpectedWrites(r.web.web)).deep.equals([])
           }
         },
         r.m

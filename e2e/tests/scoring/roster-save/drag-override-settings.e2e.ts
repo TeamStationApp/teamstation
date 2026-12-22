@@ -1,10 +1,11 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { WORLD } from '../../../rigs/scoring/port/rosters-and-defense'
 import {
-  openRosters,
-  WORLD
-} from '../../../rigs/scoring/port/rosters-and-defense'
+  openWatchedRosters,
+  unexpectedWrites
+} from '../../../rigs/watchedScoring'
 
 /**
  * The scorer's round trip on a desktop window: a bench player held and
@@ -41,11 +42,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'desktop-window': async ctx => {
-      const r = await openRosters(
-        ctx,
-        { width: 1200, height: 900 },
-        { observeNetwork: true }
-      )
+      const r = await openWatchedRosters(ctx, { width: 1200, height: 900 })
       await r.rosters('Lineup')
       await r.tap('Remove Player 2')
       await r.idle()
@@ -88,7 +85,7 @@ export default defineHarness({
       await r.tap('Undo Override game state')
       await r.tap('Undo Set team roster')
       await r.check('no-stray-writes', async () => {
-        expect(r.unexpected).deep.equals([])
+        expect(await unexpectedWrites(r.web.web)).deep.equals([])
       })
     }
   }
