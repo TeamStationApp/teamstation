@@ -14,7 +14,8 @@ export interface AppLinkRouteOptions {
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/
 
 /**
- * What an app's link host answers, for the hosts in `appLinks.apps`.
+ * What an app's link host answers, for the hosts in `appLinks.apps`, and the
+ * credential sharing the public site's own host answers.
  *
  * Apple and Google decide whether a link may open an app by fetching a file
  * from the link's host, and follow no redirect to get it, so each host must
@@ -45,61 +46,85 @@ export function appLinkRoutes(options: AppLinkRouteOptions): Router {
     res.type('application/json').send(JSON.stringify(body))
   }
 
-  // Each file also shares sign-in credentials between the app and this host
-  // (`webcredentials` for iOS, `get_login_creds` for Android), so a password
+  // A password is saved for the host its sign-in page is on, so the public
+  // site's host, and only it, shares sign-in credentials with the TeamStation
+  // app (`webcredentials` for iOS, `get_login_creds` for Android): a password
   // saved for the web sign-in is offered in the app and the other way round.
+  // On a server that is its app's link host too, one file says both things.
+  // In production they are two hosts, and the site's file claims no links.
+  const publicHost = new URL(publicOrigin).host
+  const isPublicSite = (req: Request): boolean =>
+    (req.headers.host ?? '').toLowerCase() === publicHost
+  /** The TeamStation app itself, not Director, Cameraman or Watcher. */
+  const isCompanion = (app: AppLink): boolean =>
+    app.tvLogin === true || app.origin === 'https://app.teamstation.app'
+  const companions = options.appLinks.apps.filter(isCompanion)
+
   router.get('/.well-known/apple-app-site-association', (req, res, next) => {
     const app = appFor(req)
-    const apple = app?.apple
-    if (apple == null) {
+    const credentialApps = isPublicSite(req)
+      ? companions.flatMap(companion => companion.apple?.appIds ?? [])
+      : []
+    if (app?.apple == null && credentialApps.length === 0) {
       next()
       return
     }
     sendJson(res, {
-      applinks: {
-        details: [
-          {
-            appIDs: apple.appIds,
-            components: [
-              { '/': '/signin/*' },
-              ...(app?.tvLogin === true ||
-              app?.origin === 'https://app.teamstation.app'
-                ? [{ '/': '/tv-login' }]
-                : [])
-            ]
-          }
-        ]
-      },
-      webcredentials: { apps: apple.appIds }
+      ...(app?.apple == null
+        ? {}
+        : {
+            applinks: {
+              details: [
+                {
+                  appIDs: app.apple.appIds,
+                  components: [
+                    { '/': '/signin/*' },
+                    ...(isCompanion(app) ? [{ '/': '/tv-login' }] : [])
+                  ]
+                }
+              ]
+            }
+          }),
+      ...(credentialApps.length === 0
+        ? {}
+        : { webcredentials: { apps: credentialApps } })
     })
   })
 
   router.get('/.well-known/assetlinks.json', (req, res, next) => {
-    const app = appFor(req)
-    const android = app?.android
-    if (app == null || android == null) {
+    const links = appFor(req)?.android
+    const credentials = isPublicSite(req)
+      ? companions.flatMap(companion => companion.android ?? [])
+      : []
+    if (links == null && credentials.length === 0) {
       next()
       return
     }
-    // The second statement is the app's claim on this site: the app's
+    const statement = (
+      relations: string[],
+      android: NonNullable<AppLink['android']>
+    ): object => ({
+      relation: relations.map(name => `delegate_permission/common.${name}`),
+      target: {
+        namespace: 'android_app',
+        package_name: android.packageName,
+        sha256_cert_fingerprints: android.sha256CertFingerprints
+      }
+    })
+    // The `web` statement is the app's claim on this site: the app's
     // `asset_statements` resource includes this file, so both halves of the
     // credential-sharing link come from the one host.
     sendJson(res, [
-      {
-        relation: [
-          'delegate_permission/common.handle_all_urls',
-          'delegate_permission/common.get_login_creds'
-        ],
-        target: {
-          namespace: 'android_app',
-          package_name: android.packageName,
-          sha256_cert_fingerprints: android.sha256CertFingerprints
-        }
-      },
-      {
-        relation: ['delegate_permission/common.get_login_creds'],
-        target: { namespace: 'web', site: app.origin }
-      }
+      ...(links == null ? [] : [statement(['handle_all_urls'], links)]),
+      ...credentials.map(android => statement(['get_login_creds'], android)),
+      ...(credentials.length === 0
+        ? []
+        : [
+            {
+              relation: ['delegate_permission/common.get_login_creds'],
+              target: { namespace: 'web', site: publicOrigin }
+            }
+          ])
     ])
   })
 

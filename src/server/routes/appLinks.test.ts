@@ -54,16 +54,19 @@ describe('app link hosts', function () {
   let server: ReturnType<express.Express['listen']> | undefined
   let port = 0
 
-  before(async function () {
+  /** Serves the routes for a server at `publicUrl`, which a test then asks. */
+  async function serve(publicUrl: string): Promise<void> {
     const app = express()
-    app.use(
-      appLinkRoutes({ appLinks, publicUrl: 'https://gs.EXAMPLE.test:443/' })
-    )
+    app.use(appLinkRoutes({ appLinks, publicUrl }))
     app.use(notFoundHandler)
     app.use(errorHandler)
     server = app.listen(0, '127.0.0.1')
     await new Promise<void>(resolve => server?.once('listening', resolve))
     port = (server.address() as AddressInfo).port
+  }
+
+  before(async function () {
+    await serve('https://gs.EXAMPLE.test:443/')
   })
 
   after(function () {
@@ -147,9 +150,8 @@ describe('app link hosts', function () {
       expect(companion.applinks.details[0].components).deep.includes({
         '/': '/tv-login'
       })
-      expect(companion.webcredentials).deep.equals({
-        apps: ['TEAM000000.test.example.companion']
-      })
+      // Its web sign-in is on the public site's host, which says so itself.
+      expect(companion.webcredentials).equals(undefined)
       const other = JSON.parse(
         (
           await get(
@@ -178,8 +180,7 @@ describe('app link hosts', function () {
               components: [{ '/': '/signin/*' }, { '/': '/tv-login' }]
             }
           ]
-        },
-        webcredentials: { apps: ['TEAM000000.test.example.app1'] }
+        }
       })
     })
     it('is not found for a host with no iOS app, or no app', async function () {
@@ -193,44 +194,91 @@ describe('app link hosts', function () {
     })
   })
 
-  describe('assetlinks.json', function () {
-    it('names the host’s Android package and its signing keys', async function () {
-      const answer = await get(
-        'android-only.example.test',
-        '/.well-known/assetlinks.json'
-      )
-      expect(answer.status).equals(200)
-      expect(answer.headers['content-type']).match(/^application\/json/)
-      expect(JSON.parse(answer.body)).deep.equals([
-        {
-          relation: [
-            'delegate_permission/common.handle_all_urls',
-            'delegate_permission/common.get_login_creds'
-          ],
-          target: {
-            namespace: 'android_app',
-            package_name: 'test.example.android',
-            sha256_cert_fingerprints: [FINGERPRINT]
-          }
-        },
-        {
-          relation: ['delegate_permission/common.get_login_creds'],
-          target: {
-            namespace: 'web',
-            site: 'https://android-only.example.test'
-          }
-        }
-      ])
+  describe('shared sign-in credentials', function () {
+    const granted = {
+      relation: ['delegate_permission/common.get_login_creds'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'test.example.app1',
+        sha256_cert_fingerprints: [FINGERPRINT]
+      }
+    }
+    const claimed = (site: string): object => ({
+      relation: ['delegate_permission/common.get_login_creds'],
+      target: { namespace: 'web', site }
     })
-    it('shares credentials with each host’s own origin', async function () {
-      const statements = JSON.parse(
-        (await get('app1.example.test', '/.well-known/assetlinks.json')).body
-      )
-      expect(statements[0].target.package_name).equals('test.example.app1')
-      expect(statements[1]).deep.equals({
-        relation: ['delegate_permission/common.get_login_creds'],
-        target: { namespace: 'web', site: 'https://app1.example.test' }
+    const files = async (host: string): Promise<[any, any]> => [
+      JSON.parse(
+        (await get(host, '/.well-known/apple-app-site-association')).body
+      ),
+      JSON.parse((await get(host, '/.well-known/assetlinks.json')).body)
+    ]
+
+    it('are the public site’s to grant, to the TeamStation app only and with no links', async function () {
+      const [apple, android] = await files('gs.example.test')
+      expect(apple).deep.equals({
+        webcredentials: {
+          apps: [
+            'TEAM000000.test.example.companion',
+            'TEAM000000.test.example.app1'
+          ]
+        }
       })
+      expect(android).deep.equals([granted, claimed(PUBLIC_URL)])
+    })
+
+    describe('on a server that is its app’s link host too', function () {
+      let site: typeof server
+      let sitePort = 0
+      before(async function () {
+        ;[site, sitePort] = [server, port]
+        await serve('https://app1.example.test')
+      })
+      after(function () {
+        server?.close()
+        ;[server, port] = [site, sitePort]
+      })
+
+      it('are granted beside the links, in the same files', async function () {
+        const [apple, android] = await files('app1.example.test')
+        expect(apple.applinks.details[0].appIDs).deep.equals([
+          'TEAM000000.test.example.app1'
+        ])
+        expect(apple.webcredentials.apps).includes(
+          'TEAM000000.test.example.app1'
+        )
+        expect(android).deep.equals([
+          {
+            ...granted,
+            relation: ['delegate_permission/common.handle_all_urls']
+          },
+          granted,
+          claimed('https://app1.example.test')
+        ])
+      })
+    })
+  })
+
+  describe('assetlinks.json', function () {
+    const links = (packageName: string): object => ({
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: packageName,
+        sha256_cert_fingerprints: [FINGERPRINT]
+      }
+    })
+    it('names the host’s Android package and its signing keys', async function () {
+      for (const [host, packageName] of [
+        ['android-only.example.test', 'test.example.android'],
+        // Its web sign-in is on the public site's host, which says so itself.
+        ['app1.example.test', 'test.example.app1']
+      ]) {
+        const answer = await get(host, '/.well-known/assetlinks.json')
+        expect(answer.status).equals(200)
+        expect(answer.headers['content-type']).match(/^application\/json/)
+        expect(JSON.parse(answer.body)).deep.equals([links(packageName)])
+      }
     })
     it('is not found for a host with no Android app, or no app', async function () {
       for (const host of ['ios-only.example.test', 'other.example.test']) {
