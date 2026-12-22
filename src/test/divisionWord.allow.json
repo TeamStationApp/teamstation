@@ -3200,12 +3200,6 @@
   "src/app/screens/AutoSchedulerScreen.test.tsx:1168",
   "src/app/screens/AutoSchedulerScreen.test.tsx:1219",
   "src/app/screens/AutoSchedulerScreen.test.tsx:1238",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1294",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1375",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1399",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1806",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1983",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:2182",
   "src/app/screens/AutoSchedulerScreen.tsx:81",
   "src/app/screens/AutoSchedulerScreen.tsx:86",
   "src/app/screens/AutoSchedulerScreen.tsx:112",
@@ -3255,7 +3249,6 @@
   "src/app/screens/AutoSchedulerScreen.tsx:790",
   "src/app/screens/AutoSchedulerScreen.tsx:823",
   "src/app/screens/AutoSchedulerScreen.tsx:898",
-  "src/app/screens/AutoSchedulerScreen.tsx:941",
   "src/app/screens/FieldRanksScreen.test.tsx:141",
   "src/app/screens/FieldRanksScreen.test.tsx:142",
   "src/app/screens/FieldRanksScreen.test.tsx:178",
@@ -3420,5 +3413,11 @@
   "src/server/search/engine.unit.test.ts:63",
   "src/server/search/engine.unit.test.ts:72",
   "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:627",
-  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:631"
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:631",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1389",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1413",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1820",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1997",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:2196",
+  "src/app/screens/AutoSchedulerScreen.tsx:943"
 ]
