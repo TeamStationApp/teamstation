@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import {
   Pressable,
   ScrollView,
@@ -6,6 +6,13 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import {
   battingTotals,
@@ -14,7 +21,11 @@ import {
   type ReplaySide
 } from '../../common/replay/replayBoxScore'
 import { ordinal } from '../../common/scoring/lineup'
+import { CrossFade } from '../components/CrossFade'
 import { scaledSize } from '../components/FrozenNameTable'
+import { EASE_OUT } from '../components/presenceMotion'
+import { ReducedCrossFade } from '../components/ReducedCrossFade'
+import { Reveal } from '../components/Reveal'
 import { useInsets } from '../platform/safeArea'
 import {
   replayBattingLabels,
@@ -37,18 +48,30 @@ export interface ReplayBoxScoreProps {
 const NAME = 112
 const LINE_ROW = 22
 const COLUMN = 30
+/** LBFP's column, whose head is wider than the others'. */
+const WIDE_COLUMN = 38
+
+/** The colour passes from row to row as fast as what comes in place fades. */
+const LIGHT = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
 
 /**
  * The replay's box score as of the step on screen: the line score, then each
  * side's batters in batting order and pitchers in the order they pitched, on
  * the scoring screen's dark green.
+ *
+ * A row that joins or leaves a side eases that side's height, moving what is
+ * below it, and with Reduce Motion on the tables and key cross-fade instead.
+ * An inning that begins, or is stepped back, cross-fades the line score.
  */
 export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
   const { box } = props
   const theme = useTheme()
   const insets = useInsets()
   const { fontScale } = useWindowDimensions()
-  const figures = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
   const text = (
     value: string | number,
     options: { width?: number; strong?: boolean; color?: string } = {}
@@ -94,10 +117,15 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
       {text(side.errors ?? '—')}
     </View>
   )
+  const pitchingWidth = (index: number): number =>
+    replayPitchingLabels[index] === 'LBFP'
+      ? scaledSize(WIDE_COLUMN, fontScale)
+      : COLUMN
   const heading = (
     title: string,
     label: string,
-    columns: string[]
+    columns: string[],
+    widthOf: (index: number) => number = () => COLUMN
   ): React.ReactElement => (
     <View style={{ paddingTop: 12 }}>
       <Text
@@ -119,33 +147,12 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
         }}
       >
         {text(label, { width: NAME, strong: true, color: surface.accent })}
-        {columns.map(column => (
+        {columns.map((column, index) => (
           <React.Fragment key={column}>
-            {text(column, { color: surface.accent })}
+            {text(column, { width: widthOf(index), color: surface.accent })}
           </React.Fragment>
         ))}
       </View>
-    </View>
-  )
-  const row = (
-    key: string,
-    current: boolean,
-    cells: React.ReactNode[]
-  ): React.ReactElement => (
-    <View
-      key={key}
-      testID={current ? 'replay-box-current' : undefined}
-      style={{
-        flexDirection: 'row',
-        paddingVertical: 4,
-        backgroundColor: current ? surface.active : surface.idle,
-        borderBottomWidth: 1,
-        borderBottomColor: surface.canvas
-      }}
-    >
-      {cells.map((cell, index) => (
-        <React.Fragment key={index}>{cell}</React.Fragment>
-      ))}
     </View>
   )
   /** A line's name, which opens them when this reader may. */
@@ -178,29 +185,39 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
    */
   const totalsRow = (
     key: string,
-    cells: Array<string | number>
-  ): React.ReactElement =>
-    row(key, false, [
-      text('Totals', { width: NAME, strong: true }),
-      ...cells.map(cell => text(cell, { strong: true }))
-    ])
+    cells: Array<string | number>,
+    widthOf: (index: number) => number = () => COLUMN
+  ): React.ReactElement => (
+    <PlayerRow key={key} current={false}>
+      {text('Totals', { width: NAME, strong: true })}
+      {cells.map((cell, index) => (
+        <React.Fragment key={index}>
+          {text(cell, { width: widthOf(index), strong: true })}
+        </React.Fragment>
+      ))}
+    </PlayerRow>
+  )
   const team = (side: ReplaySide): React.ReactElement => {
     const hitting = battingTotals(side.batting)
     const throwing = pitchingTotals(side.pitching)
     return (
-      <View key={side.name}>
+      <View>
         {heading(`${side.name} batting`, 'Batter', replayBattingLabels)}
-        {side.batting.map(line =>
-          row(`b${line.id}`, line.current, [
-            nameCell(line.id, line.name, `${line.sub ? '  ' : ''}${line.name}`),
-            text(line.ab),
-            text(line.r),
-            text(line.h),
-            text(line.rbi),
-            text(line.bb),
-            text(line.k)
-          ])
-        )}
+        {side.batting.map(line => (
+          <PlayerRow key={`b${line.id}`} current={line.current}>
+            {nameCell(
+              line.id,
+              line.name,
+              `${line.sub ? '  ' : ''}${line.name}`
+            )}
+            {text(line.ab)}
+            {text(line.r)}
+            {text(line.h)}
+            {text(line.rbi)}
+            {text(line.bb)}
+            {text(line.k)}
+          </PlayerRow>
+        ))}
         {side.batting.length > 0 &&
           totalsRow(`b-totals-${side.name}`, [
             hitting.ab,
@@ -210,36 +227,62 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
             hitting.bb,
             hitting.k
           ])}
-        {heading(`${side.name} pitching`, 'Pitcher', replayPitchingLabels)}
-        {side.pitching.map(line =>
-          row(`p${line.id}`, line.current, [
-            nameCell(line.id, line.name),
-            text(line.ip),
-            text(line.h),
-            text(line.r),
-            text(line.er),
-            text(line.bb),
-            text(line.k),
-            text(line.hbp ?? '—'),
-            text(line.pc ?? '—'),
-            text(line.strikes ?? '—')
-          ])
+        {heading(
+          `${side.name} pitching`,
+          'Pitcher',
+          replayPitchingLabels,
+          pitchingWidth
         )}
+        {side.pitching.map(line => (
+          <PlayerRow key={`p${line.id}`} current={line.current}>
+            {nameCell(line.id, line.name)}
+            {[
+              line.ip,
+              line.h,
+              line.r,
+              line.er,
+              line.bb,
+              line.k,
+              line.hbp ?? '—',
+              line.pc ?? '—',
+              line.lbfp ?? '—',
+              line.strikes ?? '—'
+            ].map((figure, index) => (
+              <React.Fragment key={index}>
+                {text(figure, { width: pitchingWidth(index) })}
+              </React.Fragment>
+            ))}
+          </PlayerRow>
+        ))}
         {side.pitching.length > 0 &&
-          totalsRow(`p-totals-${side.name}`, [
-            throwing.ip,
-            throwing.h,
-            throwing.r,
-            throwing.er,
-            throwing.bb,
-            throwing.k,
-            throwing.hbp ?? '—',
-            throwing.pc ?? '—',
-            throwing.strikes ?? '—'
-          ])}
+          totalsRow(
+            `p-totals-${side.name}`,
+            [
+              throwing.ip,
+              throwing.h,
+              throwing.r,
+              throwing.er,
+              throwing.bb,
+              throwing.k,
+              throwing.hbp ?? '—',
+              throwing.pc ?? '—',
+              // One pitcher's count at his last batter: it does not add up.
+              '—',
+              throwing.strikes ?? '—'
+            ],
+            pitchingWidth
+          )}
       </View>
     )
   }
+  // Who each side draws a row for, as a key.
+  const arrangement = [box.away, box.home]
+    .map(side =>
+      [side.batting, side.pitching]
+        .map(lines => lines.map(line => line.id).join(','))
+        .join(';')
+    )
+    .join('|')
   return (
     <ScrollView
       testID="replay-box-score"
@@ -272,34 +315,29 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
         they are while the innings and R/H/E scroll beside them, rather than
         the runs being cut off.
       */}
-      <View
-        testID="replay-box-score-line"
-        style={{ alignSelf: 'center', maxWidth: '100%', flexDirection: 'row' }}
-      >
-        <View>
-          <View style={lineHead} />
-          {(
-            [
-              ['away', box.away],
-              ['home', box.home]
-            ] as const
-          ).map(([key, side]) => (
-            <View key={key} style={lineCell}>
-              {text(side.name, { width: NAME, strong: true })}
-            </View>
-          ))}
-        </View>
-        <ScrollView
-          testID="replay-box-score-line-figures"
-          ref={figures}
-          horizontal
-          // The inning being played and R, H and E, not the first innings.
-          onContentSizeChange={() => {
-            figures.current?.scrollToEnd({ animated: false })
+      <CrossFade id={String(innings)} style={{ alignSelf: 'stretch' }}>
+        <View
+          testID="replay-box-score-line"
+          style={{
+            alignSelf: 'center',
+            maxWidth: '100%',
+            flexDirection: 'row'
           }}
-          style={{ flexShrink: 1 }}
         >
           <View>
+            <View style={lineHead} />
+            {(
+              [
+                ['away', box.away],
+                ['home', box.home]
+              ] as const
+            ).map(([key, side]) => (
+              <View key={key} style={lineCell}>
+                {text(side.name, { width: NAME, strong: true })}
+              </View>
+            ))}
+          </View>
+          <LineFigures>
             <View
               style={[lineHead, { flexDirection: 'row', alignItems: 'center' }]}
             >
@@ -314,20 +352,99 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
             </View>
             {lineRow(box.away)}
             {lineRow(box.home)}
-          </View>
-        </ScrollView>
-      </View>
-      <ScrollView
-        horizontal
-        testID="replay-box-score-tables"
-        style={{ alignSelf: 'center', maxWidth: '100%' }}
-      >
-        <View testID="replay-box-score-column">
-          {team(box.away)}
-          {team(box.home)}
+          </LineFigures>
         </View>
-      </ScrollView>
-      <StatsKey kind="box" columns={replayBoxLabels} color={surface.text} />
+      </CrossFade>
+      <View style={{ alignSelf: 'stretch' }}>
+        <ReducedCrossFade
+          shows={arrangement}
+          style={{ alignItems: 'center' }}
+          testID="replay-box-score-rows"
+        >
+          <ScrollView
+            horizontal
+            testID="replay-box-score-tables"
+            style={{ alignSelf: 'center', maxWidth: '100%' }}
+          >
+            <View testID="replay-box-score-column">
+              <Reveal resizes testID="replay-box-side-away">
+                {team(box.away)}
+              </Reveal>
+              <Reveal resizes testID="replay-box-side-home">
+                {team(box.home)}
+              </Reveal>
+            </View>
+          </ScrollView>
+          <StatsKey kind="box" columns={replayBoxLabels} color={surface.text} />
+        </ReducedCrossFade>
+      </View>
     </ScrollView>
+  )
+}
+
+/**
+ * The line score's innings and totals, scrolled to the inning being played
+ * and R, H and E, not the first innings. Its scroll is its own, since the
+ * copy it takes the place of goes only after it has come.
+ */
+function LineFigures({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const figures = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  return (
+    <ScrollView
+      testID="replay-box-score-line-figures"
+      ref={figures}
+      horizontal
+      onContentSizeChange={() => {
+        figures.current?.scrollToEnd({ animated: false })
+      }}
+      style={{ flexShrink: 1 }}
+    >
+      <View>{children}</View>
+    </ScrollView>
+  )
+}
+
+/**
+ * A row of the tables. The batter at the plate's and the pitcher on the
+ * mound's are lit: as the play moves on, the colour fades from one row as it
+ * comes to the next. A row that joins lit is lit from the start.
+ */
+function PlayerRow({
+  current,
+  children
+}: {
+  current: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const light = useSharedValue(current ? 1 : 0)
+  useEffect(() => {
+    light.value = withTiming(current ? 1 : 0, LIGHT)
+  }, [current, light])
+  const lit = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      light.value,
+      [0, 1],
+      [surface.idle, surface.active]
+    )
+  }))
+  return (
+    <Animated.View
+      testID={current ? 'replay-box-current' : undefined}
+      style={[
+        {
+          flexDirection: 'row',
+          paddingVertical: 4,
+          borderBottomWidth: 1,
+          borderBottomColor: surface.canvas
+        },
+        lit
+      ]}
+    >
+      {children}
+    </Animated.View>
   )
 }

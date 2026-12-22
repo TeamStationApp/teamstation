@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: A game's box score, its replay's, the Apple TV's and a player's own game rows show LBFP beside a pitcher's pitch count: his count at the first pitch to the last batter he faced. Season and career tables leave it out, since it does not add up
+- changed: A game's Box Score tab keeps the box on show while it is read again as plays arrive, and a new inning, a pitcher's row, the first play's line score and the replay's current batter ease in, in the app, in the replay and on Apple TV; with Reduce Motion on they fade
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back

@@ -34975,6 +34975,55 @@
       "file": "e2e/tests/people/search/reach.e2e.ts"
     },
     {
+      "id": "people/stats/advanced#pitch-count",
+      "title": "Pitching tables of single games show the pitch count at the last batter faced, and tables of many games do not",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/PlayerStatsTable.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/StatsKey.tsx",
+        "src/app/screens/statColumns.ts",
+        "src/common/advancedStats.ts",
+        "src/server/stats.ts",
+        "src/server/stats/playerSplits.ts",
+        "src/server/routes/stats.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "stats-tables"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/stats/advanced",
+      "file": "e2e/tests/people/stats/advanced.e2e.ts"
+    },
+    {
       "id": "people/stats/expanded-tables#box-score-order-link",
       "title": "Expanded team and player statistics scroll to every column, list only pitchers, and keep the batting order",
       "kind": "e2e",
