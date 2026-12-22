@@ -69,7 +69,22 @@ const SPARE_PIXEL = Platform.OS === 'web' ? 0 : 1 / PixelRatio.get()
  */
 const standsAtOnce = (fill: boolean): boolean => fill && Platform.OS === 'ios'
 
-type Anchor = 'stretch' | 'start' | 'end' | 'center'
+type Anchor = 'stretch' | 'start' | 'end' | 'topEnd' | 'center'
+
+/**
+ * A view's width as laid out. A browser reports it rounded: kept at that, its
+ * words could wrap onto a line more or a line fewer as they leave.
+ */
+function widthOf(
+  view: React.ComponentRef<typeof View> | null,
+  reported: number
+): number {
+  if (Platform.OS !== 'web' || view == null) return reported
+  const exact = Number.parseFloat(
+    getComputedStyle(view as unknown as HTMLElement).width
+  )
+  return Number.isNaN(exact) ? reported : exact
+}
 
 /**
  * One copy's view, the same one from its first draw until it has faded out:
@@ -96,6 +111,7 @@ const FadingCopy = React.memo(function FadingCopy({
   const headed = useRef(enters ? 0 : 1)
   // Its width as laid out in the flow, which it keeps out of it.
   const width = useRef<number | undefined>(undefined)
+  const view = useRef<React.ComponentRef<typeof View>>(null)
   useEffect(() => {
     const to = leaving ? 0 : 1
     if (headed.current === to) return
@@ -117,12 +133,14 @@ const FadingCopy = React.memo(function FadingCopy({
   const outOfReach = useLeavingCopy(leaving)
   return (
     <Animated.View
+      ref={view}
       {...outOfReach}
       pointerEvents={leaving ? 'none' : undefined}
       aria-hidden={leaving ? true : undefined}
       onLayout={event => {
         if (!leaving)
-          width.current = event.nativeEvent.layout.width + SPARE_PIXEL
+          width.current =
+            widthOf(view.current, event.nativeEvent.layout.width) + SPARE_PIXEL
       }}
       style={[
         fill && (leaving ? OVER_ALL : FILL),
@@ -166,7 +184,8 @@ export function InPlaceFade({
    * Where the old copy is drawn over the new: across the box (`stretch`, for
    * text that wraps to the box), or at its leading or trailing edge at its
    * own width (`start`, for text whose box changes width; `end`, for a button
-   * whose label changes length), or about its middle (`center`).
+   * whose label changes length; `topEnd`, for text in a `Reveal` that eases
+   * its height, whose top edge holds still), or about its middle (`center`).
    */
   anchor?: Anchor
   /**
@@ -251,6 +270,15 @@ const OVER_ALL: ViewStyle = {
 const OVER: Record<Anchor, ViewStyle> = {
   stretch: { position: 'absolute', top: 0, left: 0, right: 0 },
   start: { position: 'absolute', top: 0, left: 0 },
-  end: { position: 'absolute', top: 0, right: 0 },
+  // Midway down, as its row holds the box: a line stays where it stood when
+  // what takes its place is two.
+  end: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
+    justifyContent: 'center'
+  },
+  topEnd: { position: 'absolute', top: 0, right: 0 },
   center: { position: 'absolute', top: 0, left: '50%' }
 }

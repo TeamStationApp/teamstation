@@ -669,12 +669,12 @@ async function dateRows(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       for (const division of ['Winter', 'Spring', 'Summer', 'Fall'])
         await labelled(web, `${division} 2027`)
-      // The division the dates are reads as the calendar's chosen tab, and
-      // only it; the page behind the dialog has tabs of its own.
+      // The season the dates are reads as the calendar's checked row, and
+      // only it.
       const chosen = await web.page.evaluate(() =>
-        [...document.querySelectorAll('[aria-modal="true"] [role="tab"]')]
-          .filter(tab => tab.getAttribute('aria-selected') === 'true')
-          .map(tab => tab.getAttribute('aria-label'))
+        [...document.querySelectorAll('[aria-modal="true"] [role="radio"]')]
+          .filter(row => row.getAttribute('aria-checked') === 'true')
+          .map(row => row.getAttribute('aria-label'))
       )
       expect(chosen).deep.equals(['Spring 2027'])
       await mondayFirst(web, '')

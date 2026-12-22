@@ -241,16 +241,25 @@ describe('a cross-fade', function () {
 
   for (const [anchor, edge, other] of [
     ['end', 'right', 'left'],
+    ['topEnd', 'right', 'left'],
     ['start', 'left', 'right']
   ] as const)
     it(`anchored at its ${anchor}, keeps the old copy’s own width out of the flow, at that edge`, async function () {
       await render('a', 'Cancel and Done', { anchor })
       await layOut('Cancel and Done', 120)
-      await render('b', 'Sort', { anchor })
+      // Found before it goes: a slow machine may have taken it away by then.
       const { view } = copyOf(node('Cancel and Done')!)
+      await render('b', 'Sort', { anchor })
       expect(view.style.width).equals('120px')
       expect(view.style[edge]).equals('0px')
       expect(view.style[other]).equals('')
+      if (anchor !== 'end') {
+        expect(view.style.bottom).equals('')
+        return
+      }
+      // Midway down a box that may now be taller.
+      expect(view.style.bottom).equals('0px')
+      expect(getComputedStyle(view).justifyContent).equals('center')
     })
 
   it('anchored at its center, keeps the old copy’s own width about the middle', async function () {
@@ -261,5 +270,24 @@ describe('a cross-fade', function () {
     expect(view.style.width).equals('40px')
     expect(view.style.left).equals('50%')
     expect(view.style.marginLeft).equals('-20px')
+  })
+
+  it('keeps the old copy’s width to the fraction, rounded neither down nor up', async function () {
+    // Reported to the pixel: rounded, its words could wrap onto a line more
+    // or a line fewer as it goes.
+    for (const [exact, reported] of [
+      ['68.14px', 68],
+      ['162.31px', 162],
+      ['85.7px', 86]
+    ] as const) {
+      const words = `As wide as ${exact}`
+      await render(exact, words, { anchor: 'start' })
+      const { view } = copyOf(node(words)!)
+      view.style.width = exact
+      await layOut(words, reported)
+      view.style.width = ''
+      await render(`after ${exact}`, 'Sort', { anchor: 'start' })
+      expect(view.style.width).equals(exact)
+    }
   })
 })

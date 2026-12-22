@@ -91,7 +91,7 @@ async function parentLocalityTimezone(ctx: HarnessContext): Promise<void> {
     )
     await league.fill('Division name', divisionName)
     await league.press('Continue')
-    await league.press('Fall 2026')
+    await league.press('Fall 2026', 'radio')
     // Made in a league, it shows the league's picture: no photo step.
     await league.press('Create Division')
     await league.present('[aria-label="Division settings"]')

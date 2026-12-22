@@ -1,29 +1,48 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { useState } from 'react'
+import React, { act, useLayoutEffect, useState } from 'react'
 import { Platform, Pressable, Text } from 'react-native'
 
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { copyOf } from '../../test/fadingCopy'
-import { propsOf } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   find,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { onSteadyClock } from '../../test/steadyClock'
 import { getTheme } from '../theme/ThemeContext'
+import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import {
   DateRangeRow,
   type DateRangeRowProps,
   rangeHalves,
   type StoredDateRange
 } from './DateRangeRow'
+import { InPlaceFade } from './InPlaceFade'
 import { ListCard } from './ListCard'
-import { getListRowStyles } from './ListRow'
+import { getListRowStyles, ListRow, type ListRowProps } from './ListRow'
+import { PickerDialog } from './PickerDialog'
 import { Reveal, type RevealProps } from './Reveal'
+
+type InPlaceFadeProps = React.ComponentProps<typeof InPlaceFade>
+type PickerDialogProps = React.ComponentProps<typeof PickerDialog>
+
+/**
+ * Whether each note, and with Reduce Motion on the range, was last drawn with
+ * a move to make.
+ */
+const noteMoves = (): boolean[] =>
+  propsOf<RevealProps>(Reveal).map(({ layout }) => layout != null)
+
+/** Whether the row's chevron was. */
+const chevronMoves = (): boolean =>
+  propsOf<ListRowProps>(ListRow)[0].chevronLayout != null
 
 /** Each range the row was given, as the host stores it. */
 let saved: StoredDateRange[]
@@ -108,7 +127,13 @@ const described = (node: HTMLElement): string =>
     .join(' ')
 
 describe('a Dates row', function () {
-  afterEach(unmount)
+  onSteadyClock()
+  let putBack: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    putBack?.()
+    putBack = undefined
+  })
 
   it('reads both dates, a start alone, an end alone, or the caller’s words', async function () {
     for (const [range, value] of [
@@ -212,7 +237,41 @@ describe('a Dates row', function () {
     await open(fall)
     const dates = `Dates: ${formatDateRange(fall.startsOn, fall.endsOn)}`
     await press(dates)
-    expect(document.querySelector('[role="tab"]')).equals(null)
+    expect(document.querySelector('[role="radio"]')).equals(null)
+  })
+
+  it('stays drawn as it closes when animated, presses nothing, and opens afresh', async function () {
+    await open({ ...MARCH, seasons: true, animated: true })
+    const dialog = (): PickerDialogProps =>
+      propsOf<PickerDialogProps>(PickerDialog)[0]
+    expect(dialog()).equals(undefined)
+    await press(`Dates: ${marchText}`)
+    expect(dialog().visible).equals(true)
+    await press('2027-03-15')
+    await press('Cancel')
+    expect(dialog().visible).equals(false)
+    // A key can still reach what is leaving: it saves and closes nothing.
+    const leaving = propsOf<DateRangePickerProps>(DateRangePicker)[0]
+    if (leaving != null)
+      await act(async () => {
+        leaving.onChoose({ startsOn: '2027-03-15', endsOn: '2027-03-16' })
+        leaving.onCancel()
+      })
+    expect(saved).deep.equals([])
+    await press(`Dates: ${marchText}`)
+    expect(dialog().visible).equals(true)
+    // The day tapped before Cancel is forgotten.
+    expect(text()).not.includes('Choose the last day')
+    await press('Use this range')
+    expect(saved).deep.equals([MARCH])
+    expect(dialog().visible).equals(false)
+  })
+
+  it('takes its dialog away at once unless animated', async function () {
+    await open({ ...MARCH, seasons: true })
+    await press(`Dates: ${marchText}`)
+    await press('Cancel')
+    expect(propsOf(PickerDialog)).deep.equals([])
   })
 
   it('calls the host’s own opening, and shows no dialog', async function () {
@@ -371,6 +430,22 @@ describe('a Dates row', function () {
     expect(value.textAlign).equals('right')
   })
 
+  it('takes no more room for the reach its range’s box has over the title, so a narrow row still breaks the range', async function () {
+    putBack = preferMotion(false)
+    await open(MARCH)
+    let box = drawn(marchText)
+    while (!getComputedStyle(box).marginLeft.startsWith('-'))
+      box = box.parentElement!
+    const reach = -parseFloat(getComputedStyle(box).marginLeft)
+    expect(reach).greaterThan(0)
+    // What the box takes on its left it gives back inside: with that padding
+    // lost, the row would leave the range no width of its own, and draw it
+    // over the notes.
+    expect(
+      getComputedStyle(box.firstElementChild as HTMLElement).paddingLeft
+    ).equals(`${reach}px`)
+  })
+
   it('draws each note as a wrapped line of the row’s subtitle, pressable or locked', async function () {
     const notes = ['From the season.', 'Editing this does not move games.']
     for (const locked of [false, true]) {
@@ -460,28 +535,108 @@ describe('a Dates row', function () {
       [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].filter(
         node => node.textContent === games
       )
+    // Out past the note's own box, which eases it as it joins or leaves.
+    const crossing = (node: HTMLElement): ReturnType<typeof copyOf> =>
+      copyOf(copyOf(node).view)
+    putBack = preferMotion(false)
     saved = []
     await mount(<Host {...MARCH} notes={[games]} />)
-    expect(drawn().map(node => copyOf(node).opacity)).deep.equals([1])
+    await settle()
+    expect(drawn().map(node => crossing(node).opacity)).deep.equals([1])
     await press(`Dates: ${marchText}`)
     await press('2027-03-02')
     await press('2027-03-05')
     await press('Use this range')
-    const copies = drawn().map(copyOf)
+    const copies = drawn().map(crossing)
     expect(copies.map(copy => copy.leaving)).has.members([false, true])
     expect(
       propsOf<RevealProps>(Reveal).every(props => props.appear !== true)
     ).equals(true)
     await settle(300)
-    expect(drawn().map(node => copyOf(node).opacity)).deep.equals([1])
+    expect(drawn().map(node => crossing(node).opacity)).deep.equals([1])
+  })
+
+  it('with Reduce Motion on, fades what a joining note moves to its new place', async function () {
+    const putBack = preferMotion(true)
+    const season = 'From the season.'
+    const games = 'Editing this does not move games.'
+    let join: () => void = () => {}
+    /** Whether the row's lines and range, and its chevron, each move by fade. */
+    let lines: boolean[] = []
+    let chevron = false
+    function Joining(): React.ReactElement {
+      const [joined, setJoined] = useState(false)
+      join = () => {
+        setJoined(true)
+      }
+      // Read in the commit that draws the note: the fade is given only then.
+      useLayoutEffect(() => {
+        lines = noteMoves()
+        chevron = chevronMoves()
+      }, [joined])
+      return <Host {...MARCH} notes={joined ? [season, games] : [games]} />
+    }
+    try {
+      saved = []
+      await mount(<Joining />)
+      await settle()
+      await act(async () => {
+        join()
+      })
+      expect(lines).deep.equals([true, true, true])
+      expect(chevron).equals(true)
+      // Standing again, neither has a move to make.
+      await settle()
+      expect(described(row())).equals(`${season} ${games}`)
+      await press(`Dates: ${marchText}`)
+      expect(noteMoves()).deep.equals([false, false, false])
+    } finally {
+      putBack()
+    }
+  })
+
+  it('with Reduce Motion on, fades a new range in a box of its own', async function () {
+    const putBack = preferMotion(true)
+    try {
+      await open(MARCH)
+      await settle()
+      expect(propsOf<InPlaceFadeProps>(InPlaceFade)).deep.equals([])
+      await press(`Dates: ${marchText}`)
+      await press('2027-03-02')
+      await press('2027-03-05')
+      await press('Use this range')
+      await settle(500)
+      // The new range came into a box of its own; the old one has gone.
+      expect(
+        propsOf<RevealProps>(Reveal).map(({ shown, appear }) => [shown, appear])
+      ).deep.equals([[true, true]])
+      expect(row().textContent).includes(
+        formatDateRange('2027-03-02', '2027-03-05')
+      )
+      expect(row().textContent).not.includes(marchText)
+    } finally {
+      putBack()
+    }
   })
 
   it('cross-fades its value when the range changes, and draws the first one at once', async function () {
+    putBack = preferMotion(false)
     await open(MARCH)
+    await settle()
+    const fade = (): InPlaceFadeProps =>
+      propsOf<InPlaceFadeProps>(InPlaceFade)[0]
+    expect(fade().id).equals(marchText)
+    expect(fade().appear).equals(undefined)
+    // A range that wraps onto a second line eases the row taller.
+    expect(
+      propsAbove<RevealProps>(leaf(marchText.split(' – ')[0] + ' –'), Reveal)[0]
+        .resizes
+    ).equals(true)
     await press(`Dates: ${marchText}`)
     await press('2027-03-02')
     await press('2027-03-05')
     await press('Use this range')
+    expect(fade().id).equals(formatDateRange('2027-03-02', '2027-03-05'))
     expect(saved).deep.equals([
       { startsOn: '2027-03-02', endsOn: '2027-03-05' }
     ])

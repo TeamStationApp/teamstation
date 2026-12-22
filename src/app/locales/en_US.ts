@@ -94,6 +94,17 @@ export const enUs = {
   division_counts: '%s teams · %s games · %s videos',
   division_no_video: 'no video',
 
+  season_winter: 'Winter',
+  season_spring: 'Spring',
+  season_summer: 'Summer',
+  season_fall: 'Fall',
+  season_dates_note:
+    'Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.',
+
+  // Creating a league, season, division or team
+  create_league_name_placeholder:
+    'Maple Park Little League, Springfield Little League, or Cedar Hill Blazers',
+
   // Teams
   teams_title: 'Teams',
   teams_none: 'You are not on a team yet.',

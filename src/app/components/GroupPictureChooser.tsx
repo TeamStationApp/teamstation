@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Image, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupPicture } from '../../common/groupCreation'
@@ -9,8 +10,11 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { GroupEmblem } from './GroupEmblem'
 import { personInitialsOf } from './initials'
+import { InPlaceFade } from './InPlaceFade'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
 import { PhotoGrid } from './PhotoGrid'
+import { useMovedTransition } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { groupTile, type GroupTileSource } from './teamTile'
 
 /**
@@ -27,6 +31,41 @@ export type PictureOwner =
   | { group: PictureGroup; person?: undefined }
   | { group?: undefined; person: PicturePerson }
 
+/**
+ * A part of the chooser that comes and goes: at once, or `animated` growing
+ * in and collapsing out with the gap on its `side` of the buttons.
+ */
+function Part({
+  animated,
+  shown,
+  side,
+  layout,
+  children
+}: {
+  animated: boolean
+  shown: boolean
+  side: 'above' | 'below'
+  /** How it takes its new place when a part above it comes or goes. */
+  layout?: ReturnType<typeof useMovedTransition>
+  children: React.ReactNode
+}): React.ReactElement | null {
+  const theme = useTheme()
+  if (!animated) return shown ? <>{children}</> : null
+  const gap = theme.rem(CHOICE_GAP_REM)
+  return (
+    <Reveal
+      gentle
+      shown={shown}
+      gapBefore={side === 'below' ? gap : 0}
+      gapAfter={side === 'above' ? gap : 0}
+      style={{ gap }}
+      layout={layout}
+    >
+      {children}
+    </Reveal>
+  )
+}
+
 export function GroupPictureChooser({
   client,
   name,
@@ -34,16 +73,22 @@ export function GroupPictureChooser({
   person,
   fitInitials = false,
   allowCatalog = false,
+  animated = false,
   value,
   onChange,
+  onError,
   pickPhoto = pickAccountPhoto
 }: {
   client: TeamStationClient
   name: string
   fitInitials?: boolean
   allowCatalog?: boolean
+  /** The photo, the initials and an error grow in and collapse out. */
+  animated?: boolean
   value?: GroupPicture
   onChange: (picture: GroupPicture) => void
+  /** Hears the error on show as it changes, empty once it goes. */
+  onError?: (error: string) => void
   pickPhoto?: typeof pickAccountPhoto
 } & PictureOwner): React.ReactElement {
   const styles = getStyles(useTheme())
@@ -52,7 +97,15 @@ export function GroupPictureChooser({
       ? personInitialsOf(name)
       : groupTile({ ...group, name }).initials
   const [entries, setEntries] = useState<AvailablePicture[]>([])
-  const [error, setError] = useState('')
+  const [error, setErrorOnly] = useState('')
+  const heard = useRef(onError)
+  heard.current = onError
+  const setError = useCallback((next: string): void => {
+    setErrorOnly(next)
+    heard.current?.(next)
+  }, [])
+  /** The photos picked: each new one fades over the one before. */
+  const [picks, setPicks] = useState(0)
   const load = useCallback(async (): Promise<void> => {
     if (!allowCatalog) return
     try {
@@ -63,7 +116,7 @@ export function GroupPictureChooser({
         'Sports pictures could not load. Retry, add a photo, or use initials.'
       )
     }
-  }, [client, allowCatalog])
+  }, [client, allowCatalog, setError])
   useEffect(() => {
     load().catch(() => undefined)
   }, [load])
@@ -72,6 +125,7 @@ export function GroupPictureChooser({
       const image = await pickPhoto()
       if (image != null) {
         onChange({ image })
+        setPicks(count => count + 1)
         setError('')
       }
     } catch (error) {
@@ -82,36 +136,22 @@ export function GroupPictureChooser({
       )
     }
   }
-  return (
-    <View style={styles.choice}>
-      {error !== '' && (
-        <>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          {allowCatalog && (
-            <Button
-              label="Retry pictures"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          )}
-        </>
-      )}
-      {value?.image != null && (
-        <>
-          <Image
-            accessibilityLabel="Your selected photo"
-            source={{
-              uri: `data:${value.image.contentType};base64,${value.image.base64}`
-            }}
-            style={styles.preview}
-          />
-          <Text style={styles.hint}>Your photo is selected.</Text>
-        </>
-      )}
+  const usesInitials =
+    value != null && value.catalogId == null && value.image == null
+  const moved = useMovedTransition(
+    `${error} ${value?.image != null} ${usesInitials}`
+  )
+  const photo = value?.image != null && (
+    <Image
+      accessibilityLabel="Your selected photo"
+      source={{
+        uri: `data:${value.image.contentType};base64,${value.image.base64}`
+      }}
+      style={styles.preview}
+    />
+  )
+  const actions = (
+    <>
       {allowCatalog ? (
         <PhotoGrid
           entries={entries}
@@ -139,7 +179,50 @@ export function GroupPictureChooser({
           onChange({ initials: true })
         }}
       />
-      {value != null && value.catalogId == null && value.image == null && (
+    </>
+  )
+  return (
+    <View style={styles.choice}>
+      <Part animated={animated} shown={error !== ''} side="above">
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+        {allowCatalog && (
+          <Button
+            label="Retry pictures"
+            kind="secondary"
+            onPress={() => {
+              load().catch(() => undefined)
+            }}
+          />
+        )}
+      </Part>
+      <Part
+        animated={animated}
+        shown={value?.image != null}
+        side="above"
+        layout={moved}
+      >
+        {animated ? (
+          <InPlaceFade id={String(picks)}>{photo}</InPlaceFade>
+        ) : (
+          photo
+        )}
+        <Text style={styles.hint}>Your photo is selected.</Text>
+      </Part>
+      {animated ? (
+        <Animated.View layout={moved} style={styles.choice}>
+          {actions}
+        </Animated.View>
+      ) : (
+        actions
+      )}
+      <Part
+        animated={animated}
+        shown={usesInitials}
+        side="below"
+        layout={moved}
+      >
         <View
           style={styles.initials}
           accessibilityLabel={`Initials preview: ${letters}`}
@@ -161,13 +244,15 @@ export function GroupPictureChooser({
           )}
           <Text style={styles.hint}>Initials selected.</Text>
         </View>
-      )}
+      </Part>
     </View>
   )
 }
 
+const CHOICE_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  choice: { gap: theme.rem(1) },
+  choice: { gap: theme.rem(CHOICE_GAP_REM) },
   initials: { alignItems: 'center' as const, gap: theme.rem(0.5) },
   preview: {
     width: theme.rem(6),
