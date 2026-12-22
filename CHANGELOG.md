@@ -52,6 +52,7 @@
 - changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
 - fixed: Test infrastructure: the search-queries test counts the database round trips a search waits on, not the time it takes, so a busy test machine no longer fails its round-trip budget
 - fixed: Test infrastructure: the walk-up song picker's search tests wait for the music store's answer, so a busy test machine no longer fails "No songs match… Retry"
+- fixed: Test infrastructure: the page-scroll tests wait for the page to come to rest, and check that a pending rest has not fired without letting a late timer run first, so a busy test machine no longer fails them
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame

@@ -116,6 +116,16 @@ describe('page scroll', function () {
       source.subscribe(listener, { active })
       return log
     }
+    /**
+     * Waits `milliseconds` and resumes right after that timer, before any
+     * later-due timer. Use it, not `settle`, before asserting that a pending
+     * publisher timer has not fired yet: `settle`'s `act` resumes only after
+     * every timer due in the same pass, so on a busy machine the publisher's
+     * timer can run first.
+     */
+    const elapse = async (milliseconds: number): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    }
 
     it('tells a list of a height only a scroll reports, as a side-by-side pane has', async function () {
       await mount(<Source />)
@@ -162,9 +172,9 @@ describe('page scroll', function () {
       source.scrolled(10, 800)
       source.scrolled(20, 800)
       expect(log).deep.equals([])
-      await settle(REST_MS / 2)
+      await elapse(REST_MS / 2)
       source.scrolled(30, 800)
-      await settle(REST_MS / 2)
+      await elapse(REST_MS / 2)
       expect(log).deep.equals([])
       await settle(REST_MS)
       expect(log).deep.equals(['offset 30 800'])
@@ -194,6 +204,15 @@ describe('page scroll', function () {
         )
         return heard
       }
+      /**
+       * Waits for the page to come to rest, however late its timers fire. It
+       * waits outside `act`: nothing it waits on renders, and an `act` left
+       * pending by a page that never rests would stop every later `act` in
+       * the process from flushing.
+       */
+      const untilRest = async (): Promise<void> => {
+        await source.atRest()
+      }
 
       it('runs from a drag to the end of its momentum', async function () {
         await mount(<Source />)
@@ -204,9 +223,9 @@ describe('page scroll', function () {
         expect(source.moving()).equals(true)
         source.endedDrag()
         source.scrolled(200, 800)
-        await settle(REST_MS / 2)
+        await elapse(REST_MS / 2)
         source.scrolled(300, 800)
-        await settle(REST_MS / 2)
+        await elapse(REST_MS / 2)
         expect(source.moving()).equals(true)
         source.momentumEnded()
         expect(source.moving()).equals(false)
@@ -248,7 +267,7 @@ describe('page scroll', function () {
         )
         source.beganDrag()
         source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
+        await untilRest()
         expect(source.moving()).equals(false)
         expect(rest.count).equals(1)
         expect(ended).equals(1)
@@ -281,7 +300,7 @@ describe('page scroll', function () {
         const rest = rests()
         source.beganDrag()
         source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
+        await untilRest()
         expect(source.moving()).equals(false)
         source.scrolled(120, 800)
         expect(source.moving()).equals(true)
@@ -296,7 +315,7 @@ describe('page scroll', function () {
         source.attachScroller({ scrollTo: () => undefined })
         source.beganDrag()
         source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
+        await untilRest()
         source.scrollBy(500)
         source.scrolled(600, 800)
         expect(source.moving()).equals(false)
@@ -307,7 +326,7 @@ describe('page scroll', function () {
         source.attachScroller({ scrollTo: () => undefined })
         source.beganDrag()
         source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
+        await untilRest()
         source.scrollBy(500)
         source.scrolled(600, 800)
         // The list shrinks under the page, which clamps it.
@@ -327,7 +346,7 @@ describe('page scroll', function () {
         )
         source.beganDrag()
         source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
+        await untilRest()
         heard.length = 0
         source.scrolled(120, 800)
         expect(heard).deep.equals(['begin', 'reader'])
@@ -358,9 +377,9 @@ describe('page scroll', function () {
         const rest = rests()
         source.readerMoved()
         expect(source.moving()).equals(true)
-        await settle(REST_MS / 2)
+        await elapse(REST_MS / 2)
         source.scrolled(100, 800)
-        await settle(REST_MS / 2 + 20)
+        await elapse(REST_MS / 2 + 20)
         expect(source.moving()).equals(true)
         await settle(REST_MS)
         expect(source.moving()).equals(false)
