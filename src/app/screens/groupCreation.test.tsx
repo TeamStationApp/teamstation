@@ -22,6 +22,7 @@ import {
   seasonTimeFrames
 } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
+import { standingText } from '../../test/fadingCopy'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOf, pageOfGames } from '../../test/pageOf'
@@ -1145,7 +1146,7 @@ describe('creation and organization interface behavior', () => {
     await press('Use this range')
     const custom = formatDateRange(`${month}05`, `${month}20`)
     expect(named(`Dates: ${custom}`)).not.equals(undefined)
-    expect(body()).not.includes(range)
+    expect(standingText()).not.includes(range)
     await press('Continue')
     await press('Use initials')
     await press('Create Division')

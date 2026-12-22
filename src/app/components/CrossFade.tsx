@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -100,6 +100,7 @@ const FadingCopy = React.memo(function FadingCopy({
     <Animated.View
       pointerEvents={leaving ? 'none' : undefined}
       aria-hidden={leaving ? true : undefined}
+      {...(leaving ? UNREACHABLE : {})}
       onLayout={event => {
         if (!leaving) width.current = event.nativeEvent.layout.width
       }}
@@ -207,8 +208,22 @@ export function CrossFade({
   )
 }
 
+/**
+ * On the web, no key reaches what is leaving, and it gives up the focus: a
+ * field may still be in it. Native has no such prop.
+ */
+const UNREACHABLE: Record<string, boolean> =
+  Platform.OS === 'web' ? { inert: true } : {}
 const OVER: Record<Anchor, ViewStyle> = {
   stretch: { position: 'absolute', top: 0, left: 0, right: 0 },
   start: { position: 'absolute', top: 0, left: 0 },
-  end: { position: 'absolute', top: 0, right: 0 }
+  // Midway down, as its row holds the box: a line stays where it stood when
+  // what takes its place is two.
+  end: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
+    justifyContent: 'center'
+  }
 }

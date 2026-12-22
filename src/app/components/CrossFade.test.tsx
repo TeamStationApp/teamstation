@@ -82,8 +82,10 @@ describe('a cross-fade', function () {
     const old = copyOf(node('Alpha')!)
     expect(old.leaving).equals(true)
     expect(old.view.style.top).equals('0px')
+    expect(old.view.hasAttribute('inert')).equals(true)
     const next = copyOf(node('Beta')!)
     expect(next.leaving).equals(false)
+    expect(next.view.hasAttribute('inert')).equals(false)
     expect(next.opacity).lessThan(0.5)
     await wait(300)
     expect(node('Alpha')).equals(undefined)
@@ -153,4 +155,15 @@ describe('a cross-fade', function () {
       expect(view.style[edge]).equals('0px')
       expect(view.style[other]).equals('')
     })
+
+  it('anchored at its end, keeps one line midway down what takes its place', async function () {
+    await render('a', 'Spring 2027', { anchor: 'end' })
+    await render('b', 'Mar 8, 2027 – Jun 30, 2027', { anchor: 'end' })
+    const drawn = getComputedStyle(copyOf(node('Spring 2027')!).view)
+    expect([drawn.top, drawn.bottom, drawn.justifyContent]).deep.equals([
+      '0px',
+      '0px',
+      'center'
+    ])
+  })
 })

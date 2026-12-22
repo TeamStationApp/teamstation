@@ -146,6 +146,39 @@ describe('the count of modals on show', function () {
     expect(presence.open()).equals(1)
   })
 
+  it('gives the focus back as a modal starts to leave, without scrolling to it', async function () {
+    const host = document.createElement('div')
+    const opener = document.createElement('button')
+    document.body.append(opener, host)
+    const given: unknown[] = []
+    const focus = opener.focus.bind(opener)
+    opener.focus = options => {
+      given.push(options)
+      focus(options)
+    }
+    focus()
+    root = createRoot(host)
+    const show = async (visible: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <Modal transparent animationType="fade" visible={visible}>
+            <View tabIndex={0} testID="inside" />
+          </Modal>
+        )
+      })
+    }
+    await show(true)
+    await act(async () => {
+      document.querySelector<HTMLElement>('[data-testid="inside"]')!.focus()
+    })
+    expect(document.activeElement).not.equals(opener)
+    expect(given).deep.equals([])
+    await show(false)
+    expect(document.querySelector('[data-testid="inside"]')).not.equals(null)
+    expect(given).deep.equals([{ preventScroll: true }])
+    expect(document.activeElement).equals(opener)
+  })
+
   it('counts nothing outside the shell', async function () {
     const host = document.createElement('div')
     document.body.append(host)
