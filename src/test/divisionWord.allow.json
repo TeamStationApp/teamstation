@@ -2785,11 +2785,6 @@
   "src/app/screens/AutoSchedulerScreen.test.tsx:1219",
   "src/app/screens/AutoSchedulerScreen.test.tsx:1238",
   "src/app/screens/AutoSchedulerScreen.test.tsx:1294",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1375",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1399",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1806",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:1983",
-  "src/app/screens/AutoSchedulerScreen.test.tsx:2182",
   "src/app/screens/AutoSchedulerScreen.tsx:38",
   "src/app/screens/AutoSchedulerScreen.tsx:70",
   "src/app/screens/AutoSchedulerScreen.tsx:81",
@@ -2855,7 +2850,6 @@
   "src/app/screens/AutoSchedulerScreen.tsx:790",
   "src/app/screens/AutoSchedulerScreen.tsx:823",
   "src/app/screens/AutoSchedulerScreen.tsx:898",
-  "src/app/screens/AutoSchedulerScreen.tsx:941",
   "src/app/screens/FieldManagerScreen.test.tsx:190",
   "src/app/screens/FieldRanksScreen.test.tsx:88",
   "src/app/screens/FieldRanksScreen.test.tsx:90",
@@ -3426,5 +3420,11 @@
   "src/server/tess/sitemap.generated.json:1285",
   "src/server/tess/sitemap.generated.json:1289",
   "src/server/tess/sitemap.generated.json:1293",
-  "src/server/tess/sitemap.generated.json:1297"
+  "src/server/tess/sitemap.generated.json:1297",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1389",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1413",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1820",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:1997",
+  "src/app/screens/AutoSchedulerScreen.test.tsx:2196",
+  "src/app/screens/AutoSchedulerScreen.tsx:943"
 ]
