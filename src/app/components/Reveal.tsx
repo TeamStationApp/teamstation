@@ -78,6 +78,7 @@ function placeNow(
     top: box.offsetTop,
     left: box.offsetLeft,
     width: box.offsetWidth,
+    height: box.offsetHeight,
     marginTop: 0,
     marginBottom: 0
   }

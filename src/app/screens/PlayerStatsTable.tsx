@@ -1,6 +1,5 @@
-import React, { useEffect, useRef } from 'react'
+import React from 'react'
 import { Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import type {
   BattingRow,
@@ -12,8 +11,6 @@ import { splitLabels, type StatSplit } from '../../common/playerStatSplits'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { CrossFade } from '../components/CrossFade'
 import { FrozenNameTable } from '../components/FrozenNameTable'
-import { FADE_IN } from '../components/presenceMotion'
-import { useFadeOut } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -22,10 +19,15 @@ import {
   average,
   battingColumnsFor,
   count,
-  pitchingColumnsFor,
   type StatColumn
 } from './statColumns'
 import { StatsKey, statsKeyId } from './StatsKey'
+import {
+  inScoringPosition,
+  statColumnsOf,
+  type StatsView,
+  statsViewOf
+} from './statsView'
 
 /** A row's label in a player's tables: two lines at most, in the body font. */
 function SplitLabel({ text }: { text: string }): React.ReactElement {
@@ -45,40 +47,64 @@ function SplitLabel({ text }: { text: string }): React.ReactElement {
   )
 }
 
-/**
- * Its children, drawn anew in place when what they show (`shows`) changes:
- * the old fade out over the page as the new fade in, inside a
- * `Reveal resizes` that eases the height between them. The first drawing
- * stands there at once, and every later one fades in.
- */
-function Redrawn({
-  shows,
-  children
-}: {
-  shows: string
-  children: React.ReactNode
-}): React.ReactElement {
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
-  const fadeOut = useFadeOut()
-  return (
-    <Animated.View
-      key={shows}
-      entering={drawn.current ? FADE_IN : undefined}
-      exiting={fadeOut}
-    >
-      {children}
-    </Animated.View>
-  )
-}
+type Line = BattingRow | PitchingRow
 
 /** One row of a player's table: where it was played, and their line there. */
-interface SplitRow<T> {
+interface SplitRow {
   /** Null on the total. */
   split: StatSplit | null
-  line: T
+  line: Line
+  key: string
+  label: string
+}
+
+/** A player's rows, one split each, over their total. */
+function SplitTable(props: {
+  heading: string
+  /** A game's label may wrap to a second line, which a team's does not. */
+  games: boolean
+  columns: Array<StatColumn<Line>>
+  rows: SplitRow[]
+  total: Line
+}): React.ReactElement {
+  const { heading, games, columns, rows, total } = props
+  const theme = useTheme()
+  return (
+    <FrozenNameTable<SplitRow>
+      compact
+      nameWidth={9.25}
+      rowHeight={games ? 2.75 : undefined}
+      heading={heading}
+      rows={rows}
+      columns={columns.map(column => ({
+        ...column,
+        value: row => column.value(row.line),
+        accessibilityValue:
+          column.accessibilityValue == null
+            ? undefined
+            : row => column.accessibilityValue!(row.line)
+      }))}
+      rowKey={row => row.key}
+      name={row => <SplitLabel text={row.label} />}
+      rowLabel={row => row.label}
+      total={{
+        row: { split: null, line: total, key: 'total', label: '' },
+        label: lstrings.player_stats_total,
+        name: (
+          <Text
+            style={{
+              fontFamily: theme.boldTextFont,
+              fontWeight: '700',
+              fontSize: theme.rem(0.875),
+              color: theme.primaryTextColor
+            }}
+          >
+            {lstrings.player_stats_total}
+          </Text>
+        )
+      }}
+    />
+  )
 }
 
 /**
@@ -98,81 +124,96 @@ interface SplitRow<T> {
  * key each ease to their new height, moving what is below them (`Reveal`).
  * Rows that are a game each have the pitcher's LBFP too, with a dash in the
  * total, and the key its meaning.
+ *
+ * The advanced view (`view`) has columns of its own, and under them the same
+ * rows with a runner in scoring position, those that have any, over their own
+ * total. A player none of whose games is counted has the simple one.
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
   kind: 'batting' | 'pitching'
+  view?: StatsView
 }): React.ReactElement | null {
   const { stats, kind } = props
   const theme = useTheme()
   const total = stats[kind]
   if (total == null) return null
   const by = stats.splits?.by ?? (isNarrowed(stats) ? 'game' : 'team')
-  const rows: Array<SplitRow<BattingRow | PitchingRow>> =
+  const splits: Array<{ split: StatSplit; line: Line }> =
     stats.splits?.[kind] ?? []
   const labels = splitLabels(
-    rows.map(row => row.split!),
+    splits.map(row => row.split),
     by,
     shortDateNoWeekday,
     [...(stats.splits?.batting ?? []), ...(stats.splits?.pitching ?? [])].map(
       row => row.split
     )
   )
+  const rows = splits.map(({ split, line }, index) => ({
+    split,
+    line,
+    key: splitKey(split, index),
+    label: labels[index]
+  }))
   const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  const columns = columnsOf(stats, kind)
-  const drawnLabels = columns.map(column => column.label)
+  const view = statsViewOf([total], props.view === 'advanced')
+  const columns = columnsOf(stats, kind, view)
+  const games = by === 'game'
+  // The rows with a runner in scoring position, and what they come to.
+  const rispShown = view === 'advanced' && inScoringPosition(total)
+  const rispRows = rows.filter(row => inScoringPosition(row.line))
+  const rispColumns = statColumnsOf(kind, 'risp', flags)
+  const drawnLabels = [...columns, ...(rispShown ? rispColumns : [])].map(
+    column => column.label
+  )
   return (
     <>
       {/* The gap the "Opponent division" table comes and goes with. */}
       <View style={{ gap: theme.rem(theme.spaceMdRem) }}>
         <Reveal resizes testID={`${kind}-stats-table`}>
-          <Redrawn shows={shownKey(stats, kind)}>
-            <FrozenNameTable<SplitRow<BattingRow | PitchingRow>>
-              compact
-              nameWidth={9.25}
-              // A game's label may wrap to a second line, which a team's does not.
-              rowHeight={by === 'game' ? 2.75 : undefined}
+          <CrossFade id={shownKey(stats, kind, view)}>
+            <SplitTable
               heading={
                 by === 'team'
                   ? lstrings.player_stats_team
                   : lstrings.player_stats_game
               }
+              games={games}
+              columns={columns}
               rows={rows}
-              columns={columns.map(column => ({
-                ...column,
-                value: row => column.value(row.line),
-                accessibilityValue:
-                  column.accessibilityValue == null
-                    ? undefined
-                    : row => column.accessibilityValue!(row.line)
-              }))}
-              rowKey={(row, index) => splitKey(row.split!, index)}
-              name={(row, index) => <SplitLabel text={labels[index]} />}
-              rowLabel={(row, index) => labels[index]}
-              total={{
-                row: { split: null, line: total },
-                label: lstrings.player_stats_total,
-                name: (
-                  <Text
-                    style={{
-                      fontFamily: theme.boldTextFont,
-                      fontWeight: '700',
-                      fontSize: theme.rem(0.875),
-                      color: theme.primaryTextColor
-                    }}
-                  >
-                    {lstrings.player_stats_total}
-                  </Text>
-                )
-              }}
+              total={total}
             />
-          </Redrawn>
+          </CrossFade>
+        </Reveal>
+        <Reveal
+          shown={rispShown}
+          gapBefore={theme.rem(theme.spaceMdRem)}
+          testID={`${kind}-risp-table`}
+        >
+          <Reveal resizes>
+            {/* A filter's other rows take the old ones' place. */}
+            <CrossFade
+              id={JSON.stringify([
+                stats.filter,
+                rispColumns.map(column => column.label),
+                rispRows.map(row => row.key)
+              ])}
+            >
+              <SplitTable
+                heading={lstrings.stats_scoring_position}
+                games={games}
+                columns={rispColumns}
+                rows={rispRows}
+                total={total}
+              />
+            </CrossFade>
+          </Reveal>
         </Reveal>
         {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
       </View>
       <Reveal resizes testID={`${kind}-stats-key-reveal`}>
         {/* A label that comes or goes moves the split between its columns. */}
-        <CrossFade id={statsKeyId(drawnLabels, flags)}>
+        <CrossFade id={statsKeyId(kind, drawnLabels, flags)}>
           <StatsKey kind={kind} flags={flags} columns={drawnLabels} />
         </CrossFade>
       </Reveal>
@@ -219,8 +260,8 @@ function OpponentDivisionTable({
       resizes
       testID="opponent-division"
     >
-      <Redrawn
-        shows={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
+      <CrossFade
+        id={`${columns.map(column => column.label).join(' ')}|${JSON.stringify(entries)}`}
       >
         <FrozenNameTable<OpponentDivisionSplit>
           compact
@@ -239,7 +280,7 @@ function OpponentDivisionTable({
           name={(entry, index) => <SplitLabel text={labels[index]} />}
           rowLabel={(entry, index) => labels[index]}
         />
-      </Redrawn>
+      </CrossFade>
     </Reveal>
   )
 }
@@ -291,18 +332,20 @@ function opponentDivisionLabels(entries: OpponentDivisionSplit[]): string[] {
 }
 
 /**
- * What a player's table shows, as a key: the games the filter covers, the
- * columns their rules call for, and the rows. Any change of it is a new
+ * What a player's table shows, as a key: the view, the games the filter
+ * covers, the columns their rules call for, and the rows. Any change of it is a new
  * table, which fades in over the old.
  */
 export function shownKey(
   stats: PlayerStats,
-  kind: 'batting' | 'pitching'
+  kind: 'batting' | 'pitching',
+  view: StatsView = 'simple'
 ): string {
   const { divisionId, teamId, year } = stats.filter
-  const columns = columnsOf(stats, kind)
+  const columns = columnsOf(stats, kind, view)
   const rows = stats.splits?.[kind] ?? []
   return [
+    view,
     `${divisionId ?? ''}:${teamId ?? ''}:${year ?? ''}`,
     stats.splits?.by ?? '',
     columns.map(column => column.label).join(' '),
@@ -313,14 +356,15 @@ export function shownKey(
 /** The columns a player's table draws: its rules', and LBFP on game rows. */
 function columnsOf(
   stats: PlayerStats,
-  kind: 'batting' | 'pitching'
-): Array<StatColumn<BattingRow | PitchingRow>> {
-  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  return (
-    kind === 'batting'
-      ? battingColumnsFor(flags)
-      : pitchingColumnsFor(flags, { singleGame: stats.splits?.by === 'game' })
-  ) as Array<StatColumn<BattingRow | PitchingRow>>
+  kind: 'batting' | 'pitching',
+  view: StatsView
+): Array<StatColumn<Line>> {
+  return statColumnsOf(
+    kind,
+    view,
+    stats.statFlags ?? BASEBALL_STAT_FLAGS,
+    stats.splits?.by === 'game'
+  )
 }
 
 /** A row's key: its game, or its team. */
