@@ -1262,12 +1262,16 @@ describe('Account settings screen', () => {
           scrolled.push(field.getAttribute('aria-label'))
       })
       scrolled.length = 0
-      for (const field of fields)
+      for (const [index, field] of fields.entries()) {
         await act(async () => {
           field.focus()
           for (const listener of shown) listener()
-          await delay()
         })
+        await settled(
+          `the scroll to ${labels[index]}`,
+          () => scrolled.length > index
+        )
+      }
       expect(scrolled).deep.equals(labels)
     }
     try {
@@ -1312,7 +1316,11 @@ describe('Account settings screen', () => {
       await press('Add email address')
       await reveals('Name', 'New email address')
       await change('New email address', 'new@example.com')
+      // Still focused, the email field becomes the code field.
+      scrolled.length = 0
       await press('Send confirmation code')
+      await settled('the scroll to the code', () => scrolled.length > 0)
+      expect(scrolled).deep.equals(['Confirmation code'])
       await reveals('Name', 'Confirmation code')
     } finally {
       Platform.OS = web

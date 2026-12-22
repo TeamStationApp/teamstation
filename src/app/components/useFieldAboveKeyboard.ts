@@ -16,6 +16,8 @@ export interface FieldAboveKeyboard {
   scrollRef: React.RefObject<ScrollViewInstance | null>
   /** For every field of the page: one that does not report is not revealed. */
   handleFieldFocus: () => void
+  /** For a page that moves its focused field with the keyboard already up. */
+  revealField: () => void
 }
 
 /** Room left under the field, in rem: the line that says what is wrong with it. */
@@ -58,5 +60,5 @@ export function useFieldAboveKeyboard(): FieldAboveKeyboard {
     reveal()
   }, [reveal])
 
-  return { scrollRef, handleFieldFocus }
+  return { scrollRef, handleFieldFocus, revealField: reveal }
 }

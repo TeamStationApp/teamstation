@@ -158,7 +158,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   const working = useRef(false)
   const [notice, setNotice] = useState<{ section: string; message: string }>()
   const [passwordOpen, setPasswordOpen] = useState(false)
-  const { scrollRef, handleFieldFocus } = useFieldAboveKeyboard()
+  const { scrollRef, handleFieldFocus, revealField } = useFieldAboveKeyboard()
   const [photoOpen, setPhotoOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const preparation = useRef<Promise<ClientPasswordCosts> | undefined>(
@@ -214,6 +214,9 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
     email: string
     replaceEmailId?: string
   }>()
+  // The email field becomes the code field in place, still focused, with a
+  // line of text above it that pushes it down.
+  useEffect(revealField, [pending, revealField])
   const [code, setCode] = useState('')
   // Another person's account shows nothing until it is theirs.
   const user = account?.user ?? (target == null ? session.user : undefined)
