@@ -11,7 +11,9 @@ import {
   middleOf,
   type Node,
   onScreen,
+  READER_FOOT,
   READER_LAYOUT,
+  readerFoot,
   reads,
   rowFigures,
   screenOf,
@@ -195,6 +197,43 @@ describe('the stats tables on a phone, as values', function () {
     expect(READER_LAYOUT.clear(true)).deep.equals(CLEAR)
     expect(READER_LAYOUT.clear(false)).deep.equals(CLEAR)
     expect(READER_LAYOUT.scrollX(SCREEN)).equals(0.1)
+  })
+
+  it("ends the reader's page at the floating tab bar in the app", function () {
+    // The tab bar's top at 760 of 844, and the band's 2 % margin above it.
+    const app = flatten({
+      type: 'Application',
+      bounds: { x: 0, y: 0, ...SCREEN },
+      children: [
+        { type: 'StatusBar', bounds: { x: 0, y: 0, width: 390, height: 47 } },
+        at('Tab Bar', 20, 760, 350, 62),
+        at('Open Mookie Betts', 10, 720, 120, 40)
+      ]
+    })
+    const foot = Math.ceil(844 - (760 - 844 * 0.02))
+    expect(readerFoot(app)).equals(foot)
+    expect(READER_LAYOUT.clear(true, app)).deep.equals({
+      top: 80,
+      bottom: foot
+    })
+    // A row the fixed 40 counted, under the tab bar, is no longer on the page.
+    const row = app.at(-1)!
+    expect(onScreen(row, SCREEN, CLEAR)).equals(true)
+    expect(onScreen(row, SCREEN, READER_LAYOUT.clear(true, app))).equals(false)
+    expect(
+      findText(app, 'Open Mookie Betts', SCREEN, READER_LAYOUT.clear(true, app))
+    ).equals(undefined)
+  })
+
+  it('keeps 40 at the foot in Safari, whose tree has no tab bar', function () {
+    const safari = flatten({
+      type: 'Application',
+      bounds: { x: 0, y: 0, ...SCREEN },
+      children: [at('Open Mookie Betts', 10, 700, 120, 40)]
+    })
+    expect(readerFoot(safari)).equals(READER_FOOT)
+    expect(READER_LAYOUT.clear(false, safari)).deep.equals(CLEAR)
+    expect(readerFoot([])).equals(READER_FOOT)
   })
 
   it("taps a node's centre, and refuses one with no bounds", function () {

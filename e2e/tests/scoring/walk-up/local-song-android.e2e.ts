@@ -6,6 +6,7 @@ import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { scrollIntoClearView } from '../../../rigs/app/clearView'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 import {
   clearSignInLimits,
@@ -163,6 +164,14 @@ function walkUpPhone(m: any): {
     }
     throw new Error(`The jog wheel did not bring the clip to ${startMs} ms`)
   }
+  /** Brings the node `text` names clear of the bars, then taps its middle. */
+  const tapClear = async (text: string, settle: number): Promise<void> => {
+    const b = await scrollIntoClearView(m, { text })
+    await m.tapOn({
+      point: `${Math.round(b.x + b.width / 2)},${Math.round(b.y + b.height / 2)}`
+    })
+    await sleep(settle)
+  }
   const openPlayer = async (name: string): Promise<void> => {
     const until = Date.now() + 8000
     while (Date.now() < until && !(await texts()).includes('Tigers')) {
@@ -174,15 +183,12 @@ function walkUpPhone(m: any): {
     }
     await tap(node => node.type === 'Button' && textOf(node) === 'Tigers')
     await tap(node => node.type === 'View' && textOf(node) === 'Team')
-    // Centred: scrolled only until shown, the row can stop under the
-    // floating tab bar, whose Schedule tab then takes the tap (Galaxy S23).
-    await m.scrollUntilVisible({
-      element: { text: `${name}.*` },
-      direction: 'DOWN',
-      centerElement: true
-    })
-    await tap(node => node.type === 'Button' && textOf(node).startsWith(name))
-    await tap(node => node.type === 'View' && textOf(node) === 'Walk-up', 2500)
+    // Clear of the floating tab bar and the navigation bar before each tap:
+    // scrolled only until shown, a row can stop under the tab bar, whose
+    // Schedule tab then takes the tap (Galaxy S23).
+    await tapClear(`${name}.*`, 1200)
+    await expectText('Walk-up')
+    await tapClear('Walk-up', 2500)
   }
   return {
     texts,
