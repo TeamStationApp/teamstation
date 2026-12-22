@@ -27,7 +27,7 @@ import { MotionAudit, watchForWords } from './motionAudit'
 const BLOCKS = '/api/v1/chat/blocks'
 /** What floats over the history: its own changes, not the scroll beneath. */
 const OVER_THE_HISTORY =
-  /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Retry|\d+ unread)/
+  /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Retry|\d+( unread|$|:))/
 /** What stays as it was while its conversation is covered or slides. */
 const KEPT_IN_PLACE = /^chat-(pinned|composer-band|attachment-panel)/
 const TWELVE_LINES = Array.from(
@@ -619,11 +619,12 @@ async function motionSteps(
     try {
       await chat.go('/chat/' + s.unread)
       await chat.shown({ id: 'chat-attention-loading' }, 60000)
-      await chat.scrollUp(900)
       await audit.change(
         'loading-strip-to-retry',
         1,
         async () => {
+          // Scrolling stops the search, which then offers Retry.
+          await chat.scrollUp(900)
           await chat.shown({ id: 'chat-attention-retry' }, 40000)
         },
         { maxMs: 20000, about: OVER_THE_HISTORY }
@@ -796,7 +797,7 @@ async function motionSteps(
     await still(second, 'count-back-to-one', third, 'Unpin')
     await still(second, 'last-unpin-band-leaves', second, 'Unpin')
     // Read where the band will cover it.
-    await chat.placeTop(first, await belowHeader(4))
+    await chat.placeTop(first, await belowHeader(12))
     await chat.menu(first)
     await audit.change(
       'band-covers-a-message',
@@ -929,7 +930,7 @@ async function motionSteps(
         await m.hoverOn({ css: row })
       })
       await audit.change('hover-actions-leave', 2, async () => {
-        await web.page.mouse.move(2, 2)
+        await m.hoverOn({ id: 'chat-composer' })
       })
       await audit.change('emoji-picker-opens', 1, async () => {
         await m.tapOn({ css: '[role="button"][aria-label="Emoji"]' })
@@ -1143,7 +1144,11 @@ async function motionSteps(
           address.endsWith(path) &&
           Reflect.get(window, 'failBlocks') === true
         )
-          throw new TypeError('Synthetic failed read')
+          // An answer, not a lost connection: that would show what is cached.
+          return new Response(
+            JSON.stringify({ code: 'internal', message: 'Synthetic failure' }),
+            { status: 500, headers: { 'content-type': 'application/json' } }
+          )
         return await own(input, init)
       }
     }, BLOCKS)

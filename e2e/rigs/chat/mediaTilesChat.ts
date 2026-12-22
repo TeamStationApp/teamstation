@@ -164,9 +164,16 @@ export class MediaTilesChat {
     assert(history != null && band != null, 'The history must be on screen')
     const x = Math.round(history.x + history.width / 2)
     if (this.web != null) {
-      const { mouse } = this.web.page
-      await mouse.move(x, Math.round(history.y + history.height / 2))
-      await mouse.wheel({ deltaY: -by })
+      // The app reads the wheel as the person's own scroll, then the scroll.
+      await this.web.page.evaluate(up => {
+        const list = Array.from(
+          document.querySelectorAll('[data-testid="chat-message-history"]')
+        ).find(node => node.getBoundingClientRect().height > 0)!
+        list.dispatchEvent(
+          new WheelEvent('wheel', { bubbles: true, deltaY: -up })
+        )
+        list.scrollBy({ top: -up, behavior: 'instant' })
+      }, by)
       await delay(300)
       return
     }
@@ -219,14 +226,14 @@ export class MediaTilesChat {
   }
 
   /** Brings a message whole between the header and the composer. */
-  async reveal(messageId: string): Promise<void> {
+  async reveal(messageId: string, below = 70): Promise<void> {
     const id = 'chat-message-' + messageId
     for (let attempt = 0; attempt < 20; attempt++) {
       const box = await this.bounds(id)
       const band = await this.bounds('chat-composer-band')
       const header = await this.bounds('chat-conversation-identity')
       assert(band != null && header != null, 'The chat must be on screen')
-      const top = header.y + header.height + 70
+      const top = header.y + header.height + below
       if (box == null) await this.scrollUp(400)
       else if (box.y < top && box.y + box.height < band.y)
         await this.scrollUp(Math.min(400, top - box.y + 8))
@@ -247,6 +254,7 @@ export class MediaTilesChat {
     const id = 'chat-message-' + messageId
     if (this.web != null) {
       const css = `[data-testid="${id}"]`
+      await this.reveal(messageId, 0)
       await this.m.hoverOn({ css, timeout: 15000 })
       await this.m.tapOn({
         css: `${css} [aria-label="More message actions"]`,
@@ -275,6 +283,7 @@ export class MediaTilesChat {
       }
     }
     const css = `[data-testid="chat-message-${messageId}"]`
+    await this.reveal(messageId)
     await this.m.hoverOn({ css, timeout: 15000 })
     return async () => {
       await this.m.tapOn({ css: `${css} [aria-label="Reply"]`, timeout: 15000 })
