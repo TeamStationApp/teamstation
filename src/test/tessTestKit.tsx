@@ -1,7 +1,11 @@
+import { expect } from 'chai'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo, Platform } from 'react-native'
 
+import { useMotionPreference } from '../app/components/useMotionPreference'
 import { ThemeProvider } from '../app/theme/ThemeContext'
+import { installFrameClock } from './frameClock'
 
 /**
  * What the Tess component tests share: a themed render into the document,
@@ -173,5 +177,218 @@ export async function windowSize(
         window.dispatchEvent(new window.Event('resize'))
       })
     }
+  }
+}
+
+/** Where the page lays an element out, in the window. */
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Every element's place on a stage, but those its `layout` gives another. */
+export const STAGE_BOX: Box = { x: 0, y: 0, width: 300, height: 40 }
+
+export interface MotionStage {
+  /** Runs the frames of the next `ms`, and what React draws after them. */
+  advance: (ms: number) => Promise<void>
+  /** Puts the page's own frames, layout and settings back, and empties it. */
+  restore: () => void
+}
+
+/**
+ * A page on which motion can be read part of the way: frames that run only as
+ * the test advances them, the viewer's Reduce Motion setting as asked, and a
+ * layout, which jsdom has none of, giving each element `STAGE_BOX` or the box
+ * `layout` answers. A view that has gone leaves its fading copy in the page,
+ * as a browser does until the fade ends; `restore` takes those too. With
+ * `phone`, it moves as on a phone.
+ */
+export async function motionStage(
+  options: {
+    reduced?: boolean
+    phone?: boolean
+    layout?: (node: HTMLElement) => Partial<Box> | undefined
+  } = {}
+): Promise<MotionStage> {
+  const { reduced = false, phone = false, layout } = options
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  const subscribe = AccessibilityInfo.addEventListener
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  // The last answer is remembered: a view drawn after this starts from it.
+  await render(<HearsMotion />)
+  await settle()
+  await unmount()
+
+  const boxOf = (node: HTMLElement): Box => ({
+    ...STAGE_BOX,
+    ...layout?.(node)
+  })
+  const proto = window.HTMLElement.prototype
+  const own = [
+    'offsetParent',
+    'offsetWidth',
+    'offsetHeight',
+    'getBoundingClientRect'
+  ].map(key => [key, Object.getOwnPropertyDescriptor(proto, key)] as const)
+  const read = (key: string, get: (this: HTMLElement) => unknown): void => {
+    Object.defineProperty(proto, key, { configurable: true, get })
+  }
+  read('offsetParent', () => document.body)
+  read('offsetWidth', function () {
+    return boxOf(this).width
+  })
+  read('offsetHeight', function () {
+    return boxOf(this).height
+  })
+  Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true,
+    value(this: HTMLElement) {
+      const { x, y, width, height } = boxOf(this)
+      return new DOMRectOf(x, y, width, height)
+    }
+  })
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  if (phone) Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+  const frames = installFrameClock(performance.now())
+  return {
+    advance: async ms => {
+      await act(async () => {
+        frames.advance(ms)
+      })
+    },
+    restore: () => {
+      frames.restore()
+      Object.defineProperty(Platform, 'OS', os)
+      for (const [key, descriptor] of own)
+        if (descriptor == null) Reflect.deleteProperty(proto, key)
+        else Object.defineProperty(proto, key, descriptor)
+      AccessibilityInfo.isReduceMotionEnabled = query
+      AccessibilityInfo.addEventListener = subscribe
+      document.body.replaceChildren()
+    }
+  }
+}
+
+/** A box as `getBoundingClientRect` answers it. */
+class DOMRectOf {
+  constructor(
+    readonly x: number,
+    readonly y: number,
+    readonly width: number,
+    readonly height: number
+  ) {}
+
+  get left(): number {
+    return this.x
+  }
+
+  get top(): number {
+    return this.y
+  }
+
+  get right(): number {
+    return this.x + this.width
+  }
+
+  get bottom(): number {
+    return this.y + this.height
+  }
+}
+
+function HearsMotion(): null {
+  useMotionPreference()
+  return null
+}
+
+/**
+ * The views that each `Reveal` drawn while `run` ran laid out its children in:
+ * it reads the height of that view every time it is drawn, so these are what
+ * a change drew again.
+ */
+export async function revealsDrawn(
+  run: () => Promise<void>
+): Promise<HTMLElement[]> {
+  const proto = window.HTMLElement.prototype
+  const own = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  const read = new Set<HTMLElement>()
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      read.add(this)
+      return own.get!.call(this) as unknown
+    }
+  })
+  try {
+    await run()
+  } finally {
+    Object.defineProperty(proto, 'offsetParent', own)
+  }
+  return [...read]
+}
+
+/** The box a `Reveal` eases, around the view drawn straight inside it. */
+export function revealOf(node: Element | null): HTMLElement {
+  const box = node?.parentElement?.parentElement
+  if (box == null) throw new Error('Nothing drawn there')
+  return box
+}
+
+/** A box's height and opacity as drawn now: no height stands for its own. */
+export function drawnAt(box: HTMLElement): {
+  height: number | undefined
+  opacity: number
+} {
+  const height = parseFloat(box.style.height)
+  return {
+    height: Number.isNaN(height) ? undefined : height,
+    opacity: box.style.opacity === '' ? 1 : Number(box.style.opacity)
+  }
+}
+
+/** Checks that a `Reveal`'s box is drawn between nothing and its place. */
+export function partWay(box: HTMLElement): void {
+  const { height, opacity } = drawnAt(box)
+  expect(height).greaterThan(0).and.lessThan(STAGE_BOX.height)
+  expect(opacity).greaterThan(0).and.lessThan(1)
+}
+
+/** Checks that a `Reveal`'s box stands, as tall as what is in it. */
+export function stands(box: HTMLElement): void {
+  expect(drawnAt(box)).deep.equals({ height: undefined, opacity: 1 })
+}
+
+/** Every element of a test id, leaving ones and their fading copies too. */
+export function allByTestId(id: string): HTMLElement[] {
+  return [
+    ...document.body.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)
+  ]
+}
+
+/** Ends the fades and slides of React Native's `Modal`, as a browser does. */
+export async function endModalMotion(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('*'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+}
+
+/**
+ * How a view is fading where it stands, by the fade its nearest box plays: in
+ * (160 ms, from the first frame after it is drawn), out (120 ms, in the copy
+ * left as it goes), or not at all.
+ */
+export function fadeOf(node: Element): 'in' | 'out' | undefined {
+  for (
+    let at: HTMLElement | null = node.parentElement;
+    at != null;
+    at = at.parentElement
+  ) {
+    if (at.style.animationDuration === '0.16s') return 'in'
+    if (at.style.animationDuration === '0.12s') return 'out'
   }
 }

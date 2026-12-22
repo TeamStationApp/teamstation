@@ -15,7 +15,12 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { useChatAge } from './AgeGate'
 import { ChatLinks } from './ChatLinks'
 import type { ChatEngine, ConversationListItem } from './engine/engine'
-import { entityChats, entityPreviewLoader, umpireChatOf } from './entityChats'
+import {
+  entityChats,
+  entityPreviewLoader,
+  linkedStart,
+  umpireChatOf
+} from './entityChats'
 import { type ChatKeyRecord, newRecord } from './keyRecord'
 
 const me = userIdOfGumbo(1)
@@ -238,12 +243,31 @@ describe('entity chat scoped rows', () => {
     })
 })
 
+type PreviewEngine = Pick<
+  ChatEngine,
+  'status' | 'start' | 'refresh' | 'loadPreview'
+>
+
+/** The previews over a start of their own. */
+function previewsOf(
+  engine: PreviewEngine,
+  store: Parameters<typeof linkedStart>[1],
+  userId: string,
+  loadCore?: Parameters<typeof linkedStart>[3]
+): (ids: string[]) => Promise<void> {
+  return entityPreviewLoader(
+    engine,
+    linkedStart(engine, store, userId, loadCore)
+  )
+}
+
 describe('entity chat preview restoration', () => {
   it('restores linked keys once and requests automatic previews without retrying failures', async () => {
     let starts = 0
     const reads: Array<[string, boolean | undefined]> = []
-    const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async existingOnly => {
         expect(existingOnly).equals(true)
         starts++
@@ -255,7 +279,7 @@ describe('entity chat preview restoration', () => {
         throw new Error('offline')
       }
     }
-    const load = entityPreviewLoader(
+    const load = previewsOf(
       engine,
       {
         load: async () => savedRecord()
@@ -279,8 +303,9 @@ describe('entity chat preview restoration', () => {
       { ...savedRecord(), puks: [] }
     ]) {
       let starts = 0
-      const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+      const engine: PreviewEngine = {
         status: 'idle',
+        refresh: async () => [],
         start: async () => {
           starts++
           return 'link' as const
@@ -290,7 +315,7 @@ describe('entity chat preview restoration', () => {
         }
       }
       let reads = 0
-      const load = entityPreviewLoader(
+      const load = previewsOf(
         engine,
         {
           load: async () => {
@@ -306,8 +331,9 @@ describe('entity chat preview restoration', () => {
       // No linked record is settled: the next preview does not read again.
       expect(reads).equals(1)
     }
-    const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async () => {
         throw new Error('must not start')
       },
@@ -315,7 +341,7 @@ describe('entity chat preview restoration', () => {
         throw new Error('must not load')
       }
     }
-    const load = entityPreviewLoader(
+    const load = previewsOf(
       engine,
       {
         load: async () => {
@@ -326,17 +352,14 @@ describe('entity chat preview restoration', () => {
     )
     await load(['one'])
     await load(['one'])
-    await entityPreviewLoader(
-      undefined,
-      { load: async () => undefined },
-      undefined
-    )(['one'])
+    await entityPreviewLoader(undefined, undefined)(['one'])
     await load([])
   })
   it('suppresses previews while linking and after a start failure', async () => {
     let attempts = 0
-    const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async () => {
         attempts++
         throw new Error('offline')
@@ -345,7 +368,7 @@ describe('entity chat preview restoration', () => {
         throw new Error('must not load')
       }
     }
-    const load = entityPreviewLoader(
+    const load = previewsOf(
       engine,
       {
         load: async () => savedRecord()
@@ -362,8 +385,9 @@ describe('entity chat preview restoration', () => {
 
 describe('entity chat unavailable crypto', () => {
   it('leaves titles visible without reading keys when crypto is unavailable', async () => {
-    const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async () => {
         throw new Error('must not start')
       },
@@ -371,7 +395,7 @@ describe('entity chat unavailable crypto', () => {
         throw new Error('must not load')
       }
     }
-    await entityPreviewLoader(
+    await previewsOf(
       engine,
       {
         load: async () => {
@@ -386,8 +410,9 @@ describe('entity chat unavailable crypto', () => {
   it('tries again after a core that is not ready or a rejected key read', async () => {
     let starts = 0
     let coreReady = false
-    const engine: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async () => {
         starts++
         engine.status = 'ready'
@@ -395,7 +420,7 @@ describe('entity chat unavailable crypto', () => {
       },
       loadPreview: async () => undefined
     }
-    const load = entityPreviewLoader(
+    const load = previewsOf(
       engine,
       { load: async () => savedRecord() },
       me,
@@ -411,15 +436,16 @@ describe('entity chat unavailable crypto', () => {
     expect(starts).equals(1)
 
     let reads = 0
-    const engine2: Pick<ChatEngine, 'status' | 'start' | 'loadPreview'> = {
+    const engine2: PreviewEngine = {
       status: 'idle',
+      refresh: async () => [],
       start: async () => {
         engine2.status = 'ready'
         return 'ready' as const
       },
       loadPreview: async () => undefined
     }
-    const reading = entityPreviewLoader(
+    const reading = previewsOf(
       engine2,
       {
         load: async () => {
@@ -433,5 +459,103 @@ describe('entity chat unavailable crypto', () => {
     await reading(['one'])
     await reading(['one'])
     expect(reads).equals(2)
+  })
+})
+
+describe('the start of chat that never enrols', () => {
+  it('is one for everything that waits on it, and none once chat is ready', async () => {
+    let starts = 0
+    let release: () => void = () => undefined
+    const engine: PreviewEngine = {
+      status: 'idle',
+      refresh: async () => {
+        throw new Error('must not read again')
+      },
+      start: async () => {
+        starts++
+        // Ready before the list and the blocks are read, as the engine is.
+        engine.status = 'ready'
+        await new Promise<void>(resolve => {
+          release = resolve
+        })
+        return 'ready' as const
+      },
+      loadPreview: async () => undefined
+    }
+    const start = linkedStart(
+      engine,
+      { load: async () => savedRecord() },
+      me,
+      async () => ({ ready: true })
+    )
+    let ended = 0
+    const waiting = [start(), start()].map(async each => {
+      expect(await each).equals('ready')
+      ended++
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const third = start().then(() => ended++)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(ended).equals(0)
+    release()
+    await Promise.all([...waiting, third])
+    expect(await start()).equals('ready')
+    expect(starts).equals(1)
+  })
+
+  it('reads the blocks again when the start failed after chat was ready', async () => {
+    let refreshes = 0
+    const engine: PreviewEngine = {
+      status: 'idle',
+      refresh: async () => {
+        refreshes++
+        if (refreshes === 1) throw new Error('offline')
+        return []
+      },
+      start: async () => {
+        engine.status = 'ready'
+        throw new Error('offline')
+      },
+      loadPreview: async () => undefined
+    }
+    const start = linkedStart(
+      engine,
+      { load: async () => savedRecord() },
+      me,
+      async () => ({ ready: true })
+    )
+    for (let at = 0; at < 2; at++) {
+      const failed = await start().catch((error: unknown) => error)
+      expect(failed).instanceOf(Error)
+    }
+    expect(await start()).equals('ready')
+    expect(await start()).equals('ready')
+    expect(refreshes).equals(2)
+  })
+
+  it('is ready on a device linked after it was found without keys', async () => {
+    const engine: PreviewEngine = {
+      status: 'idle',
+      refresh: async () => [],
+      start: async () => 'link' as const,
+      loadPreview: async () => undefined
+    }
+    const start = linkedStart(
+      engine,
+      { load: async () => undefined },
+      me,
+      async () => ({ ready: true })
+    )
+    expect(await start()).equals('unlinked')
+    engine.status = 'ready'
+    expect(await start()).equals('ready')
+    // One whose keys were reset elsewhere says so itself.
+    const reset = linkedStart(
+      { ...engine, status: 'idle' },
+      { load: async () => savedRecord() },
+      me,
+      async () => ({ ready: true })
+    )
+    expect(await reset()).equals('unlinked')
   })
 })

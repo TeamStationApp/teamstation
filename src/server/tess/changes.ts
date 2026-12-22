@@ -7,12 +7,21 @@ import {
   sql
 } from 'kysely'
 
-import type { TessChange } from '../../common/api'
+import type { TessChange, TessChatChange } from '../../common/api'
 import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
 import { skipWhileRunning } from '../backgroundJobs'
 import type { Database, TessChangesTable } from '../db/database'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
 import { isUuid, playsText } from './attachments'
+import {
+  askApp,
+  type AskOutcome,
+  canAsk,
+  type ChatApp,
+  type ChatChangeEnd,
+  chatChangeEnd,
+  deletePastAsks
+} from './chatAsks'
 import { type ApiMethod, type ApiPath, checkApiRequest } from './denyList'
 import { whileLive } from './liveUser'
 import {
@@ -43,6 +52,12 @@ import {
  * key (`secrets.ts`), or a whole game's plays. Such a change is marked
  * `clears`, and the update that ends it clears the body (`CLEARED`); one
  * that nobody confirms or answers is cleared by a sweep once its time is up.
+ * So does the text of a chat message, and the whole body of any change
+ * proposed after Tess read a chat, which may quote one.
+ *
+ * A change of kind `chat` is never sent to the API: the app of the person
+ * who confirms it seals what its card shows and posts that (`chatAsks.ts`),
+ * and only how it went is stored.
  */
 
 export const CHANGE_TTL_MS = 30 * 60 * 1000
@@ -83,11 +98,17 @@ const SHOWN = [
   'started_at',
   'details',
   'plays',
-  'clears'
+  'clears',
+  'kind',
+  'after_chat'
 ] as const
 export type WriteMethod = Exclude<ApiMethod, 'GET'>
 
 export interface ProposedChange {
+  /** `chat` for one the person's app makes; `api` unless said. */
+  kind?: 'api' | 'chat'
+  /** For an `api` change: a chat was read earlier in the same turn. */
+  afterChat?: boolean
   method: WriteMethod
   /** The checked path, below `/api/v1`, with any query. */
   path: string
@@ -126,7 +147,13 @@ export async function proposeChange(
         path: change.path,
         body: change.body === undefined ? null : JSON.stringify(change.body),
         plays: change.plays ?? null,
-        clears: change.plays != null || holdsSecret(change.body),
+        clears:
+          change.plays != null ||
+          change.afterChat === true ||
+          holdsSecret(change.body) ||
+          (change.kind === 'chat' && chatText(change.body) != null),
+        kind: change.kind ?? 'api',
+        after_chat: change.afterChat ?? false,
         summary: change.summary,
         details: change.details == null ? null : JSON.stringify(change.details),
         expires_at: new Date(now.getTime() + CHANGE_TTL_MS)
@@ -136,6 +163,12 @@ export async function proposeChange(
       await new Secrets(secretsOf(change.body)).hideStored(trx, userId)
   })
   return id
+}
+
+/** What a chat change's body says: its message, new wording or emoji. */
+function chatText(body: unknown): string | undefined {
+  const text = (body as { text?: unknown } | null)?.text
+  return typeof text === 'string' ? text : undefined
 }
 
 /**
@@ -269,6 +302,7 @@ export function startTessClearing(
     try {
       const cleared = await clearPastChanges(db)
       if (cleared > 0) log(`cleared ${cleared} of Tess's unconfirmed changes`)
+      await deletePastAsks(db)
     } catch (error) {
       log(`clearing Tess's changes: ${String(error)}`)
     }
@@ -309,7 +343,9 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
  * counts from when it receives it, so it stops waiting for its hold then
  * whatever its own clock says. Its body is the request, but for what a card
  * never shows: a code or a key is hidden, and a whole game is its number of
- * plays, before the change runs and after.
+ * plays, before the change runs and after. A chat change's text is beside its
+ * body, never in it, and only while the row has it. One proposed after a chat
+ * was read says so once its body is gone (`notKept`).
  */
 export function changeView(row: ChangeRow, now = new Date()): TessChange {
   const details = storedDetails(row.details)
@@ -322,9 +358,12 @@ export function changeView(row: ChangeRow, now = new Date()): TessChange {
     path: row.path,
     body:
       row.plays == null
-        ? (hideFields(row.body) ?? null)
+        ? (hideFields(row.kind === 'chat' ? untold(row.body) : row.body) ??
+          null)
         : { plays: playsText(row.plays) },
     status,
+    ...(row.kind === 'chat' ? { chat: chatOf(row) } : {}),
+    ...(row.after_chat && !row.clears ? { notKept: true } : {}),
     ...(details == null ? {} : { details }),
     ...(status === 'pending' && retryAt != null && retryAt > now.getTime()
       ? { retryAfterSec: Math.ceil((retryAt - now.getTime()) / 1000) }
@@ -338,6 +377,26 @@ export function changeView(row: ChangeRow, now = new Date()): TessChange {
           )
         }
       : {})
+  }
+}
+
+/** A chat change's body without its text. */
+function untold(body: unknown): unknown {
+  const rest = { ...(body as Record<string, unknown>) }
+  delete rest.text
+  return rest
+}
+
+/** What a chat change does, with its text while the row still has it. */
+function chatOf(row: ChangeRow): TessChatChange {
+  const { action, messageId } = row.body as TessChatChange
+  const text = chatText(row.body)
+  return {
+    // The path is `/chat/conversations/{conversationId}/messages`.
+    conversationId: row.path.split('/')[3],
+    action,
+    ...(messageId == null ? {} : { messageId }),
+    ...(text == null ? {} : { text })
   }
 }
 
@@ -364,6 +423,24 @@ export interface ConfirmDeps {
   now?: () => Date
   /** The loopback's `fetch` and deadline, replaced in tests. */
   loopback?: ApiCallOptions
+  /** The app that held Confirm, when it can do chat. */
+  chat?: ChatApp
+}
+
+export const CONFIRM_NEEDS_APP =
+  'A chat message is sent by the TeamStation app itself. Update the app, keep it open and confirm again.'
+export const STOPPED_BEFORE_SENT =
+  'You stopped Tess before this was sent. Confirm it again to send it.'
+
+/**
+ * How a change is named in a note for the model. One proposed after a chat
+ * was read is named by its summary alone, since its path may hold a few words
+ * of a message.
+ */
+function named(row: ChangeRow): string {
+  return row.after_chat
+    ? `the change "${row.summary}"`
+    : `the change "${row.summary}" (${row.method} ${row.path})`
 }
 
 /**
@@ -379,6 +456,9 @@ export interface ConfirmDeps {
  * the batch was confirmed, against which its time is checked; it is still
  * marked as starting when it does start, so a long batch's later changes are
  * not taken for lost while they run.
+ *
+ * A chat change goes to the app that held Confirm, and stays pending when
+ * that app cannot do chat, or was closed or stopped before it was asked.
  */
 export async function runChange(
   deps: ConfirmDeps,
@@ -415,6 +495,11 @@ export async function runChange(
     throw conflict(UNKNOWN_CHANGE)
   }
   if (found.status === 'unknown') throw conflict(UNKNOWN_CHANGE)
+  const app = deps.chat
+  if (found.kind === 'chat' && found.status === 'pending') {
+    if (!canAsk(app)) throw conflict(CONFIRM_NEEDS_APP)
+    if (app.stopped.aborted) throw conflict(STOPPED_BEFORE_SENT)
+  }
   const running = await deps.db
     .updateTable('tess_changes')
     .set({
@@ -428,6 +513,8 @@ export async function runChange(
     .returningAll()
     .executeTakeFirst()
   if (running == null) throw conflict(`This change is already ${found.status}`)
+  if (running.kind === 'chat')
+    return await runChatChange(deps.db, userId, running, app!)
 
   // Checked again, as it was when proposed: the list may have grown since.
   const checked = checkApiRequest(running.method, running.path)
@@ -451,11 +538,11 @@ export async function runChange(
     const saved = await deps.db
       .updateTable('tess_changes')
       .set({
+        // Pending again, it still needs its body.
+        ...(expiresBeforeRetry ? CLEARED : {}),
         status: expiresBeforeRetry ? 'expired' : 'pending',
         started_at: null,
-        result: expiresBeforeRetry ? null : JSON.stringify({ retryAt }),
-        // Pending again, it still needs its body.
-        ...(expiresBeforeRetry ? CLEARED : {})
+        result: expiresBeforeRetry ? null : JSON.stringify({ retryAt })
       })
       .where('id', '=', changeId)
       .where('status', '=', 'running')
@@ -471,34 +558,94 @@ export async function runChange(
   const unanswered = answer.status === 0
   const superseded = answer.superseded === true
   const succeeded = answer.status >= 200 && answer.status < 300 && !superseded
-  const result = superseded
-    ? { superseded }
-    : resultOf(
-        safeAnswer(
-          running.path,
-          answer.body,
-          new Secrets(running.plays == null ? secretsOf(running.body) : [])
+  // The answer to a change that may quote a chat may repeat it.
+  const result = running.after_chat
+    ? null
+    : superseded
+      ? { superseded }
+      : resultOf(
+          safeAnswer(
+            running.path,
+            answer.body,
+            new Secrets(running.plays == null ? secretsOf(running.body) : [])
+          )
         )
-      )
   const ended = await deps.db
     .updateTable('tess_changes')
     .set({
+      ...CLEARED,
       status: unanswered ? 'unknown' : succeeded ? 'done' : 'failed',
-      result: JSON.stringify({ status: answer.status, body: result }),
-      ...CLEARED
+      result: running.after_chat
+        ? null
+        : JSON.stringify({ status: answer.status, body: result })
     })
     .where('id', '=', changeId)
     .returning(SHOWN)
     .executeTakeFirstOrThrow()
   const text = typeof result === 'string' ? result : JSON.stringify(result)
-  const confirmed = `The user confirmed the change "${running.summary}" (${running.method} ${running.path})`
+  const confirmed = `The user confirmed ${named(running)}`
   return {
     change: changeView(ended),
     note: unanswered
       ? `${confirmed}; the server gave no answer, so it may or may not have happened. Tell them to check whether it did before asking for it again.`
       : superseded
         ? `${confirmed}; ${SUPERSEDED}`
-        : `${confirmed}; the server answered ${answer.status}: ${text}`
+        : running.after_chat
+          ? `${confirmed}; the server answered ${answer.status}.`
+          : `${confirmed}; the server answered ${answer.status}: ${text}`
+  }
+}
+
+/** What becomes of a chat change that broke off before the app was asked. */
+const UNASKED: ChatChangeEnd = {
+  status: 'failed',
+  words:
+    'nothing was sent: something went wrong before the app was asked. You may propose it again.'
+}
+
+/**
+ * Has the person's app make a chat change that is now `running`: it is asked
+ * by the change's id, and seals the words on the card the person confirmed.
+ * Only how it went is stored, and the note says no more than that. An error
+ * before the ask left the server ends the change as not sent; one after it
+ * breaks the run off, since the app may have been asked.
+ */
+async function runChatChange(
+  db: Kysely<Database>,
+  userId: string,
+  running: ChangeRow,
+  app: ChatApp
+): Promise<{ change: TessChange; note: string }> {
+  let asked = false
+  const asking: ChatApp = {
+    ...app,
+    send: async ask => {
+      asked = true
+      await app.send(ask)
+    }
+  }
+  let end = UNASKED
+  let outcome: AskOutcome = 'failed'
+  try {
+    const answer = await askApp(db, userId, asking, {
+      do: 'change',
+      changeId: running.id
+    })
+    outcome = answer.outcome
+    end = chatChangeEnd(outcome)
+  } catch (error) {
+    if (asked || error instanceof HttpError) throw error
+  }
+  const { status, words } = end
+  const ended = await db
+    .updateTable('tess_changes')
+    .set({ ...CLEARED, status, result: JSON.stringify({ outcome }) })
+    .where('id', '=', running.id)
+    .returning(SHOWN)
+    .executeTakeFirstOrThrow()
+  return {
+    change: changeView(ended),
+    note: `The user confirmed ${named(running)}; ${words}`
   }
 }
 
@@ -508,7 +655,8 @@ export async function runChange(
  * first, and nothing runs unless it all can: one named twice is a bad
  * request, one that is not the person's (or no change) is not found, and one
  * no longer pending, past its time or lost mid-run is a conflict, the last
- * two stored as `expired` and `unknown`, as `runChange` stores them. Then
+ * two stored as `expired` and `unknown`, as `runChange` stores them, and so
+ * is one to a chat from an app that cannot do chat. Then
  * each runs, its time checked at the batch's `now`, so a batch accepted
  * whole runs whole however long its requests take; one that fails, on the
  * server or (one taken meanwhile) before it ran, does not stop the rest, nor
@@ -568,6 +716,8 @@ export async function runChanges(
   if (rows.some(row => row.status === 'unknown')) throw conflict(UNKNOWN_CHANGE)
   const settled = rows.find(row => row.status !== 'pending')
   if (settled != null) throw conflict(`A change is already ${settled.status}`)
+  if (rows.some(row => row.kind === 'chat') && !canAsk(deps.chat))
+    throw conflict(CONFIRM_NEEDS_APP)
   const byId = new Map(rows.map(row => [row.id, row]))
   const ran: Array<{ change: TessChange; note: string }> = []
   for (const changeId of changeIds) {
@@ -582,7 +732,7 @@ export async function runChanges(
                 (await changesById(deps.db, userId, [changeId], now)).get(
                   changeId
                 ) ?? changeView(row, now),
-              note: `The change "${row.summary}" (${row.method} ${row.path}) did not run: ${error.message}`
+              note: `${sentence(named(row))} did not run: ${error.message}`
             }
           : await brokenOff(deps.db, userId, row, now)
       )
@@ -604,7 +754,7 @@ async function brokenOff(
   row: ChangeRow,
   now: Date
 ): Promise<{ change: TessChange; note: string }> {
-  const named = `The change "${row.summary}" (${row.method} ${row.path})`
+  const change = sentence(named(row))
   try {
     const failed = await db
       .updateTable('tess_changes')
@@ -617,7 +767,7 @@ async function brokenOff(
     if (failed != null)
       return {
         change: changeView(failed, now),
-        note: `${named} did not run: something went wrong before it could.`
+        note: `${change} did not run: something went wrong before it could.`
       }
     await db
       .updateTable('tess_changes')
@@ -631,7 +781,7 @@ async function brokenOff(
   }
   return {
     change: { ...changeView(row, now), status: 'unknown' },
-    note: `${named} may or may not have run: ${UNKNOWN_CHANGE}`
+    note: `${change} may or may not have run: ${UNKNOWN_CHANGE}`
   }
 }
 
@@ -665,6 +815,11 @@ export function answerQuery(
     !new URLSearchParams(search).has('answer')
   )
     return { answer: 'edits' }
+}
+
+/** Words that start a sentence. */
+function sentence(text: string): string {
+  return `${text[0].toUpperCase()}${text.slice(1)}`
 }
 
 /** The server's answer, as JSON when it is JSON, cut to a few thousand characters. */

@@ -91,6 +91,57 @@ describe('api client for Tess', () => {
     ])
   })
 
+  it('reads a change to a chat with its words beside its body, and one whose body is gone', async () => {
+    const send = {
+      ...change,
+      method: 'POST',
+      path: '/chat/conversations/cnv_1/messages',
+      body: { action: 'send' },
+      chat: { conversationId: 'cnv_1', action: 'send', text: 'On our way' }
+    }
+    const remove = {
+      ...send,
+      status: 'done',
+      body: { action: 'delete', messageId: 'm1' },
+      chat: { conversationId: 'cnv_1', action: 'delete', messageId: 'm1' }
+    }
+    const gone = { ...change, status: 'done', notKept: true }
+    const { api } = client({
+      available: true,
+      messages: [
+        {
+          ...reply,
+          changes: [send, remove, gone, { ...change, notKept: false }]
+        }
+      ],
+      contextTokens: 0
+    })
+    expect((await api.tess()).messages[0].changes).deep.equals([
+      send,
+      remove,
+      gone,
+      change
+    ])
+  })
+
+  it('answers what Tess asked of the person’s chats, by the ask', async () => {
+    const { api, calls } = client({})
+    await api.answerTessChatAsk('a/1', { outcome: 'done', box: 'c2VhbGVk' })
+    await api.answerTessChatAsk('a2', { outcome: 'noIdentity' })
+    expect(calls).deep.equals([
+      {
+        url: '/api/v1/me/tess/chat-asks/a%2F1/answer',
+        method: 'POST',
+        body: { outcome: 'done', box: 'c2VhbGVk' }
+      },
+      {
+        url: '/api/v1/me/tess/chat-asks/a2/answer',
+        method: 'POST',
+        body: { outcome: 'noIdentity' }
+      }
+    ])
+  })
+
   it('reads a conversation no turn holds without a running turn’s id', async () => {
     const { api } = client({
       available: true,
@@ -512,6 +563,60 @@ describe('api client for Tess', () => {
       request.onload?.()
       expect(await answer).deep.equals({ change: done, messages: [reply] })
       expect(told).deep.equals([{ type: 'stored', messages: [], change: done }])
+    })
+
+    it('says when it answers for the person’s chats, and hears what is asked of them', async () => {
+      const { api, requests } = streaming()
+      const told: TessStreamEvent[] = []
+      const answer = api.streamTessMessage(
+        'What did they say?',
+        { chat: true },
+        event => told.push(event)
+      )
+      for (const confirm of [
+        api.streamTessConfirm('c1', () => undefined, { chat: true }),
+        api.streamTessConfirmAll(['c1'], () => undefined, { chat: true }),
+        api.streamTessMessage('Hi', { chat: false }, () => undefined)
+      ])
+        confirm.catch(() => undefined)
+      expect(requests.map(({ body }) => JSON.parse(body!))).deep.equals([
+        { text: 'What did they say?', chat: true },
+        { chat: true },
+        { changeIds: ['c1'], chat: true },
+        { text: 'Hi' }
+      ])
+      const asks = [
+        { do: 'list' },
+        { do: 'list', query: 'hawks' },
+        { do: 'read', conversationId: 'cnv_1', before: 'm1' },
+        { do: 'change', changeId: 'c1' }
+      ].map((ask, at) => ({ id: `a${at}`, publicKey: 'key', ask }))
+      const kept = { ...reply, changes: [], text: '', notKept: true }
+      requests[0].answer(
+        200,
+        STREAM,
+        ...asks.map(ask => sse('chatAsk', ask)),
+        // One this app does not know is not heard.
+        sse('chatAsk', { id: 'a9', publicKey: 'key', ask: { do: 'wipe' } }),
+        sse('step', {
+          id: 't1',
+          label: 'Reading a chat',
+          status: 'done',
+          conversationId: 'cnv_1'
+        }),
+        sse('done', { messages: [kept] })
+      )
+      expect(await answer).deep.equals([kept])
+      expect(JSON.parse(JSON.stringify(told))).deep.equals([
+        ...asks.map(ask => ({ type: 'chatAsk', ...ask })),
+        {
+          type: 'step',
+          id: 't1',
+          label: 'Reading a chat',
+          status: 'done',
+          conversationId: 'cnv_1'
+        }
+      ])
     })
 
     it('confirms a reply’s changes streamed, each told as it ended', async () => {

@@ -3,9 +3,11 @@ import { describe, it } from 'mocha'
 
 import { openApiDocument } from '../openapi'
 import {
+  LISTING_CHATS,
   NO_SUCH_TOOL,
   PREPARING_CHANGE,
   READING_API,
+  READING_CHAT,
   stepLabel
 } from './stepLabels'
 
@@ -25,6 +27,19 @@ describe("Tess's step labels", function () {
         stepLabel({ name, input: { path: 'untrusted', text: 'untrusted' } })
       ).equals(label)
   })
+  it('names the chat tools without a word of the chat, its search or a message', () => {
+    for (const [name, label] of [
+      ['chat_list', LISTING_CHATS],
+      ['chat_read', READING_CHAT],
+      ['chat_change', PREPARING_CHANGE]
+    ])
+      for (const input of [
+        { query: 'untrusted', conversationId: 'untrusted', text: 'untrusted' },
+        {}
+      ])
+        expect(stepLabel({ name, input })).equals(label)
+  })
+
   it('names a read by the API document’s summary of its route', () => {
     const paths = openApiDocument('').paths as Record<
       string,

@@ -4,6 +4,7 @@ import type { Kysely } from 'kysely'
 
 import {
   asTessAttachmentBody,
+  asTessChatAnswerBody,
   asTessConfirmAllBody,
   asTessConfirmBody,
   asTessMessageBody,
@@ -17,10 +18,12 @@ import {
   unauthorized,
   unavailable
 } from '../../common/errors'
+import { MAX_TESS_CHAT_BOX } from '../../common/tessChatAnswer'
 import { isMachine } from '../auth/sessions'
+import { asBase64urlBytes } from '../chat/wire'
 import type { Database } from '../db/database'
 import { cleanBody } from '../jsonBody'
-import { setAudit } from '../middleware/withAudit'
+import { setAudit, skipAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import type { TessSettings } from '../serverConfig'
@@ -34,6 +37,7 @@ import {
 } from '../tess/agent'
 import { storeAttachment } from '../tess/attachments'
 import { changesById } from '../tess/changes'
+import { answerAsk } from '../tess/chatAsks'
 import {
   attachmentIdsOf,
   attachmentInfoById,
@@ -73,8 +77,9 @@ export const KEEP_ALIVE_MS = 15000
 
 /**
  * Tess, the assistant, under `/me/tess`: the caller's one conversation, the
- * files they give her, the changes she proposes and they confirm, a stop
- * of the turn she is on, and the tokens it uses each week.
+ * files they give her, the changes she proposes and they confirm, what their
+ * app answers her about their chats, a stop of the turn she is on, and the
+ * tokens it uses each week.
  *
  * Every route needs a person signed in themselves: a machine token is
  * refused, and so is a request Tess's own tools sent, which the deny list
@@ -124,6 +129,24 @@ export function tessRoutes(
     }
   }
 
+  /**
+   * The person as `turnStream` answers them: an app that does what Tess asks
+   * of their chats is asked for as long as this response is open.
+   */
+  const streamedTo = (
+    res: Response,
+    user: TessUser,
+    chat: boolean | undefined
+  ): TessUser => {
+    if (chat !== true) return user
+    const closed = new AbortController()
+    if (res.closed) closed.abort()
+    res.on('close', () => {
+      closed.abort()
+    })
+    return { ...user, chat: closed.signal }
+  }
+
   router.get(
     '/me/tess',
     withAsync(async (req, res) => {
@@ -170,7 +193,14 @@ export function tessRoutes(
           )
         }),
         async onEvent =>
-          await answer(await runTurn(deps(), user, input, onEvent))
+          await answer(
+            await runTurn(
+              deps(),
+              streamedTo(res, user, body.chat),
+              input,
+              onEvent
+            )
+          )
       )
     })
   )
@@ -195,13 +225,13 @@ export function tessRoutes(
       const user = userOf(req)
       const changeId = String(req.params.changeId)
       // An older app sends no body.
-      const { clientId } = cleanBody(asTessConfirmBody, req.body ?? {})
+      const { clientId, chat } = cleanBody(asTessConfirmBody, req.body ?? {})
       const answer = async (
         onEvent?: TurnEvents
       ): Promise<Record<string, unknown>> => {
         const { change, fromId } = await confirmTurn(
           deps(),
-          user,
+          streamedTo(res, user, chat),
           changeId,
           onEvent,
           clientId
@@ -248,7 +278,10 @@ export function tessRoutes(
     '/me/tess/changes/confirm',
     withAsync(async (req, res) => {
       const user = userOf(req)
-      const { changeIds, clientId } = cleanBody(asTessConfirmAllBody, req.body)
+      const { changeIds, clientId, chat } = cleanBody(
+        asTessConfirmAllBody,
+        req.body
+      )
       // The batch has run: the audit names its changes whatever Tess does next.
       const audit = (): void => {
         setAudit(res.locals, {
@@ -261,7 +294,7 @@ export function tessRoutes(
       ): Promise<Record<string, unknown>> => {
         const { changes, fromId } = await confirmAllTurn(
           deps(),
-          user,
+          streamedTo(res, user, chat),
           changeIds,
           onEvent,
           clientId
@@ -297,6 +330,26 @@ export function tessRoutes(
     })
   )
 
+  // What the app read or did for a `chatAsk` of its turn. Any worker takes it,
+  // since the row carries it to the one that asked. It changes nothing by
+  // itself, so it is not audited.
+  router.post(
+    '/me/tess/chat-asks/:askId/answer',
+    withAsync(async (req, res) => {
+      const { userId } = userOf(req)
+      const { outcome, box } = cleanBody(asTessChatAnswerBody, req.body)
+      skipAudit(res.locals)
+      await answerAsk(
+        db,
+        userId,
+        String(req.params.askId),
+        outcome,
+        box == null ? undefined : cleanBody(asBox, box)
+      )
+      res.status(204).end()
+    })
+  )
+
   // The turn the app sent with `clientId` stops, if it is running or once
   // it claims; 204 either way, so a Stop that comes too late does no harm.
   router.post(
@@ -322,6 +375,9 @@ export function tessRoutes(
   return router
 }
 
+/** A sealed answer: at least its key and tag, at most what a read may hold. */
+const asBox = asBase64urlBytes(48, MAX_TESS_CHAT_BOX)
+
 /** Whether the request asks for its turn as a stream of events. */
 function streams(req: Request): boolean {
   return (req.get('accept') ?? '').includes('text/event-stream')
@@ -329,9 +385,9 @@ function streams(req: Request): boolean {
 
 /**
  * Runs a turn whose events go to the response as server-sent events, each
- * `event: <type>` with its JSON as `data`: `thinking`, `text` and `step` as
- * the turn tells them, `stored` with what `stored` makes of the turn's
- * stored message, then `done` with the answer the JSON route gives, or
+ * `event: <type>` with its JSON as `data`: `thinking`, `text`, `step` and
+ * `chatAsk` as the turn tells them, `stored` with what `stored` makes of the
+ * turn's stored message, then `done` with the answer the JSON route gives, or
  * `error` with the status and the body it would have failed with, and
  * `kept`: whether the turn's message is still stored, so the app knows
  * without asking whether to give the draft back. It is false before
@@ -417,8 +473,11 @@ export async function turnStream(
       }
       open()
       if (event.type === 'step') {
-        const { id, label, status } = event
-        send('step', { id, label, status })
+        const { id, label, status, conversationId } = event
+        send('step', { id, label, status, conversationId })
+      } else if (event.type === 'chatAsk') {
+        const { id, publicKey, ask } = event
+        send('chatAsk', { id, publicKey, ask })
       } else send(event.type, { delta: event.delta })
     })
     open()

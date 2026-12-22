@@ -117,7 +117,10 @@ describe("Tess's agent loop", function () {
       'source_find_definition',
       'api_get',
       'graphql_query',
-      'confirmChange'
+      'confirmChange',
+      'chat_list',
+      'chat_read',
+      'chat_change'
     ])
     expect(request.tool_choice).deep.equals({ type: 'auto' })
     // The message ends with when it was sent, and the conversation is

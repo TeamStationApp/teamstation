@@ -62,6 +62,25 @@ function refusedBefore(method: ApiMethod, path: string): boolean {
   )
 }
 
+/**
+ * The chat routes that take a key, a box, a signature or a sealed message,
+ * which only the person's own app can make. She has the chat tools in their
+ * place, and these are the only routes she ever lost.
+ */
+const SEALED_CHAT_ROUTES = [
+  'POST /chat/conversations/{conversationId}/epochs',
+  'POST /chat/conversations/{conversationId}/messages',
+  'POST /chat/devices',
+  'POST /chat/devices/{deviceId}/resume',
+  'POST /chat/grants',
+  'POST /chat/identity/reset',
+  'POST /chat/links/{linkId}/approve',
+  'POST /chat/puk',
+  'POST /chat/reports',
+  'PUT /chat/attachments/{attachmentId}/parts/{index}',
+  'PUT /chat/identity'
+]
+
 describe("Tess's deny list", function () {
   it('refuses nothing an API key could reach', function () {
     const denied = ROUTES.map(concrete).filter(
@@ -110,14 +129,16 @@ describe("Tess's deny list", function () {
     ])
   })
 
-  it('still allows every route it ever did', function () {
-    const allowed = ROUTES.map(concrete).filter(
-      ([method, path]) => !refusedBefore(method, path)
-    )
+  it('still allows every route it ever did, but the chat routes that take something sealed', function () {
+    const allowed = ROUTES.filter(route => !refusedBefore(...concrete(route)))
     expect(allowed.length).greaterThan(200)
+    const shape = (route: string): string => route.replace(/\{[^}]+\}/g, '{}')
     expect(
-      allowed.filter(([method, path]) => refusalOf(method, path) != null)
-    ).deep.equals([])
+      allowed
+        .filter(route => refusalOf(...concrete(route)) != null)
+        .map(shape)
+        .sort()
+    ).deep.equals(SEALED_CHAT_ROUTES.map(shape).sort())
     // Two of them no key may call.
     for (const [method, path] of [
       ['GET', '/director/events/gam_1/stream'],
@@ -126,6 +147,28 @@ describe("Tess's deny list", function () {
       expect(refused(method, path), path).equals(false)
       expect(keptRefused(method, path), path).equals(true)
     }
+  })
+
+  it('names the chat tools where it refuses a chat route, and leaves the others open', function () {
+    for (const route of SEALED_CHAT_ROUTES) {
+      const [method, path] = concrete(route)
+      for (const written of [path, `/api/v1${path.toUpperCase()}/`]) {
+        const answer = checkApiRequest(method, written)
+        expect(answer, route).to.be.a('string')
+        for (const tool of ['chat_list', 'chat_read', 'chat_change'])
+          expect(answer, route).includes(tool)
+      }
+    }
+    for (const [method, path] of [
+      ['GET', '/chat/conversations'],
+      ['GET', '/chat/conversations/cnv_1/messages'],
+      ['POST', '/chat/dms'],
+      ['GET', '/chat/devices'],
+      ['PUT', '/chat/conversations/cnv_1/preferences'],
+      ['GET', '/chat/identities/cid_1'],
+      ['POST', '/chat/attachments']
+    ] as const)
+      expect(refused(method, path), `${method} ${path}`).equals(false)
   })
 
   it('opens scoring, live streams, uploads, downloads, merging and the account’s own details', function () {

@@ -8,7 +8,20 @@ import type { Database } from '../db/database'
 import { asPlayEventsBody } from '../events/playEventTimes'
 import { graphqlOutline } from '../graphql/schema'
 import { playsFile } from './attachments'
-import { MAX_BATCH, proposeChange, writesPlays } from './changes'
+import {
+  MAX_BATCH,
+  proposeChange,
+  type ProposedChange,
+  writesPlays
+} from './changes'
+import type { ChatApp } from './chatAsks'
+import {
+  CHAT_TOOLS,
+  ChatRead,
+  isChatTool,
+  REPEATS_MESSAGE,
+  runChatTool
+} from './chatTools'
 import { type ApiMethod, checkApiRequest, GRAPHQL_PATH } from './denyList'
 import { apiCall, type Credentials } from './loopback'
 import type {
@@ -22,8 +35,9 @@ import { isSourceTool, SOURCE_TOOLS, type SourceIndex } from './sourceTools'
 /**
  * Tess's tools. `api_get` reads the API as the person, and `graphql_query`
  * reads many things at once through its GraphQL API; `confirmChange`
- * proposes a write, which runs only when the person confirms it. None
- * throws: a refusal or a failure is the tool's error, which the model reads
+ * proposes a write, which runs only when the person confirms it. Their
+ * chats, which the API cannot read, have three of their own (`chatTools.ts`).
+ * None throws: a refusal or a failure is the tool's error, which the model reads
  * and explains.
  */
 
@@ -126,7 +140,8 @@ export const TOOLS: ToolDefinition[] = [
       },
       required: ['method', 'path', 'summary']
     }
-  }
+  },
+  ...CHAT_TOOLS
 ]
 
 const asApiGet = asObject({
@@ -190,12 +205,30 @@ export interface ToolContext {
   startedAt: string
   /** Read-only release index; holds no user or per-turn state. */
   source?: SourceIndex
+  /** The app streaming the turn, when it can do chat. */
+  chat?: ChatApp
+  /** What the turn has read of the person's chats, over all its rounds. */
+  read?: ChatRead
 }
 
 /** One tool call's result, and the change it proposed, if any. */
 export interface ToolOutcome {
   result: ToolResultBlock
   changeId?: string
+  /** The API's status, when the call reached it. */
+  status?: number
+  /** What is stored in place of the result, which the turn alone keeps. */
+  stored?: string
+}
+
+/**
+ * The words of a path as they read, for what a change's path may not say. A
+ * `%` that encodes nothing stays as it is and hides none of the rest.
+ */
+function decodedPath(path: string): string {
+  return (
+    new URLSearchParams(`path=${path.replace(/&/g, ' ')}`).get('path') ?? ''
+  )
 }
 
 /**
@@ -270,6 +303,38 @@ export async function runTool(
       is_error: true
     }
   })
+  /** Stores a change to confirm, and answers that it is shown. */
+  const propose = async (change: ProposedChange): Promise<ToolOutcome> => {
+    let changeId: string
+    try {
+      changeId = await proposeChange(
+        context.db,
+        context.userId,
+        change,
+        context.now
+      )
+    } catch (error) {
+      if (!unstorable(error)) throw error
+      return fail('That body holds a character TeamStation cannot store')
+    }
+    context.proposals.count += 1
+    return {
+      result: { type: 'tool_result', tool_use_id: call.id, content: PROPOSED },
+      changeId
+    }
+  }
+  const read = context.read ?? new ChatRead()
+  if (isChatTool(call.name)) {
+    if (call.name === 'chat_change' && context.proposals.count >= MAX_BATCH)
+      return fail(TOO_MANY_CHANGES)
+    const ran = await runChatTool({ ...context, read }, call)
+    if ('change' in ran) return await propose(ran.change)
+    if (ran.failed === true) return fail(ran.text)
+    return {
+      result: { type: 'tool_result', tool_use_id: call.id, content: ran.text },
+      ...(ran.stored == null ? {} : { stored: ran.stored })
+    }
+  }
   if (isSourceTool(call.name)) {
     if (context.source == null)
       return fail('Source tools are unavailable in this turn.')
@@ -305,7 +370,8 @@ export async function runTool(
         ...(answer.status >= 200 && answer.status < 400
           ? {}
           : { is_error: true })
-      }
+      },
+      status: answer.status
     }
   }
   if (call.name === 'graphql_query') {
@@ -339,7 +405,8 @@ export async function runTool(
         tool_use_id: call.id,
         content: `HTTP ${answer.status}\n${answer.body}`,
         ...(failed ? { is_error: true } : {})
-      }
+      },
+      status: answer.status
     }
   }
   if (call.name === 'confirmChange') {
@@ -389,29 +456,23 @@ export async function runTool(
       ])
       if (misplaced != null) return fail(misplaced)
     }
-    let changeId: string
-    try {
-      changeId = await proposeChange(
-        context.db,
-        context.userId,
-        {
-          method: input.method,
-          path,
-          ...body,
-          summary,
-          ...(details == null ? {} : { details })
-        },
-        context.now
-      )
-    } catch (error) {
-      if (!unstorable(error)) throw error
-      return fail('That body holds a character TeamStation cannot store')
-    }
-    context.proposals.count += 1
-    return {
-      result: { type: 'tool_result', tool_use_id: call.id, content: PROPOSED },
-      changeId
-    }
+    if (
+      read.used &&
+      [
+        summary,
+        decodedPath(path),
+        ...(details ?? []).flatMap(({ label, value }) => [label, value])
+      ].some(text => read.repeats(text))
+    )
+      return fail(REPEATS_MESSAGE)
+    return await propose({
+      method: input.method,
+      path,
+      ...body,
+      summary,
+      ...(details == null ? {} : { details }),
+      ...(read.used ? { afterChat: true } : {})
+    })
   }
   return fail(`There is no tool called ${call.name}`)
 }

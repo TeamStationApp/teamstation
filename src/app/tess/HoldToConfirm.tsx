@@ -1,7 +1,17 @@
-import React, { useEffect, useRef } from 'react'
-import { Animated, Pressable, Text, View } from 'react-native'
-import Svg, { Rect } from 'react-native-svg'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedProps,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import Svg, { Rect, type RectProps } from 'react-native-svg'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { CrossFade } from '../components/CrossFade'
+import { EASE_OUT } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { lightHaptic } from '../scoring/lightHaptic'
@@ -11,8 +21,27 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 /** How long Confirm is held before the changes run. */
 export const HOLD_MS = 2000
 
-/** With reduced motion the trace jumps a quarter at a time, as often. */
-const STEP_MS = HOLD_MS / 4
+/** With reduced motion the trace comes a quarter at a time, as often. */
+const QUARTERS = 4
+const STEP_MS = HOLD_MS / QUARTERS
+
+// `useMotionPreference` chose the motion, so Reanimated's own reading of the
+// setting must not skip it.
+
+/** Linear: the trace moves at the pace of the clock it stands for. */
+const TRACE = {
+  duration: HOLD_MS,
+  easing: Easing.linear,
+  reduceMotion: ReduceMotion.Never
+}
+/** Back to the start, from wherever it is. */
+const RETURN = {
+  duration: 220,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const QUARTER_IN = { ...RETURN, duration: 160 }
+const QUARTER_OUT = { ...RETURN, duration: 120 }
 
 const STROKE = 3
 
@@ -26,23 +55,35 @@ export function pillPerimeter(width: number, height: number): number {
 /**
  * A pill that runs its action only after it has been held for two
  * seconds. The outline is traced round while it is held; letting go early,
- * or the press being taken away, wipes the trace and nothing runs.
+ * or the press being taken away, runs the trace back to its start and runs
+ * nothing, and a new hold takes it from where it then is. Held in full, the
+ * trace stays whole while the changes run, and runs back, should the pill
+ * still be there, once none does: until it is back the pill takes no hold.
+ * With reduced motion the trace fades in a quarter at a time, and out.
  */
 export function HoldToConfirm({
   onConfirm,
   busy = false,
+  running = busy,
   disabled = false
 }: {
   onConfirm: () => void
   /** The changes are running: the pill says so and takes no hold. */
   busy?: boolean
+  /** Some change is running, though others could be held for. */
+  running?: boolean
   /** Tess is answering something else: the pill takes no hold until she has. */
   disabled?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const reduced = useMotionPreference()
-  const progress = useRef(new Animated.Value(0)).current
+  const reduced = useMotionPreference(true)
+  // The part of the outline traced, 0 to 1, and with reduced motion the
+  // quarters of it on show.
+  const progress = useSharedValue(0)
+  const [quarters, setQuarters] = useState(0)
+  // After a finished hold: the trace whole, then on its way back.
+  const [finished, setFinished] = useState<'whole' | 'returning'>()
   // The hold's timers, in an object the unmount cleanup can still reach.
   const hold = useRef({
     timers: [] as Array<ReturnType<typeof setTimeout>>
@@ -59,65 +100,78 @@ export function HoldToConfirm({
   }
   const perimeter = pillPerimeter(outline.width, outline.height)
 
-  const stop = (): void => {
+  const stop = useCallback((): void => {
     for (const timer of hold.timers) clearTimeout(timer)
     hold.timers = []
-    progress.stopAnimation()
-  }
-  useEffect(
-    () => () => {
-      for (const timer of hold.timers) clearTimeout(timer)
+  }, [hold])
+  useEffect(() => stop, [stop])
+
+  const back = useCallback(
+    (whenBack?: () => void): void => {
+      setQuarters(0)
+      progress.value = withTiming(0, reduced ? QUARTER_OUT : RETURN, done => {
+        if (done === true && whenBack != null) scheduleOnRN(whenBack)
+      })
     },
-    [hold]
+    [progress, reduced]
   )
 
-  const off = busy || disabled
+  const off = busy || disabled || finished != null
+  /** Lets go of a hold under way. */
+  const release = useCallback((): void => {
+    if (hold.timers.length === 0) return
+    stop()
+    back()
+  }, [back, hold, stop])
   // A hold under way when the pill is turned off is let go.
   useEffect(() => {
-    if (!disabled || hold.timers.length === 0) return
-    for (const timer of hold.timers) clearTimeout(timer)
-    hold.timers = []
-    progress.stopAnimation()
-    progress.setValue(0)
-  }, [disabled, hold, progress])
+    if (off) release()
+  }, [off, release])
+
+  const rest = useCallback(() => {
+    setFinished(undefined)
+  }, [])
+  useEffect(() => {
+    if (finished !== 'whole' || running) return
+    setFinished('returning')
+    back(rest)
+  }, [back, finished, rest, running])
 
   const start = (): void => {
     if (off) return
     stop()
-    progress.setValue(0)
     if (reduced)
-      for (let step = 1; step < 4; ++step)
+      for (let quarter = 1; quarter < QUARTERS; ++quarter)
         hold.timers.push(
           setTimeout(() => {
-            progress.setValue(step / 4)
-          }, step * STEP_MS)
+            setQuarters(quarter)
+          }, quarter * STEP_MS)
         )
-    else
-      Animated.timing(progress, {
-        toValue: 1,
-        duration: HOLD_MS,
-        // Linear: the trace moves at the pace of the clock it stands for.
-        easing: value => value,
-        useNativeDriver: false
-      }).start()
+    else progress.value = withTiming(1, TRACE)
     hold.timers.push(
       setTimeout(() => {
         hold.timers = []
-        progress.stopAnimation()
-        progress.setValue(1)
+        progress.value = 1
+        setQuarters(QUARTERS)
+        setFinished('whole')
         lightHaptic(view.current)
         onConfirm()
       }, HOLD_MS)
     )
   }
 
-  const release = (): void => {
-    if (hold.timers.length === 0) return
-    stop()
-    progress.setValue(0)
-  }
-
+  const traced = useAnimatedProps(
+    () => ({ strokeDashoffset: perimeter * (1 - progress.value) }),
+    [perimeter]
+  )
   const label = busy ? lstrings.tess_confirming : lstrings.tess_hold_confirm
+  const line: RectProps = {
+    ...outline,
+    rx: outline.height / 2,
+    ry: outline.height / 2,
+    fill: 'none',
+    strokeWidth: STROKE
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -135,38 +189,69 @@ export function HoldToConfirm({
         style={[styles.pill, { width, height }]}
       >
         <Svg width={width} height={height} style={styles.outline}>
-          <Rect
-            {...outline}
-            rx={outline.height / 2}
-            ry={outline.height / 2}
-            fill="none"
-            stroke={theme.defaultBorderColor}
-            strokeWidth={STROKE}
-          />
-          <AnimatedRect
-            testID="Tess hold trace"
-            {...outline}
-            rx={outline.height / 2}
-            ry={outline.height / 2}
-            fill="none"
-            stroke={theme.successColor}
-            strokeWidth={STROKE}
-            strokeDasharray={`${perimeter} ${perimeter}`}
-            strokeDashoffset={progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [perimeter, 0]
-            })}
-          />
+          <Rect {...line} stroke={theme.defaultBorderColor} />
+          {reduced ? (
+            Array.from({ length: QUARTERS }, (_, at) => (
+              <Quarter
+                key={at}
+                line={line}
+                at={at}
+                length={perimeter / QUARTERS}
+                shown={at < quarters}
+              />
+            ))
+          ) : (
+            <AnimatedRect
+              testID="Tess hold trace"
+              {...line}
+              stroke={theme.successColor}
+              strokeDasharray={`${perimeter} ${perimeter}`}
+              animatedProps={traced}
+            />
+          )}
         </Svg>
-        <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          style={[styles.label, { paddingHorizontal: pillPadding(height) }]}
-        >
-          {label}
-        </Text>
+        <CrossFade of={label}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.label, { paddingHorizontal: pillPadding(height) }]}
+          >
+            {label}
+          </Text>
+        </CrossFade>
       </View>
     </Pressable>
+  )
+}
+
+/** One quarter of the trace, which fades in and out where it stands. */
+function Quarter({
+  line,
+  at,
+  length,
+  shown
+}: {
+  line: RectProps
+  /** Which of them, from the outline's start. */
+  at: number
+  length: number
+  shown: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const opacity = useSharedValue(shown ? 1 : 0)
+  useEffect(() => {
+    opacity.value = withTiming(shown ? 1 : 0, shown ? QUARTER_IN : QUARTER_OUT)
+  }, [opacity, shown])
+  const faded = useAnimatedProps(() => ({ strokeOpacity: opacity.value }))
+  return (
+    <AnimatedRect
+      testID="Tess hold quarter"
+      {...line}
+      stroke={theme.successColor}
+      strokeDasharray={`${length} ${length * (QUARTERS - 1)}`}
+      strokeDashoffset={-at * length}
+      animatedProps={faded}
+    />
   )
 }
 

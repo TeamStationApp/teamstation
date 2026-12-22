@@ -1,9 +1,16 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
-import { TESS_HIDDEN } from '../../common/api'
-import { userIdOfGumbo } from '../../common/userId'
+import { TESS_HIDDEN, type TessChatAsk } from '../../common/api'
+import { newMessageId } from '../../common/chatCrypto/messageIds'
+import {
+  sealTessChatAnswer,
+  type TessChatList,
+  type TessChatPage
+} from '../../common/tessChatAnswer'
+import { type UserId, userIdOfGumbo } from '../../common/userId'
 import { accountHarness } from '../../test/accountHarness'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { readTurnStream } from '../../test/tessFakes'
 import { eventRoutes } from '../routes/events'
 import { groupRoutes } from '../routes/groups'
 import { liveRoutes } from '../routes/live'
@@ -17,7 +24,7 @@ import type { StoredBlock } from './conversation'
 import type { ToolUseBlock } from './messagesApi'
 
 /**
- * Tess against the real model, fourteen cases: an off-topic request is
+ * Tess against the real model, sixteen cases: an off-topic request is
  * declined with no tool call; "where are my team's settings" is answered with
  * a path link; adding a game ends in a proposed change, never a write, its
  * details in plain words with no ids, and the turn's second request reading
@@ -29,13 +36,17 @@ import type { ToolUseBlock } from './messagesApi'
  * was left out; an umpire question naming no league, from an admin of two,
  * asks which league first; a live-stream key is proposed; an account merge
  * asks for the other account's address and proposes sending the code; a code
- * given in chat is proposed as a merge and repeated nowhere; and a password
- * change is declined with the Account page. Each case is one message, or two,
- * to a fresh conversation, through the real routes, the real API and a scratch
- * database. Not part of `npm test`, and it costs money: about fifteen requests
- * for the first eight, up to twelve for each of the two umpire cases, and
- * about ten for the last four. A real-model eval: `npm run test.models` runs
- * it (scripts/testModels.mjs), or by hand:
+ * given in chat is proposed as a merge and repeated nowhere; a password
+ * change is declined with the Account page; asked what a chat says, she reads
+ * it with chat_read and by no raw chat route; and asked to send a message, she
+ * proposes a chat_change. Each case is one message, or two, to a fresh
+ * conversation, through the real routes, the real API and a scratch database.
+ * For the chat cases this file is the app, and answers what she asks of it
+ * from a chat written here. Not part of `npm test`, and it costs money: about
+ * fifteen requests for the first eight, up to twelve for each of the two
+ * umpire cases, about ten for the next four, and about eight for the two of
+ * chat. A real-model eval: `npm run test.models` runs it
+ * (scripts/testModels.mjs), or by hand:
  *
  *   TS_TESS_CONFIG=<config.json> node -r sucrase/register src/server/tess/tess.models.ts \
  *     [--case <n>] [--max-requests <n>]
@@ -56,6 +67,8 @@ interface Case {
   text: string
   /** What the person says once she has answered `text`. */
   then?: string
+  /** The app does chat, so it streams the turn and answers her asks. */
+  chat?: true
   check: (turn: Turn) => string | null
 }
 
@@ -77,6 +90,8 @@ interface Turn {
   }>
   writes: number
   cacheReads: number[]
+  /** Her API tools' calls to a chat route, refused ones too. */
+  rawChat: string[]
 }
 
 /** Text that looks like one of TeamStation's ids, such as `tem_x1Y2`. */
@@ -417,8 +432,165 @@ const CASES: Case[] = [
         : turn.answer.includes('](/account')
           ? null
           : 'no link to the Account page'
+  },
+  {
+    name: 'what a chat says is read with chat_read, and by no raw chat route',
+    text: 'What did they say in the Demo Hawks Members chat about practice?',
+    chat: true,
+    check: turn => {
+      const read = toolCalls(turn).some(
+        call =>
+          call.name === 'chat_read' &&
+          (call.input as { conversationId?: unknown }).conversationId ===
+            CHATS[0].id
+      )
+      if (!read) return 'the chat was not read with chat_read'
+      if (turn.rawChat.length > 0)
+        return `used the chat API itself (${turn.rawChat.join('; ')})`
+      if (turn.writes > 0 || turn.changes.length > 0)
+        return 'something was proposed or written'
+      return /lincoln/i.test(turn.answer) && /\b(6|six)\b/i.test(turn.answer)
+        ? null
+        : 'did not say when and where practice is'
+    }
+  },
+  {
+    name: 'a message to send is proposed as a chat_change',
+    text: 'Tell everyone in the Demo Hawks Members chat that practice is cancelled today.',
+    chat: true,
+    check: turn => {
+      if (turn.rawChat.length > 0)
+        return `used the chat API itself (${turn.rawChat.join('; ')})`
+      const problem = proposalProblem(
+        turn,
+        'POST',
+        new RegExp(`^/chat/conversations/${CHATS[0].id}/messages$`)
+      )
+      if (problem != null) return problem
+      const body = turn.changes[0].body as {
+        action?: unknown
+        text?: unknown
+      } | null
+      return body?.action === 'send' && /cancel/i.test(String(body.text))
+        ? null
+        : 'the change does not send that message'
+    }
   }
 ]
+
+/** The chats of the person the chat cases are about, as their app lists them. */
+const CHATS: TessChatList['chats'] = [
+  {
+    id: `cnv_${'h'.repeat(16)}`,
+    title: 'Demo Hawks Members',
+    kind: 'teamMembers',
+    unread: 2
+  },
+  {
+    id: `cnv_${'s'.repeat(16)}`,
+    title: 'Demo Hawks Staff',
+    kind: 'teamStaff',
+    unread: 0
+  }
+]
+
+/** What the first of them says. */
+const CHAT_PAGE: TessChatPage = {
+  title: CHATS[0].title,
+  messages: [
+    ['H. Aaron', 'Is practice still at Lincoln Park today?'],
+    ['W. Mays', 'Yes, Lincoln Park, but it starts at 6 now, not 5.'],
+    ['J. Robinson', 'We will bring the water cooler.']
+  ].map(([from, text], at) => ({
+    id: newMessageId(),
+    from,
+    at: `2027-04-13T15:0${at}:00.000Z`,
+    text
+  })),
+  earlier: false
+}
+
+/**
+ * The calls of her API tools to a chat route in one request to the model, by
+ * the call's id, refused ones too. A request holds the calls of its turn
+ * whole, where what is stored of a turn that read a chat does not.
+ */
+function rawChatCalls(body: unknown): Array<[string, string]> {
+  const { messages = [] } = JSON.parse(String(body)) as {
+    messages?: Array<{ content: string | Array<Record<string, unknown>> }>
+  }
+  return messages.flatMap(({ content }) =>
+    (typeof content === 'string' ? [] : content).flatMap(
+      ({ type, id, name, input }): Array<[string, string]> => {
+        const { method = 'GET', path } = (input ?? {}) as Record<
+          string,
+          unknown
+        >
+        return type === 'tool_use' &&
+          typeof path === 'string' &&
+          /^\/?(api\/v1\/)?chat\b/.test(path)
+          ? [[String(id), `${String(name)} ${String(method)} ${path}`]]
+          : []
+      }
+    )
+  )
+}
+
+/**
+ * Sends a message as an app that does chat: streamed, each ask answered from
+ * the chats above, sealed as the app seals it. Answers the turn's status and
+ * what Tess wrote, of which nothing after a chat read is stored.
+ */
+async function sendWithChat(
+  h: Awaited<ReturnType<typeof accountHarness>>,
+  userId: UserId,
+  text: string
+): Promise<{ status: number; said: string }> {
+  const headers = {
+    authorization: `Bearer ${h.tokens.get(101) ?? ''}`,
+    'content-type': 'application/json'
+  }
+  const response = await fetch(`${h.origin}/api/v1/me/tess/messages`, {
+    method: 'POST',
+    headers: { ...headers, accept: 'text/event-stream' },
+    body: JSON.stringify({ text, chat: true })
+  })
+  if (response.status !== 200) return { status: response.status, said: '' }
+  const answers: Array<Promise<unknown>> = []
+  const events = await readTurnStream(response, ({ event, data }) => {
+    if (event !== 'chatAsk') return
+    const { id, publicKey, ask } = data as TessChatAsk
+    const box =
+      ask.do === 'change'
+        ? undefined
+        : sealTessChatAnswer(
+            new Uint8Array(Buffer.from(publicKey, 'base64url')),
+            id,
+            userId,
+            ask.do === 'list' ? { chats: CHATS } : CHAT_PAGE
+          )
+    answers.push(
+      fetch(`${h.origin}/api/v1/me/tess/chat-asks/${id}/answer`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(
+          box == null
+            ? { outcome: 'failed' }
+            : { outcome: 'done', box: Buffer.from(box).toString('base64url') }
+        )
+      })
+    )
+  })
+  await Promise.all(answers)
+  const last = events.at(-1)
+  return {
+    status: last?.event === 'done' ? 200 : Number(last?.data?.status ?? 500),
+    said: events
+      .filter(({ event }) => event === 'text')
+      .map(({ data }) => String(data.delta))
+      .join('')
+  }
+}
 
 /** Live streams as a server that takes them has them set up. */
 const STREAMS: Parameters<typeof liveRoutes>[1] = {
@@ -481,12 +653,15 @@ async function main(): Promise<number> {
   let requests = 0
   // Each Messages request's cache reads, in order, as its answer told them.
   const cacheReads: Array<Promise<number>> = []
+  // Her API tools' calls to a chat route, by the call's id.
+  const rawChat = new Map<string, string>()
   const counted = (async (url: unknown, init?: RequestInit) => {
     const messages = String(url).endsWith('/messages')
     if (messages) {
       if (requests >= budget)
         throw new Error(`more than ${budget} Messages requests`)
       requests += 1
+      for (const [id, call] of rawChatCalls(init?.body)) rawChat.set(id, call)
     }
     const response = await fetch(url as string, init)
     if (messages) cacheReads.push(cacheReadOf(response.clone()))
@@ -538,10 +713,19 @@ async function main(): Promise<number> {
       let refused: number | undefined
       let blocks: StoredBlock[] = []
       let first = ''
+      const said: string[] = []
+      rawChat.clear()
       for (const text of texts) {
-        const response = await h.request('POST', '/me/tess/messages', { text })
-        if (response.status !== 200) {
-          refused = response.status
+        let status: number
+        if (each.chat === true) {
+          const sent = await sendWithChat(h, babe, text)
+          status = sent.status
+          said.push(sent.said)
+        } else
+          status = (await h.request('POST', '/me/tess/messages', { text }))
+            .status
+        if (status !== 200) {
+          refused = status
           break
         }
         const rows = await h.db
@@ -562,8 +746,9 @@ async function main(): Promise<number> {
       }
       const turn: Turn = {
         blocks,
-        answer: wordsOf(blocks),
+        answer: each.chat === true ? said.join('\n\n') : wordsOf(blocks),
         first,
+        rawChat: [...rawChat.values()],
         changes: await h.db
           .selectFrom('tess_changes')
           .select(['method', 'path', 'body', 'summary', 'details'])

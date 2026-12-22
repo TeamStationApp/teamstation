@@ -337,6 +337,7 @@ export class Secrets {
       .select([
         'id',
         'status',
+        'kind',
         'path',
         'summary',
         'details',
@@ -378,6 +379,9 @@ export class Secrets {
       details: this.hideIn(row.details),
       result: this.hideIn(row.result)
     }
+    // A chat message that waits is the person's own words to send, and its
+    // text goes as it ends.
+    if (row.kind === 'chat') return told
     const path = this.hide(row.path)
     if (row.status !== 'pending')
       return { ...told, path, body: this.hideIn(row.body) }
@@ -393,6 +397,7 @@ export class Secrets {
 interface StoredChange {
   id: string
   status: string
+  kind: 'api' | 'chat'
   path: string
   summary: string
   details: unknown
@@ -401,9 +406,18 @@ interface StoredChange {
   body: unknown
 }
 
-/** A proposed change's input, its body's secret fields hidden. */
+/**
+ * A proposed change's input, its body's secret fields hidden, and what it
+ * says in a chat: the change's own row holds that until it ends.
+ */
 function hiddenInput(call: ToolUseBlock): unknown {
   const input = fieldsOf(call.input)
+  if (call.name === 'chat_change' && input != null)
+    return {
+      ...input,
+      ...(input.text == null ? {} : { text: TESS_HIDDEN }),
+      ...(input.emoji == null ? {} : { emoji: TESS_HIDDEN })
+    }
   if (call.name !== 'confirmChange' || input == null) return call.input
   const body = bodyOf(input.body)
   return holdsSecret(body) ? { ...input, body: hideFields(body) } : call.input
@@ -411,19 +425,23 @@ function hiddenInput(call: ToolUseBlock): unknown {
 
 /**
  * What an ended change's row keeps of its body: nothing of a whole game's
- * plays, and its secrets hidden, so what the card shows never changes. Set
- * with `clears` false, in the update that ends the change.
+ * plays, and its secrets hidden, so what the card shows never changes. A chat
+ * change keeps its action and message but not its text. One proposed after a
+ * chat was read keeps nothing, and no answer either, since both may quote a
+ * message. Set with `clears` false, in the update that ends the change.
  */
 export const CLEARED = {
   body: sql`case
     when not clears then body
-    when plays is not null then null
+    when plays is not null or after_chat then null
+    when kind = 'chat' then body - 'text'
     else body
       || case when body ->> 'code' is null then '{}'::jsonb
         else jsonb_build_object('code', ${TESS_HIDDEN}::text) end
       || case when body ->> 'apiKey' is null then '{}'::jsonb
         else jsonb_build_object('apiKey', ${TESS_HIDDEN}::text) end
   end`,
+  result: sql`case when clears and after_chat then null else result end`,
   clears: false
 }
 

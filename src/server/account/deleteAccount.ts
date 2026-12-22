@@ -202,11 +202,12 @@ export async function deleteAccount(
     for (const table of ['push_registrations', 'push_reminders_sent'] as const)
       await trx.deleteFrom(table).where('user_id', 'in', userIds).execute()
     // Their conversation with Tess: what they said and attached, the changes
-    // she proposed, and the tokens it used.
+    // she proposed, what she asked their app, and the tokens it used.
     for (const table of [
       'tess_messages',
       'tess_attachments',
       'tess_changes',
+      'tess_chat_asks',
       'tess_conversations',
       'tess_usage_weeks'
     ] as const)

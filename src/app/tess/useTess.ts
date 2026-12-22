@@ -13,6 +13,7 @@ import { type ErrorCode, HttpError } from '../../common/errors'
 import type { UserTopicEvent } from '../../common/gameSocket'
 import { useUserTopicSocket } from '../hooks/useUserTopic'
 import { lstrings } from '../locales/strings'
+import type { TessChats, TessChatStream } from './tessChats'
 import {
   enqueue,
   expiredBy,
@@ -236,15 +237,95 @@ async function settledConversation(
 }
 
 /**
- * The messages the server answered, with the person's own words kept as they
- * are shown. The server stores a code or a key they gave as `[hidden]`, and
- * nothing they wrote changes on the screen they wrote it on.
+ * What Tess told of a reply while the chat was open. Once she has read a
+ * chat the server stores nothing that may quote it, so what she wrote is
+ * only here.
+ */
+interface KeptReply extends TessLive {
+  /** The stream was lost partway: the rest of the reply was never told. */
+  partial: boolean
+}
+
+/** A reply with what the chat was told of it, where the server kept less. */
+function withKeptWords(
+  message: TessMessage,
+  kept: KeptReply | undefined
+): TessMessage {
+  const { steps } = message
+  if (
+    kept == null ||
+    (message.notKept !== true &&
+      steps?.some(step => step.conversationId != null) !== true)
+  )
+    return message
+  const { notKept, ...rest } = message
+  const longer = (told: string, stored = ''): string =>
+    told.length > stored.length ? told : stored
+  const thinking = longer(kept.thinking, message.thinking)
+  return {
+    ...rest,
+    text: longer(kept.text, message.text),
+    ...(thinking === '' ? {} : { thinking }),
+    ...(steps == null
+      ? {}
+      : {
+          steps: steps.map((step, at) => ({
+            ...step,
+            label: kept.steps[at]?.label ?? step.label
+          }))
+        }),
+    ...(notKept === true && kept.partial ? { notKept } : {})
+  }
+}
+
+/**
+ * A change as the server has it now, with what its card already shows and
+ * the server no longer keeps: the words of a chat message, and the body of
+ * one proposed after Tess read a chat.
+ */
+function withShownWords(
+  shown: TessChange | undefined,
+  { notKept, ...change }: TessChange
+): TessChange {
+  const text = shown?.chat?.text
+  return {
+    ...change,
+    ...(change.chat == null || text == null
+      ? {}
+      : { chat: { text, ...change.chat } }),
+    ...(notKept !== true
+      ? {}
+      : shown == null || shown.notKept === true
+        ? { notKept }
+        : { body: shown.body })
+  }
+}
+
+/**
+ * The messages the server answered, with the words already shown and not
+ * kept there: the person's own, since the server stores a code or a key they
+ * gave as `[hidden]`, and those of a change's card. Nothing changes on the
+ * screen it was first shown on.
  */
 function withOwnWords(
   shown: readonly TessMessage[],
   answered: TessMessage[]
 ): TessMessage[] {
-  return answered.map(message => {
+  const changes = new Map(
+    shown.flatMap(message =>
+      message.changes.map(change => [change.id, change] as const)
+    )
+  )
+  return answered.map(answer => {
+    const message =
+      answer.changes.length === 0
+        ? answer
+        : {
+            ...answer,
+            changes: answer.changes.map(change =>
+              withShownWords(changes.get(change.id), change)
+            )
+          }
     if (message.role !== 'user' || !message.text.includes(TESS_HIDDEN))
       return message
     const own = shown.find(
@@ -263,7 +344,25 @@ function merged(shown: TessMessage[], answered: TessMessage[]): TessMessage[] {
   )
   const kept = shown.map(message => byId.get(message.id) ?? message)
   const known = new Set(shown.map(message => message.id))
-  return [...kept, ...answered.filter(message => !known.has(message.id))]
+  return [
+    ...kept,
+    ...[...byId.values()].filter(message => !known.has(message.id))
+  ]
+}
+
+/**
+ * The reply to the message sent as `clientId`, or to a confirm: the first of
+ * Tess's after it that the chat did not show before.
+ */
+function replyIn(
+  messages: readonly TessMessage[],
+  before: ReadonlySet<string>,
+  clientId: string
+): TessMessage | undefined {
+  const at = messages.findIndex(message => message.clientId === clientId)
+  return messages
+    .slice(at + 1)
+    .find(message => message.role === 'assistant' && !before.has(message.id))
 }
 
 /**
@@ -316,7 +415,10 @@ function withChanges(
     message.changes.some(change => byId.has(change.id))
       ? {
           ...message,
-          changes: message.changes.map(change => byId.get(change.id) ?? change)
+          changes: message.changes.map(change => {
+            const now = byId.get(change.id)
+            return now == null ? change : withShownWords(change, now)
+          })
         }
       : message
   )
@@ -370,6 +472,12 @@ function withChanges(
  * store, until it settles, though the chat that sent it has closed: a chat
  * opened meanwhile sends nothing past it, draws what becomes of it in the
  * queue, and reads the conversation again once it has settled.
+ *
+ * What Tess asks of the person's chats while a message or a confirm is
+ * streamed is done by `chats`, whether this chat is still open or not, and a
+ * confirm hands it the changes as their card shows them. What she wrote and
+ * did once she had read a chat is not stored, so it is put back on her reply
+ * each time the conversation is read, for as long as this chat stays open.
  */
 export function useTess(
   api: TessApi,
@@ -377,6 +485,8 @@ export function useTess(
     screen?: () => TessScreen | undefined
     /** The signed-in user, whose queue this chat shows. */
     owner?: string
+    /** The person's chats, where this app can read them. */
+    chats?: TessChats
   } = {}
 ): TessChatState {
   const [loading, setLoading] = useState(true)
@@ -400,6 +510,20 @@ export function useTess(
           )
     setWaits({ messages, retryAt })
   }
+  // As shown now, for what is read between renders.
+  const shown = useRef(messages)
+  shown.current = messages
+  // Her replies as this chat was told them, by their id.
+  const kept = useRef(new Map<string, KeptReply>())
+  /** The server's messages, over `current`, with the words kept only here. */
+  const received = useCallback(
+    (current: readonly TessMessage[], answered: TessMessage[]): TessMessage[] =>
+      withOwnWords(current, answered).map(message =>
+        withKeptWords(message, kept.current.get(message.id))
+      ),
+    []
+  )
+  const { chats } = options
   const [error, setError] = useState<string | null>(null)
   const mounted = useRef(true)
   const waiter = useRef(new AnswerWaiter())
@@ -505,7 +629,20 @@ export function useTess(
     if (mounted.current) setWatched(count => count - 1)
   }
 
-  const { live, thoughtSeconds, tell, stopTelling } = useLiveReply(mounted)
+  const { live, thoughtSeconds, tell, stopTelling, told } =
+    useLiveReply(mounted)
+  /** Keeps what a reply told, by the id the server stored it under. */
+  const keep = useCallback(
+    (
+      reply: TessMessage | undefined,
+      words: TessLive | null,
+      partial: boolean
+    ): void => {
+      if (reply != null && words != null)
+        kept.current.set(reply.id, { ...words, partial })
+    },
+    []
+  )
 
   useEffect(() => {
     mounted.current = true
@@ -527,7 +664,7 @@ export function useTess(
         settledConversation(api, mounted, waiter.current, conversation).then(
           settled => {
             if (settled != null && mounted.current)
-              setMessages(current => withOwnWords(current, settled.messages))
+              setMessages(current => received(current, settled.messages))
             ended()
           },
           ended
@@ -542,7 +679,7 @@ export function useTess(
     return () => {
       mounted.current = false
     }
-  }, [api])
+  }, [api, received])
 
   // A message or confirm a closed chat sent settled while this one is open:
   // what it did shows once the conversation is read again, and until then
@@ -555,11 +692,11 @@ export function useTess(
       beginWatching()
       settledConversation(api, mounted, waiter.current).then(settled => {
         if (settled != null && mounted.current)
-          setMessages(current => withOwnWords(current, settled.messages))
+          setMessages(current => received(current, settled.messages))
         endWatching()
       }, endWatching)
     })
-  }, [api, store])
+  }, [api, received, store])
 
   /**
    * Sends a message while nothing else is out: answers whether it reached
@@ -586,6 +723,8 @@ export function useTess(
         createdAt: new Date().toISOString(),
         clientId
       }
+      const asks = chats?.stream(api)
+      const before = new Set(shown.current.map(message => message.id))
       // The changes shown as expired once the server stored the message.
       let expired = new Set<string>()
       // Gone: shown as sent, or as stored, and its expired changes pending.
@@ -613,9 +752,10 @@ export function useTess(
               ? { attachmentIds: attachments.map(attachment => attachment.id) }
               : {}),
             ...(screen.current?.() != null ? { screen: screen.current() } : {}),
-            clientId
+            clientId,
+            ...(asks == null ? {} : { chat: true })
           },
-          tell(event => {
+          tell(asks, event => {
             stored = true
             // Shown as the server has it, and the changes before it expired.
             setMessages(current => {
@@ -630,24 +770,27 @@ export function useTess(
                 pendingExpired(
                   current.filter(message => message.id !== optimistic.id)
                 ),
-                withOwnWords(current, event.messages)
+                received(current, event.messages)
               )
             })
           })
         )
         const replied = answer
+        keep(replyIn(replied, before, clientId), told(), false)
         if (mounted.current)
           setMessages(current =>
             merged(
               pendingExpired(
                 current.filter(message => message.id !== optimistic.id)
               ),
-              withOwnWords(current, replied)
+              received(current, replied)
             )
           )
         return true
       } catch (failure) {
-        stopTelling()
+        // Her turn may go on without this stream, and asks it no more.
+        asks?.end()
+        const lost = stopTelling()
         // The server says whether it has the message; a lost stream cannot.
         // One refused is told even once the chat has closed: a queued one
         // goes back to the head of the queue, kept for the chat's return.
@@ -685,7 +828,8 @@ export function useTess(
           takeBack()
           return false
         }
-        setMessages(current => withOwnWords(current, conversation.messages))
+        keep(replyIn(conversation.messages, before, clientId), lost, true)
+        setMessages(current => received(current, conversation.messages))
         const at = conversation.messages.findIndex(
           message => message.clientId === clientId
         )
@@ -704,12 +848,13 @@ export function useTess(
         if (!answered) setError(messageOf(failure))
         return true
       } finally {
+        asks?.end()
         if (answer != null) stopTelling(answer)
         if (store.running === clientId) store.running = null
         end()
       }
     },
-    [api, begin, end, store, tell, stopTelling]
+    [api, begin, chats, end, keep, received, store, tell, stopTelling, told]
   )
 
   const send = useCallback(
@@ -853,29 +998,43 @@ export function useTess(
           )
         )
       }
+      // Made only as the card held shows them.
+      const asks = chats?.stream(
+        api,
+        shown.current.flatMap(message =>
+          message.changes.filter(change => ids.has(change.id))
+        )
+      )
+      const before = new Set(shown.current.map(message => message.id))
       setStatuses('running')
       setError(null)
       let answered: TessMessage[] | undefined
       // How the changes ended, as the server told it before she reports.
-      let told = false
+      let ended = false
       try {
         const answer = await api.streamTessConfirmAll(
           changeIds,
-          tell(stored => {
+          tell(asks, stored => {
             const { changes } = stored
             if (changes == null) return
-            told = true
+            ended = true
             setMessages(current => withChanges(current, changes))
           }),
-          { clientId }
+          { clientId, ...(asks == null ? {} : { chat: true }) }
         )
         answered = answer.messages
+        keep(replyIn(answered, before, clientId), told(), false)
         if (mounted.current)
           setMessages(current =>
-            merged(withChanges(current, answer.changes), answer.messages)
+            merged(
+              withChanges(current, answer.changes),
+              received(current, answer.messages)
+            )
           )
       } catch (failure) {
-        stopTelling()
+        // Her turn may go on without this stream, and asks it no more.
+        asks?.end()
+        const lost = stopTelling()
         if (!mounted.current) return
         setError(messageOf(failure))
         // As for one change: what the server says once Tess is done, or
@@ -887,16 +1046,31 @@ export function useTess(
           waiter.current
         )
         if (!mounted.current) return
-        if (conversation != null)
-          setMessages(current => withOwnWords(current, conversation.messages))
-        else if (!told) setStatuses('pending')
+        if (conversation != null) {
+          keep(replyIn(conversation.messages, before, clientId), lost, true)
+          setMessages(current => received(current, conversation.messages))
+        } else if (!ended) setStatuses('pending')
       } finally {
+        asks?.end()
         if (answered != null) stopTelling(answered)
         if (store.running === clientId) store.running = null
         end()
       }
     },
-    [api, begin, busy, end, store, tell, stopTelling, waits.retryAt]
+    [
+      api,
+      begin,
+      busy,
+      chats,
+      end,
+      keep,
+      received,
+      store,
+      tell,
+      stopTelling,
+      told,
+      waits.retryAt
+    ]
   )
 
   // The message or confirm out, though a chat since closed sent it, or
@@ -998,16 +1172,20 @@ interface Telling {
 
 /**
  * The reply on its way: `tell` starts one and answers what takes its
- * events, drawn into `live` at most once a frame; `stopTelling` ends it,
- * keeping how long she thought on the reply she answered with.
+ * events, drawn into `live` at most once a frame; `told` is all of it so
+ * far; `stopTelling` ends it, answering the same and keeping how long she
+ * thought on the reply she answered with. What she asks of the person's
+ * chats goes to `asks`, though the chat has closed: only the app can answer.
  */
 function useLiveReply(mounted: RefObject<boolean>): {
   live: TessLive | null
   thoughtSeconds: Record<string, number>
   tell: (
+    asks: Pick<TessChatStream, 'answer'> | undefined,
     onStored: (event: Extract<TessStreamEvent, { type: 'stored' }>) => void
   ) => (event: TessStreamEvent) => void
-  stopTelling: (answered?: TessMessage[]) => void
+  told: () => TessLive | null
+  stopTelling: (answered?: TessMessage[]) => TessLive | null
 } {
   const [live, setLive] = useState<TessLive | null>(null)
   const [thoughtSeconds, setThoughtSeconds] = useState<Record<string, number>>(
@@ -1027,12 +1205,12 @@ function useLiveReply(mounted: RefObject<boolean>): {
   const draw = useCallback((): void => {
     frame.current = null
     const current = telling.current
-    if (current != null && mounted.current)
-      setLive({ ...current.live, steps: [...current.live.steps] })
+    if (current != null && mounted.current) setLive({ ...current.live })
   }, [mounted])
 
   const tell = useCallback(
     (
+      asks: Pick<TessChatStream, 'answer'> | undefined,
       onStored: (event: Extract<TessStreamEvent, { type: 'stored' }>) => void
     ): ((event: TessStreamEvent) => void) => {
       const current: Telling = {
@@ -1041,6 +1219,10 @@ function useLiveReply(mounted: RefObject<boolean>): {
       }
       telling.current = current
       return event => {
+        if (event.type === 'chatAsk') {
+          asks?.answer(event).catch(() => undefined)
+          return
+        }
         if (telling.current !== current || !mounted.current) return
         if (event.type === 'stored') {
           onStored(event)
@@ -1054,11 +1236,17 @@ function useLiveReply(mounted: RefObject<boolean>): {
             const step = {
               id: event.id,
               label: event.label,
-              status: event.status
+              status: event.status,
+              ...(event.conversationId == null
+                ? {}
+                : { conversationId: event.conversationId })
             }
-            const at = current.live.steps.findIndex(one => one.id === event.id)
-            if (at < 0) current.live.steps.push(step)
-            else current.live.steps[at] = step
+            // A new list only for a step's own event, so that her words
+            // draw no step again.
+            const { steps } = current.live
+            current.live.steps = steps.some(one => one.id === step.id)
+              ? steps.map(one => (one.id === step.id ? step : one))
+              : [...steps, step]
           }
         }
         frame.current ??= requestAnimationFrame(draw)
@@ -1067,24 +1255,31 @@ function useLiveReply(mounted: RefObject<boolean>): {
     [mounted, draw]
   )
 
+  const told = useCallback(
+    (): TessLive | null => telling.current?.live ?? null,
+    []
+  )
+
   const stopTelling = useCallback(
-    (answered?: TessMessage[]): void => {
+    (answered?: TessMessage[]): TessLive | null => {
       const current = telling.current
+      const words = current?.live ?? null
       telling.current = null
       if (frame.current != null) cancelAnimationFrame(frame.current)
       frame.current = null
-      if (!mounted.current) return
+      if (!mounted.current) return words
       setLive(null)
       const reply = answered?.find(message => message.role === 'assistant')
-      if (reply == null || current?.workedAt == null) return
+      if (reply == null || current?.workedAt == null) return words
       const seconds = Math.max(
         1,
         Math.round((current.workedAt - current.startedAt) / 1000)
       )
       setThoughtSeconds(known => ({ ...known, [reply.id]: seconds }))
+      return words
     },
     [mounted]
   )
 
-  return { live, thoughtSeconds, tell, stopTelling }
+  return { live, thoughtSeconds, tell, told, stopTelling }
 }

@@ -64,6 +64,7 @@ describe("Tess's routes", function () {
       'tess_attachments',
       'tess_conversations',
       'tess_changes',
+      'tess_chat_asks',
       'tess_usage_weeks'
     ] as const)
       await w.h.db.deleteFrom(table).execute()
@@ -84,6 +85,10 @@ describe("Tess's routes", function () {
       ['POST', '/me/tess/attachments'],
       ['POST', '/me/tess/changes/00000000-0000-4000-8000-000000000001/confirm'],
       ['POST', '/me/tess/changes/confirm'],
+      [
+        'POST',
+        '/me/tess/chat-asks/00000000-0000-4000-8000-000000000001/answer'
+      ],
       ['POST', '/me/tess/stop'],
       ['GET', '/me/tess/usage']
     ] as const) {
@@ -104,6 +109,10 @@ describe("Tess's routes", function () {
       ['POST', '/me/tess/attachments'],
       ['POST', '/me/tess/changes/00000000-0000-4000-8000-000000000001/confirm'],
       ['POST', '/me/tess/changes/confirm'],
+      [
+        'POST',
+        '/me/tess/chat-asks/00000000-0000-4000-8000-000000000001/answer'
+      ],
       ['POST', '/me/tess/stop'],
       ['GET', '/me/tess/usage']
     ] as const) {

@@ -483,6 +483,12 @@ describe("Tess's compaction", function () {
         role: 'assistant',
         createdAt: at,
         content: [{ type: 'stopped' }]
+      },
+      {
+        id: 6,
+        role: 'assistant',
+        createdAt: at,
+        content: [{ type: 'notKept' }]
       }
     ]
     const lines = transcriptOf(
@@ -507,7 +513,8 @@ describe("Tess's compaction", function () {
       // The tool-limit notice is a note, never something the person said.
       'Note: Tess reached her tool limit and answered from what she had.',
       'Note: Confirmed',
-      'Note: The person stopped Tess before she finished.'
+      'Note: The person stopped Tess before she finished.',
+      'Note: Tess wrote something here that used chat messages and was not kept.'
     ])
     expect(
       responseText({

@@ -9,6 +9,7 @@ import {
   type AttachmentInfo,
   PLAYS_HEAD_BYTES
 } from './attachments'
+import { chatRead } from './chatTools'
 import { holdLiveUser, whileLive } from './liveUser'
 import {
   type ContentBlock,
@@ -32,16 +33,18 @@ import { recordUsage } from './usage'
  * the Messages API request it is sent as, and the messages the app shows.
  *
  * Messages are stored as Anthropic content blocks, as sent and received,
- * with five blocks of Tess's own that never reach the model as they are:
+ * with seven blocks of Tess's own that never reach the model as they are:
  * an attachment by id, expanded to its content when a request is built; a
  * change Tess proposed, by id, on the assistant message that proposed it,
  * which the app draws as a row of a table and the model never sees; the
  * note a confirmed change leaves (one block per change, a batch's together
  * in one message), sent as text and not shown; the moment a message of the
  * person's was sent, with the page beside the chat, sent as text at its end
- * and not shown; and the mark of a reply the person
+ * and not shown; the mark of a reply the person
  * stopped, the whole of the message Tess stores in its place, sent as a
- * note (`STOPPED_NOTE`) and shown as "Stopped". Stored with the message, the
+ * note (`STOPPED_NOTE`) and shown as "Stopped"; the mark that takes the place
+ * of what she wrote once she had read a chat (`NotKeptMark`); and the mark of
+ * her tool limit. Stored with the message, the
  * moment reads the same in every later request, so the conversation stays
  * cached.
  */
@@ -69,6 +72,14 @@ export interface StoppedMark {
   type: 'stopped'
 }
 /**
+ * What Tess wrote after she had read a chat, which may quote a message: this
+ * is stored in its place. The model reads it as `NOT_KEPT_NOTE`, and the app
+ * shows a note of its own.
+ */
+export interface NotKeptMark {
+  type: 'notKept'
+}
+/**
  * Stored with the last tool round's results: Tess was told her next reply
  * could not use tools. The model reads it as `TOOL_LIMIT_NOTICE`; a summary
  * records it as a note, never as something the person said.
@@ -83,6 +94,7 @@ export type StoredBlock =
   | ConfirmationNote
   | MomentNote
   | StoppedMark
+  | NotKeptMark
   | ToolLimitMark
 
 export const TOOL_LIMIT_NOTICE =
@@ -94,6 +106,10 @@ export const TOOL_LIMIT_NOTICE =
  */
 export const STOPPED_NOTE =
   '(Stopped by the person before finishing. If their next message adds to the one before, answer both together.)'
+
+/** What a reply that was not kept says to the model. */
+export const NOT_KEPT_NOTE =
+  '(What you wrote here used chat messages and was not kept. Read the chat again if you need it.)'
 
 export interface StoredMessage {
   id: number
@@ -412,6 +428,8 @@ export function requestMessages(
           return [{ type: 'text', text: momentText(block) }]
         if (block.type === 'stopped')
           return [{ type: 'text', text: STOPPED_NOTE }]
+        if (block.type === 'notKept')
+          return [{ type: 'text', text: NOT_KEPT_NOTE }]
         if (block.type === 'tool_limit')
           return [{ type: 'text', text: TOOL_LIMIT_NOTICE }]
         if (block.type === 'attachment') {
@@ -437,8 +455,9 @@ export function requestMessages(
  * steps she took (`steps`: each tool call, labelled, and whether it
  * worked). Tool results and confirmation notes are not shown. A reply the
  * person stopped says so (`stopped`), after whatever of it was stored
- * before the stop; any other reply with neither text nor a change is left
- * out.
+ * before the stop; one whose later words were not kept, because she had read
+ * a chat, says that (`notKept`); any other reply with neither text nor a
+ * change is left out.
  *
  * Every player her text names is a link to their profile (`linkPlayers`),
  * by the names the API answered her with in `names`, by default those in
@@ -461,7 +480,10 @@ export function viewMessages(
   const close = (): void => {
     if (
       reply != null &&
-      (reply.text !== '' || reply.changes.length > 0 || reply.stopped === true)
+      (reply.text !== '' ||
+        reply.changes.length > 0 ||
+        reply.stopped === true ||
+        reply.notKept === true)
     )
       out.push(reply)
     reply = undefined
@@ -515,12 +537,15 @@ export function viewMessages(
         reply.thinking == null ? thinking : `${reply.thinking}\n\n${thinking}`
     for (const block of message.content) {
       if (block.type === 'stopped') reply.stopped = true
+      if (block.type === 'notKept') reply.notKept = true
       if (block.type === 'tool_use') {
         const result = failed.get(block.id)
+        const conversationId = chatRead(block)
         if (result != null)
           (reply.steps ??= []).push({
             label: stepLabel(block),
-            status: result ? 'failed' : 'done'
+            status: result ? 'failed' : 'done',
+            ...(conversationId == null ? {} : { conversationId })
           })
       }
       if (block.type !== 'change') continue

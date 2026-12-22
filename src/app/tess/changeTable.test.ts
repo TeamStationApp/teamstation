@@ -12,6 +12,7 @@ import {
   outcomeOf,
   showsStatus
 } from './changeTable'
+import type { ChatWords } from './tessChats'
 import type { TessChange, TessMessage } from './tessTypes'
 
 const game = (
@@ -103,12 +104,14 @@ describe("Tess's change tables", () => {
       'Status'
     ])
     expect(columnsOf(follows, false)).deep.equals(['Change'])
-    expect(cellsOf(game('g1', 'Sat May 22'))).deep.equals([
+    const texts = (change: TessChange): string[] =>
+      cellsOf(change).map(cell => cell.text)
+    expect(texts(game('g1', 'Sat May 22'))).deep.equals([
       'Demo Eagles',
       'Sat May 22',
       '10:00 AM'
     ])
-    expect(cellsOf(follow)).deep.equals(['Follow Demo Hawks'])
+    expect(texts(follow)).deep.equals(['Follow Demo Hawks'])
   })
 
   it('weighs each column by its longest word, or half its longest text', () => {
@@ -202,5 +205,147 @@ describe("Tess's change tables", () => {
     expect(changeTableHtml([follow])).equals(
       '<table style="margin:0 0 16px"><thead><tr><th>Change</th></tr></thead><tbody><tr><td>Follow Demo Hawks</td></tr></tbody></table>'
     )
+  })
+})
+
+describe('the table of a change to a chat', () => {
+  const chat = (
+    id: string,
+    action: 'send' | 'edit' | 'delete' | 'react',
+    text?: string
+  ): TessChange => ({
+    id,
+    summary: 'Change a chat',
+    method: 'POST',
+    path: '/chat/conversations/cnv_staff/messages',
+    body: { action },
+    status: 'pending',
+    chat: {
+      conversationId: 'cnv_staff',
+      action,
+      ...(action === 'send' ? {} : { messageId: 'msg_1' }),
+      ...(text == null ? {} : { text })
+    }
+  })
+  const shown: ChatWords = {
+    state: 'shown',
+    title: 'Demo Staff',
+    message: 'Practice at six\nBring water',
+    from: 'S. Ohtani'
+  }
+
+  it('has the columns of each action, and one table for a run of one', () => {
+    const tables = changeTables([
+      chat('s1', 'send', 'Hello'),
+      chat('s2', 'send', 'Again'),
+      chat('e1', 'edit', 'Practice at seven'),
+      chat('d1', 'delete'),
+      chat('r1', 'react', '👍'),
+      // Not a change to a chat, whatever its labels say.
+      {
+        ...follow,
+        details: [
+          { label: 'Chat', value: 'One' },
+          { label: 'Message', value: 'Two' },
+          { label: 'Reaction to add', value: 'Three' }
+        ]
+      }
+    ])
+    expect(tables.map(table => table.changes.length)).deep.equals([
+      2, 1, 1, 1, 1
+    ])
+    expect(tables.map(table => columnsOf(table, false))).deep.equals([
+      ['Chat', 'Message to send'],
+      ['Chat', 'Message now', 'Change to'],
+      ['Chat', 'Message to delete'],
+      ['Chat', 'Message', 'Reaction to add'],
+      ['Chat', 'Message', 'Reaction to add']
+    ])
+    const cells = (change: TessChange): unknown[] =>
+      cellsOf(change, () => shown).map(cell => [cell.text, cell.whole === true])
+    expect(cells(tables[0].changes[0])).deep.equals([
+      ['Demo Staff', false],
+      ['Hello', true]
+    ])
+    expect(cells(tables[1].changes[0])).deep.equals([
+      ['Demo Staff', false],
+      ['Practice at six\nBring water', true],
+      ['Practice at seven', true]
+    ])
+    expect(cells(tables[2].changes[0])).deep.equals([
+      ['Demo Staff', false],
+      ['Practice at six\nBring water', true]
+    ])
+    expect(cells(tables[3].changes[0])).deep.equals([
+      ['Demo Staff', false],
+      ['S. Ohtani: Practice at six\nBring water', true],
+      ['👍', false]
+    ])
+  })
+
+  it('waits for what is on its way, and says what was not kept', () => {
+    const texts = (change: TessChange, words: ChatWords): string[] =>
+      cellsOf(change, () => words).map(cell =>
+        cell.waiting === true ? 'waiting' : cell.text
+      )
+    const edit = chat('e1', 'edit', 'Practice at seven')
+    expect(texts(edit, { state: 'waiting' })).deep.equals([
+      'waiting',
+      'waiting',
+      'Practice at seven'
+    ])
+    expect(texts(edit, { state: 'waiting', title: 'Demo Staff' })).deep.equals([
+      'Demo Staff',
+      'waiting',
+      'Practice at seven'
+    ])
+    expect(texts(edit, { state: 'unlinked' })).deep.equals([
+      '',
+      '',
+      'Practice at seven'
+    ])
+    // Reopened after it ended: neither the server nor the app has them.
+    for (const [action, cells] of [
+      ['send', ['A chat', 'Not kept']],
+      ['edit', ['A chat', 'Not kept', 'Not kept']],
+      ['delete', ['A chat', 'Not kept']],
+      ['react', ['A chat', 'Not kept', 'Not kept']]
+    ] as const) {
+      const ended: TessChange = { ...chat('x1', action), status: 'done' }
+      expect(texts(ended, { state: 'ended' })).deep.equals(cells)
+      expect(cellsOf(ended).map(cell => cell.text)).deep.equals(cells)
+    }
+  })
+
+  it('gives a column of messages one share, whatever is in it', () => {
+    const [table] = changeTables([chat('d1', 'delete')])
+    const weights = (words: ChatWords): number[] =>
+      columnWeights(table, () => words)
+    const waiting = weights({ state: 'waiting', title: 'Demo Staff' })
+    expect(waiting).deep.equals([5, 20])
+    for (const words of [
+      { ...shown, message: 'x'.repeat(4000) },
+      { ...shown, message: 'word '.repeat(4000) },
+      { state: 'missing', title: 'Demo Staff' },
+      { state: 'ended', title: 'Demo Staff' }
+    ] satisfies ChatWords[])
+      expect(weights(words)).deep.equals(waiting)
+    // Until its title comes, that column has the share of its heading.
+    expect(weights({ state: 'waiting' })).deep.equals([4, 20])
+  })
+
+  it('is whole, escaped and with its line breaks, expanded over the pane', () => {
+    const html = changeTableHtml(
+      [chat('e1', 'edit', 'Seven\n<b>sharp</b>')],
+      undefined,
+      () => ({ ...shown, message: `Six\n\n${'long '.repeat(100)}` })
+    )
+    expect(html).contains(`<td>Six<br><br>${'long '.repeat(100)}</td>`)
+    expect(html).contains('<td>Seven<br>&lt;b&gt;sharp&lt;/b&gt;</td>')
+    expect(
+      changeTableHtml([chat('d1', 'delete')], undefined, () => ({
+        state: 'waiting'
+      }))
+    ).contains('<td>Loading…</td><td>Loading…</td>')
   })
 })

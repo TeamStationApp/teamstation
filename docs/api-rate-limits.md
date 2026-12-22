@@ -326,6 +326,7 @@ The following table groups the published API contract by path and method. A cell
 | `/me/tess/attachments` | POST | — | — |
 | `/me/tess/changes/confirm` | — | — | POST |
 | `/me/tess/changes/{changeId}/confirm` | — | — | POST |
+| `/me/tess/chat-asks/{askId}/answer` | POST | — | — |
 | `/me/tess/messages` | — | — | POST |
 | `/me/tess/stop` | POST | — | — |
 | `/me/tess/usage` | GET | — | — |

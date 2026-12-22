@@ -825,6 +825,38 @@ describe('Tess on the routes an API key reaches', function () {
       await confirm(says)
     })
 
+    it('leaves a chat message that waits as it is to be sent, and hides the code beside it', async () => {
+      const body = { action: 'send', text: 'The code is 482913' }
+      await w.h.db
+        .insertInto('tess_changes')
+        .values({
+          id: '00000000-0000-4000-8000-0000000000c1',
+          user_id: w.userId(101),
+          method: 'POST',
+          path: '/chat/conversations/cnv_demo/messages',
+          kind: 'chat',
+          clears: true,
+          body: JSON.stringify(body),
+          summary: 'Tell Casey the code 482913',
+          expires_at: new Date(Date.now() + 60000)
+        })
+        .execute()
+      await atomic(w.h.db, async trx => {
+        await new Secrets(['482913']).hideStored(trx, w.userId(101))
+      })
+      expect(
+        await w.h.db
+          .selectFrom('tess_changes')
+          .select(['status', 'summary', 'body', 'clears'])
+          .executeTakeFirstOrThrow()
+      ).deep.equals({
+        status: 'pending',
+        summary: `Tell Casey the code ${TESS_HIDDEN}`,
+        body,
+        clears: true
+      })
+    })
+
     it('hides a pasted key in messages, a summary and attached text, and drops it once refused', async () => {
       const made = await w.h.request(
         'POST',

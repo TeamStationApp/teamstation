@@ -20,7 +20,7 @@ const change = {
     },
     body: {
       description:
-        'The JSON body it runs with, or null. A `code` or an `apiKey` in it is `[hidden]`, and a whole game posted from an attached file is `{"plays": "312 plays"}`'
+        'The JSON body it runs with, or null. A chat message is not in it but in `chat`. A `code` or an `apiKey` in it is `[hidden]`, and a whole game posted from an attached file is `{"plays": "312 plays"}`'
     },
     status: {
       type: 'string',
@@ -45,6 +45,30 @@ const change = {
       minimum: 0,
       description:
         'On a pending change: how long it has left, in milliseconds, as of this answer, after which it no longer waits for a hold. A client counts from when it received it, never comparing expiresAt with its own clock. Absent otherwise'
+    },
+    chat: {
+      type: 'object',
+      description:
+        "On a change to a chat, which the caller's app seals and sends itself once it is confirmed: what it does",
+      required: ['conversationId', 'action'],
+      properties: {
+        conversationId: { type: 'string' },
+        action: { type: 'string', enum: ['send', 'edit', 'delete', 'react'] },
+        messageId: {
+          type: 'string',
+          description: 'The message it edits, deletes or reacts to'
+        },
+        text: {
+          type: 'string',
+          description:
+            'The message, its new wording or the emoji. Gone once the change ends'
+        }
+      }
+    },
+    notKept: {
+      type: 'boolean',
+      description:
+        'True on an ended change proposed after Tess read a chat: its body, which might quote a message, is no longer kept. Absent otherwise'
     },
     details: {
       type: 'array',
@@ -107,6 +131,11 @@ const message = {
       description:
         "On Tess's reply, true when the person stopped her before she finished it; its text is what was stored before the stop. Absent otherwise"
     },
+    notKept: {
+      type: 'boolean',
+      description:
+        "On Tess's reply, true when she read a chat for it: what she wrote from then on might quote a message and is not kept. Its text is what she wrote before. Absent otherwise"
+    },
     steps: {
       type: 'array',
       description:
@@ -116,7 +145,11 @@ const message = {
         required: ['label', 'status'],
         properties: {
           label: { type: 'string' },
-          status: { type: 'string', enum: ['done', 'failed'] }
+          status: { type: 'string', enum: ['done', 'failed'] },
+          conversationId: {
+            type: 'string',
+            description: 'On a step that read a chat: which'
+          }
         }
       }
     }
@@ -133,6 +166,13 @@ const json = (schema: unknown): unknown => ({
   'application/json': { schema }
 })
 
+/** Set by an app that answers `chatAsk` events. */
+const chatFlag = {
+  type: 'boolean',
+  description:
+    "Whether this client answers the `chatAsk` events of its stream, which are how Tess reads and writes the caller's encrypted chats"
+}
+
 /** A turn streamed, as `Accept: text/event-stream` asks. */
 const eventStream = (done: string): unknown => ({
   'text/event-stream': {
@@ -144,7 +184,11 @@ const eventStream = (done: string): unknown => ({
         'confirmation, is stored; `thinking` and `text` ({delta}), pieces of ' +
         "the summary of her thinking and of her text, a later block's " +
         'starting on a new paragraph; `step` ({id, label, status: ' +
-        'running|done|failed}) as each tool call starts and ends; then ' +
+        'running|done|failed, conversationId?}) as each tool call starts and ' +
+        'ends; `chatAsk` ({id, publicKey, ask}), to a client that sent ' +
+        "`chat`, for something to do with the caller's chats, to be " +
+        'answered within 30 seconds with ' +
+        '`POST /me/tess/chat-asks/{askId}/answer`; then ' +
         `\`done\` (${done}) or \`error\` ({status, code, message, details?, ` +
         'kept}: the status and body the request would have failed with, ' +
         'and whether the message, or the confirmation, is still stored; ' +
@@ -258,7 +302,8 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
                 pattern: '^[A-Za-z0-9_-]{1,64}$',
                 description:
                   "The client's id for the message, shown on it in the conversation"
-              }
+              },
+              chat: chatFlag
             }
           })
         },
@@ -341,7 +386,9 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
           'shows as unknown, and is not run again. With `Accept: ' +
           "text/event-stream` Tess's report is streamed as it happens. " +
           '`clientId` names the turn, for `POST /me/tess/stop`, which stops ' +
-          'only the report: the change has run.',
+          'only the report: the change has run. A change to a chat is made ' +
+          'by the app that confirms it, so it needs `chat` and a stream: ' +
+          'without them it is 409 and stays pending.',
         security: [{ bearer: [] }],
         parameters: [
           {
@@ -360,7 +407,8 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
                 type: 'string',
                 pattern: '^[A-Za-z0-9_-]{1,64}$',
                 description: "The client's id for this turn"
-              }
+              },
+              chat: chatFlag
             }
           })
         },
@@ -398,7 +446,8 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
           "rest. With `Accept: text/event-stream` Tess's report is streamed " +
           'as it happens, its `stored` event carrying `changes`. `clientId` ' +
           'names the turn, for `POST /me/tess/stop`, which stops only the ' +
-          'report: the changes have run.',
+          'report: the changes have run. With a change to a chat among them, ' +
+          'the batch needs `chat` and a stream, or it is 409 whole.',
         security: [{ bearer: [] }],
         requestBody: {
           required: true,
@@ -416,7 +465,8 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
                 type: 'string',
                 pattern: '^[A-Za-z0-9_-]{1,64}$',
                 description: "The client's id for this turn"
-              }
+              },
+              chat: chatFlag
             }
           })
         },
@@ -438,6 +488,66 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
           400: errorResponse,
           404: errorResponse,
           409: errorResponse,
+          ...refusals
+        }
+      }
+    },
+    '/me/tess/chat-asks/{askId}/answer': {
+      post: {
+        summary: "Answer what Tess asked of the caller's chats",
+        description:
+          'The app streaming a turn answers its `chatAsk` event: how it ' +
+          'went and, for a list or a read, the answer sealed to the ' +
+          "event's key (HPKE), which only the turn that asked can open. The " +
+          'server keeps the sealed box for as long as that turn takes to ' +
+          'collect it. An ask that is unknown, for somebody else, more ' +
+          'than 30 seconds old or already answered is 404.',
+        security: [{ bearer: [] }],
+        parameters: [
+          {
+            name: 'askId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', format: 'uuid' }
+          }
+        ],
+        requestBody: {
+          required: true,
+          content: json({
+            type: 'object',
+            required: ['outcome'],
+            properties: {
+              outcome: {
+                type: 'string',
+                enum: [
+                  'done',
+                  'unknown',
+                  'noIdentity',
+                  'opening',
+                  'locked',
+                  'tooYoung',
+                  'notFound',
+                  'noMessage',
+                  'notTheirs',
+                  'readOnly',
+                  'refused',
+                  'failed'
+                ],
+                description:
+                  'unknown: a message was posted and its answer lost. After any other but done, nothing was read or sent'
+              },
+              box: {
+                type: 'string',
+                contentEncoding: 'base64url',
+                description: 'The sealed answer, up to 256 KiB'
+              }
+            }
+          })
+        },
+        responses: {
+          204: { description: 'Taken' },
+          400: errorResponse,
+          404: errorResponse,
           ...refusals
         }
       }

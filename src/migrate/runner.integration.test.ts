@@ -32,7 +32,8 @@ const practiceMigrations = [
   '141venueMainFields',
   '142openByDefault',
   '145accountMerges',
-  '146tessClearing'
+  '146tessClearing',
+  '147tessChat'
 ]
 
 /**

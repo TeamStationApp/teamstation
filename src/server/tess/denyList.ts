@@ -35,13 +35,17 @@ const WRITES: readonly ApiMethod[] = ['POST', 'PUT', 'PATCH', 'DELETE']
 
 const ON_ACCOUNT = 'The person does this themselves on the Account page.'
 const THEIR_DEVICES = "The person's own devices do this."
+const CHAT_IS_SEALED =
+  "Tess may not send this to the chat API: it is a key or something sealed on the person's device. Use chat_list, chat_read and chat_change instead."
 
 /**
  * Everything Tess may not reach. An API key with every permission reaches
  * none of it either (`KEPT_REFUSED` in `auth/apiKeyFamilies.ts`), and
  * `denyList.test.ts` holds this list to that one. These belong to the person
  * and never to a machine acting for them: how they sign in, their own age,
- * deleting the account, its keys, and what their devices do. Everything
+ * deleting the account, its keys, and what their devices do, the keys and
+ * sealed messages of their chats among it (`chatTools.ts` is her way into
+ * those). Everything
  * else is open to her as it is to them: each route's own checks decide, and
  * each change waits for their Confirm.
  */
@@ -111,6 +115,17 @@ export const DENIED: readonly Denied[] = [
     methods: ['GET'],
     route: /^\/users\/[^/]+\/administration$/,
     why: "Tess may not read another person's account. A node administrator does this themselves in User Management."
+  },
+  {
+    methods: ['POST'],
+    route:
+      /^\/chat\/(devices(\/[^/]+\/resume)?|identity\/reset|puk|links\/[^/]+\/approve|grants|reports|conversations\/[^/]+\/(epochs|messages))$/,
+    why: CHAT_IS_SEALED
+  },
+  {
+    methods: ['PUT'],
+    route: /^\/chat\/(identity|attachments\/[^/]+\/parts\/[^/]+)$/,
+    why: CHAT_IS_SEALED
   }
 ]
 

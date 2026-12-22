@@ -63,6 +63,9 @@ function formatted(error: GraphQLError): GraphQLFormattedError {
           : { retryAfterSec: cause.retryAfterSec })
       }
     }
+  // A variable of the wrong type is the caller's own mistake, in no field:
+  // they are told, and the value they sent stays out of the log.
+  if (error.path == null) return shown
   // Anything else that failed is the server's, and says nothing of it to
   // the caller; the log keeps what it was, so a route that changed shape
   // under the schema can be found.

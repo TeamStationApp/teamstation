@@ -80,6 +80,17 @@ export function firstPreviewUrl(
   return url == null ? undefined : previewDestination(url.href, appOrigin)
 }
 
+/**
+ * The card an edited message keeps: its own, while `url`, the first address
+ * its new wording previews, is still the card's.
+ */
+export function keptPreview(
+  preview: ChatLinkPreview | undefined,
+  url: string | undefined
+): ChatLinkPreview | undefined {
+  return preview?.url === url ? preview : undefined
+}
+
 export type PreviewMetadata = Omit<ChatLinkPreview, 'thumbnail'> & {
   imageUrl?: string
 }

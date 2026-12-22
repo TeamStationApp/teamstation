@@ -232,6 +232,83 @@ describe('Reveal, moving', () => {
     expect(gone).equals(1)
   })
 
+  it('hears its children’s height from one observer shared by every view, and not at all where it only fades', async () => {
+    const real = globalThis.ResizeObserver
+    const observers: Watching[] = []
+    /** As a browser's: told of each view it watches, all in one call. */
+    class Watching {
+      readonly nodes = new Set<Element>()
+      constructor(readonly report: (entries: unknown[]) => void) {
+        observers.push(this)
+      }
+
+      observe(node: Element): void {
+        this.nodes.add(node)
+      }
+
+      unobserve(node: Element): void {
+        this.nodes.delete(node)
+      }
+
+      disconnect(): void {
+        this.nodes.clear()
+      }
+    }
+    globalThis.ResizeObserver = Watching as unknown as typeof ResizeObserver
+    try {
+      await prefer(false)
+      observers.length = 0
+      const list = (count: number): React.ReactElement => (
+        <>
+          {Array.from({ length: count }, (_, at) => (
+            <Reveal key={at} testID={`r${at}`} appear>
+              <Text>{at}</Text>
+            </Reveal>
+          ))}
+          <Reveal still testID="still">
+            <Text>still</Text>
+          </Reveal>
+          <Reveal shown={false}>
+            <Text>none</Text>
+          </Reveal>
+        </>
+      )
+      await render(list(3))
+      const [shared] = observers.slice(-1)
+      const inner = (id: string): Element => outer(id)!.firstElementChild!
+      expect(shared.nodes).deep.equals(
+        new Set(['r0', 'r1', 'r2'].map(id => inner(id)))
+      )
+      // Each grows to its own height, once the page has laid it out.
+      await act(async () => {
+        shared.report(
+          [40, 80].map((height, at) => ({
+            target: inner(`r${at}`),
+            contentRect: { height }
+          }))
+        )
+      })
+      await wait(100)
+      expect(parseFloat(heightOf('r0')))
+        .greaterThan(0)
+        .and.lessThan(40)
+      expect(parseFloat(heightOf('r1'))).greaterThan(parseFloat(heightOf('r0')))
+      expect(heightOf('r2')).equals('0px')
+      const last = inner('r2')
+      await render(list(2))
+      expect(shared.nodes.has(last)).equals(false)
+      expect(shared.nodes.size).equals(2)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      expect(shared.nodes.size).equals(0)
+      expect(observers).length(1)
+    } finally {
+      globalThis.ResizeObserver = real
+    }
+  })
+
   it('goes back to its height when it is on again while going', async () => {
     await prefer(false)
     const view = (shown: boolean): React.ReactElement => (
@@ -395,6 +472,33 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     await wait(300)
     expect(outer()).equals(null)
     expect(gone).equals(1)
+  })
+})
+
+describe('Reveal, holding one that is still', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+  })
+
+  it('takes it away as it goes, with no fading copy of it left over the page', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52, held: 20 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Reveal testID="held" still>
+          <Text>Field 1</Text>
+        </Reveal>
+      </Reveal>
+    )
+    const held = (): number =>
+      document.querySelectorAll('[data-testid="held"]').length
+    await render(view(true))
+    expect(held()).equals(1)
+    await render(view(false))
+    await wait(400)
+    expect(outer()).equals(null)
+    expect(held()).equals(0)
   })
 })
 

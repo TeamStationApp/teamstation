@@ -3,6 +3,7 @@ import {
   type LayoutChangeEvent,
   Platform,
   type StyleProp,
+  StyleSheet,
   View,
   type ViewStyle
 } from 'react-native'
@@ -27,6 +28,11 @@ const AUTO = -1
  * otherwise cut.
  */
 const ROOM = 8
+
+/** That room lies over what is beside the box, and takes none of its touches. */
+const { through } = StyleSheet.create({
+  through: { pointerEvents: 'box-none' }
+})
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
@@ -101,6 +107,34 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/** What hears each view's height, as the browser lays it out. */
+const watched = new Map<Element, (height: number) => void>()
+let watcher: ResizeObserver | undefined
+
+/**
+ * On the web, tells a view's height as each frame lays it out, before the
+ * frame is painted, until the function it answers is called. One observer
+ * serves every view: a long list has hundreds of them.
+ */
+function watchHeight(
+  node: Element,
+  hear: (height: number) => void
+): () => void {
+  watcher ??= new ResizeObserver(entries => {
+    for (const { target, borderBoxSize, contentRect } of entries)
+      watched.get(target)?.(borderBoxSize?.[0]?.blockSize ?? contentRect.height)
+  })
+  watched.set(node, hear)
+  watcher.observe(node, { box: 'border-box' })
+  return () => {
+    watched.delete(node)
+    watcher?.unobserve(node)
+    if (watched.size > 0) return
+    watcher?.disconnect()
+    watcher = undefined
+  }
+}
+
 export interface RevealProps {
   /**
    * Whether its children are on show; on by default. Turned off, they go,
@@ -132,7 +166,7 @@ export interface RevealProps {
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
    * the render is drawn at the old one: for children a render resizes, never
-   * for one that holds `Reveal`s of its own, which it would follow a frame
+   * for one that holds `Reveal`s that grow, which it would follow a frame
    * late. A `style` with padding of its own takes the place of the room it
    * leaves around them there.
    */
@@ -154,8 +188,28 @@ export interface RevealProps {
  * Reduce Motion on, or `still`, nothing grows or shrinks: they fade in where
  * they stand, and fade out over the page while what was below them takes
  * their place.
+ *
+ * One that has never been shown is nothing at all: what moves it is made as
+ * it first comes.
  */
-export function Reveal({
+export function Reveal(props: RevealProps): React.ReactElement | null {
+  const { shown = true, appear = false, onGone } = props
+  const [stood] = useState(shown)
+  const [come, setCome] = useState(shown)
+  if (shown && !come) setCome(true)
+  const ended = useRef(onGone)
+  ended.current = onGone
+  useLayoutEffect(() => {
+    // Drawn first already gone (an item that left while its list was not
+    // drawn), there is nothing to wait for.
+    if (!stood) ended.current?.()
+  }, [stood])
+  if (!shown && !come) return null
+  return <MovingReveal {...props} appear={appear || !stood} />
+}
+
+/** A `Reveal` from when it is first shown. */
+function MovingReveal({
   shown = true,
   appear = false,
   still = false,
@@ -179,8 +233,8 @@ export function Reveal({
   // holds through the render, and what it is given in the render's commit
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
-  // Out of the page: gone, or never shown.
-  const [out, setOut] = useState(!shown)
+  // Out of the page: gone.
+  const [out, setOut] = useState(false)
   // On again after it went: it is in the page again, in this render.
   if (shown && out) setOut(false)
   // Going with Reduce Motion on, or still, it is drawn once more on the web,
@@ -211,8 +265,6 @@ export function Reveal({
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
-  // Whether, on the web, an observer keeps `natural` frame by frame.
-  const observing = useRef(false)
   const height = useSharedValue(appear && moving ? 0 : AUTO)
   const opacity = useSharedValue(appear && moving ? 0 : 1)
   // On the phones its style stays on while it only fades, as tall as its
@@ -299,10 +351,8 @@ export function Reveal({
         })
     }
     if (!drawn) {
-      // Drawn first already gone (an item that left while its list was not
-      // drawn), there is nothing to wait for; gone at once, it has gone.
-      if (was == null) ended.current?.()
-      else if (was.drawn && !out) gone()
+      // Gone at once, it has gone.
+      if (was?.drawn === true && !out) gone()
       return
     }
     const now = heightNow(inner.current)
@@ -387,35 +437,24 @@ export function Reveal({
     opacity.value = withTiming(0, HIDE)
   })
 
-  // On the web, its children's height as each frame lays them out, before
-  // the frame is painted (`follow`).
+  // Its children's height as they are laid out: on the web as each frame lays
+  // them out (`watchHeight`), and elsewhere by the view's own layout. One that
+  // only fades where it stands has no use for it.
+  const hear = useCallback(
+    (next: number) => {
+      if (!growing.current) follow(next)
+      else if (showing.current) grow(next)
+    },
+    [follow, grow]
+  )
+  const watches = Platform.OS === 'web' && typeof ResizeObserver !== 'undefined'
   useLayoutEffect(() => {
     const node = inner.current as unknown as HTMLElement | null
-    if (
-      Platform.OS !== 'web' ||
-      node == null ||
-      typeof ResizeObserver === 'undefined'
-    )
-      return
-    observing.current = true
-    const observer = new ResizeObserver(([entry]) => {
-      follow(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)
-    })
-    observer.observe(node, { box: 'border-box' })
-    return () => {
-      observer.disconnect()
-      observing.current = false
-    }
-  }, [drawn, follow])
-
+    if (still || !watches || node == null) return
+    return watchHeight(node, hear)
+  }, [drawn, hear, still, watches])
   const onLayout = (event: LayoutChangeEvent): void => {
-    const next = event.nativeEvent.layout.height
-    if (growing.current) {
-      if (showing.current) grow(next)
-      return
-    }
-    // On the web the observer has it already, frame by frame.
-    if (!observing.current) follow(next)
+    hear(event.nativeEvent.layout.height)
   }
 
   if (!drawn) return null
@@ -423,13 +462,17 @@ export function Reveal({
   // was below takes its place in this render, through its own `layout`.
   const leaving = !shown && !moving ? placeNow(inner.current) : undefined
   const room = autoAtRest ? 0 : ROOM
+  // On the web it is drawn once more as it goes, and only then has a fade:
+  // Reanimated would play it for one that goes with what holds it, too, in a
+  // copy over the page once that has shrunk away.
+  const fadesOut = !moving && (Platform.OS !== 'web' || !shown)
   return (
     <Animated.View
       testID={testID}
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      exiting={fadesOut ? FADE_OUT : undefined}
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[
@@ -438,6 +481,7 @@ export function Reveal({
           marginBottom: -gapAfter - room,
           marginHorizontal: -room
         },
+        room > 0 && through,
         !shown && { pointerEvents: 'none' },
         leaving,
         (moving || Platform.OS !== 'web') && animated
@@ -451,9 +495,10 @@ export function Reveal({
             paddingBottom: gapAfter + room,
             paddingHorizontal: room
           },
+          room > 0 && through,
           style
         ]}
-        onLayout={onLayout}
+        onLayout={still || watches ? undefined : onLayout}
       >
         {shown ? children : kept.current}
       </View>

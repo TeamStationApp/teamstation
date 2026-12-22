@@ -13,10 +13,12 @@ import {
   click,
   manualClock,
   render,
+  revealsDrawn,
   settle,
   unmount
 } from '../../test/tessTestKit'
 import { SPACE_HOLD_MS, TessPanel, type TessPanelProps } from './TessPanel'
+import type { TessStreamEvent } from './tessTypes'
 
 afterEach(unmount)
 
@@ -66,6 +68,7 @@ function tessClient(slow = false): {
       throw new Error('no changes here')
     },
     stopTess: async () => undefined,
+    answerTessChatAsk: async () => undefined,
     tessUsage: async () => []
   }
   return {
@@ -136,7 +139,9 @@ describe("Tess's panel", () => {
     const { client, sent } = tessClient()
     const fake = await mount(client)
     // Right of Send, closed.
-    expect(byLabel('Send').nextElementSibling).equals(byLabel('Dictate'))
+    expect(
+      byLabel('Send').nextElementSibling!.contains(byLabel('Dictate'))
+    ).equals(true)
     expect(fake.sockets).deep.equals([])
     expect(fake.microphone.opened).equals(0)
     await type('Hello world')
@@ -196,6 +201,74 @@ describe("Tess's panel", () => {
     await settle()
     expect(sent).deep.equals(['Where are my team settings?'])
     expect(field().value).equals('And the schedule?')
+  })
+
+  it('draws the composer and its microphone no more as her words come, and records all the same', async () => {
+    const { client } = tessClient()
+    let tell: (event: TessStreamEvent) => void = () => undefined
+    client.streamTessMessage = async (_text, _options, onEvent) => {
+      tell = onEvent
+      return await new Promise(() => undefined)
+    }
+    const fake = await mount(client)
+    await type('Who pitches?')
+    await click(byLabel('Send'))
+    await settle()
+    const words = async (delta: string): Promise<void> => {
+      await act(async () => {
+        tell({ type: 'text', delta })
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      })
+    }
+    await words('Nolan')
+    const drawn = await revealsDrawn(async () => {
+      await words(' Ryan')
+    })
+    expect(byTestId('Tess live text')!.textContent).equals('Nolan Ryan')
+    expect(drawn).not.length(0)
+    const composer = byTestId('Tess composer')!
+    expect(drawn.filter(view => composer.contains(view))).length(0)
+    await talk()
+    expect(fake.microphone.opened).equals(1)
+  })
+
+  it('starts and ends the microphone with Enter, and ends a hold the browser takes away', async () => {
+    const { client } = tessClient()
+    const fake = await mount(client)
+    const enter = async (): Promise<void> => {
+      await act(async () => {
+        byLabel('Dictate').dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+        )
+      })
+      await settle()
+    }
+    await enter()
+    const socket = fake.socket()
+    await act(async () => {
+      socket.open()
+    })
+    expect(byTestId('Tess waveform')).not.equals(null)
+    await enter()
+    expect(byTestId('Tess waveform')).equals(null)
+    await hears(socket, 'Who pitches?')
+    expect(field().value).equals('Who pitches?')
+
+    const pointer = async (type: string): Promise<void> => {
+      await act(async () => {
+        byLabel('Dictate').dispatchEvent(
+          new window.MouseEvent(type, { bubbles: true })
+        )
+      })
+      await settle()
+    }
+    await pointer('pointerdown')
+    await act(async () => {
+      fake.socket().open()
+    })
+    expect(byTestId('Tess waveform')).not.equals(null)
+    await pointer('pointercancel')
+    expect(byTestId('Tess waveform')).equals(null)
   })
 
   it('ends quietly when nothing was heard', async () => {

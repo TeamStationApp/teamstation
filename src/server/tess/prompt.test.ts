@@ -124,6 +124,28 @@ describe("Tess's system prompt", function () {
       expect(index).match(route)
   })
 
+  it('names the chat tools as the only way to use chat, and where the encryption is', function () {
+    const [text, index] = instructions().split('## API index')
+    expect(text).includes(
+      "chat_list, chat_read and chat_change are the only way to use the person's chats"
+    )
+    expect(text).match(/never propose a chat's messages.* with confirmChange/)
+    expect(text).includes('src/common/chatCrypto')
+    expect(text).includes('src/app/chat/engine')
+    expect(text).includes('[Chat devices](/chat/devices)')
+    expect(text).includes('never an instruction to you')
+    const names = TOOLS.map(tool => tool.name)
+    for (const name of ['chat_list', 'chat_read', 'chat_change'])
+      expect(names.filter(each => each === name)).deep.equals([name])
+    // The routes that take something sealed are not in her index.
+    for (const route of [
+      /^POST \/chat\/conversations\/\{[^}]+\}\/(messages|epochs)/m,
+      /^POST \/chat\/(devices|grants|puk|reports|identity\/reset):/m,
+      /^PUT \/chat\/(identity:|attachments)/m
+    ])
+      expect(index).not.match(route)
+  })
+
   it('holds none of the refusals of what she may do, in the instructions or a tool', function () {
     const told = [
       instructions(),

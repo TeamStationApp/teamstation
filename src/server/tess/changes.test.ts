@@ -23,6 +23,8 @@ const row = (values: Partial<Row>): Row => ({
   details: null,
   plays: null,
   clears: false,
+  kind: 'api',
+  after_chat: false,
   ...values
 })
 

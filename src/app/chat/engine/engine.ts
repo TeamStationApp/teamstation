@@ -658,6 +658,22 @@ export class ChatEngine {
     )
   }
 
+  /** Every chat's title, as `conversations` has it, reading no message. */
+  titles(): Map<string, string> {
+    return new Map(
+      [...this.memory.conversations.values()].map(state => [
+        state.summary.id,
+        this.titleOf(state)
+      ])
+    )
+  }
+
+  private titleOf({ members, summary }: ConversationState): string {
+    return (
+      summary.title ?? dmTitle(this.options.userId, members, summary.people)
+    )
+  }
+
   private item(state: ConversationState): ConversationListItem {
     const summary = state.summary
     let lastPost = {
@@ -704,9 +720,7 @@ export class ChatEngine {
     return {
       id: summary.id,
       kind: summary.kind,
-      title:
-        summary.title ??
-        dmTitle(this.options.userId, state.members, summary.people),
+      title: this.titleOf(state),
       scope: summary.scope,
       scopeName: summary.scopeName,
       lastSeq: Math.max(summary.lastSeq, state.newestSeq),

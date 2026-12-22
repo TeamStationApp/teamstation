@@ -564,6 +564,8 @@ export const SERVER_CODE_FILES = new Set([
   'server/tess/agent.js',
   'server/tess/attachments.js',
   'server/tess/changes.js',
+  'server/tess/chatAsks.js',
+  'server/tess/chatTools.js',
   'server/tess/compaction.js',
   'server/tess/conversation.js',
   'server/tess/denyList.js',

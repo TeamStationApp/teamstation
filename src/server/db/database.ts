@@ -1498,6 +1498,25 @@ export interface TessChangesTable {
   plays: number | null
   /** The body holds something to drop once the change ends (`secrets.ts`). */
   clears: Generated<boolean>
+  /** `chat`: the person's app runs it, sealed on their device (147tessChat). */
+  kind: Generated<'api' | 'chat'>
+  /** An `api` change proposed after a chat was read in the same turn. */
+  after_chat: Generated<boolean>
+}
+
+/**
+ * One thing Tess's turn asked the person's app to do with their chats
+ * (147tessChat). `box` is the app's answer, sealed to a key only that turn
+ * holds.
+ */
+export interface TessChatAsksTable {
+  id: string
+  user_id: string
+  /** The turn that asked, as its claim names it (`turn_owner`). */
+  turn: string
+  expires_at: Timestamp
+  outcome: string | null
+  box: Buffer | null
 }
 
 /**
@@ -2032,6 +2051,7 @@ export interface Database {
   teams: TeamsTable
   tess_attachments: TessAttachmentsTable
   tess_changes: TessChangesTable
+  tess_chat_asks: TessChatAsksTable
   tess_conversations: TessConversationsTable
   tess_messages: TessMessagesTable
   tess_usage_weeks: TessUsageWeeksTable
