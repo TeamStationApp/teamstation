@@ -7785,7 +7785,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
             'A person\u2019s request whose x-teamstation-protocol is below 9, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
             ' ' +
-            'No query preserves the totals response used by installed clients.',
+            'No query preserves the totals response used by installed clients. ' +
+            'Without `view`, the answer also carries `statFlags`, which counts the game\u2019s locked rules keep (stealing, hitBatter, bunting, balk, wildPitch, illegalPitch, homeRunLimit, sacrificeSlap, mba), and `teamLines`, a row per side `{ teamId, r, er, autoOuts }` of the runs charged to the fielding team rather than a pitcher (empty before the game is built). ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -8015,7 +8017,16 @@ export function openApiDocument(version: string): OpenApiDocument {
             'opponent and side. Each of `splits.batting` and ' +
             '`splits.pitching` lists only rows with that kind of line, ' +
             'newest first, each `{ split, line }`, its rates worked out the ' +
-            'same way as the totals.',
+            'same way as the totals. ERA divides by each game\u2019s locked ' +
+            'ERA innings where it has them. `statFlags`, before `splits`, ' +
+            'says which counts the rules of the games counted keep, and ' +
+            '`rates.mba` (hits plus times reached on error, per at-bat, over ' +
+            'the games whose rules use it) is there where they do. ' +
+            '`byOpponentDivision`, before `splits` and only when the games ' +
+            'span more than one opponent division class, is a row per class ' +
+            'and division `{ class, divisionId, divisionName, startAt, ab, h, ' +
+            'roe, mba }`. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
@@ -8031,6 +8042,20 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'integer' },
               description: 'Only games played in this calendar year'
+            },
+            {
+              name: 'opponentDivisionId',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Only games against a team of this division, as the game locked it'
+            },
+            {
+              name: 'opponentDivisionClass',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Only games against a division of this class, as the game locked it'
             }
           ],
           responses: {
@@ -11039,7 +11064,12 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'For members. Anybody else signed in is answered 403 ' +
             '`membersOnly`; a team that is not there (or merged into ' +
-            'another), 404.',
+            'another), 404. An array of lines, ERA by each game\u2019s locked ' +
+            'ERA innings, and `rates.mba` on a batting line whose games use ' +
+            'it. With `withFlags=true` the answer is `{ lines, statFlags }` ' +
+            'instead, each batting line with `byOpponentDivision` where its ' +
+            'games span more than one opponent division class. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             teamIdParam,
@@ -11060,6 +11090,13 @@ export function openApiDocument(version: string): OpenApiDocument {
                 "This team's lines that count in this division, and also its " +
                 `lines from games filed in this division. Here ${COUNTED_IN}. ` +
                 'Every division when unset'
+            },
+            {
+              name: 'withFlags',
+              in: 'query',
+              schema: { type: 'string', enum: ['true'] },
+              description:
+                'Answer `{ lines, statFlags }` rather than the array installed apps read'
             }
           ],
           responses: {
@@ -13175,7 +13212,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             `from visible games, the lines that count in this division: ${COUNTED_IN}. ` +
             "So the table takes in its teams' games filed in another division " +
             'of its season. Each name is full where the caller may read it and ' +
-            'shortened otherwise. Public discovery never receives this resource.',
+            'shortened otherwise. Public discovery never receives this resource. ' +
+            '`statFlags`, after `divisionId`, says which counts the rules of the division\u2019s games keep; ERA divides by each game\u2019s locked ERA innings; a batting line has `rates.mba` where its games use it, and `byOpponentDivision` where they span more than one opponent division class. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out) and `sacSlap` (sacrifice slaps), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             {

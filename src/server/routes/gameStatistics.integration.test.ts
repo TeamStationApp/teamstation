@@ -159,7 +159,13 @@ describe('unified box-score HTTP resource', function () {
   })
   it('preserves the default totals contract and checks historical parameters', async () => {
     const totals = await client.boxScore(gameId)
-    expect(totals).has.keys('batting', 'pitching', 'stats')
+    expect(totals).has.keys(
+      'batting',
+      'pitching',
+      'stats',
+      'statFlags',
+      'teamLines'
+    )
     for (const query of [
       'view=unknown',
       'at=1',

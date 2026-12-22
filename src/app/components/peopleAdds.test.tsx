@@ -15,6 +15,7 @@ import {
   asPublicGroup,
   type GroupDetail
 } from '../../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { AddPeopleScreen } from '../screens/AddPeopleScreen'
@@ -303,8 +304,14 @@ describe('the adds on people lists', function () {
           return { items: [], nextCursor: null, counts: { total: 0 } }
         },
         roster: typeof roster === 'function' ? roster : async () => roster,
-        teamStats: async () => [],
-        teamPitchingStats: async () => [],
+        teamStatsTable: async () => ({
+          lines: [],
+          statFlags: BASEBALL_STAT_FLAGS
+        }),
+        teamPitchingStatsTable: async () => ({
+          lines: [],
+          statFlags: BASEBALL_STAT_FLAGS
+        }),
         standings: async () => []
       }) as unknown as TeamStationClient
 
@@ -510,8 +517,14 @@ describe('the adds on people lists', function () {
       api.group = async () => found
       api.teamGamesPage = async (_id, query) => pageOfGames([], query)
       api.roster = async () => [admin, player]
-      api.teamStats = async () => []
-      api.teamPitchingStats = async () => []
+      api.teamStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
+      api.teamPitchingStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       api.standings = async () => []
       api.follows = async () => []
       await mount(

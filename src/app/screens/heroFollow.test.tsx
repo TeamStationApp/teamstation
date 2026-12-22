@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { TeamStationClient } from '../../common/api'
 import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GroupScreen } from './GroupScreen'
@@ -83,8 +84,14 @@ function client(
   // A member's private lists, which this test does not look at.
   api.teamGamesPage = async (_id, query) => pageOfGames([], query)
   api.roster = async () => []
-  api.teamStats = async () => []
-  api.teamPitchingStats = async () => []
+  api.teamStatsTable = async () => ({
+    lines: [],
+    statFlags: BASEBALL_STAT_FLAGS
+  })
+  api.teamPitchingStatsTable = async () => ({
+    lines: [],
+    statFlags: BASEBALL_STAT_FLAGS
+  })
   api.divisionGamesPage = async (_id, query) => pageOfGames([], query)
   api.divisionTeams = async () => []
   api.standings = async () => []

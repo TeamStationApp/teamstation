@@ -9,6 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
+import { drawnFade } from '../../test/drawnFade'
 import { useMovedTransition, useReorderedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
@@ -316,6 +317,42 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(midway).lessThan(52)
     await wait(300)
     expect(heightOf()).equals('auto')
+  })
+
+  it('asked to grow once drawn, grows in CSS keyframes that start with the first frame drawn, then stands at its children’s height', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} growsOnceDrawn>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    // Nothing is timed from this commit: the keyframes grow it from nothing
+    // as it fades in, from the frame that first draws it, however long that
+    // frame takes to lay out.
+    expect(drawnFade(outer())).deep.include({ from: 0, to: 1, duration: 220 })
+    expect(heightOf()).equals('52px')
+    expect(opacityOf()).equals(1)
+    await drawnFade(outer())!.end()
+    await wait(40)
+    expect(heightOf()).equals('auto')
+    expect(drawnFade(outer())).equals(null)
+  })
+
+  it('not asked to grow once drawn, grows as timed from the commit, with no keyframes', async () => {
+    await prefer(false)
+    restore = laidOutAsDrawn({ r: 52 })
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    expect(drawnFade(outer())).equals(null)
+    expect(parseFloat(heightOf())).lessThan(26)
   })
 
   it('grows once its children are laid out in a later render, when they were not as it came', async () => {
