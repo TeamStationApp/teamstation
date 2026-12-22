@@ -40,13 +40,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // Back, Back from a conversation's info brings the list back at its top.
-  quarantine: {
-    reason:
-      'The chat list loses its place after a conversation and its info: TeamStationApp/teamstation#450',
-    since: '2026-11-30',
-    scenarios: ['list-offset-survives-return']
-  },
   scenarios: {
     'messages-readable': async ctx => {
       assert.deepEqual(
