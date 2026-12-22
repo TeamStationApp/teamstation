@@ -207,14 +207,14 @@ describe('schedule preview routes', function () {
     ).equals(403)
     // An installed app from before exhibition games left the Auto-Scheduler
     // sends no supportsRunInput, and is told to update.
-    for (const old of ['full', { mode: 'full', supportsRunInput: false }]) {
-      const refused = await build(old)
-      expect(refused.status, JSON.stringify(old)).equals(410)
-      expect(JSON.stringify(refused.body)).includes(
-        'Update the app or open TeamStation on the web to build schedules.'
-      )
-    }
+    const refused = await build({ mode: 'full', supportsRunInput: false })
+    expect(refused.status).equals(410)
+    expect(JSON.stringify(refused.body)).includes(
+      'Update the app or open TeamStation on the web to build schedules.'
+    )
     for (const bad of [
+      // Not an object: refused before the app's version is read.
+      'full',
       { mode: 'some' },
       { mode: 'full', existing: 'keep' },
       { mode: 'full', teamIds: [w.fx.teams.Hawks] },

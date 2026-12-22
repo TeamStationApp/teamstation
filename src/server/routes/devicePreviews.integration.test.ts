@@ -133,8 +133,13 @@ describe('device preview lifecycle', function () {
       expect(unkeyed(preview.options[0].games)).deep.equals(
         unkeyed(result.options[0].games)
       )
+      // Each row as sent, with the two keys an installed app still reads.
       expect(preview.options[0].fairness).deep.equals(
-        result.options[0].fairness
+        result.options[0].fairness.map(row => ({
+          ...row,
+          exhibitionTeam: false,
+          exhibitionGames: 0
+        }))
       )
       expect(
         await (await f.h.request('PUT', path, result, 101)).json()
