@@ -41,9 +41,10 @@ export function Modal(props: AppModalProps): React.ReactElement {
   const claimed = useScreenClaimed()
   const shown = visible && (claims || !claimed)
   const dismissing = useHeldUntilDismissed(presence, shown, claims)
-  useFocusGivenBack(shown)
+  const dialog = useFocusGivenBack(shown)
   return (
     <NativeModal
+      ref={dialog}
       {...rest}
       visible={shown}
       onDismiss={() => {
@@ -55,24 +56,64 @@ export function Modal(props: AppModalProps): React.ReactElement {
 }
 
 /**
- * In a browser, gives the focus back to what had it before the modal, as soon
- * as the modal starts to leave, and without scrolling to it: react-native-web
- * gives it back only once the modal has gone, bringing into view a control
- * that what was chosen may have moved off the screen since.
+ * In a browser, gives the focus back to what had it before the modal, once,
+ * as the modal starts to leave and without scrolling to it. react-native-web
+ * does so only once the modal has gone, bringing it into view: by then it can
+ * be far from what is being pressed, which it would scroll away and take the
+ * focus from. Answers the modal's `ref`.
  */
-function useFocusGivenBack(shown: boolean): void {
+function useFocusGivenBack(
+  shown: boolean
+): React.RefObject<React.ComponentRef<typeof NativeModal> | null> {
+  const dialog = useRef<React.ComponentRef<typeof NativeModal>>(null)
   const opener = useRef<HTMLElement | null>(null)
-  // Before react-native-web's own effect takes the focus into the modal.
+  const keepTheirs = useRef<(() => void) | undefined>(undefined)
+  // Before the modal's own effects, which may take the focus into it.
   useLayoutEffect(() => {
     if (Platform.OS === 'web' && shown)
       opener.current = document.activeElement as HTMLElement | null
   }, [shown])
-  // And after its effect that keeps it there has let go.
   useEffect(() => {
-    if (shown) return
-    opener.current?.focus({ preventScroll: true })
-    opener.current = null
+    if (Platform.OS !== 'web' || !shown) return
+    const trap = trapOf(dialog.current)
+    // Shown again before it has gone, it is no longer leaving.
+    if (trap != null) trap.inert = false
+    keepTheirs.current?.()
+    // After react-native-web's effect, so this is what it will give the
+    // focus to: nothing, when a field in the modal has already taken it.
+    const theirs = document.activeElement as HTMLElement | null
+    return () => {
+      // The trap holds the focus until the modal has gone, but not in what
+      // is inert.
+      if (trap != null) trap.inert = true
+      opener.current?.focus({ preventScroll: true })
+      opener.current = null
+      if (trap != null && theirs != null && !trap.contains(theirs))
+        keepTheirs.current = dropFocusOnceGone(theirs, trap)
+    }
   }, [shown])
+  return dialog
+}
+
+/**
+ * Drops the one call of `node.focus` that react-native-web makes as `trap`
+ * goes from the page. Any made before that focuses it as ever. Answers what
+ * lets that call through after all.
+ */
+function dropFocusOnceGone(node: HTMLElement, trap: HTMLElement): () => void {
+  const keep = (): void => {
+    Reflect.deleteProperty(node, 'focus')
+  }
+  node.focus = options => {
+    if (trap.isConnected) HTMLElement.prototype.focus.call(node, options)
+    else keep()
+  }
+  return keep
+}
+
+/** What react-native-web keeps the focus in: the element around the modal. */
+function trapOf(dialog: unknown): HTMLElement | null {
+  return (dialog as HTMLElement | null)?.parentElement ?? null
 }
 
 /**
