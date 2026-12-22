@@ -529,6 +529,61 @@ describe('migrations', function () {
     await migrateUp(pool, migrations)
   })
 
+  it('makes a TBD placeholder an ordinary one of its season’s league when 156 goes down', async () => {
+    await migrateUp(pool, migrations)
+    await pool.query(
+      `insert into leagues(id, name) values ('lea_open_sides', 'Demo League')`
+    )
+    await pool.query(
+      `insert into seasons(id, name, year, starts_on, ends_on, league_id)
+      values ('sea_open_sides', 'Demo Season', 2027, '2027-03-01', '2027-05-31', 'lea_open_sides')`
+    )
+    await pool.query(
+      `insert into teams(id, name, kind, created_from, custodian_type, custodian_id)
+      values ('tem_open_sides', 'TBD', 'external', 'openSide', 'season', 'sea_open_sides')`
+    )
+    await pool.query(
+      `insert into season_team_parents(season_id, team_id)
+      values ('sea_open_sides', 'tem_open_sides')`
+    )
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '156openGameSides'
+    ])
+    expect(
+      (
+        await pool.query(
+          `select league_id, created_from, kind from teams where id = 'tem_open_sides'`
+        )
+      ).rows
+    ).deep.equals([
+      { league_id: 'lea_open_sides', created_from: 'manual', kind: 'external' }
+    ])
+    const refused = await pool
+      .query(
+        `update teams set created_from = 'openSide' where id = 'tem_open_sides'`
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      )
+    expect(refused).property('code', '23514')
+    // The league check of 050 is back for every team, a placeholder too.
+    const mismatch = await pool
+      .query(`update teams set league_id = null where id = 'tem_open_sides'`)
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      )
+    expect(mismatch).property('code', '23514')
+    await pool.query(
+      `delete from season_team_parents where team_id = 'tem_open_sides'`
+    )
+    await pool.query(`delete from teams where id = 'tem_open_sides'`)
+    await pool.query(`delete from seasons where id = 'sea_open_sides'`)
+    await pool.query(`delete from leagues where id = 'lea_open_sides'`)
+    await migrateUp(pool, migrations)
+  })
+
   it('creates the tables the app expects', async function () {
     const { rows } = await pool.query<{ tablename: string }>(
       "select tablename from pg_tables where schemaname = 'public'"
