@@ -164,7 +164,9 @@ describe('the text field while it is typed into', function () {
     expect(input().value).equals('')
     expect(document.activeElement).equals(input())
     expect(focuses, 'no onFocus for a keyboard Clear').equals(1)
-    // Leaving the field and coming back is focus from outside again.
+    // Leaving the field, once its Clear has faded away, and coming back is
+    // focus from outside again.
+    await settle(250)
     await act(async () => {
       document
         .querySelector<HTMLButtonElement>('[data-testid="elsewhere"]')!
