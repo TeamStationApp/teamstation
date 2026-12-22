@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
+import { MediaTilesChat, platformOf } from '../../../rigs/chat/mediaTilesChat'
+import { attachmentMotion } from '../../../rigs/chat/mediaTilesMotion'
+import {
+  mediaWorld,
+  photo,
+  practiceClip,
+  textFile
+} from '../../../rigs/chat/mediaTilesWorld'
+import { chatAppKind } from '../../../rigs/chat/messageLinkUi'
+
+const PHONE = { width: 390, height: 844 }
+const DESKTOP = { width: 1280, height: 900 }
+
+/**
+ * Pictures of the staged files, the posted ones, a tap on a posted photo and
+ * the drop overlay, with one fixture and one framing, for before and after.
+ */
+async function captureAt(
+  ctx: HarnessContext,
+  pass: string,
+  size?: { width: number; height: number }
+): Promise<void> {
+  const world = await mediaWorld(ctx)
+  try {
+    const room = await world.room(['B'])
+    const { engine } = await world.engine('B')
+    const chat = await MediaTilesChat.start(ctx, world, { size })
+    const shot = async (name: string): Promise<void> => {
+      await chat.m.waitForAnimationToEnd({ timeout: 3000 })
+      writeFileSync(ctx.artifact(`${name}.png`), await chat.m.screenshot())
+    }
+    const portrait = photo('portrait.jpg', 600, 900, 40)
+    const landscape = photo('landscape.jpg', 900, 600, 140)
+    const clip = await practiceClip(ctx)
+
+    await chat.open(room)
+    if (chat.web != null) {
+      await chat.dragFile('over', 'notes.txt')
+      await delay(500)
+      await shot(`drop-overlay-${pass}`)
+      await chat.dragFile('away', 'notes.txt')
+      await delay(400)
+    }
+    let staged = 0
+    for (const file of [portrait, landscape, clip]) {
+      await chat.pick(file)
+      await chat.stagedCount(++staged)
+    }
+    if (chat.web != null) {
+      await chat.dragFile(
+        'drop',
+        'a-very-long-file-name-for-the-season-schedule-final-v3.txt'
+      )
+      await chat.stagedCount(++staged)
+    }
+    await delay(800)
+    await shot(`tray-${pass}`)
+    for (; staged > 0; staged--) {
+      await chat.removeFirst()
+      await chat.stagedCount(staged - 1)
+    }
+
+    const sent = await engine.attach(
+      room,
+      [portrait, landscape, clip, textFile('practice-lineup.txt')],
+      'Tiles for the season album: the far field, the dugout and the warm up.'
+    )
+    assert(sent != null, 'The posted files must be sent')
+    const id = 'chat-message-' + sent.id
+    await chat.shown({ id }, 30000)
+    // Every picture has decrypted before the capture.
+    await delay(5000)
+    await shot(`posted-${pass}`)
+    const single = await engine.attach(room, [portrait], 'One photo')
+    assert(single != null, 'The posted photo must be sent')
+    await chat.shown({ id: 'chat-message-' + single.id }, 30000)
+    await delay(4000)
+    await chat.m.tapOn(
+      chat.web == null
+        ? {
+            text: '^(Open )?portrait\\.jpg$',
+            childOf: { id: 'chat-message-' + single.id }
+          }
+        : {
+            css: `[data-testid="chat-message-${single.id}"] [aria-label$="portrait.jpg"]`
+          }
+    )
+    await delay(1500)
+    await shot(`viewer-${pass}`)
+    await chat.web?.close()
+  } finally {
+    await world.stop()
+  }
+}
+
+async function capture(ctx: HarnessContext): Promise<void> {
+  if (platformOf(ctx) !== 'web') {
+    await captureAt(ctx, 'phone')
+    return
+  }
+  await captureAt(ctx, '390', PHONE)
+  await captureAt(ctx, 'desktop', DESKTOP)
+}
+
+/**
+ * Every state change around attachments, the composer band and the history.
+ * `GATED_THROUGH` (e2e/rigs/chat/motionAudit.ts) says whose changes must
+ * move; the rest are written to `<pass>-motion-audit.json`.
+ */
+async function motion(ctx: HarnessContext): Promise<void> {
+  const platform = platformOf(ctx)
+  if (platform !== 'web') {
+    await attachmentMotion(ctx, { pass: platform })
+    return
+  }
+  await attachmentMotion(ctx, { pass: '390', size: PHONE })
+  await attachmentMotion(ctx, { pass: '1280', size: DESKTOP })
+}
+
+/** The same with Reduce Motion on: the browser's, or the phone's own. */
+async function motionReduced(ctx: HarnessContext): Promise<void> {
+  const platform = platformOf(ctx)
+  if (platform !== 'web') {
+    await attachmentMotion(ctx, {
+      pass: `${platform}-reduced`,
+      reduced: true,
+      around: async (chat, steps) => {
+        await withReduceMotion(
+          chat.m,
+          ctx.app(chatAppKind(platform)),
+          steps,
+          platform
+        )
+      }
+    })
+    return
+  }
+  await attachmentMotion(ctx, {
+    pass: '390-reduced',
+    size: PHONE,
+    reduced: true
+  })
+  await attachmentMotion(ctx, {
+    pass: '1280-reduced',
+    size: DESKTOP,
+    reduced: true
+  })
+}
+
+export default defineHarness({
+  id: 'messaging/chat/media-tiles',
+  title:
+    'Photos, videos and files come and go in the draft and the history without a snap',
+  kind: 'e2e',
+  covers: [
+    'src/app/chat/AttachmentView.tsx',
+    'src/app/chat/MessageBubble.tsx',
+    'src/app/chat/Composer.tsx',
+    'src/app/chat/ConversationScreen.tsx',
+    'src/app/chat/ChatLinkPreviewCard.tsx',
+    'src/app/chat/PinnedMessage*',
+    'src/app/chat/ChatAttentionControl.tsx',
+    'src/app/chat/ChatActionOverlay.tsx',
+    'src/app/chat/ChatBlockConfirmation.tsx',
+    'src/app/chat/BlockedPeople.tsx',
+    'src/app/chat/ChatOverlayHost.tsx',
+    'src/app/chat/ChatDropTarget.tsx',
+    'src/app/chat/chatFiles.ts',
+    'src/app/chat/chatFiles.native.ts',
+    'src/app/chat/ChatVideo.tsx',
+    'src/app/chat/ChatVideo.native.tsx',
+    'src/common/chatContent.ts',
+    'src/app/components/Reveal.tsx'
+  ],
+  stack: 'isolated',
+  fixtures: ['web-chat'],
+  exclusive: true,
+  surfaces: {
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['video'], codecs: ['h264'] }
+    },
+    'ios-app': {
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'never' }]
+    },
+    'android-app': {
+      devices: [{ role: 'phone', needs: ['android-phone'], simulator: 'never' }]
+    }
+  },
+  // The phone's own Reduce Motion is set and put back.
+  scenarioNeeds: { 'attachment-motion-reduced': ['appearance'] },
+  services: [],
+  apps: ['teamstation-ios', 'teamstation-android'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 30,
+  guards: [],
+  // Their failures are injected inside the scenarios, as request rules.
+  faults: [],
+  manual: false,
+  sendsNoMail: true,
+  scenarios: {
+    capture,
+    'attachment-motion': motion,
+    'attachment-motion-reduced': motionReduced
+  }
+})

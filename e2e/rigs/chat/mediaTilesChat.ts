@@ -1,0 +1,332 @@
+/** The reader's app, on a phone or in a browser, one action a method. */
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import type { OutgoingFile } from '../../../src/app/chat/engine/send'
+import { dismissNotificationAskOn } from '../../../src/test/notificationAsk'
+import type { HarnessContext, WebSession } from '../../core/spec'
+import { appLink, openInApp } from '../app/pointAtStack'
+import {
+  exactText,
+  flattenPublicHierarchy,
+  type PublicNode,
+  tapImportedPhoto,
+  until
+} from '../chat2Maestro'
+import type { MediaWorld } from './mediaTilesWorld'
+import {
+  chatAppKind,
+  type ChatDevice,
+  chatLinkUi,
+  revealChatTarget
+} from './messageLinkUi'
+
+export type Platform = 'ios' | 'android' | 'web'
+type Bounds = NonNullable<PublicNode['bounds']>
+
+export function platformOf(ctx: HarnessContext): Platform {
+  return ctx.surface === 'ios-app'
+    ? 'ios'
+    : ctx.surface === 'android-app'
+      ? 'android'
+      : 'web'
+}
+
+export class MediaTilesChat {
+  private staged = 0
+
+  private constructor(
+    readonly ctx: HarnessContext,
+    readonly world: MediaWorld,
+    readonly m: ChatDevice,
+    readonly web: WebSession | undefined,
+    readonly platform: Platform
+  ) {}
+
+  /** Signs A in and links the app's own chat device. */
+  static async start(
+    ctx: HarnessContext,
+    world: MediaWorld,
+    options: {
+      size?: { width: number; height: number }
+      reduced?: boolean
+    } = {}
+  ): Promise<MediaTilesChat> {
+    const platform = platformOf(ctx)
+    const ui = await chatLinkUi(
+      ctx,
+      world.f,
+      await world.engine('A'),
+      platform,
+      { h264: true, reducedMotion: options.reduced === true }
+    )
+    if (ui.web != null && options.size != null)
+      await ui.web.resize(options.size)
+    await ui.enter()
+    await dismissNotificationAskOn(ui.m, 3000)
+    return new MediaTilesChat(ctx, world, ui.m, ui.web, platform)
+  }
+
+  get phone(): boolean {
+    return this.web == null
+  }
+
+  async go(path: string): Promise<void> {
+    if (this.web != null)
+      await this.m.openLink({ link: this.world.f.origin + path })
+    else {
+      assert(this.platform !== 'web')
+      await openInApp(
+        this.m,
+        this.ctx.app(chatAppKind(this.platform)),
+        appLink(path)
+      )
+    }
+  }
+
+  /** Opens a conversation and waits for its history to come to rest. */
+  async open(conversationId: string): Promise<void> {
+    await this.go('/chat/' + encodeURIComponent(conversationId))
+    await this.shown({ id: 'chat-message-history' }, 60000)
+    await delay(1500)
+  }
+
+  async shown(target: Record<string, unknown>, timeout = 15000): Promise<void> {
+    await this.m.assertVisible({ ...target, timeout })
+  }
+
+  async gone(target: Record<string, unknown>, timeout = 15000): Promise<void> {
+    await until(
+      async () =>
+        await this.m.assertNotVisible({ ...target, timeout: 500 }).then(
+          () => true as const,
+          () => undefined
+        ),
+      `${JSON.stringify(target)} to go`,
+      timeout
+    )
+  }
+
+  async sees(
+    target: Record<string, unknown>,
+    timeout: number
+  ): Promise<boolean> {
+    return await this.m.assertVisible({ ...target, timeout }).then(
+      () => true,
+      () => false
+    )
+  }
+
+  /** Taps a control by its words or its accessible name. */
+  async tap(words: string, timeout = 15000): Promise<void> {
+    await this.m.tapOn({ text: exactText(words), timeout })
+  }
+
+  async tapId(id: string, timeout = 15000): Promise<void> {
+    await this.m.tapOn({ id, timeout })
+  }
+
+  async type(text: string): Promise<void> {
+    await this.tapId('chat-composer')
+    await this.m.inputText({ text, keyPress: this.platform === 'android' })
+  }
+
+  async send(): Promise<void> {
+    if (this.platform === 'ios')
+      await this.m.tapOn({ id: 'chat-send', enabled: true })
+    else await this.tap('Send')
+  }
+
+  /** Where a view is on the screen now. */
+  async bounds(id: string): Promise<Bounds | undefined> {
+    if (this.web != null)
+      return await this.web.page.evaluate(testId => {
+        const nodes = Array.from(
+          document.querySelectorAll('[data-testid="' + testId + '"]')
+        ).map(node => node.getBoundingClientRect())
+        const box = nodes.find(rect => rect.width > 0 && rect.height > 0)
+        return box === undefined
+          ? undefined
+          : { x: box.x, y: box.y, width: box.width, height: box.height }
+      }, id)
+    return flattenPublicHierarchy(await this.m.hierarchy()).find(
+      node => node.id === id && node.bounds != null
+    )?.bounds
+  }
+
+  /** Scrolls the history: `by` points towards older messages. */
+  async scrollUp(by: number): Promise<void> {
+    const history = await this.bounds('chat-message-history')
+    const band = await this.bounds('chat-composer-band')
+    assert(history != null && band != null, 'The history must be on screen')
+    const x = Math.round(history.x + history.width / 2)
+    if (this.web != null) {
+      const { mouse } = this.web.page
+      await mouse.move(x, Math.round(history.y + history.height / 2))
+      await mouse.wheel({ deltaY: -by })
+      await delay(300)
+      return
+    }
+    const top = history.y + (band.y - history.y) * 0.3
+    const span = (band.y - top) * 0.8
+    let left = Math.abs(by)
+    while (left > 4) {
+      const move = Math.min(span, left)
+      const from = by > 0 ? top : top + span
+      await this.m.dragAndDrop({
+        from: { point: `${x},${Math.round(from)}` },
+        to: { point: `${x},${Math.round(from + Math.sign(by) * move)}` },
+        holdDuration: 10,
+        duration: 400
+      })
+      left -= move
+    }
+    await delay(500)
+  }
+
+  /** Scrolls up until Go to latest shows. */
+  async leaveLatest(): Promise<void> {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (await this.sees({ id: 'chat-jump-latest' }, 800)) return
+      await this.scrollUp(500)
+    }
+    assert.fail('Go to latest must show once the reader is further up')
+  }
+
+  async toLatest(): Promise<void> {
+    if (await this.sees({ id: 'chat-jump-latest' }, 800)) {
+      await this.tapId('chat-jump-latest')
+      await this.gone({ id: 'chat-jump-latest' })
+      await delay(500)
+    }
+  }
+
+  /** Brings a message's top to `y`, within what one more drag can tell. */
+  async placeTop(messageId: string, y: number): Promise<void> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const box = await this.bounds('chat-message-' + messageId)
+      if (box == null) {
+        await this.scrollUp(400)
+        continue
+      }
+      if (Math.abs(box.y - y) <= 6) return
+      await this.scrollUp(y - box.y)
+    }
+    assert.fail('The message must reach its place under the header')
+  }
+
+  /** Opens a message's menu from the message itself. */
+  async menu(messageId: string): Promise<void> {
+    const id = 'chat-message-' + messageId
+    if (this.web != null) {
+      const css = `[data-testid="${id}"]`
+      await this.m.hoverOn({ css, timeout: 15000 })
+      await this.m.tapOn({
+        css: `${css} [aria-label="More message actions"]`,
+        timeout: 15000
+      })
+    } else {
+      const bubble = 'chat-bubble-' + messageId
+      if ((await this.bounds(bubble)) == null)
+        await this.m.scrollUntilVisible({
+          element: { id },
+          direction: 'UP',
+          timeout: 20000
+        })
+      await revealChatTarget(this.m, node => node.id === bubble)
+      await this.m.longPressOn({ id: bubble })
+    }
+    await delay(600)
+  }
+
+  async closeMenu(): Promise<void> {
+    if (this.web != null) await this.m.pressKey({ key: 'Escape' })
+    else if (this.platform === 'android') await this.m.back()
+    else await this.m.tapOnPoint({ point: '5%,15%' })
+  }
+
+  /** Picks one photo through Attach and Photos. Each is the library's newest. */
+  async pick(file: OutgoingFile): Promise<void> {
+    const path = join(this.ctx.runDir, `pick-${++this.staged}-${file.fileName}`)
+    writeFileSync(path, file.bytes)
+    if (this.web != null) {
+      await this.tapId('chat-attachment-toggle')
+      const [chooser] = await Promise.all([
+        this.web.page.waitForFileChooser(),
+        this.tap('Photos')
+      ])
+      await chooser.accept([path])
+      return
+    }
+    await this.m.addMedia({ files: [path] })
+    await this.tapId('chat-attachment-toggle')
+    await this.tap('Photos')
+    await tapImportedPhoto(this.m, this.platform)
+    if (await this.sees({ text: '^(Add|Done)$' }, 800))
+      await this.m.tapOn({ text: '^(Add|Done)$' })
+  }
+
+  /** Waits for `count` staged files, by their Remove controls. */
+  async stagedCount(count: number): Promise<void> {
+    await until(
+      async () => {
+        const found =
+          this.web != null
+            ? await this.web.page.$$eval(
+                '[data-testid="chat-attachment-chip"]',
+                nodes => nodes.length
+              )
+            : flattenPublicHierarchy(await this.m.hierarchy()).filter(node =>
+                /^Remove .+/.test(node.text ?? '')
+              ).length
+        return found === count ? true : undefined
+      },
+      `${count} staged file(s)`,
+      30000
+    )
+  }
+
+  async removeFirst(): Promise<void> {
+    await this.m.tapOn({ text: '^Remove .+', index: 0 })
+  }
+
+  /** Drags a file over the pane, and then away or down on to it. */
+  async dragFile(kind: 'over' | 'away' | 'drop', name: string): Promise<void> {
+    assert(this.web != null)
+    await this.web.page.evaluate(
+      (what, fileName) => {
+        const pane = document.querySelector('[data-testid="chat-drop-target"]')!
+        const transfer = new DataTransfer()
+        transfer.items.add(
+          new File(['Practice notes'], fileName, { type: 'text/plain' })
+        )
+        const at = { bubbles: true, cancelable: true, dataTransfer: transfer }
+        pane.dispatchEvent(
+          new DragEvent(
+            what === 'over'
+              ? 'dragenter'
+              : what === 'away'
+                ? 'dragleave'
+                : 'drop',
+            at
+          )
+        )
+      },
+      kind,
+      name
+    )
+  }
+
+  /** Back, by the header's button or Android's own. */
+  async back(): Promise<void> {
+    if (this.platform === 'android') await this.m.back()
+    else await this.tap('Back')
+  }
+
+  /** The iPhone's drag back from the left edge, slow enough to watch. */
+  async dragBack(): Promise<void> {
+    await this.m.swipe({ start: '0%,50%', end: '92%,50%', duration: 3000 })
+  }
+}
