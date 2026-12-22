@@ -15,6 +15,7 @@ import {
   TEN_FIELDER_RULES,
   tenFielderSetup
 } from '../../test/replayGameFixture'
+import { expandedGameStatLines } from './expandedStats'
 import { gameStatLines } from './gumboStats'
 
 /**
@@ -39,6 +40,13 @@ describe('replay box score against the stats builder', function () {
     if (result.kind !== 'lines') throw new Error(result.detail)
     // The game and the builder both name a player by their scoring id.
     const built = new Map(result.lines.map(line => [line.gumboId, line]))
+    const detailed = expandedGameStatLines(
+      stored.plays,
+      { homeTeamId: REPLAY_TEAMS.home.id, awayTeamId: REPLAY_TEAMS.away.id },
+      known
+    )
+    if (detailed.kind !== 'lines') throw new Error(detailed.detail)
+    const expanded = new Map(detailed.lines.map(line => [line.gumboId, line]))
     let batters = 0
     let pitchers = 0
     for (const side of [box.away, box.home]) {
@@ -81,6 +89,12 @@ describe('replay box score against the stats builder', function () {
           other.pitch_er,
           other.pitch_bb,
           other.pitch_k
+        ])
+        expect(line.lbfp, line.name).a('number')
+        const { extra } = expanded.get(line.id)!
+        expect([line.pc, line.lbfp], line.name).deep.equals([
+          extra.pitches,
+          extra.lbfp
         ])
       }
     }

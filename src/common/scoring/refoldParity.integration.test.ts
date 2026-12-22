@@ -28,8 +28,9 @@ import { type GameSetup, type GameState, setupOf, type Side } from './state'
  * Baseball parity: every game fixture folds to the same plays, linescore,
  * scoreboard, stat lines, Gumbo documents and state with the engine at the
  * fork point (`git merge-base HEAD origin/develop`) as with this one, less
- * the fields that carry the game's rules. Both engines are called with the
- * same arguments, rules included: an engine that predates them ignores them.
+ * the fields that carry the game's rules and a pitching line's count of the
+ * pitches to his last batter. Both engines are called with the same
+ * arguments, rules included: an engine that predates them ignores them.
  *
  * The fork point's `src/common` is exported to `.refoldBase/` at the root of
  * the checkout and loaded from there, so each engine builds its own game,
@@ -362,6 +363,17 @@ function withoutRuleFields(state: GameState): unknown {
 }
 
 /**
+ * The stat lines less each pitcher's count of the pitches to his last batter
+ * (LBFP), which an engine that predates it does not give.
+ */
+function withoutLastBatter(lines: ReturnType<typeof statLines>): unknown {
+  return Object.keys(lines.pitching).reduce<unknown>(
+    (kept, id) => without(kept, ['pitching', id, 'toLastBatter']),
+    lines
+  )
+}
+
+/**
  * The Gumbo an engine would store for a finished play, or why it refuses
  * one: an imported game can end on a play with no result, which neither
  * engine writes.
@@ -394,8 +406,10 @@ function comparable(
     plays: state.liveData.plays,
     linescore: state.liveData.linescore,
     scoreboard: engine.scoreboardOfGame(state),
-    statLines: engine.statLines(
-      currentPlay == null ? allPlays : [...allPlays, currentPlay]
+    statLines: withoutLastBatter(
+      engine.statLines(
+        currentPlay == null ? allPlays : [...allPlays, currentPlay]
+      )
     ),
     documents: allPlays.map(play => documentOrRefusal(engine, state, play)),
     state: withoutRuleFields(state)
