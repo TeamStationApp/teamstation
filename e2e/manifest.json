@@ -1731,6 +1731,45 @@
       "file": "e2e/tests/account/settings/delete-account.e2e.ts"
     },
     {
+      "id": "account/settings/division-hard-hit#speed",
+      "title": "A division’s administrator sets the speed its hard-hit balls are counted by, and it stays set",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/HardHitSpeedRow.tsx",
+        "src/app/components/settings/SettingStepperRow.tsx",
+        "src/common/hardHit.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "account/settings/division-hard-hit",
+      "file": "e2e/tests/account/settings/division-hard-hit.e2e.ts"
+    },
+    {
       "id": "account/settings/emails#add-replace-primary",
       "title": "A person adds, confirms, makes primary and replaces an e-mail address on Account",
       "kind": "e2e",

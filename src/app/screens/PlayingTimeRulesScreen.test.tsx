@@ -103,6 +103,10 @@ function control(label: string): HTMLElement {
   expect(node, label).not.equals(undefined)
   return node!
 }
+/** How faint a stepper's − or + is drawn, apart from its row. */
+const signOpacity = (label: string): string =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"] > div`)!.style
+    .opacity
 function disabled(label: string): boolean {
   const node = control(label)
   return (
@@ -576,6 +580,10 @@ describe('Playing Time Rules screen', function () {
     for (let i = 0; i < 4; i++) await press('Increase Max Sits Per Game')
     expect(stepped('Max Sits Per Game: 3')).equals('3')
     expect(disabled('Increase Max Sits Per Game')).equals(true)
+    // The + faded to its end, and the − back from its own.
+    await settle(250)
+    expect(signOpacity('Increase Max Sits Per Game')).equals('0.35')
+    expect(signOpacity('Decrease Max Sits Per Game')).equals('1')
 
     for (let i = 0; i < 3; i++) await press('Increase Max Innings per Position')
     expect(stepped('Max Innings per Position: 6')).equals('6')
