@@ -77,7 +77,7 @@ export async function settled(phone: Phone): Promise<DeviceLayout> {
  * own password form, and its screen measured: iOS's from its hierarchy's
  * root, Android's from the device, whose root has no box.
  */
-async function signedIn(
+export async function signedIn(
   ctx: HarnessContext,
   role: 'member' | 'coach',
   lines: string[]

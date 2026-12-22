@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import type { LayoutChangeEvent } from 'react-native'
 
 import { usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
@@ -318,6 +319,33 @@ describe('the pinned head in a browser', function () {
     await select('schedule', true)
     await setScroll(named('scroller').scrollTop)
     expect(named('card').style.top).equals(`${HEADER}px`)
+  })
+
+  it('brings a view of the content back under the pills, eased or at once, only when it has gone up under them', async function () {
+    await mount()
+    const show = async (animated: boolean): Promise<void> => {
+      await act(async () => {
+        head!.content.show!(named('content') as never, animated)
+      })
+    }
+    await setScroll(PIN_AT)
+    await show(false)
+    expect(scrollTop).equals(PIN_AT)
+    await setScroll(900)
+    await show(false)
+    expect(scrollTop).equals(PIN_AT)
+    expect(named('pills').style.top).equals(`${HEADER}px`)
+    await setScroll(900)
+    const eased: unknown[] = []
+    named('scroller').scroll = (to: unknown) => {
+      eased.push(to)
+    }
+    await show(true)
+    expect(eased).deep.equals([{ top: PIN_AT, behavior: 'smooth' }])
+    // Ahead of its last scroll as the content resizes: not put back.
+    scrollTop = 600
+    await rerender({ ready: true })
+    expect(scrollTop).equals(600)
   })
 
   it('takes the head up with the content, and back down to the top', async function () {
@@ -637,6 +665,41 @@ describe('the pinned head in a browser', function () {
     } finally {
       LAYOUT.content.height = height
       globals.ResizeObserver = before
+    }
+  })
+
+  it('told the tab has got shorter at once, gives the page its room before anything is measured', async function () {
+    const height = LAYOUT.content.height
+    try {
+      LAYOUT.content.height = 200
+      await mount()
+      await setScroll(900)
+      await select('stats', false)
+      const room = Number.parseFloat(named('spacer').style.height)
+      const told = calls.length
+      const content = named('content')
+      const measure = content.getBoundingClientRect.bind(content)
+      // The room there is each time the page is laid out to be read.
+      const rooms: number[] = []
+      content.getBoundingClientRect = () => {
+        rooms.push(Number.parseFloat(named('spacer').style.height))
+        return measure()
+      }
+      LAYOUT.content.height -= 100
+      await act(async () => {
+        head!.content.shrank!(300)
+      })
+      expect(rooms).deep.equals([room + 300])
+      expect(named('spacer').style.height).equals(`${room + 100}px`)
+      expect(named('scroller').scrollTop).equals(PIN_AT)
+      expect(calls.length).equals(told)
+      // Of the same height after all: no room is left over.
+      await act(async () => {
+        head!.content.shrank!(300)
+      })
+      expect(named('spacer').style.height).equals(`${room + 100}px`)
+    } finally {
+      LAYOUT.content.height = height
     }
   })
 
@@ -1122,6 +1185,83 @@ describe('the pinned head in a browser', function () {
         top: `${-HEADER}px`,
         height: `${HEADER + BAND}px`
       })
+    })
+
+    it('is as tall as the band after it grows and shrinks, with no scroll and nothing lifted', async function () {
+      const resizes = watchResizes()
+      try {
+        await mount()
+        await setScroll(PIN_AT + 300)
+        const at = named('scroller').scrollTop
+        for (const grown of [120, 245, 0]) {
+          LAYOUT.pills.height = BAND + grown
+          LAYOUT.content.top += grown
+          const read = await readsDuring(async () => {
+            await resizes.fire([
+              { target: named('pills') },
+              { target: named('content') }
+            ])
+          })
+          LAYOUT.content.top -= grown
+          expect(read).not.includes('column')
+          expect(pane()).deep.equals({
+            top: `${-HEADER}px`,
+            height: `${HEADER + BAND + grown}px`
+          })
+          expect(named('pills').style.top).equals(`${HEADER}px`)
+          expect(named('scroller').scrollTop).equals(at)
+        }
+      } finally {
+        LAYOUT.pills.height = BAND
+        resizes.restore()
+      }
+    })
+
+    it('grows over the pills’ own height however tall what is under them is', async function () {
+      const pills = (height: number | undefined): void => {
+        const event: unknown = { nativeEvent: { layout: { height } } }
+        head!.pillBand.handlePillsLayout!(
+          height == null ? undefined : (event as LayoutChangeEvent)
+        )
+      }
+      const under = 245
+      try {
+        await mount()
+        LAYOUT.pills.height = BAND + under
+        pills(BAND)
+        // The pills are their own height from the pin: the card shows whole.
+        await setScroll(PIN_AT - BAND)
+        expect(pane()).deep.equals({
+          top: `${-(HEADER + BAND)}px`,
+          height: `${HEADER}px`
+        })
+        await setScroll(PIN_AT)
+        expect(pane().height).equals(`${HEADER + BAND + under}px`)
+        await setScroll(PIN_AT - 2 * BAND)
+        expect(carried).equals(false)
+        // With no pills of its own to say, the band is what it grows over.
+        pills(undefined)
+        await setScroll(PIN_AT - BAND)
+        expect(pane().height).not.equals(`${HEADER}px`)
+      } finally {
+        LAYOUT.pills.height = BAND
+      }
+    })
+
+    it('is as tall as the band while a tab still waits for its content', async function () {
+      const resizes = watchResizes()
+      try {
+        await mount()
+        await setScroll(PIN_AT + 300)
+        await rerender({ ready: false })
+        await select('schedule', true)
+        LAYOUT.pills.height = BAND + 120
+        await resizes.fire([{ target: named('pills') }])
+        expect(pane().height).equals(`${HEADER + BAND + 120}px`)
+      } finally {
+        LAYOUT.pills.height = BAND
+        resizes.restore()
+      }
     })
 
     it('reports the glass carried a band-height before the pane grows, and not on the way back', async function () {

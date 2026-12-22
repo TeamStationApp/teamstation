@@ -1,6 +1,7 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
+  Platform,
   type StyleProp,
   StyleSheet,
   View,
@@ -11,7 +12,7 @@ import Animated, {
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { HIDE_MOTION, SHOW_MOTION } from './presenceMotion'
 
@@ -35,6 +36,12 @@ export interface CrossFadeProps {
    * that would otherwise cut them off where shorter ones end.
    */
   holds?: boolean
+  /**
+   * What takes the old children's place is slow to put up, as a phone's video
+   * is: they start to fade once it is, or their whole fade would pass behind
+   * that work, unseen.
+   */
+  waits?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }
@@ -53,7 +60,7 @@ interface Layer {
  */
 export function CrossFade(props: CrossFadeProps): React.ReactElement {
   const { change, steady = false, align = 'stretch', holds = false } = props
-  const { style, children } = props
+  const { waits = false, style, children } = props
   const [held, setHeld] = useState<{
     change: string | number
     id: number
@@ -103,6 +110,7 @@ export function CrossFade(props: CrossFadeProps): React.ReactElement {
           id={layer.id}
           appears={layer.id > 0 && !steady}
           leaving={at > 0}
+          waits={waits}
           place={at > 0 || align === 'fill' ? styles[align] : undefined}
           onGone={gone}
         >
@@ -118,19 +126,34 @@ function FadingLayer(props: {
   id: number
   appears: boolean
   leaving: boolean
+  waits: boolean
   place: ViewStyle | undefined
   onGone: (id: number) => void
   children: React.ReactNode
 }): React.ReactElement {
-  const { id, appears, leaving, place, onGone } = props
+  const { id, appears, leaving, waits, place, onGone } = props
   const opacity = useSharedValue(appears ? 0 : 1)
   useLayoutEffect(() => {
-    if (leaving)
-      opacity.value = withTiming(0, HIDE_MOTION, done => {
-        if (done === true) scheduleOnRN(onGone, id)
+    if (leaving) {
+      const leave = (): void => {
+        'worklet'
+        opacity.value = withTiming(0, HIDE_MOTION, done => {
+          if (done === true) scheduleOnRN(onGone, id)
+        })
+      }
+      if (!waits || Platform.OS === 'web') {
+        leave()
+        return
+      }
+      scheduleOnUI(() => {
+        'worklet'
+        // The first frame may be the one that put it up.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(leave)
+        })
       })
-    else if (appears) opacity.value = withTiming(1, SHOW_MOTION)
-  }, [leaving, appears, id, onGone, opacity])
+    } else if (appears) opacity.value = withTiming(1, SHOW_MOTION)
+  }, [leaving, appears, waits, id, onGone, opacity])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View

@@ -6,7 +6,9 @@ import {
   useRef,
   useState
 } from 'react'
+import type { LayoutChangeEvent } from 'react-native'
 
+import type { ShowView, ShrankContent } from './contentEase'
 import { markPinned } from './pinnedGlass'
 import {
   anchored,
@@ -22,6 +24,7 @@ import {
   scrolled,
   spacerFor
 } from './pinnedHead'
+import { scrollerAbove } from './scrollAnchoring'
 
 export type { PinnedHead, PinnedHeadOptions }
 
@@ -29,6 +32,9 @@ export type { PinnedHead, PinnedHeadOptions }
 type Node = HTMLElement | null
 
 const NO_STYLE = {}
+
+/** The longest a browser's own smooth scroll to a view (`show`) takes. */
+const SHOW_MS = 1000
 
 /**
  * A card that scrolls away under the header and pills that stay pinned under
@@ -63,6 +69,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const pinAt = useRef(0)
   const card = useRef<Node>(null)
   const pills = useRef<Node>(null)
+  /** The pills' own height, where something is pinned below them. */
+  const pillsAlone = useRef<number | undefined>(undefined)
   const content = useRef<Node>(null)
   const row = useRef<Node>(null)
   const spacer = useRef<Node>(null)
@@ -120,15 +128,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const scroller = useCallback((): Node => {
     const kept = page.current
     if (kept?.isConnected === true && kept.contains(pills.current)) return kept
-    page.current = null
-    for (let node = pills.current; node != null; node = node.parentElement) {
-      const { overflowY } = getComputedStyle(node)
-      if (overflowY === 'auto' || overflowY === 'scroll') {
-        page.current = node
-        return node
-      }
-    }
-    return null
+    page.current = scrollerAbove(pills.current)
+    return page.current
   }, [])
 
   /** Puts each band where the head says it is. */
@@ -145,7 +146,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           ? header
           : header + pinAt.current - Math.min(head.collapse, pinAt.current)
       }px`
-      const growth = glassGrowth(head, pinAt.current, band)
+      const travel = pillsAlone.current ?? band
+      const growth = glassGrowth(head, pinAt.current, travel)
       // Written only when they change: before the pane is near, never.
       const top = `${-(header + growth.reach)}px`
       const height = `${header + growth.progress * band}px`
@@ -159,7 +161,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       if (floor.current != null && floor.current.style.top !== below) {
         floor.current.style.top = below
       }
-      grown.current = glassCarried(head, pinAt.current, band)
+      grown.current = glassCarried(head, pinAt.current, travel)
       markPinned(glassKey, grown.current && topRef.current)
     }
     if (card.current != null) {
@@ -171,9 +173,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * Every distance the anchor needs, read with sticky lifted. `light` is for
-   * a resize of the content alone (a line below the pills growing, frame by
-   * frame as it eases): the pills cannot have moved, so where they pin is
-   * kept and nothing is lifted, and the reads cost no layout of their own.
+   * a resize of the content or of the pill band alone (a line below the pills
+   * growing, or what is pinned under them opening, frame by frame as it
+   * eases): the pills cannot have moved, so where they pin is kept and
+   * nothing is lifted, and the reads cost no layout of their own.
    */
   const measure = useCallback(
     (light = false) => {
@@ -329,6 +332,47 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     releaseRef.current(animated)
   }, [])
 
+  /** The page eases up to a view (`show`), its scrolls behind where it is. */
+  const easingUp = useRef(false)
+  const easedUp = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      clearTimeout(easedUp.current)
+    },
+    []
+  )
+  /**
+   * A view of the content whose top has gone up under the pills comes back to
+   * just below them. The room kept for where the page was holds it meanwhile.
+   */
+  const show = useCallback<ShowView>(
+    (view, animated) => {
+      const page = scroller()
+      const within = content.current
+      if (page == null || within == null || pending.current != null) return
+      const offset =
+        view.getBoundingClientRect().top - within.getBoundingClientRect().top
+      const from = state.current
+      const to = anchored(from, offset, pinAt.current)
+      if (from.y <= to.y + 1) return
+      rowHold.current = undefined
+      if (animated && typeof page.scroll === 'function') {
+        easingUp.current = true
+        clearTimeout(easedUp.current)
+        easedUp.current = setTimeout(() => {
+          easingUp.current = false
+        }, SHOW_MS)
+        page.scroll({ top: to.y, behavior: 'smooth' })
+        return
+      }
+      page.scrollTop = to.y
+      state.current = to
+      paint()
+      latest.current.onScroll()
+    },
+    [paint, scroller]
+  )
+
   // After every commit: a tab selected (or the first load) is anchored as soon
   // as its content is on the page, before the browser paints it.
   useLayoutEffect(() => {
@@ -356,7 +400,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         anchorRef.current()
         return
       }
-      if (pending.current != null || lastOffset.current == null) return
+      if (pending.current != null || lastOffset.current == null) {
+        // No room to size yet, but the band's glass is as tall as the band.
+        paint()
+        return
+      }
       // Still held on its row (nobody has scrolled since it landed; a page the
       // browser pulled back is not somebody scrolling): anchor on it again.
       const hold = rowHold.current
@@ -382,13 +430,28 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           spacerFor(at, bottom, viewport)
         )}px`
       }
-      if (page != null && page.scrollTop < at - 1) page.scrollTop = at
+      if (page != null && !easingUp.current && page.scrollTop < at - 1)
+        page.scrollTop = at
       paint()
     },
     [measure, paint, scroller]
   )
   const remeasureRef = useRef(remeasure)
   remeasureRef.current = remeasure
+  /**
+   * The content has just got shorter at once. Left to the observer, a layout
+   * in between pulls the page up to its new end, and though it is put back
+   * unseen, its scroll has been heard: the tab bar opens for a moment. More
+   * room than it can need goes in before anything is read, then the right
+   * amount.
+   */
+  const shrank = useCallback<ShrankContent>(by => {
+    const node = spacer.current
+    if (node == null || pending.current != null) return
+    const now = parseFloat(node.style.height)
+    node.style.height = `${(Number.isNaN(now) ? 0 : now) + by}px`
+    remeasureRef.current(true)
+  }, [])
   // Made on the first commit that can use it, so the card, the tab and the
   // page are watched from the start; a node that has left the page (each tab
   // is a new view) is let go of, so it is not kept alive by the watching.
@@ -398,18 +461,21 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content resized (not the card, the page or the window):
-        // the light read, with nothing lifted.
+        // Only the content or the pill band resized (not the card, the page
+        // or the window): the light read, with nothing lifted.
         const resized = entries ?? []
-        remeasureRef.current(
+        const light =
           resized.length > 0 &&
-            resized.every(entry => entry.target === content.current)
-        )
+          resized.every(
+            ({ target }) =>
+              target === content.current || target === pills.current
+          )
+        remeasureRef.current(light)
       }
     )
     const watch = observer.current
     const now = new Set<Element>(
-      [card.current, content.current, scroller()].filter(
+      [card.current, pills.current, content.current, scroller()].filter(
         (node): node is HTMLElement => node != null
       )
     )
@@ -541,6 +607,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           floor.current = node as Node
           paint()
         },
+        handlePillsLayout: (event: LayoutChangeEvent | undefined) => {
+          pillsAlone.current = event?.nativeEvent.layout.height
+          paint()
+        },
         setTop
       },
       content: {
@@ -553,7 +623,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           if (watched.current.has(content.current)) return
           watch.observe(content.current)
           watched.current.add(content.current)
-        }
+        },
+        shrank,
+        show
       },
       nextRow: {
         ref: (node: unknown) => {
@@ -571,6 +643,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       select,
       scrollToEnd
     }),
-    [cardRef, glassKey, onScroll, paint, scrollToEnd, select, setTop]
+    [
+      cardRef,
+      glassKey,
+      onScroll,
+      paint,
+      scrollToEnd,
+      select,
+      setTop,
+      show,
+      shrank
+    ]
   )
 }

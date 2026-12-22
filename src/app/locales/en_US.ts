@@ -251,6 +251,8 @@ export const enUs = {
   /** The Recap section when its read failed, above Try again. */
   recap_unavailable: 'The recap could not be loaded.',
   recap_retry: 'Try again',
+  /** Read out while a tapped sentence's video is awaited. */
+  recap_clip_loading: 'Loading video',
   /** A game's pill for its stream of plays, after Videos. */
   game_plays: 'Plays',
   /** A non-member's Plays tab, in place of the stream. */

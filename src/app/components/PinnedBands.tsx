@@ -1,9 +1,9 @@
-import React, { useLayoutEffect } from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { type LayoutChangeEvent, useWindowDimensions, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { ContentEase } from './contentEase'
+import { ContentEase, ContentShow, ContentShrank } from './contentEase'
 import { useContentInset } from './contentInset'
 import { handbackStyle, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
@@ -12,6 +12,7 @@ import { isHandback, usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import {
+  SlidingContent,
   useActiveLayout,
   useActiveRef,
   usePageActive,
@@ -81,9 +82,15 @@ export function PillBand(props: {
   testID?: string
   /** Outside a column with its gaps: none of them to take back. */
   flat?: boolean
+  /**
+   * What is pinned below the pills, part of the band: a `Reveal` that opens
+   * and closes there, given the head's `underDrawn`. While its page slides
+   * out it goes with the page, the pills and their glass alone standing down.
+   */
+  under?: React.ReactNode
   children: React.ReactNode
 }): React.ReactElement {
-  const { part, testID, flat = false, children } = props
+  const { part, testID, flat = false, under, children } = props
   const styles = getStyles(useTheme())
   // Where pages share one head (an event's sliding panes), only the page on
   // show holds the pane the head writes to, and only it draws the glass.
@@ -104,9 +111,29 @@ export function PillBand(props: {
   // scroller clips it to the scene, so the glass spans the whole header
   // beside the sidebar.
   const { width } = useWindowDimensions()
+  const standsDown = usePageHeadHidden() && under != null && styles.standsDown
+  // The pills alone, for a head that adds what is drawn under them.
+  const { handlePillsLayout } = part
+  const onPillsLayout = useActiveLayout(
+    under == null ? undefined : handlePillsLayout
+  )
+  const measures = onPillsLayout != null
+  // Told only as the band stops measuring, never for a new handler: the phone
+  // makes one whenever its page's room changes, and pills that have not moved
+  // would send no layout to say again how tall they are. It tells the last one
+  // it measured for.
+  const lettingGo = useRef(handlePillsLayout)
+  if (measures) lettingGo.current = handlePillsLayout
+  useLayoutEffect(() => {
+    if (!measures) return
+    return () => {
+      lettingGo.current?.(undefined)
+    }
+  }, [measures])
   return (
     <Band
       testID={testID ?? 'pill-band'}
+      hides={under == null}
       ref={useActiveRef(part.ref)}
       onLayout={useActiveRef(part.handleLayout)}
       style={[
@@ -117,61 +144,70 @@ export function PillBand(props: {
         part.style
       ]}
     >
-      {/* The band's opaque page, until the header hands its glass over. */}
-      <Animated.View
-        testID="pill-band-backdrop"
-        pointerEvents="none"
-        style={[styles.glassFill, styles.page, handbackStyle(!glassy, fade)]}
-      />
-      {/*
+      <View pointerEvents="none" style={[styles.glassFill, standsDown]}>
+        {/* The band's opaque page, until the header hands its glass over. */}
+        <Animated.View
+          testID="pill-band-backdrop"
+          pointerEvents="none"
+          style={[styles.glassFill, styles.page, handbackStyle(!glassy, fade)]}
+        />
+        {/*
         The band's page below the pane, wherever the pane has not reached
         yet: a band a tab held is drawn over rows, which would otherwise
         show sharp behind the pills there. The head places its top.
       */}
-      <Animated.View
-        ref={useActiveRef(part.floorRef)}
-        testID="pill-band-floor"
-        pointerEvents="none"
-        style={[styles.glassFill, styles.page, part.floorStyle]}
-      />
-      {/*
+        <Animated.View
+          ref={useActiveRef(part.floorRef)}
+          testID="pill-band-floor"
+          pointerEvents="none"
+          style={[styles.glassFill, styles.page, part.floorStyle]}
+        />
+        {/*
         Placed and sized from the scroll by the head, every frame; the glass
         itself shows only while the header has handed its own over, and once
         drawn is kept, hidden by its opacity.
       */}
-      <Animated.View
-        ref={useActiveRef(part.glassRef)}
-        testID="pill-band-glass"
-        pointerEvents="none"
-        style={[
-          styles.glassPane,
-          { left: -width, right: -width },
-          part.glassStyle,
-          handbackStyle(glassy, fade)
-        ]}
-      >
-        {kept && (
-          <>
-            <GlassView style={styles.glassFill} />
-            <View style={styles.glassEdge} />
-          </>
-        )}
-      </Animated.View>
-      {/*
+        <Animated.View
+          ref={useActiveRef(part.glassRef)}
+          testID="pill-band-glass"
+          pointerEvents="none"
+          style={[
+            styles.glassPane,
+            { left: -width, right: -width },
+            part.glassStyle,
+            handbackStyle(glassy, fade)
+          ]}
+        >
+          {kept && (
+            <>
+              <GlassView style={styles.glassFill} />
+              <View style={styles.glassEdge} />
+            </>
+          )}
+        </Animated.View>
+        {/*
         Otherwise, a sliver of the page above the pills, under the header's
         lower edge. iOS's glass blurs less at its very edge, and a row
         passing under it showed sharp there, just above the pinned pills.
       */}
-      <Animated.View
-        testID="pill-band-edge"
-        pointerEvents="none"
-        style={[
-          styles.backdrop,
-          { top: -GLASS_EDGE, height: GLASS_EDGE },
-          handbackStyle(!glassy, fade)
-        ]}
-      />
-      {children}
+        <Animated.View
+          testID="pill-band-edge"
+          pointerEvents="none"
+          style={[
+            styles.backdrop,
+            { top: -GLASS_EDGE, height: GLASS_EDGE },
+            handbackStyle(!glassy, fade)
+          ]}
+        />
+      </View>
+      <View onLayout={onPillsLayout} style={standsDown}>
+        {children}
+      </View>
+      {under == null ? null : (
+        <SlidingContent>
+          <ContentEase.Provider value={part.ease}>{under}</ContentEase.Provider>
+        </SlidingContent>
+      )}
     </Band>
   )
 }
@@ -218,7 +254,13 @@ export function PinnedContent(props: {
       onLayout={onLayout}
       style={styles.tabContent}
     >
-      <ContentEase.Provider value={part.ease}>{children}</ContentEase.Provider>
+      <ContentEase.Provider value={part.ease}>
+        <ContentShrank.Provider value={part.shrank}>
+          <ContentShow.Provider value={part.show}>
+            {children}
+          </ContentShow.Provider>
+        </ContentShrank.Provider>
+      </ContentEase.Provider>
     </View>
   )
 }
@@ -248,14 +290,16 @@ const GLASS_EDGE = 4
  */
 function Band(props: {
   testID?: string
+  /** Hidden whole while its page slides out; a band can hide its own parts. */
+  hides?: boolean
   children: React.ReactNode
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
   style: React.ComponentProps<typeof Animated.View>['style']
 }): React.ReactElement {
-  const { children, testID, ref, onLayout, style } = props
+  const { children, testID, hides = true, ref, onLayout, style } = props
   const inset = useContentInset()
-  const hidden = usePageHeadHidden()
+  const hidden = usePageHeadHidden() && hides
   return (
     <Animated.View
       testID={testID}
@@ -303,6 +347,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   bandClear: {
     backgroundColor: 'transparent'
+  },
+  standsDown: {
+    opacity: 0
   },
   page: {
     backgroundColor: theme.backgroundColor

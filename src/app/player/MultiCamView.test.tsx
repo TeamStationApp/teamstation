@@ -315,7 +315,9 @@ describe("the grid beside Tess's chat", function () {
     const bottom = Math.max(...rects.map(r => r.y + r.h))
     const left = Math.min(...rects.map(r => r.x))
     const right = Math.max(...rects.map(r => r.x + r.w))
-    const bar = document.querySelector<HTMLElement>('div[style*="z-index: 5"]')!
+    const bar = document
+      .querySelector('[role="slider"]')!
+      .closest<HTMLElement>('div[style*="z-index: 5"]')!
     expect(px(bar.style.left)).closeTo(left, 1)
     expect(px(bar.style.width)).closeTo(right - left, 1)
     expect(frame.height - px(bar.style.bottom)).closeTo(bottom, 1)

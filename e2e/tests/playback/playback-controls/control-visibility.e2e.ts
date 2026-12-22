@@ -55,13 +55,25 @@ async function rect(
 }
 
 async function state(s: PlayerWeb, full: boolean): Promise<State> {
+  // The card's controls fade: read once they are wholly there or gone.
+  if (!full) {
+    await pause(200)
+    await s.page.waitForFunction(
+      `(() => {
+        const icon = ${find('[data-testid="zoneIcon-replay_10"]', false)};
+        const line = ${find('[data-testid="gameVideoScrubLine"]', false)};
+        return [icon.parentElement, line].every(node => ['0', '1'].includes(getComputedStyle(node).opacity));
+      })()`,
+      { timeout: 10000 }
+    )
+  }
   return (await s.page.evaluate(`(() => {
     const v = ${videos(full)}[0];
     const icon = ${find('[data-testid="zoneIcon-replay_10"]', full)};
     const line = ${find(full ? '[aria-label="Position in the game"]' : '[data-testid="gameVideoScrubLine"]', full)};
     return {time:v.currentTime,muted:v.muted,paused:v.paused,seeks:(window.__seeks.get(v)||[]).length,
-      icons:icon.parentElement.style.opacity==='1',
-      line:${full ? "line.closest('[aria-hidden]').getAttribute('aria-hidden')==='false'" : "line.style.opacity==='1'"}};
+      icons:getComputedStyle(icon.parentElement).opacity==='1',
+      line:${full ? "line.closest('[aria-hidden]').getAttribute('aria-hidden')==='false'" : "getComputedStyle(line).opacity==='1'"}};
   })()`)) as State
 }
 

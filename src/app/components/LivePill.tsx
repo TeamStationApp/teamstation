@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { useSceneShown } from './sceneShown'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -39,6 +40,30 @@ export function LivePill(props: LivePillProps): React.ReactElement {
   ) : (
     <AnimatedLivePill {...props} />
   )
+}
+
+/**
+ * The pill over a picture while `shown`. It fades in and out once as that
+ * changes, and between those nothing over the picture moves but the pill's
+ * own pulse, which a browser never plays (`StillLivePill`).
+ */
+export function LiveMark({ shown }: { shown: boolean }): React.ReactElement {
+  return (
+    <CrossFade change={shown ? 'live' : ''} align="fill" style={OVER}>
+      {shown ? <LivePill /> : null}
+    </CrossFade>
+  )
+}
+
+/** Across the picture, over the video drawn after it. */
+const OVER: ViewStyle = {
+  position: 'absolute',
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 2,
+  pointerEvents: 'none'
 }
 
 /**

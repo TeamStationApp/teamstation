@@ -46922,6 +46922,446 @@
       "file": "e2e/tests/playback/player-layouts/web-player.e2e.ts"
     },
     {
+      "id": "playback/recap/pinned-clip#recovers",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#sideways",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#switch-clip",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#tap-plays-clip",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#video-turns-ready",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
       "id": "playback/recordings/director-take-finish#real-take",
       "title": "A real multi-gigabyte TS Director take is taken in as segments inside the apps’ 900 s",
       "kind": "e2e",

@@ -1695,10 +1695,21 @@ describe('fixture worlds', function () {
         `${ids.filmingVideo} ${ids.filming} live`
       ].sort()
     )
-    // The cameras start late: the game's first plays are on neither.
-    expect(new Date(ids.filmStart).getTime()).greaterThan(
-      new Date(game(ids.final).start_at).getTime()
-    )
+    // The cameras start late: the game's first plays are on neither, and the
+    // rest are, each at its own moment.
+    const ends = (
+      await the()
+        .selectFrom('events')
+        .select('endTime')
+        .where('gameId', '=', ids.final)
+        .orderBy('atBatIndex')
+        .execute()
+    ).map(row => new Date(String(row.endTime)).getTime())
+    const filmStart = new Date(ids.filmStart).getTime()
+    expect(ends[0]).greaterThan(new Date(game(ids.final).start_at).getTime())
+    expect(ends[0]).lessThan(filmStart)
+    expect(ends.filter(end => end > filmStart).length).greaterThan(10)
+    expect(ends).deep.equals([...new Set(ends)].sort((a, b) => a - b))
     const other = await run()
     expect(
       Object.entries(ids).filter(

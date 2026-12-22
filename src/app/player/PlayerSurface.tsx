@@ -1,9 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import type { GameSponsors } from '../../common/sponsors/types'
 import type { WallTimeline } from '../../common/wallTimeline'
 import { livePillBox, LivePillTop } from '../components/LivePill'
+import {
+  FADE_IN,
+  FADE_OUT,
+  HIDE_MOTION,
+  SHOW_MOTION
+} from '../components/presenceMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -107,6 +126,11 @@ export interface PlayerSurfaceProps {
   /** The card is silent until its own sound square turns the sound on. */
   muted?: boolean
   onMutedChange?: (muted: boolean) => void
+  /**
+   * The viewer's press is about to play the video, or to pause it: what they
+   * want, which the player's own `play` and `pause` events do not say.
+   */
+  onPlayPress?: (plays: boolean) => void
   children: React.ReactNode
 }
 
@@ -131,7 +155,8 @@ interface Press {
  * row the scrub line, which seeks to where it is pressed without pausing.
  * Hidden non-transport controls reveal first; the whole revealing gesture is consumed.
  *
- * The icons and scrub line show together for two seconds after an interaction.
+ * The icons and scrub line show together for two seconds after an
+ * interaction, and fade in and out together.
  */
 export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   const {
@@ -148,6 +173,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     muted = true,
     live = false,
     onMutedChange,
+    onPlayPress,
     children
   } = props
   const theme = useTheme()
@@ -256,6 +282,18 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     []
   )
 
+  // How far in they have faded: a change midway starts from where it stands.
+  // A press never waits for it (`shownRef`).
+  const showing = playable && shown
+  const shade = useSharedValue(0)
+  useLayoutEffect(() => {
+    shade.value = withTiming(
+      showing ? 1 : 0,
+      showing ? SHOW_MOTION : HIDE_MOTION
+    )
+  }, [shade, showing])
+  const shadeStyle = useAnimatedStyle(() => ({ opacity: shade.value }))
+
   // Where the board is drawn, which the icons keep clear of.
   const [board, setBoard] = useState<{
     x: number
@@ -268,17 +306,17 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   // corners, over the board while they show, and the rest clear of it. Drawn
   // there, and pressed there while they show.
   const iconSize = theme.rem(2.25)
-  const icons = placeIcons(
-    box,
-    iconSize,
-    // Only a board that is drawn: gone, it has nothing to keep clear of.
-    [scoreboard != null && active ? board : null],
-    theme.rem(theme.spaceXsRem),
-    true,
-    {
-      x: theme.rem(theme.spaceSmRem) + iconSize / 2,
-      y: theme.rem(theme.spaceSmRem) + iconSize / 2
-    }
+  const iconGap = theme.rem(theme.spaceXsRem)
+  const iconInset = theme.rem(theme.spaceSmRem) + iconSize / 2
+  // Only a board that is drawn: gone, it has nothing to keep clear of.
+  const boardDrawn = scoreboard != null && active ? board : null
+  const icons = useMemo(
+    () =>
+      placeIcons(box, iconSize, [boardDrawn], iconGap, true, {
+        x: iconInset,
+        y: iconInset
+      }),
+    [box, iconSize, boardDrawn, iconGap, iconInset]
   )
 
   // The game's sponsor reels on the card: on the picture's wall clock, the
@@ -355,6 +393,12 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
 
   const crawl = useMemo(() => slowMotion(() => videoRef.current), [videoRef])
   const [slow, setSlow] = useState(0)
+  const step = onOpen == null ? 0 : iconSize + theme.rem(theme.spaceXsRem)
+  // With Reduce Motion on it stands beside the icon's place throughout.
+  const still = useMotionPreference(true)
+  const badgeStep = useAnimatedStyle(() => ({
+    transform: [{ translateX: -step * (still ? 1 : shade.value) }]
+  }))
 
   // Where the bar's track is drawn in the card, so a press on the bottom row
   // lands where the finger is on it, as the full-screen bar's does.
@@ -420,6 +464,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       seekBy(video, zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS)
       return
     }
+    onPlayPress?.(video.paused)
     if (video.paused) video.play().catch(() => undefined)
     else video.pause()
   }
@@ -583,23 +628,20 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       ) : null}
       <ZoneIcons
         icons={icons}
-        visible={playable && shown}
+        visible={showing}
+        shade={shade}
         playing={playing}
         soundOff={muted}
         corner={onOpen != null ? 'fullscreen' : undefined}
       />
       {/* The scrub line follows the full-screen player's bar, with
           where the video is on the left and its length on the right. */}
-      <View
+      <Animated.View
         testID="gameVideoScrubLine"
-        pointerEvents={playable && shown ? 'box-none' : 'none'}
+        pointerEvents={showing ? 'box-none' : 'none'}
         accessibilityElementsHidden={!shown}
         importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-        style={[
-          bar.bar,
-          styles.scrubLine,
-          { opacity: playable && shown ? 1 : 0 }
-        ]}
+        style={[bar.bar, styles.scrubLine, shadeStyle]}
       >
         <Text pointerEvents="none" style={bar.time}>
           {clock((aimed ?? place.at) * 1000)}
@@ -628,7 +670,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
         {live ? (
           <JumpToPresent
             onPressStateChange={setControlPressed}
-            visible={playable && shown}
+            visible={showing}
             onPress={() => {
               const allowed = shownRef.current
               show('controls')
@@ -644,17 +686,19 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
             }}
           />
         ) : null}
-      </View>
-      {/* Top right, stepped left of the full-screen icon while it shows. */}
-      <SlowMoBadge
-        rate={slow}
-        right={
-          theme.rem(theme.spaceSmRem) +
-          (shownRef.current && onOpen != null
-            ? iconSize + theme.rem(theme.spaceXsRem)
-            : 0)
-        }
-      />
+      </Animated.View>
+      {/* Top right, stepped left of the full-screen icon as that shows. */}
+      <Animated.View pointerEvents="none" style={[styles.badge, badgeStep]}>
+        {slow === 0 ? null : (
+          <Animated.View
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            style={styles.badgeArea}
+          >
+            <SlowMoBadge rate={slow} right={theme.rem(theme.spaceSmRem)} />
+          </Animated.View>
+        )}
+      </Animated.View>
       {onOpen != null ? (
         // The top-right square is its own button, so the way into full
         // screen is one a screen reader, a test or a finger finds by name.
@@ -728,6 +772,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
     position: 'absolute',
     top: 0,
     zIndex: 6
+  },
+  // Over the press layer and the icons, taking no touch.
+  badge: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 6
+  },
+  badgeArea: {
+    flex: 1
   },
   // Across the bottom of the picture, as the bottom row is.
   scrubLine: {

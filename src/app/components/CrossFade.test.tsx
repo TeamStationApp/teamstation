@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { preferMotion } from '../../test/gameFormDom'
 import { CrossFade, type CrossFadeProps } from './CrossFade'
@@ -156,6 +156,29 @@ describe('CrossFade', () => {
         '0px',
         '0px'
       ])
+    }
+  })
+
+  it('asked to wait, on a phone fades the old out once what replaces them is up', async () => {
+    const { OS } = Platform
+    Platform.OS = 'ios'
+    try {
+      for (const waits of [false, true]) {
+        await draw(`Loading ${waits}`, { align: 'fill', waits })
+        await wait(400)
+        await draw(`Playing ${waits}`, { align: 'fill', waits })
+        // The thread is held for longer than the whole fade.
+        const until = performance.now() + 200
+        while (performance.now() < until);
+        await wait(50)
+        const [, old] = layers()
+        if (waits) expect(old.opacity).greaterThan(0)
+        else expect(old?.opacity ?? 0).equals(0)
+        await wait(400)
+        expect(layers()).length(1)
+      }
+    } finally {
+      Platform.OS = OS
     }
   })
 

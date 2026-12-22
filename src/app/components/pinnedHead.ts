@@ -1,8 +1,9 @@
 import type React from 'react'
 import type { LayoutChangeEvent, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
+import type { SharedValue } from 'react-native-reanimated'
 
-import type { EaseContent } from './contentEase'
+import type { EaseContent, ShowView, ShrankContent } from './contentEase'
 import type { ScreenProps } from './Screen'
 
 type ViewStyleProp = React.ComponentProps<typeof View>['style']
@@ -130,9 +131,11 @@ export function spacerFor(
  * once it is pinned. Over the last band-height of its travel the glass grows
  * down from the header's lower edge, `progress` going from 0 to 1, and meets
  * the band's lower edge as the band pins (over less, if the band starts
- * nearer than that); scrolling back shrinks it the same way. It follows the
- * page exactly, so a slow scroll is a slow grow and a held one holds it, as
- * the card's name does going into the header.
+ * nearer than that); scrolling back shrinks it the same way. A band with
+ * something pinned below its pills gives the pills' height: over the whole
+ * band's, the pane would lie on the card above it long before it pins. It
+ * follows the page exactly, so a slow scroll is a slow grow and a held one
+ * holds it, as the card's name does going into the header.
  *
  * Further out than three travels the pane is never shown (`glassCarried`
  * takes the glass from two, and one more keeps a pane the JavaScript
@@ -279,6 +282,22 @@ export interface PinnedHead {
      * (`useSceneTop`), as it mounts and whenever that changes.
      */
     setTop: (top: boolean) => void
+    /**
+     * For a band with something pinned below its pills (`PillBand`'s
+     * `under`). The phone's: the height that is drawn at in each frame,
+     * which its `Reveal` writes (`drawn`), to add to the pills' own for the
+     * band's height on the thread that draws it. The browser reads the band
+     * as it is laid out.
+     */
+    underDrawn?: SharedValue<number>
+    /**
+     * The pills' own layout, over whose height the glass grows however tall
+     * the band is. Called with nothing as the band goes, or its page starts
+     * to leave.
+     */
+    handlePillsLayout?: (event: LayoutChangeEvent | undefined) => void
+    /** As the content's `ease`, for what opens and closes in the band. */
+    ease?: EaseContent
   }
   /**
    * The selected tab's content, and on the schedule its next game and the
@@ -291,9 +310,22 @@ export interface PinnedHead {
      * phone's; the browser reads layout it has just made and needs none.
      */
     ease?: EaseContent
+    /**
+     * Told as the content has got shorter at once, before it is measured.
+     * The browser's; the phone is told ahead of the change, by `ease`.
+     */
+    shrank?: ShrankContent
+    /** Scrolls a view of the content back to the content's start. */
+    show?: ShowView
   }
   nextRow: Part
   rowSection: Part
+  /**
+   * How far the pills are drawn below where the page puts them, in each
+   * frame: a view that stands directly under them stays there by moving as
+   * far. The phone's; a browser's `position: sticky` needs none.
+   */
+  pillsShift?: SharedValue<number>
   /** The space after the content. */
   spacer: Part & { style: ViewStyleProp }
   /**

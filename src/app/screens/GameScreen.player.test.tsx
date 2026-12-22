@@ -19,6 +19,7 @@ import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
 import { sameMoment } from '../player/angleSwitch'
+import { ON_PICTURE } from '../player/onPicture'
 import { HAVE_METADATA } from '../player/videoHandle'
 import { resumeSecondsAt } from '../player/wallClock'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
@@ -355,6 +356,55 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     }
   })
 
+  it('fades the spinner, the poster and the reason in its place in and out where they stand', async function () {
+    // The layer it is drawn in, on its way in or out.
+    const fades = (node: HTMLElement): boolean => {
+      const { opacity } = node.parentElement!.style
+      return opacity !== '' && opacity !== '1'
+    }
+    const soon = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+    }
+    const state = (name: string): HTMLElement | null =>
+      document.querySelector<HTMLElement>(`[data-testid="${name}"]`)
+    const reason = (): HTMLElement | null =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent === lstrings.game_video_unavailable
+      )?.parentElement ?? null
+    let answer: (playback: Playback) => void = () => undefined
+    let fail: (error: Error) => void = () => undefined
+    const playback = async (): Promise<Playback> =>
+      await new Promise<Playback>((resolve, reject) => {
+        answer = resolve
+        fail = reject
+      })
+    // Offline: the poster takes the spinner's place, over it as it goes.
+    await page([videoOf('v1', START)], {}, { playback })
+    expect(state('gameVideoWaiting')).not.equals(null)
+    await act(async () => {
+      fail(new Error('offline'))
+    })
+    await soon()
+    expect(fades(state('gameVideoPosterOffline')!)).equals(true)
+    expect(fades(state('gameVideoWaiting')!)).equals(true)
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.replaceChildren()
+    // No files: the reason does.
+    await page([videoOf('v1', START)], {}, { playback })
+    await act(async () => {
+      answer({ ...playable('v1'), url: null, unavailable: true })
+    })
+    await soon()
+    expect(fades(reason()!)).equals(true)
+    expect(fades(state('gameVideoWaiting')!)).equals(true)
+  })
+
   it('has no browser controls, and revealing then opening keeps its moment', async function () {
     const view = await page([videoOf('v1', START, 2), videoOf('v2', START)])
     const video = inline()
@@ -469,6 +519,10 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     expect(landing()).not.equals(null)
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 6200))
+    })
+    // It has faded out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250))
     })
     expect(landing()).equals(null)
   })
@@ -1165,7 +1219,10 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     expect(spinning()).equals(true)
     await act(async () => {
       refuse(new HttpError('offline', 'No connection'))
-      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+    // The spinner has faded out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250))
     })
     expect(spinning()).equals(false)
     expect(document.body.innerHTML).includes(poster)
@@ -1536,6 +1593,12 @@ describe('Videos tab autoplay', function () {
     )
     await select('Videos')
     expect(plays).length(0)
+    // Light on the picture's black, as the recap player's is.
+    expect(
+      document
+        .querySelector('[data-testid="gameVideoWaiting"]')!
+        .innerHTML.replace(/\s/g, '')
+    ).includes(ON_PICTURE.replace(/\s/g, ''))
     await select('Info')
     await act(async () => {
       deliver(playable('v1'))

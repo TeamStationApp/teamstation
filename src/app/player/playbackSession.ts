@@ -121,6 +121,14 @@ export function markSeek(
   marks.set(handle, { kind, at: now })
 }
 
+/**
+ * Why a player was last told to seek, until that seek starts: for an owner
+ * that has to send it there again.
+ */
+export function markedSeek(handle: object): SeekKind {
+  return marks.get(handle)?.kind ?? 'other'
+}
+
 function takeMark(handle: object, now: number): SeekKind {
   const held = marks.get(handle)
   marks.delete(handle)

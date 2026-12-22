@@ -1579,6 +1579,13 @@ describe('the glass tab strip', function () {
       expect(scrolled.length).equals(count)
       // The tabs go on to their places all the same.
       expect(seen('Past').left).equals(250)
+      // It drags and lifts: a touch left down has every later press ignored.
+      await act(async () => {
+        for (const type of ['touchmove', 'touchend'])
+          list().dispatchEvent(
+            new window.Event(type, { bubbles: true, cancelable: true })
+          )
+      })
       clock.release()
     })
 

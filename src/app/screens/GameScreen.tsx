@@ -16,7 +16,6 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import {
   asGameDetail,
@@ -44,7 +43,7 @@ import {
   GameHeroCard,
   GlassView,
   HandoffView,
-  LivePill,
+  LiveMark,
   LivePillHeld,
   PillTabs,
   Screen,
@@ -72,9 +71,8 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
-import { useScreenBottom } from '../components/Screen'
+import { useColumnSide, useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -94,7 +92,9 @@ import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
 import { MultiCamView } from '../player/MultiCamView'
+import { ON_PICTURE } from '../player/onPicture'
 import { cardOpenSec } from '../player/openAt'
+import { PictureCover, PictureState } from '../player/PictureState'
 import { playableHere } from '../player/playable'
 import { playbackOutcome, startFetchLog } from '../player/playbackFetchLog'
 import { markSeek, playbackOf } from '../player/playbackSession'
@@ -164,6 +164,7 @@ import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
 import { MembershipAccess } from './MembershipAccess'
 import { openableTeams as teamsWithAPage } from './openableTeams'
+import { recapPlayerSize, RecapSidePlayer, RecapSlot } from './RecapPlayer'
 import { useGameRecap } from './useGameRecap'
 import { VideoMembershipSheet } from './VideoMembershipSheet'
 
@@ -983,6 +984,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * highlight column leaves the same room in portrait and landscape.
    */
   const [tabsHeight, setTabsHeight] = useState(0)
+  /** The same band's, as the sections draw it: the recap's player pegs there. */
+  const [stripHeight, setStripHeight] = useState(0)
   /**
    * How tall the camera-angle buttons are, so the picture can leave room.
    *
@@ -1001,7 +1004,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const shortWindow = useRef(false)
   const progress = handoff.progress
   const pinnedHandoff = watchHandoff(handoff, shortWindow)
-  const { read: recap, retry: retryRecap } = useGameRecap({
+  const {
+    read: recap,
+    retry: retryRecap,
+    open: openedClip,
+    openClip
+  } = useGameRecap({
     client,
     gameId,
     enabled:
@@ -1139,6 +1147,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     previous: mode.current
   })
   mode.current = layout.mode
+  // The recap's player: a 16:9 picture with nothing pegged under it.
+  const recapMode = useRef<WatchMode>('stacked')
+  const recapLayout = watchLayout({
+    width: width - insets.left - insets.right,
+    height,
+    chromeHeight: headerHeight + stripHeight,
+    aspect: 16 / 9,
+    previous: recapMode.current
+  })
+  recapMode.current = recapLayout.mode
+  const columnSide = useColumnSide()
   const sideBySide = layout.mode === 'sideBySide'
   // A phone held sideways. The picture is as tall as the window allows and no
   // taller, so there is nothing under it to peg a description to.
@@ -2575,6 +2594,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     video == null
       ? undefined
       : (game.videos.find(item => item.id === video.id) ?? video)
+  // What stands where the picture would, if not the picture.
+  const pictureState =
+    playback == null
+      ? // Offline, or the address could not be read: the poster the phone
+        // keeps, not a spinner that never ends.
+        offline || playbackFailedFor === videoId
+        ? 'poster'
+        : 'waiting'
+      : playback.url == null
+        ? // The row says there is a video and its files are not there. Saying
+          // so beats a player that shows black and never explains itself.
+          'unavailable'
+        : !playable
+          ? // Nothing here can decode it: said, rather than a dead picture,
+            // and nothing is fetched for it.
+            'unsupported'
+          : undefined
   const isLive = showVideoLivePill(playing, game, clockNow)
   // An empty game uses the camera area for both its message and its actions.
   const noVideoHere = video == null
@@ -2647,7 +2683,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               }
             />
           </View>
-          {isLive && <LivePill />}
+          <LiveMark shown={isLive} />
         </Pressable>
       ) : (
         <PlayerSurface
@@ -2673,46 +2709,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 }
           }
         >
-          {isLive && <LivePill />}
-          {playback == null ? (
-            // Offline, or the address could not be read: the poster the
-            // phone keeps, not a spinner that never ends.
-            offline || playbackFailedFor === videoId ? (
-              <View
-                testID="gameVideoPosterOffline"
-                pointerEvents="none"
-                style={styles.inPlace}
-              >
-                <VideoPoster
-                  uri={playing?.posterUrl}
-                  size="hero"
-                  time={
-                    playing?.durationSec == null
-                      ? undefined
-                      : timecode(playing.durationSec)
-                  }
-                />
-              </View>
-            ) : (
-              <View style={styles.inPlace}>
-                <ActivityIndicator color={theme.primaryTextColor} />
-              </View>
-            )
-          ) : playback.url == null ? (
-            // The row says there is a video and its files are not there. Saying
-            // so beats a player that shows black and never explains itself.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>
-                {lstrings.game_video_unavailable}
-              </Text>
-            </View>
-          ) : !playable ? (
-            // Nothing here can decode it: said, rather than a dead picture,
-            // and nothing is fetched for it.
-            <View style={styles.inPlace}>
-              <Text style={styles.message}>{lstrings.video_not_supported}</Text>
-            </View>
-          ) : (
+          <LiveMark shown={isLive} />
+          {playback?.url == null || !playable ? null : (
             // No controls of its own: the card's press grid is its controls.
             // Silent until its sound square says otherwise, so it leaves the
             // phone's audio session to whatever was playing.
@@ -2745,20 +2743,45 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               {/* Black while the full-screen player is up, its source
                   detached, and on its way back to where that player left it:
                   the frame it had before, or the recording's first, is not
-                  that moment — and a sheet pulled down shows this card. */}
-              {backFromGrid || showAngles ? (
-                // Fades in as the grid's sheet slides up over the card, and
-                // off the restored picture once it lands.
-                <Animated.View
-                  testID="gameVideoLanding"
-                  entering={FADE_IN}
-                  exiting={FADE_OUT}
-                  style={styles.landing}
-                  pointerEvents="none"
-                />
-              ) : null}
+                  that moment — and a sheet pulled down shows this card. It
+                  fades in as the grid's sheet slides up over the card, and
+                  off the restored picture once it lands. */}
+              <PictureCover
+                shown={backFromGrid || showAngles}
+                testID="gameVideoLanding"
+              />
             </>
           )}
+          <PictureState
+            state={pictureState}
+            testID={
+              pictureState === 'waiting'
+                ? 'gameVideoWaiting'
+                : pictureState === 'poster'
+                  ? 'gameVideoPosterOffline'
+                  : undefined
+            }
+          >
+            {pictureState === 'waiting' ? (
+              <ActivityIndicator color={ON_PICTURE} />
+            ) : pictureState === 'poster' ? (
+              <VideoPoster
+                uri={playing?.posterUrl}
+                size="hero"
+                time={
+                  playing?.durationSec == null
+                    ? undefined
+                    : timecode(playing.durationSec)
+                }
+              />
+            ) : (
+              <Text style={[styles.message, { color: ON_PICTURE }]}>
+                {pictureState === 'unavailable'
+                  ? lstrings.game_video_unavailable
+                  : lstrings.video_not_supported}
+              </Text>
+            )}
+          </PictureState>
         </PlayerSurface>
       )}
 
@@ -3058,6 +3081,28 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           onSignIn={() => props.onSignIn?.()}
           read={recap}
           onRetry={retryRecap}
+          onOpenClip={openClip}
+          playerAbove={!recapLayout.short && openedClip != null}
+          beside={
+            recapLayout.short
+              ? {
+                  player: (
+                    <RecapSidePlayer
+                      client={client}
+                      open={openedClip}
+                      width={recapLayout.videoWidth}
+                      height={recapLayout.videoHeight}
+                    />
+                  ),
+                  playerWidth: recapLayout.videoWidth,
+                  sideWidth: recapLayout.sideWidth,
+                  top: headerHeight + stripHeight,
+                  shift: pinned.pillsShift,
+                  column: columnSide,
+                  insets
+                }
+              : undefined
+          }
         />
       ) : tab === 'plays' ? (
         <PlaysTab
@@ -3166,8 +3211,41 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                   wide
                 >
                   <CardBand part={pinned.cardBand}>{scoreboard}</CardBand>
-                  <PillBand part={pinned.pillBand}>{tabs}</PillBand>
-                  <TabPages fades page={tab} index={tabIndex}>
+                  <PillBand
+                    part={pinned.pillBand}
+                    under={
+                      recapLayout.short ? undefined : (
+                        <RecapSlot
+                          key={gameId}
+                          client={client}
+                          open={openedClip}
+                          drawn={pinned.pillBand.underDrawn}
+                          {...recapPlayerSize(
+                            Math.min(
+                              width - columnSide.left - columnSide.right,
+                              theme.rem(theme.maxContentWidthRem)
+                            ),
+                            height
+                          )}
+                        />
+                      )
+                    }
+                  >
+                    <View
+                      onLayout={event => {
+                        setStripHeight(event.nativeEvent.layout.height)
+                      }}
+                    >
+                      {tabs}
+                    </View>
+                  </PillBand>
+                  <TabPages
+                    fades
+                    // The recap's player pegs to the page's own scroller.
+                    pegs={recapLayout.short}
+                    page={tab}
+                    index={tabIndex}
+                  >
                     <PinnedContent
                       key={tab}
                       part={pinned.content}
@@ -3577,29 +3655,6 @@ const getStyles = cacheStyles((theme: Theme) =>
       maxWidth: theme.rem(22),
       padding: theme.rem(0.75),
       textAlign: 'center'
-    },
-    /** Over the picture while it is on its way back from full screen. */
-    landing: {
-      position: 'absolute',
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      backgroundColor: '#000000'
-    },
-    /**
-     * What stands in the picture's place — loading, gone, or not playable
-     * here — in the middle of it: at the top it sat under the game's board,
-     * which hid the first half of the words.
-     */
-    inPlace: {
-      position: 'absolute',
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      alignItems: 'center',
-      justifyContent: 'center'
     }
   })
 )

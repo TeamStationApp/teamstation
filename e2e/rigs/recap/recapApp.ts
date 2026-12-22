@@ -140,6 +140,26 @@ export async function setVideoStatus(
   expect(told, `video ${videoId}`).length(1)
 }
 
+/** Hides a video, or shows it again, and announces the change of its game. */
+export async function setVideoHidden(
+  ctx: HarnessContext,
+  videoId: string,
+  hidden: boolean
+): Promise<void> {
+  const told = await sql(
+    ctx,
+    `with changed as (
+       update videos set hidden = $2 where id = $1 returning game_id
+     )
+     select pg_notify(
+       'game_changes',
+       json_build_object('game', game_id, 'kind', 'game')::text
+     ) from changed`,
+    [videoId, hidden]
+  )
+  expect(told, `video ${videoId}`).length(1)
+}
+
 /** One frame of the game's page, as `watchPills` reads it. */
 export interface PillFrame {
   /** Whether a section's page is drawn, on screen and with something in it. */
@@ -182,7 +202,9 @@ export const articleTexts = (document: {
   [
     document.headline,
     document.dateLine,
-    ...document.paragraphs.map(said => said.map(({ text }) => text).join(' '))
+    ...document.paragraphs.map(said => said.map(({ text }) => text).join(' ')),
+    // A sentence that opens a clip is an element of its own.
+    ...document.paragraphs.flat().map(({ text }) => text)
   ].map(
     text =>
       new RegExp(`^${text.slice(0, 40).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)

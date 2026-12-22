@@ -7,6 +7,7 @@ import type { GameRecap, RecapDocument } from '../../common/gameRecap'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { REREAD_FIRST_MS } from '../plays/usePlays'
 import {
+  type OpenClip,
   type RecapRead,
   useGameRecap,
   type UseGameRecapOptions
@@ -89,6 +90,8 @@ let seen: RecapRead[] = []
 /** How often the screen that holds the recap was drawn on the page. */
 let commits = 0
 let retry: () => void = () => undefined
+let open: OpenClip | null = null
+let openClip: (play: number) => void = () => undefined
 const now = (): RecapRead => seen[seen.length - 1]
 const headline = (): string | undefined => {
   const read = now()
@@ -106,6 +109,8 @@ function Reader(props: UseGameRecapOptions): null {
   const recap = useGameRecap(props)
   seen.push(recap.read)
   retry = recap.retry
+  open = recap.open
+  openClip = recap.openClip
   useLayoutEffect(() => {
     commits += 1
   })
@@ -300,11 +305,19 @@ describe('reading a recap', function () {
 
   it('lets the last read go in the one draw that leaves it or starts over', async () => {
     await draw({ videos: [VIDEO] })
-    await asked[0].answer(ready('One'))
+    await asked[0].answer({
+      ...ready('One'),
+      clips: { 4: { videoId: VIDEO.id, start: 40, end: 49 } }
+    })
+    await act(async () => {
+      openClip(4)
+    })
+    expect(open).not.equals(null)
     commits = 0
     await draw({ videos: [VIDEO], enabled: false })
     expect(commits).equals(1)
     expect(now()).deep.equals({ state: 'loading' })
+    expect(open).equals(null)
     // Opened again, it is read anew, with nothing of the last read shown.
     await draw({ videos: [VIDEO] })
     expect(commits).equals(2)
@@ -345,5 +358,86 @@ describe('reading a recap', function () {
       }
     })
     expect(headline()).equals('One')
+  })
+
+  describe('the clip a sentence opened', () => {
+    const cut = (...plays: number[]): GameRecap => ({
+      ...ready('One'),
+      clips: Object.fromEntries(
+        plays.map(play => [
+          String(play),
+          {
+            videoId: play < 10 ? 'v1' : 'v2',
+            start: play * 10,
+            end: play * 10 + 9
+          }
+        ])
+      )
+    })
+    const videos = [VIDEO, { ...VIDEO, id: 'v2' }]
+    const tap = async (play: number): Promise<void> => {
+      await act(async () => {
+        openClip(play)
+      })
+    }
+
+    it('opens at its start, wanting to play, and anew on each tap, with the sound as it was left', async () => {
+      await draw({ videos })
+      await tap(4)
+      expect(open).equals(null)
+      await asked[0].answer(cut(4, 12))
+      expect(open).equals(null)
+      await tap(4)
+      expect(open).deep.equals({
+        play: 4,
+        clip: { videoId: 'v1', start: 40, end: 49 },
+        at: { sec: 40, plays: true, ended: false, muted: false }
+      })
+      const first = open!
+      first.at.sec = 47
+      first.at.muted = true
+      await tap(4)
+      expect(open).not.equals(first)
+      expect(open!.at).deep.equals({
+        sec: 40,
+        plays: true,
+        ended: false,
+        muted: true
+      })
+      await tap(12)
+      expect(open!.clip.videoId).equals('v2')
+      // A play with no clip opens nothing.
+      await tap(7)
+      expect(open!.play).equals(12)
+    })
+
+    it('plays on through later reads and other videos, and closes for good when its own clip, its video or the text goes', async () => {
+      await draw({ videos })
+      await asked[0].answer(cut(4, 12))
+      await tap(4)
+      const first = open
+      const reads = async (recap: GameRecap): Promise<void> => {
+        await send({ type: 'resync' })
+        await asked.at(-1)!.answer(recap)
+      }
+      await reads(cut(4, 5))
+      expect(open).equals(first)
+      await draw({ videos: [VIDEO] })
+      expect(open).equals(first)
+      await asked.at(-1)!.answer(cut(4))
+      await reads(cut(5))
+      expect(open).equals(null)
+      await reads(cut(4, 5))
+      expect(open).equals(null)
+      await tap(4)
+      // Its video hidden: at once, before any read says so.
+      await draw({ videos: [{ ...VIDEO, id: 'v2' }] })
+      expect(open).equals(null)
+      await asked.at(-1)!.answer(cut(12))
+      await tap(12)
+      expect(open).not.equals(null)
+      await reads(without('pending'))
+      expect(open).equals(null)
+    })
   })
 })

@@ -4,6 +4,7 @@ import { Animated, Platform, Text, View } from 'react-native'
 import { Icon } from '../components/Icon'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ON_PICTURE } from './onPicture'
 
 /**
  * One tap to show: a ten-second jump, or the play or pause it just caused.
@@ -36,9 +37,6 @@ const FLASH_ICONS = {
   back: 'replay_10',
   forward: 'forward_10'
 } as const
-
-/** The white of every glyph: nearly opaque, so it reads over any picture. */
-const GLYPH = 'rgba(255, 255, 255, 0.9)'
 
 /**
  * Where each one is drawn, on the press grid's middle rows: the left column
@@ -105,7 +103,11 @@ export function SeekFlashView(props: {
             <View style={styles.pauseBar} />
           </View>
         ) : (
-          <Icon name={FLASH_ICONS[flash.direction]} size={2.5} color={GLYPH} />
+          <Icon
+            name={FLASH_ICONS[flash.direction]}
+            size={2.5}
+            color={ON_PICTURE}
+          />
         )}
       </Animated.View>
     </View>
@@ -174,7 +176,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderLeftWidth: theme.rem(1.5),
     borderTopColor: 'transparent',
     borderBottomColor: 'transparent',
-    borderLeftColor: GLYPH
+    borderLeftColor: ON_PICTURE
   },
   pauseGlyph: {
     flexDirection: 'row',
@@ -184,7 +186,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     width: theme.rem(0.5),
     height: theme.rem(1.75),
     borderRadius: theme.rem(0.1),
-    backgroundColor: GLYPH
+    backgroundColor: ON_PICTURE
   },
   slowMo: {
     position: 'absolute',

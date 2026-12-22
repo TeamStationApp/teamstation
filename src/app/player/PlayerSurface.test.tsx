@@ -15,6 +15,7 @@ import {
   defaultSponsorSettings
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
+import { drawExits, preferMotion } from '../../test/gameFormDom'
 import {
   boardStep,
   layOutBoards,
@@ -305,18 +306,38 @@ describe('the board over the single player (C2)', function () {
   })
 })
 
+/** Longer than the controls take to fade in, or out. */
+const FADED_MS = 220
+
+/** How far a slow-motion badge's layer has moved it sideways. */
+function steppedBy(badge: HTMLElement): number {
+  for (
+    let node = badge.parentElement;
+    node != null;
+    node = node.parentElement
+  ) {
+    const moved = /translateX\((-?[\d.]+)px\)/.exec(node.style.transform)
+    if (moved != null) return Number(moved[1])
+  }
+  return 0
+}
+
 describe("the event card's press grid (U14)", function () {
   afterEach(unmount)
   const W = 400
   const H = 200
 
-  async function card(live = false): Promise<{
+  async function card(
+    live = false,
+    onPlayPress?: (plays: boolean) => void
+  ): Promise<{
     video: ReturnType<typeof fakeVideo>
     muted: boolean[]
     opened: () => number
     press: (x: number, y: number, holdMs?: number) => Promise<void>
     drag: (y: number, from: number, to: number) => Promise<void>
-    shown: () => { icons: boolean; line: boolean }
+    /** Which show, once they have faded in or out. */
+    shown: () => Promise<{ icons: boolean; line: boolean }>
     rerender: (muted: boolean) => Promise<void>
   }> {
     const video = fakeVideo()
@@ -332,6 +353,7 @@ describe("the event card's press grid (U14)", function () {
         height={H}
         muted={mute}
         onMutedChange={next => muted.push(next)}
+        onPlayPress={onPlayPress}
         onOpen={() => {
           opened += 1
         }}
@@ -374,7 +396,8 @@ describe("the event card's press grid (U14)", function () {
           await mouse('mousemove', from + ((to - from) * step) / 4, y)
         await mouse('mouseup', to, y)
       },
-      shown: () => {
+      shown: async () => {
+        await wait(FADED_MS)
         const icon = document.querySelector(
           '[data-testid="zoneIcon-replay_10"]'
         )
@@ -402,7 +425,7 @@ describe("the event card's press grid (U14)", function () {
     const c = await card()
     await c.press(W * 0.75, H * 0.9)
     expect(c.video.currentTime).equals(2)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     await c.press(W * 0.75, H * 0.9)
     expect(c.video.currentTime).equals(450)
   })
@@ -441,7 +464,7 @@ describe("the event card's press grid (U14)", function () {
     }
     await tap()
     expect(c.opened()).equals(0)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     await tap()
     expect(c.opened()).equals(1)
   })
@@ -451,7 +474,7 @@ describe("the event card's press grid (U14)", function () {
     const open = document.querySelector<HTMLElement>(
       '[data-testid="gameVideoOpen"]'
     )!
-    expect(c.shown()).deep.equals({ icons: false, line: false })
+    expect(await c.shown()).deep.equals({ icons: false, line: false })
     expect(open.tabIndex).equals(0)
     expect(open.getAttribute('aria-hidden')).not.equals('true')
     await act(async () => {
@@ -461,7 +484,7 @@ describe("the event card's press grid (U14)", function () {
       open.click()
     })
     expect(c.opened()).equals(0)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     await act(async () => {
       open.click()
     })
@@ -492,7 +515,7 @@ describe("the event card's press grid (U14)", function () {
       )
     })
     expect(c.opened()).equals(0)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
   })
 
   for (const visibleAtStart of [false, true])
@@ -525,13 +548,13 @@ describe("the event card's press grid (U14)", function () {
         await act(async () => {
           await new Promise(resolve => setTimeout(resolve, 2100))
         })
-        expect(c.shown().icons).equals(false)
+        expect((await c.shown()).icons).equals(false)
       }
       await act(async () => {
         open.click()
       })
       expect(c.opened()).equals(visibleAtStart ? 0 : 1)
-      expect(c.shown()).deep.equals({ icons: true, line: true })
+      expect(await c.shown()).deep.equals({ icons: true, line: true })
     })
 
   it('consumes a hidden fullscreen pointer hold after its revealed controls expire', async function () {
@@ -552,7 +575,7 @@ describe("the event card's press grid (U14)", function () {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 2100))
     })
-    expect(c.shown().icons).equals(false)
+    expect((await c.shown()).icons).equals(false)
     await act(async () => {
       open.dispatchEvent(
         new window.MouseEvent('mouseup', { bubbles: true, button: 0 })
@@ -562,7 +585,7 @@ describe("the event card's press grid (U14)", function () {
       )
     })
     expect(c.opened()).equals(0)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
   })
 
   it('clears keyboard permission when focus leaves before activation', async function () {
@@ -586,12 +609,12 @@ describe("the event card's press grid (U14)", function () {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 2100))
     })
-    expect(c.shown().icons).equals(false)
+    expect((await c.shown()).icons).equals(false)
     await act(async () => {
       open.click()
     })
     expect(c.opened()).equals(0)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
   })
 
   it('opens unavailable video on the first activation when there are no controls to reveal', async function () {
@@ -645,7 +668,7 @@ describe("the event card's press grid (U14)", function () {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 2100))
     })
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     expect(c.video.currentTime).equals(2)
     await act(async () => {
       jump.dispatchEvent(
@@ -679,13 +702,13 @@ describe("the event card's press grid (U14)", function () {
 
   it('runs each square, away from its icon, and shows the controls above the scrub line together', async function () {
     const c = await card()
-    expect(c.shown()).deep.equals({ icons: false, line: false })
+    expect(await c.shown()).deep.equals({ icons: false, line: false })
     // Top left: the sound. Near the square's corner, not its icon.
     await c.press(5, 5)
     expect(c.muted).deep.equals([])
     await c.press(5, 5)
     expect(c.muted).deep.equals([false])
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     // The two top-centre squares bring the controls up and do nothing else.
     await c.press(W * 0.3, 10)
     await c.press(W * 0.7, 40)
@@ -705,7 +728,7 @@ describe("the event card's press grid (U14)", function () {
     expect(c.video.currentTime).equals(90)
     await c.press(W - 5, H * 0.7)
     expect(c.video.currentTime).equals(100)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
   })
 
   it('shows the sound as it is, and hides the controls two seconds after the press', async function () {
@@ -718,11 +741,11 @@ describe("the event card's press grid (U14)", function () {
       document.querySelector('[data-testid="zoneIcon-volume_up"]')
     ).not.equals(null)
     await c.press(W * 0.5, 10)
-    expect(c.shown().icons).equals(true)
+    expect((await c.shown()).icons).equals(true)
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 2100))
     })
-    expect(c.shown().icons).equals(false)
+    expect((await c.shown()).icons).equals(false)
   })
 
   it('seeks on the bottom row without pausing, with the scrub line and controls showing', async function () {
@@ -732,11 +755,11 @@ describe("the event card's press grid (U14)", function () {
     await c.press(W * 0.75, H * 0.9)
     expect(c.video.currentTime).equals(450)
     expect(c.video.paused).equals(false)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     // A drag along it follows the finger, all controls showing.
     await c.drag(H * 0.95, W * 0.5, W * 0.25)
     expect(c.video.currentTime).equals(150)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     expect(c.video.paused).equals(false)
   })
 
@@ -756,11 +779,11 @@ describe("the event card's press grid (U14)", function () {
       })
     }
     await hover(W * 0.5, H * 0.5)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     await hover(W * 0.5, H * 0.9, 1)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
     await hover(W * 0.5, H * 0.9)
-    expect(c.shown()).deep.equals({ icons: true, line: true })
+    expect(await c.shown()).deep.equals({ icons: true, line: true })
   })
 
   it('shows where the video is on the scrub line’s left and its length on the right, as full screen does', async function () {
@@ -780,7 +803,32 @@ describe("the event card's press grid (U14)", function () {
       c.video.emit('timeupdate')
     })
     expect(times()).deep.equals(['7:30', '10:00'])
-    expect(c.shown().line).equals(true)
+    expect((await c.shown()).line).equals(true)
+  })
+
+  it('gives its icons the same places as it plays, so they are not drawn again', async function () {
+    const c = await card()
+    /** The places last given to the icons, and those given before them. */
+    const given = (): unknown[] => {
+      const icon = document.querySelector(
+        '[data-testid="zoneIcon-play_arrow"]'
+      )!
+      const key = Object.keys(icon).find(name =>
+        name.startsWith('__reactFiber$')
+      )!
+      let fiber = (icon as unknown as Record<string, any>)[key]
+      while (fiber.memoizedProps?.icons == null) fiber = fiber.return
+      return [fiber, fiber.alternate].flatMap(each =>
+        each == null ? [] : [each.memoizedProps.icons]
+      )
+    }
+    const [first] = given()
+    for (const sec of [3, 4, 5])
+      await act(async () => {
+        c.video.currentTime = sec
+        c.video.emit('timeupdate')
+      })
+    expect(given().every(icons => icons === first)).equals(true)
   })
 
   it('seeks to where the finger is on the drawn track, once the track is laid out', async function () {
@@ -940,9 +988,9 @@ describe("the event card's press grid (U14)", function () {
     )!
     expect(icon.parentElement!.style.opacity).equals('1')
     // The badge's right edge is left of the icon's left edge.
-    expect(W - Number.parseFloat(badge.style.right)).lessThanOrEqual(
-      Number.parseFloat(icon.style.left)
-    )
+    expect(
+      W - Number.parseFloat(badge.style.right) + steppedBy(badge)
+    ).lessThanOrEqual(Number.parseFloat(icon.style.left))
     await act(async () => {
       layer.dispatchEvent(
         new window.MouseEvent('mouseup', {
@@ -954,6 +1002,41 @@ describe("the event card's press grid (U14)", function () {
         })
       )
     })
+  })
+
+  it('keeps the slow motion badge in one place, beside the full-screen icon’s, with Reduce Motion on', async function () {
+    this.timeout(5000)
+    const restore = preferMotion(true)
+    try {
+      await card()
+      const layer = document.querySelector('[data-testid="gameVideoZones"]')!
+      await act(async () => {
+        layer.dispatchEvent(
+          new window.MouseEvent('mousedown', {
+            bubbles: true,
+            clientX: W - 5,
+            clientY: H * 0.5,
+            button: 0,
+            buttons: 1
+          })
+        )
+      })
+      const at = async (ms: number): Promise<number> => {
+        await frames(ms)
+        const words = [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            node.childElementCount === 0 &&
+            node.textContent === lstrings.player_slow_mo
+        )
+        return steppedBy(words!)
+      }
+      const first = await at(600)
+      expect(first).lessThan(0)
+      // The icons have gone, and the hold goes on.
+      expect(await at(2600)).equals(first)
+    } finally {
+      restore()
+    }
   })
 
   it('plays slow for as long as fast forward is held, and opens full screen from the top right', async function () {
@@ -971,6 +1054,139 @@ describe("the event card's press grid (U14)", function () {
       open.click()
     })
     expect(c.opened()).equals(1)
+  })
+
+  /** How far in the icons and the scrub line are. */
+  const shades = (): [number, number] => [
+    Number(
+      document.querySelector<HTMLElement>('[data-testid="zoneIcon-replay_10"]')!
+        .parentElement!.style.opacity
+    ),
+    Number(
+      document.querySelector<HTMLElement>('[data-testid="gameVideoScrubLine"]')!
+        .style.opacity
+    )
+  ]
+  const frames = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+
+  it('fades its icons and scrub line in and out together, turned round midway from where they stand', async function () {
+    this.timeout(6000)
+    const c = await card()
+    expect(shades()).deep.equals([0, 0])
+    await c.press(W * 0.5, 10)
+    await frames(30)
+    const [icons, line] = shades()
+    expect(icons).greaterThan(0).and.lessThan(1)
+    expect(line).equals(icons)
+    await frames(FADED_MS)
+    expect(shades()).deep.equals([1, 1])
+    // Sampled as they go, and as a press midway brings them back.
+    let low = 1
+    const until = Date.now() + 3000
+    while (Date.now() < until) {
+      await frames(8)
+      const [now, bar] = shades()
+      expect(bar).equals(now)
+      low = now
+      if (now < 1) break
+    }
+    expect(low).greaterThan(0).and.lessThan(1)
+    await c.press(W * 0.5, 10)
+    const [turned] = shades()
+    expect(turned).greaterThan(0)
+    await frames(FADED_MS)
+    expect(shades()).deep.equals([1, 1])
+  })
+
+  it('acts on a press as soon as the controls are asked for, however far in they are', async function () {
+    const c = await card()
+    await c.press(5, 5)
+    await c.press(5, 5)
+    expect(c.muted).deep.equals([false])
+    expect(shades()[0]).lessThan(1)
+  })
+
+  it('says what a press is about to do before the video plays or pauses, and nothing for the other squares', async function () {
+    const said: Array<[boolean, string[]]> = []
+    const c = await card(false, plays => {
+      said.push([plays, [...c.video.calls]])
+    })
+    await c.press(W * 0.3, H * 0.3)
+    await c.press(W * 0.3, H * 0.3)
+    expect(said).deep.equals([
+      [true, []],
+      [false, ['play']]
+    ])
+    expect(c.video.calls).deep.equals(['play', 'pause'])
+    await c.press(5, 5)
+    await c.press(5, H * 0.3)
+    await c.press(W * 0.75, H * 0.9)
+    await c.press(W * 0.5, 10)
+    expect(said).length(2)
+  })
+
+  it('turns pause into play, and the sound off into on, in circles that stay', async function () {
+    const c = await card()
+    await c.press(W * 0.5, 10)
+    const circle = (name: string): Element | null =>
+      document.querySelector(`[data-testid="zoneIcon-${name}"]`)
+    const play = circle('play_arrow')
+    const off = circle('volume_off')
+    const layers = (node: Element): number =>
+      node.firstElementChild!.childElementCount
+    await c.press(W * 0.3, H * 0.3)
+    expect(circle('pause')).equals(play)
+    expect(layers(play!)).equals(2)
+    // Not by a press: the video stops by itself.
+    await frames(FADED_MS)
+    await act(async () => {
+      c.video.pause()
+    })
+    expect(circle('play_arrow')).equals(play)
+    expect(layers(play!)).equals(2)
+    await c.rerender(false)
+    expect(circle('volume_up')).equals(off)
+    expect(layers(off!)).equals(2)
+    await frames(FADED_MS)
+    expect(layers(play!)).equals(1)
+    expect(layers(off!)).equals(1)
+  })
+
+  it('fades the slow motion badge in as a hold starts, and out with its words still drawn as it lifts', async function () {
+    this.timeout(5000)
+    await card()
+    const layer = document.querySelector('[data-testid="gameVideoZones"]')!
+    const hold = async (type: string): Promise<void> => {
+      await act(async () => {
+        layer.dispatchEvent(
+          new window.MouseEvent(type, {
+            bubbles: true,
+            clientX: W - 5,
+            clientY: H * 0.5,
+            button: 0,
+            buttons: type === 'mouseup' ? 0 : 1
+          })
+        )
+      })
+    }
+    const words = (): boolean =>
+      document.body.textContent?.includes(lstrings.player_slow_mo) === true
+    expect(words()).equals(false)
+    await hold('mousedown')
+    await frames(600)
+    expect(words()).equals(true)
+    const drawn = drawExits()
+    try {
+      await hold('mouseup')
+      // Going: still there, in words, as it fades.
+      expect(words()).equals(true)
+    } finally {
+      drawn()
+    }
   })
 })
 

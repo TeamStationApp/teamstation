@@ -1,13 +1,22 @@
-import React from 'react'
-import { ActivityIndicator, Text, View } from 'react-native'
+import React, { useState } from 'react'
+import { ActivityIndicator, Platform, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { GameDetail, TeamStationClient } from '../../common/api'
-import type { RecapDocument } from '../../common/gameRecap'
+import {
+  type GameRecap,
+  type RecapDocument,
+  recapPlay,
+  type RecapSentence
+} from '../../common/gameRecap'
 import { Button } from '../components/Button'
 import { CrossFade } from '../components/CrossFade'
+import { useMovedFade, useMovedTransition } from '../components/presenceMotion'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { MembershipAccess } from './MembershipAccess'
+import { RecapPeg } from './RecapPeg'
+import type { RecapPegProps } from './recapPegProps'
 import type { RecapRead } from './useGameRecap'
 
 export interface GameRecapSectionProps {
@@ -27,13 +36,21 @@ export interface GameRecapSectionProps {
   read: RecapRead
   /** Reads again, after the first read failed. */
   onRetry: () => void
+  /** A sentence that has a video was tapped: the play it tells of. */
+  onOpenClip: (play: number) => void
+  /**
+   * In a short window, where the player stands beside the article. Without
+   * it the player is above, and `playerAbove` says that it is there.
+   */
+  beside?: Omit<RecapPegProps, 'children'>
+  playerAbove?: boolean
 }
 
 /** What the section shows: one at a time, each named by its `key`. */
 type Shown =
   | { key: 'session' }
   | { key: string; wall: { signedIn: boolean } }
-  | { key: string; document: RecapDocument }
+  | { key: string; document: RecapDocument; clips: GameRecap['clips'] }
   | { key: Exclude<RecapRead['state'], 'ready'> }
 
 function shownOf(
@@ -46,7 +63,11 @@ function shownOf(
     return { key: `wall:${game.id}:${signedIn}`, wall: { signedIn } }
   // Another text is another article; new clips for the same one are not.
   return read.state === 'ready'
-    ? { key: JSON.stringify(read.document), document: read.document }
+    ? {
+        key: JSON.stringify(read.document),
+        document: read.document,
+        clips: read.clips
+      }
     : { key: read.state }
 }
 
@@ -58,25 +79,80 @@ function shownOf(
  */
 export function GameRecapSection({
   read,
+  beside,
+  playerAbove = false,
   ...props
 }: GameRecapSectionProps): React.ReactElement {
   const now = shownOf(props.game, props.signedIn, read)
+  const columns = useColumns(now, beside != null)
+  // With Reduce Motion on, a player that opens above moves it at once.
+  const above = playerAbove ? 'under' : 'alone'
+  const moved = useMovedTransition(above)
+  // On the phones it is the page's own column that the player moves.
+  const faded = useMovedFade(above)
   return (
-    <View testID="game-recap">
-      <CrossFade change={now.key} holds>
-        <RecapState shown={now} {...props} />
+    <Animated.View
+      testID="game-recap"
+      layout={Platform.OS === 'web' ? moved : undefined}
+      style={Platform.OS === 'web' ? undefined : faded}
+    >
+      <CrossFade change={`${columns.arrivals}:${now.key}`} holds>
+        <RecapState
+          shown={now}
+          beside={columns.kept ? beside : undefined}
+          {...props}
+        />
       </CrossFade>
-    </View>
+    </Animated.View>
   )
 }
 
+/**
+ * Whether an article keeps the player's column beside it: from its first
+ * clip, for as long as it is on screen. `arrivals` counts the times that
+ * column came to an article already standing in the whole width of a short
+ * window; one that turns with the phone is simply there.
+ */
+function useColumns(
+  shown: Shown,
+  short: boolean
+): { kept: boolean; arrivals: number } {
+  const has = 'document' in shown && Object.keys(shown.clips).length > 0
+  const [held, setHeld] = useState({
+    key: shown.key,
+    kept: has,
+    short,
+    arrivals: 0
+  })
+  const same = held.key === shown.key
+  const kept = has || (same && held.kept)
+  const arrives = same && held.short && short && kept && !held.kept
+  const next = {
+    key: shown.key,
+    kept,
+    short,
+    arrivals: held.arrivals + (arrives ? 1 : 0)
+  }
+  if (!same || kept !== held.kept || short !== held.short) setHeld(next)
+  return next
+}
+
 function RecapState(
-  props: Omit<GameRecapSectionProps, 'read'> & { shown: Shown }
+  props: Omit<GameRecapSectionProps, 'read' | 'playerAbove'> & { shown: Shown }
 ): React.ReactElement | null {
-  const { shown, client, game } = props
+  const { shown, client, game, beside } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  if ('document' in shown) return <RecapArticle document={shown.document} />
+  if ('document' in shown) {
+    const article = (
+      <RecapArticle
+        document={shown.document}
+        clips={shown.clips}
+        onOpenClip={props.onOpenClip}
+      />
+    )
+    return beside == null ? article : <RecapPeg {...beside}>{article}</RecapPeg>
+  }
   if ('wall' in shown)
     return (
       <View style={styles.column} testID="recap-members-only">
@@ -148,7 +224,12 @@ function RecapState(
   }
 }
 
-function RecapArticle(props: { document: RecapDocument }): React.ReactElement {
+function RecapArticle(props: {
+  document: RecapDocument
+  clips: GameRecap['clips']
+  onOpenClip: (play: number) => void
+}): React.ReactElement {
+  const { clips, onOpenClip } = props
   const { headline, dateLine, paragraphs } = props.document
   const styles = getStyles(useTheme())
   return (
@@ -158,11 +239,61 @@ function RecapArticle(props: { document: RecapDocument }): React.ReactElement {
       </Text>
       <Text style={[styles.text, styles.date]}>{dateLine}</Text>
       {paragraphs.map((sentences, at) => (
-        <Text key={at} style={styles.text}>
-          {sentences.map(({ text }) => text).join(' ')}
-        </Text>
+        <RecapParagraph
+          key={at}
+          sentences={sentences}
+          clips={clips}
+          onOpenClip={onOpenClip}
+        />
       ))}
     </View>
+  )
+}
+
+/**
+ * A paragraph whose sentences about one play on video open it. A sentence
+ * that becomes a link, or stops being one, keeps its size: the paragraph
+ * fades across where it stands, and what did not change stays solid.
+ */
+function RecapParagraph(props: {
+  sentences: RecapSentence[]
+  clips: GameRecap['clips']
+  onOpenClip: (play: number) => void
+}): React.ReactElement {
+  const { sentences, clips, onOpenClip } = props
+  const styles = getStyles(useTheme())
+  const plays = sentences.map(sentence => {
+    const play = recapPlay(sentence)
+    return play != null && clips[String(play)] != null ? play : null
+  })
+  return (
+    <CrossFade
+      steady
+      change={plays.map(play => (play == null ? '-' : 'v')).join('')}
+    >
+      <Text style={styles.text}>
+        {sentences.map(({ text }, at) => {
+          const play = plays[at]
+          const space = at === 0 ? '' : ' '
+          return play == null ? (
+            `${space}${text}`
+          ) : (
+            <React.Fragment key={at}>
+              {space}
+              <Text
+                accessibilityRole="link"
+                style={styles.link}
+                onPress={() => {
+                  onOpenClip(play)
+                }}
+              >
+                {text}
+              </Text>
+            </React.Fragment>
+          )
+        })}
+      </Text>
+    </CrossFade>
   )
 }
 
@@ -207,5 +338,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(1.25),
     lineHeight: theme.rem(1.75)
   },
-  date: { color: theme.secondaryTextColor }
+  date: { color: theme.secondaryTextColor },
+  link: { color: theme.linkTextColor, textDecorationLine: 'underline' }
 }))

@@ -16,6 +16,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  ContentEase,
+  ContentShow,
+  ContentShrank
+} from '../components/contentEase'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { MembershipAccess } from './MembershipAccess'
@@ -433,6 +438,78 @@ describe('the membership wall’s motion', function () {
     await settle(300)
     expect(wall.style.minHeight).equals('')
   })
+
+  for (const reduced of [false, true])
+    it(`${reduced ? 'with Reduce Motion on, ' : ''}has the page show the sent message once, and gives it the room a held height leaves`, async () => {
+      restore()
+      restore = preferMotion(reduced)
+      const shown: Array<[string | undefined, boolean, boolean]> = []
+      const eased: number[] = []
+      const shrank: Array<[number, string]> = []
+      const held = (): string =>
+        document.querySelector<HTMLElement>(
+          '[data-testid="statsMembershipAccess"]'
+        )!.style.minHeight
+      await draw(
+        <ContentEase.Provider
+          value={change => {
+            eased.push(change)
+          }}
+        >
+          <ContentShow.Provider
+            value={(view, animated) => {
+              shown.push([
+                (view as unknown as HTMLElement).dataset.testid,
+                animated,
+                (view as unknown as HTMLElement).style.opacity === '0'
+              ])
+            }}
+          >
+            <ContentShrank.Provider
+              value={by => {
+                shrank.push([by, held()])
+              }}
+            >
+              <MembershipAccess
+                client={requests()}
+                signedIn
+                teams={teams}
+                resource="recap"
+                onSignIn={() => undefined}
+              />
+            </ContentShrank.Provider>
+          </ContentShow.Provider>
+        </ContentEase.Provider>
+      )
+      await settle(0)
+      await press('Request membership')
+      await press('Demo Hawks')
+      await settle(300)
+      await layOutAll(312)
+      eased.length = 0
+      shrank.length = 0
+      expect(shown).deep.equals([])
+      const wall = document.querySelector<HTMLElement>(
+        '[data-testid="statsMembershipAccess"]'
+      )!
+      await press('Send request')
+      // With Reduce Motion, not before the wall has faded out where it is.
+      expect(shown).length(reduced ? 0 : 1)
+      await settle(60)
+      if (reduced) {
+        expect(shown).length(0)
+        expect(Number(wall.style.opacity)).greaterThan(0).and.lessThan(1)
+      }
+      await settle(500)
+      expect(shown).deep.equals([['statsMembershipAccess', !reduced, reduced]])
+      expect(Number(wall.style.opacity === '' ? 1 : wall.style.opacity)).equals(
+        1
+      )
+      // As it starts to ease, or as it lets its height go.
+      expect(eased).deep.equals([-312])
+      // Once it no longer stands as tall.
+      expect(shrank).deep.equals(reduced ? [[312, '']] : [])
+    })
 
   it('eases an error in where its hint was, and cross-fades the two', async () => {
     await draw(

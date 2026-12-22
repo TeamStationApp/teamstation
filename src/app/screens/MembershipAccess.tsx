@@ -1,13 +1,33 @@
-import React, { useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import { Pressable, Text, type View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
 import { ChangingMessage } from '../components/ChangingMessage'
-import { useMovedTransition } from '../components/presenceMotion'
+import { ContentShow } from '../components/contentEase'
+import {
+  HIDE_MOTION,
+  SHOW_MOTION,
+  useMovedTransition
+} from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
 import { useHeldHeight } from '../components/useHeldHeight'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -17,6 +37,9 @@ const resourceName = {
   videos: 'Videos',
   plays: 'Plays'
 } as const
+
+/** The page has scrolled by then, and that has been drawn. */
+const SCROLLED_MS = 50
 
 /**
  * A request is explicit and names one team; it never grants access itself.
@@ -147,6 +170,36 @@ export function MembershipAccess({
   const arrangement = `${message}\n${detail ?? ''}\n${choosing}\n${sent}`
   const moved = useMovedTransition(arrangement)
   const { onLayout, style: held } = useHeldHeight(arrangement)
+  // The answer is far shorter than the teams it replaces: a page scrolled down
+  // them goes back up to it. With Reduce Motion the wall fades out where it
+  // is first, and in once the page is there.
+  const reduced = useMotionPreference(true)
+  const opacity = useSharedValue(1)
+  const answered = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const show = useContext(ContentShow)
+  const wall = useRef<React.ComponentRef<typeof View>>(null)
+  const goUp = useCallback(
+    (animated: boolean): void => {
+      if (wall.current != null) show?.(wall.current, animated)
+      if (animated) return
+      opacity.value = withDelay(
+        SCROLLED_MS,
+        withTiming(1, SHOW_MOTION),
+        ReduceMotion.Never
+      )
+    },
+    [show, opacity]
+  )
+  const told = useRef(false)
+  useLayoutEffect(() => {
+    if (!sent || told.current) return
+    told.current = true
+    if (!reduced) goUp(true)
+    else
+      opacity.value = withTiming(0, HIDE_MOTION, done => {
+        if (done === true) scheduleOnRN(goUp, false)
+      })
+  }, [sent, goUp, reduced, opacity])
   const rows = choices?.map(team => (
     <Pressable
       key={team.id}
@@ -203,10 +256,11 @@ export function MembershipAccess({
       </WarningSheet>
     )
   return (
-    <View
+    <Animated.View
+      ref={wall}
       testID="statsMembershipAccess"
       onLayout={onLayout}
-      style={[{ gap, padding: gap }, held]}
+      style={[{ gap, padding: gap }, held, answered]}
     >
       <ChangingMessage
         message={message}
@@ -239,6 +293,6 @@ export function MembershipAccess({
           eases
         />
       </Reveal>
-    </View>
+    </Animated.View>
   )
 }

@@ -287,7 +287,24 @@ export interface TabPagesProps {
    * fades in: with `keepHead`, only what would have slid.
    */
   fades?: boolean
+  /**
+   * In a browser: something in a page is pegged (`position: sticky`) to the
+   * scroller the pages are in, so they are clipped without the container
+   * becoming a scroller of its own. A browser that cannot clip so has the
+   * pages as without it.
+   */
+  pegs?: boolean
   children: React.ReactNode
+}
+
+/** Whether this browser clips without scrolling (`overflow: clip`). */
+function clips(): boolean {
+  return (
+    Platform.OS === 'web' &&
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('overflow', 'clip')
+  )
 }
 
 interface Page {
@@ -599,6 +616,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
       style={[
         styles.container,
         fill && styles.fill,
+        props.pegs === true && clips() && styles.clipped,
         bleed && {
           marginLeft: -inset.left,
           marginRight: -inset.right,
@@ -770,6 +788,7 @@ const styles = StyleSheet.create({
   fill: {
     flex: 1
   },
+  clipped: { overflow: 'clip' } as unknown as ViewStyle,
   layer: {
     position: 'absolute',
     top: 0,

@@ -11,6 +11,7 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { GameHeroCard } from './GameHeroCard'
 import {
   AnimatedLivePill,
+  LiveMark,
   LivePill,
   LivePillHeld,
   livePillPulses
@@ -104,6 +105,31 @@ describe('Reanimated UI components', () => {
     expect(live.style.opacity).equals('')
     expect(['', 'none']).includes(getComputedStyle(live).animationName)
     expect(listeners.size, 'no motion preference to follow').equals(0)
+  })
+  it('fades a pill in and out over a picture as the game is live and is not, over the video drawn after it', async function () {
+    const live = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[aria-label="Live now"]')
+    const opacity = (): number => Number(live()!.parentElement!.style.opacity)
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await delay(ms)
+      })
+    }
+    // With Reduce Motion on too: nothing but a fade.
+    await render(<LiveMark shown={false} />, true)
+    expect(live()).equals(null)
+    await render(<LiveMark shown />, true)
+    await wait(50)
+    expect(opacity()).greaterThan(0).and.lessThan(1)
+    await wait(300)
+    expect(opacity()).equals(1)
+    const over = live()!.parentElement!.parentElement!
+    expect(getComputedStyle(over).zIndex).equals('2')
+    await render(<LiveMark shown={false} />, true)
+    await wait(50)
+    expect(opacity()).greaterThan(0).and.lessThan(1)
+    await wait(300)
+    expect(live()).equals(null)
   })
   it('pulses a pill only where it can be seen (issue 317)', async function () {
     const opacityOf = (): string =>

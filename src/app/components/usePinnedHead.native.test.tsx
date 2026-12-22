@@ -5,10 +5,19 @@ import { createRoot } from 'react-dom/client'
 import Animated from 'react-native-reanimated'
 
 import { usePageTailFollow } from '../scoring/tailFollow'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { PillBand } from './PinnedBands'
 import { usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { SceneTopProvider, useSceneTop } from './sceneTop'
 import { usePinnedHead } from './usePinnedHead.native'
+
+function layoutOf(y: number, height: number): never {
+  const event: unknown = {
+    nativeEvent: { layout: { x: 0, y, width: 390, height } }
+  }
+  return event as never
+}
 
 describe('native pinned schedule anchoring', () => {
   it('does not recursively correct clamped scroll events and lands when content mounts', async () => {
@@ -796,6 +805,53 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('sizes the page once for what opens under the pills, after it has opened, anchoring nothing meanwhile', async () => {
+    const page = await landAtTop({ followEnd: false, height: 100 })
+    try {
+      expect(page.room()).equals(338)
+      const renders = page.renders()
+      const sent = page.sent.length
+      await act(async () => {
+        page.head().pillBand.ease!(100, 300)
+      })
+      for (const grown of [40, 80, 100]) {
+        await act(async () => {
+          const { pillBand, content } = page.head()
+          pillBand.handleLayout!(layoutOf(200, 60 + grown))
+          content.handleLayout!(layoutOf(260 + grown, 100))
+        })
+        await page.wait(20)
+      }
+      expect(page.room()).equals(338)
+      expect(page.renders()).equals(renders)
+      expect(page.sent.length).equals(sent)
+      await page.wait(450)
+      expect(page.room()).equals(238)
+      expect(page.renders()).equals(renders + 1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('makes the room for what closes under the pills before it shrinks', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      expect(page.room()).equals(0)
+      await act(async () => {
+        page.head().pillBand.ease!(-120, 300)
+      })
+      expect(page.room()).equals(120)
+      await act(async () => {
+        page.head().pillBand.handleLayout!(layoutOf(200, 40))
+      })
+      expect(page.room()).equals(120)
+      await page.wait(450)
+      expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('keeps a page that follows its end at it through an ease, unless a finger is on it, and tells the screen once it is over', async () => {
     const page = await landAtTop({ followEnd: true })
     try {
@@ -843,6 +899,51 @@ describe('native pinned schedule anchoring', () => {
       expect(page.room()).equals(120)
       await page.wait(450)
       expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('brings a view of the content back under the pills, eased or at once, with room for the page as the content gets shorter', async () => {
+    const page = await landAtTop({ followEnd: false })
+    const at = (top: number): never => {
+      const node: unknown = { getBoundingClientRect: () => ({ top }) }
+      return node as never
+    }
+    const show = async (offset: number, animated: boolean): Promise<void> => {
+      await act(async () => {
+        const { ref, show } = page.head().content
+        ;(ref as { current: unknown }).current = at(-700)
+        show!(at(-700 + offset), animated)
+      })
+      await page.wait(20)
+    }
+    try {
+      // Still in sight: nothing moves.
+      await page.scroll(200)
+      const sent = page.sent.length
+      await show(0, true)
+      expect(page.sent.length).equals(sent)
+      await page.scroll(900)
+      await show(0, true)
+      expect(page.sent.at(-1)).deep.equals({ y: 200, animated: true })
+      expect(page.room()).equals(1500)
+      await page.resize(300)
+      await page.scroll(200)
+      await page.wait(700)
+      // The room the pills need to stay pinned, and no more.
+      expect(page.room()).equals(200 + 600 - (72 + 260 + 300 + 30))
+      await page.resize(1500)
+      await page.scroll(900)
+      await show(120, false)
+      expect(page.sent.at(-1)).deep.equals({ y: 320, animated: false })
+      expect(page.pills()).equals(120)
+      // Not under a finger.
+      await page.scroll(900)
+      await page.event('onScrollBeginDrag', 900)
+      const before = page.sent.length
+      await show(0, true)
+      expect(page.sent.length).equals(before)
     } finally {
       await page.cleanup()
     }
@@ -1216,6 +1317,143 @@ describe('native pinned schedule anchoring', () => {
       })
       await frames()
       expect(pane().height).equals(`${HEADER + 90}px`)
+    })
+
+    it('draws the pane and the floor as tall as the pills and what is under them in every frame, with no layout', async () => {
+      await mount()
+      const floor = (): string =>
+        host.querySelector<HTMLElement>('[data-testid="floor"]')!.style.top
+      const { pillBand } = head
+      await act(async () => {
+        pillBand.handlePillsLayout!(layout(0, BAND))
+      })
+      await scroll(PIN_AT + 300)
+      // Nothing under them: as a band of pills alone.
+      expect(pane().height).equals(`${HEADER + BAND}px`)
+      for (const drawn of [12, 90, 200, 245, 130, 3, 0]) {
+        await act(async () => {
+          pillBand.underDrawn!.value = drawn
+        })
+        await frames()
+        expect(pane().height, String(drawn)).equals(
+          `${HEADER + BAND + drawn}px`
+        )
+        expect(floor(), String(drawn)).equals(`${BAND + drawn}px`)
+      }
+      // As tall as its layout: the band's own is what there is.
+      await act(async () => {
+        pillBand.underDrawn!.value = -1
+        pillBand.handleLayout!(layout(PIN_AT, BAND + 245))
+      })
+      await frames()
+      expect(pane().height).equals(`${HEADER + BAND + 245}px`)
+      // The next band has pills alone, and has not been laid out yet.
+      await act(async () => {
+        pillBand.handlePillsLayout!(undefined)
+      })
+      await frames()
+      expect(pane().height).equals(`${HEADER + BAND}px`)
+    })
+
+    it('grows over the pills’ own height however tall what is under them is', async () => {
+      await mount()
+      const under = 245
+      const { pillBand } = head
+      await act(async () => {
+        pillBand.handlePillsLayout!(layout(0, BAND))
+        pillBand.underDrawn!.value = under
+        pillBand.handleLayout!(layout(PIN_AT, BAND + under))
+      })
+      // The pills are their own height from the pin: the card shows whole.
+      await scroll(PIN_AT - BAND)
+      expect(pane()).deep.equals({
+        top: `${-(HEADER + BAND)}px`,
+        height: `${HEADER}px`
+      })
+      await scroll(PIN_AT)
+      expect(pane().height).equals(`${HEADER + BAND + under}px`)
+      // Far off, the header has its glass back as with the pills alone.
+      await scroll(PIN_AT - 2 * BAND)
+      expect(carried).equals(false)
+    })
+
+    it('still grows over the pills alone in the band itself, after the page’s room has changed', async () => {
+      // The band as a screen draws it, on the phone's head.
+      function Banded(): React.ReactElement {
+        head = usePinnedHead({
+          headerHeight: HEADER,
+          ready: true,
+          tab: 'recap',
+          anchorOnRow: false,
+          tail: 30,
+          onScroll: () => undefined
+        })
+        return (
+          <PillBand part={head.pillBand} under={<Animated.View />}>
+            <Animated.View testID="pills" />
+          </PillBand>
+        )
+      }
+      const under = 245
+      const glass = (): { top: string; height: string } => {
+        const { top, height } = host.querySelector<HTMLElement>(
+          '[data-testid="pill-band-glass"]'
+        )!.style
+        return { top, height }
+      }
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <Banded />
+          </ThemeProvider>
+        )
+      })
+      ;(head.screen.scrollRef as unknown as (node: unknown) => void)({
+        scrollTo: ({ y }: { y: number }): void => {
+          emit(y)
+        }
+      })
+      // The pills are laid out once, as on a phone, where only a change of
+      // their own place or size would say it again.
+      await act(async () => {
+        head.pillBand.handlePillsLayout!(layout(0, BAND))
+      })
+      const room = (): number =>
+        (head.spacer.style as { height: number }).height
+      const before = room()
+      await act(async () => {
+        head.screen.onLayout!(layout(0, 600))
+        head.pillBand.handleLayout!(layout(PIN_AT, BAND))
+        head.content.handleLayout!(layout(PIN_AT + BAND, 100))
+      })
+      expect(room(), 'the room changed').not.equals(before)
+      await act(async () => {
+        head.spacer.handleLayout!(layout(0, room()))
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      })
+      await act(async () => {
+        head.pillBand.underDrawn!.value = under
+        head.pillBand.handleLayout!(layout(PIN_AT, BAND + under))
+      })
+      // Most of a player short of the pin, the card above shows whole.
+      await scroll(PIN_AT - 1.5 * BAND)
+      expect(glass()).deep.equals({
+        top: `${-(HEADER + 1.5 * BAND)}px`,
+        height: `${HEADER}px`
+      })
+      await scroll(PIN_AT)
+      expect(glass().height).equals(`${HEADER + BAND + under}px`)
+    })
+
+    it('says how far the pills have moved to stay under the header', async () => {
+      await mount()
+      await scroll(PIN_AT - 20)
+      expect(head.pillsShift!.value).equals(0)
+      await scroll(PIN_AT + 120)
+      expect(head.pillsShift!.value).equals(120)
     })
 
     it('reports a band-height before the pane grows, and when it goes back past that', async () => {

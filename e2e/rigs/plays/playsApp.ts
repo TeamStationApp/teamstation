@@ -70,7 +70,7 @@ export async function openPlaysApp(
   ctx: HarnessContext,
   role: string | null,
   size: { width: number; height: number } = PHONE,
-  emulation?: { reducedMotion?: boolean }
+  emulation?: { reducedMotion?: boolean; h264?: boolean }
 ): Promise<PlaysApp> {
   const origin = ctx.stack.origin
   if (role != null) await clearSignInLimits(ctx)

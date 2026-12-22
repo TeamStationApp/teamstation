@@ -1,16 +1,18 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useContext } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
   Dimensions,
   type LayoutChangeEvent,
-  Text
+  Text,
+  View
 } from 'react-native'
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { ContentEase } from './contentEase'
 import { PillBand, PinnedContent } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
@@ -180,7 +182,38 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     }
   }
 
-  async function render(page = 'videos', index = 0): Promise<void> {
+  /** What the head is told of the pills alone, and of the band's eases. */
+  const pillsAlone: Array<LayoutChangeEvent | undefined> = []
+  const eases: Array<[number, number]> = []
+  const withUnder: PinnedHead['pillBand'] = {
+    ...part,
+    handlePillsLayout: event => {
+      pillsAlone.push(event)
+    },
+    ease: (change, ms) => {
+      eases.push([change, ms])
+    }
+  }
+  function Under(): React.ReactElement {
+    const ease = useContext(ContentEase)
+    return (
+      <View testID="under">
+        <Text
+          onPress={() => {
+            ease?.(80, 220)
+          }}
+        >
+          Under
+        </Text>
+      </View>
+    )
+  }
+
+  async function render(
+    page = 'videos',
+    index = 0,
+    under = false
+  ): Promise<void> {
     AccessibilityInfo.isReduceMotionEnabled = async () => false
     AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
     if (root == null) {
@@ -191,8 +224,13 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <TabPages page={page} index={index}>
-            <PillBand key={page} part={part} testID={`band-${page}`}>
+          <TabPages page={page} index={index} fill={under} keepHead={under}>
+            <PillBand
+              key={page}
+              part={under ? withUnder : part}
+              under={under ? <Under /> : undefined}
+              testID={`band-${page}`}
+            >
               <Text>{page}</Text>
             </PillBand>
           </TabPages>
@@ -220,6 +258,8 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     root = undefined
     host?.remove()
     panes.length = 0
+    pillsAlone.length = 0
+    eases.length = 0
     tops.length = 0
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
@@ -327,5 +367,79 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane('team').children.length).equals(2)
     expect(shown(pane('team'))).equals('1')
     expect(panes.at(-1)).equals(pane('team'))
+  })
+
+  describe('with something pinned below the pills', function () {
+    const opacity = (node: Element | null): number => {
+      let seen = 1
+      for (
+        let at = node as HTMLElement | null;
+        at != null && at !== host;
+        at = at.parentElement
+      )
+        seen *=
+          at.style.opacity === '0' || getComputedStyle(at).opacity === '0'
+            ? 0
+            : 1
+      return seen
+    }
+    const words = (page: string, said: string): Element =>
+      [...band(page).querySelectorAll('div')].find(
+        node => node.childElementCount === 0 && node.textContent === said
+      )!
+
+    it('measures the pills alone, and carries an ease below them to the head', async function () {
+      await render('videos', 0, true)
+      const pills = words('videos', 'videos')
+      await act(async () => {
+        layoutHandler(pills)!(layout(0, 44))
+      })
+      expect(
+        pillsAlone.map(event => event?.nativeEvent.layout.height)
+      ).deep.equals([44])
+      await act(async () => {
+        ;(words('videos', 'Under') as HTMLElement).click()
+      })
+      expect(eases).deep.equals([[80, 220]])
+      // Taken away: the head has the band's own height again.
+      await render('videos', 0)
+      expect(pillsAlone.at(-1)).equals(undefined)
+      expect(pillsAlone).length(2)
+    })
+
+    it('says nothing of pills that have not moved when the head only makes a new handler', async function () {
+      await render('videos', 0, true)
+      await act(async () => {
+        layoutHandler(words('videos', 'videos'))!(layout(0, 44))
+      })
+      const later: Array<LayoutChangeEvent | undefined> = []
+      const { handlePillsLayout } = withUnder
+      withUnder.handlePillsLayout = event => {
+        later.push(event)
+      }
+      try {
+        await render('videos', 0, true)
+        expect(pillsAlone).length(1)
+        expect(later).deep.equals([])
+        // The one it has now is what hears the pills go.
+        await render('videos', 0)
+        expect(pillsAlone).length(1)
+        expect(later).deep.equals([undefined])
+      } finally {
+        withUnder.handlePillsLayout = handlePillsLayout
+      }
+    })
+
+    it('slides that out with its page, while the pills and their glass stand down', async function () {
+      await render('videos', 0, true)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      await render('team', 2, true)
+      expect(opacity(words('videos', 'videos'))).equals(0)
+      expect(opacity(backdrop('videos'))).equals(0)
+      expect(opacity(words('videos', 'Under'))).greaterThan(0)
+      expect(opacity(words('team', 'team'))).greaterThan(0)
+    })
   })
 })

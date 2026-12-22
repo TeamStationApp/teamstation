@@ -1,4 +1,5 @@
 import { makeId } from '../../../common/ids'
+import type { StoredGame } from '../../../common/scoring/session'
 import {
   AWAY_PLAYERS,
   HOME_PLAYERS,
@@ -32,6 +33,25 @@ const FILM_SEC = 5630.3
 /** The cameras start this long after the first pitch: earlier plays are on none. */
 const FILM_AFTER_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60_000
+
+/**
+ * The game played out from `start`: its actions a step apart, and each play
+ * lasting from its first to its last, which is when it is on video.
+ */
+export function timed(game: StoredGame, start: Date): StoredGame {
+  const { plays, ...rest } = restamped(game, start)
+  return {
+    ...rest,
+    plays: plays.map(play => {
+      const times = (play as { teamStation?: { actionTimes?: string[] } })
+        .teamStation?.actionTimes
+      if (times == null || times.length === 0) return play
+      const [startTime] = times
+      const endTime = times[times.length - 1]
+      return { ...play, about: { ...play.about, startTime, endTime } }
+    })
+  }
+}
 
 /**
  * What the Recap section's scenarios read: a league, a season and two
@@ -186,7 +206,7 @@ export async function runRecapGame(
     await post(
       db,
       games[name],
-      restamped(game, starts[name]),
+      timed(game, starts[name]),
       'teamstation',
       true,
       recap

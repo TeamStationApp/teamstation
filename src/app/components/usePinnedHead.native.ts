@@ -6,7 +6,7 @@ import {
   useRef,
   useState
 } from 'react'
-import type { LayoutChangeEvent } from 'react-native'
+import type { LayoutChangeEvent, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
 import {
   runOnJS,
@@ -16,9 +16,11 @@ import {
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue
 } from 'react-native-reanimated'
 
+import type { ShowView } from './contentEase'
 import { markPinned } from './pinnedGlass'
 import {
   anchored,
@@ -84,6 +86,9 @@ interface Measured {
  */
 /** How long after the last ease the head sizes the page again. */
 const EASE_SETTLE_MS = 32
+
+/** The longest a scroll to a view (`show`) takes, on either phone. */
+const SHOW_MS = 600
 
 export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const latest = useRef(options)
@@ -464,7 +469,26 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     },
     [glassKey]
   )
-  const bandHeight = useSharedValue(0)
+  /** The pill band's height, as last laid out. */
+  const bandLaid = useSharedValue(0)
+  /**
+   * A band with something pinned below its pills is as tall as the two in
+   * every frame, not a layout event later: the pills' own height (-1 for a
+   * band with nothing below them) and what is drawn there now (`Reveal`'s
+   * `drawn`: below 0 where only the layout knows).
+   */
+  const pillsHeight = useSharedValue(-1)
+  const pillsLaid = useRef(-1)
+  const underDrawn = useSharedValue(0)
+  const bandHeight = useDerivedValue(() =>
+    pillsHeight.value >= 0 && underDrawn.value >= 0
+      ? pillsHeight.value + underDrawn.value
+      : bandLaid.value
+  )
+  /** What the glass grows over: the pills alone, whatever is below them. */
+  const glassTravel = useDerivedValue(() =>
+    pillsHeight.value >= 0 ? pillsHeight.value : bandLaid.value
+  )
   const headerHeight = useSharedValue(options.headerHeight)
   useEffect(() => {
     headerHeight.value = options.headerHeight
@@ -474,7 +498,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       glassCarried(
         { y: y.value, collapse: collapse.value },
         pinAt.value,
-        bandHeight.value
+        glassTravel.value
       ),
     (now, before) => {
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- as notify below: scheduleOnRN takes its arguments directly
@@ -488,7 +512,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     const { reach, progress } = glassGrowth(
       { y: y.value, collapse: collapse.value },
       pinAt.value,
-      band
+      glassTravel.value
     )
     return {
       top: -(headerHeight.value + reach),
@@ -503,21 +527,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         glassGrowth(
           { y: y.value, collapse: collapse.value },
           pinAt.value,
-          band
+          glassTravel.value
         ),
         band
       )
     }
   })
+  const pillsShift = useDerivedValue(() =>
+    pillsOffset({ y: y.value, collapse: collapse.value }, pinAt.value)
+  )
   const pillStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateY: pillsOffset(
-          { y: y.value, collapse: collapse.value },
-          pinAt.value
-        )
-      }
-    ]
+    transform: [{ translateY: pillsShift.value }]
   }))
 
   /**
@@ -860,6 +880,53 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
   )
 
+  const contentRef = useRef<React.ComponentRef<typeof View> | null>(null)
+  /**
+   * A view of the content whose top has gone up under the pills comes back to
+   * just below them, with room for the page however short the content gets
+   * meanwhile. Not while a tab lands or a finger has the page.
+   */
+  const show = useCallback<ShowView>(
+    (view, animated) => {
+      const content = contentRef.current
+      const { pinAt: pin, content: laid } = measured.current
+      if (pending.current != null || lastAnchor.current == null) return
+      if (content == null || laid == null || pin == null) return
+      if (dragging.value) return
+      const offset =
+        view.getBoundingClientRect().top - content.getBoundingClientRect().top
+      const head = { y: y.value, collapse: collapse.value }
+      const to = anchored(head, offset, pin)
+      if (head.y <= to.y + 1) return
+      rowFrom.current = undefined
+      holdRow.value = false
+      growing.current = undefined
+      clearTimers()
+      easeContent(-laid.height, SHOW_MS)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+      runOnUI((at: number, held: number) => {
+        'worklet'
+        jumpTo.value = -1
+        // Eased, its own scrolls carry the head on, as a finger's would.
+        if (!animated) {
+          y.value = at
+          collapse.value = held
+        }
+        scrollTo(scrollRef, 0, at, animated)
+      })(to.y, to.collapse)
+    },
+    [
+      clearTimers,
+      collapse,
+      dragging,
+      easeContent,
+      holdRow,
+      jumpTo,
+      scrollRef,
+      y
+    ]
+  )
+
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
    * UI thread alone, and a page that follows its end is kept at it: no room
@@ -961,15 +1028,29 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         floorStyle,
         setTop,
         handleLayout: (event: LayoutChangeEvent) => {
-          bandHeight.value = event.nativeEvent.layout.height
+          bandLaid.value = event.nativeEvent.layout.height
           const at = event.nativeEvent.layout.y
           measured.current.pinAt = at
           pinAt.value = at
+          // What is pinned below the pills is opening or closing: the page
+          // is sized once that is over, as for a box easing in the content.
+          if (easingNow()) return
           tryAnchor()
           resizeRoom()
-        }
+        },
+        underDrawn,
+        handlePillsLayout: (event: LayoutChangeEvent | undefined) => {
+          if (event == null) {
+            // The next band's layout has not come: its pills are as tall.
+            if (pillsLaid.current >= 0) bandLaid.value = pillsLaid.current
+            pillsLaid.current = -1
+          } else pillsLaid.current = event.nativeEvent.layout.height
+          pillsHeight.value = pillsLaid.current
+        },
+        ease: easeContent
       },
       content: {
+        ref: contentRef,
         handleLayout: (event: LayoutChangeEvent) => {
           const { y: top, height } = event.nativeEvent.layout
           measured.current.content = { y: top, height }
@@ -984,7 +1065,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
           resizeRoom()
         },
-        ease: easeContent
+        ease: easeContent,
+        show
       },
       nextRow: {
         handleLayout: (event: LayoutChangeEvent) => {
@@ -998,6 +1080,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           if (!reanchor()) tryAnchor()
         }
       },
+      pillsShift,
       spacer: {
         style: { height: space },
         handleLayout: (event: LayoutChangeEvent) => {
@@ -1015,7 +1098,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }),
     [
       cardRef,
-      bandHeight,
+      bandLaid,
       cardStyle,
       easeContent,
       easingNow,
@@ -1025,6 +1108,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       glassStyle,
       onScroll,
       pillStyle,
+      pillsHeight,
+      pillsShift,
       pinAt,
       reanchor,
       resizeRoom,
@@ -1032,8 +1117,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       scrollToEnd,
       select,
       setTop,
+      show,
       space,
-      tryAnchor
+      tryAnchor,
+      underDrawn
     ]
   )
 }

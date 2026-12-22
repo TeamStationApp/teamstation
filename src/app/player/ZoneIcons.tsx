@@ -1,9 +1,15 @@
-import React from 'react'
+import React, { memo } from 'react'
 import { View } from 'react-native'
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CrossFade } from '../components/CrossFade'
 import type { IconName } from '../components/Icon'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ON_PICTURE } from './onPicture'
 import type { GridZone, PlacedIcon } from './pressGrid'
 
 /**
@@ -17,16 +23,24 @@ import type { GridZone, PlacedIcon } from './pressGrid'
  * Icons only: they take no touch. A press on one while they show runs it,
  * and a press anywhere else is its square's (`zoneAt`), in the press layer
  * under them.
+ *
+ * Its player draws itself again for every move of a drag and every step of
+ * its time, none of which these show: given the same icons, they are not.
  */
-export function ZoneIcons(props: {
+export const ZoneIcons = memo(function ZoneIcons(props: {
   icons: PlacedIcon[]
   visible: boolean
   playing: boolean
   soundOff: boolean
   /** The icon of the top-right square: the card's way into full screen. */
   corner?: IconName
+  /**
+   * The controls' opacity, eased by the player that draws them. Given it,
+   * an icon that turns into another cross-fades inside its circle, too.
+   */
+  shade?: SharedValue<number>
 }): React.ReactElement {
-  const { icons, visible, playing, soundOff, corner } = props
+  const { icons, visible, playing, soundOff, corner, shade } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const name = (zone: GridZone): IconName | null =>
@@ -45,16 +59,29 @@ export function ZoneIcons(props: {
             : zone === 'corner'
               ? (corner ?? null)
               : null
+  const eased = useAnimatedStyle(() => ({
+    opacity: shade == null ? (visible ? 1 : 0) : shade.value
+  }))
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
-      style={[styles.layer, { opacity: visible ? 1 : 0 }]}
+      style={[
+        styles.layer,
+        shade == null ? { opacity: visible ? 1 : 0 } : eased
+      ]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
       {icons.map(icon => {
         const shown = name(icon.zone)
         if (shown == null) return null
+        const drawn = (
+          <ButtonIcon
+            name={shown}
+            size={(icon.r * 2 * 7) / 12 / theme.rem(1)}
+            color={ON_PICTURE}
+          />
+        )
         return (
           <View
             key={icon.zone}
@@ -74,17 +101,17 @@ export function ZoneIcons(props: {
               }
             ]}
           >
-            <ButtonIcon
-              name={shown}
-              size={(icon.r * 2 * 7) / 12 / theme.rem(1)}
-              color="rgba(255, 255, 255, 0.9)"
-            />
+            {shade == null ? (
+              drawn
+            ) : (
+              <CrossFade change={shown}>{drawn}</CrossFade>
+            )}
           </View>
         )
       })}
-    </View>
+    </Animated.View>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   layer: {
