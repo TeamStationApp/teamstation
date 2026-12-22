@@ -2,9 +2,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { storedRecordOf } from '../../common/scoring/gumbo'
+import { HOLE_MS as GAME_CLOCK_HOLE_MS } from '../../common/wallTimeline'
 import { finalGame, replayContext } from '../../test/replayGameFixture'
 import { boardAt } from '../player/scoreboardOverlay/boardAt'
-import { boxTimeline } from './playbackTimeline'
+import { boxTimeline, HOLE_MS, targetTime } from './playbackTimeline'
 
 const context = replayContext()
 const game = {
@@ -62,5 +63,35 @@ describe('TV historical box score', () => {
     expect(
       boxTimeline(game, { ...stored, plays: [], currentPlay: null })
     ).deep.equals([])
+  })
+})
+
+describe('TV camera placement with the game clock’s hole', () => {
+  const timeline = {
+    anchors: [
+      [0, 1_000_000],
+      [10_000, 1_010_000 + 30_000]
+    ] as Array<[number, number]>,
+    source: 'sei' as const,
+    confidence: 'frame' as const,
+    live: false,
+    startAt: null
+  }
+  it('is the game clock’s 2 s, and a picture within it still shows the moment', () => {
+    expect(HOLE_MS).equals(GAME_CLOCK_HOLE_MS).equals(2000)
+    // In the 30 s hole: the far side, not available.
+    expect(targetTime(timeline, 1_020_000, 600)).deep.equals({
+      seconds: 10,
+      available: false
+    })
+    // Within HOLE_MS of the far side: that picture shows it.
+    expect(targetTime(timeline, 1_040_000 - HOLE_MS, 600)).deep.equals({
+      seconds: 10,
+      available: true
+    })
+    expect(targetTime(timeline, 1_005_000, 600)).deep.equals({
+      seconds: 5,
+      available: true
+    })
   })
 })
