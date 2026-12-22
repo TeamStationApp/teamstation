@@ -209,9 +209,12 @@ export interface SeasonPlayersTable {
   added_at: Generated<Timestamp>
 }
 
-/** Where a team row came from. */
+/**
+ * Where a team row came from. `openSide`: a game's first scoring write, for a
+ * side whose team was not known (`games/openSides.ts`).
+ */
 export type TeamCreatedFrom =
-  'import' | 'peertube' | 'manual' | 'videoTitle' | 'api'
+  'import' | 'peertube' | 'manual' | 'videoTitle' | 'api' | 'openSide'
 
 export interface TeamsTable {
   player_name_privacy: Generated<string | null>
@@ -231,6 +234,12 @@ export interface TeamsTable {
   /** `external` plays games in a division without being in it. */
   kind: Generated<'full' | 'external'>
   created_from: Generated<TeamCreatedFrom>
+  /**
+   * The game whose open side a first scoring write made this team for
+   * (`games/openSides.ts`), whatever it is named or plays since; null for
+   * every other team, and once that game is deleted (160openGameSides).
+   */
+  open_side_game_id: string | null
   sport: Generated<string>
   is_managed: Generated<boolean>
   settings: Generated<Json>
