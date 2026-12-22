@@ -1,7 +1,6 @@
 import React, { useRef } from 'react'
 import {
   ActivityIndicator,
-  Pressable,
   type StyleProp,
   StyleSheet,
   Text,
@@ -13,6 +12,7 @@ import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ArrivingText } from './ArrivingText'
 import { ButtonIcon } from './ButtonIcon'
+import { useHoldPressable } from './EasedHolds'
 import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
 import { InPlaceFade } from './InPlaceFade'
@@ -102,6 +102,7 @@ export function Button(props: ButtonProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const inert = disabled || busy
+  const Target = useHoldPressable()
   /** The icon and the spinner read on the same fill the label does. */
   const markColor =
     kind === 'primary'
@@ -139,7 +140,7 @@ export function Button(props: ButtonProps): React.ReactElement {
   )
 
   return (
-    <Pressable
+    <Target
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: inert, busy }}
@@ -184,7 +185,7 @@ export function Button(props: ButtonProps): React.ReactElement {
         </>
       )}
       {busy && <ActivityIndicator color={markColor} />}
-    </Pressable>
+    </Target>
   )
 }
 

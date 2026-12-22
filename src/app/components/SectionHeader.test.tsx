@@ -16,6 +16,31 @@ const title = (text: string): HTMLElement =>
 describe('a section’s header', function () {
   afterEach(unmount)
 
+  it('draws once as its host does, with the same title and count', async function () {
+    let commits = 0
+    let draw: () => void = () => undefined
+    function Host(): React.ReactElement {
+      const [, redraw] = React.useReducer((count: number) => count + 1, 0)
+      draw = redraw
+      return (
+        <React.Profiler
+          id="header"
+          onRender={() => {
+            commits++
+          }}
+        >
+          <SectionHeader title="Fields" note="3" crosses />
+        </React.Profiler>
+      )
+    }
+    await mount(<Host />)
+    commits = 0
+    await act(async () => {
+      draw()
+    })
+    expect(commits).equals(1)
+  })
+
   it('draws its title in tracked capitals', async function () {
     await mount(<SectionHeader title="Early warnings" />)
     // 0.0625 rem.

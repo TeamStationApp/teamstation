@@ -29,6 +29,7 @@ import {
   DIVISION_A_WINDOWS,
   DIVISION_ENDS_ON,
   DIVISION_STARTS_ON,
+  eachFrame,
   element,
   FIELD_ONE_HOURS,
   fill,
@@ -42,6 +43,7 @@ import {
   loadEngine,
   markScript,
   monthsToOctober2026,
+  OPACITY,
   overlapsOn,
   pageApi,
   pageApiOk,
@@ -975,6 +977,71 @@ describe('scheduler steps: forms and pickers', function () {
         `document.querySelector(${scriptLiteral(datesRow('Windows from Monday, March 1, 2027'))}).id`
       )
     ).equals('row')
+  })
+})
+
+describe('scheduler steps: each frame', function () {
+  it('keeps what a page function answers on each frame while a step runs, however it ends', async function () {
+    const { window } = new JSDOM(
+      '<div style="opacity: 0.5"><p style="opacity: 0.5">a</p></div>',
+      { runScripts: 'outside-only' }
+    )
+    const frames: Array<() => void> = []
+    Object.assign(window, {
+      requestAnimationFrame: (run: () => void) => frames.push(run)
+    })
+    const page = {
+      evaluate: async (script: string) => window.eval(script)
+    } as unknown as Parameters<typeof eachFrame>[0]
+    const frame = (): void => {
+      frames.shift()!()
+    }
+    const node = window.document.querySelector('p')!
+    const read = `() => {
+      const p = document.querySelector('p')
+      return p === null ? null : ${OPACITY}(p)
+    }`
+    const seen = await eachFrame<number>(page, read, async () => {
+      frame()
+      node.style.opacity = '1'
+      frame()
+      node.remove()
+      frame()
+    })
+    expect(seen).deep.equals([0.25, 0.5])
+    // Stopped, it asks for no more frames.
+    frame()
+    expect(frames).deep.equals([])
+    let failed: unknown
+    try {
+      await eachFrame(page, read, async () => {
+        throw new Error('no')
+      })
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).equals('Error: no')
+    frame()
+    expect(frames).deep.equals([])
+  })
+
+  it('says what failed in the step, though the page went with it', async function () {
+    let gone = false
+    const page = {
+      evaluate: async () => {
+        if (gone) throw new Error('window.__eachFrame is not a function')
+      }
+    } as unknown as Parameters<typeof eachFrame>[0]
+    let failed: unknown
+    try {
+      await eachFrame(page, '() => 1', async () => {
+        gone = true
+        throw new Error('no element Save')
+      })
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).equals('Error: no element Save')
   })
 })
 

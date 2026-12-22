@@ -6,11 +6,15 @@ import {
 
 /**
  * A picture directory open for `usr_1` that already holds a file of each of
- * `urls`, as a phone does after drawing them online. Offline unless told.
+ * `urls`, as a phone does after drawing them online. Offline unless told, and every
+ * download fails unless `download` says otherwise.
  */
 export async function storedPictures(
   urls: string[],
-  offline = true
+  offline = true,
+  download: (url: string) => Promise<void> = async () => {
+    throw new Error('offline')
+  }
 ): Promise<{
   directories: PictureDirectories
   fileOf: (url: string) => string
@@ -20,9 +24,7 @@ export async function storedPictures(
   const directories = new PictureDirectories({
     directoryOf: () => directory,
     list: async () => names,
-    download: async () => {
-      throw new Error('offline')
-    },
+    download,
     remove: async () => undefined,
     unlink: async () => undefined,
     uriOf: path => `file://${path}`

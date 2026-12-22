@@ -155,6 +155,12 @@
 - changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
 - changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
 - changed: A claim, a claim decision or a use of a venue that cannot be saved says so in a notice over the page, which stays where it is, and a refused field or size switch time says so in its dialog
+- changed: On a venue's screen, fields, owners and requests ease in and out, and its dialogs, and every confirmation sheet, leave the way they came
+- changed: On the umpire notifications screen, why a save or a number of days was refused eases in and out, and the Days wheel leaves the way it came
+- changed: On the umpire notifications screen on the web, the number of days is typed in the same small box it is shown in, so nothing around it moves
+- changed: A venue's photo tile keeps Add Photo, or the photo before, until the new photo can be shown
+- changed: In a window too short for it, a venue's dialog that is refused scrolls to the reason and its button
+- changed: A schedule or field check box fades its check in and out
 - changed: Venues, fields, seasons and practices ask for dates the same way: date windows first, each a card with its dates, Remove and its week, then blackout dates as cards; every single date range is one Dates row, and every calendar starts its weeks on Monday.
 - changed: A season's time frame is changed from its row in the season's settings, which reads the season, such as Fall 2026, or its dates; tapping it opens a calendar with the four seasons above it.
 - changed: The Auto-Scheduler, a season's scheduling constraints, practices, venues and fields number their steps; each season's constraints open from a Set button in the season grid, and its practices from the last step of its constraints; venue and field photos are added and changed in place.

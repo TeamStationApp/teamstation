@@ -96,6 +96,19 @@ export function lineOf(
   return first
 }
 
+/**
+ * The row of the section header reading exactly this: its title, its count and
+ * its pills, however deep in it the title is drawn.
+ */
+export function headerRowOf(title: string): HTMLElement {
+  const row = fibers()
+    .filter(fiber => fiber.elementType === SectionHeader)
+    .map(fiber => hostNode(fiber) as HTMLElement)
+    .find(node => lines(title, node).length > 0)
+  if (row == null) throw new Error(`No section header "${title}"`)
+  return row
+}
+
 /** The colour of the first line of text reading exactly this. */
 export function lineColor(line: string, within: ParentNode = document): string {
   return getComputedStyle(lineOf(line, within)).color

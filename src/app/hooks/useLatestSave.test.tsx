@@ -34,6 +34,8 @@ let queue: LatestSave<Venue, Change>
 let sent: Sent[] = []
 /** What the host was told, in order. */
 let told: string[] = []
+/** What each failure took down: the change refused, and the one behind it. */
+let lost: Array<[Change, Change | null]> = []
 let draws = 0
 
 function Host({ keys }: { keys?: Array<keyof Venue> }): null {
@@ -59,7 +61,10 @@ function Host({ keys }: { keys?: Array<keyof Venue> }): null {
       }),
     onSend: () => told.push('send'),
     onAnswer: notice => told.push(`answer ${notice}`),
-    onFailure: failure => told.push(`failure ${(failure as Error).message}`)
+    onFailure: (failure, refused, dropped) => {
+      told.push(`failure ${(failure as Error).message}`)
+      lost.push([refused, dropped])
+    }
   })
   draws++
   return null
@@ -102,6 +107,7 @@ describe('useLatestSave', () => {
     root = undefined
     sent = []
     told = []
+    lost = []
     draws = 0
     document.body.replaceChildren()
   })
@@ -205,6 +211,9 @@ describe('useLatestSave', () => {
     expect(told.filter(each => each.startsWith('failure'))).deep.equals([
       'failure Save refused'
     ])
+    expect(lost).deep.equals([
+      [{ hours: '7-7', blackouts: ['2027-07-04'] }, { name: 'Sample Park' }]
+    ])
     expect(sent).length(2)
     expect(queue.pending).equals(null)
     expect(queue.latest).deep.equals({ ...LOADED, hours: '8-6' })
@@ -212,6 +221,8 @@ describe('useLatestSave', () => {
     await ask({ hours: '6-9' })
     expect(sent[2].change).deep.equals({ hours: '6-9' })
     expect(sent[2].record).deep.equals({ ...LOADED, hours: '8-6' })
+    await sent[2].fail('Save refused')
+    expect(lost.at(-1)).deep.equals([{ hours: '6-9' }, null])
   })
 
   it('takes only its keys from its own answers, and only the rest from an outside answer sent while a save was in flight', async () => {

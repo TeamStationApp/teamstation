@@ -17,6 +17,8 @@ export interface FrameClock {
   /** Runs one frame, `ms` after the last: a late one, past 16. */
   frame: (ms: number) => void
   now: () => number
+  /** How many callbacks wait for the next frame. */
+  waiting: () => number
   /** The timestamps of every frame run so far. */
   frames: number[]
   restore: () => void
@@ -64,6 +66,7 @@ export function installFrameClock(start = 1000): FrameClock {
     frames,
     now: () => time,
     frame,
+    waiting: () => queue.size,
     advance(ms: number): void {
       const steps = Math.round(ms / FRAME_MS)
       for (let step = 0; step < steps; step++) frame(FRAME_MS)

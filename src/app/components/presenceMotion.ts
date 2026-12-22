@@ -85,7 +85,9 @@ export const SIZE_EASE = (progress: number): number => {
 
 /** A frame at 60 a second, and how many of its first steps are held to one. */
 const FRAME_MS = 17
-const HELD_STEPS = 4
+const HELD_STEPS = 5
+/** What the very first step is held to, so nothing is gone in one frame. */
+const FIRST_MS = 6
 
 /**
  * Starts a `withTiming`'s clock at the frame that first draws it. The web's
@@ -119,9 +121,13 @@ export function fromFirstFrame(timing: number): number {
       } else {
         // An ease is steepest as it starts, and the frames that lay out what
         // came are the slowest: each of these moves it on by a frame's worth
-        // at most, so a slow one holds it back rather than skipping its start.
+        // at most, so a slow one holds it back rather than skipping its start,
+        // and the first by less: a frame’s worth would take a fifth off what
+        // shrinks, and with it a button at its foot.
         const passed = now - last
-        clock += steps <= 2 + HELD_STEPS ? Math.min(passed, FRAME_MS) : passed
+        const most =
+          steps === 3 ? FIRST_MS : steps <= 2 + HELD_STEPS ? FRAME_MS : passed
+        clock += Math.min(passed, most)
       }
       last = now
       const finished = next.onFrame(next, clock)
@@ -151,6 +157,21 @@ const DRAWN_MS = 220
 export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
   ReduceMotion.Never
 )
+
+// Reanimated draws it on the web as a CSS animation of this name, and leaves it
+// on the view, where it would play again as the view is moved in the page: into
+// the copy that fades out in place of whatever holds the view. Over, it is
+// taken off.
+if (Platform.OS === 'web' && typeof document !== 'undefined')
+  document.addEventListener(
+    'animationend',
+    ({ animationName, target }) => {
+      if (animationName !== FadeIn.presetName) return
+      const { style } = target as HTMLElement
+      if (style.animationName === animationName) style.animationName = ''
+    },
+    true
+  )
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(FADE_OUT_MS).reduceMotion(

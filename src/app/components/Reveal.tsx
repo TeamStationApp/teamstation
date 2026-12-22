@@ -120,6 +120,15 @@ function placeNow(
   }
 }
 
+/** On the web, how far down the window the box around a view is drawn now. */
+function topNow(
+  view: React.ComponentRef<typeof View> | null
+): number | undefined {
+  if (Platform.OS !== 'web') return undefined
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  return box?.offsetParent == null ? undefined : box.getBoundingClientRect().top
+}
+
 /**
  * On the web, draws the box around a view at a height (and an opacity) in the
  * frame being laid out: what Reanimated is given now, it draws only in its
@@ -386,6 +395,12 @@ function MovingReveal({
   const target = useRef<number | undefined>(undefined)
   // Whether it waits for its children's layout to grow to.
   const growing = useRef(false)
+  // On the web, going while it only fades: its place as it last stood on
+  // show, and how far what holds it moved in the render that let it go (a
+  // centered dialog, closing up around it), which it is drawn back by.
+  const stood = useRef<{ place?: ViewStyle; top?: number }>(undefined)
+  const [carried, setCarried] = useState(0)
+  if (shown && carried !== 0) setCarried(0)
   // Whether it eases a change of its children's height made in a render,
   // rather than growing from nothing, or shrinking.
   const sizing = useRef(false)
@@ -428,6 +443,9 @@ function MovingReveal({
   const gone = useCallback(() => {
     setOut(true)
     ended.current?.()
+  }, [])
+  const carry = useCallback((by: number) => {
+    setCarried(by)
   }, [])
   const tell = useContext(ContentEase)
   const held = waits && Platform.OS !== 'web'
@@ -681,7 +699,11 @@ function MovingReveal({
       ease(now, before)
       return
     }
-    if (was?.shown !== true) return
+    if (was?.shown !== true) {
+      // Drawn back where it stood, it goes now.
+      if (carried !== 0) gone()
+      return
+    }
     // With Reduce Motion on, or still, it goes now: this render drew it once
     // more where it stands, out of the page's flow, for its fade over the page
     // (`FADE_OUT`) to start there. Never laid out, it has no height to shrink
@@ -689,7 +711,11 @@ function MovingReveal({
     const full = now ?? natural.current
     if (!moving || full == null) {
       endInside(inner.current)
-      gone()
+      const top = moving ? undefined : topNow(inner.current)
+      const by =
+        top == null || stood.current?.top == null ? 0 : stood.current.top - top
+      if (Math.abs(by) < 1) gone()
+      else carry(by)
       return
     }
     // Still easing, it goes from the height it is drawn at, not its whole one.
@@ -749,7 +775,19 @@ function MovingReveal({
   if (!drawn) return null
   // Going while it only fades: out of the page's flow where it stands, so what
   // was below takes its place in this render, through its own `layout`.
-  const leaving = !shown && !moving ? placeNow(inner.current) : undefined
+  let leaving: ViewStyle | undefined
+  if (!shown && !moving) {
+    if (last.current?.shown === true || stood.current == null)
+      stood.current = {
+        place: placeNow(inner.current),
+        top: topNow(inner.current)
+      }
+    const { place } = stood.current
+    leaving =
+      place == null || carried === 0
+        ? place
+        : { ...place, top: Number(place.top) + carried }
+  }
   // On the web it is drawn once more as it goes, and only then has a fade:
   // Reanimated would play it for one that goes with what holds it, too, in a
   // copy over the page once that has shrunk away.
