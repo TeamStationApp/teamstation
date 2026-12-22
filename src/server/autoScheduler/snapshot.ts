@@ -1,11 +1,18 @@
 import { type Kysely, sql } from 'kysely'
 
+import {
+  effectiveRanks,
+  type FieldRanks,
+  rankTenths,
+  usableFields
+} from '../../common/autoScheduler/fieldRanks'
 import type {
   EngineBooking,
   EngineInput,
   FixedGame,
   PlannedGame
 } from '../../common/autoScheduler/types'
+import type { ScheduleSettings } from '../../common/divisionScheduling'
 import { conflict } from '../../common/errors'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
@@ -425,6 +432,24 @@ export async function snapshot(
       start: Date.parse(game.startAt)
     }))
   ]
+  /** The division's number on each run field it can use, in tenths. */
+  const ranksOf = (settings: ScheduleSettings): FieldRanks =>
+    Object.fromEntries(
+      Object.entries(
+        effectiveRanks(
+          settings.fieldRanks,
+          usableFields(
+            { settings },
+            fields.map(field => ({
+              id: field.id,
+              sizes: field.sizes.map(asFieldSize),
+              deleted: false
+            })),
+            'games'
+          )
+        )
+      ).map(([fieldId, rank]) => [fieldId, rankTenths(rank)])
+    )
   // Every active team of a division is a participant, flagged or not: the
   // Auto-Scheduler schedules no exhibition games, so it sends none to place.
   const engineDivisions = divisions.map(division => {
@@ -432,7 +457,7 @@ export async function snapshot(
     return {
       id: division.id,
       name: division.name,
-      settings,
+      settings: { ...settings, fieldRanks: ranksOf(division.settings) },
       participants: division.teams.map(team => team.id)
     }
   })
@@ -646,6 +671,11 @@ export function deviceInput(engine: EngineInput): EngineInput {
     divisions: engine.divisions.map(division => {
       const settings = { ...division.settings }
       delete settings.timedBlackouts
+      // Only the run's fields: the device knows no other.
+      if (settings.fieldRanks != null)
+        settings.fieldRanks = Object.fromEntries(
+          Object.entries(settings.fieldRanks).filter(([id]) => fields.has(id))
+        )
       return { ...division, settings }
     }),
     ...(engine.headCoaches == null
