@@ -6,6 +6,7 @@ import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { EMAIL_FIELD } from '../../../core/signIn'
 import {
+  appBug,
   defineHarness,
   type HarnessContext,
   type StackControl
@@ -139,6 +140,31 @@ async function searchAndFollow(m: any, name: string): Promise<void> {
 }
 
 /**
+ * Waits until the stack's analytics rows hold `newAccount`'s
+ * `search_submitted`. The Search tab counts a search after a 250 ms settle
+ * and the client sends its events every 5 s, so leaving the tab (a full
+ * page load on the web, a sign-out on a phone) right after the search can
+ * lose it.
+ */
+async function searchCounted(
+  ctx: HarnessContext,
+  options: { token: string; since: string; app: string; newAccount: string }
+): Promise<void> {
+  await analyticsRowsWhen(
+    ctx.stack.origin,
+    options.token,
+    eventsQuery({ since: options.since, app: options.app }),
+    rows => {
+      expect(
+        hasEventBy(rows, 'search_submitted', options.newAccount),
+        'the search counted'
+      ).equals(true)
+    },
+    30_000
+  )
+}
+
+/**
  * The stored funnel, checked: every event, the actors, and no private
  * value. `admin` is the web's event maker, signed out before the signup.
  */
@@ -228,6 +254,7 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
 
   await m.openLink({ link: `${ctx.stack.origin}/discover` })
   await searchAndFollow(m, world.ids.joinTeamName)
+  await searchCounted(ctx, { token, since, app: WEB_APP, newAccount })
 
   // The join team's invite link: asked, accepted, and the team looked at.
   await m.openLink({ link: `${ctx.stack.origin}/i/${world.ids.joinCode}` })
@@ -274,6 +301,7 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
 
   await openInApp(m, appId, appLink('discover'))
   await searchAndFollow(m, world.ids.joinTeamName)
+  await searchCounted(ctx, { token, since, app: PHONE_APP, newAccount })
   if (ctx.surface === 'android-app') await m.pressKey({ key: 'BACK' })
   else await tapIfShown(m, '^Back$')
 
@@ -334,10 +362,15 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  quarantine: {
-    reason:
-      "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
-    since: '2026-12-07'
+  // Switched off on the web for app bug #607; delete the entry to run it there again.
+  disabled: {
+    'signup-funnel': {
+      ...appBug(
+        607,
+        'following a team on the web records no follow_changed event: the follow is never stored'
+      ),
+      surfaces: ['web-chromium']
+    }
   },
   scenarios: {
     'signup-funnel': async ctx => {
