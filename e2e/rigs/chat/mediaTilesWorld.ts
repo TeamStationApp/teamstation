@@ -60,12 +60,11 @@ export interface MediaWorld {
   client: (person: Person) => Promise<TeamStationClient>
   /** A's conversation with these people, listed by each of their engines. */
   room: (people: Person[]) => Promise<string>
-  /** Shows `person` typing for as long as `work` takes. */
-  typing: (
+  /** Connects `person`, who types until the answered function is called. */
+  typist: (
     person: Person,
-    conversationId: string,
-    work: () => Promise<void>
-  ) => Promise<void>
+    conversationId: string
+  ) => Promise<{ start: () => void; stop: () => void }>
   stop: () => Promise<void>
 }
 
@@ -126,6 +125,7 @@ export async function mediaWorld(ctx: HarnessContext): Promise<MediaWorld> {
     conversationId: hawksMembers
   }
   const engines = new Map<Person, Promise<Provider>>()
+  const typists = new Set<() => void>()
   const clients = new Map<Person, ReturnType<typeof authenticatedActor>>()
   const signedIn = async (
     person: Person
@@ -174,7 +174,7 @@ export async function mediaWorld(ctx: HarnessContext): Promise<MediaWorld> {
         await openIn(await engine(person), made.id)
       return made.id
     },
-    typing: async (person, conversationId, work) => {
+    typist: async (person, conversationId) => {
       const { token } = await signedIn(person)
       const socket = new GameSocket({
         baseUrl: f.origin + '/api/v1',
@@ -182,31 +182,31 @@ export async function mediaWorld(ctx: HarnessContext): Promise<MediaWorld> {
         WebSocketImpl: WebSocket as unknown as WebSocketConstructor
       })
       const stopHearing = socket.onChat(() => undefined)
-      const hint = { on: true }
-      try {
-        const deadline = Date.now() + 15000
-        while (!socket.sendTyping(conversationId)) {
-          assert(Date.now() < deadline, 'The typing hint must be sent')
-          await delay(100)
-        }
-        const again = (async () => {
-          while (hint.on) {
-            socket.sendTyping(conversationId)
-            await delay(500)
-          }
-        })()
-        try {
-          await work()
-        } finally {
-          hint.on = false
-          await again
-        }
-      } finally {
+      const deadline = Date.now() + 15000
+      while (!socket.connected) {
+        assert(Date.now() < deadline, 'The typing socket must connect')
+        await delay(100)
+      }
+      let timer: ReturnType<typeof setInterval> | undefined
+      const close = (): void => {
+        clearInterval(timer)
         stopHearing()
         socket.close()
+        typists.delete(close)
+      }
+      typists.add(close)
+      return {
+        start: () => {
+          socket.sendTyping(conversationId)
+          timer = setInterval(() => {
+            socket.sendTyping(conversationId)
+          }, 500)
+        },
+        stop: close
       }
     },
     stop: async () => {
+      for (const close of [...typists]) close()
       for (const person of [...engines.keys()])
         await leave(person).catch(() => undefined)
     }

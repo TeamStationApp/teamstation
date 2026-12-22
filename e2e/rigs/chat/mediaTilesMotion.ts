@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { ChatLinkPreview } from '../../../src/common/chatLinkPreview'
+import { makeId } from '../../../src/common/ids'
 import type { HarnessContext } from '../../core/spec'
 import { until } from '../chat2Maestro'
 import { MediaTilesChat } from './mediaTilesChat'
@@ -24,6 +25,11 @@ import { scriptPreviewPages } from './messageLinkFixture'
 import { MotionAudit, watchForWords } from './motionAudit'
 
 const BLOCKS = '/api/v1/chat/blocks'
+/** What floats over the history: its own changes, not the scroll beneath. */
+const OVER_THE_HISTORY =
+  /^(chat-(jump-latest|latest-surface|attention|history-notice)|Go to latest|Checking mentions|Retry|\d+ unread)/
+/** What stays as it was while its conversation is covered or slides. */
+const KEPT_IN_PLACE = /^chat-(pinned|composer-band|attachment-panel)/
 const TWELVE_LINES = Array.from(
   { length: 12 },
   (_, line) => `Line ${line + 1} of the field directions`
@@ -34,6 +40,7 @@ interface Rule {
   action: string
   person?: string
   conversation?: string
+  beforeAtMost?: number
   holdMs?: number
   times?: number
 }
@@ -248,14 +255,6 @@ async function motionSteps(
     assert(message != null)
     return message.id
   }
-  const pin = async (id: string): Promise<void> => {
-    await chat.menu(id)
-    await chat.tap('Pin')
-  }
-  const unpin = async (id: string): Promise<void> => {
-    await chat.menu(id)
-    await chat.tap('Unpin')
-  }
 
   await audit.step('02-stage-two-photos', async () => {
     await chat.open(s.main)
@@ -327,7 +326,7 @@ async function motionSteps(
     })
     try {
       await chat.open(s.main)
-      await reveal(s.clipId)
+      await chat.reveal(s.clipId)
       await audit.change('video-box-to-failure', 2, async () => {
         await chat.tap('Open practice-clip.mp4')
         await delay(3000)
@@ -338,7 +337,7 @@ async function motionSteps(
   })
   await audit.step('06-open-a-video', async () => {
     await chat.open(s.main)
-    await reveal(s.clipId)
+    await chat.reveal(s.clipId)
     await audit.change('video-box-to-player', 2, async () => {
       await chat.tap('Open practice-clip.mp4')
       await chat.gone({ text: '^Open practice-clip\\.mp4$' }, 30000)
@@ -348,16 +347,26 @@ async function motionSteps(
   await audit.step('08-reply-and-edit', async () => {
     const own = await postAs(world, 'A', s.main, 'Bring the green bases')
     await chat.open(s.main)
-    await chat.menu(s.theirs)
-    await audit.change('reply-chip-comes', 1, async () => {
-      await chat.tap('Reply')
-      await chat.shown({ text: '^Cancel reply$' })
-    })
+    const reply = await chat.openReply(s.theirs)
+    await audit.change(
+      'reply-chip-comes',
+      1,
+      async () => {
+        await reply()
+        await chat.shown({ text: '^Cancel reply$' })
+      },
+      { menu: true }
+    )
     await chat.menu(own)
-    await audit.change('reply-turns-into-edit', 1, async () => {
-      await chat.tap('Edit')
-      await chat.shown({ text: '^Cancel edit$' })
-    })
+    await audit.change(
+      'reply-turns-into-edit',
+      1,
+      async () => {
+        await chat.tap('Edit')
+        await chat.shown({ text: '^Cancel edit$' })
+      },
+      { menu: true }
+    )
     await audit.change('edit-turns-back-into-reply', 1, async () => {
       await chat.tap('Cancel edit')
       await chat.shown({ text: '^Cancel reply$' })
@@ -407,15 +416,16 @@ async function motionSteps(
   await audit.step('10-typing-and-reported', async () => {
     await chat.open(s.main)
     for (const time of ['first', 'second']) {
-      await world.typing('B', s.main, async () => {
-        await audit.change(`typing-line-comes-${time}`, 1, async () => {
-          await chat.shown({ text: '.* is typing…$' })
-        })
+      const typist = await world.typist('B', s.main)
+      await audit.change(`typing-line-comes-${time}`, 1, async () => {
+        typist.start()
+        await chat.shown({ text: '.* is typing…$' })
       })
       await audit.change(
         `typing-line-leaves-${time}`,
         1,
         async () => {
+          typist.stop()
           await chat.gone({ text: '.* is typing…$' }, 20000)
         },
         { maxMs: 12000 }
@@ -435,10 +445,17 @@ async function motionSteps(
       )
     })
     await chat.menu(reported)
-    await audit.change('reported-line-leaves', 1, async () => {
-      await chat.tap('Pin')
-      await chat.gone({ text: '.*administrators can now read that message.*' })
-    })
+    await audit.change(
+      'reported-line-leaves',
+      1,
+      async () => {
+        await chat.tap('Pin')
+        await chat.gone({
+          text: '.*administrators can now read that message.*'
+        })
+      },
+      { menu: true, about: /chat-composer|administrators|chat-message-row/ }
+    )
     await (await world.client('A')).pinChatMessage(s.main, reported, false)
   })
   await audit.step('11-latest-notice-and-jump', async () => {
@@ -446,12 +463,23 @@ async function motionSteps(
     await a.pinChatMessage(s.long, s.oldest, true)
     try {
       await chat.open(s.long)
-      await audit.change('go-to-latest-comes', 1, async () => {
-        await chat.leaveLatest()
-      })
-      await audit.change('go-to-latest-leaves', 1, async () => {
-        await chat.toLatest()
-      })
+      const latest = { about: OVER_THE_HISTORY }
+      await audit.change(
+        'go-to-latest-comes',
+        1,
+        async () => {
+          await chat.leaveLatest()
+        },
+        latest
+      )
+      await audit.change(
+        'go-to-latest-leaves',
+        1,
+        async () => {
+          await chat.toLatest()
+        },
+        latest
+      )
       let clear = await rule({
         class: 'history-page',
         action: 'fail',
@@ -496,14 +524,27 @@ async function motionSteps(
     }
   })
   await audit.step('12-read-only-and-back', async () => {
-    const staff = await world.client('S')
     const a = await world.client('A')
     // A's own preference hint makes the app read its chats again: a role
     // change by itself reaches it only on the next read.
     const relist = async (muted: boolean): Promise<void> => {
       await a.updateChatPreferences(world.announcements, { muted })
     }
-    await staff.addRole('season', world.season, me, 'scorekeeper')
+    // Written straight to the stack: the season's own screens offer a role
+    // only to somebody already on its people list.
+    const mayPost = async (allowed: boolean): Promise<void> => {
+      if (allowed)
+        await control.sql(
+          "insert into scope_roles (id, user_id, scope_type, scope_id, role) values ($1, $2, 'season', $3, 'scorekeeper')",
+          [makeId('scopeRole'), me, world.season]
+        )
+      else
+        await control.sql(
+          "delete from scope_roles where user_id = $1 and scope_type = 'season' and scope_id = $2",
+          [me, world.season]
+        )
+    }
+    await mayPost(true)
     try {
       await chat.open(world.announcements)
       await chat.shown({ id: 'chat-composer' })
@@ -512,19 +553,17 @@ async function motionSteps(
       await chat.pick(photo('two.jpg', 600, 600, 220))
       await chat.stagedCount(2)
       await audit.change('composer-to-banner', 1, async () => {
-        await staff.removeRole('season', world.season, me, 'scorekeeper')
+        await mayPost(false)
         await relist(true)
         await chat.shown({ text: 'Only season staff post here.*' }, 20000)
       })
       await audit.change('banner-to-composer', 1, async () => {
-        await staff.addRole('season', world.season, me, 'scorekeeper')
+        await mayPost(true)
         await relist(false)
         await chat.gone({ text: 'Only season staff post here.*' }, 20000)
       })
     } finally {
-      await staff
-        .removeRole('season', world.season, me, 'scorekeeper')
-        .catch(() => undefined)
+      await mayPost(false)
     }
   })
   if (web != null)
@@ -573,6 +612,8 @@ async function motionSteps(
       action: 'hold-then-fail',
       person: me,
       conversation: s.unread,
+      // The older page alone: the newest one is asked for with a cursor too.
+      beforeAtMost: 60,
       holdMs: 12000
     })
     try {
@@ -585,7 +626,7 @@ async function motionSteps(
         async () => {
           await chat.shown({ id: 'chat-attention-retry' }, 40000)
         },
-        { maxMs: 20000 }
+        { maxMs: 20000, about: OVER_THE_HISTORY }
       )
       await clear()
       clear = await rule({
@@ -593,12 +634,18 @@ async function motionSteps(
         action: 'hold-then-release',
         person: me,
         conversation: s.unread,
+        beforeAtMost: 60,
         holdMs: 4000
       })
-      await audit.change('retry-to-loading-strip', 1, async () => {
-        await chat.tapId('chat-attention-retry')
-        await chat.shown({ id: 'chat-attention-loading' })
-      })
+      await audit.change(
+        'retry-to-loading-strip',
+        1,
+        async () => {
+          await chat.tapId('chat-attention-retry')
+          await chat.shown({ id: 'chat-attention-loading' })
+        },
+        { about: OVER_THE_HISTORY }
+      )
       await audit.change(
         'loading-strip-to-badge',
         1,
@@ -606,17 +653,27 @@ async function motionSteps(
           await clear()
           await chat.shown({ id: 'chat-attention-count' }, 40000)
         },
-        { maxMs: 20000 }
+        { maxMs: 20000, about: OVER_THE_HISTORY }
       )
-      await audit.change('badge-1-to-2', 1, async () => {
-        await postAs(world, 'B', s.unread, 'Another mention', {
-          mentions: [me]
-        })
-        await chat.shown({ text: '^2 unread mentions.*' }, 20000)
-      })
-      await audit.change('attention-to-latest', 1, async () => {
-        await chat.toLatest()
-      })
+      await audit.change(
+        'badge-1-to-2',
+        1,
+        async () => {
+          await postAs(world, 'B', s.unread, 'Another mention', {
+            mentions: [me]
+          })
+          await chat.shown({ text: '^2 unread mentions.*' }, 20000)
+        },
+        { about: OVER_THE_HISTORY }
+      )
+      await audit.change(
+        'attention-to-latest',
+        1,
+        async () => {
+          await chat.toLatest()
+        },
+        { about: OVER_THE_HISTORY }
+      )
     } finally {
       await clear()
       await world.engine('A')
@@ -631,7 +688,7 @@ async function motionSteps(
     })
     try {
       await chat.open(s.main)
-      await reveal(s.documentId)
+      await chat.reveal(s.documentId)
       await audit.change('document-to-failure', 2, async () => {
         await chat.tap('Save practice-lineup.txt')
         await delay(3000)
@@ -676,7 +733,7 @@ async function motionSteps(
       ['own', s.photoId, engine],
       ['received', received.id, reader]
     ] as const) {
-      await reveal(id)
+      await chat.reveal(id)
       await audit.change(`${side}-caption-longer`, 2, async () => {
         await as.edit(s.main, id, LONG.slice(0, 220))
         await delay(800)
@@ -686,7 +743,7 @@ async function motionSteps(
         await delay(800)
       })
     }
-    await reveal(note.id)
+    await chat.reveal(note.id)
     await audit.change('link-card-added', 2, async () => {
       await engine.edit(
         s.main,
@@ -711,13 +768,20 @@ async function motionSteps(
     const still = async (
       id: string,
       change: string,
-      act: () => Promise<void>
+      from: string,
+      action: 'Pin' | 'Unpin'
     ): Promise<void> => {
       const before = await chat.bounds('chat-message-' + id)
-      await audit.change(change, 1, async () => {
-        await act()
-        await delay(800)
-      })
+      await chat.menu(from)
+      await audit.change(
+        change,
+        1,
+        async () => {
+          await chat.tap(action)
+          await delay(800)
+        },
+        { menu: true }
+      )
       const after = await chat.bounds('chat-message-' + id)
       const moved =
         before == null || after == null
@@ -727,24 +791,22 @@ async function motionSteps(
             : undefined
       audit.hold(`${change}-holds-the-reader`, 1, moved == null ? [] : [moved])
     }
-    await still(second, 'first-pin-band-comes', async () => {
-      await pin(second)
-    })
-    await still(second, 'second-pin-count', async () => {
-      await pin(third)
-    })
-    await still(second, 'count-back-to-one', async () => {
-      await unpin(third)
-    })
-    await still(second, 'last-unpin-band-leaves', async () => {
-      await unpin(second)
-    })
+    await still(second, 'first-pin-band-comes', second, 'Pin')
+    await still(second, 'second-pin-count', third, 'Pin')
+    await still(second, 'count-back-to-one', third, 'Unpin')
+    await still(second, 'last-unpin-band-leaves', second, 'Unpin')
     // Read where the band will cover it.
     await chat.placeTop(first, await belowHeader(4))
-    await audit.change('band-covers-a-message', 1, async () => {
-      await pin(first)
-      await delay(900)
-    })
+    await chat.menu(first)
+    await audit.change(
+      'band-covers-a-message',
+      1,
+      async () => {
+        await chat.tap('Pin')
+        await delay(900)
+      },
+      { menu: true }
+    )
     const band = await chat.bounds('chat-pinned-band')
     const covered = await chat.bounds('chat-message-' + first)
     audit.hold(
@@ -756,17 +818,11 @@ async function motionSteps(
           ? ['the message is still under the band']
           : []
     )
-    await still(first, 'unpin-leaves-it-there', async () => {
-      await unpin(first)
-    })
+    await still(first, 'unpin-leaves-it-there', first, 'Unpin')
     await chat.toLatest()
     const last = await newest(s.long)
-    await still(last, 'pin-the-newest', async () => {
-      await pin(last)
-    })
-    await still(last, 'unpin-the-newest', async () => {
-      await unpin(last)
-    })
+    await still(last, 'pin-the-newest', last, 'Pin')
+    await still(last, 'unpin-the-newest', last, 'Unpin')
     // Sent, and then read by B.
     const read = await postAs(world, 'A', s.long, 'Read this')
     await chat.shown(bubble(read))
@@ -800,8 +856,7 @@ async function motionSteps(
       ])
       await delay(1500)
     })
-    await chat.menu(await newest(s.main))
-    await chat.tap('Reply')
+    await chat.reply(await newest(s.main))
     await chat.type('A line of my own')
     await audit.change('sent-with-a-reply-chip', 2, async () => {
       await chat.send()
@@ -913,14 +968,19 @@ async function motionSteps(
       await a.pinChatMessage(s.main, extra.id, false)
       await chat.gone({ id: 'chat-pin-' + extra.id })
     })
-    await audit.change('pin-reworded-in-the-list', 1, async () => {
-      await engine.edit(
-        s.main,
-        words.id,
-        'A pinned note, now with a good many more words than it had before, so that it wraps on to more lines'
-      )
-      await delay(1000)
-    })
+    await audit.change(
+      'pin-reworded-in-the-list',
+      1,
+      async () => {
+        await engine.edit(
+          s.main,
+          words.id,
+          'A pinned note, now with a good many more words than it had before, so that it wraps on to more lines'
+        )
+        await delay(1000)
+      },
+      { about: /^(chat-pin-|Pinned messages|A pinned note)/ }
+    )
     await audit.change('pin-list-closes', 1, async () => {
       await chat.closeMenu()
       await chat.gone({ id: 'chat-pin-' + words.id })
@@ -930,10 +990,15 @@ async function motionSteps(
     const theirNote = await postAs(world, 'B', s.main, 'One more note')
     await chat.shown(bubble(theirNote))
     await chat.menu(theirNote)
-    await audit.change('confirmation-opens', 1, async () => {
-      await chat.tap('Block')
-      await chat.shown({ id: 'chat-safety-cancel' })
-    })
+    await audit.change(
+      'confirmation-opens',
+      1,
+      async () => {
+        await chat.tap('Block')
+        await chat.shown({ id: 'chat-safety-cancel' })
+      },
+      { menu: true }
+    )
     await audit.change('confirmation-closes', 1, async () => {
       await chat.tapId('chat-safety-cancel')
       await chat.gone({ id: 'chat-safety-cancel' })
@@ -1010,10 +1075,15 @@ async function motionSteps(
     }
     await chat.go('/account')
     await slowBlocks(async () => {
-      await audit.change('blocked-people-opens', 1, async () => {
-        await openScreen()
-        await chat.shown({ text: '^Loading…$' })
-      })
+      await audit.change(
+        'blocked-people-opens',
+        1,
+        async () => {
+          await openScreen()
+          await chat.shown({ text: '^Loading…$' })
+        },
+        { about: /^(Blocked people|Loading…|Done)/ }
+      )
       await audit.change('loading-to-list', 1, async () => {
         await chat.shown({ text: `^Unblock ${nameX}$` }, 20000)
       })
@@ -1054,27 +1124,26 @@ async function motionSteps(
       await chat.tapId('chat-safety-confirm')
       await chat.shown({ text: '^You have not blocked anyone\\.$' }, 20000)
     })
-    await audit.change('blocked-people-closes', 1, async () => {
-      await chat.tap('Done')
-      await chat.gone({ text: '^You have not blocked anyone\\.$' })
-    })
+    await audit.change(
+      'blocked-people-closes',
+      1,
+      async () => {
+        await chat.tap('Done')
+        await chat.gone({ text: '^You have not blocked anyone\\.$' })
+      },
+      { about: /^(Blocked people|You have not|Done)/ }
+    )
     if (web == null) return
-    // The page's own first read of the list fails, once.
+    // The page's own reads of the list fail while the flag is set.
     const patched = await web.page.evaluateOnNewDocument(path => {
       const own = window.fetch.bind(window)
-      let failed = false
       window.fetch = async (input, init) => {
         const address = input instanceof Request ? input.url : String(input)
-        // Only the Blocked people screen's read: chat reads the list as it
-        // starts, before this is armed.
         if (
-          !failed &&
           address.endsWith(path) &&
           Reflect.get(window, 'failBlocks') === true
-        ) {
-          failed = true
+        )
           throw new TypeError('Synthetic failed read')
-        }
         return await own(input, init)
       }
     }, BLOCKS)
@@ -1084,9 +1153,17 @@ async function motionSteps(
       await web.page.evaluate(() => {
         Reflect.set(window, 'failBlocks', true)
       })
-      await audit.change('list-fails', 1, async () => {
-        await openScreen()
-        await chat.shown({ text: '^Retry$' })
+      await audit.change(
+        'list-fails',
+        1,
+        async () => {
+          await openScreen()
+          await chat.shown({ text: '^Retry$' })
+        },
+        { about: /^(Blocked people|Loading…|Done|Retry|.*could not)/ }
+      )
+      await web.page.evaluate(() => {
+        Reflect.set(window, 'failBlocks', false)
       })
       await audit.change('list-retried', 1, async () => {
         await chat.tap('Retry')
@@ -1098,10 +1175,7 @@ async function motionSteps(
     }
   })
   await audit.step('22-draft-link-card', async () => {
-    const [first, second] = [
-      await scriptPreviewPages(ctx),
-      await scriptPreviewPages(ctx)
-    ]
+    const first = await scriptPreviewPages(ctx)
     await chat.open(s.main)
     await chat.tapId('chat-composer')
     const card = { id: 'chat-dismiss-link-preview' }
@@ -1136,14 +1210,21 @@ async function motionSteps(
       'the sent link',
       30000
     )
+    // A second script takes the first one's place, so it is made only now.
+    const second = await scriptPreviewPages(ctx)
     await chat.type(second.url)
     await chat.shown(card, 20000)
     await picture()
     await chat.menu(sent)
-    await audit.change('card-to-the-edited-card', 1, async () => {
-      await chat.tap('Edit')
-      await chat.shown({ text: '^Cancel edit$' })
-    })
+    await audit.change(
+      'card-to-the-edited-card',
+      1,
+      async () => {
+        await chat.tap('Edit')
+        await chat.shown({ text: '^Cancel edit$' })
+      },
+      { menu: true }
+    )
     await audit.change('card-back-to-the-draft-card', 1, async () => {
       await chat.tap('Cancel edit')
       await chat.gone({ text: '^Cancel edit$' })
@@ -1163,17 +1244,21 @@ async function motionSteps(
     for (const one of pinned) await a.pinChatMessage(s.main, one.id, true)
     await chat.open(s.main)
     await chat.toLatest()
-    await chat.menu(pinned[0].id)
-    await chat.tap('Reply')
+    await chat.reply(pinned[0].id)
     if (phone) await chat.tapId('chat-attachment-toggle')
     await delay(600)
     for (const drag of platform === 'ios' ? [false, true] : [false]) {
       const by = drag ? '-by-a-drag' : ''
       const before = await placesOf()
-      await audit.change(`information-covers${by}`, 1, async () => {
-        await chat.tapId('chat-conversation-identity')
-        await chat.shown({ id: 'chat-info-hero' })
-      })
+      await audit.change(
+        `information-covers${by}`,
+        1,
+        async () => {
+          await chat.tapId('chat-conversation-identity')
+          await chat.shown({ id: 'chat-info-hero' })
+        },
+        { about: KEPT_IN_PLACE }
+      )
       await b.sendText(s.main, 'Sent while information covers the chat')
       await audit.change(
         `back-from-information${by}`,
@@ -1183,7 +1268,7 @@ async function motionSteps(
           else await chat.back()
           await chat.gone({ id: 'chat-info-hero' })
         },
-        { maxMs: 8000 }
+        { maxMs: 8000, about: KEPT_IN_PLACE }
       )
       audit.hold(
         `everything-in-place-after-information${by}`,
@@ -1193,10 +1278,15 @@ async function motionSteps(
     }
     if (phone) await chat.tapId('chat-attachment-toggle')
     await delay(500)
-    await audit.change('left-for-the-chat-list', 1, async () => {
-      await chat.back()
-      await delay(800)
-    })
+    await audit.change(
+      'left-for-the-chat-list',
+      1,
+      async () => {
+        await chat.back()
+        await delay(800)
+      },
+      { about: KEPT_IN_PLACE }
+    )
     if (platform === 'ios') {
       await m.tapOn({ id: 'chat-conversation-' + s.main })
       await chat.shown({ id: 'chat-composer' }, 30000)
@@ -1270,11 +1360,11 @@ async function motionSteps(
     await a.pinChatMessage(room, last, true)
     await chat.open(room)
     await chat.shown(bubble(last))
-    await chat.menu(last)
-    await chat.tap('Reply')
-    await chat.shown({ text: '^Cancel reply$' })
+    await chat.reply(last)
     const blockAndBack = async (change: string): Promise<void> => {
-      await world.typing('C', room, async () => {
+      const typist = await world.typist('C', room)
+      typist.start()
+      try {
         await chat.shown({ text: '.* is typing…$' }).catch(() => undefined)
         await slowBlocks(async () => {
           const watch =
@@ -1295,7 +1385,9 @@ async function motionSteps(
               summary(await watch(), 600)
             )
         })
-      })
+      } finally {
+        typist.stop()
+      }
       if (change === 'pin-list-open') await chat.closeMenu()
       await audit.change(
         `${change}-unblocked`,
@@ -1317,27 +1409,6 @@ async function motionSteps(
     await chat.menu(picture.id)
     await blockAndBack('menu-open')
   })
-
-  /** Brings a message on to the screen. */
-  async function reveal(id: string): Promise<void> {
-    if (web != null) {
-      await web.page.waitForSelector(`[data-testid="chat-message-${id}"]`, {
-        timeout: 20000
-      })
-      await m.scrollUntilVisible({
-        element: { id: 'chat-message-' + id },
-        direction: 'UP',
-        timeout: 20000
-      })
-    } else
-      await m.scrollUntilVisible({
-        element: { id: 'chat-message-' + id },
-        direction: 'UP',
-        centerElement: true,
-        timeout: 30000
-      })
-    await delay(500)
-  }
 
   /** A place `below` points under the header, where the band will come. */
   async function belowHeader(below: number): Promise<number> {

@@ -60,10 +60,11 @@ export class MediaTilesChat {
       world.f,
       await world.engine('A'),
       platform,
-      { h264: true, reducedMotion: options.reduced === true }
+      { h264: true, reducedMotion: options.reduced === true },
+      'phone',
+      // The window opens at this size: a screenshot shows the whole window.
+      options.size
     )
-    if (ui.web != null && options.size != null)
-      await ui.web.resize(options.size)
     await ui.enter()
     await dismissNotificationAskOn(ui.m, 3000)
     return new MediaTilesChat(ctx, world, ui.m, ui.web, platform)
@@ -217,6 +218,30 @@ export class MediaTilesChat {
     assert.fail('The message must reach its place under the header')
   }
 
+  /** Brings a message whole between the header and the composer. */
+  async reveal(messageId: string): Promise<void> {
+    const id = 'chat-message-' + messageId
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const box = await this.bounds(id)
+      const band = await this.bounds('chat-composer-band')
+      const header = await this.bounds('chat-conversation-identity')
+      assert(band != null && header != null, 'The chat must be on screen')
+      const top = header.y + header.height + 70
+      if (box == null) await this.scrollUp(400)
+      else if (box.y < top && box.y + box.height < band.y)
+        await this.scrollUp(Math.min(400, top - box.y + 8))
+      else if (box.y + box.height > band.y && box.y > top + 20)
+        await this.scrollUp(
+          -Math.min(box.y - top, box.y + box.height - band.y + 8)
+        )
+      else {
+        await delay(500)
+        return
+      }
+    }
+    assert.fail('The message must come on to the screen')
+  }
+
   /** Opens a message's menu from the message itself. */
   async menu(messageId: string): Promise<void> {
     const id = 'chat-message-' + messageId
@@ -239,6 +264,28 @@ export class MediaTilesChat {
       await this.m.longPressOn({ id: bubble })
     }
     await delay(600)
+  }
+
+  /** Starts a reply: a row's own action on the web, the menu's on a phone. */
+  async openReply(messageId: string): Promise<() => Promise<void>> {
+    if (this.web == null) {
+      await this.menu(messageId)
+      return async () => {
+        await this.tap('Reply')
+      }
+    }
+    const css = `[data-testid="chat-message-${messageId}"]`
+    await this.m.hoverOn({ css, timeout: 15000 })
+    return async () => {
+      await this.m.tapOn({ css: `${css} [aria-label="Reply"]`, timeout: 15000 })
+    }
+  }
+
+  async reply(messageId: string): Promise<void> {
+    await (
+      await this.openReply(messageId)
+    )()
+    await this.shown({ text: '^Cancel reply$' })
   }
 
   async closeMenu(): Promise<void> {

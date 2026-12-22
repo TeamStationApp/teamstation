@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
+import { runCleanups } from '../../../rigs/chat/cleanups'
 import { MediaTilesChat, platformOf } from '../../../rigs/chat/mediaTilesChat'
 import { attachmentMotion } from '../../../rigs/chat/mediaTilesMotion'
 import {
@@ -108,6 +109,11 @@ async function capture(ctx: HarnessContext): Promise<void> {
   await captureAt(ctx, 'desktop', DESKTOP)
 }
 
+/** Each size is looked at, whatever the one before it answered. */
+async function bothSizes(passes: Array<() => Promise<void>>): Promise<void> {
+  await runCleanups(passes)
+}
+
 /**
  * Every state change around attachments, the composer band and the history.
  * `GATED_THROUGH` (e2e/rigs/chat/motionAudit.ts) says whose changes must
@@ -119,8 +125,14 @@ async function motion(ctx: HarnessContext): Promise<void> {
     await attachmentMotion(ctx, { pass: platform })
     return
   }
-  await attachmentMotion(ctx, { pass: '390', size: PHONE })
-  await attachmentMotion(ctx, { pass: '1280', size: DESKTOP })
+  await bothSizes([
+    async () => {
+      await attachmentMotion(ctx, { pass: '390', size: PHONE })
+    },
+    async () => {
+      await attachmentMotion(ctx, { pass: '1280', size: DESKTOP })
+    }
+  ])
 }
 
 /** The same with Reduce Motion on: the browser's, or the phone's own. */
@@ -141,16 +153,22 @@ async function motionReduced(ctx: HarnessContext): Promise<void> {
     })
     return
   }
-  await attachmentMotion(ctx, {
-    pass: '390-reduced',
-    size: PHONE,
-    reduced: true
-  })
-  await attachmentMotion(ctx, {
-    pass: '1280-reduced',
-    size: DESKTOP,
-    reduced: true
-  })
+  await bothSizes([
+    async () => {
+      await attachmentMotion(ctx, {
+        pass: '390-reduced',
+        size: PHONE,
+        reduced: true
+      })
+    },
+    async () => {
+      await attachmentMotion(ctx, {
+        pass: '1280-reduced',
+        size: DESKTOP,
+        reduced: true
+      })
+    }
+  ])
 }
 
 export default defineHarness({

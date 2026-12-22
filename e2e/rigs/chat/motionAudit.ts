@@ -9,7 +9,11 @@
 import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { checkMotion, type MotionReport } from '../../core/motion'
+import {
+  checkMotion,
+  type MotionFlag,
+  type MotionReport
+} from '../../core/motion'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import {
@@ -44,6 +48,55 @@ export interface AuditRow {
    */
   verdict: 'moves' | 'snaps' | 'unseen'
   detail: string[]
+  /** Flags in the same frames that another change owns (`ownFlags`). */
+  beside?: string[]
+}
+
+export interface ChangeOptions {
+  /** How long the page may take to come to rest. */
+  maxMs?: number
+  /** The change's own elements: a flag that names none of them is beside it. */
+  about?: RegExp
+  /** It is made from a message's menu, whose own coming and going is not judged. */
+  menu?: boolean
+}
+
+/** A row's actions follow the pointer that makes the change. */
+const HOVER = /^(Reply|↩|mood|more|•••|Send an emoji|More message actions)(:|$)/
+/** What a message's menu draws; it is eased with the message menu itself. */
+const MENU =
+  /^(Message from |Message actions|settings-pill-button|\[(dialog|menu)\]|(Pin|Unpin|Edit|Delete|Delete for everyone|Report|Report and Block|Block|Copy|Copy text|Cancel|add|＋|\p{Extended_Pictographic}️?)(:|$)|React )/u
+/** What may move sideways in the composer band. */
+const COMPOSER =
+  /^(chat-(composer|send|attachment|draft|link-preview|dismiss)|Emoji|mood|send|Attach|Remove |.*\.(jpg|txt|mp4)|https?:)/
+
+/**
+ * The flags a change answers for. The composer band and what floats over the
+ * history (1) move nothing sideways but the composer's own row: a bubble that
+ * changes width in the same frames, as its pinned mark comes, is the
+ * history's (2).
+ */
+export function ownFlags(
+  flags: MotionFlag[],
+  easedBy: EasedBy,
+  options: ChangeOptions
+): MotionFlag[] {
+  return flags.filter(flag => {
+    const { elements, edge } = flag
+    if (easedBy !== 1) return true
+    if (elements.every(name => HOVER.test(name))) return false
+    if (options.menu === true && elements.every(name => MENU.test(name)))
+      return false
+    if (elements.every(name => /^Pinned message(:|$)/.test(name))) return false
+    if (
+      (edge === 'left' || edge === 'right') &&
+      !elements.some(name => COMPOSER.test(name))
+    )
+      return false
+    return (
+      options.about == null || elements.some(name => options.about!.test(name))
+    )
+  })
 }
 
 /** A pause after a phone's change, so its last frame is at rest. */
@@ -132,7 +185,9 @@ export class MotionAudit {
       // What the target cannot do blocks the scenario, never one step of it.
       if (error instanceof BlockedError) throw error
       this.failures.push(`${label}: ${String(error).slice(0, 600)}`)
-      console.error(`${label} could not be carried out:`, error)
+      console.error(
+        `${label} could not be carried out: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`
+      )
       writeFileSync(
         ctx.artifact(`${label}-failed.png`),
         await m.screenshot().catch(() => Buffer.alloc(0))
@@ -148,7 +203,7 @@ export class MotionAudit {
     change: string,
     easedBy: EasedBy,
     act: () => Promise<unknown>,
-    options: { maxMs?: number } = {}
+    options: ChangeOptions = {}
   ): Promise<void> {
     const { ctx, web, reduced, pass } = this.on
     if (web == null) {
@@ -170,11 +225,14 @@ export class MotionAudit {
         maxMs: options.maxMs ?? 6000
       }
     )
+    const own = ownFlags(report.flags, easedBy, options)
+    const said = (flag: MotionFlag): string => `${flag.kind}: ${flag.detail}`
     this.add(
       change,
       easedBy,
-      !report.changed ? 'unseen' : report.flags.length > 0 ? 'snaps' : 'moves',
-      report.flags.map(flag => `${flag.kind}: ${flag.detail}`)
+      !report.changed ? 'unseen' : own.length > 0 ? 'snaps' : 'moves',
+      own.map(said),
+      report.flags.filter(flag => !own.includes(flag)).map(said)
     )
   }
 
@@ -215,7 +273,8 @@ export class MotionAudit {
     change: string,
     easedBy: EasedBy,
     verdict: AuditRow['verdict'],
-    detail: string[]
+    detail: string[],
+    beside: string[] = []
   ): void {
     this.rows.push({
       step: this.current,
@@ -223,7 +282,8 @@ export class MotionAudit {
       easedBy,
       gated: easedBy <= GATED_THROUGH,
       verdict,
-      detail
+      detail,
+      ...(beside.length === 0 ? {} : { beside })
     })
   }
 
