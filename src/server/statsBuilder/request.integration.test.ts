@@ -1,6 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 import { expect } from 'chai'
 import { Kysely, PostgresDialect, sql } from 'kysely'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
 import { makeId } from '../../common/ids'
@@ -13,7 +15,7 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { replaceGameEvents } from '../events/eventWrite'
-import { requestAllGameStats, requestGameStats } from './request'
+import { requestAllGameStats, requestGameStats, wakeGameStats } from './request'
 
 const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_stats_req_${Date.now()}`
@@ -73,6 +75,25 @@ describe('statsBuilder request', function () {
       .execute()
   })
 
+  /** What the builder's channel carries from here to the test's end. */
+  let listener: Client | null = null
+  async function listen(): Promise<string[]> {
+    const client = new Client({ connectionString: scratchUrl })
+    listener = client
+    await client.connect()
+    const seen: string[] = []
+    client.on('notification', msg => {
+      if (msg.channel === 'game_stats') seen.push(msg.payload ?? '')
+    })
+    await client.query('listen game_stats')
+    return seen
+  }
+
+  afterEach(async function () {
+    await listener?.end()
+    listener = null
+  })
+
   after(async function () {
     await db.destroy()
     await admin.query(`drop database if exists ${scratchName}`)
@@ -110,20 +131,13 @@ describe('statsBuilder request', function () {
   })
 
   it('notifies only after commit, never on rollback', async function () {
-    const listen = new Client({ connectionString: scratchUrl })
-    await listen.connect()
-    await listen.query('listen game_stats')
-    const seen: string[] = []
-    listen.on('notification', msg => {
-      if (msg.channel === 'game_stats') seen.push(msg.payload ?? '')
-    })
-    await new Promise(resolve => setTimeout(resolve, 50))
+    const seen = await listen()
 
     await db.transaction().execute(async trx => {
       await requestGameStats(trx, otherGame)
       expect(seen).deep.equals([])
     })
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await delay(100)
     expect(seen).deep.equals([otherGame])
 
     seen.length = 0
@@ -135,9 +149,19 @@ describe('statsBuilder request', function () {
     } catch {
       // expected
     }
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await delay(100)
     expect(seen).deep.equals([])
-    await listen.end()
+  })
+
+  it('wakes the builder once, asking for no game', async function () {
+    await sql`delete from game_stats_state`.execute(db)
+    const seen = await listen()
+    await wakeGameStats(db)
+    await delay(100)
+    expect(seen).deep.equals(['all'])
+    expect(
+      await db.selectFrom('game_stats_state').select('game_id').execute()
+    ).deep.equals([])
   })
 
   it('replaceGameEvents leaves the game owed', async function () {
@@ -192,7 +216,10 @@ describe('statsBuilder request', function () {
 
   it('requestAllGameStats raises every game with plays', async function () {
     await sql`delete from game_stats_state`.execute(db)
+    const seen = await listen()
     await requestAllGameStats(db)
+    await delay(100)
+    expect(seen).deep.equals(['all'])
     const rows = await db
       .selectFrom('game_stats_state')
       .select('game_id')
