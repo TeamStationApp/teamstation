@@ -1,11 +1,21 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { asTeamSummary, type GamesPageQuery } from '../../common/api'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { propsAbove } from '../../test/fiberProps'
+import {
+  layOutAll,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { pageOfGames } from '../../test/pageOf'
+import { Reveal } from '../components/Reveal'
 import {
   HELD_TEAM_CONSEQUENCE,
   USE_SERVER_COPY
@@ -82,8 +92,69 @@ const notice = (): HTMLElement | null =>
   document.querySelector('[data-testid="heldTeamNotice"]')
 
 describe("a held team's page", () => {
+  beforeEach(async () => {
+    await preferMotion(false)
+  })
   afterEach(async () => {
     await unmount()
+    await restoreMotion()
+  })
+
+  it('takes the notice out through its `Reveal`, as it was, and brings it back', async () => {
+    const dead = held({ tem_home: { state: 'dead', message: null } })
+    const { client, set } = phone(dead)
+    await mount(
+      <TeamScreen
+        client={client}
+        team={team}
+        initialTab="roster"
+        onOpenGame={() => undefined}
+      />
+    )
+    const words = notice()!.textContent
+    const shown = (): boolean | undefined =>
+      propsAbove<{ shown?: boolean }>(notice()!, Reveal)[0].shown
+    expect(shown()).equals(true)
+    await layOutAll()
+    await act(async () => {
+      set(held({}))
+    })
+    expect(shown()).equals(false)
+    expect(notice()!.textContent).equals(words)
+    await settle(400)
+    expect(notice()).equals(null)
+    await act(async () => {
+      set(dead)
+    })
+    expect(shown()).equals(true)
+  })
+
+  it('with Reduce Motion on, fades the tab out and in around the notice', async () => {
+    await preferMotion(true)
+    const { client, set } = phone(held({}))
+    await mount(
+      <TeamScreen
+        client={client}
+        team={team}
+        initialTab="roster"
+        onOpenGame={() => undefined}
+      />
+    )
+    await settle(300)
+    await settle(300)
+    await act(async () => {
+      set(held({ tem_home: { state: 'dead', message: null } }))
+    })
+    expect(notice()).equals(null)
+    await settle(300)
+    expect(notice()).not.equals(null)
+    await settle(350)
+    await act(async () => {
+      set(held({}))
+    })
+    expect(notice()).not.equals(null)
+    await settle(300)
+    expect(notice()).equals(null)
   })
 
   it('says its new players were not saved, and takes the server’s copy and roster from the notice', async () => {
