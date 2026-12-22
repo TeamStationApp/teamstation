@@ -2,13 +2,18 @@ import { type RawBuilder, sql, type SqlBool } from 'kysely'
 
 import { SUBSTITUTION_TYPES } from '../../common/gumboPlay'
 
-/** Shared by status writes and every LIVE projection, including after undo. */
+/**
+ * Shared by status writes and every LIVE projection, including after undo. A
+ * `score_correction` play is activity too: a game reopened with its score
+ * carried (`reopenGame`) is under way before its next pitch.
+ */
 export function scoringActivitySql(
   currentPlay: RawBuilder<unknown>
 ): RawBuilder<boolean> {
   return sql<boolean>`(
     exists(select 1 from events where events."gameId" = games.id
-      and ts_play_has_started(events.gumbo))
+      and (ts_play_has_started(events.gumbo)
+        or events."eventType" = 'score_correction'))
     or ts_play_has_started(${currentPlay})
   )`
 }

@@ -278,35 +278,32 @@ async function writeLivePlays(
     .execute()
   const stored = new Map(existing.map(row => [row.atBatIndex, row.gumbo]))
   const teams = { homeTeamId: input.homeTeamId, awayTeamId: input.awayTeamId }
-  for (const play of input.plays) {
-    const gumbo = storedGumbo(
-      withKeptCredits(play.gumbo, stored.get(play.gumbo.about.atBatIndex)),
-      play.source
-    )
-    const battingTeamId = battingTeamForHalf(play.gumbo.about.halfInning, teams)
-    const startTime = play.startTime ?? null
-    const endTime = play.endTime ?? null
-    await db
-      .insertInto('events')
-      .values({
+  // One statement however many plays: a reopen can post a game's every play.
+  await db
+    .insertInto('events')
+    .values(
+      input.plays.map(play => ({
         id: makeId('event'),
         gameId: input.gameId,
-        startTime,
-        endTime,
-        battingTeamId,
-        gumbo,
+        startTime: play.startTime ?? null,
+        endTime: play.endTime ?? null,
+        battingTeamId: battingTeamForHalf(play.gumbo.about.halfInning, teams),
+        gumbo: storedGumbo(
+          withKeptCredits(play.gumbo, stored.get(play.gumbo.about.atBatIndex)),
+          play.source
+        ),
         source: play.source
-      })
-      .onConflict(conflict =>
-        conflict.constraint('events_game_atbat').doUpdateSet({
-          gumbo,
-          startTime,
-          endTime,
-          battingTeamId,
-          source: play.source,
-          updatedAt: new Date()
-        })
-      )
-      .execute()
-  }
+      }))
+    )
+    .onConflict(conflict =>
+      conflict.constraint('events_game_atbat').doUpdateSet(eb => ({
+        gumbo: eb.ref('excluded.gumbo'),
+        startTime: eb.ref('excluded.startTime'),
+        endTime: eb.ref('excluded.endTime'),
+        battingTeamId: eb.ref('excluded.battingTeamId'),
+        source: eb.ref('excluded.source'),
+        updatedAt: new Date()
+      }))
+    )
+    .execute()
 }

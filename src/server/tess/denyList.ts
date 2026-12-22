@@ -101,6 +101,8 @@ const WRITES: readonly RegExp[] = [
   // The scoring screen's home/away exchange, which rewrites the open
   // at-bat's lineups.
   /^\/games\/[^/]+\/swap-sides(\/|$)/,
+  // A finished game back into scoring.
+  /^\/games\/[^/]+\/reopen(\/|$)/,
   /^\/games\/[^/]+\/live-streams(\/|$)/,
   /^\/director(\/|$)/
 ]

@@ -34,6 +34,10 @@ import {
   playsLost,
   type SwapEffect
 } from '../../common/scoring/playsLost'
+import {
+  type ReopenEffect,
+  reopenEffect
+} from '../../common/scoring/reopenEffect'
 import { canScore, roleScopes } from '../access'
 import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
@@ -2233,6 +2237,8 @@ export async function schedulingGame(
     resets: boolean
     swap: SwapEffect
   }
+  /** What reopening the game does, for a scorer of a game that is final. */
+  reopen?: PlaysLost & { effect: ReopenEffect }
   field: GameFieldSummary | null
 }> {
   const fresh = await currentActor(db, actor)
@@ -2261,11 +2267,10 @@ export async function schedulingGame(
   if (teamIds.length === 0 && !scorer) throw forbidden()
   const withdrawn = systemCancelled(row.cancellation_reason)
   const current = atBatOf(row, stored.length > 0)
+  const plays = stored.map(play => play.gumbo)
+  const lost = playsLost({ plays, currentPlay: current })
   // What a swap would do, as the swap route decides it.
-  const effect = gameSwapEffect(
-    row,
-    stored.map(play => play.gumbo)
-  )
+  const effect = gameSwapEffect(row, plays)
   return {
     game: materialGame(row),
     version: gameVersion(materialGame(row)),
@@ -2274,15 +2279,21 @@ export async function schedulingGame(
     administeredTeamIds: teamIds,
     canSwap: scorer && (effect === 'swap' || effect === 'reset'),
     plays: {
-      ...playsLost({
-        plays: stored.map(play => play.gumbo),
-        currentPlay: current
-      }),
+      ...lost,
       playsDigest: playsDigest(stored, current),
       generation: row.play_generation,
       resets: effect === 'reset',
       swap: effect
     },
+    // As the reopen route decides it. A cancelled game is never final.
+    ...(scorer && row.status === 'final' && !withdrawn
+      ? {
+          reopen: {
+            effect: reopenEffect({ plays, currentPlay: current }),
+            ...lost
+          }
+        }
+      : {}),
     field: await fieldSummary(db, row.field_id, row.field_size)
   }
 }

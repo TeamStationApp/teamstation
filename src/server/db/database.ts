@@ -802,13 +802,13 @@ export interface RateEventsTable {
   at: Timestamp
 }
 
-/** Every play a reset deleted, with the game as it stood. */
+/** Every play a reset or a reopen deleted, with the game as it stood. */
 export interface GamePlayArchivesTable {
   id: string
   game_id: string
   archived_at: Generated<Timestamp>
   actor_user_id: string | null
-  reason: 'resetSwap'
+  reason: 'resetSwap' | 'reopen'
   home_team_id: string
   away_team_id: string
   status: string

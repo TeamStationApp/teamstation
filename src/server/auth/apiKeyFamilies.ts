@@ -62,6 +62,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /games/{gameId}/scoreboard-timeline',
     'GET /games/{gameId}/halves',
     'POST /games/{gameId}/swap-sides',
+    'POST /games/{gameId}/reopen',
     'GET /games/{gameId}/lineups',
     'POST /games/{gameId}/lineups',
     'GET /teams/{teamId}/default-lineup',

@@ -174,8 +174,12 @@ export async function repairEventTags(
       .where('game_id', '=', gameId)
       .where('target_id', '=', targetId)
       .execute()
-  for (const { id, gumbo } of repair.plays)
-    await db.updateTable('events').set({ gumbo }).where('id', '=', id).execute()
+  if (repair.plays.length > 0)
+    await sql`
+      update events set gumbo = play.gumbo
+      from jsonb_to_recordset(${JSON.stringify(repair.plays)}::jsonb)
+        as play (id text, gumbo jsonb)
+      where events.id = play.id`.execute(db)
   if (repair.currentPlay !== undefined)
     await db
       .updateTable('games')

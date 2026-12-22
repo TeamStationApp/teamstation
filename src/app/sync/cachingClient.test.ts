@@ -10,6 +10,7 @@ import {
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
+import type { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
@@ -1338,6 +1339,150 @@ describe('CachingClient', function () {
       expect(failure).property('code', 'offline')
     }
   })
+  describe('reopening a finished game', function () {
+    const confirmed = {
+      effect: 'undo' as const,
+      playsDigest: 'a'.repeat(64),
+      generation: 1
+    }
+    const answer = { status: 'inProgress', generation: 1, reopened: true }
+    const PATHS = ['/games/g1', '/games/g1/events', '/games/g1/lineups']
+    const routes = (state: string): Record<string, Answer | undefined> =>
+      Object.fromEntries(PATHS.map(path => [path, { body: { path, state } }]))
+    const stored = async (client: CachingClient): Promise<unknown[]> =>
+      await Promise.all(
+        ['game.g1', 'events.g1', 'lineups.g1'].map(
+          async key =>
+            (await client.cached(key, raw => raw as { state: string }))?.state
+        )
+      )
+    /** A client that read the game when it was final. */
+    const opened = async (
+      answers: Record<string, Answer | undefined>
+    ): Promise<{ client: CachingClient; net: ReturnType<typeof server> }> => {
+      const net = server(answers)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      for (const path of PATHS) await rawRead(client, path)
+      expect(await stored(client)).deep.equals(['final', 'final', 'final'])
+      net.calls.length = 0
+      return { client, net }
+    }
+    const refusal = async (client: CachingClient): Promise<HttpError> => {
+      try {
+        await client.reopenGame('g1', confirmed, 'key-1')
+      } catch (error: unknown) {
+        return error as HttpError
+      }
+      throw new Error('The reopen was sent')
+    }
+
+    it('holds the reopened game, plays and lineups before it answers', async function () {
+      const answers = routes('final')
+      const { client } = await opened(answers)
+      Object.assign(answers, routes('reopened'), {
+        '/games/g1/reopen': { body: answer }
+      })
+      expect(await client.reopenGame('g1', confirmed, 'key-1')).deep.equals(
+        answer
+      )
+      expect(await stored(client)).deep.equals([
+        'reopened',
+        'reopened',
+        'reopened'
+      ])
+    })
+
+    it('drops a copy it could not read again', async function () {
+      const answers = routes('final')
+      const { client } = await opened(answers)
+      Object.assign(answers, routes('reopened'), {
+        '/games/g1/reopen': { body: answer },
+        '/games/g1/events': {
+          status: 503,
+          body: { code: 'unavailable', message: 'Try later' }
+        }
+      })
+      expect(await client.reopenGame('g1', confirmed, 'key-1')).deep.equals(
+        answer
+      )
+      expect(await stored(client)).deep.equals([
+        'reopened',
+        undefined,
+        'reopened'
+      ])
+    })
+
+    it('keeps its copies when the server refuses', async function () {
+      const { client } = await opened({
+        ...routes('final'),
+        '/games/g1/reopen': {
+          status: 409,
+          body: { code: 'conflict', message: 'Changed' }
+        }
+      })
+      expect((await refusal(client)).message).equals('Changed')
+      expect(await stored(client)).deep.equals(['final', 'final', 'final'])
+    })
+
+    it('sends nothing with no signal, and queues nothing', async function () {
+      const { client, net } = await opened(routes('final'))
+      client.offline = true
+      expect((await refusal(client)).code).equals('offline')
+      expect(net.calls).deep.equals([])
+      expect((await client.outboxSummary()).count).equals(0)
+    })
+
+    it('waits for the game’s own unsent writes, and for no other game’s', async function () {
+      const answers: Record<string, Answer | undefined> = {
+        ...routes('final'),
+        '/games/g1/reopen': { body: answer },
+        // A server that cannot take the queue's writes yet.
+        ...Object.fromEntries(
+          ['g1', 'g2'].map(id => [
+            `/games/${id}/held`,
+            { status: 503, body: { code: 'unavailable', message: 'Later' } }
+          ])
+        )
+      }
+      const { client, net } = await opened(answers)
+      const queue = await openCacheStore(stores.get('usr_1')!)
+      const hold = async (gameId: string): Promise<void> => {
+        await queue.atomically(async tx => {
+          await tx.enqueue({
+            id: `row_${gameId}`,
+            idempotencyKey: `key_${gameId}`,
+            chain: `game:${gameId}`,
+            method: 'POST',
+            path: `/games/${gameId}/held`,
+            body: '{}',
+            dependsOn: [],
+            gameId
+          })
+        })
+      }
+      await hold('g2')
+      expect(
+        (await client.reopenGame('g1', confirmed, 'key-1')).reopened
+      ).equals(true)
+      net.calls.length = 0
+      await hold('g1')
+      const refused = await refusal(client)
+      expect(refused.code).equals('conflict')
+      expect(refused.message).equals(
+        'Changes on this device are still being sent. Try again in a moment.'
+      )
+      expect(net.calls).not.includes('/games/g1/reopen')
+    })
+
+    it('passes the call on for a client that keeps nothing', async function () {
+      const net = server({ '/games/g1/reopen': { body: answer } })
+      const client = clientOf(net.fetch)
+      expect(await client.reopenGame('g1', confirmed)).deep.equals(answer)
+      expect(net.calls).deep.equals(['/games/g1/reopen'])
+    })
+  })
+
   describe('the schedule set', function () {
     const game = (
       id: string,

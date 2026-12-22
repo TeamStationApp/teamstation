@@ -189,6 +189,7 @@ import {
 } from './scoring/lineupHistory'
 import { asSwapEffect } from './scoring/playsLost'
 import { withReaderNames } from './scoring/readerNames'
+import type { ReopenEffect } from './scoring/reopenEffect'
 import {
   asSaidRosterCommand,
   type SaidRosterCommand
@@ -1868,6 +1869,22 @@ export function liveEventsBody(change: SaveChange): Record<string, unknown> {
       : { generation: change.generation })
   }
 }
+
+/** What a reopen's caller was shown it does, and the plays it was shown. */
+export interface ReopenConfirmed {
+  effect: ReopenEffect
+  playsDigest: string
+  generation: number
+}
+
+const asReopenAnswer = asObject({
+  status: asString,
+  /** The play generation the reopened game is scored on. */
+  generation: asNumber,
+  /** False when the game was not final, and nothing was written. */
+  reopened: asBoolean
+})
+export type ReopenAnswer = ReturnType<typeof asReopenAnswer>
 
 /** The sides a swap is asked from, and the plays a reset confirmed. */
 export interface SwapSidesRead {
@@ -7563,6 +7580,29 @@ export class TeamStationClient {
       `/games/${encodeURIComponent(gameId)}/swap-sides`,
       asSwapSidesAnswer,
       read
+    )
+  }
+
+  /**
+   * Reopens a finished game to be scored again, for whoever may score it.
+   * `confirmed` is what its scheduling answer said the reopen does and the
+   * plays it holds: a game that no longer matches is refused. A game that is
+   * not final is answered as it is, `reopened` false. Sent again with the
+   * same key, the call answers what it did.
+   */
+  async reopenGame(
+    gameId: string,
+    confirmed: ReopenConfirmed,
+    idempotencyKey?: string
+  ): Promise<ReopenAnswer> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/reopen`,
+      asReopenAnswer,
+      confirmed,
+      idempotencyKey == null
+        ? undefined
+        : { headers: { [IDEMPOTENCY_HEADER]: idempotencyKey } }
     )
   }
 

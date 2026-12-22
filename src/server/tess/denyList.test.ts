@@ -26,6 +26,7 @@ describe("Tess's deny list", function () {
       ['PUT', '/games/gam_1/unroster'],
       ['POST', '/games/gam_1/guest-players'],
       ['POST', '/games/gam_1/swap-sides'],
+      ['POST', '/games/gam_1/reopen'],
       ['POST', '/games/gam_1/live-streams'],
       ['PATCH', '/games/gam_1/live-streams/str_1'],
       ['POST', '/games/gam_1/live-streams/str_1/end'],

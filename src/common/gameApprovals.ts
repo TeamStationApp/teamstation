@@ -20,6 +20,7 @@ import {
   isRecord
 } from './groupCreation'
 import { asSwapEffect } from './scoring/playsLost'
+import { asReopenEffect, type ReopenEffect } from './scoring/reopenEffect'
 import { asFieldSizeChoice } from './venues'
 const nullableText = (raw: unknown): string | null =>
   raw == null ? null : asString(raw)
@@ -93,17 +94,32 @@ const asGameFieldSummary = asObject({
 })
 /** A game's registry field, as its form names it. */
 export type GameFieldSummary = ReturnType<typeof asGameFieldSummary>
-/** A game's scheduling state, with its field when it has one. */
+const asPlaysCount = asObject({ atBats: asNumber, innings: asNumber })
+/** What reopening a finished game does, and the plays it holds. */
+export type ReopenOffer = ReturnType<typeof asPlaysCount> & {
+  effect: ReopenEffect
+}
+/**
+ * A game's scheduling state, with its field when it has one, and what
+ * reopening it does when the caller may. An effect this app does not know
+ * offers no reopen, as from an older server.
+ */
 export function asGameScheduling(raw: unknown): ReturnType<
   typeof asGameSchedulingBase
 > & {
   field?: GameFieldSummary | null
+  reopen?: ReopenOffer
 } {
   const scheduling = asGameSchedulingBase(raw)
-  if (!isRecord(raw) || raw.field === undefined) return scheduling
+  if (!isRecord(raw)) return scheduling
+  const { field, reopen } = raw
+  const effect = isRecord(reopen) ? asReopenEffect(reopen.effect) : undefined
   return {
     ...scheduling,
-    field: raw.field === null ? null : asGameFieldSummary(raw.field)
+    ...(field === undefined
+      ? {}
+      : { field: field === null ? null : asGameFieldSummary(field) }),
+    ...(effect == null ? {} : { reopen: { effect, ...asPlaysCount(reopen) } })
   }
 }
 export const asGameScheduleProposal = asObject({

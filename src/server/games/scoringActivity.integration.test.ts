@@ -91,6 +91,23 @@ describe('remaining scoring on game detail and schedules', function () {
     await check(false)
   })
 
+  it('counts a score put right, which a reopened game carries', async () => {
+    await f.h.db
+      .insertInto('events')
+      .values({
+        id: 'evt_carried_demo',
+        gameId: id,
+        gumbo: {
+          about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+          result: { eventType: 'score_correction', awayScore: 2, homeScore: 6 }
+        }
+      })
+      .execute()
+    await check(true)
+    await f.h.db.deleteFrom('events').where('gameId', '=', id).execute()
+    await check(false)
+  })
+
   it('excludes roster and setup actions from current and completed plays', async () => {
     for (const action of [
       { type: 'lineup', kind: 'roster' },

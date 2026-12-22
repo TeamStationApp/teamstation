@@ -3931,6 +3931,34 @@ describe('api client', function () {
     ).deep.include({ proposedGameId: null, replacesGameId: null })
   })
 
+  it('reopens a game with what its scorer was shown, under the key given', async function () {
+    const answer = { status: 'inProgress', generation: 3, reopened: true }
+    const confirmed = {
+      effect: 'deletePlays' as const,
+      playsDigest: 'a'.repeat(64),
+      generation: 2
+    }
+    const fake = stubFetch(200, answer)
+    const client = new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch: fake.fetch
+    })
+    expect(
+      await client.reopenGame('gam/demo', confirmed, 'reopen-key-1')
+    ).deep.equals(answer)
+    await client.reopenGame('gam/demo', confirmed)
+    const [keyed, plain] = fake.calls
+    expect(keyed.method).equals('POST')
+    expect(keyed.url).equals(
+      'http://example.com/api/v1/games/gam%2Fdemo/reopen'
+    )
+    expect(JSON.parse(keyed.body ?? '')).deep.equals(confirmed)
+    expect(new Headers(keyed.headers).get('idempotency-key')).equals(
+      'reopen-key-1'
+    )
+    expect(new Headers(plain.headers).get('idempotency-key')).equals(null)
+  })
+
   it('asks the standings collection for explicit exhibition inclusion and cleans authorized season stats', async function () {
     const listed = stubFetch(200, [])
     const client = new TeamStationClient({
