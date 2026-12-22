@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -91,7 +98,7 @@ import {
 } from '../sync/useOffline'
 import { whenBack } from '../sync/whenBack'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
-import { BoxScore, type LineupBatter } from './BoxScore'
+import { BoxScore, type BoxScoreProps, type LineupBatter } from './BoxScore'
 import { PlayerSettingsTab } from './PlayerSettingsTab'
 
 /** The screen's opening reads: from the phone at once while no signal is known. */
@@ -99,6 +106,9 @@ const OFFLINE_FIRST = { offlineFirst: true } as const
 
 /** How often, at most, the box score is read again as plays arrive. */
 export const BOX_SCORE_EVERY_MS = 5000
+
+/** The longest a box just read takes to ease to its new rows and innings. */
+const BOX_EASES_MS = 300
 
 export interface CoachGameScreenProps {
   client: TeamStationClient
@@ -198,6 +208,35 @@ export function battingOrders(
       })
     ])
   )
+}
+
+/**
+ * His box score. It is drawn in the editor, so an editor drawn again draws a
+ * new one: that one starts as the last stood, and then changes to what it is
+ * given now, which eases as any other change of it does.
+ */
+function CoachBox({
+  last,
+  ...given
+}: BoxScoreProps & {
+  last: React.RefObject<BoxScoreProps | undefined>
+}): React.ReactElement {
+  const [stood, setStood] = useState(last.current)
+  const drawn = stood ?? given
+  useLayoutEffect(() => {
+    last.current = drawn
+  })
+  useLayoutEffect(
+    () => () => {
+      // Closed with its tab, it opens as it is by then.
+      last.current = undefined
+    },
+    [last]
+  )
+  useEffect(() => {
+    setStood(undefined)
+  }, [])
+  return <BoxScore {...drawn} />
 }
 
 /** The screen's state of the game, as the scoring screen builds its own. */
@@ -431,13 +470,38 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // holds nothing, and one put off meanwhile is drawn once it holds nothing.
   const editorHeld = useRef(false)
   const heldRedraw = useRef<(() => void) | undefined>(undefined)
-  const onEditorHeld = useCallback((holding: boolean) => {
-    editorHeld.current = holding
-    if (holding) return
+  // Until when a box just read eases to what it changed. One put off for a
+  // moment longer lets it: the box is drawn in the editor, so an editor drawn
+  // again draws it whole.
+  const boxEases = useRef(0)
+  /** What his box was last drawn with, while it is drawn. */
+  const lastBox = useRef<BoxScoreProps | undefined>(undefined)
+  const easing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const drawHeld = useCallback((): void => {
+    clearTimeout(easing.current)
+    if (editorHeld.current || heldRedraw.current == null) return
+    const wait = boxEases.current - Date.now()
+    if (wait > 0) {
+      easing.current = setTimeout(drawHeld, wait)
+      return
+    }
     const redraw = heldRedraw.current
     heldRedraw.current = undefined
-    redraw?.()
+    redraw()
   }, [])
+  useEffect(
+    () => () => {
+      clearTimeout(easing.current)
+    },
+    []
+  )
+  const onEditorHeld = useCallback(
+    (holding: boolean) => {
+      editorHeld.current = holding
+      drawHeld()
+    },
+    [drawHeld]
+  )
   const readSides = useCallback(
     async (): Promise<GameDetail> => await client.game(gameId),
     [client, gameId]
@@ -457,10 +521,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     setReopened(value => value + 1)
   }, [])
   const reload = useCallback(
-    async (
-      remount = false,
-      canAdopt: () => boolean = () => true
-    ): Promise<void> => {
+    async (canAdopt: () => boolean = () => true): Promise<void> => {
       const session = opened?.session
       if (session == null) return
       // And whether the game holds his side's lineup now, which somebody
@@ -496,18 +557,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // A reload that leaves the setup as the editor was drawn from leaves
       // the editor, so its scroll and gestures stay. The state prop above
       // still updates validation for the current batter and runners.
-      // A save draws it again even
-      // then: a pinch runner keeps the order and the players, and the editor
-      // would otherwise keep the runner it staged and stay dirty.
       const shown = mountedOn.current
-      if (
-        !remount &&
-        shown != null &&
-        sameValue(setupOf(shown), setupOf(next.session))
-      )
+      if (shown != null && sameValue(setupOf(shown), setupOf(next.session))) {
+        // Back as it stands drawn: nothing put off is wanted.
+        heldRedraw.current = undefined
         return
+      }
       const side = opened!.side
       const redraw = (): void => {
+        // The game was opened anew meanwhile.
+        if (openedNow.current?.session !== session) return
         mountedOn.current = next.session
         setHeld(last => ({
           draft: next.session,
@@ -519,11 +578,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         }))
         setRead(value => value + 1)
       }
-      heldRedraw.current = undefined
-      if (editorHeld.current) heldRedraw.current = redraw
-      else redraw()
+      heldRedraw.current = redraw
+      drawHeld()
     },
-    [opened, client, gameId, heard, reopenSwapped]
+    [opened, client, gameId, heard, reopenSwapped, drawHeld]
   )
 
   // Plays change who may bat or run even when the lineup digest is unchanged.
@@ -541,7 +599,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       reading = true
       playRefreshPending.current = false
       try {
-        await reload(false, canAdopt)
+        await reload(canAdopt)
         if (!canAdopt()) playRefreshPending.current = true
       } catch {
         playRefreshPending.current = true
@@ -704,6 +762,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         .then(([game, rows]) => {
           setDetail(game)
           setBox(rows)
+          boxEases.current = Date.now() + BOX_EASES_MS
         })
         .catch(() => {
           setBox(
@@ -712,6 +771,11 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         })
     }, wait)
   }, [client, gameId, every])
+  // It eases from when it is drawn, however long after its read that is, and
+  // for a changed lineup as for a changed box.
+  useLayoutEffect(() => {
+    if (box != null) boxEases.current = Date.now() + BOX_EASES_MS
+  }, [box, state])
   useEffect(() => {
     refreshBox()
     return () => {
@@ -772,10 +836,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     return client.onStoredChanged(gameId, () => {
       refreshBox()
       rereadPlan().catch(() => undefined)
-      reload(
-        false,
-        () => !dirtyNow.current && openedNow.current === opened
-      ).catch(() => undefined)
+      reload(() => !dirtyNow.current && openedNow.current === opened).catch(
+        () => undefined
+      )
     })
   }, [client, gameId, opened, refreshBox, rereadPlan, reload])
 
@@ -975,7 +1038,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     )
     live.saving(posted.then(lineups => lineups.digest))
     // Shown at once: the game as saved, and the editor drawn again over it,
-    // clean. The server's answer is read in behind it. A refusal puts the
+    // clean, even where the setup is as it was: a pinch runner keeps the
+    // order and the players, and the editor would keep the one it staged. The server's answer is read in behind it. A refusal puts the
     // game back as it was shown and the change back on the editor, staged,
     // with the server's reason.
     const shownBefore = { state, mountedOn: mountedOn.current }
@@ -1266,7 +1330,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                     paddingBottom: theme.rem(edgeMarginRem(theme, 'phone'))
                   }}
                 >
-                  <BoxScore
+                  <CoachBox
+                    last={lastBox}
                     game={detail ?? opened.game}
                     box={box}
                     theme={theme}

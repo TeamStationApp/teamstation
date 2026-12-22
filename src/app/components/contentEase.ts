@@ -1,8 +1,9 @@
 import { createContext } from 'react'
 
 /**
- * Told by content under a pinned head as one of its boxes starts to ease its
- * height: `change` is how far the content will grow (or shrink, below 0) by
+ * Told by a pinned head's card, or by the content under it, as one of its
+ * boxes starts to ease its height: `change` is how far it will grow (or
+ * shrink, below 0) by
  * the end, `ms` how long that takes. The head then does its work for the
  * change once, rather than on every frame of the ease. Absent, nothing is
  * told.

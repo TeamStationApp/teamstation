@@ -128,6 +128,12 @@ describe('box score totals arithmetic', function () {
     })
     expect(pitchingTotals([])).includes({ pitches: 0, strikes: 0 })
   })
+  it('totals no LBFP, one pitcher’s or several', function () {
+    const one = { ...pitcher(10, 4, '1.1'), pitches: 23, lbfp: 20 }
+    const two = { ...pitcher(11, 5, '1.2'), pitches: 31, lbfp: 27 }
+    expect(pitchingTotals([one])).includes({ pitches: 23, lbfp: null })
+    expect(pitchingTotals([one, two])).includes({ pitches: 54, lbfp: null })
+  })
   it('adds the game’s rule counts, an older line’s as none', function () {
     const total = battingTotals([
       { ...batter(1, { ab: 3, h: 1 }), hrx: 1, sacSlap: 2 },
