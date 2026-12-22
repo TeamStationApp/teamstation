@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Keyboard, Platform, TextInput } from 'react-native'
 
 import type { AccountSettings } from '../../common/accountSettings'
 import { TeamStationClient } from '../../common/api'
@@ -1226,6 +1226,102 @@ describe('Account settings screen', () => {
     await change('Confirm new password', 'invented reset password')
     await submitForm()
     expect(saves(), 'no reset code').equals(1)
+  })
+  it('scrolls to each field it is typed in, where Android’s keyboard covers it', async () => {
+    const web = Platform.OS
+    // The web's Keyboard, put back after; it has no metrics.
+    const real = Object.getOwnPropertyDescriptors(Keyboard)
+    const state = TextInput.State as { currentlyFocusedInput?: unknown }
+    const input = document.createElement('input').constructor.prototype
+    const measure = Object.getOwnPropertyDescriptor(
+      input,
+      'getBoundingClientRect'
+    )
+    const scrolled: Array<string | null> = []
+    let shown: Array<() => void> = []
+    /** Every field a person can type in now, each scrolled to as the keyboard opens for it. */
+    const reveals = async (...labels: string[]): Promise<void> => {
+      const fields = [
+        ...document.querySelectorAll<HTMLInputElement>('input')
+        // The notification switches are inputs too on the web, and Android
+        // keeps the read-only Account email enabled for password managers.
+      ].filter(
+        field =>
+          field.type !== 'checkbox' &&
+          field.getAttribute('aria-label') !== 'Account email'
+      )
+      expect(fields.map(field => field.getAttribute('aria-label'))).deep.equals(
+        labels
+      )
+      const scrollers = [...document.querySelectorAll('*')].filter(
+        node => 'scrollResponderScrollNativeHandleToKeyboard' in node
+      )
+      expect(scrollers, 'the page').to.have.length(1)
+      Object.assign(scrollers[0], {
+        scrollResponderScrollNativeHandleToKeyboard: (field: Element) =>
+          scrolled.push(field.getAttribute('aria-label'))
+      })
+      scrolled.length = 0
+      for (const field of fields)
+        await act(async () => {
+          field.focus()
+          for (const listener of shown) listener()
+          await delay()
+        })
+      expect(scrolled).deep.equals(labels)
+    }
+    try {
+      Platform.OS = 'android'
+      Object.assign(Keyboard, {
+        metrics: () => ({ screenX: 0, screenY: 500, width: 400, height: 300 }),
+        addListener: (name: string, listener: () => void) => {
+          if (name === 'keyboardDidShow') shown.push(listener)
+          return {
+            remove: () => {
+              shown = shown.filter(item => item !== listener)
+            }
+          }
+        }
+      })
+      state.currentlyFocusedInput = () => document.activeElement
+      Object.defineProperty(input, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({ top: 700, left: 0, width: 300, height: 48 })
+      })
+      const f = fixture(false, false, account => ({
+        ...account,
+        hasPassword: true
+      }))
+      await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+      await reveals('Name')
+      await press('Change password')
+      await reveals(
+        'Name',
+        'Current password',
+        'New password',
+        'Confirm new password'
+      )
+      await press('Reset with an email code')
+      await reveals(
+        'Name',
+        'Password reset code',
+        'New password',
+        'Confirm new password'
+      )
+      await press('Cancel password change')
+      await press('Add email address')
+      await reveals('Name', 'New email address')
+      await change('New email address', 'new@example.com')
+      await press('Send confirmation code')
+      await reveals('Name', 'Confirmation code')
+    } finally {
+      Platform.OS = web
+      delete (Keyboard as { metrics?: unknown }).metrics
+      Object.defineProperties(Keyboard, real)
+      delete state.currentlyFocusedInput
+      if (measure == null) delete input.getBoundingClientRect
+      else Object.defineProperty(input, 'getBoundingClientRect', measure)
+    }
   })
   it('names the primary address in the password form, or no username without an address', async () => {
     const usernameValue = (): string | undefined =>

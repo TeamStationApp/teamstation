@@ -126,7 +126,9 @@ export const KEYBOARD_GAP = 16
  * keyboard, edge to edge, so nothing else moves a cell low on the screen
  * into view. iOS scrolls the field up to the keyboard's edge itself as the
  * keyboard rises, so there the cell is already clear and this leaves the
- * screen where it is. `room` is space under the input to keep in view too.
+ * screen where it is. `room` is space under the input to keep in view too: a
+ * keyboard that covers only that space also scrolls, and the input ends up
+ * the larger of `room` and `KEYBOARD_GAP` above it.
  */
 export function revealAboveKeyboard(
   input: Input | null,
