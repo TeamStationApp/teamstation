@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -99,6 +106,9 @@ const OFFLINE_FIRST = { offlineFirst: true } as const
 
 /** How often, at most, the box score is read again as plays arrive. */
 export const BOX_SCORE_EVERY_MS = 5000
+
+/** The longest a box just read takes to ease to its new rows and innings. */
+const BOX_EASES_MS = 300
 
 export interface CoachGameScreenProps {
   client: TeamStationClient
@@ -431,13 +441,36 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   // holds nothing, and one put off meanwhile is drawn once it holds nothing.
   const editorHeld = useRef(false)
   const heldRedraw = useRef<(() => void) | undefined>(undefined)
-  const onEditorHeld = useCallback((holding: boolean) => {
-    editorHeld.current = holding
-    if (holding) return
+  // Until when a box just read eases to what it changed. One put off for a
+  // moment longer lets it: the box is drawn in the editor, so an editor drawn
+  // again draws it whole.
+  const boxEases = useRef(0)
+  const easing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const drawHeld = useCallback((): void => {
+    clearTimeout(easing.current)
+    if (editorHeld.current || heldRedraw.current == null) return
+    const wait = boxEases.current - Date.now()
+    if (wait > 0) {
+      easing.current = setTimeout(drawHeld, wait)
+      return
+    }
     const redraw = heldRedraw.current
     heldRedraw.current = undefined
-    redraw?.()
+    redraw()
   }, [])
+  useEffect(
+    () => () => {
+      clearTimeout(easing.current)
+    },
+    []
+  )
+  const onEditorHeld = useCallback(
+    (holding: boolean) => {
+      editorHeld.current = holding
+      drawHeld()
+    },
+    [drawHeld]
+  )
   const readSides = useCallback(
     async (): Promise<GameDetail> => await client.game(gameId),
     [client, gameId]
@@ -504,10 +537,15 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         !remount &&
         shown != null &&
         sameValue(setupOf(shown), setupOf(next.session))
-      )
+      ) {
+        // Back as it stands drawn: nothing put off is wanted.
+        heldRedraw.current = undefined
         return
+      }
       const side = opened!.side
       const redraw = (): void => {
+        // The game was opened anew meanwhile.
+        if (openedNow.current?.session !== session) return
         mountedOn.current = next.session
         setHeld(last => ({
           draft: next.session,
@@ -519,11 +557,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         }))
         setRead(value => value + 1)
       }
-      heldRedraw.current = undefined
-      if (editorHeld.current) heldRedraw.current = redraw
-      else redraw()
+      heldRedraw.current = redraw
+      // A save's own reload waits for no box.
+      if (remount) boxEases.current = 0
+      drawHeld()
     },
-    [opened, client, gameId, heard, reopenSwapped]
+    [opened, client, gameId, heard, reopenSwapped, drawHeld]
   )
 
   // Plays change who may bat or run even when the lineup digest is unchanged.
@@ -704,6 +743,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         .then(([game, rows]) => {
           setDetail(game)
           setBox(rows)
+          boxEases.current = Date.now() + BOX_EASES_MS
         })
         .catch(() => {
           setBox(
@@ -712,6 +752,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         })
     }, wait)
   }, [client, gameId, every])
+  // It eases from when it is drawn, however long after its read that is.
+  useLayoutEffect(() => {
+    if (box != null) boxEases.current = Date.now() + BOX_EASES_MS
+  }, [box])
   useEffect(() => {
     refreshBox()
     return () => {
